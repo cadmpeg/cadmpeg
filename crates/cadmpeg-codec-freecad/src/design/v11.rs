@@ -742,6 +742,20 @@ pub(super) fn body_container(body: &FeatureId) -> ContainerId {
     )
 }
 
+/// A property type whose value is several numbers or texts.
+fn is_composite(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "App::PropertyVector"
+            | "App::PropertyVectorDistance"
+            | "App::PropertyDirection"
+            | "App::PropertyPosition"
+            | "App::PropertyColor"
+            | "App::PropertyStringList"
+            | "App::PropertyIntegerList"
+    )
+}
+
 /// What the projection reads from the document's object records beside the
 /// decoded features.
 pub(super) struct Source<'a> {
@@ -776,6 +790,20 @@ impl<'a> Source<'a> {
     /// The property `name` that object `object` stores.
     fn property(&self, object: &str, name: &str) -> Option<&'a PropertyRecord> {
         self.properties.get(&(object, name)).copied()
+    }
+
+    /// The vector, colour and list properties of each object, by name.
+    fn composite_properties(&self) -> HashMap<&'a str, Vec<&'a PropertyRecord>> {
+        let mut composite = HashMap::<_, Vec<_>>::new();
+        for (&(owner, _), &property) in &self.properties {
+            if is_composite(&property.type_name) && !property.is_transient() {
+                composite.entry(owner).or_default().push(property);
+            }
+        }
+        for owned in composite.values_mut() {
+            owned.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        }
+        composite
     }
 
     /// The `Label` that object `object` stores, its user-visible name.

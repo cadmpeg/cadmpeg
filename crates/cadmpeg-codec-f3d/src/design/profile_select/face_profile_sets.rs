@@ -32,6 +32,7 @@ type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -220,35 +221,27 @@ pub(crate) fn bind_extrude_face_profile_sets(
         })
         .map(|(idx, _)| idx)
         .collect();
-    let mut losses = Vec::new();
-    let workers = cadmpeg_core::parallelism().min(eligible.len());
-    let mut done = 0usize;
-    if workers > 1 {
-        let results = ctx.fork_each(workers, &eligible, |local_ctx, &idx| {
+    let bound = ctx.try_map_ordered_with(
+        Schedule::at_once(cadmpeg_core::parallelism()),
+        &eligible,
+        |ctx, &idx| {
             let mut extrusion = extrusions[idx].clone();
-            let local_resolution = FaceProfileSetResolution {
+            let resolution = FaceProfileSetResolution {
                 groups,
                 operands,
                 histories,
                 scope_histories,
                 linear_tolerance,
-                ctx: local_ctx,
+                ctx,
             };
-            let notes = bind_one(&mut extrusion, &local_resolution, SEARCH_LIMITS).ok()?;
-            Some((extrusion, notes))
-        });
-        for (&idx, result) in eligible.iter().zip(results) {
-            if !ctx.commit_fork(&result) {
-                break;
-            }
-            let (extrusion, notes) = result.value;
-            extrusions[idx] = extrusion;
-            losses.extend(notes);
-            done += 1;
-        }
-    }
-    for &idx in &eligible[done..] {
-        losses.extend(bind_one(&mut extrusions[idx], resolution, SEARCH_LIMITS)?);
+            let notes = bind_one(&mut extrusion, &resolution, SEARCH_LIMITS)?;
+            Ok::<_, CodecError>((extrusion, notes))
+        },
+    )?;
+    let mut losses = Vec::new();
+    for (idx, (extrusion, notes)) in eligible.into_iter().zip(bound) {
+        extrusions[idx] = extrusion;
+        losses.extend(notes);
     }
     Ok(losses)
 }

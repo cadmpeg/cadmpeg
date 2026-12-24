@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::parallelism::{parallelism, Schedule};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
@@ -665,32 +666,18 @@ impl XtHostHooks for SldprtXtHost {
                 .iter()
                 .map(|(index, stream)| (index, stream.source))
                 .collect();
-            if sources.len() > 1 {
-                let parse_one = |pos: usize| {
+            // One stream alone reads its attributes from its parsed records.
+            let preparsed = if sources.len() > 1 { sources.len() } else { 0 };
+            Schedule::at_once(parallelism())
+                .map(preparsed, |pos| {
                     let (_, bytes) = sources[pos];
                     Ok::<_, CodecError>((
                         cadmpeg_parasolid::xt::attribute::attribute_facts(bytes)?,
                         cadmpeg_parasolid::xt::attribute::omitted_entity_51_xmts(bytes),
                     ))
-                };
-                let ordered = cadmpeg_core::parallelism::Schedule {
-                    serial_span: std::time::Duration::ZERO,
-                    ..cadmpeg_core::parallelism::Schedule::default()
-                }
-                .ordered(
-                    sources.len(),
-                    parse_one,
-                    || Some(()),
-                    |(), pos| parse_one(pos),
-                );
-                ordered
-                    .serial
-                    .into_iter()
-                    .chain(ordered.parallel)
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                Vec::new()
-            }
+                })
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?
         } else {
             Vec::new()
         };

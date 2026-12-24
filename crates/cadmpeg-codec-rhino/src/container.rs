@@ -313,7 +313,7 @@ pub(crate) fn commit_given_up(
         if part.retained().data().is_some() {
             cover(part.retained().stream(), start, end, true);
         }
-        losses.push(part.commit(ctx, ir, fidelity)?);
+        losses.extend(GivenUpPart::commit_all([part], ctx, ir, fidelity)?);
     }
     Ok(losses)
 }

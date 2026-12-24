@@ -300,7 +300,7 @@ pub(super) fn give_up_unread_tables(
             bytes,
             [ArenaClass::Model],
         );
-        given_up.push(ctx.give_up_part(part, cause, super::give_up_error(cause, why))?);
+        given_up.push(ctx.give_up_part(part, cause, cause.error(why))?);
     }
     Ok(given_up)
 }

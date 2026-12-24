@@ -513,7 +513,12 @@ pub(super) fn read(
     }
     if ctx.container_only() {
         let mut model = Model::from_decoded(empty(ctx, root));
-        report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+        report.notes.extend(GivenUpPart::commit_all(
+            std::mem::take(&mut report.parts),
+            ctx,
+            &mut model.ir,
+            &mut model.source_fidelity,
+        )?);
         return Ok(model);
     }
     let document = manifest.get("document").unwrap_or(&Value::Null);
@@ -544,7 +549,12 @@ pub(super) fn read(
     report
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
-    report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+    report.notes.extend(GivenUpPart::commit_all(
+        std::mem::take(&mut report.parts),
+        ctx,
+        &mut model.ir,
+        &mut model.source_fidelity,
+    )?);
     let element = studio.or_else(|| assembly::root_element(manifest, elements));
     let document = root_document(manifest, element);
     if let Some(root) = model.ir.state_root_definition(
@@ -1355,17 +1365,14 @@ fn project_design<'a>(
     history: &history::History,
     inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
-    let mut refused = Vec::new();
-    cadmpeg_ir::design::projection::project_layer(
+    let refused = cadmpeg_ir::design::projection::project_layer(
         ctx,
-        "Onshape",
+        &cadmpeg_ir::codec_id!("onshape"),
         ir,
         &mut report.notes,
-        |ir, notes| {
-            refused = design::project(ctx, ir, notes, bar, sources, history, inputs)?;
-            Ok(())
-        },
-    )?;
+        |ir, notes| design::project(ctx, ir, notes, bar, sources, history, inputs),
+    )?
+    .unwrap_or_default();
     let stated = !ir.design.features.is_empty();
     for source in &sources.features {
         if !matches!(source.read, design::Read::Thin(_)) {
@@ -1435,19 +1442,6 @@ impl Report {
             &mut self.notes,
             &mut self.parts,
         )
-    }
-    /// Commits the given-up members to `ir` and `fidelity`, and pushes
-    /// their give-up losses.
-    fn commit_parts(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut cadmpeg_ir::CadIr,
-        fidelity: &mut cadmpeg_ir::SourceFidelity,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        for part in std::mem::take(&mut self.parts) {
-            self.notes.push(part.commit(ctx, ir, fidelity)?);
-        }
-        Ok(())
     }
     /// Gives up `record`, the source address of `subject`, for `cause` as
     /// the coded note states.

@@ -21,6 +21,7 @@ mod cam;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::write_separated;
 
 use cadmpeg_ir::annotations::StreamHandle;
@@ -928,10 +929,7 @@ fn give_up_unparsed_parameter_records(
             given_up.push(ctx.give_up_part(
                 part,
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "F3D parameter frame matches no parameter grammar",
-                ),
+                Cause::Undecoded.error("F3D parameter frame matches no parameter grammar"),
             )?);
         }
     }
@@ -2032,12 +2030,7 @@ impl<'a> F3dDecodeSession<'a> {
     /// stores one, from where the history decode starts, each holding Design
     /// content.
     fn give_up_design_sources(&mut self, cause: Cause, failure: &str) -> Result<(), CodecError> {
-        let error = || {
-            crate::loss::give_up_error(
-                cause,
-                format_args!("design intent was not decoded: {failure}"),
-            )
-        };
+        let error = || cause.error(format!("design intent was not decoded: {failure}"));
         let scan = self.scan;
         for entry in &scan.entries {
             if scan.is_design_stream(entry, ContainerRole::Bulkstream)
@@ -3180,7 +3173,6 @@ fn project_document(
     pre_compact: Option<PreCompactHook>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
-    let mut projected = crate::design_v11::Projected::default();
     let mut annotations = std::mem::take(&mut decoded.source_fidelity.annotations);
     let sources = crate::design_v11::Sources {
         body_tails,
@@ -3194,13 +3186,13 @@ fn project_document(
         history_owners: &decoded.history_owners,
         fidelity: &decoded.source_fidelity,
     };
-    cadmpeg_ir::design::projection::project_layer(
+    let projected = cadmpeg_ir::design::projection::project_layer(
         ctx,
-        "f3d",
+        &cadmpeg_ir::codec_id!("f3d"),
         &mut decoded.ir,
         &mut decoded.body.losses,
         |ir, losses| {
-            projected = crate::design_v11::project(
+            crate::design_v11::project(
                 ctx,
                 token,
                 ir,
@@ -3217,10 +3209,10 @@ fn project_document(
                     ..Default::default()
                 },
                 losses,
-            )?;
-            Ok(())
+            )
         },
-    )?;
+    )?
+    .unwrap_or_default();
     decoded.source_fidelity.annotations = annotations;
     if projected.modeling_history_omitted {
         decoded.body.omit(Product::ModelingHistory);
@@ -3797,10 +3789,7 @@ fn project_mesh_bodies(
                     ctx,
                     &entry.name,
                     cause,
-                    crate::loss::give_up_error(
-                        cause,
-                        format_args!("F3D mesh bodies could not be decoded: {e}"),
-                    ),
+                    cause.error(format!("F3D mesh bodies could not be decoded: {e}")),
                 )?);
             }
             if given_up.len() == before {
@@ -4763,11 +4752,9 @@ fn decode_result(
     })
 }
 
-/// Commits each given-up part whose stub the document does not hold yet, and
-/// returns the loss of each part it commits. A part whose stub the document
-/// holds is a span already given up, as when two directory entries name one
-/// stored span: it adds no stub and no loss. The stub of an archive entry
-/// links to the product definition of the file that holds the archive.
+/// Commits the given-up parts and returns their losses. The stub of an
+/// archive entry links to the product definition of the file that holds the
+/// archive.
 pub(crate) fn commit_parts(
     ctx: &DecodeContext<'_>,
     parts: impl IntoIterator<Item = GivenUpPart>,
@@ -4775,18 +4762,11 @@ pub(crate) fn commit_parts(
     fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let owner = file_definition(&ir.model).map(cadmpeg_ir::ids::Identity::from);
-    let mut losses = Vec::new();
-    for part in parts {
-        if fidelity.retained_record(part.id().as_str()).is_some() {
-            continue;
-        }
-        let part = match &owner {
-            Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
-            _ => part,
-        };
-        losses.push(part.commit(ctx, ir, fidelity)?);
-    }
-    Ok(losses)
+    let parts = parts.into_iter().map(|part| match &owner {
+        Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
+        _ => part,
+    });
+    GivenUpPart::commit_all(parts, ctx, ir, fidelity)
 }
 
 /// The definition the decoded file holds at its top: the prototype of its
@@ -5090,8 +5070,9 @@ fn finish_annotations(
     macro_rules! note_family {
         ($family:expr, $tag:literal) => {{
             let rows = &$family;
-            let chunk = rows.len().div_ceil(cadmpeg_core::parallelism()).max(4096);
-            let parts = crate::scoped::ordered(rows.len().div_ceil(chunk), |index| {
+            let workers = cadmpeg_core::parallelism();
+            let chunk = rows.len().div_ceil(workers).max(4096);
+            let parts = Schedule::at_once(workers).map(rows.len().div_ceil(chunk), |index| {
                 let mut local = AnnotationBuilder::new();
                 for entity in &rows[index * chunk..rows.len().min((index + 1) * chunk)] {
                     let key = cadmpeg_ir::ids::Identity::new(&entity.id)
@@ -6177,12 +6158,7 @@ impl SelectedBreps {
                     "F3D BREP entry: it stores no kernel stream header",
                 ),
             };
-            let given_up = scan.give_up_entry(
-                ctx,
-                &candidate.name,
-                cause,
-                crate::loss::give_up_error(cause, reason),
-            )?;
+            let given_up = scan.give_up_entry(ctx, &candidate.name, cause, cause.error(reason))?;
             return Ok(ModelStream {
                 outcome: ModelBrepOutcome::Failed {
                     stream: candidate.name.clone(),

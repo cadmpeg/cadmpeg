@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::history_records::fast_map::FastMap;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
@@ -210,8 +211,6 @@ type ScopeWalkData = Option<(
     bool,
 )>;
 
-type BatchSlot = Result<ScopeWalkData, CodecError>;
-
 /// One scope's pick-resolution inputs for [`resolve_batch_with_base`].
 pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
@@ -289,32 +288,15 @@ pub(crate) fn walk_batch_with_base(
         buckets[scope_idx].push((feature, stream, scope_record_index));
     }
 
-    let mut out_slots: Vec<Option<BatchSlot>> = (0..requests.len()).map(|_| None).collect();
-    let tasks: Vec<_> = requests
+    let tasks = requests
         .iter()
         .zip(metas)
         .zip(buckets)
-        .zip(out_slots.iter_mut())
-        .map(|(((request, meta), owned), slot)| {
-            std::sync::Mutex::new(Some((request, meta, owned, slot)))
-        })
+        .map(|((request, meta), owned)| (request, meta, owned))
         .collect();
-    let next_task = std::sync::atomic::AtomicUsize::new(0);
-    let run_worker = || loop {
-        let idx = next_task.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let Some(cell) = tasks.get(idx) else {
-            break;
-        };
-        let Some((request, meta, owned, slot)) = cell
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        else {
-            continue;
-        };
+    let walked = Schedule::at_once(helpers + 1).map_owned(tasks, |(request, meta, owned)| {
         let Some(meta) = meta else {
-            *slot = Some(Ok(None));
-            continue;
+            return Ok(None);
         };
         let Some(states) = ScopeStates::build(
             geometry,
@@ -324,8 +306,7 @@ pub(crate) fn walk_batch_with_base(
             meta,
             Some(base),
         ) else {
-            *slot = Some(Ok(None));
-            continue;
+            return Ok(None);
         };
         let mut local_marks = Vec::new();
         let mut local_losses = Vec::new();
@@ -381,49 +362,34 @@ pub(crate) fn walk_batch_with_base(
         };
         let mut local_refreshed = Vec::new();
         let mut local_offset_parents = Vec::new();
-        let mut err = None;
         for (feature, stream, scope_record_index) in owned {
-            match walk_feature_in_scope(
+            if let Some((feature_id, selected, resolved_offset_parent)) = walk_feature_in_scope(
                 feature,
                 stream,
                 scope_record_index,
                 &walk_env,
                 &mut local_marks,
                 &mut local_losses,
-            ) {
-                Ok(Some((feature_id, selected, resolved_offset_parent))) => {
-                    if resolved_offset_parent {
-                        local_offset_parents.push(feature_id.clone());
-                    }
-                    local_refreshed.push((feature_id, selected));
+            )? {
+                if resolved_offset_parent {
+                    local_offset_parents.push(feature_id.clone());
                 }
-                Ok(None) => {}
-                Err(error) => {
-                    err = Some(error);
-                    break;
-                }
+                local_refreshed.push((feature_id, selected));
             }
         }
-        *slot = Some(match err {
-            Some(error) => Err(error),
-            None => Ok(Some((
-                local_marks,
-                local_losses,
-                local_refreshed,
-                local_offset_parents,
-                needs_sketch_derivation,
-            ))),
-        });
-    };
-    cadmpeg_core::parallelism::join_pool(helpers.min(tasks.len() - 1), &run_worker, run_worker);
-
-    let mut outcomes = Vec::with_capacity(requests.len());
-    for slot in out_slots {
-        let data =
-            slot.ok_or_else(|| CodecError::malformed("parallel scope pick walk skipped a scope"))??;
-        outcomes.push(ScopePickOutcome { data });
-    }
-    Ok(Some(outcomes))
+        Ok(Some((
+            local_marks,
+            local_losses,
+            local_refreshed,
+            local_offset_parents,
+            needs_sketch_derivation,
+        )))
+    });
+    walked
+        .into_iter()
+        .map(|data| Ok(ScopePickOutcome { data: data? }))
+        .collect::<Result<Vec<_>, CodecError>>()
+        .map(Some)
 }
 
 /// Apply one [`ScopePickOutcome`] onto `marks` and `losses` in exact request
@@ -676,16 +642,6 @@ fn walk_feature_in_scope(
     }
 }
 
-type WalkChunkResult = Result<
-    (
-        Vec<Mark>,
-        Vec<LossNote>,
-        Vec<(FeatureId, exactness::Selected)>,
-        Vec<FeatureId>,
-    ),
-    CodecError,
->;
-
 fn resolve_inner(
     ir: &mut CadIr,
     shared_base: Option<&SharedBaseGeometry>,
@@ -909,73 +865,35 @@ fn resolve_inner(
     if owned.len() >= 32 && helpers >= 1 {
         let workers = (helpers + 1).min(owned.len());
         let chunk_len = owned.len().div_ceil(workers);
-        let mut chunks = Vec::with_capacity(workers);
-        let mut rest = owned.as_mut_slice();
-        while !rest.is_empty() {
-            let take = chunk_len.min(rest.len());
-            let (head, tail) = rest.split_at_mut(take);
-            chunks.push(head);
-            rest = tail;
-        }
-        let next_chunk = std::sync::atomic::AtomicUsize::new(0);
-        let mut out_slots: Vec<Option<WalkChunkResult>> = (0..chunks.len()).map(|_| None).collect();
-        let tasks: Vec<_> = chunks
-            .into_iter()
-            .zip(out_slots.iter_mut())
-            .map(|(chunk, slot)| std::sync::Mutex::new(Some((chunk, slot))))
-            .collect();
-        let run_worker = || loop {
-            let idx = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(cell) = tasks.get(idx) else {
-                break;
-            };
-            let Some((chunk, slot)) = cell
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-            else {
-                continue;
-            };
+        let chunks = owned.chunks_mut(chunk_len).collect();
+        let walked = Schedule::at_once(workers).map_owned(chunks, |chunk| {
             let mut local_marks = Vec::new();
             let mut local_losses = Vec::new();
             let mut local_refreshed = Vec::new();
             let mut local_offset_parents = Vec::new();
-            let mut err = None;
-            for (feature, stream, scope_record_index) in chunk.iter_mut() {
-                match walk_one(
+            for (feature, stream, scope_record_index) in chunk {
+                if let Some((feature_id, selected, resolved_offset_parent)) = walk_one(
                     feature,
                     stream,
                     *scope_record_index,
                     &mut local_marks,
                     &mut local_losses,
-                ) {
-                    Ok(Some((feature_id, selected, resolved_offset_parent))) => {
-                        if resolved_offset_parent {
-                            local_offset_parents.push(feature_id.clone());
-                        }
-                        local_refreshed.push((feature_id, selected));
+                )? {
+                    if resolved_offset_parent {
+                        local_offset_parents.push(feature_id.clone());
                     }
-                    Ok(None) => {}
-                    Err(error) => {
-                        err = Some(error);
-                        break;
-                    }
+                    local_refreshed.push((feature_id, selected));
                 }
             }
-            *slot = Some(match err {
-                Some(error) => Err(error),
-                None => Ok((
-                    local_marks,
-                    local_losses,
-                    local_refreshed,
-                    local_offset_parents,
-                )),
-            });
-        };
-        cadmpeg_core::parallelism::join_pool(helpers.min(tasks.len() - 1), &run_worker, run_worker);
-        for slot in out_slots {
-            let (local_marks, local_losses, local_refreshed, local_offset_parents) = slot
-                .ok_or_else(|| CodecError::malformed("parallel feature walk skipped a chunk"))??;
+            Ok::<_, CodecError>((
+                local_marks,
+                local_losses,
+                local_refreshed,
+                local_offset_parents,
+            ))
+        });
+        for chunk in walked {
+            let (local_marks, local_losses, local_refreshed, local_offset_parents) = chunk?;
             marks.extend(local_marks);
             losses.extend(local_losses);
             refreshed.extend(local_refreshed);

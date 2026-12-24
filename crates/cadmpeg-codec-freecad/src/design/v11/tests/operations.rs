@@ -13,7 +13,7 @@ const EPS_ANGLE_LOOSE: f64 = 1.0e-9;
 const EPS_ANGLE: f64 = 1.0e-12;
 
 #[test]
-fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
+fn native_features_keep_their_values_and_charge_an_unheld_support() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::StoredOrigin;
     use cadmpeg_ir::design::names::CodecName;
@@ -24,7 +24,7 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4"><Object type="PartDesign::FeatureBase" name="Base"/><Object type="PartDesign::SubShapeBinder" name="Bind"/><Object type="PartDesign::SubShapeBinder" name="External"/><Object type="Part::ImportStep" name="Import"/></Objects>
 <ObjectData Count="4">
-<Object name="Base"><Properties Count="7"><Property name="Length" type="App::PropertyLength"><Float value="12"/></Property><Property name="Enabled" type="App::PropertyBool"><Bool value="true"/></Property><Property name="LabelText" type="App::PropertyString"><String value=" "/></Property><Property name="CustomWidth" type="App::PropertyLength"><Float value="3"/></Property><Property name="CustomAngle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Unsupported" type="App::PropertyArea"><Float value="5"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="6 mm * 2"/></ExpressionEngine></Property></Properties></Object>
+<Object name="Base"><Properties Count="10"><Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="2"/></Property><Property name="Cuts" type="App::PropertyIntegerList"><IntegerList count="2"><I v="3"/><I v="5"/></IntegerList></Property><Property name="Short" type="App::PropertyIntegerList"><IntegerList count="2"><I v="3"/></IntegerList></Property><Property name="Length" type="App::PropertyLength"><Float value="12"/></Property><Property name="Enabled" type="App::PropertyBool"><Bool value="true"/></Property><Property name="LabelText" type="App::PropertyString"><String value=" "/></Property><Property name="CustomWidth" type="App::PropertyLength"><Float value="3"/></Property><Property name="CustomAngle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Unsupported" type="App::PropertyArea"><Float value="5"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="6 mm * 2"/></ExpressionEngine></Property></Properties></Object>
 <Object name="Bind"><Properties Count="4"><Property name="Support" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink name="Base" sub="Edge1"/></XLinkSubList></Property><Property name="Offset" type="App::PropertyFloat"><Float value="-2.5"/></Property><Property name="Fuse" type="App::PropertyBool"><Bool value="true"/></Property><Property name="MakeFace" type="App::PropertyBool"><Bool value="false"/></Property></Properties></Object>
 <Object name="External"><Properties Count="1"><Property name="Support" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink file="external.FCStd" name="Part" sub="Face1"/></XLinkSubList></Property></Properties></Object>
 <Object name="Import"><Properties Count="1"><Property name="FileName" type="App::PropertyString"><String value="source.step"/></Property></Properties></Object>
@@ -84,6 +84,13 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     );
     assert!(!base.contains_key("fcstd:Unsupported"));
     assert_eq!(
+        json::to_value(&base["fcstd:Axis"]).unwrap(),
+        json::json!({"kind": "vector", "value": {"x": 0.0, "y": 0.0, "z": 2.0}})
+    );
+    let cut = |count| NativeOption::Integer(Dimension::Literal(count));
+    assert_eq!(base["fcstd:Cuts"], NativeOption::List(vec![cut(3), cut(5)]));
+    assert!(!base.contains_key("fcstd:Short"));
+    assert_eq!(
         base["fcstd:CustomWidth"],
         NativeOption::Length(Dimension::Literal(
             cadmpeg_ir::scalar::Length::new(3.0).unwrap()
@@ -131,7 +138,11 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     let omitted_code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
         .note("")
         .code;
-    for (name, missing) in [("#Base", "Unsupported"), ("#External", "binder support")] {
+    for (name, missing) in [
+        ("#Base", "Unsupported"),
+        ("#Base", "Short"),
+        ("#External", "binder support"),
+    ] {
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == omitted_code
                 && loss.message.contains(feature(name).id.as_str())

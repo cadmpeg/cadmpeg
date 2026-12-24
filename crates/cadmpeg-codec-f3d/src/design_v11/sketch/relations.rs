@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPattern, SketchPatternAxis, SketchPatternDirection, SketchPatternInstance,
     SketchPatternLayout, SketchPolygon, SketchRelation, SketchSpace,
 };
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
@@ -860,11 +860,7 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
     } = kind
     {
         for (name, value) in native_properties {
-            let value = match NonBlankString::new(value.clone()) {
-                Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
-                None => BlankText::new(value.clone()).map(NativeOption::Blank),
-            };
-            insert(&mut options, name, value);
+            insert(&mut options, name, Some(NativeOption::text(value.as_str())));
         }
         stored_options(*native_state, operands, &mut options);
     }

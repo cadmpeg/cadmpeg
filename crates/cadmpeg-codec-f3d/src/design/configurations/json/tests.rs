@@ -23,7 +23,19 @@ fn configuration_json_nested_values_refuse_depth_limit() {
         b"[[null]]",
         policy,
         ResourceDimension::RecursionDepth,
-        "f3d configuration JSON depth",
+        "parse F3D configuration JSON",
+    );
+}
+
+#[test]
+fn configuration_json_tree_storage_refuses_the_expanded_byte_limit() {
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_decompressed_bytes_total = 1024;
+    refuse(
+        b"[null]",
+        policy,
+        ResourceDimension::DecompressedBytes,
+        "parse F3D configuration JSON",
     );
 }
 

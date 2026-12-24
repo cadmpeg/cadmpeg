@@ -17,7 +17,6 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
@@ -50,13 +49,9 @@ use crate::container::{OpaqueRecord, Scan};
 use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::RhinoLossCode;
 use crate::objects::{ObjectDescriptor, ObjectRecord, UserdataDescriptor};
+use crate::retention::{self, SourceRetention};
 use crate::settings::MillimeterScale;
 use crate::views::layouts::Layouts;
-
-/// Maximum bytes retained for one Rhino object record.
-pub(crate) const RETAINED_RECORD_CAP: usize = 16 * 1024 * 1024;
-/// Maximum bytes retained across all Rhino object records in one document.
-pub(crate) const RETAINED_DOCUMENT_CAP: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
 enum CandidateError {
@@ -363,8 +358,7 @@ pub(crate) struct DecodeContext<'a> {
     annotations: cadmpeg_ir::Annotations,
     opaque_records: Vec<UnknownRecord>,
     statuses: Vec<Option<GeometryOutcome>>,
-    retained_bytes: usize,
-    retention_limits: [usize; 2],
+    retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
     geometry_transferred: bool,
     /// Transactional report buckets produced by semantic decode phases.
@@ -435,8 +429,7 @@ impl<'a> DecodeContext<'a> {
             annotations: cadmpeg_ir::Annotations::default(),
             opaque_records: Vec::new(),
             statuses: Vec::new(),
-            retained_bytes: 0,
-            retention_limits: [RETAINED_RECORD_CAP, RETAINED_DOCUMENT_CAP],
+            retention: SourceRetention::new(),
             mesh_budget: crate::mesh::MeshBudget::new(),
             geometry_transferred: false,
             report,
@@ -476,11 +469,10 @@ impl<'a> DecodeContext<'a> {
         record: usize,
         document: usize,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        self.retention_limits = [record, document];
+        self.retention = SourceRetention::within(record, document);
         self.session.replace_unknowns(Vec::new())?;
         self.opaque_records.clear();
         self.statuses.clear();
-        self.retained_bytes = 0;
         self.retain_object_records()?;
         self.retain_opaque_records()
     }
@@ -2471,8 +2463,8 @@ impl<'a> DecodeContext<'a> {
             format!("decoded {decoded}/{total} Rhino object records; retained metadata/digests for {} \
              records and complete bytes for {byte_records}; document cap {} bytes, per-record cap {} bytes",
             self.session.unknowns().len(),
-            RETAINED_DOCUMENT_CAP,
-            RETAINED_RECORD_CAP)
+            retention::DOCUMENT_CAP,
+            retention::RECORD_CAP)
         } else {
             format!(
                 "decoded {decoded}/{total} Rhino object records; retained metadata/digests for {} \
@@ -2480,8 +2472,8 @@ impl<'a> DecodeContext<'a> {
              document cap {} bytes, per-record cap {} bytes",
                 self.session.unknowns().len(),
                 self.opaque_records.len(),
-                RETAINED_DOCUMENT_CAP,
-                RETAINED_RECORD_CAP
+                retention::DOCUMENT_CAP,
+                retention::RECORD_CAP
             )
         };
         let notes = vec![note];
@@ -2666,29 +2658,13 @@ impl<'a> DecodeContext<'a> {
         id: UnknownId,
         range: std::ops::Range<usize>,
     ) -> Result<UnknownRecord, cadmpeg_core::CodecError> {
-        let bytes = &self.scan.data[range.clone()];
-        let byte_len = cadmpeg_core::decode::u64_from_index(bytes.len());
-        let retained_end = self.retained_bytes.checked_add(bytes.len()).filter(|end| {
-            bytes.len() <= self.retention_limits[0] && *end <= self.retention_limits[1]
-        });
-        let offset = cadmpeg_core::decode::u64_from_index(range.start);
-        match retained_end {
-            Some(end) => {
-                self.expand
-                    .ctx()
-                    .retain_bytes(byte_len, "Rhino source record bytes")?;
-                let data = bytes.to_vec();
-                self.retained_bytes = end;
-                Ok(UnknownRecord::retained(id, offset, data, Vec::new()))
-            }
-            None => Ok(UnknownRecord::unavailable(
-                id,
-                offset,
-                byte_len,
-                sha256_hex(bytes),
-                Vec::new(),
-            )),
-        }
+        self.retention.record(
+            self.expand.ctx(),
+            id,
+            self.scan.data,
+            range,
+            "Rhino source record bytes",
+        )
     }
 
     fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {

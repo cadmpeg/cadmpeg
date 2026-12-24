@@ -8,6 +8,8 @@
 pub(crate) mod ol;
 pub(crate) mod pvs;
 
+use cadmpeg_core::decode::test_support::with_decode_context_over;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_test_support::zip_fixture::crc32;
 use cadmpeg_test_support::zip_fixture::{deflate_stored_block, stored_archive};
 
@@ -22,6 +24,21 @@ pub(crate) const PVS_0304: &[u8] = b"PV-PVS0304\0synthetic structure body";
 pub(crate) const OL_08: &[u8] = b"DIV-OL08BL\0synthetic geometry body";
 /// A geometry member with the `DIV-OL09BL` signature.
 pub(crate) const OL_09: &[u8] = b"DIV-OL09BL\0synthetic geometry body";
+
+/// The bytes one expansion may give under [`with_expansion_limit`].
+pub(crate) const EXPANSION_LIMIT: usize = 1024;
+
+/// Runs `run` in a session whose one expansion may give [`EXPANSION_LIMIT`]
+/// bytes.
+pub(crate) fn with_expansion_limit<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    with_decode_context_over(
+        &[],
+        |policy| {
+            policy.limits.max_decompressed_bytes_per_expand = u64_from_index(EXPANSION_LIMIT);
+        },
+        run,
+    )
+}
 
 /// `plain` as one GZIP member (RFC 1952) whose DEFLATE body is stored
 /// blocks of at most 65535 bytes, so the bytes depend on no compressor.

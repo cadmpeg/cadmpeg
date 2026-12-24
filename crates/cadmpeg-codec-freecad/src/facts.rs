@@ -14,7 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{BlankText, NativeOption};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
@@ -211,7 +211,8 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             if self.consumed.contains(name) || property.is_transient() || states_nothing(property) {
                 continue;
             }
-            match codec_name(name).zip(option(property)) {
+            let value = option(property).filter(|_| !is_picture(property));
+            match codec_name(name).zip(value) {
                 Some((key, value)) => place(name, key, value),
                 None => self.unstated.push(name.to_owned()),
             }
@@ -238,6 +239,11 @@ fn is_link_type(type_name: &str) -> bool {
 
 pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
+}
+
+/// The `Symbol` of a drawing symbol is a picture, not a text.
+fn is_picture(property: &PropertyRecord) -> bool {
+    property.name == "Symbol" && property.type_name == "App::PropertyString"
 }
 
 /// An expression table with no expression.
@@ -318,17 +324,10 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     }
 }
 
-pub(crate) fn text_option(text: &str) -> Option<NativeOption> {
-    match NonBlankString::new(text.to_owned()) {
-        Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
-        None => BlankText::new(text.to_owned()).map(NativeOption::Blank),
-    }
-}
-
-/// The value of a property whose meaning no member has. A length is in
+/// The value of a property as an option. A length is in
 /// millimetres and an angle, which the source stores in degrees, in radians.
-/// A link is a list of object names. `Symbol` is a picture, not a text.
-fn option(property: &PropertyRecord) -> Option<NativeOption> {
+/// A link is a list of object names.
+pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
     if is_link_type(kind) {
         let mut names = Vec::new();
@@ -337,7 +336,7 @@ fn option(property: &PropertyRecord) -> Option<NativeOption> {
                 return None;
             }
             for name in link_names(link) {
-                names.push(text_option(&name)?);
+                names.push(NativeOption::text(name));
             }
         }
         return Some(NativeOption::List(names));
@@ -352,13 +351,13 @@ fn option(property: &PropertyRecord) -> Option<NativeOption> {
             text.parse().ok()?,
         )?)))
     };
-    let items = |tag: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
+    let items = |tag: &str, attribute: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
         let (root, values) = property.values().split_first()?;
         let count: usize = root.attributes.get("count")?.parse().ok()?;
         let items = values
             .iter()
             .filter(|value| value.tag == tag)
-            .map(|value| of(value.attributes.get("value")?))
+            .map(|value| of(value.attributes.get(attribute)?))
             .collect::<Option<Vec<_>>>()?;
         (items.len() == count).then_some(NativeOption::List(items))
     };
@@ -382,17 +381,17 @@ fn option(property: &PropertyRecord) -> Option<NativeOption> {
         "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
             real(attribute(property, "Float")?)
         }
-        "App::PropertyString" | "App::PropertyFont" | "App::PropertyUUID"
-            if property.name != "Symbol" =>
-        {
+        "App::PropertyString"
+        | "App::PropertyFont"
+        | "App::PropertyUUID"
+        | "App::PropertyFile"
+        | "App::PropertyFileIncluded"
+        | "App::PropertyPath"
+        | "App::PropertyPersistentObject" => {
             let tag = property.values().first()?.tag.as_str();
-            text_option(attribute(property, tag)?)
+            Some(NativeOption::text(attribute(property, tag)?))
         }
-        "App::PropertyFile" | "App::PropertyPath" => {
-            let tag = property.values().first()?.tag.as_str();
-            text_option(attribute(property, tag)?)
-        }
-        "App::PropertyVector" | "App::PropertyDirection" => {
+        "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
             let vector = vector_value(property.values().first()?)?;
             let [x, y, z] = vector.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
@@ -404,8 +403,10 @@ fn option(property: &PropertyRecord) -> Option<NativeOption> {
             let value = property.values().first()?;
             integer(value.attributes.get("value")?)
         }
-        "App::PropertyStringList" => items("String", &text_option),
-        "App::PropertyIntegerList" => items("I", &integer),
+        "App::PropertyStringList" => items("String", "value", &|text: &str| {
+            Some(NativeOption::text(text))
+        }),
+        "App::PropertyIntegerList" => items("I", "v", &integer),
         _ => None,
     }
 }

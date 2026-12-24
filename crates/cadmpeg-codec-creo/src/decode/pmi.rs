@@ -447,7 +447,7 @@ fn give_up_neutral(
             .contained_in(cadmpeg_ir::ids::Identity::from(section))
             .digest_only(),
         cause,
-        super::give_up_error(cause, why),
+        cause.error(why),
     )
 }
 

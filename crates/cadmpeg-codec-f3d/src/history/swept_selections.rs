@@ -3,6 +3,7 @@
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
 use crate::history_records::fast_map::FastMap;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::{HashMap, HashSet};
 
@@ -146,11 +147,10 @@ pub(crate) fn read(
             .trimmed
             .region(sources.entities, sketch, outer, holes)
     };
-    let resolved_pending: Vec<Option<SketchRegion>> = if pending.len() >= 16 {
-        crate::scoped::ordered(pending.len(), resolve_pending)
-    } else {
-        (0..pending.len()).map(resolve_pending).collect()
-    };
+    let resolved_pending: Vec<Option<SketchRegion>> =
+        Schedule::at_once(cadmpeg_core::parallelism())
+            .when(pending.len() >= 16)
+            .map(pending.len(), resolve_pending);
     for (scope, prof, axis, inferred, face_pick) in staged {
         let prof = prof.and_then(|staged| match staged {
             StagedProfile::Ready(prof) => Some(prof),

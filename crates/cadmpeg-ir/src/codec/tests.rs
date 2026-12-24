@@ -381,7 +381,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
         ));
         crate::design::projection::project_layer(
             ctx,
-            "test",
+            &cadmpeg_core::codec_id!("test"),
             &mut decoded.ir,
             &mut decoded.body.losses,
             |ir, _| {

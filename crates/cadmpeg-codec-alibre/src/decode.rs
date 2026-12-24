@@ -15,7 +15,7 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::DecodeParts;
+use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 
 use crate::autograph::Autograph;
 use crate::container::{
@@ -166,10 +166,12 @@ pub(crate) fn decode_part_with_datums<'a>(
     if let Some(note) = container.undecoded_streams_loss(ctx, parameters_carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
-    for part in withheld {
-        let note = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
-        decoded.body.losses.push(note);
-    }
+    decoded.body.losses.extend(GivenUpPart::commit_all(
+        withheld,
+        ctx,
+        &mut decoded.ir,
+        &mut decoded.source_fidelity,
+    )?);
     Ok(decoded)
 }
 

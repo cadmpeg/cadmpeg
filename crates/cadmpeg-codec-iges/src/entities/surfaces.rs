@@ -1310,7 +1310,6 @@ fn indicator_orientation(
     }
 }
 
-const TYPE128_PARALLEL_THRESHOLD: usize = 64;
 const TYPE128_CHUNK: usize = 16;
 
 struct StagedType128 {
@@ -3174,25 +3173,11 @@ pub(super) fn project(
             }
             Ok(())
         };
-    if type128_entries.len() < TYPE128_PARALLEL_THRESHOLD {
-        for entry in type128_entries {
-            let (entry_losses, staged) =
-                stage_type128_entry(entry, &entries, &records, global, ctx)?;
-            commit_type128(entry_losses, staged)?;
-        }
-    } else {
-        let chunks: Vec<&[&DirectoryEntry]> = type128_entries.chunks(TYPE128_CHUNK).collect();
-        let results = ctx.map_ordered(&chunks, |ctx, chunk| {
-            chunk
-                .iter()
-                .map(|entry| stage_type128_entry(entry, &entries, &records, global, ctx))
-                .collect::<Result<Vec<_>, CodecError>>()
-        });
-        for chunk_result in results {
-            for (entry_losses, staged) in chunk_result? {
-                commit_type128(entry_losses, staged)?;
-            }
-        }
+    let staged = ctx.try_map_chunks(&type128_entries, TYPE128_CHUNK, |ctx, entry| {
+        stage_type128_entry(entry, &entries, &records, global, ctx)
+    })?;
+    for (entry_losses, staged) in staged {
+        commit_type128(entry_losses, staged)?;
     }
 
     // No `ModelIndex` can be hoisted out of this loop: every accepted offset

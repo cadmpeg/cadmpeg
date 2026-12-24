@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, Product, View};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -606,10 +607,12 @@ fn decode_result(
     }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,
@@ -2424,21 +2427,11 @@ fn collect_display_sections_with_workers<'s>(
     max_workers: usize,
 ) -> Result<CollectedDisplaySections<'s>, CodecError> {
     let sections: Vec<_> = scan.sections().collect();
-    let workers = max_workers.min(sections.len());
-    let mut display_sections = if workers > 1 && sections.len() >= 4 {
-        ctx.fork_prefix(workers, &sections, |fork_ctx, &section| {
-            crate::tessellation::section_display_faces(fork_ctx, section)
-                .ok()
-                .map(|faces| (section, faces))
-        })
-    } else {
-        Vec::new()
-    };
-    for &section in &sections[display_sections.len()..] {
+    let schedule = Schedule::at_once(max_workers).when(sections.len() >= 4);
+    ctx.try_map_ordered_with(schedule, &sections, |ctx, &section| {
         let faces = crate::tessellation::section_display_faces(ctx, section)?;
-        display_sections.push((section, faces));
-    }
-    Ok(display_sections)
+        Ok((section, faces))
+    })
 }
 
 fn display_binding_channels(
@@ -2658,46 +2651,23 @@ fn push_display_meshes_with_schedule(
             let face_intervals = classes
                 .as_deref()
                 .map(crate::tessellation::FaceTessIntervals::from_classes);
-            let ordered = schedule.ordered(
-                display_faces.len(),
-                |index| {
-                    let key = crate::tessellation::display_face_key(
+            let keyed = schedule.map(display_faces.len(), |index| {
+                let key =
+                    crate::tessellation::display_face_key(display.payload(), &display_faces, index);
+                let verdict = face_intervals.as_ref().map(|intervals| {
+                    crate::tessellation::persistent_join_verdict_indexed(
                         display.payload(),
                         &display_faces,
                         index,
-                    );
-                    let verdict = face_intervals.as_ref().map(|intervals| {
-                        crate::tessellation::persistent_join_verdict_indexed(
-                            display.payload(),
-                            &display_faces,
-                            index,
-                            intervals,
-                        )
-                    });
-                    (key, verdict)
-                },
-                || Some(()),
-                |(), index| {
-                    let key = crate::tessellation::display_face_key(
-                        display.payload(),
-                        &display_faces,
-                        index,
-                    );
-                    let verdict = face_intervals.as_ref().map(|intervals| {
-                        crate::tessellation::persistent_join_verdict_indexed(
-                            display.payload(),
-                            &display_faces,
-                            index,
-                            intervals,
-                        )
-                    });
-                    (key, verdict)
-                },
-            );
+                        intervals,
+                    )
+                });
+                (key, verdict)
+            });
             let mut face_keys = Vec::with_capacity(display_faces.len());
             let mut join_verdicts =
                 Vec::with_capacity(if has_refs { display_faces.len() } else { 0 });
-            for (key, verdict) in ordered.serial.into_iter().chain(ordered.parallel) {
+            for (key, verdict) in keyed {
                 face_keys.push(key);
                 if let Some(verdict) = verdict {
                     join_verdicts.push(verdict);
@@ -4485,7 +4455,10 @@ fn project_design(
     })?;
     match result {
         Ok(mut projection) => {
-            cadmpeg_ir::design::projection::name_sketch_owners(&mut projection.design, "sldprt");
+            cadmpeg_ir::design::projection::name_sketch_owners(
+                &mut projection.design,
+                &cadmpeg_ir::codec_id!("sldprt"),
+            );
             ir.design = std::mem::take(&mut projection.design);
             if let Some(root) = projection.root.take() {
                 ir.model.product_definitions.push(root);

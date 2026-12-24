@@ -10,11 +10,13 @@
 //! `record.undecoded` where they conform and the decoder does not decode
 //! them. Nothing else in the document describes the failure.
 
+pub mod at_offset;
 pub mod outcome;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::text::CodecId;
 use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
@@ -69,6 +71,17 @@ impl Cause {
             | CodecError::UnsupportedDialect { .. }
             | CodecError::ResourceLimit(_) => Self::Undecoded,
             _ => self,
+        }
+    }
+
+    /// The error of a give-up of this cause with the text `why`: `Malformed`
+    /// for bytes that break the format, `NotImplemented` for a form without
+    /// a reading.
+    #[must_use]
+    pub fn error(self, why: impl Into<String>) -> CodecError {
+        match self {
+            Self::Unreadable => CodecError::Malformed(why.into()),
+            Self::Undecoded => CodecError::NotImplemented(why.into()),
         }
     }
 
@@ -420,6 +433,15 @@ enum PartBytes<'a> {
     Digest { byte_len: u64, sha256: Sha256Digest },
 }
 
+impl PartBytes<'_> {
+    fn byte_len(&self) -> u64 {
+        match self {
+            Self::Inline(bytes) | Self::DigestOnly(bytes) => u64_from_index(bytes.len()),
+            Self::Digest { byte_len, .. } => *byte_len,
+        }
+    }
+}
+
 impl<'a> Part<'a> {
     /// A part of `kind` whose bytes are `extent`, in the root stream of
     /// `codec`'s source, holding content of the classes in `holds`.
@@ -539,6 +561,24 @@ impl<'a> Part<'a> {
         let (byte_len, sha256) = Sha256Digest::digest_chunks(chunks);
         self.bytes = PartBytes::Digest { byte_len, sha256 };
         self
+    }
+
+    /// Adds to the part what `other`, a reading of the part with the same id,
+    /// states: the longer bytes, and all of its lists and consequences.
+    fn join(&mut self, other: Self) {
+        if other.bytes.byte_len() > self.bytes.byte_len() {
+            self.bytes = other.bytes;
+        }
+        self.name = self.name.take().or(other.name);
+        self.containing = self.containing.take().or(other.containing);
+        self.holds.extend(other.holds);
+        self.dropped.extend(other.dropped);
+        self.marked.extend(other.marked);
+        self.lost.extend(other.lost);
+        self.consequence = match (self.consequence.take(), other.consequence) {
+            (Some(stated), Some(added)) => Some(format!("{stated}; {added}")),
+            (stated, added) => stated.or(added),
+        };
     }
 
     /// The id of the part's stub, minted from codec, part kind, stream, and
@@ -1019,10 +1059,7 @@ impl GivenUpPart {
         let record = NativeRecord::from(&stub);
         if unknowns_contain(ir, record.id()) || fidelity.retained_record(stub.id.as_str()).is_some()
         {
-            return Err(CodecError::malformed(format_args!(
-                "given-up part {} is already present",
-                stub.id
-            )));
+            return Err(already_present(&stub.id));
         }
         ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
         fidelity.insert_retained_record(stub.id, retained)?;
@@ -1037,85 +1074,59 @@ impl GivenUpPart {
         Ok(loss)
     }
 
-    /// Commits every part, in order.
+    /// Commits every part, in order: one piece, one stub, one loss.
     ///
-    /// Losses stay in input order. Stubs of one codec enter its `unknowns`
-    /// arena in one merge, in the id order committing each part would leave.
-    /// On failure `ir` and `fidelity` are unchanged.
+    /// A part whose record the document or an earlier part of `parts` already
+    /// holds is that piece given up again: it adds no stub and no loss. Where
+    /// the held record of its id spans other source bytes, the part adds no
+    /// stub and keeps its loss. Losses stay in input order. Stubs of one codec
+    /// enter its `unknowns` arena in one merge, in the id order committing
+    /// each part would leave. On failure `ir` and `fidelity` are unchanged.
     ///
     /// # Errors
     ///
     /// A resource refusal for a stub's text, or [`CodecError::Malformed`] when
-    /// a stub or a retained record already holds one of the stub ids, including
-    /// a repeated id in `parts`.
+    /// a stub holds one of the ids and no retained record does.
     pub fn commit_all(
-        parts: Vec<Self>,
+        parts: impl IntoIterator<Item = Self>,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         fidelity: &mut SourceFidelity,
     ) -> Result<Vec<LossNote>, CodecError> {
-        struct Ready {
-            codec: cadmpeg_core::text::CodecId,
-            record: NativeRecord,
-            id: crate::ids::UnknownId,
-            retained: RetainedSourceRecord,
-            loss: LossNote,
-        }
-        let mut ready = Vec::with_capacity(parts.len());
-        let mut seen = std::collections::BTreeSet::new();
+        let mut losses = Vec::new();
+        let mut admitted = BTreeMap::<UnknownId, RetainedSourceRecord>::new();
+        let mut by_codec = BTreeMap::<CodecId, Vec<NativeRecord>>::new();
         for part in parts {
-            let GivenUpPart {
+            let Self {
                 codec,
                 stub,
                 retained,
                 loss,
                 ..
             } = part;
-            let codec = crate::native::namespace_codec(codec)?;
-            let record = NativeRecord::from(&stub);
-            if !seen.insert(record.id().to_owned())
-                || unknowns_contain(ir, record.id())
-                || fidelity.retained_record(stub.id.as_str()).is_some()
+            if let Some(held) = admitted
+                .get(&stub.id)
+                .or_else(|| fidelity.retained_record(stub.id.as_str()))
             {
-                return Err(CodecError::malformed(format_args!(
-                    "given-up part {} is already present",
-                    stub.id
-                )));
-            }
-            ready.push(Ready {
-                codec,
-                record,
-                id: stub.id,
-                retained,
-                loss,
-            });
-        }
-        for part in &ready {
-            ctx.retain_bytes(u64_from_index(part.record.text_len()), "given-up part stub")?;
-        }
-        let mut losses = Vec::with_capacity(ready.len());
-        let mut inserted: Vec<String> = Vec::with_capacity(ready.len());
-        let mut by_codec: std::collections::BTreeMap<
-            cadmpeg_core::text::CodecId,
-            Vec<NativeRecord>,
-        > = std::collections::BTreeMap::new();
-        for part in ready {
-            let Ready {
-                codec,
-                record,
-                id,
-                retained,
-                loss,
-            } = part;
-            if let Err(error) = fidelity.insert_retained_record(id.clone(), retained) {
-                for inserted_id in &inserted {
-                    fidelity.remove_retained_record(inserted_id);
+                if !same_bytes(held, &retained) {
+                    losses.push(loss);
                 }
-                return Err(error.into());
+                continue;
             }
-            inserted.push(id.as_str().to_owned());
+            let record = NativeRecord::from(&stub);
+            if unknowns_contain(ir, record.id()) {
+                return Err(already_present(&stub.id));
+            }
+            ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
+            by_codec
+                .entry(crate::native::namespace_codec(codec)?)
+                .or_default()
+                .push(record);
+            admitted.insert(stub.id, retained);
             losses.push(loss);
-            by_codec.entry(codec).or_default().push(record);
+        }
+        for (id, retained) in admitted {
+            fidelity.insert_retained_record(id, retained)?;
         }
         for (codec, incoming) in by_codec {
             let arena = ir
@@ -1128,6 +1139,17 @@ impl GivenUpPart {
         }
         Ok(losses)
     }
+}
+
+/// Whether two retained records span the same source bytes, kept or digested.
+fn same_bytes(held: &RetainedSourceRecord, given_up: &RetainedSourceRecord) -> bool {
+    held.offset() == given_up.offset()
+        && held.byte_len() == given_up.byte_len()
+        && held.sha256() == given_up.sha256()
+}
+
+fn already_present(id: &UnknownId) -> CodecError {
+    CodecError::malformed(format_args!("given-up part {id} is already present"))
 }
 
 fn unknowns_contain(ir: &CadIr, id: &str) -> bool {
@@ -1258,9 +1280,41 @@ pub trait DecodeParts: sealed::Sealed {
         cause: Cause,
         error: CodecError,
     ) -> Result<GivenUpPart, CodecError>;
+
+    /// Runs `read`, the decode of `part`, inside [`DecodeContext::run_part`].
+    /// A part that does not decode goes to `given_up` for `cause`, as
+    /// [`DecodeParts::give_up_part`] gives it up, and has no value.
+    ///
+    /// # Errors
+    ///
+    /// An error that is fatal to the session, or a resource refusal for the
+    /// retained bytes.
+    fn decode_part<T>(
+        &self,
+        part: Part<'_>,
+        cause: Cause,
+        given_up: &mut Vec<GivenUpPart>,
+        read: impl FnOnce() -> Result<T, CodecError>,
+    ) -> Result<Option<T>, CodecError>;
 }
 
 impl DecodeParts for DecodeContext<'_> {
+    fn decode_part<T>(
+        &self,
+        part: Part<'_>,
+        cause: Cause,
+        given_up: &mut Vec<GivenUpPart>,
+        read: impl FnOnce() -> Result<T, CodecError>,
+    ) -> Result<Option<T>, CodecError> {
+        match self.run_part(read)? {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                given_up.push(self.give_up_part(part, cause, error)?);
+                Ok(None)
+            }
+        }
+    }
+
     fn give_up_part(
         &self,
         part: Part<'_>,

@@ -17,6 +17,7 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -26,7 +27,6 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
@@ -56,16 +56,18 @@ pub(super) fn project(
     history: &History,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut design = ir.design.clone();
-    let mut raised = Vec::new();
-    match ctx.run_part(|| state(token, ir, definition, history, &mut design, &mut raised))? {
-        Ok(()) => {
+    project_layer(
+        ctx,
+        &cadmpeg_ir::codec_id!("nx"),
+        ir,
+        losses,
+        |ir, losses| {
+            let mut design = std::mem::take(&mut ir.design);
+            state(token, ir, definition, history, &mut design, losses)?;
             ir.design = design;
-            losses.append(&mut raised);
-        }
-        Err(error) => losses
-            .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),
-    }
+            Ok(())
+        },
+    )?;
     Ok(())
 }
 

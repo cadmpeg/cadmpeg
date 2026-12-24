@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned document structure and canonical arena ordering.
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -3595,48 +3596,15 @@ impl CadIr {
                 }
             }
         }
-        let count = jobs.len();
-        if count == 0 {
-            return Vec::new();
-        }
-        let mut order: Vec<usize> = (0..count).collect();
-        order.sort_unstable_by(|&a, &b| jobs[b].0.cmp(&jobs[a].0).then_with(|| a.cmp(&b)));
-        let slots: Vec<std::sync::Mutex<Option<ArenaRepeatedJob<'_>>>> = jobs
+        // The largest scans start first; the findings return in arena order.
+        let mut jobs = jobs.into_iter().enumerate().collect::<Vec<_>>();
+        jobs.sort_by_key(|(_, (len, _))| std::cmp::Reverse(*len));
+        let mut found = Schedule::at_once(workers).map_owned(jobs, |(at, (_, scan))| (at, scan()));
+        found.sort_unstable_by_key(|(at, _)| *at);
+        found
             .into_iter()
-            .map(|(_, job)| std::sync::Mutex::new(Some(job)))
-            .collect();
-        let results: Vec<std::sync::Mutex<Vec<RepeatedId>>> = (0..count)
-            .map(|_| std::sync::Mutex::new(Vec::new()))
-            .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let run = || loop {
-            let pos = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(&slot) = order.get(pos) else {
-                break;
-            };
-            let job = slots[slot]
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(job) = job {
-                let found = job();
-                if !found.is_empty() {
-                    *results[slot]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
-                }
-            }
-        };
-        let helpers = workers.min(count) - 1;
-        cadmpeg_core::parallelism::join_pool(helpers, &run, run);
-        let mut repeated = Vec::new();
-        for slot in results {
-            repeated.extend(
-                slot.into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-        }
-        repeated
+            .flat_map(|(_, repeated)| repeated)
+            .collect()
     }
 
     /// Whether every arena of the document's homes and native namespaces
@@ -3740,23 +3708,8 @@ impl CadIr {
                 ));
             }
         }
-        jobs.sort_unstable_by_key(|(len, _)| *len);
-        let count = jobs.len();
-        let jobs = std::sync::Mutex::new(jobs);
-        let sort = |_| {
-            let job = jobs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pop();
-            if let Some((_, run)) = job {
-                run();
-            }
-        };
-        cadmpeg_core::parallelism::Schedule {
-            workers,
-            serial_span: std::time::Duration::ZERO,
-        }
-        .ordered(count, sort, || Some(()), |(), at| sort(at));
+        jobs.sort_unstable_by_key(|(len, _)| std::cmp::Reverse(*len));
+        Schedule::at_once(workers).map_owned(jobs, |(_, sort)| sort());
     }
 
     /// Count arena rows and native loss tallies without running validation.

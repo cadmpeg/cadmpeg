@@ -77,6 +77,7 @@ use std::hash::BuildHasher;
 use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
 };
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
@@ -4442,7 +4443,8 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
             }
         }
     }
-    let ids = crate::history::map_headers(&blobs, |blob| {
+    let ids = Schedule::default().map(blobs.len(), |at| {
+        let blob = &blobs[at];
         if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
             return Some(states.clone());
         }

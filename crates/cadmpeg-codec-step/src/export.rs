@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::ops::Deref;
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
 #[cfg(test)]
@@ -416,17 +417,12 @@ fn step_triangle_index(index: u32) -> u64 {
 mod tests {
     #[test]
     fn helix_batch_keeps_later_fits_until_the_writer_requests_them() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-        let arena = DecodeArena::new();
-        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let mut batch = super::Helices::new();
         batch.pending = vec![("third", &3), ("second", &2), ("first", &1)];
-        let value = batch.fit(&context, "first", &1, 2, |&v| Ok(v)).unwrap();
+        let value = batch.fit("first", &1, 2, |&v| Ok(v)).unwrap();
         assert_eq!(value, 1);
         assert_eq!(batch.ready.len(), 1);
-        let second = batch
-            .fit(&context, "second", &2, 2, |_| panic!("refitted"))
-            .unwrap();
+        let second = batch.fit("second", &2, 2, |_| panic!("refitted")).unwrap();
         assert_eq!(second, 2);
         assert_eq!(batch.pending.len(), 1);
     }
@@ -644,30 +640,19 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
         }
     }
 
-    fn pre_fit_tail(
+    /// Fit the last `count` pending helices on up to `workers` threads.
+    fn fit_tail(
         &mut self,
-        context: &cadmpeg_core::decode::DecodeContext<'_>,
         workers: usize,
         count: usize,
         fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
     ) {
-        if workers < 2 || count == 0 || context.resource_refusal().is_some() {
-            return;
-        }
-        let split_at = if count < self.pending.len() {
-            self.pending.len() - count
-        } else {
-            0
-        };
-        let batch = self.pending.split_off(split_at);
-        let jobs: Vec<_> = batch.into_iter().rev().collect();
-        let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
-        for (&(name, _), fork) in jobs.iter().zip(forks) {
-            if !context.commit_fork(&fork) {
-                break;
-            }
-            self.ready.insert(name, fork.value);
-        }
+        let batch = self
+            .pending
+            .split_off(self.pending.len() - count.min(self.pending.len()));
+        let fitted = Schedule::at_once(workers).map(batch.len(), |at| fit(batch[at].1));
+        self.ready
+            .extend(batch.into_iter().map(|(name, _)| name).zip(fitted));
     }
 
     pub(super) fn peek(&self, id: &str) -> Option<&Result<T, HelixNurbsError>> {
@@ -676,23 +661,13 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
 
     fn fit(
         &mut self,
-        context: &cadmpeg_core::decode::DecodeContext<'_>,
         id: &str,
         helix: &H,
         workers: usize,
         fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
     ) -> Result<T, HelixNurbsError> {
         if self.ready.is_empty() && self.pending.last().is_some_and(|(next, _)| *next == id) {
-            let count = self.pending.len().min(workers);
-            let batch = self.pending.split_off(self.pending.len() - count);
-            let jobs: Vec<_> = batch.into_iter().rev().collect();
-            let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
-            for (&(name, _), fork) in jobs.iter().zip(forks) {
-                if !context.commit_fork(&fork) {
-                    break;
-                }
-                self.ready.insert(name, fork.value);
-            }
+            self.fit_tail(workers, workers, &fit);
         }
         self.ready.remove(id).unwrap_or_else(|| fit(helix))
     }
@@ -5209,14 +5184,14 @@ impl<'a> Builder<'a> {
         self.helix_surfaces.pending = walker.helix_surfaces;
         self.helix_curves.pending = walker.helix_curves;
         let tolerance = self.tables.ir.tolerances.linear;
-        self.helix_surfaces
-            .pre_fit_tail(self.context, workers, region_helix_surfaces, |h| {
-                helix_surface_nurbs(h, tolerance)
-            });
-        self.helix_curves
-            .pre_fit_tail(self.context, workers, region_helix_curves, |h| {
-                helix_nurbs(h, tolerance)
-            });
+        if workers > 1 && self.context.resource_refusal().is_none() {
+            self.helix_surfaces
+                .fit_tail(workers, region_helix_surfaces, |h| {
+                    helix_surface_nurbs(h, tolerance)
+                });
+            self.helix_curves
+                .fit_tail(workers, region_helix_curves, |h| helix_nurbs(h, tolerance));
+        }
         self.approximations
             .fit_requests_ahead_with_workers(&walker.requests, workers);
     }
@@ -5374,13 +5349,11 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         helix: &'a HelixSurfaceConstruction,
     ) -> Option<NurbsSurface> {
         self.settle_helix_fit(id, |builder, tolerance| {
-            builder.helix_surfaces.fit(
-                builder.context,
-                id,
-                helix,
-                cadmpeg_core::parallelism(),
-                |h| helix_surface_nurbs(h, tolerance),
-            )
+            builder
+                .helix_surfaces
+                .fit(id, helix, cadmpeg_core::parallelism(), |h| {
+                    helix_surface_nurbs(h, tolerance)
+                })
         })
     }
 
@@ -5399,13 +5372,11 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         helix: &'a HelixCurveConstruction,
     ) -> Option<NurbsCurve> {
         self.settle_helix_fit(id, |builder, tolerance| {
-            builder.helix_curves.fit(
-                builder.context,
-                id,
-                helix,
-                cadmpeg_core::parallelism(),
-                |h| helix_nurbs(h, tolerance),
-            )
+            builder
+                .helix_curves
+                .fit(id, helix, cadmpeg_core::parallelism(), |h| {
+                    helix_nurbs(h, tolerance)
+                })
         })
     }
 
@@ -5665,27 +5636,16 @@ impl Builder<'_> {
         };
 
         let workers = cadmpeg_core::parallelism();
-        let chunks = (workers > 1 && reachable_faces.len() >= 512).then(|| {
-            let chunk_size = reachable_faces.len().div_ceil(workers).max(64);
-            reachable_faces.chunks(chunk_size).collect::<Vec<_>>()
-        });
-        if let Some(chunks) = chunks.filter(|chunks| chunks.len() > 1) {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let work = || loop {
-                let idx = next.fetch_add(1, Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                for &face in *chunk {
+        let chunks = reachable_faces
+            .chunks(reachable_faces.len().div_ceil(workers).max(64))
+            .collect::<Vec<_>>();
+        Schedule::at_once(workers)
+            .when(reachable_faces.len() >= 512)
+            .map(chunks.len(), |at| {
+                for &face in chunks[at] {
                     visit_face(face);
                 }
-            };
-            cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &work, work);
-        } else {
-            for &face in &reachable_faces {
-                visit_face(face);
-            }
-        }
+            });
 
         let omitted_bodies = self
             .ir

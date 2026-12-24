@@ -147,19 +147,18 @@ pub(crate) fn decode(
     for (id, classes) in ids.iter().zip(classes) {
         source_fidelity.mark_untyped(id.as_str(), classes)?;
     }
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
-    for part in build::report_coverage::give_up_unread_section_rows(ctx, &scan)? {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    given_up.extend(build::report_coverage::give_up_unread_section_rows(
+        ctx, &scan,
+    )?);
     for expansion in &scan.framing.expansion_losses {
-        let part = give_up_unexpanded_section(ctx, &scan, expansion)?;
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
+        given_up.push(give_up_unexpanded_section(ctx, &scan, expansion)?);
     }
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,
@@ -201,14 +200,5 @@ fn give_up_unexpanded_section(
         crate::loss::CreoLossCode::CompressedSectionUnexpanded.kind(),
         expansion.message
     );
-    ctx.give_up_part(part, expansion.cause, give_up_error(expansion.cause, why))
-}
-
-/// The error a give-up of `cause` states: `Malformed` for bytes that break
-/// the format, `NotImplemented` for a form without a reading.
-pub(super) fn give_up_error(cause: Cause, why: String) -> CodecError {
-    match cause {
-        Cause::Unreadable => CodecError::Malformed(why),
-        Cause::Undecoded => CodecError::NotImplemented(why),
-    }
+    ctx.give_up_part(part, expansion.cause, expansion.cause.error(why))
 }

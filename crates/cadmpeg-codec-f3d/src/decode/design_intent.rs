@@ -7,6 +7,7 @@
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::geometry::Surface;
@@ -2612,7 +2613,7 @@ fn extend_related_design_records(
     );
     if cadmpeg_core::parallelism() > 1 && design.asm_histories.len() > 1 {
         let histories = &design.asm_histories;
-        crate::scoped::ordered(histories.len(), |index| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(histories.len(), |index| {
             drop(histories[index].states_oldest_first());
         });
     }

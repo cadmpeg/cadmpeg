@@ -12,7 +12,7 @@ use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation, SketchSpace,
 };
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::design::units::Quantity;
@@ -563,21 +563,14 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
         }
     };
     for (name, value) in native_properties {
-        state(
-            name,
-            match NonBlankString::new(value.clone()) {
-                Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
-                None => BlankText::new(value.clone()).map(NativeOption::Blank),
-            },
-        );
+        state(name, Some(NativeOption::text(value.as_str())));
     }
     if let Some(flags) = *native_flags {
         state(
             "native_flags",
             match i64::try_from(flags) {
                 Ok(flags) => Some(NativeOption::Integer(Dimension::Literal(flags))),
-                Err(_) => NonBlankString::new(flags.to_string())
-                    .map(|flags| NativeOption::Text(Dimension::Literal(flags))),
+                Err(_) => Some(NativeOption::text(flags.to_string())),
             },
         );
     }

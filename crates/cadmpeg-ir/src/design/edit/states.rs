@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use super::{malformed, EditError};
@@ -686,23 +687,13 @@ fn reach_in_blocks<'t>(
         })
     };
     let schedule = if count >= 4096 {
-        cadmpeg_core::parallelism::Schedule {
-            serial_span: std::time::Duration::ZERO,
-            ..cadmpeg_core::parallelism::Schedule::default()
-        }
+        Schedule::at_once(cadmpeg_core::parallelism())
     } else {
-        cadmpeg_core::parallelism::Schedule::default()
+        Schedule::default()
     };
-    let ordered = schedule.ordered(
-        blocks.len(),
-        |at| named(blocks[at]),
-        || Some(()),
-        |(), at| named(blocks[at]),
-    );
-    let named = ordered
-        .serial
+    let named = schedule
+        .map(blocks.len(), |at| named(blocks[at]))
         .into_iter()
-        .chain(ordered.parallel)
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
 
