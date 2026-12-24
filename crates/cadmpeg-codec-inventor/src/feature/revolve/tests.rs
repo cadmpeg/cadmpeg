@@ -115,6 +115,7 @@ mod axis_side {
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::units::FinitePoint2;
 

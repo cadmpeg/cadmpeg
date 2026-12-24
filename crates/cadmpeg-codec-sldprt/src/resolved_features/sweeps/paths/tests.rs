@@ -16,8 +16,8 @@ fn planar_path_orders_the_lines_and_arc_by_their_endpoints() {
     assert!(
         matches!(curves[1].geometry.definition(), SketchGeometryDefinition::Arc { radius, .. } if (radius.get() - 6.0).abs() < EPS_TEST)
     );
-    assert!(coincident(curves[0].end, curves[1].start));
-    assert!(coincident(curves[1].end, curves[2].start));
+    assert!(curves[0].end.vector_from(curves[1].start).norm() <= PATH_JOIN_TOLERANCE_MM);
+    assert!(curves[1].end.vector_from(curves[2].start).norm() <= PATH_JOIN_TOLERANCE_MM);
 }
 
 #[test]

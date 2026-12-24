@@ -1120,10 +1120,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             limit: Limit::Unread,
             degrees: None,
         })
-        .map(|(start, end)| Span::Between {
-            start: Box::new(start.limit),
-            end: Box::new(end.limit),
-        })
+        .map(|(start, end)| Span::between(start.limit, end.limit))
     }
 
     /// The end of a turn at the angle of field `angle`, or at the length of

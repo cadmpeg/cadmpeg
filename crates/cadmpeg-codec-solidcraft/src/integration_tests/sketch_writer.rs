@@ -1519,6 +1519,54 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
 }
 
 #[test]
+fn a_partial_turn_reads_back_about_its_axis() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::units::UnitVector3;
+    // The writer states the turn against the sketch normal as a negative angle.
+    let written = generate(&partial_revolve_ir());
+    // A construction line across the axis is no part of the profile.
+    let mut constructed = written.clone();
+    let sketch = &mut constructed["features"][0]["sketch"];
+    let points = sketch["points"].as_array_mut().unwrap();
+    let first = points.len();
+    points.push(json!({"id":"far1","pos":[-90.0,0.0]}));
+    points.push(json!({"id":"far2","pos":[-90.0,5.0]}));
+    let curves = sketch["curves"].as_array_mut().unwrap();
+    curves.push(json!({"id":"far","type":"line","a":first,"b":first + 1,"construction":true}));
+    for document in [written, constructed] {
+        let decoded = SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let FeatureOperation::Revolve(revolve) =
+            &decoded.ir().design.features[1].definition.operation
+        else {
+            panic!("the revolve reads")
+        };
+        let axis = revolve
+            .axis
+            .as_ref()
+            .and_then(|axis| axis.resolved.as_ref());
+        assert_eq!(axis.unwrap().direction, UnitVector3::Y_AXIS);
+        let Some(Span::Between { start, end }) = &revolve.span else {
+            panic!("the span reads")
+        };
+        assert_eq!(**start, Limit::AtOrigin);
+        let Limit::Amount(Dimension::Literal(angle)) = **end else {
+            panic!("the angle reads")
+        };
+        assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    }
+}
+
+#[test]
 fn revolve_two_sided_and_flipped_axes_keep_right_hand_sides() {
     use cadmpeg_ir::design::construction::{AxisValue, PostStep};
     use cadmpeg_ir::design::dimension::Dimension;

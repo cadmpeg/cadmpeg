@@ -9,6 +9,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
+use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
@@ -39,15 +40,17 @@ fn world_point(frame: &cadmpeg_ir::design::construction::FrameValue, p: [f64; 2]
         .translated(Vector3::from(frame.y_axis), p[1])
 }
 
-fn profile_sign(
+/// Whether a positive turn about the axis moves the centre of the profile
+/// against the sketch normal. The sum of the ends of the distances that its
+/// curves have from the axis has the sign of the side of the centre.
+fn turns_from_normal(
     ir: &CadIr,
     sketch: &Sketch,
     revolve: &Revolve,
     origin: Point3,
     axis: Vector3,
 ) -> Result<bool, CodecError> {
-    let frame = frame(sketch)?;
-    let normal = Vector3::from(frame.z_axis);
+    let toward_normal = LinearForm::toward_normal(frame(sketch)?, origin, axis);
     let arrangement = Arrangement::new(&ir.design.sketch_entities, &sketch.id).map_err(refuse)?;
     let faces = arrangement.faces().map_err(refuse)?;
     let taken = if revolve.loops == Some(LoopNesting::EveryLevel) {
@@ -64,6 +67,7 @@ fn profile_sign(
         .rev()
         .map(|e| (&e.id, e))
         .collect();
+    let mut centre = 0.0;
     for index in taken.into_iter().flatten() {
         let face = faces
             .faces()
@@ -81,76 +85,15 @@ fn profile_sign(
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
             };
-            let points: Vec<[f64; 2]> = match geometry {
-                Some(PlanarCurve::Line { start, end }) => [start.get(), end.get()]
-                    .into_iter()
-                    .map(|p| [p.u, p.v])
-                    .collect(),
-                Some(PlanarCurve::Circle { center, radius }) => {
-                    let p = center.get();
-                    vec![
-                        [p.u + radius.get(), p.v],
-                        [p.u, p.v + radius.get()],
-                        [p.u - radius.get(), p.v],
-                        [p.u, p.v - radius.get()],
-                    ]
-                }
-                Some(PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start,
-                    end,
-                }) => {
-                    let p = center.get();
-                    let start = start.get();
-                    // The sample is the counter-clockwise mid-turn. The mean of
-                    // the stored angles lies off that turn when the end comes
-                    // before the start.
-                    let sweep = super::sketch::ccw_sweep(start, end.get());
-                    [start, start + sweep / 2.0, start + sweep]
-                        .into_iter()
-                        .map(|a| [p.u + radius.get() * a.cos(), p.v + radius.get() * a.sin()])
-                        .collect()
-                }
-                Some(PlanarCurve::Ellipse {
-                    center,
-                    major,
-                    radii,
-                    range: None,
-                }) => {
-                    let p = center.get();
-                    let [x, y] = major.get();
-                    vec![
-                        [p.u + x * radii[0].get(), p.v + y * radii[0].get()],
-                        [p.u - y * radii[1].get(), p.v + x * radii[1].get()],
-                        [p.u - x * radii[0].get(), p.v - y * radii[0].get()],
-                        [p.u + y * radii[1].get(), p.v - x * radii[1].get()],
-                    ]
-                }
-                Some(PlanarCurve::Nurbs(curve)) => {
-                    let points = curve.control_points();
-                    [points.first(), points.last()]
-                        .into_iter()
-                        .flatten()
-                        .map(|p| {
-                            let p = p.get();
-                            [p.u, p.v]
-                        })
-                        .collect()
-                }
-                _ => Vec::new(),
-            };
-            for point in points {
-                let sign = axis
-                    .cross(world_point(frame, point).vector_from(origin))
-                    .dot(normal);
-                if sign.abs() >= PROFILE_AXIS_SIGN_TOLERANCE {
-                    return Ok(sign < 0.0);
-                }
+            if let Some([low, high]) = geometry.and_then(|curve| toward_normal.range(curve)) {
+                centre += low + high;
             }
         }
     }
-    Err(refuse("profile has no usable point off the axis"))
+    if centre.abs() < PROFILE_AXIS_SIGN_TOLERANCE {
+        return Err(refuse("profile has no usable point off the axis"));
+    }
+    Ok(centre < 0.0)
 }
 
 pub(super) fn record(
@@ -283,7 +226,7 @@ pub(super) fn record(
     } else {
         return Err(refuse("has unsupported axis construction"));
     };
-    let sign_reversed = profile_sign(
+    let sign_reversed = turns_from_normal(
         ir,
         sketch,
         revolve,
@@ -353,21 +296,4 @@ pub(super) fn record(
     }
     super::extrude::set_targets(&mut result, lineage, revolve.output.boolean.as_ref())?;
     Ok(result)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
-
-    #[test]
-    fn a_clockwise_stored_arc_samples_the_long_turn() {
-        let start = FRAC_PI_2;
-        let sweep = super::super::sketch::ccw_sweep(start, 0.0);
-        let mid = (start + sweep / 2.0).rem_euclid(TAU);
-        assert!((sweep - 3.0 * FRAC_PI_2).abs() <= super::PROFILE_AXIS_SIGN_TOLERANCE);
-        assert!((mid - (PI + FRAC_PI_4)).abs() <= super::PROFILE_AXIS_SIGN_TOLERANCE);
-        assert!(mid - FRAC_PI_4 > 1.0);
-        assert_eq!(super::super::sketch::ccw_sweep(0.0, TAU), 0.0);
-        assert_eq!(super::super::sketch::ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
-    }
 }
