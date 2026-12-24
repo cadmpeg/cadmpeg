@@ -778,6 +778,27 @@ fn a_sweep_takes_no_pick_of_a_sketch_that_its_profile_withholds() {
     }
 }
 
+/// The limit of a pad that selects the sketch, or its plane, is native. It
+/// names the sketch as its owner where the profile does not withhold it.
+#[test]
+fn a_limit_names_no_sketch_that_the_profile_withholds() {
+    for selected in [SKETCH, 41] {
+        for same in [true, false] {
+            let pad = NamedEntity::new(USER, "Pad")
+                .one("Profile", PROFILE)
+                .one("EndLimit", 10);
+            let mut end = limit(10, 12.5, 4);
+            end[0] = end[0].clone().one("Init", selected);
+            let result = stating(pad, same, end.to_vec());
+            let end = operation(result.ir(), USER)["span"]["end"].clone();
+            assert_eq!(end["kind"], "to_geometry", "{end}");
+            let target = &end["value"]["target"]["picks"]["value"][0]["target"];
+            assert_eq!(target["kind"], "native", "{end}");
+            assert_eq!(target["value"]["within"].is_null(), !same, "{end}");
+        }
+    }
+}
+
 /// A shaft without an `Axis`, or with one that has no direction, turns about
 /// the center line of its sketch. That line is marked as an axis.
 #[test]

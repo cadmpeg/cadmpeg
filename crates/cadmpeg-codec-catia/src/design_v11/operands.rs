@@ -555,7 +555,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 target.selected = Some(Box::new(selected));
             }
         }
-        if let Some(sketch) = self.withheld(record)? {
+        if let Some(sketch) = self.withheld(record, class)? {
             self.withhold(record, &sketch, &mut operands)?;
         }
         if operands.offset.is_some() {
@@ -564,15 +564,23 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok((operands, values))
     }
 
-    /// The sketch of the profile of `record` for which the profile record and
-    /// the body state different persistent identities.
-    fn withheld(&self, record: &NamedRecord<'a>) -> Result<Option<SketchId>, CodecError> {
-        for name in ["Profile", "ExtendedProfile"] {
-            if let Some(Listed::Mismatch { sketch, .. }) = self.listed(record, name)? {
-                return Ok(Some(sketch.clone()));
-            }
-        }
-        Ok(None)
+    /// The sketch of the profile of `record`, a feature of class `class`, for
+    /// which the profile record and the body state different persistent
+    /// identities.
+    fn withheld(
+        &self,
+        record: &NamedRecord<'a>,
+        class: &str,
+    ) -> Result<Option<SketchId>, CodecError> {
+        let name = match class {
+            "Pad" | "Pocket" | "Shaft" | "Groove" => "Profile",
+            "Rib" | "Slot" | "Stiffener" => "ExtendedProfile",
+            _ => return Ok(None),
+        };
+        Ok(match self.listed(record, name)? {
+            Some(Listed::Mismatch { sketch, .. }) => Some(sketch.clone()),
+            Some(Listed::Element(_)) | None => None,
+        })
     }
 
     /// Leave each pick of `sketch`, or of a part of it, that the feature
