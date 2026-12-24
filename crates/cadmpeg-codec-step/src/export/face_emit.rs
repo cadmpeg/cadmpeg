@@ -754,7 +754,8 @@ impl<'a> ModelTables<'a> {
         let Some(range) = edge.param_range() else {
             return Ok(None);
         };
-        let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.parameter_range);
+        let lowered =
+            pcurves::lower_conic_without_record(&pcurve.geometry, use_.parameter_range, edge);
         if !matches!(lowered.as_ref(), PcurveGeometry::Nurbs { .. }) {
             return Ok(None);
         }
@@ -2029,7 +2030,8 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
             .ok()
             .flatten()
     };
-    let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.use_.parameter_range);
+    let lowered =
+        pcurves::lower_conic_without_record(&pcurve.geometry, use_.use_.parameter_range, edge);
     let recovered = s.tables().recovered_edges.contains(&edge.id);
     let aligned = match lowered.as_ref() {
         PcurveGeometry::Line(line) if recovered => {

@@ -1648,10 +1648,13 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. A circle or ellipse pcurve under
-another placement, and a pcurve `C + A cos t + B sin t` that is neither, are
-written as the exact rational quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the
-parameter range of the use, with at most a quarter turn in a span. Every other
+conic pcurve under a proper rigid motion. A conic record states its first axis
+alone, and its second axis is a quarter turn counterclockwise. A conic pcurve
+that has other points at its parameters, such as one that runs clockwise, one
+under another placement, one with skew axes, or a parabola with another
+parameter than `C + F(u^2 x + 2u y)`, is written as the exact quadratic
+`B_SPLINE_CURVE_WITH_KNOTS` over the parameter range of the use, a circle or an
+ellipse with at most a quarter turn in a span. Every other
 similarity is written as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the
 written basis. The half-turn
 of a reversed cone chart is a proper rigid motion and follows the same rule.

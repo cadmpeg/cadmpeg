@@ -737,7 +737,8 @@ fn reflected_conics_lower_to_exact_rational_splines() {
         )
     };
     let reflected = placed([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]);
-    let Cow::Owned(PcurveGeometry::Nurbs { nurbs }) = super::lower_placed_conic(&reflected, None)
+    let Cow::Owned(PcurveGeometry::Nurbs { nurbs }) =
+        super::lower_conic_without_record(&reflected, None, &edge([0.0, TAU]))
     else {
         panic!("a reflected circle lowers to a spline");
     };
@@ -784,9 +785,10 @@ fn reflected_conics_lower_to_exact_rational_splines() {
         assert!(((u - 1.0).hypot(v + 2.0) - 3.0).abs() < EPS_KNOT);
     }
 
-    let arc = super::lower_placed_conic(
+    let arc = super::lower_conic_without_record(
         &reflected,
         Some(DirectedParameterRange::new([0.0, FRAC_PI_2]).unwrap()),
+        &edge([0.0, TAU]),
     );
     let PcurveGeometry::Nurbs { nurbs } = arc.as_ref() else {
         panic!("a reflected arc lowers to a spline");
@@ -795,9 +797,67 @@ fn reflected_conics_lower_to_exact_rational_splines() {
 
     let turned = placed([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0]]);
     assert!(matches!(
-        super::lower_placed_conic(&turned, None),
+        super::lower_conic_without_record(&turned, None, &edge([0.0, TAU])),
         Cow::Borrowed(_)
     ));
+}
+
+/// A conic record states its first axis alone and gives the second axis a
+/// quarter turn counterclockwise, and that of a parabola has the points
+/// `C + F(u²x + 2uy)`. A conic with other points at its parameters, such as one
+/// that runs clockwise, is a spline.
+#[test]
+fn a_conic_pcurve_with_another_parameter_than_its_record_is_a_spline() {
+    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, HyperbolaPcurve, ParabolaPcurve};
+    use std::f64::consts::FRAC_PI_4;
+
+    let center = Point2::new(1.0, 2.0);
+    let x = Point2::new(0.6, 0.8);
+    let left = Point2::new(-0.8, 0.6);
+    let right = Point2::new(0.8, -0.6);
+    let circle = |y| PcurveGeometry::Circle(CirclePcurve::try_new(center, x, y, 3.0).unwrap());
+    let hyperbola =
+        |y| PcurveGeometry::Hyperbola(HyperbolaPcurve::try_new(center, x, y, 3.0, 2.0).unwrap());
+    let unit_parabola =
+        PcurveGeometry::Parabola(ParabolaPcurve::try_new(center, x, left, 3.0).unwrap());
+    let curve_parabola = |y| {
+        PcurveGeometry::Parabola(ParabolaPcurve::with_curve_parameter(center, x, y, 3.0).unwrap())
+    };
+    let edge = edge([-FRAC_PI_4, FRAC_PI_4]);
+    for conic in [circle(left), hyperbola(left), curve_parabola(left)] {
+        assert!(matches!(
+            super::lower_conic_without_record(&conic, None, &edge),
+            Cow::Borrowed(_)
+        ));
+    }
+    for (conic, range) in [
+        (circle(right), Some([-FRAC_PI_4, FRAC_PI_4])),
+        (hyperbola(right), None),
+        (unit_parabola, None),
+        (curve_parabola(right), None),
+    ] {
+        let range = range.map(|range| DirectedParameterRange::new(range).unwrap());
+        let lowered = super::lower_conic_without_record(&conic, range, &edge);
+        assert!(
+            matches!(*lowered, PcurveGeometry::Nurbs { .. }),
+            "{conic:?}"
+        );
+        for parameter in [-FRAC_PI_4, 0.0, FRAC_PI_4] {
+            let [expected, actual] = [&conic, lowered.as_ref()].map(|geometry| {
+                cadmpeg_ir::eval::decode::pcurve_uv(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    geometry,
+                    parameter,
+                )
+                .unwrap()
+                .get()
+            });
+            assert!(
+                (expected.u - actual.u).hypot(expected.v - actual.v) < EPS_KNOT,
+                "{conic:?} at {parameter}: {actual:?}, not {expected:?}"
+            );
+        }
+    }
 }
 
 /// STEP has no record for `center + a cos t + b sin t` with skew axes.
@@ -814,9 +874,10 @@ fn a_harmonic_pcurve_lowers_to_its_rational_spline() {
         )
         .unwrap(),
     );
-    let lowered = super::lower_placed_conic(
+    let lowered = super::lower_conic_without_record(
         &harmonic,
         Some(DirectedParameterRange::new([3.0 * FRAC_PI_2, FRAC_PI_2]).unwrap()),
+        &edge([0.0, TAU]),
     );
     let PcurveGeometry::Nurbs { nurbs } = lowered.as_ref() else {
         panic!("a harmonic pcurve lowers to a spline");
@@ -860,7 +921,7 @@ fn reflected_ellipse_uses_follow_edge_ranges_and_loop_shifts() {
         .unwrap(),
     );
     let source = DirectedParameterRange::new([FRAC_PI_2, 0.0]).unwrap();
-    let lowered = super::lower_placed_conic(&reflected, Some(source));
+    let lowered = super::lower_conic_without_record(&reflected, Some(source), &edge([10.0, 20.0]));
     let target = edge([10.0, 20.0]);
     let aligned = super::align_spline_to_edge(&lowered, Some(source.endpoints()), &target);
     let evaluate = |geometry: &PcurveGeometry, parameter| {
