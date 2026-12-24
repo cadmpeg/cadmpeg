@@ -357,12 +357,12 @@ fn historical_faces_offset_threshold_gates() {
 fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
     let sketch = make_sketch("f3d:model:sketch#dist_decoy", vec![]);
     let topo0 = AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         ..Default::default()
     };
     let topo1 = AsmHistoricalTopology {
-        bodies: vec![1],
-        points: vec![10, 11],
+        bodies: vec![1].into(),
+        points: vec![10, 11].into(),
         point_positions: vec![
             AsmHistoricalPoint {
                 point: 10,
@@ -386,12 +386,12 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
 fn historical_extrude_to_distance_omits_below_threshold() {
     let sketch = make_sketch("f3d:model:sketch#dist_threshold", vec![]);
     let topo0 = AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         ..Default::default()
     };
     let topo1 = AsmHistoricalTopology {
-        bodies: vec![1],
-        points: vec![10],
+        bodies: vec![1].into(),
+        points: vec![10].into(),
         point_positions: vec![AsmHistoricalPoint {
             point: 10,
             position: Point3::new(0.0, 0.0, 0.00005),

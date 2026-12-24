@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face boundary loops.
 
-use super::geom::{dot, sub, Slot};
+use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE};
 use super::mesh::{next_in_triangle, Mesh};
 use super::regions::Regions;
 use super::MeshBrepError;
@@ -9,7 +9,7 @@ use cadmpeg_ir::math::array::cross;
 
 /// Boundary loops of one region, as ring-ordered half-edge lists.
 pub(super) struct RegionLoops {
-    pub(super) loops: Vec<Vec<usize>>,
+    pub(super) loops: Vec<Vec<u32>>,
     /// Index into `loops` of the outer loop: the only loop that runs
     /// counter-clockwise about the region normal. `None` when there is no such
     /// single loop (the face then lists its loops unclassified).
@@ -42,17 +42,15 @@ pub(super) struct Loops {
 /// walk is purely combinatorial, so at a pinch vertex (several boundary
 /// half-edges of one region leave it) each sector of the region closes its
 /// own loop and loops never cross.
-pub(super) fn trace(
-    mesh: &Mesh,
-    twin: &[Option<usize>],
-    regions: &Regions,
-) -> Result<Loops, MeshBrepError> {
+pub(super) fn trace(mesh: &Mesh, twin: &[u32], regions: &Regions) -> Result<Loops, MeshBrepError> {
     let half_edges = mesh.tris.len() * 3;
-    let mut boundary = (0..half_edges).map(|_| false).collect::<Vec<_>>();
+    let mut boundary: Vec<bool> = (0..half_edges).map(|_| false).collect();
     for (he, flag) in boundary.iter_mut().enumerate() {
-        *flag = match *twin.slot(he)? {
-            None => true,
-            Some(other) => regions.region_of.slot(he / 3)? != regions.region_of.slot(other / 3)?,
+        let other = *twin.slot(he)?;
+        *flag = if other == NONE {
+            true
+        } else {
+            regions.region_of.slot(he / 3)? != regions.region_of.slot(to_usize(other)? / 3)?
         };
     }
     let mut result: Vec<RegionLoops> = regions
@@ -63,7 +61,7 @@ pub(super) fn trace(
             outer: None,
         })
         .collect();
-    let mut visited = (0..half_edges).map(|_| false).collect::<Vec<_>>();
+    let mut visited: Vec<bool> = (0..half_edges).map(|_| false).collect();
     for start in 0..half_edges {
         if *visited.slot(start)? || !*boundary.slot(start)? {
             continue;
@@ -72,7 +70,7 @@ pub(super) fn trace(
         let mut current = start;
         loop {
             *visited.slot_mut(current)? = true;
-            ring.push(current);
+            ring.push(to_u32(current)?);
             current = next_boundary(current, &boundary, twin, half_edges)?;
             if current == start {
                 break;
@@ -83,7 +81,7 @@ pub(super) fn trace(
                 ));
             }
         }
-        let region = *regions.region_of.slot(start / 3)?;
+        let region = to_usize(*regions.region_of.slot(start / 3)?)?;
         result.slot_mut(region)?.loops.push(ring);
     }
     for (index, entry) in result.iter_mut().enumerate() {
@@ -107,7 +105,7 @@ pub(super) fn trace(
 fn next_boundary(
     he: usize,
     boundary: &[bool],
-    twin: &[Option<usize>],
+    twin: &[u32],
     limit: usize,
 ) -> Result<usize, MeshBrepError> {
     let mut current = he;
@@ -116,23 +114,26 @@ fn next_boundary(
         if *boundary.slot(candidate)? {
             return Ok(candidate);
         }
-        current = twin
-            .slot(candidate)?
-            .ok_or(MeshBrepError::Internal("interior half-edge without twin"))?;
+        let other = *twin.slot(candidate)?;
+        if other == NONE {
+            return Err(MeshBrepError::Internal("interior half-edge without twin"));
+        }
+        current = to_usize(other)?;
     }
     Err(MeshBrepError::Internal("triangle fan does not terminate"))
 }
 
 /// Area of a loop about `normal`; positive when counter-clockwise.
-fn signed_area(mesh: &Mesh, ring: &[usize], normal: [f64; 3]) -> Result<f64, MeshBrepError> {
+fn signed_area(mesh: &Mesh, ring: &[u32], normal: [f64; 3]) -> Result<f64, MeshBrepError> {
     let Some(&first) = ring.first() else {
         return Ok(0.0);
     };
-    let base = *mesh.pos.slot(mesh.from(first)?)?;
+    let base = *mesh.pos.slot(to_usize(mesh.from(to_usize(first)?)?)?)?;
     let mut sum = [0.0; 3];
     for &he in ring {
-        let a = sub(*mesh.pos.slot(mesh.from(he)?)?, base);
-        let b = sub(*mesh.pos.slot(mesh.to(he)?)?, base);
+        let he_u = to_usize(he)?;
+        let a = sub(*mesh.pos.slot(to_usize(mesh.from(he_u)?)?)?, base);
+        let b = sub(*mesh.pos.slot(to_usize(mesh.to(he_u)?)?)?, base);
         let c = cross(a, b);
         sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]];
     }

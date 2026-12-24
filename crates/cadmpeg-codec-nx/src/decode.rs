@@ -259,7 +259,7 @@ fn decoded(
         if ctx.depth() >= DecodeDepth::Design {
             design_v11::project(ctx, token, &mut ir, &definition, &history, &mut body.losses)?;
             design_v11::exactness(&ir, &history, &mut builder)?;
-            design_v11::states::charge(ctx, token, &ir, &mut body.losses)?;
+            design_v11::states::charge(ctx, token, &ir, &history, &mut body.losses)?;
         }
         if minted {
             builder.exactness(definition, Exactness::Derived);

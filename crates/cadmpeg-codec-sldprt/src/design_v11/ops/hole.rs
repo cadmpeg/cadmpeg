@@ -283,18 +283,26 @@ impl<'a> Reader<'a> {
             .filter_map(|face| surfaces.get(&face.surface).copied())
             .collect::<Vec<_>>();
         let (mut points, mut drilled) = (0usize, 0usize);
-        for (_, point) in context.position_points(&sketch) {
+        // The points that no curve uses, and whether they are the drilled ones.
+        let (mut free, mut only_free) = (Vec::new(), true);
+        for (entity, point) in context.position_points(&sketch) {
             points += 1;
-            let at = model_point(frame, point);
-            if bores
-                .iter()
-                .any(|surface| cylinder_through(surface, normal, at).is_some())
-            {
-                drilled += 1;
+            let unused = entity.roles.is_empty();
+            if unused {
+                free.push(Some(pick(PickTarget::SketchEntity(entity.id.clone()))));
             }
+            let at = model_point(frame, point);
+            let bored = bores
+                .iter()
+                .any(|surface| cylinder_through(surface, normal, at).is_some());
+            drilled += usize::from(bored);
+            only_free &= bored == unused;
         }
         if drilled == 0 || drilled == points {
             return None;
+        }
+        if only_free && !own.is_empty() {
+            return Some(Drilled::Free(super::picks::named(free.into_iter())?));
         }
         Some(
             if !own.is_empty() && context.last_body.as_ref() == Some(&self.feature.id) {
@@ -740,6 +748,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             Some(super::datum::resolved(direction)),
         ),
         None => {
+            let mut chosen = None;
             let sketched = position.and_then(|position| reader.planar_hole_sketch(position));
             match position
                 .filter(|_| sketched.is_some())
@@ -748,15 +757,18 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                 Some(Drilled::Undrilled) => {
                     reader.out.hole_positions.push(reader.feature.id.clone());
                 }
+                Some(Drilled::Free(points)) => {
+                    reader.out.free_positions.push(reader.feature.id.clone());
+                    chosen = Some(reader.selection(points));
+                }
                 Some(Drilled::Unsure) => {
                     reader.unread("which points of the position sketch are holes");
                 }
                 None => {}
             }
-            let centers = sketched
-                .is_some()
+            let centers = (sketched.is_some() && chosen.is_none())
                 .then(|| BTreeSet::from([CenterSource::Points]));
-            let points = match sketched {
+            let points = match chosen.or(sketched) {
                 Some(sketched) => sketched,
                 None => match position.and_then(|position| reader.spatial_hole_points(position)) {
                     Some(points) => points,
@@ -1028,11 +1040,15 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 /// What the stored solid shows of the points of a position sketch that it
-/// drills in part. Every point stays a position of the hole.
+/// drills in part. Every point stays a position of the hole, except as
+/// [`Self::Free`] states.
 enum Drilled {
     /// The solid is the result of the hole, and no face that the hole made
     /// passes through some points.
     Undrilled,
+    /// The faces that the hole made pass through every point that no curve
+    /// uses, and through no other point: those points are its positions.
+    Free(Picks<cadmpeg_ir::design::selection::Ordered>),
     /// A bore passes through some points, but the faces of the hole or the
     /// result of the hole are not stored.
     Unsure,
@@ -1178,7 +1194,8 @@ fn thread_dimensions(record: &records::Feature) -> (Option<&str>, Option<&str>) 
 /// The thread of the hole `hole`: its nominal diameter and its thread length
 /// (`sldprt.md` §2). The thread whose face component terminates at the hole
 /// is the hole's thread; where no thread's face component does, the hole takes
-/// the one thread whose face path traverses it.
+/// the one thread whose face path traverses it. Several such threads give the
+/// sizes where they state the same dimensions.
 fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     let thread = {
         let context = reader.context;
@@ -1203,8 +1220,15 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
                 traversed.push(record.id.clone());
             }
         }
+        // A hole at several positions has a thread for each: they state one size.
+        let alike = |threads: &[String]| {
+            let sizes = |thread: &String| Some(&context.read.record_of_id(thread)?.parameters);
+            let first = threads.first().and_then(sizes);
+            threads.iter().all(|thread| sizes(thread) == first)
+        };
         match (terminated.as_slice(), traversed.as_slice()) {
-            ([thread], _) | ([], [thread]) => Some(thread.clone()),
+            ([thread, ..], _) if alike(&terminated) => Some(thread.clone()),
+            ([], [thread, ..]) if alike(&traversed) => Some(thread.clone()),
             _ => None,
         }
     }?;

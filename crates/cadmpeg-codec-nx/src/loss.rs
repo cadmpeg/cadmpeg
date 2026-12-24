@@ -121,7 +121,8 @@ cadmpeg_ir::loss_codes! {
     IntersectionPcurveCompletionUnresolved => ("intersection.pcurve-completion-unresolved", Warning, ObjectRecordsUntransferred),
     /// Adaptive geometry certification reached its model-wide work bound.
     GeometryAdaptiveWorkBounded => ("geometry.adaptive-work-bounded", Warning, ObjectRecordsUntransferred),
-    /// Physical Deltas records do not establish the selected aggregate state.
+    /// A Deltas stream does not replay from its partition to the initial mark,
+    /// or bytes after its main line are unread.
     DeltasSelectionUnresolved => ("deltas.selection-unresolved", Warning, DecodeDiagnostic),
     /// Sub-body partitions remain; Boolean history does not resolve every image.
     SubBodyCompositionUnresolved => ("history.sub-body-composition-unresolved", Warning, FeatureHistoryRetained),
@@ -259,9 +260,11 @@ cadmpeg_ir::loss_codes! {
     /// than the document tolerances.
     FeatureRecognitionToleranceFloor => ("feature.recognition-tolerance-floor", Warning, DecodeDiagnostic),
     /// A current entity is a member of the result GROUPs of several
-    /// features, and its name is the merge of their generated names.
+    /// features in no stated order, and its name is the merge of their
+    /// generated names.
     NameMergedFromGroups => ("history.name-merged-from-groups", Warning, FeatureHistoryRetained),
-    /// A stored Parasolid state is no design evaluation.
+    /// A stored Parasolid state that holds topology and is not the current
+    /// state is no design evaluation.
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
 }
