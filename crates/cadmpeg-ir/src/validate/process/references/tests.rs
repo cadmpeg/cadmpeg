@@ -7,7 +7,8 @@ use crate::process::operation::{GeometryCombine, Tooling};
 use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
 use crate::process::tool::{NcNumbers, ToolPocket};
 use crate::validate::process::fixture::{
-    assert_error, assert_no_process_finding, document, id, native, parameter, text,
+    assert_error, assert_no_process_finding, document, id, native, parameter, process_findings,
+    text,
 };
 
 #[test]
@@ -245,5 +246,46 @@ fn process_native_refs_resolve() {
     assert_error(
         &ir,
         "native_ref `sldprt:native:setup#missing` does not resolve",
+    );
+}
+
+#[test]
+fn unresolved_function_refs_are_reported_in_step_order() {
+    let function = |key: &str| FunctionStep {
+        function: NcFunction::Stop,
+        suppressed: None,
+        native_ref: Some(crate::ids::Identity::new(format!("sldprt:native:setup#{key}")).unwrap()),
+    };
+    let mut ir = with_native_record("sldprt:native:setup#0");
+    ir.process.setups[0].steps.extend([
+        Step::Function(function("s1")),
+        Step::Folder {
+            name: None,
+            steps: vec![
+                Step::Function(function("s2")),
+                Step::Function(function("s3")),
+            ],
+        },
+        Step::Function(function("s4")),
+    ]);
+    ir.process.programs[0].steps.extend([
+        ProgramStep::Function(function("p1")),
+        ProgramStep::Group {
+            name: None,
+            steps: vec![
+                ProgramStep::Function(function("p2")),
+                ProgramStep::Function(function("p3")),
+            ],
+        },
+        ProgramStep::Function(function("p4")),
+    ]);
+    let messages: Vec<String> = process_findings(&ir)
+        .into_iter()
+        .map(|finding| finding.message)
+        .collect();
+    assert_eq!(
+        messages,
+        ["s1", "s2", "s3", "s4", "p1", "p2", "p3", "p4"]
+            .map(|key| format!("native_ref `sldprt:native:setup#{key}` does not resolve"))
     );
 }

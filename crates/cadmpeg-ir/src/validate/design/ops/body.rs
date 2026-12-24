@@ -316,7 +316,7 @@ fn check_member_containers(
 /// lists belongs to one generator.
 pub(super) fn check_generators(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut generators: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (_, generator, definition) in index.feature_definitions() {
+    for (_, generator, definition) in index.ir.design.feature_definitions() {
         let members: Vec<&str> = match &definition.operation {
             FeatureOperation::Pattern(pattern) => match &pattern.instances {
                 PatternInstances::Members(members) => members

@@ -294,14 +294,20 @@ selector and the scope of the projection preference.
 
 ### DR-1255. Drawing curve selectors and table ownership
 
-**Question.** Which selectors store weights, closed spline forms, secondary
-curve styles, whole-curve display state and indirect view ownership?
+**Question.** Which nonzero values can the spline weight word have, which fields
+store closed spline forms, and what separates selectors 2 and 3 and the undrawn
+values 0, 4, 10 and 11?
 
 **Known.** Primary tables store lines, full and segmented conics, circular arcs
 and polynomial splines. A secondary counted list stores silhouette curves,
-model face identifiers and trailing selectors. Hidden secondary lines have
-a distinct flag. Direct class-qualified view references select candidate owners.
-Auxiliary words, secondary selectors and indirect ownership remain unresolved. Selector 6 stores display bytes and interval limits; further clipping within a displayed line interval remains unresolved.
+model face identifiers and trailing selectors. A typed relation from the view
+table to the drawing view selects the owner. The word 1 after the poles of a
+spline precedes one weight for each pole. Selector 1 selects visible edges
+and selectors 2 and 3 select hidden edges. Selectors 4, 10 and 11 select
+undrawn curves. Selector 6 stores one display byte for each interval, with the
+same values, and the interval limits. Display byte 0 selects an undrawn
+interval; another drawn curve can lie on it. The trailing secondary selectors
+remain unresolved.
 The final selector is the whole-curve display candidate: `drawing_curve_line.flag`,
 `drawing_arc.flag`, `drawing_curve_circle.flag2` and
 `drawing_spline_tail.flag3` in the layout table. The candidate comparison has
@@ -317,13 +323,11 @@ The final selector is the whole-curve display candidate: `drawing_curve_line.fla
 
 The 16 curves under investigation comprise 12 lines and four splines with
 selector 4. The other four selector-4 curves are lines. The unmatched
-selector-6 curve is a displayed line interval. For the spline candidates,
+selector-6 curve is a line interval with display byte 0. For the spline candidates,
 `drawing_spline_tail.flag` is 0, `polynomial` is 1, `flag2` is 1 and
 `closed` is 0 in all four unmatched and all 20 matched splines. These fields
 do not separate the two groups. Selector 4 separates the unmatched whole
-curves, but the hidden-edge and suppressed-display meanings remain unresolved.
-The decoder retains its assumed undrawn state until a controlled display
-change establishes the selector meaning.
+curves.
 
 **Need.** Keep geometry fixed and change hidden-edge display, whole-curve
 suppression, line style and width separately. Compare the final selector
@@ -335,11 +339,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-1272. View-table prefix boundaries
 
-**Question.** Which prefix fields select the start of the counted curve sequence?
+**Question.** What do the prefix entries, the group reference and the lists after each curve group of a view table store?
 
-**Known.** The view-table layout has an unresolved region after the two orientation vectors and before the curve count. An extended prefix ends with an all-ones sentinel. The decoder uses this sentinel as an assumed boundary when the fixed count cannot fit the remaining bytes. The curve grammar includes lines, conics, arcs and polynomial splines. The secondary sequence adds two selector bytes to each curve record.
+**Known.** Ten unresolved bytes follow the two orientation vectors. A `u32` count and entries of 33 bytes follow, then one unresolved byte and the `u32` group count. Each curve group stores a `u32` reference, an all-ones marker, the primary records, the secondary records, two zero words, a counted list of `u32` pairs and a zero word. The group reference is a small ordinal or all ones. A counted list of unresolved records follows the last group.
 
-**Need.** Keep the model and view orientation fixed. Change the view display mode and model reference separately. Compare the prefix fields and the boundaries of both curve sequences.
+**Need.** Use an assembly drawing with two parts. Keep the view orientation fixed. Change the view display mode, hide one part and add one part in separate saves. Compare the prefix entries, the group references and the pairs with the part occurrences and the model edge identifiers.
 
 ### DR-3812. Drawing annotation placement and background text
 
@@ -467,7 +471,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
 
-**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read.
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies and every body of a construction partition as one (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read.
 
 **Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed.
 
@@ -486,6 +490,14 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** The property set with index `2` stores all six settings by name beside the primary unit codes (section 2.2 of [solidedge.md](solidedge.md)). The secondary and tertiary settings use the codes of the primary settings, and code `345` selects no unit. They add smaller units to a compound display. The decoder transfers the primary units and reports the six other settings as `settings.not-transferred`. Where no complete set with index `2` stores the length unit code, the decoder states no unit system and `units.unread` names what is absent. When only sets with other indexes store the code, the loss names those indexes; whether such a code is the document unit is open.
 
 **Need.** Save a part template and change only one of the six settings per copy. Save the template again in an earlier program version. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
+
+### DR-4532. Cut option of a sheet-metal cutout
+
+**Question.** Which cut option values does a sheet-metal cutout store, and what does each one select? On which face of the sheet does the outline of the profile lie?
+
+**Known.** §6.1 states the slot of the cut option. In the documents read, each sheet-metal cutout stores value `181`. In the stored bodies of these documents, the straight corner edges of the cut walls through the thickness are square to the sheet, also where the sheet is tilted to the profile plane. One end of such an edge is on the profile outline along the profile normal. This end can be on either face of the sheet, also in one cut. The decoder states the sheet cut `both` and charges `feature.sheet-cutout-assumed`. No document read shows a second value, so the relation between the value and the walls is assumed.
+
+**Need.** Save a base tab with one flange at 45 degrees. Make one rectangular cutout through the flange and its bend with the profile on the plane of the base tab. Save one copy for each cutout command and each cut option that the Solid Edge user interface gives, and export STEP of each copy. Compare the cut option, the direction of the wall edges and the face that holds the outline.
 
 ### DR-4247. Material side of an open profile
 
@@ -555,3 +567,21 @@ with a draft angle. Save an intersection curve between selected faces of two
 surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
+
+### DR-4420. Units of the material properties
+
+**Question.** In which units does the material property set store the thermal
+and mechanical properties, and which appearance does the face style select?
+
+**Known.** §2.3 gives the identifiers, names and types of the properties.
+Properties 24 to 31 are `f64` values without a unit type. A document can store
+the value zero in all of them for a named material. The decoder keeps the
+values as attributes of the material and charges `material.property-untyped`.
+Property 20 is the name of a face style. The decoder does not bind that name to
+a colour.
+
+**Need.** Save one part with a material whose thermal conductivity, specific
+heat, modulus of elasticity, yield stress, ultimate stress and elongation are
+known in stated units, and copies with one property changed. Save a part whose
+material has a face style with a known colour, and a copy with another face
+style. Compare the property set with the style records.
