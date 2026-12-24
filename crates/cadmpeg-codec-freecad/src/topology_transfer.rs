@@ -1437,8 +1437,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             None => curve
                 .as_ref()
                 .and_then(|curve| self.positions.curve(ir, curve))
+                .and_then(|curve| curve.geometry.solved())
                 .map_or(param_range, |curve| {
-                    normalize_occt_curve_range(curve.geometry.solved()?, param_range)
+                    normalize_occt_curve_range(curve, param_range)
                 }),
         };
         let placed = PlacedEdge {
@@ -2418,10 +2419,12 @@ fn transform_surface(
     transform: Transform,
 ) -> Result<SurfaceGeometry, CodecError> {
     ensure_similarity(transform)?;
-    let solved = geometry.solved().ok_or_else(|| {
-        cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
-    })?;
-    let basis = solved.clone();
+    // A base with no solved geometry is placed by its replica construction.
+    let Some(basis) = geometry.solved().cloned() else {
+        return Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: None,
+        }));
+    };
     Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
         cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
             .map_err(cadmpeg_core::CodecError::malformed)?,

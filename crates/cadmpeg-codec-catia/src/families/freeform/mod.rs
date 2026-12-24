@@ -220,36 +220,31 @@ pub(super) fn append_consolidated_revolutions(
             index,
             ProceduralSurfaceId::mint,
         )?;
-        let surface_construction_id = procedural_id.clone();
-        let cache = match &torus_geometry {
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))) => {
-                SolvedSurfaceGeometry::Torus(*torus)
-            }
-            _ => SolvedSurfaceGeometry::Unknown { record: None },
-        };
+        let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         admission.charge()?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface,
-            geometry: SurfaceGeometry::Procedural {
-                construction: surface_construction_id,
-                cache: Some(cache),
-            },
-            source_object: None,
-        });
         admission.charge()?;
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            procedural_id,
-            ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
-                directrix,
-                (revolution.origin, revolution.axis.into()),
-                revolution.angular_interval,
-                Some(revolution.angular_range),
-                Some(revolution.profile_range),
-                false,
-                None,
-            )),
-            None,
-        ));
+        ir.geometry
+            .add_constructed_surface(
+                Surface {
+                    id: surface,
+                    geometry: torus_geometry.clone().unwrap_or(unknown),
+                    source_object: None,
+                },
+                ProceduralSurface::new(
+                    procedural_id,
+                    ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
+                        directrix,
+                        (revolution.origin, revolution.axis.into()),
+                        revolution.angular_interval,
+                        Some(revolution.angular_range),
+                        Some(revolution.profile_range),
+                        false,
+                        None,
+                    )),
+                    None,
+                ),
+            )
+            .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(geometry) = torus_geometry {
             bindings.push(ConsolidatedRevolutionBinding {
                 geometry,
@@ -3212,14 +3207,11 @@ fn append_resolved_consolidated_surface_curves(
             let curve_index = *curve_indices.get(curve_id)?;
             let CurveGeometry::Procedural {
                 construction,
-                cache: Some(cache),
+                cache: None | Some(SolvedCurveGeometry::Unknown { .. }),
             } = &ir.geometry.curves[curve_index].geometry
             else {
                 return None;
             };
-            if !matches!(cache, SolvedCurveGeometry::Unknown { .. }) {
-                return None;
-            }
             let mut procedure_match = None;
             for &(index, procedure) in procedures.get(construction)? {
                 let ProceduralCurveDefinition::Intersection { context, .. } =

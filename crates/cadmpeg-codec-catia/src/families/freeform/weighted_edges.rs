@@ -1301,7 +1301,7 @@ pub(in crate::families) fn attach_with_journal(
         let curve = &ir.geometry.curves[curve_index];
         let CurveGeometry::Procedural {
             construction,
-            cache: Some(SolvedCurveGeometry::Unknown { .. }),
+            cache: None | Some(SolvedCurveGeometry::Unknown { .. }),
         } = &curve.geometry
         else {
             continue;
@@ -2494,7 +2494,7 @@ mod tests {
             id: curve_id,
             geometry: CurveGeometry::Procedural {
                 construction: proc_id,
-                cache: Some(SolvedCurveGeometry::Unknown { record: None }),
+                cache: None,
             },
             parameter_range: None,
             source_object: None,
