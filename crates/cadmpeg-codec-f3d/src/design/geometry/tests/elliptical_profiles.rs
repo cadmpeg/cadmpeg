@@ -212,7 +212,9 @@ fn an_elliptical_arc_and_its_osculating_circle_order_by_the_side_they_leave_to()
             line_entity(&id, "synthetic:test:id#long", (-10.0, 0.0), (2.8, 0.0)),
         ];
         let mut expected = [vec![oval, round, "long"], vec![round, "short"]];
-        expected.iter_mut().for_each(|loop_| loop_.sort_unstable());
+        for loop_ in &mut expected {
+            loop_.sort_unstable();
+        }
         expected.sort_unstable();
         assert_eq!(members(&profiles_of(&id, &entities)), expected);
     }
