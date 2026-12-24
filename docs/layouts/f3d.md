@@ -8555,7 +8555,7 @@ Parsed by:
 | 35 | 4 | `path_discriminator` | `u32` | little | spec | the u32 path discriminator at offset 35 |
 | 39 | 1 | `attributes_marker` | `u8` | little | spec | `u8 1` at offset 39 and u32 count `0` at offset 40 · value `1` |
 | 40 | 4 | `attribute_count` | `u32` | little | spec | `u8 1` at offset 39 and u32 count `0` at offset 40 · value `0` |
-| 44 | 2 | `ordinal_prefix` | `u16` | little | spec | The u16 ordinal prefix is at offset 44 |
+| 44 | 2 | `ordinal_prefix` | `u16` | little | spec | The byte `isGroundToParent` is at offset 44 |
 | 46 | 4 | `occurrence_ordinal` | `u32` | little | spec | the u32 one-based occurrence ordinal is at offset 46 |
 | 50 | 1 | `identity_flag` | `u8` | little | spec | the identity flag is at offset 50 |
 
@@ -11354,16 +11354,16 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first_side_extent` | `u32` | little | spec | The current face-target payload starts at the first-side extent |
 | 4 | 11 | `first_side_offset_reference` | `bytes[11]` | little | spec | first-side offset reference at payload offset 4 |
+| 15 | 4 | `first_side_target_word` | `u32` | little | spec | offset 15 stores it for the first side |
 | 19 | 4 | `target_option` | `u32` | little | spec | target option at offset 19 is one |
 | 23 | 4 | `second_side_extent` | `u32` | little | spec | offset 23 stores the second-side extent |
 | 28 | 11 | `second_side_offset_reference` | `bytes[11]` | little | spec | offset 28 stores the second-side offset reference |
+| 39 | 4 | `second_side_target_word` | `u32` | little | spec | offset 39 stores it for a second-side extent `2` |
 | 43 | 11 | `second_side_taper_reference` | `bytes[11]` | little | spec | offset 43 stores the second-side taper reference |
 
 Unstated regions:
 
-- `15..19` (4 B): Target padding.
 - `27..28` (1 B): Target separator.
-- `39..43` (4 B): Target padding.
 
 ## `emboss_single_control_head`
 
@@ -12784,6 +12784,9 @@ Unstated regions:
 
 Spec §Assembly operands · layout: byte offsets · size: 87 B
 
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 56 | 1 | `construction_reference` | `u8` | little | spec | The null-construction identity variants span 77 bytes |
@@ -13002,7 +13005,7 @@ Parsed by:
 
 ## `rib_scope_head`
 
-Spec §3.1 · layout: byte offsets · size: 42 B
+Spec §3.1 · layout: byte offsets · size: 29 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs`
@@ -13013,14 +13016,11 @@ Parsed by:
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `1` |
 | 21 | 4 | `zero_word` | `u32` | little | spec | u32 `0` at offset 21 · value `0` |
-| 25 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 25 · value `1` |
-| 29 | 8 | `first_curve` | `u64` | little | spec | the curve index at offset 29 |
-| 37 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 37 · value `1` |
-| 38 | 4 | `group_count` | `u32` | little | spec | `g` at offset 38 |
+| 25 | 4 | `curve_count` | `u32` | little | spec | `c` is at offset 25 |
 
 ## `rib_scope_head_no_block`
 
-Spec §3.1 · layout: byte offsets · size: 38 B
+Spec §3.1 · layout: byte offsets · size: 25 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs`
@@ -13030,14 +13030,11 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The Rib scope head stores |
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `0` |
-| 21 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 21 · value `1` |
-| 25 | 8 | `first_curve` | `u64` | little | spec | the u64 record index of the first profile sketch curve at offset 25 |
-| 33 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 33 · value `1` |
-| 34 | 4 | `group_count` | `u32` | little | spec | the u32 profile-group count `g` at offset 34 |
+| 21 | 4 | `curve_count` | `u32` | little | spec | the u32 curve count `c` at offset 21 |
 
 ## `web_scope_head`
 
-Spec §3.1 · layout: byte offsets · size: 43 B
+Spec §3.1 · layout: byte offsets · size: 30 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs`
@@ -13049,14 +13046,11 @@ Parsed by:
 | 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `1` |
 | 21 | 4 | `zero_word` | `u32` | little | spec | u32 `0` at offset 21 · value `0` |
 | 25 | 1 | `extended` | `u8` | little | spec | The Web scope head stores the extend byte at offset 21 or 25 |
-| 26 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 22 or 26 · value `1` |
-| 30 | 8 | `first_curve` | `u64` | little | spec | the curve index at offset 26 or 30 |
-| 38 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 34 or 38 · value `1` |
-| 39 | 4 | `group_count` | `u32` | little | spec | `g` at offset 35 or 39 |
+| 26 | 4 | `curve_count` | `u32` | little | spec | at offset 22 or 26 |
 
 ## `web_scope_head_no_block`
 
-Spec §3.1 · layout: byte offsets · size: 39 B
+Spec §3.1 · layout: byte offsets · size: 26 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs`
@@ -13067,10 +13061,19 @@ Parsed by:
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 · value `0` |
 | 21 | 1 | `extended` | `u8` | little | spec | The Web scope head stores the extend byte at offset 21 or 25 |
-| 22 | 4 | `one_word` | `u32` | little | spec | u32 `1` at offset 22 or 26 · value `1` |
-| 26 | 8 | `first_curve` | `u64` | little | spec | the curve index at offset 26 or 30 |
-| 34 | 1 | `group_marker` | `u8` | little | spec | byte `1` at offset 34 or 38 · value `1` |
-| 35 | 4 | `group_count` | `u32` | little | spec | `g` at offset 35 or 39 |
+| 22 | 4 | `curve_count` | `u32` | little | spec | at offset 22 or 26 |
+
+## `rib_curve_entry`
+
+Spec §3.1 · layout: byte offsets · size: 9 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `curve` | `u64` | little | spec | the u64 record index of a sketch curve at entry offset 0 |
+| 8 | 1 | `flag` | `u8` | little | spec | a flag byte, `0` or `1`, at entry offset 8 |
 
 ## `rib_wall_controls`
 
@@ -13081,11 +13084,11 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `zero_first` | `u8` | little | spec | Five wall-control bytes follow the group references: zero · value `0` |
-| 1 | 1 | `flipped` | `u8` | little | spec | the flip byte |
-| 2 | 1 | `zero_second` | `u8` | little | spec | the flip byte, zero, the symmetry byte · value `0` |
-| 3 | 1 | `symmetric` | `u8` | little | spec | the symmetry byte |
-| 4 | 1 | `zero_third` | `u8` | little | spec | the symmetry byte, and zero · value `0` |
+| 0 | 1 | `control_0` | `u8` | little | spec | Five wall-control bytes, each `0` or `1` |
+| 1 | 1 | `flipped` | `u8` | little | spec | Byte 1 is the flip byte |
+| 2 | 1 | `control_2` | `u8` | little | spec | Five wall-control bytes, each `0` or `1` |
+| 3 | 1 | `symmetric` | `u8` | little | spec | byte 3 is the symmetry byte |
+| 4 | 1 | `control_4` | `u8` | little | spec | Five wall-control bytes, each `0` or `1` |
 
 ## `rib_scope_tail`
 
@@ -14362,8 +14365,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
-| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
+| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
+| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
 
 ## `local_component_occurrence_attributed_marked_ordinal`
 
@@ -14376,8 +14379,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
-| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
+| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
+| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
 | 6 | 1 | `guid_marker` | `u8` | little | spec | The two-byte prefix form permits marker `u8 1` after the ordinal · value `1` |
 
 ## `sheet_metal_fold_scope_prefix`
@@ -17233,6 +17236,23 @@ Parsed by:
 | 34 | 1 | `post_taper_separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
 | 35 | 4 | `measurement` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
 
+## `geometric_relationship_scope_prologue`
+
+Spec §Assembly operands · layout: byte offsets · size: 29 B
+
+`N` eleven-byte relation references follow, then the u32 operand count, two locator references, and the constraint-set reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/item_name.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `relation_count` | `u32` | little | spec | a u32 count of `N` at offset 25 |
+
+Unstated regions:
+
+- `0..25` (25 B): Scope header and prefix.
+
 ## `geometric_relationship_linear_relation`
 
 Spec §Assembly operands · layout: byte offsets · size: 170 B
@@ -17581,7 +17601,7 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 172 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_context.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

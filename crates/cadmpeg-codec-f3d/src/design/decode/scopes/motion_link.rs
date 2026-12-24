@@ -14,7 +14,7 @@ use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::motion_link::{DesignLinkedRotations, ROTATE_Z, SCOPE_TYPE};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-const RELATION_TYPE: &str = "3A218162-55F3-492E-93A4-390F8A56FBEA";
+pub(super) const RELATION_TYPE: &str = "3A218162-55F3-492E-93A4-390F8A56FBEA";
 
 pub(super) fn read(
     source: View<'_>,

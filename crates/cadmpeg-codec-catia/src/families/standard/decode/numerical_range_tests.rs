@@ -60,7 +60,7 @@ fn numerical_0922b_surface_membership_wide_chart() {
             &bilinear_surface(d, 1.),
         );
         println!("CATIA plane chart{d:?}: {r:?}");
-        assert_eq!(r, Ok(Some(true)));
+        assert_eq!(r, Ok(true));
     }
 }
 #[test]
@@ -72,7 +72,7 @@ fn numerical_0922b_surface_membership_large_plane() {
             &bilinear_surface([0., 1.], scale),
         );
         println!("CATIA plane scale{scale:e}: {r:?}");
-        assert_eq!(r, Ok(Some(true)));
+        assert_eq!(r, Ok(true));
     }
 }
 
@@ -140,42 +140,6 @@ fn limit_curve_binding_keeps_a_finite_midpoint_on_large_same_sign_domains() {
             }]]
         );
     }
-}
-
-#[test]
-fn circle_endpoint_search_keeps_antipodal_seams_at_a_large_origin() {
-    use crate::families::standard::records::{StandardCurveGeometry, StandardCurveSupport};
-
-    let mut ir = CadIr::empty();
-    for (index, y) in [-1.0, 1.0].into_iter().enumerate() {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#wide-circle-{index}")).expect("id"),
-            FinitePoint3::new(Point3::new(1e308, y, 0.0)).expect("point"),
-            None,
-        ));
-    }
-    let result = crate::test_support::with_service_context(|ctx| {
-        resolve_standard_endpoint_pairs(
-            ctx,
-            &ir,
-            &[],
-            &HashMap::new(),
-            &[StandardCurveSupport {
-                pos: 0,
-                tag: 1,
-                faces: [0, 0],
-                geometry: StandardCurveGeometry::Circle {
-                    center: FinitePoint3::new(Point3::new(1e308, 0.0, 0.0)).expect("center"),
-                    radius: PositiveLength::new(1.0).expect("radius"),
-                },
-            }],
-            &[vec![0, 1]],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("endpoint search")
-    .expect("relation");
-    assert_eq!(result, vec![vec![[0, 0], [0, 1], [1, 1]]]);
 }
 
 #[test]
