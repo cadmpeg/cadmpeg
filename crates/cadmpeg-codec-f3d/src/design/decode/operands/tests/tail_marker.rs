@@ -132,7 +132,7 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
     wire["recipe_record_index"] = (MEMBER + 1).into();
     assert!(json::from_value::<DesignEdgeOperand>(wire).is_err());
 
-    // A record with another layout is no marker, so record `N + 2` counts as one.
+    // Without a status layout the reader keeps the ordinary arrangement.
     let mut payload = [0; 18];
     payload[4] = 1;
     let (bytes, recipes) = build(&payload);
@@ -295,4 +295,65 @@ fn a_sketch_profile_with_a_94_byte_tail_reads_its_regions_after_a_separate_marke
     // The selection index is taken by the marker, or no marker is stored.
     assert!(parse(&build(MEMBER + 2, &[0; 18])).is_none());
     assert!(parse(&build(MARKER, &[1; 18])).is_none());
+}
+
+#[test]
+fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
+    // Record `N + 2` holds no recipe; a later record holds one of each kind.
+    let build = |kind: ConstructionRecipeKind, next_index: u32| {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"306", MEMBER);
+        close_member(&mut bytes, MARKER);
+        indexed_header(&mut bytes, *b"449", MEMBER + 2);
+        bytes.extend_from_slice(&[0; 10]);
+        indexed_header(&mut bytes, *b"304", next_index);
+        bytes.extend_from_slice(&[0; 8]);
+        let program: &[i32] = match kind {
+            ConstructionRecipeKind::Edge => &[-1, -1, 2, 0, -1, 1, -1, 7],
+            _ => &[0, -1],
+        };
+        let recipe = recipe_record(&mut bytes, 700, kind, program);
+        indexed_header(&mut bytes, *b"304", 701);
+        marker_record(&mut bytes, &[0; 18]);
+        (bytes, recipe)
+    };
+    let scope = |kind: DesignFeatureKind| {
+        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#60"), kind, SCOPE)
+    };
+    for next_index in [MEMBER + 3, 650] {
+        let (bytes, recipe) = build(ConstructionRecipeKind::Face, next_index);
+        let face = with_test_decode_context(|ctx| {
+            parse_face_operand(
+                ctx,
+                &bytes,
+                &indexed_record_offsets_for_test(&bytes),
+                FaceOperandFrame {
+                    scope: &scope(DesignFeatureKind::Loft),
+                    scope_reference_ordinal: 0,
+                    group_ownership: Some((99, 0)),
+                    next_byte_offset: None,
+                    registered_frame: None,
+                    header: &header(),
+                },
+                std::slice::from_ref(&recipe),
+            )
+            .map(|operand| operand.expect("recipe allocation admitted"))
+        });
+        assert_eq!(face, None, "face recipe after record {next_index}");
+
+        let (bytes, recipe) = build(ConstructionRecipeKind::Edge, next_index);
+        let edge = with_test_decode_context(|ctx| {
+            parse_edge_operand(
+                ctx,
+                &bytes,
+                &indexed_record_offsets_for_test(&bytes),
+                &scope(DesignFeatureKind::Fillet),
+                (0, &header()),
+                std::slice::from_ref(&recipe),
+                Some(u64_from_index(bytes.len())),
+            )
+            .map(|operand| operand.expect("recipe allocation admitted"))
+        });
+        assert_eq!(edge, None, "edge recipe after record {next_index}");
+    }
 }

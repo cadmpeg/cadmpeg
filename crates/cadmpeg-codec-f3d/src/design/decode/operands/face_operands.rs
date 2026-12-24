@@ -4,6 +4,7 @@
 use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::parse_face_operand;
 use super::sketch_profiles::parse_profile_curve_selection_prefix;
+use super::tail_marker::{nested_record_delta, NESTED_AFTER_MARKER};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{scan_unambiguous_design_primary_frames, DesignPrimaryFrame};
 use crate::design::decode::text::design_record_id;
@@ -156,8 +157,18 @@ pub(crate) fn decode_face_operands(
         let Ok(frames) = scan_unambiguous_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let records = scan.design_record_offsets(&entry.name)?;
         for ordinal in 0..frames.len() {
-            if let Some(frame) = registered_face_operand_frame(stream, &frames, &meta, ordinal) {
+            let Some(frame) = registered_face_operand_frame(stream, &frames, &meta, ordinal) else {
+                continue;
+            };
+            // The registered chain places the recipe at record `N + 3`.
+            let ordinary = usize::try_from(frame.header.byte_offset).is_ok_and(|start| {
+                nested_record_delta(bytes, &records, start, frame.header.record_index)
+                    == NESTED_AFTER_MARKER
+            });
+            if ordinary {
                 split_face_frames.insert((stream, frame.header.record_index), frame);
             }
         }

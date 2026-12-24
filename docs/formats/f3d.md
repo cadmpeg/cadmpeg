@@ -2219,7 +2219,7 @@ The first tail reference of an operand record names its status record, of type `
 
 A status record has no paired header. It starts with its indexed header, nine zero bytes, and a property presence byte at offset 20. Presence `1` adds a u32 property count and that many properties, for example the Boolean `IsLegacyStatus`. A u32 reference count, that many references to records of type `1ABFB679-C79B-4F24-AD6C-215A7DCE1AC4`, and a u32 status word follow, and the next indexed header ends the record. A status record without properties, references, and status is its indexed header and eighteen zero bytes.
 
-In a member with a separate status record, the nested record that ordinarily has index `N+3` has index `N+2`, and each later record of the envelope also has an index that is lower by one. This applies to the region selection of a sketch-profile operand, to the recipe record of an edge-recipe or face-recipe operand, and to their following indexed headers. The nested record has the same layout in both arrangements.
+In a member with a separate status record, the nested record that ordinarily has index `N+3` has index `N+2`, and each later record of the envelope also has an index that is lower by one. This applies to the region selection of a sketch-profile operand, to the recipe record of an edge-recipe or face-recipe operand, and to their following indexed headers. The nested record has the same layout in both arrangements. The recipe of a recipe operand lies in its nested record: a recipe after the next record header belongs to another record.
 
 In a one-sided-to-face `Extrude` or `Extrusion`, role `0x0000001200000000` is the legacy spelling of the face-termination group. In the exact class-`296`/`261` 536-byte two-sided-to-faces envelope, the same role identifies each face-termination group. The same role in a `Thicken` scope retains the bounded-face meaning defined above.
 
@@ -3809,14 +3809,15 @@ The body entry is a record of type `ABA79BE7-D8D2-4C17-B59B-C2035E111F77`, type 
 
 Its token string lists the `k` side tokens `3` to `k + 2`. A body entry for side tokens `3`, `4`, `5`, and `6` stores the string `3456` and the offsets `0, 1, 2, 3, 4`.
 
-**Item-tail companion.** The record of type `5FBE538E-139B-46D4-BCAF-CC796D1E1F78`, type version `0`, is 33 bytes:
+**Item-tail companion.** The record of type `5FBE538E-139B-46D4-BCAF-CC796D1E1F78`, type version `0`, is a status record with the layout that operand records use. An item stores property presence `1` with no properties and no references, so the record is 33 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
 | 0 | header | indexed header |
 | 11 | 9 × u8 | zero |
-| 20 | u8 | `1` |
-| 21 | 8 × u8 | zero |
+| 20 | u8 | property presence `1` |
+| 21 | u32 | property count `0` |
+| 25 | u32 | reference count `0` |
 | 29 | u32 | item word |
 
 **Record-timestamp table and parameter companion.** The record-timestamp table of a `Sketch` or `Extrude` scope uses the prefix `01 01` and lists first the record of type `5D15E992-1E93-4D79-A553-10D2624148AE` that references the component aggregate. The parameter companion is also a record of type `6CCF41D5-40BE-48ED-A834-18F3EAED6C57`: its 58-byte prefix is the record-timestamp prefix with the bytes `00 00` in place of `01 01` and an entry count of `0`, followed by the owner entry.

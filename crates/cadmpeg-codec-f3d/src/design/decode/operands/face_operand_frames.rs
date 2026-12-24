@@ -207,6 +207,7 @@ pub(crate) fn parse_face_operand(
                 paired_at,
                 record_index: recipe_record_index,
                 at: recipe_at,
+                separate_status: false,
             },
             next_at,
             frame.next_record_index,
@@ -226,6 +227,13 @@ pub(crate) fn parse_face_operand(
         }
         let recipe_start = u64::try_from(nested.at).ok()?;
         let first_recipe = find_first_recipe(recipes, stream, recipe_start, next_byte_offset)?;
+        if !nested.holds_recipe(
+            bytes,
+            records,
+            usize::try_from(first_recipe.byte_offset).ok()?,
+        ) {
+            return None;
+        }
         let family_name_len = match first_recipe.kind {
             ConstructionRecipeKind::Face => b"face_recipe_data".len(),
             ConstructionRecipeKind::BoundedFace => b"bounded_face_recipe_data".len(),

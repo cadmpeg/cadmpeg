@@ -3819,7 +3819,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 27 | 4 | `role` | `u32` | little | spec | stores the u32 profile role `0x41` at offset 27 · value `65` |
-| 57 | 11 | `empty_record_reference` | `bytes[11]` | little | spec | The first tail reference at offset 57 |
+| 57 | 11 | `status_record_reference` | `bytes[11]` | little | spec | The first tail reference at offset 57 |
 | 68 | 2 | `flags` | `bytes[2]` | little | spec | Two flag bytes, each `0` or `1`, start at offset 68 |
 
 Unstated regions:

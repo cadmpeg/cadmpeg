@@ -11499,7 +11499,7 @@ size = 26
 note = "The repeated ordinal and its scalar precede the first tail reference."
 
 [[record.field]]
-name = "empty_record_reference"
+name = "status_record_reference"
 offset = 57
 type = "bytes[11]"
 source = "spec"

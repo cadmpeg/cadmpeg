@@ -360,7 +360,7 @@ impl From<&DesignRecordHeader> for RecordFrame {
 /// a flag block, a reference to record `N + 1`, a zero byte, the owning scope's
 /// reference, and the same-index paired header. One container generation
 /// prefixes the flag block with a further byte. A tail can reference a
-/// separate empty marker record in place of record `N + 2`.
+/// separate status record in place of record `N + 2`.
 /// Exactly one ordinal and flag combination reaches the same-index paired
 /// header with the required references.
 pub(crate) fn parse_construction_operand_group(
@@ -585,7 +585,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
                 });
             if !ordinary && !compact {
                 let separate_marker = repeats_ordinal
-                    && first_tail_target > header.record_index
+                    && first_tail_target > nested_index
                     && offsets.is_some_and(|offsets| {
                         is_following_tail_marker(
                             bytes,

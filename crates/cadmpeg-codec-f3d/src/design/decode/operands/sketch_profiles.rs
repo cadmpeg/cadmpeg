@@ -251,7 +251,7 @@ fn parse_indexed_frame<'a>(
     {
         return None;
     }
-    // A separate marker is proven above; the ordinary marker is `N + 2`.
+    // A separate status record is proven above; the ordinary one is `N + 2`.
     let names_marker = |at| {
         separate_marker || marked_record_reference(bytes, at) == header.record_index.checked_add(2)
     };
@@ -314,7 +314,7 @@ fn parse_indexed_frame<'a>(
         let (nested_two_at, nested_one_at, scope_at) = if tail_length == 89 {
             (53, 66, 78)
         } else {
-            (compact_tail::EMPTY_RECORD_REFERENCE, 70, 82)
+            (compact_tail::STATUS_RECORD_REFERENCE, 70, 82)
         };
         marked_record_reference(bytes, tail + scope_at)?;
         if bytes.get(tail..tail + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])

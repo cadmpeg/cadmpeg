@@ -3424,8 +3424,8 @@ pub(crate) mod legacy_pipe_operation_prefix {
 ///
 /// Spec §3.1. Record length 93 B.
 pub(crate) mod legacy_extrude_sketch_profile_tail {
-    /// Offset of `empty_record_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const EMPTY_RECORD_REFERENCE: usize = 57;
+    /// Offset of `status_record_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const STATUS_RECORD_REFERENCE: usize = 57;
 }
 
 /// Byte offsets for the `sketch_profile_region_selection_prefix` record.
@@ -6726,6 +6726,18 @@ pub(crate) mod modify_marker_one_prologue {
     pub(crate) const BODY_COUNT: usize = 36;
     /// Offset of `first_body_group` (`bytes[11]`). Spec §3.1.
     pub(crate) const FIRST_BODY_GROUP: usize = 40;
+}
+
+/// Byte offsets for the `operand_status_record_prefix` record.
+///
+/// Spec §3.1. Record length 21 B.
+pub(crate) mod operand_status_record_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `property_block` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_BLOCK: usize = 20;
 }
 
 /// Byte offsets for the `component_insert_identity_scope_compact` record.

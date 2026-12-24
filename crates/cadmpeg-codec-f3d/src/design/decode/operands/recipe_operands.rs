@@ -41,7 +41,7 @@ pub(crate) struct ParsedRecipeOperand {
 
 #[derive(Clone, Copy)]
 pub(crate) enum RecipeOperandTerminator {
-    /// Index distance to the terminal record when the tail marker is record
+    /// Index distance to the terminal record when the status record is record
     /// `N + 2`.
     RecordDelta(u32),
     NextIndexedAfterRecipe {
@@ -153,7 +153,9 @@ pub(crate) fn parse_recipe_operand(
             && native_stream(&recipe.id) == Some(stream)
     });
     let recipe = matches.next()?;
-    if matches.next().is_some() {
+    if matches.next().is_some()
+        || !nested.holds_recipe(bytes, records, usize::try_from(recipe.byte_offset).ok()?)
+    {
         return None;
     }
     let (recipe_prefix_at, recipe_prefix_bytes) = recipe_record_prefix(

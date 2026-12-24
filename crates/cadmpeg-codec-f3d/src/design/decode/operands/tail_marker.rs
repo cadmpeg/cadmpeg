@@ -9,7 +9,7 @@ use crate::bytes::take_reference;
 use crate::design::decode::component_properties::skip_block_property;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::{
-    indexed_design_record_header as indexed_header, legacy_extrude_group_tail_marker as tail_marker,
+    indexed_design_record_header as indexed_header, operand_status_record_prefix as status_record,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -17,11 +17,11 @@ use cadmpeg_core::decode::View;
 /// Length of an untyped marked record reference.
 const REFERENCE_LEN: usize = 11;
 
-/// Distance from an operand record to its nested record when the tail marker
+/// Distance from an operand record to its nested record when the status record
 /// is record `N + 2`.
 pub(super) const NESTED_AFTER_MARKER: u32 = 3;
 
-/// Distance from an operand record to its nested record when the tail marker
+/// Distance from an operand record to its nested record when the status record
 /// is a separate record.
 pub(super) const NESTED_WITHOUT_MARKER: u32 = 2;
 
@@ -70,7 +70,7 @@ fn is_status_record(bytes: &[u8], records: &IndexedRecordOffsets, start: usize) 
 
 /// Distance from the operand record at `start` to its nested record.
 ///
-/// The tail before the same-index paired header is the marker reference, two
+/// The tail before the same-index paired header is the status reference, two
 /// or three flag bytes, the reference to record `N + 1`, a zero byte, and the
 /// owner reference.
 pub(super) fn nested_record_delta(
@@ -93,6 +93,40 @@ pub(super) struct NestedRecord {
     pub(super) paired_at: usize,
     pub(super) record_index: u32,
     pub(super) at: usize,
+    pub(super) separate_status: bool,
+}
+
+impl NestedRecord {
+    /// Whether the recipe name at `recipe_at` lies in this nested record.
+    ///
+    /// A recipe prefix can hold header-shaped tokens. The next record header
+    /// has the following index, or the zero entity word and the empty name that
+    /// every record header stores. After an ordinary status record the readers
+    /// identify the members without a recipe by their own frames.
+    pub(super) fn holds_recipe(
+        self,
+        bytes: &[u8],
+        records: &IndexedRecordOffsets,
+        recipe_at: usize,
+    ) -> bool {
+        if !self.separate_status {
+            return true;
+        }
+        let mut position = self.at + indexed_header::LEN;
+        while let Some(header) = records
+            .next_header(position)
+            .filter(|header| header.offset < recipe_at)
+        {
+            let body = header.offset + indexed_header::LEN;
+            if Some(header.record_index) == self.record_index.checked_add(1)
+                || bytes.get(body..body + 8) == Some(&[0; 8])
+            {
+                return false;
+            }
+            position = header.offset + 1;
+        }
+        true
+    }
 }
 
 /// Follow the consecutive indexed headers of the operand record at `start`.
@@ -104,12 +138,14 @@ pub(super) fn nested_record(
 ) -> Option<NestedRecord> {
     let paired_at =
         records.first_at_or_after(start.checked_add(indexed_header::LEN)?, record_index)?;
+    let delta = nested_record_delta(bytes, records, start, record_index);
     let mut nested = NestedRecord {
         paired_at,
         record_index,
         at: paired_at,
+        separate_status: delta == NESTED_WITHOUT_MARKER,
     };
-    for _ in 0..nested_record_delta(bytes, records, start, record_index) {
+    for _ in 0..delta {
         nested.record_index = nested.record_index.checked_add(1)?;
         nested.at = records.first_at_or_after(
             nested.at.checked_add(indexed_header::LEN)?,
