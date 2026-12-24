@@ -332,7 +332,7 @@ pub(crate) fn enrich(
     {
         losses.push(
             SldprtLossCode::FeatureSplitOperandsUnread
-                .note("Split surface roles, body operands and result assignments remain native"),
+                .note("The surface identities before the tools of a Split and the faces that state its pieces remain native"),
         );
     }
 }
