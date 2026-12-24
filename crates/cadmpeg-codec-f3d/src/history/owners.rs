@@ -761,9 +761,6 @@ fn unbound_owner(
     owner
 }
 
-/// The definition that owns the record `record_index` named `id`: for a joint
-/// or a rigid group, that of the component whose owner collection lists it, and
-/// for another record, that of the last component stored before it.
 /// A body's ASM history belongs to one component: the scope that creates the
 /// body (the earliest history state of that history among the feature
 /// scopes) names it, and every later scope that edits the body sits in that
@@ -821,6 +818,9 @@ fn follow_body_histories(
     moved
 }
 
+/// The definition that owns the record `record_index` named `id`: for a joint
+/// or a rigid group, that of the component whose owner collection lists it, and
+/// for another record, that of the last component stored before it.
 fn resolve(
     native: &F3dNative,
     sources: &Sources<'_>,
