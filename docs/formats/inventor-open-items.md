@@ -520,7 +520,7 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Need.** Save a solid loft with a closed loop, then with one mapped point on each section, then as an area loft, and compare each operand record with the stored solid. Save a loft whose sections take condition 1 and condition 2 separately with the weight and angle held constant, and compare the side faces at those sections. Save a loft with three or more free sections and no other unread control, and extend the result-face proof to check its side tags against the section order.
 
-### DR-4838. Model face that a Face Draft holds
+### DR-4852. Model face that a Face Draft holds
 
 **Question.** Is the model face in slot 10 of a Face Draft record a fixed plane or a parting tool?
 
@@ -528,7 +528,7 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Need.** A mode-3 draft with a drafted face that crosses the plane of the held face. One turned face shows a fixed plane, and two faces show a parting tool.
 
-### DR-4838A. Boundary Patch with an edge boundary
+### DR-4852A. Boundary Patch with an edge boundary
 
 **Question.** What do slots 1 and 3 of a Boundary Patch record store, and which edges bound the patch?
 
@@ -536,7 +536,7 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Need.** The grammar of the two record types, the join from their items to the boundary edges, and the continuity condition that each boundary edge has.
 
-### DR-4838B. Rectangular pattern along an arc
+### DR-4852B. Rectangular pattern along an arc
 
 **Question.** At which end of an arc does a rectangular-pattern direction start, and how do the instances continue past the other end?
 

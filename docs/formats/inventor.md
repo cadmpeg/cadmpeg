@@ -2299,7 +2299,7 @@ In the sketch-profile form, two slots are set and the other slots are null:
 
 The feature label's sole participant identifies the owning planar sketch. The profile selections resolve as for an extrusion. The sheet fills the selected region in the sketch plane.
 
-A record in another form stays native, and the decoder reports `feature.boundary-patch-operands-native` (DR-4838A).
+A record in another form stays native, and the decoder reports `feature.boundary-patch-operands-native` (DR-4852A).
 
 ### 13.15 Face Draft
 
@@ -2335,7 +2335,7 @@ The members of the face collection and of the edge collection are distinct and n
 
 A drafted planar face turns about its fixed edge, or about its line in the fixed plane. For an outward face normal `n`, a unit pull direction `d`, and a draft angle `a`, the drafted face has `n · d = sin(a)`. A positive angle thus removes material on the side of the held geometry toward the pull direction.
 
-The role of a held model face is open (DR-4838). The decoder states such a draft with its faces, pull direction, and angle. It keeps the mode and the face item as the options `inventor:draft_mode` and `inventor:held_face`.
+The role of a held model face is open (DR-4852). The decoder states such a draft with its faces, pull direction, and angle. It keeps the mode and the face item as the options `inventor:draft_mode` and `inventor:held_face`.
 
 A record with another value in a listed slot is stated as an unresolved draft operation, and the decoder reports `feature.face-draft-operands-native`. The same loss names a draft whose face or edge selection does not join stored topology.
 
