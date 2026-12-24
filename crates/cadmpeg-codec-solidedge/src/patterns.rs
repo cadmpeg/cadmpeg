@@ -48,8 +48,9 @@ use crate::features::Kind;
 use crate::features::Listed;
 use crate::features::GROUP_CLASS;
 use crate::layout::{
-    arc_2d, dummy_fast_pattern_slots, fast_mirror_slots, line_2d, mirror_group, pattern_group,
-    pattern_group_older, pattern_result_group, smart_pattern_driver, smart_pattern_group,
+    arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
+    fast_pattern_seed_list, line_2d, mirror_group, pattern_group, pattern_group_older,
+    pattern_result_group, smart_pattern_driver, smart_pattern_group,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -90,13 +91,35 @@ const MIRROR_PLANE_BASE: usize = 325;
 pub(crate) const MIRROR_COPIES_BASE: usize = 106;
 /// Offset of the mirror function length word for a group of no seeds (§8.3).
 const FUNCTION_LENGTH_BASE: usize = 232;
-/// Header word starting a variable-length reference list (§8.2).
-const SEED_LIST_HEADER: u32 = 0x8000_0010;
-/// Offset after a `JMFastMirrorFunction` carrier's function name to its seed
-/// list header `(0x80000010, count, 0x80000000)`, first seed, and entry stride.
-const FAST_MIRROR_SEEDS_HEADER: usize = 88;
-const FAST_MIRROR_SEEDS_FIRST: usize = 100;
-const FAST_MIRROR_SEED_STRIDE: usize = 20;
+/// Mark word stored with an empty carrier seed list (`count == 0`) (§8.1).
+const EMPTY_SEED_LIST_MARK: u32 = 0x10;
+/// Byte stride between entries of a carrier seed list (§8.1).
+const FAST_SEED_STRIDE: usize = 20;
+
+#[derive(Clone, Copy)]
+struct CarrierSeedLayout {
+    tag: usize,
+    count: usize,
+    mark: usize,
+    first_seed: usize,
+    tag_value: u32,
+}
+
+const FAST_MIRROR_SEED_LAYOUT: CarrierSeedLayout = CarrierSeedLayout {
+    tag: fast_mirror_seed_list::TAG,
+    count: fast_mirror_seed_list::COUNT,
+    mark: fast_mirror_seed_list::MARK,
+    first_seed: fast_mirror_seed_list::FIRST_SEED,
+    tag_value: fast_mirror_seed_list::TAG_VALUE,
+};
+
+const FAST_PATTERN_SEED_LAYOUT: CarrierSeedLayout = CarrierSeedLayout {
+    tag: fast_pattern_seed_list::TAG,
+    count: fast_pattern_seed_list::COUNT,
+    mark: fast_pattern_seed_list::MARK,
+    first_seed: fast_pattern_seed_list::FIRST_SEED,
+    tag_value: fast_pattern_seed_list::TAG_VALUE,
+};
 /// Prefix of each `OccFor<seed_id>\0` entry name in a mirror copy list (§8.3).
 const OCC_FOR_PREFIX: &[u8] = b"OccFor";
 /// The header words at offsets 44, 48, and 52 of a smart pattern group (§8.3).
@@ -607,6 +630,26 @@ fn pattern_2d_of_profile<'a>(
     Ok((frame, object))
 }
 
+/// Resolve `raw_seeds` to readable timeline features strictly before `group`,
+/// preserving stored order and removing exact duplicates.
+fn resolve_ordered_seeds(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: u32,
+    raw_seeds: Vec<u32>,
+) -> Result<Vec<u32>, String> {
+    let mut seen = BTreeSet::new();
+    let mut ids = Vec::with_capacity(raw_seeds.len());
+    for raw in raw_seeds {
+        let id = seed_of(cluster, types, listed, group, raw)?;
+        if seen.insert(id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
 /// The pattern of a group whose `JMFastPatternFunction` or
 /// `JMBodyPatternFunction` part is `part` (§8.1).
 fn read_pattern(
@@ -618,14 +661,28 @@ fn read_pattern(
     end: usize,
     seed_override: Option<u32>,
 ) -> Result<FeatureOperation, String> {
-    let raw_seed = match seed_override {
-        Some(seed) => seed,
-        None => word(group, seed_offset(group, part.id), "seed")?,
+    let seed_layout = (function_name(part).as_deref() == Some(FAST_PATTERN_FUNCTION))
+        .then_some(FAST_PATTERN_SEED_LAYOUT);
+    let raw_seeds = match seed_layout.map(|layout| carrier_seed_list(part, end, layout)) {
+        Some(CarrierSeedList::Empty) => {
+            return Err("the fast-pattern carrier lists no seed feature".to_owned());
+        }
+        Some(CarrierSeedList::Invalid) => {
+            return Err("the fast-pattern carrier seed list does not read".to_owned());
+        }
+        Some(CarrierSeedList::Seeds(list)) => list,
+        Some(CarrierSeedList::Absent) | None => {
+            let raw_seed = match seed_override {
+                Some(seed) => seed,
+                None => word(group, seed_offset(group, part.id), "seed")?,
+            };
+            vec![raw_seed]
+        }
     };
-    let seed = seed_of(cluster, types, listed, group.id, raw_seed)?;
+    let ids = resolve_ordered_seeds(cluster, types, listed, group.id, raw_seeds)?;
     let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
     let (frame, object) = pattern_2d_of_profile(cluster, types, profile)?;
-    let seeds = seeds(&[seed])?;
+    let seeds = seeds(&ids)?;
     let base = parameter_base(types, &object)?;
     let layout = sketch_layout(cluster, types, &frame, &object, base)?;
     Ok(pattern(seeds, layout))
@@ -827,42 +884,11 @@ fn mirror_seed_count(group: &Object<'_>) -> Result<(usize, usize), String> {
     Ok((count, bytes))
 }
 
-/// The feature copies that the mirror group `group` made of its seeds: the
-/// unlisted parts that its copy list names, one for each seed (§8.2).
-fn mirror_copies(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &[Listed],
-    group: &Object<'_>,
-) -> Option<BTreeSet<u32>> {
-    let (count, bytes) = mirror_seed_count(group).ok()?;
-    let id = View::u32_le_at(group.bytes, MIRROR_COPIES_BASE.checked_add(bytes)?)?;
-    let copies = cluster.object(id)?;
-    if types.class_name(copies.form, copies.flags) != Some(GROUP_CLASS)
-        || listed.iter().any(|entry| entry.object == id)
-    {
-        return None;
-    }
-    let named = copies
-        .bytes
-        .windows(WORD)
-        .filter_map(|window| View::u32_le_at(window, 0))
-        .filter(|&id| {
-            cluster
-                .object(id)
-                .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
-                && !listed.iter().any(|entry| entry.object == id)
-        })
-        .collect::<BTreeSet<_>>();
-    (named.len() == count).then_some(named)
-}
-
 /// The unlisted copy parts created by an earlier listed mirror or smart pattern
 /// group (§8.2, §8.3).
 fn group_copy_parts(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    listed: &[Listed],
     listed_ids: &BTreeSet<u32>,
     group: &Object<'_>,
 ) -> Option<(&'static str, BTreeSet<u32>)> {
@@ -884,7 +910,12 @@ fn group_copy_parts(
     if !matches!(group_function_part(cluster, types, group), Ok(None)) {
         return None;
     }
-    mirror_copies(cluster, types, listed, group).map(|copies| ("mirror", copies))
+    mirror_copy_entries(cluster, types, listed_ids, group).map(|(_, entries)| {
+        (
+            "mirror",
+            entries.into_iter().map(|(_, copy_id)| copy_id).collect(),
+        )
+    })
 }
 
 /// Index of copy parts created by earlier listed mirror and smart-pattern
@@ -1116,29 +1147,65 @@ fn group_function_part<'a>(
     }
 }
 
-/// The seed identifiers listed inside a `JMFastMirrorFunction` carrier part
-/// after its function name (`[0x80000010, count, 0x80000000]` at +88, stride
-/// 20 starting at +100).
-fn fast_mirror_seeds(part: &Object<'_>, end: usize) -> Option<Vec<u32>> {
-    let hdr = end.checked_add(FAST_MIRROR_SEEDS_HEADER)?;
-    if View::u32_le_at(part.bytes, hdr)? != SEED_LIST_HEADER
-        || View::u32_le_at(part.bytes, hdr.checked_add(2 * WORD)?)? != MARK_REF
-    {
-        return None;
+enum CarrierSeedList {
+    Absent,
+    Empty,
+    Invalid,
+    Seeds(Vec<u32>),
+}
+
+/// The seed identifiers listed inside a `JMFastMirrorFunction` or
+/// `JMFastPatternFunction` carrier part after its function name (§8.1).
+fn carrier_seed_list(part: &Object<'_>, end: usize, layout: CarrierSeedLayout) -> CarrierSeedList {
+    let Some(tag_at) = end.checked_add(layout.tag) else {
+        return CarrierSeedList::Absent;
+    };
+    if View::u32_le_at(part.bytes, tag_at) != Some(layout.tag_value) {
+        return CarrierSeedList::Absent;
     }
-    let count = usize::try_from(View::u32_le_at(part.bytes, hdr.checked_add(WORD)?)?).ok()?;
-    let first = end.checked_add(FAST_MIRROR_SEEDS_FIRST)?;
-    let avail = part.bytes.len().checked_sub(first)?;
-    let count = bounded_len(u64::try_from(count).ok()?, FAST_MIRROR_SEED_STRIDE, avail)?;
-    if count == 0 {
-        return None;
+    let Some(count_raw) = end
+        .checked_add(layout.count)
+        .and_then(|at| View::u32_le_at(part.bytes, at))
+    else {
+        return CarrierSeedList::Invalid;
+    };
+    let Some(mark) = end
+        .checked_add(layout.mark)
+        .and_then(|at| View::u32_le_at(part.bytes, at))
+    else {
+        return CarrierSeedList::Invalid;
+    };
+    if count_raw == 0 {
+        return if mark == EMPTY_SEED_LIST_MARK || mark == MARK_REF {
+            CarrierSeedList::Empty
+        } else {
+            CarrierSeedList::Invalid
+        };
     }
+    if mark != MARK_REF {
+        return CarrierSeedList::Invalid;
+    }
+    let Some(first) = end.checked_add(layout.first_seed) else {
+        return CarrierSeedList::Invalid;
+    };
+    let Some(avail) = part.bytes.len().checked_sub(first) else {
+        return CarrierSeedList::Invalid;
+    };
+    let Some(count) = bounded_len(u64::from(count_raw), FAST_SEED_STRIDE, avail) else {
+        return CarrierSeedList::Invalid;
+    };
     let mut seeds = Vec::with_capacity(count);
     for idx in 0..count {
-        let at = first.checked_add(idx.checked_mul(FAST_MIRROR_SEED_STRIDE)?)?;
-        seeds.push(View::u32_le_at(part.bytes, at)?);
+        let Some(id) = idx
+            .checked_mul(FAST_SEED_STRIDE)
+            .and_then(|offset| first.checked_add(offset))
+            .and_then(|at| View::u32_le_at(part.bytes, at))
+        else {
+            return CarrierSeedList::Invalid;
+        };
+        seeds.push(id);
     }
-    Some(seeds)
+    CarrierSeedList::Seeds(seeds)
 }
 
 fn read_fast_mirror(
@@ -1150,21 +1217,30 @@ fn read_fast_mirror(
     end: usize,
     seed_override: Option<u32>,
 ) -> Result<FeatureOperation, String> {
-    let carrier_single_seed =
-        fast_mirror_seeds(part, end).and_then(|seeds| match seeds.as_slice() {
-            [single] => Some(*single),
-            _ => None,
-        });
-    let seed = match carrier_single_seed.or(seed_override) {
-        Some(seed) => seed_of(cluster, types, listed, group.id, seed)?,
-        None => seed_of(
-            cluster,
-            types,
-            listed,
-            group.id,
-            word(group, pattern_group::SEED, "seed slot at 337")?,
-        )
-        .map_err(|reason| format!("seed slot at 337: {reason}"))?,
+    let ids = match carrier_seed_list(part, end, FAST_MIRROR_SEED_LAYOUT) {
+        CarrierSeedList::Empty => {
+            return Err("the fast-mirror carrier lists no seed feature".to_owned());
+        }
+        CarrierSeedList::Invalid => {
+            return Err("the fast-mirror carrier seed list does not read".to_owned());
+        }
+        CarrierSeedList::Seeds(list) => {
+            resolve_ordered_seeds(cluster, types, listed, group.id, list)?
+        }
+        CarrierSeedList::Absent => {
+            let seed = match seed_override {
+                Some(seed) => seed_of(cluster, types, listed, group.id, seed)?,
+                None => seed_of(
+                    cluster,
+                    types,
+                    listed,
+                    group.id,
+                    word(group, pattern_group::SEED, "seed slot at 337")?,
+                )
+                .map_err(|reason| format!("seed slot at 337: {reason}"))?,
+            };
+            vec![seed]
+        }
     };
     let plane_id = slot(part, end, fast_mirror_slots::PLANE)
         .map_err(|reason| format!("plane slot at name end + 68: {reason}"))?;
@@ -1175,7 +1251,7 @@ fn read_fast_mirror(
         ));
     }
     Ok(pattern(
-        seeds(&[seed])?,
+        seeds(&ids)?,
         PatternLayout::Mirror(MirrorLayout {
             plane: crate::reference_planes::plane(&plane)?,
             stitch_tolerance: None,
@@ -1183,16 +1259,17 @@ fn read_fast_mirror(
     ))
 }
 
-/// The `(seed, copy)` pairs of a `JMMirrorCopyFunction` group whose copy list
-/// uses the §8.3 result-group grammar and names each entry `OccFor<seed_id>\0`.
-fn mirror_copy_entries(
+/// The copy-list identifier and `(seed, copy)` pairs of a
+/// `JMMirrorCopyFunction` group whose copy list uses the §8.3 result-group
+/// grammar and names each entry `OccFor<seed_id>\0`.
+pub(crate) fn mirror_copy_entries(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    listed_kinds: &BTreeMap<u32, &Kind>,
+    listed_ids: &BTreeSet<u32>,
     group: &Object<'_>,
-) -> Option<Vec<(u32, u32)>> {
+) -> Option<(u32, Vec<(u32, u32)>)> {
     let (seeds, copy_list_id) = mirror_copy_operands(group)?;
-    if listed_kinds.contains_key(&copy_list_id) {
+    if listed_ids.contains(&copy_list_id) {
         return None;
     }
     let copies_obj = cluster
@@ -1201,7 +1278,7 @@ fn mirror_copy_entries(
     let (names, copies) = read_result_group(cluster, types, &copies_obj, Some(seeds.len()))?;
     let mut pairs = Vec::with_capacity(seeds.len());
     for ((&seed_id, &copy_id), entry_name) in seeds.iter().zip(&copies).zip(&names) {
-        if listed_kinds.contains_key(&copy_id) {
+        if listed_ids.contains(&copy_id) {
             return None;
         }
         let body = entry_name.strip_suffix(&[0])?;
@@ -1212,7 +1289,7 @@ fn mirror_copy_entries(
         }
         pairs.push((seed_id, copy_id));
     }
-    Some(pairs)
+    Some((copy_list_id, pairs))
 }
 
 /// The copy index of smart-pattern occurrence `result_idx + 1` in the emitted
@@ -1291,7 +1368,6 @@ fn pattern_seed_name(
     }
 }
 
-#[derive(Clone, Copy)]
 enum GroupLinkSource<'a> {
     Carrier {
         carrier: &'a CarrierPart<'a>,
@@ -1305,6 +1381,7 @@ enum GroupLinkSource<'a> {
     OwnMirror,
     Mirror {
         is_mirror_op: bool,
+        entries: Option<Vec<(u32, u32)>>,
     },
 }
 
@@ -1329,12 +1406,16 @@ fn record_group_links(
                 return;
             }
             let single_seed = (carrier.function == FAST_MIRROR_FUNCTION && is_mirror_op)
-                .then(|| fast_mirror_seeds(&carrier.part, carrier.end))
-                .flatten()
-                .and_then(|seeds| match seeds.as_slice() {
-                    [single] => Some(*single),
-                    _ => None,
-                });
+                .then(|| {
+                    match carrier_seed_list(&carrier.part, carrier.end, FAST_MIRROR_SEED_LAYOUT) {
+                        CarrierSeedList::Seeds(seeds) => match seeds.as_slice() {
+                            [single] => Some(*single),
+                            _ => None,
+                        },
+                        _ => None,
+                    }
+                })
+                .flatten();
             let link = match single_seed
                 .and_then(|id| pattern_seed_name(id, producer_links, listed_kinds, blend_features))
             {
@@ -1384,8 +1465,11 @@ fn record_group_links(
                 }
             }
         }
-        GroupLinkSource::Mirror { is_mirror_op } => {
-            let Some(entries) = mirror_copy_entries(cluster, types, listed_kinds, group) else {
+        GroupLinkSource::Mirror {
+            is_mirror_op,
+            entries,
+        } => {
+            let Some(entries) = entries else {
                 return;
             };
             let paired_by_function = entries.iter().all(|&(seed_id, copy_id)| {
@@ -1547,8 +1631,7 @@ pub(crate) fn project(
                 }
             }
         };
-        if let Some((kind, copies)) = group_copy_parts(cluster, types, listed, &listed_ids, &group)
-        {
+        if let Some((kind, copies)) = group_copy_parts(cluster, types, &listed_ids, &group) {
             prior.record(entry.object, kind, copies);
         }
         let mut stored_op = false;
@@ -1613,7 +1696,12 @@ pub(crate) fn project(
                 operation: group_op,
             }
         } else {
-            GroupLinkSource::Mirror { is_mirror_op }
+            let entries =
+                mirror_copy_entries(cluster, types, &listed_ids, &group).map(|(_, pairs)| pairs);
+            GroupLinkSource::Mirror {
+                is_mirror_op,
+                entries,
+            }
         };
         record_group_links(
             cluster,

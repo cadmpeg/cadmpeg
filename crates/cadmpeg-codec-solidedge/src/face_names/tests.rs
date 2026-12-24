@@ -751,12 +751,19 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
         })
     );
     assert_eq!(name_of(4), None);
-    assert_eq!(losses.len(), 1);
+    assert_eq!(losses.len(), 2);
     assert_eq!(
         losses[0].code,
         SolidEdgeLossCode::FaceProducerUnlinked.note("").code
     );
     assert!(losses[0].message.starts_with("1 surviving face(s)"));
+    assert_eq!(
+        losses[1].code,
+        SolidEdgeLossCode::FacePatternCopyUnstated.note("").code
+    );
+    assert!(losses[1]
+        .message
+        .starts_with("1 surviving face(s) across 1 pattern or mirror feature(s)"));
 
     // Rolling back before 202 blocks nested copy 503 because its ancestor lies at/after cutoff.
     let mut rolled = ir.clone();
@@ -1045,4 +1052,145 @@ fn sole_stored_body_links_face_set_cids_and_keeps_other_cids_unlinked() {
     assert_eq!(name_of(2), None);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.starts_with("2 surviving face(s)"));
+}
+
+#[test]
+fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_instances() {
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+
+    let g0 = "33445566-7788-99aa-bbcc-ddeeff001122";
+    let make_pattern_feat = |id: u32| {
+        feature(
+            id,
+            FeatureOperation::Pattern(Box::new(Pattern {
+                seeds: PatternSeeds::Features {
+                    features: crate::extents::input_selection(
+                        std::iter::once(PickTarget::FeatureResult(feature_id(10))),
+                        "valid seed",
+                    )
+                    .unwrap(),
+                    method: None,
+                },
+                layout: PatternLayout::Mirror(MirrorLayout {
+                    plane: cadmpeg_ir::design::construction::Construction::default(),
+                    stitch_tolerance: None,
+                }),
+                instances: PatternInstances::Implicit(Vec::new()),
+                native_options: std::collections::BTreeMap::new(),
+                source_settings: std::collections::BTreeMap::new(),
+            })),
+        )
+    };
+
+    let mut names = BodyNames::default();
+    for (stream, cids) in [
+        (0_u32, &[10_u32][..]),
+        (1, &[50]),
+        (2, &[51]),
+        (3, &[10, 52]),
+        (4, &[53]),
+    ] {
+        let raw = partition_with_face_attrs(g0, None, (0, stream + 1), cids);
+        let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+        names.extend(read_partition(&records, stream, true));
+    }
+    let mut links = ProducerLinks::default();
+    // 50: Instance over non-pattern seed 10 (copy known, must not trigger loss).
+    links.insert(
+        50,
+        ProducerLink::Instance {
+            group: feature_id(20),
+            instance: InstanceIndex(vec![1]),
+            of: Box::new(TopoName::Generated {
+                kind: NameKind::Face,
+                feature: feature_id(10),
+                role: None,
+                generator: None,
+                index: None,
+            }),
+        },
+    );
+    // 51: Generated for pattern feature 20 (copy unknown).
+    links.insert(
+        51,
+        ProducerLink::GroupFeature {
+            group: feature_id(20),
+        },
+    );
+    // 52: Generated for unresolved pattern feature 21, merged with 10.
+    links.insert(
+        52,
+        ProducerLink::GroupFeature {
+            group: feature_id(21),
+        },
+    );
+    // 53: Instance of mirror 20 wrapping Generated for pattern 21.
+    links.insert(
+        53,
+        ProducerLink::Instance {
+            group: feature_id(20),
+            instance: InstanceIndex(vec![1]),
+            of: Box::new(TopoName::Generated {
+                kind: NameKind::Face,
+                feature: feature_id(21),
+                role: None,
+                generator: None,
+                index: None,
+            }),
+        },
+    );
+
+    let mut ir = bare_ir(
+        &[],
+        vec![
+            feature(10, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            make_pattern_feat(20),
+            feature(21, FeatureOperation::unresolved(OperationFamily::Pattern)),
+        ],
+        Rollback::End,
+    );
+    for stream in 0_u32..5 {
+        ir.geometry.faces.push(Face {
+            id: brep::face_id(stream, 4),
+            shell: brep::shell_id(0, 3),
+            surface: brep::surface_id(stream, 5),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    let mut losses = Vec::new();
+    project(&names, &links, &mut ir, &mut losses);
+    let pattern_losses: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "face.pattern-copy-unstated")
+        .collect();
+    assert_eq!(pattern_losses.len(), 1);
+    assert!(
+        pattern_losses[0]
+            .message
+            .starts_with("3 surviving face(s) across 2 pattern or mirror feature(s)"),
+        "{}",
+        pattern_losses[0].message
+    );
+
+    // When every pattern face identifies its copy and seed, emit no summary loss.
+    let mut clean_names = BodyNames::default();
+    let raw = partition_with_face_attrs(g0, None, (0, 1), &[50]);
+    let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+    clean_names.extend(read_partition(&records, 0, true));
+    let mut clean_ir = bare_ir(
+        &[4],
+        vec![
+            feature(10, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            make_pattern_feat(20),
+        ],
+        Rollback::End,
+    );
+    let mut clean_losses = Vec::new();
+    project(&clean_names, &links, &mut clean_ir, &mut clean_losses);
+    assert!(clean_losses.is_empty(), "{clean_losses:?}");
 }

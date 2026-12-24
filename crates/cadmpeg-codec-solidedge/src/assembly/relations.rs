@@ -117,8 +117,6 @@ const ENTRY_MARK: u8 = 0;
 const OPPOSED_FLAG: u32 = 0x2;
 /// High byte of a point relation's flags, the byte a range limit changes (§9.9).
 const POINT_RANGE_BYTE: u32 = 0xFF00_0000;
-/// Largest deviation of a stored `1` from `1`.
-const EPS_UNIT: f64 = 1e-9;
 /// Largest deviation of a ground relation's placement from the occurrence's.
 const EPS_SAME_PLACEMENT: f64 = 1e-9;
 /// Axis-pick tag bytes that carry both a local point and unit direction (§9.7).
@@ -188,14 +186,20 @@ fn vec_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-fn transform_point(transform: Transform, p: [f64; 3]) -> [f64; 3] {
-    let rows = transform.affine_rows();
-    std::array::from_fn(|j| rows[j][0] * p[0] + rows[j][1] * p[1] + rows[j][2] * p[2] + rows[j][3])
+fn transform_point(transform: Transform, p: [f64; 3]) -> Result<[f64; 3], &'static str> {
+    let point = transform
+        .apply_point(Point3::new(p[0], p[1], p[2]))
+        .ok_or("non-finite placed pick")?
+        .get();
+    Ok([point.x, point.y, point.z])
 }
 
-fn transform_dir(transform: Transform, d: [f64; 3]) -> [f64; 3] {
-    let rows = transform.affine_rows();
-    std::array::from_fn(|j| rows[j][0] * d[0] + rows[j][1] * d[1] + rows[j][2] * d[2])
+fn transform_dir(transform: Transform, d: [f64; 3]) -> Result<[f64; 3], &'static str> {
+    let vector = transform
+        .apply_vector(Vector3::new(d[0], d[1], d[2]))
+        .ok_or("non-finite placed pick")?
+        .get();
+    Ok([vector.x, vector.y, vector.z])
 }
 
 fn in_plane_axis(normal: UnitVector3) -> Option<UnitVector3> {
@@ -417,10 +421,10 @@ fn verify_planar(
     let Some(t2) = placements.get(&second.reference).and_then(|p| p.transform) else {
         return Err("missing occurrence placement");
     };
-    let wp1 = transform_point(t1, p1.point);
-    let wp2 = transform_point(t2, p2.point);
-    let wn1 = transform_dir(t1, p1.normal);
-    let wn2 = transform_dir(t2, p2.normal);
+    let wp1 = transform_point(t1, p1.point)?;
+    let wp2 = transform_point(t2, p2.point)?;
+    let wn1 = transform_dir(t1, p1.normal)?;
+    let wn2 = transform_dir(t2, p2.normal)?;
     let want_dot = if opposed { -1.0 } else { 1.0 };
     if (vec_dot(wn1, wn2) - want_dot).abs() > EPS_DIR_DOT {
         return Err("plane normal sense mismatch");
@@ -470,10 +474,10 @@ fn verify_axial(
     let Some(t2) = placements.get(&second.reference).and_then(|p| p.transform) else {
         return Err("missing occurrence placement");
     };
-    let wp1 = transform_point(t1, a1_pt);
-    let wp2 = transform_point(t2, a2_pt);
-    let wd1 = transform_dir(t1, a1_dir);
-    let wd2 = transform_dir(t2, a2_dir);
+    let wp1 = transform_point(t1, a1_pt)?;
+    let wp2 = transform_point(t2, a2_pt)?;
+    let wd1 = transform_dir(t1, a1_dir)?;
+    let wd2 = transform_dir(t2, a2_dir)?;
     if (vec_dot(wd1, wd2).abs() - 1.0).abs() > EPS_DIR_DOT {
         return Err("non-parallel axes");
     }
@@ -797,43 +801,15 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
     }
     let reference = word(bytes, assembly_ground::REFERENCE)?;
     let placed = operand(placements, reference)?;
-    let mut rotation = [0.0_f64; 9];
-    for (index, value) in rotation.iter_mut().enumerate() {
-        let at = index
-            .checked_mul(8)
-            .and_then(|offset| offset.checked_add(assembly_ground::ROTATION))
-            .ok_or("the rotation offset overflows")?;
-        *value = real(bytes, at)?;
-    }
-    let mut translation = [0.0_f64; 3];
-    for (index, value) in translation.iter_mut().enumerate() {
-        let at = index
-            .checked_mul(8)
-            .and_then(|offset| offset.checked_add(assembly_ground::TRANSLATION))
-            .ok_or("the translation offset overflows")?;
-        *value = real(bytes, at)?;
-    }
-    if (real(bytes, assembly_ground::UNIT)? - 1.0).abs() > EPS_UNIT {
-        return Err("the word after the translation is not 1".into());
-    }
-    let r = [
-        [rotation[0], rotation[1], rotation[2]],
-        [rotation[3], rotation[4], rotation[5]],
-        [rotation[6], rotation[7], rotation[8]],
-    ];
-    // CADIR rows are the columns of the stored rotation (§9.2).
-    let frame = if super::proper_rotation(&r) {
-        Transform::affine(std::array::from_fn(|j| {
-            [r[0][j], r[1][j], r[2][j], translation[j] * MM_PER_M]
-        }))
-    } else {
-        None
-    };
+    let frame = super::rigid(super::stored_matrix(
+        bytes,
+        assembly_ground::ROTATION,
+        assembly_ground::TRANSLATION,
+        assembly_ground::UNIT,
+    )?);
     let mismatch = placed.transform.is_some_and(|transform| {
-        let rows = transform.affine_rows();
-        !(0..3).all(|j| {
-            (0..3).all(|i| (rows[j][i] - rotation[i * 3 + j]).abs() <= EPS_SAME_PLACEMENT)
-                && (rows[j][3] - translation[j] * MM_PER_M).abs() <= EPS_SAME_PLACEMENT
+        !frame.is_some_and(|frame| {
+            transform.agrees_with(frame, EPS_SAME_PLACEMENT, EPS_SAME_PLACEMENT)
         })
     });
     Ok(Relation {

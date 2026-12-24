@@ -16,7 +16,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::{
-    dummy_fast_pattern, mirror_copy_operands, smart_pattern_operands, smart_pattern_result_parts,
+    dummy_fast_pattern, mirror_copy_entries, smart_pattern_operands, smart_pattern_result_parts,
     DummyFastPattern,
 };
 use crate::psm::{Cluster, Object, TypeTable};
@@ -82,27 +82,23 @@ pub(super) fn reachable_atomic(
     (reached.len() == named.len()).then_some(reached)
 }
 
-/// Read the result parts of a mirror copy group (§8.3): its copy list and each
-/// unlisted `CLSID_JMPart` it names with its predecessor.
+/// Read the result parts of a mirror copy group (§8.2, §8.3): its copy list
+/// and each unlisted `CLSID_JMPart` it names with its predecessor.
 fn mirror_candidates(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed_ids: &BTreeSet<u32>,
     group: &Object<'_>,
 ) -> Option<(u32, BTreeMap<u32, u32>)> {
-    let (_, result_id) = mirror_copy_operands(group)?;
-    let result = of_class(cluster, types, result_id, GROUP_CLASS)?;
-    let named = (0..result.bytes.len())
-        .filter_map(|at| {
-            let id = View::u32_le_at(result.bytes, at)?;
-            if listed_ids.contains(&id) {
-                return None;
-            }
-            let part = of_class(cluster, types, id, PART_CLASS)?;
+    let (result_id, entries) = mirror_copy_entries(cluster, types, listed_ids, group)?;
+    let named = entries
+        .into_iter()
+        .filter_map(|(_, copy_id)| {
+            let part = of_class(cluster, types, copy_id, PART_CLASS)?;
             Some((part.id, predecessor(&part)?))
         })
         .collect();
-    Some((result.id, named))
+    Some((result_id, named))
 }
 
 /// Read the result groups and parts of a smart pattern group (§8.3).
