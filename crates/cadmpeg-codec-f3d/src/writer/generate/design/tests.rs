@@ -17,7 +17,7 @@ use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::expr::{
-    Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node,
+    AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ArrangementId, ContainerId, EvaluationId};
@@ -648,6 +648,41 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
         .iter()
         .any(|message| message.contains(parameter_id("a").as_str())
             && !message.contains(parameter_id("b").as_str())));
+}
+
+#[test]
+fn a_parameter_that_depends_on_a_cycle_keeps_its_expression() {
+    let mut ir = scoped_cube();
+    ir.design.parameters.extend([
+        parameter(
+            "a_user",
+            "User",
+            neutral(Node::add(
+                reference("b"),
+                AddOp::Add,
+                number(1.0, Some(UnitSymbol::Mm)),
+            )),
+            Some(8.0),
+        ),
+        parameter("b", "B", neutral(reference("c")), Some(7.0)),
+        parameter("c", "C", neutral(reference("b")), Some(7.0)),
+    ]);
+    let (report, decoded_ir) = write(&ir);
+    assert_length(&decoded_ir, "User", "(B + 1 mm)", 8.0);
+    assert_length(&decoded_ir, "B", "7 mm", 7.0);
+    assert_length(&decoded_ir, "C", "B", 7.0);
+    for code in [
+        "export/parameter.flattened",
+        "export/dependency.cycle-broken",
+    ] {
+        let charged = loss(&report, code).join(" ");
+        assert!(charged.contains(parameter_id("b").as_str()), "{charged}");
+        assert!(
+            !charged.contains(parameter_id("a_user").as_str()),
+            "{charged}"
+        );
+        assert!(!charged.contains(parameter_id("c").as_str()), "{charged}");
+    }
 }
 
 #[test]

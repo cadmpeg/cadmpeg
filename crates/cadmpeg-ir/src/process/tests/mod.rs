@@ -5,7 +5,7 @@
 mod fixtures;
 mod nesting;
 mod root;
-mod root_fixtures;
+pub(crate) mod root_fixtures;
 mod round_trip;
 mod state_chains;
 mod unit_variants;
