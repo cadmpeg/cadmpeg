@@ -13332,6 +13332,38 @@ pub(crate) mod sketch_spline_carrier_head {
     pub(crate) const ZERO_RUN: usize = 19;
 }
 
+/// Byte offsets for the `sketch_spline_tolerance_run` record.
+///
+/// Spec §3.1. Record length 12 B.
+///
+/// ```text
+/// Offsets are relative to the end of the first reference of the carrier sequence. The u32 or the Boolean byte follows at offset 12.
+/// ```
+pub(crate) mod sketch_spline_tolerance_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `fit_tolerance` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const FIT_TOLERANCE: usize = 4;
+}
+
+/// Byte offsets for the `sketch_spline_degree_run` record.
+///
+/// Spec §3.1. Record length 14 B.
+///
+/// ```text
+/// Offsets are relative to the end of the last reference of the carrier sequence. The knot array header follows at offset 14.
+/// ```
+pub(crate) mod sketch_spline_degree_run {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `second_flag` (`u8`). Spec §3.1.
+    pub(crate) const SECOND_FLAG: usize = 1;
+    /// Offset of `degree` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const DEGREE: usize = 2;
+    /// Offset of `token` (`bytes[8]`). Spec §3.1.
+    pub(crate) const TOKEN: usize = 6;
+}
+
 /// Byte offsets for the `sketch_item_dimension_frame_linear` record.
 ///
 /// Spec §Records of a Sketch item. Record length 129 B.
