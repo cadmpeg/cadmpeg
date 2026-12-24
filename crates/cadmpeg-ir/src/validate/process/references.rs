@@ -140,7 +140,11 @@ fn check_machining_features(records: &ProcessRecords<'_>, findings: &mut Vec<Fin
             }
         }
     }
-    let mut listed: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut listed: HashMap<
+        &str,
+        HashSet<&str, crate::index::FastBuildHasher>,
+        crate::index::FastBuildHasher,
+    > = HashMap::default();
     for toolpath in &process.toolpaths {
         let id = toolpath.id.as_str();
         let operation = records.operations.get(toolpath.operation.as_str());

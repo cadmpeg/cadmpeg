@@ -201,10 +201,10 @@ mod whole_state;
 #[test]
 fn parallel_ref_graph_helpers_match_serial_reference() {
     use super::state::graph::{
-        test_build_csr_referrers, test_parallel_map_own, test_parallel_sort_dedup_strs,
+        test_build_csr_referrers, test_merge_dedup_strs, test_parallel_map_own,
+        test_parallel_sort_dedup_strs,
     };
-    use crate::index::FastBuildHasher;
-    use std::collections::HashMap;
+    use crate::index::identities::FlatStrMap;
 
     let owned: Vec<String> = (0..12_000_usize)
         .map(|i| format!("id-{:05}", (i * 7919) % 4_000))
@@ -218,14 +218,37 @@ fn parallel_ref_graph_helpers_match_serial_reference() {
     assert_eq!(par_sorted, serial_sorted);
     assert_eq!(par_sorted.len(), 4_000);
 
-    let mut index: HashMap<&str, u32, FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(serial_sorted.len(), FastBuildHasher::default());
+    let mut index = FlatStrMap::with_capacity(serial_sorted.len());
     for (at, &id) in (0_u32..).zip(&serial_sorted) {
         index.insert(id, at);
     }
     let serial_own = test_parallel_map_own(&names, &index, 1);
     let par_own = test_parallel_map_own(&names, &index, 8);
     assert_eq!(par_own, serial_own);
+
+    assert_eq!(test_merge_dedup_strs(&[], &[]), Vec::<&str>::new());
+    assert_eq!(test_merge_dedup_strs(&["a"], &[]), vec!["a"]);
+    assert_eq!(test_merge_dedup_strs(&[], &["b"]), vec!["b"]);
+    assert_eq!(
+        test_merge_dedup_strs(&["alpha#1", "alpha#3"], &["beta#1", "beta#2"]),
+        vec!["alpha#1", "alpha#3", "beta#1", "beta#2"]
+    );
+    assert_eq!(
+        test_merge_dedup_strs(
+            &["common:prefix:item#01", "common:prefix:item#03"],
+            &[
+                "common:prefix:item#02",
+                "common:prefix:item#03",
+                "common:prefix:item#04"
+            ],
+        ),
+        vec![
+            "common:prefix:item#01",
+            "common:prefix:item#02",
+            "common:prefix:item#03",
+            "common:prefix:item#04",
+        ]
+    );
 
     let slot_count = 6_000_usize;
     let num_ids = 4_000_usize;
