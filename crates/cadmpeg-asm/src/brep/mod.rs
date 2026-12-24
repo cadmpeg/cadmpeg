@@ -44,7 +44,7 @@ use crate::nurbs::proc_curve::ProceduralCurveConstruction;
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::sab::Record;
 use cadmpeg_core::decode::ScratchContext;
-use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
+use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface, SurfaceGeometry,
@@ -403,7 +403,7 @@ impl AsmBrep {
         self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $((self.$field).append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_vecs!(
@@ -442,6 +442,16 @@ impl AsmBrep {
             approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
+    }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+pub fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
     }
 }
 
@@ -1172,38 +1182,6 @@ fn decode_graph_with_workers(
     out.mark(units::Pass::End, 0);
 
     Ok(out)
-}
-
-#[derive(Default)]
-struct AttributeChains {
-    resolved: FastMap<i64, Option<AttributeTarget>>,
-    path: Vec<i64>,
-}
-
-impl AttributeChains {
-    fn resolve(
-        &mut self,
-        mut owner: i64,
-        mut step: impl FnMut(i64) -> Result<AttributeTarget, Option<i64>>,
-    ) -> Option<AttributeTarget> {
-        let target = loop {
-            if let Some(cached) = self.resolved.get(&owner) {
-                break cached.clone();
-            }
-            // An unfinished visit resolves to no target if the chain cycles.
-            self.resolved.insert(owner, None);
-            self.path.push(owner);
-            match step(owner) {
-                Ok(target) => break Some(target),
-                Err(Some(next)) => owner = next,
-                Err(None) => break None,
-            }
-        };
-        for index in self.path.drain(..) {
-            self.resolved.insert(index, target.clone());
-        }
-        target
-    }
 }
 
 #[cfg(test)]

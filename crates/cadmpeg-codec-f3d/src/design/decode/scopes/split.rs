@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::parameter_scope::read_payload_prologue;
 use super::shared_frames::marked_record_reference;
+use crate::design::decode::property_block::PropertyBlock;
 use crate::layout::{split_body_extension as extension, split_body_scope_prefix as prefix};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
@@ -51,22 +51,22 @@ fn read_extension(bytes: &[u8], start: u64, end: u64) -> Option<(Located<bool>, 
         return None;
     }
     let property_block_present = view.u8()? == 1;
-    let prologue = read_payload_prologue(frame, prefix::LEADING_BLOCK_PRESENCE, frame.len())?;
-    if prologue.property_count != 0 {
-        return None;
-    }
-    let at = prologue.end.checked_add(extension::EXTEND_TOOL)?;
+    let after_properties = PropertyBlock::read(frame, prefix::LEADING_BLOCK_PRESENCE + 1)?.end();
+    let at = after_properties.checked_add(extension::EXTEND_TOOL)?;
     view.seek(at)?;
     let value = match view.u8()? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    let word = View::u32_le_at(frame, prologue.end.checked_add(extension::FOLLOWING_WORD)?)?;
+    let word = View::u32_le_at(
+        frame,
+        after_properties.checked_add(extension::FOLLOWING_WORD)?,
+    )?;
     if word != extension::FOLLOWING_WORD_VALUE {
         return None;
     }
-    let reference = prologue.end.checked_add(extension::LEN)?;
+    let reference = after_properties.checked_add(extension::LEN)?;
     match frame.get(reference)? {
         0 => {}
         1 if marked_record_reference(frame, reference).is_some_and(|target| target != 0) => {}

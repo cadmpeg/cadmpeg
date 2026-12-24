@@ -18,7 +18,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use super::Incidence;
 use crate::design::sketches::{runs_clockwise, SketchEntity as Stored, SketchLocus};
 use crate::loss::F3dLossCode;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 /// A point of a curve, in the order of its roles on the curve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -64,7 +64,9 @@ impl CurvePoint {
             (PlanarCurve::Line { start, .. }, Self::Start) => Some(*start),
             (PlanarCurve::Line { end, .. }, Self::End) => Some(*end),
             (
-                PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
+                PlanarCurve::Circle { center, .. }
+                | PlanarCurve::Arc { center, .. }
+                | PlanarCurve::Ellipse { center, .. },
                 Self::Center,
             ) => Some(*center),
             (
@@ -165,7 +167,7 @@ impl<'a> Points<'a> {
                 .iter()
                 .map(|entity| (entity.id(), *entity))
                 .collect(),
-            records: unique_values(
+            records: unique_index(
                 entities
                     .iter()
                     .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity))),

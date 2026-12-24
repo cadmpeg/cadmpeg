@@ -34,8 +34,8 @@ pub(crate) struct LegacyFeatureScan {
 
 type ObjectIndex<'a> = BTreeMap<String, &'a ObjectRecord>;
 type ChildrenIndex<'a> = BTreeMap<(usize, &'a str), Vec<&'a ObjectRecord>>;
-type IntegerIndex<'a> = BTreeMap<(usize, &'a str), Option<&'a legacy::IntegerRecord>>;
-type RealIndex<'a> = BTreeMap<(usize, &'a str), Option<&'a legacy::RealRecord>>;
+type IntegerIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
+type RealIndex<'a> = legacy::ValueIndex<'a, legacy::RealCode>;
 
 struct Index<'a> {
     objects: ObjectIndex<'a>,
@@ -81,21 +81,15 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        let mut integers = BTreeMap::new();
-        value_index(
-            persistence.integer_values.rows.iter().filter(|record| {
-                matches!(record.name.as_str(), "id" | "type" | "dim_type" | "feat_id")
-            }),
-            &mut integers,
-        );
-        let mut reals = BTreeMap::new();
-        value_index(
+        let integers = value_index(persistence.integer_values.rows.iter().filter(|record| {
+            matches!(record.name.as_str(), "id" | "type" | "dim_type" | "feat_id")
+        }));
+        let reals = value_index(
             persistence
                 .real_values
                 .rows
                 .iter()
                 .filter(|record| record.name == "value"),
-            &mut reals,
         );
         Some(Self {
             objects,

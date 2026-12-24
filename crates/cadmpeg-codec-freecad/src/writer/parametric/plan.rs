@@ -100,13 +100,14 @@ struct Entry<'a> {
 fn history<'a>(
     ir: &'a CadIr,
     scope: &DesignScope,
+    parameters: &Parameters,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entry<'a>>, CodecError> {
     let mut containers: BTreeMap<_, _> = ir.design.containers.iter().map(|c| (c.id(), c)).collect();
     let mut features: BTreeMap<_, _> = ir.design.features.iter().map(|f| (&f.id, f)).collect();
     if containers.len() != ir.design.containers.len() || features.len() != ir.design.features.len()
     {
-        return Err(unsupported("duplicate container or feature id"));
+        return Err(CodecError::malformed("duplicate container or feature id"));
     }
     for parameter in &ir.design.parameters {
         omitted_fields(
@@ -121,7 +122,10 @@ fn history<'a>(
                 (parameter.position.is_some(), "display position"),
                 (parameter.comment.is_some(), "comment"),
                 (parameter.decimals.is_some(), "decimal places"),
-                (parameter.value.is_some(), "cached value"),
+                (
+                    parameter.value.is_some() && !parameters.holds_stored_value(&parameter.id),
+                    "cached value",
+                ),
                 (parameter.unit.is_some(), "separate unit declaration"),
                 (
                     local_settings(&parameter.source_settings).next().is_some(),
@@ -135,7 +139,7 @@ fn history<'a>(
             Some(ParameterOwner::Feature(id)) if features.contains_key(id) => (),
             Some(ParameterOwner::Container(id)) if containers.contains_key(id) => (),
             _ => {
-                return Err(unsupported(format!(
+                return Err(CodecError::malformed(format_args!(
                     "parameter {} has an unresolved owner",
                     parameter.id
                 )))
@@ -152,15 +156,15 @@ fn history<'a>(
     while let Some((member, body)) = pending.pop() {
         match member {
             Member::Feature(id) => {
-                let feature = features
-                    .remove(&id)
-                    .ok_or_else(|| unsupported(format!("missing or repeated feature {id}")))?;
+                let feature = features.remove(&id).ok_or_else(|| {
+                    CodecError::malformed(format_args!("missing or repeated feature {id}"))
+                })?;
                 ordered.push(Entry { feature, body });
             }
             Member::Container(id) => {
-                let container = containers
-                    .remove(&id)
-                    .ok_or_else(|| unsupported(format!("missing or repeated container {id}")))?;
+                let container = containers.remove(&id).ok_or_else(|| {
+                    CodecError::malformed(format_args!("missing or repeated container {id}"))
+                })?;
                 match container {
                     Container::Ordered {
                         kind,
@@ -192,7 +196,7 @@ fn history<'a>(
                                 return Err(unsupported("nested unordered group"));
                             };
                             let feature = features.get(id).ok_or_else(|| {
-                                unsupported(format!("missing group feature {id}"))
+                                CodecError::malformed(format_args!("missing group feature {id}"))
                             })?;
                             let sweep = matches!(
                                 feature.definition.operation,
@@ -238,24 +242,27 @@ fn selection_metadata<O: MemberOrder>(selection: &Selection<O>) -> bool {
 pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Plan<'a>, CodecError> {
     let scope = scope(ir)?;
     let design = &ir.design;
-    let order = history(ir, scope, losses)?;
-    let parameters = Parameters::lower(&design.parameters, &scope.definition)?;
+    let parameters = Parameters::lower(&design.parameters, &scope.definition, losses)?;
+    let order = history(ir, scope, &parameters, losses)?;
     let mut sketches: BTreeMap<_, _> = design
         .sketches
         .iter()
         .map(|s| (&s.id, (s, sketch::Members::default())))
         .collect();
     if sketches.len() != design.sketches.len() {
-        return Err(unsupported("duplicate sketch"));
+        return Err(CodecError::malformed("duplicate sketch"));
     }
     let mut entities = BTreeSet::new();
     for e in &design.sketch_entities {
         if !entities.insert(&e.id) {
-            return Err(unsupported(format!("duplicate entity {}", e.id)));
+            return Err(CodecError::malformed(format_args!(
+                "duplicate entity {}",
+                e.id
+            )));
         }
         sketches
             .get_mut(&e.sketch)
-            .ok_or_else(|| unsupported(format!("entity {} has no sketch", e.id)))?
+            .ok_or_else(|| CodecError::malformed(format_args!("entity {} has no sketch", e.id)))?
             .1
             .entities
             .push(e);
@@ -263,11 +270,16 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
     let mut constraints = BTreeSet::new();
     for c in &design.sketch_constraints {
         if !constraints.insert(&c.id) {
-            return Err(unsupported(format!("duplicate constraint {}", c.id)));
+            return Err(CodecError::malformed(format_args!(
+                "duplicate constraint {}",
+                c.id
+            )));
         }
         sketches
             .get_mut(&c.sketch)
-            .ok_or_else(|| unsupported(format!("constraint {} has no sketch", c.id)))?
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("constraint {} has no sketch", c.id))
+            })?
             .1
             .constraints
             .push(c);
