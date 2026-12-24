@@ -14,8 +14,9 @@ use crate::parasolid::{Stream, StreamKind};
 #[cfg(test)]
 mod tests;
 
-/// The replayed Deltas streams of a part, and the Deltas streams that state
-/// no complete history, by stream ordinal.
+/// The replayed Deltas streams of a part, and the Deltas streams that do not
+/// resolve in full, by stream ordinal. A stream whose main line replays and
+/// whose later bytes are unread is in both.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MainLines {
     replayed: BTreeMap<usize, Replayed>,
@@ -101,7 +102,7 @@ impl MainLines {
         Ok(lines)
     }
 
-    /// Each Deltas stream that states no complete history, with the reason.
+    /// Each Deltas stream that does not resolve in full, with the reason.
     pub(crate) fn unresolved(&self) -> &BTreeMap<usize, String> {
         &self.unresolved
     }

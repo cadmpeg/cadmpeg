@@ -40,7 +40,7 @@ pub(super) struct GeometryReportFacts<'inputs> {
     pub(super) stats: &'inputs XtStats,
     pub(super) has_topology: bool,
     pub(super) has_unresolved_sub_bodies: bool,
-    /// The Deltas streams that state no complete history, with the reason.
+    /// The Deltas streams that do not resolve in full, with the reason.
     pub(super) unresolved_deltas: &'inputs BTreeMap<usize, String>,
     pub(super) tessellation_count: usize,
     pub(super) dialect_losses: &'inputs [LossNote],
@@ -185,7 +185,7 @@ pub(super) fn build_geometry_report(
             .map(|(ordinal, reason)| format!("s{ordinal}: {reason}"))
             .collect::<Vec<_>>();
         push_report_loss(&mut losses, NxLossCode::DeltasSelectionUnresolved, format_args!(
-            "{} of {} Parasolid Deltas stream(s) state no complete main-line history of a partition. Their records and the exact suffix at the first unsupported or malformed packet stay native, and each partition keeps its own image: {}",
+            "{} of {} Parasolid Deltas stream(s) do not resolve in full. Their records and unread bytes stay native, and each partition keeps its own image: {}",
             unresolved_deltas.len(),
             streams.deltas,
             reasons.join("; ")
@@ -276,5 +276,45 @@ mod tests {
                 && loss.message.contains("2 intersection pcurve lane(s)")));
             assert!(ctx.resource_refusal().is_none());
         });
+    }
+
+    /// A part whose Deltas streams all resolve charges no Deltas loss, and
+    /// the loss of another part names each unresolved stream and its reason.
+    #[test]
+    fn only_unresolved_deltas_streams_are_charged() {
+        use super::{build_geometry_report, GeometryReportFacts};
+        use crate::loss::NxLossCode;
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_parasolid::xt::driver::XtStats;
+        use std::collections::BTreeMap;
+
+        let mut stats = XtStats::default();
+        stats.streams.deltas = 2;
+        let charged = |unresolved: &BTreeMap<usize, String>| {
+            build_geometry_report(
+                &GeometryReportFacts {
+                    stats: &stats,
+                    has_topology: true,
+                    has_unresolved_sub_bodies: false,
+                    unresolved_deltas: unresolved,
+                    tessellation_count: 0,
+                    dialect_losses: &[],
+                    notes: &[],
+                },
+                &CadIr::empty(),
+            )
+            .losses
+            .into_iter()
+            .filter(|loss| loss.code == NxLossCode::DeltasSelectionUnresolved.kind())
+            .map(|loss| loss.message)
+            .collect::<Vec<_>>()
+        };
+        assert!(charged(&BTreeMap::new()).is_empty());
+        let unresolved = BTreeMap::from([(3, "no partition pairs with the stream".to_owned())]);
+        let [message] = &charged(&unresolved)[..] else {
+            panic!("one loss");
+        };
+        assert!(message.starts_with("1 of 2 Parasolid Deltas stream(s)"));
+        assert!(message.ends_with("s3: no partition pairs with the stream"));
     }
 }
