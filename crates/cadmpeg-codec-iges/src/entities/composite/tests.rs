@@ -23,6 +23,7 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::ids::PointId;
+use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Edge;
