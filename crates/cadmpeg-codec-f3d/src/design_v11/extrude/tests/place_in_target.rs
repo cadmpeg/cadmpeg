@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The place that the target word of a side selects.
 
+use super::direction_to_target::with_plane;
 use super::*;
 use crate::records::feature::extrude::DesignExtrudeTargetWords;
 
@@ -51,6 +52,19 @@ fn each_side_has_its_own_place() {
         assert_eq!(far(end), Some(first == 2));
         assert_eq!(charged(&stated, ASSUMED), assumed, "{first} {second}");
     }
+}
+
+/// The plane of the second side at z 12 is farther than the face of the first
+/// side at z 5 and ends the span. Each target keeps the word of its own side.
+#[test]
+fn a_farther_second_target_leaves_the_first_side_its_word() {
+    let form = to(DesignExtrudeExtent::TwoSidedToFaces);
+    let document = with_plane(over_face_at(5.0, form, UP, false), 12.0)
+        .groups([end(1, 120, 121), end(2, 130, 131)]);
+    let stated = worded(document, Some(2), Some(1));
+    let (start, end) = limits(&stated);
+    assert_eq!(far(start), Some(true));
+    assert!(matches!(end, Limit::ToPlane(_)));
 }
 
 #[test]

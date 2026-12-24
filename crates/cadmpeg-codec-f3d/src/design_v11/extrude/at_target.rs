@@ -18,8 +18,10 @@ const NEAREST: u32 = 1;
 const FARTHEST: u32 = 2;
 
 /// State for each target of `span` whether its side ends at the farthest place.
+/// The side `last` ends the span.
 pub(super) fn state(
     stored: &DesignExtrudeScope,
+    last: usize,
     span: &mut Option<Span<Length>>,
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
@@ -31,11 +33,16 @@ pub(super) fn state(
     let Some(Span::Between { start, end }) = span else {
         return;
     };
+    let (first, second) = if last == 0 {
+        (end, start)
+    } else {
+        (start, end)
+    };
     let settled = settles_target_words(prologue, source.scope.has_typed_references());
     let mut assumed = Vec::new();
     for (side, limit, word, known) in [
-        ("first", end, words.first, &[NEAREST, FARTHEST][..]),
-        ("second", start, words.second, &[NEAREST][..]),
+        ("first", first, words.first, &[NEAREST, FARTHEST][..]),
+        ("second", second, words.second, &[NEAREST][..]),
     ] {
         let (Limit::ToGeometry { target, far, .. }, Some(word)) = (&mut **limit, word) else {
             continue;
