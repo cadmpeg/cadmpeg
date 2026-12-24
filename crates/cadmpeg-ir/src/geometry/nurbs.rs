@@ -5,6 +5,8 @@
 pub mod bezier;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
+/// Crossings, direction, and area of planar curves.
+pub mod crossings;
 
 pub(super) mod admitted;
 
@@ -15,6 +17,21 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+#[inline]
+pub(super) fn is_negative_zero(value: f64) -> bool {
+    value == 0.0 && value.is_sign_negative()
+}
+
+pub(super) fn knots_have_negative_zero(knots: &KnotVector) -> bool {
+    knots.as_slice().iter().copied().any(is_negative_zero)
+}
+
+fn point3_has_negative_zero(point: FinitePoint3) -> bool {
+    let p = point.get();
+    is_negative_zero(p.x) || is_negative_zero(p.y) || is_negative_zero(p.z)
+}
 
 /// Knot values that are finite and non-decreasing.
 ///
@@ -59,6 +76,27 @@ impl KnotVector {
         for knot in &mut self.0 {
             *knot = -*knot;
         }
+    }
+
+    /// Reverse the order and reflect every value between `start` and `end`,
+    /// the knots of the parameterization `start + end - t`. The knots stay
+    /// unchanged when a reflected value is not finite.
+    pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
+        let reflect = |knot: f64| {
+            FiniteReal::new(knot)
+                .and_then(|knot| crate::math::reflect_parameter(knot, start, end))
+                .map(FiniteReal::get)
+        };
+        // The reflection keeps the order of the values, so all of them are
+        // finite when the outer two are.
+        for outer in [self.0.first(), self.0.last()].into_iter().flatten() {
+            reflect(*outer)?;
+        }
+        self.0.reverse();
+        for knot in &mut self.0 {
+            *knot = reflect(*knot)?;
+        }
+        Some(())
     }
 }
 
@@ -666,9 +704,19 @@ impl<P: Copy> NurbsPoleGrid<P> {
 /// The control grid is stored as rows: the outer index is u, the inner index
 /// is v, so the grid states both pole counts. `weights == None` denotes a
 /// non-rational surface.
+#[derive(Clone, cadmpeg_derive::StructuralOrd)]
+pub struct NurbsSurface {
+    inner: Arc<NurbsSurfaceInner>,
+}
+
+/// A tensor-product NURBS surface.
+///
+/// The control grid is stored as rows: the outer index is u, the inner index
+/// is v, so the grid states both pole counts. `weights == None` denotes a
+/// non-rational surface.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct NurbsSurface {
+struct NurbsSurfaceInner {
     /// Degree in the u parametric direction.
     u_degree: u32,
     /// Degree in the v parametric direction.
@@ -691,6 +739,79 @@ pub struct NurbsSurface {
     /// Fit tolerance of the source approximation cache, in model length units.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cache_fit_tolerance: Option<super::legacy_cache::FitTolerance>,
+}
+
+impl std::fmt::Debug for NurbsSurface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NurbsSurface")
+            .field("u_degree", &self.inner.u_degree)
+            .field("v_degree", &self.inner.v_degree)
+            .field("u_knots", &self.inner.u_knots)
+            .field("v_knots", &self.inner.v_knots)
+            .field("poles", &self.inner.poles)
+            .field("normal_reversed", &self.inner.normal_reversed)
+            .field("u_periodic", &self.inner.u_periodic)
+            .field("v_periodic", &self.inner.v_periodic)
+            .field("cache_fit_tolerance", &self.inner.cache_fit_tolerance)
+            .finish()
+    }
+}
+
+impl PartialEq for NurbsSurface {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner) || *self.inner == *other.inner
+    }
+}
+
+impl Serialize for NurbsSurface {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        NurbsSurfaceInner::serialize(&self.inner, serializer)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for NurbsSurface {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "NurbsSurface".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        concat!(module_path!(), "::NurbsSurface").into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        NurbsSurfaceInner::json_schema(generator)
+    }
+}
+
+impl NurbsSurfaceInner {
+    fn has_negative_zero(&self) -> bool {
+        knots_have_negative_zero(&self.u_knots)
+            || knots_have_negative_zero(&self.v_knots)
+            || self
+                .cache_fit_tolerance
+                .is_some_and(|tol| is_negative_zero(tol.get()))
+            || match &self.poles {
+                NurbsPoleGrid::Polynomial { rows } => {
+                    rows.iter().flatten().copied().any(point3_has_negative_zero)
+                }
+                NurbsPoleGrid::Rational { rows } => rows.iter().flatten().any(|pole| {
+                    point3_has_negative_zero(pole.point) || is_negative_zero(pole.weight.get())
+                }),
+            }
+    }
+}
+
+impl crate::one_zero::OneZero for NurbsSurface {
+    fn one_zero(&mut self) {
+        if self.inner.has_negative_zero() {
+            let inner = Arc::make_mut(&mut self.inner);
+            crate::one_zero::OneZero::one_zero(&mut inner.u_knots);
+            crate::one_zero::OneZero::one_zero(&mut inner.v_knots);
+            crate::one_zero::OneZero::one_zero(&mut inner.poles);
+            crate::one_zero::OneZero::one_zero(&mut inner.cache_fit_tolerance);
+        }
+    }
 }
 
 /// Polynomial tensor-product B-spline surface with a rectangular control grid.
@@ -1120,21 +1241,23 @@ impl NurbsSurface {
         let u_knots = admit_knots(u_knots, "u_")?;
         let v_knots = admit_knots(v_knots, "v_")?;
         Ok(NurbsSurface {
-            u_degree,
-            v_degree,
-            u_knots,
-            v_knots,
-            poles,
-            normal_reversed,
-            u_periodic,
-            v_periodic,
-            cache_fit_tolerance: None,
+            inner: Arc::new(NurbsSurfaceInner {
+                u_degree,
+                v_degree,
+                u_knots,
+                v_knots,
+                poles,
+                normal_reversed,
+                u_periodic,
+                v_periodic,
+                cache_fit_tolerance: None,
+            }),
         })
     }
 
     /// Fit tolerance of the source approximation cache.
-    pub const fn cache_fit_tolerance(&self) -> Option<super::legacy_cache::FitTolerance> {
-        self.cache_fit_tolerance
+    pub fn cache_fit_tolerance(&self) -> Option<super::legacy_cache::FitTolerance> {
+        self.inner.cache_fit_tolerance
     }
 
     /// Retain the fit tolerance of the source approximation cache.
@@ -1142,37 +1265,39 @@ impl NurbsSurface {
         &mut self,
         tolerance: Option<super::legacy_cache::FitTolerance>,
     ) {
-        self.cache_fit_tolerance = tolerance;
+        if self.inner.cache_fit_tolerance != tolerance {
+            Arc::make_mut(&mut self.inner).cache_fit_tolerance = tolerance;
+        }
     }
 
     /// Degree in the u parametric direction.
-    pub const fn u_degree(&self) -> u32 {
-        self.u_degree
+    pub fn u_degree(&self) -> u32 {
+        self.inner.u_degree
     }
 
     /// Degree in the v parametric direction.
-    pub const fn v_degree(&self) -> u32 {
-        self.v_degree
+    pub fn v_degree(&self) -> u32 {
+        self.inner.v_degree
     }
 
     /// Full knot vector in u.
     pub fn u_knots(&self) -> &KnotVector {
-        &self.u_knots
+        &self.inner.u_knots
     }
 
     /// Full knot vector in v.
     pub fn v_knots(&self) -> &KnotVector {
-        &self.v_knots
+        &self.inner.v_knots
     }
 
     /// Number of control points along u, the number of grid rows.
     pub fn u_count(&self) -> usize {
-        self.poles.u_count()
+        self.inner.poles.u_count()
     }
 
     /// Number of control points along v, the length of every grid row.
     pub fn v_count(&self) -> usize {
-        self.poles.v_count()
+        self.inner.poles.v_count()
     }
 
     /// Build from finite knots, poles, and weights. Only relationships and
@@ -1217,14 +1342,14 @@ impl NurbsSurface {
 
     /// Control grid rows, with the surface's rational form and admitted
     /// positions.
-    pub const fn pole_grid(&self) -> &NurbsPoleGrid<FinitePoint3> {
-        &self.poles
+    pub fn pole_grid(&self) -> &NurbsPoleGrid<FinitePoint3> {
+        &self.inner.poles
     }
 
     /// Control-point rows, outer index u and inner index v.
     #[must_use]
     pub fn control_grid(&self) -> Vec<Vec<FinitePoint3>> {
-        self.poles.points()
+        self.inner.poles.points()
     }
 
     /// Control points in u-major order.
@@ -1236,7 +1361,7 @@ impl NurbsSurface {
     /// Pole at grid position `(u, v)`.
     #[must_use]
     pub fn pole(&self, u: usize, v: usize) -> Option<FinitePoint3> {
-        match &self.poles {
+        match &self.inner.poles {
             NurbsPoleGrid::Polynomial { rows } => rows.get(u)?.get(v).copied(),
             NurbsPoleGrid::Rational { rows } => rows.get(u)?.get(v).map(|pole| pole.point),
         }
@@ -1244,7 +1369,7 @@ impl NurbsSurface {
 
     /// Rational weight at grid position `(u, v)`, absent when non-rational.
     pub fn weight(&self, u: usize, v: usize) -> Option<NonZeroReal> {
-        match &self.poles {
+        match &self.inner.poles {
             NurbsPoleGrid::Polynomial { .. } => None,
             NurbsPoleGrid::Rational { rows } => rows.get(u)?.get(v).map(|pole| pole.weight),
         }
@@ -1257,7 +1382,7 @@ impl NurbsSurface {
         &mut self,
         map: impl Fn(usize, FinitePoint3) -> Result<FinitePoint3, E>,
     ) -> Result<(), E> {
-        match &self.poles {
+        match &self.inner.poles {
             NurbsPoleGrid::Polynomial { rows } => {
                 for (index, point) in rows.iter().flatten().copied().enumerate() {
                     map(index, point)?;
@@ -1269,7 +1394,7 @@ impl NurbsSurface {
                 }
             }
         }
-        match &mut self.poles {
+        match &mut Arc::make_mut(&mut self.inner).poles {
             NurbsPoleGrid::Polynomial { rows } => {
                 for (index, point) in rows.iter_mut().flatten().enumerate() {
                     *point = map(index, *point)?;
@@ -1286,7 +1411,7 @@ impl NurbsSurface {
 
     /// Rational weight rows in control-grid order.
     pub fn weights(&self) -> Option<Vec<Vec<NonZeroReal>>> {
-        match &self.poles {
+        match &self.inner.poles {
             NurbsPoleGrid::Polynomial { .. } => None,
             NurbsPoleGrid::Rational { rows } => Some(
                 rows.iter()
@@ -1302,18 +1427,18 @@ impl NurbsSurface {
     }
 
     /// Whether the carrier's oriented normal is reversed.
-    pub const fn normal_reversed(&self) -> bool {
-        self.normal_reversed
+    pub fn normal_reversed(&self) -> bool {
+        self.inner.normal_reversed
     }
 
     /// Whether the surface is periodic in u.
-    pub const fn u_periodic(&self) -> bool {
-        self.u_periodic
+    pub fn u_periodic(&self) -> bool {
+        self.inner.u_periodic
     }
 
     /// Whether the surface is periodic in v.
-    pub const fn v_periodic(&self) -> bool {
-        self.v_periodic
+    pub fn v_periodic(&self) -> bool {
+        self.inner.v_periodic
     }
 
     /// Exchange the u and v parameter axes and transpose pole storage.
@@ -1328,13 +1453,14 @@ impl NurbsSurface {
         }
 
         let width = self.v_count();
-        match &mut self.poles {
+        let inner = Arc::make_mut(&mut self.inner);
+        match &mut inner.poles {
             NurbsPoleGrid::Polynomial { rows } => *rows = transpose(rows, width),
             NurbsPoleGrid::Rational { rows } => *rows = transpose(rows, width),
         }
-        std::mem::swap(&mut self.u_degree, &mut self.v_degree);
-        std::mem::swap(&mut self.u_knots, &mut self.v_knots);
-        std::mem::swap(&mut self.u_periodic, &mut self.v_periodic);
+        std::mem::swap(&mut inner.u_degree, &mut inner.v_degree);
+        std::mem::swap(&mut inner.u_knots, &mut inner.v_knots);
+        std::mem::swap(&mut inner.u_periodic, &mut inner.v_periodic);
     }
 }
 
@@ -1384,9 +1510,15 @@ pub enum SurfaceParameterAxis {
 }
 
 /// A NURBS curve knot/pole payload.
+#[derive(Clone, cadmpeg_derive::StructuralOrd)]
+pub struct NurbsCurve {
+    inner: Arc<NurbsCurveInner>,
+}
+
+/// A NURBS curve knot/pole payload.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct NurbsCurve {
+struct NurbsCurveInner {
     /// Curve degree.
     degree: u32,
     /// Full knot vector.
@@ -1399,11 +1531,73 @@ pub struct NurbsCurve {
     periodic: bool,
 }
 
+impl std::fmt::Debug for NurbsCurve {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NurbsCurve")
+            .field("degree", &self.inner.degree)
+            .field("knots", &self.inner.knots)
+            .field("poles", &self.inner.poles)
+            .field("periodic", &self.inner.periodic)
+            .finish()
+    }
+}
+
+impl PartialEq for NurbsCurve {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner) || *self.inner == *other.inner
+    }
+}
+
+impl Serialize for NurbsCurve {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        NurbsCurveInner::serialize(&self.inner, serializer)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for NurbsCurve {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "NurbsCurve".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        concat!(module_path!(), "::NurbsCurve").into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        NurbsCurveInner::json_schema(generator)
+    }
+}
+
+impl NurbsCurveInner {
+    fn has_negative_zero(&self) -> bool {
+        knots_have_negative_zero(&self.knots)
+            || match &self.poles {
+                NurbsPoles3::Polynomial { points } => {
+                    points.iter().copied().any(point3_has_negative_zero)
+                }
+                NurbsPoles3::Rational { points } => points.iter().any(|pole| {
+                    point3_has_negative_zero(pole.point) || is_negative_zero(pole.weight.get())
+                }),
+            }
+    }
+}
+
+impl crate::one_zero::OneZero for NurbsCurve {
+    fn one_zero(&mut self) {
+        if self.inner.has_negative_zero() {
+            let inner = Arc::make_mut(&mut self.inner);
+            crate::one_zero::OneZero::one_zero(&mut inner.knots);
+            crate::one_zero::OneZero::one_zero(&mut inner.poles);
+        }
+    }
+}
+
 impl NurbsCurve {
     /// Copy the curve and map the copied pole positions. A non-finite result
     /// leaves the source untouched and returns no curve.
     pub fn map_control_points(&self, mut map: impl FnMut(Point3) -> Point3) -> Option<Self> {
-        let mut mapped = self.clone();
+        let mut mapped = (*self.inner).clone();
         match &mut mapped.poles {
             NurbsPoles3::Polynomial { points } => {
                 for point in points {
@@ -1418,7 +1612,9 @@ impl NurbsCurve {
                 }
             }
         }
-        Some(mapped)
+        Some(NurbsCurve {
+            inner: Arc::new(mapped),
+        })
     }
 
     /// Build a NURBS curve with consistent knot, pole, and weight cardinalities.
@@ -1441,34 +1637,37 @@ impl NurbsCurve {
         let poles = P::admit_curve_poles(poles, |poles| poles.try_map_points(map_pole))?;
         let knots = admit_knots(knots, "")?;
         Ok(NurbsCurve {
-            degree,
-            knots,
-            poles,
-            periodic,
+            inner: Arc::new(NurbsCurveInner {
+                degree,
+                knots,
+                poles,
+                periodic,
+            }),
         })
     }
 
     /// Curve degree.
-    pub const fn degree(&self) -> u32 {
-        self.degree
+    pub fn degree(&self) -> u32 {
+        self.inner.degree
     }
 
     /// Full knot vector.
     pub fn knots(&self) -> &KnotVector {
-        &self.knots
+        &self.inner.knots
     }
 
     /// Move the curve lanes to a caller that will rebuild a checked curve.
     pub fn into_parts(self) -> (u32, KnotVector, NurbsPoles3<FinitePoint3>, bool) {
-        (self.degree, self.knots, self.poles, self.periodic)
+        let inner = Arc::unwrap_or_clone(self.inner);
+        (inner.degree, inner.knots, inner.poles, inner.periodic)
     }
 
     /// Atomically edit knot values and preserve their invariants.
     pub fn edit_knots(&mut self, edit: impl FnOnce(&mut [f64])) -> Result<(), NurbsError> {
-        let mut values = self.knots.as_slice().to_vec();
+        let mut values = self.inner.knots.as_slice().to_vec();
         edit(&mut values);
         let knots = build_raw_knots(values, "")?;
-        self.knots = knots;
+        Arc::make_mut(&mut self.inner).knots = knots;
         Ok(())
     }
 
@@ -1480,12 +1679,12 @@ impl NurbsCurve {
     /// non-finite knot, or a decreasing pair.
     pub fn with_knots(mut self, knots: Vec<f64>) -> Result<Self, NurbsError> {
         require_curve_cardinality(
-            self.degree,
+            self.inner.degree,
             knots.len(),
-            self.poles.count(),
+            self.inner.poles.count(),
             "control_points",
         )?;
-        self.knots = build_raw_knots(knots, "")?;
+        Arc::make_mut(&mut self.inner).knots = build_raw_knots(knots, "")?;
         Ok(self)
     }
 
@@ -1524,19 +1723,19 @@ impl NurbsCurve {
 
     /// Poles in parameter order, with the curve's rational form and admitted
     /// positions.
-    pub const fn pole_rows(&self) -> &NurbsPoles3<FinitePoint3> {
-        &self.poles
+    pub fn pole_rows(&self) -> &NurbsPoles3<FinitePoint3> {
+        &self.inner.poles
     }
 
     /// Control points in parameter order.
     #[must_use]
     pub fn control_points(&self) -> Vec<FinitePoint3> {
-        self.poles.points()
+        self.inner.poles.points()
     }
 
     /// Number of poles.
     pub fn pole_count(&self) -> usize {
-        self.poles.count()
+        self.inner.poles.count()
     }
 
     /// Map pole positions in order after every result passes admission.
@@ -1546,7 +1745,7 @@ impl NurbsCurve {
         &mut self,
         map: impl Fn(usize, FinitePoint3) -> Result<FinitePoint3, E>,
     ) -> Result<(), E> {
-        match &self.poles {
+        match &self.inner.poles {
             NurbsPoles3::Polynomial { points } => {
                 for (index, point) in points.iter().copied().enumerate() {
                     map(index, point)?;
@@ -1558,7 +1757,7 @@ impl NurbsCurve {
                 }
             }
         }
-        match &mut self.poles {
+        match &mut Arc::make_mut(&mut self.inner).poles {
             NurbsPoles3::Polynomial { points } => {
                 for (index, point) in points.iter_mut().enumerate() {
                     *point = map(index, *point)?;
@@ -1575,7 +1774,7 @@ impl NurbsCurve {
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        match &self.poles {
+        match &self.inner.poles {
             NurbsPoles3::Polynomial { .. } => None,
             NurbsPoles3::Rational { points } => {
                 Some(points.iter().map(|pole| pole.weight).collect())
@@ -1584,41 +1783,27 @@ impl NurbsCurve {
     }
 
     /// Whether the curve is periodic.
-    pub const fn periodic(&self) -> bool {
-        self.periodic
+    pub fn periodic(&self) -> bool {
+        self.inner.periodic
     }
 
     /// Reverse poles, weights, and the signed knot parameterization together.
     pub fn reverse_parameterization(&mut self) {
-        self.knots.reverse_negated();
-        self.poles.reverse();
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.knots.reverse_negated();
+        inner.poles.reverse();
     }
 
     /// Reverse poles and reflect knots within an admitted parameter range.
-    /// The curve stays unchanged when a reflected knot is not finite or the
-    /// resulting knot lane is decreasing.
+    /// The curve stays unchanged when a reflected knot is not finite.
     pub fn reverse_parameterization_in_range(
         &mut self,
         start: FiniteReal,
         end: FiniteReal,
     ) -> Option<()> {
-        let mut previous = None;
-        for knot in self.knots.0.iter().rev() {
-            let reflected = FiniteReal::new(*knot)
-                .and_then(|knot| crate::math::reflect_parameter(knot, start, end))?;
-            if previous.is_some_and(|previous| previous > reflected) {
-                return None;
-            }
-            previous = Some(reflected);
-        }
-        self.poles.reverse();
-        self.knots.0.reverse();
-        for knot in &mut self.knots.0 {
-            // The validation pass reached the same original knot before mutation.
-            let reflected = FiniteReal::new(*knot)
-                .and_then(|knot| crate::math::reflect_parameter(knot, start, end))?;
-            *knot = reflected.get();
-        }
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.knots.reverse_reflected(start, end)?;
+        inner.poles.reverse();
         Some(())
     }
 }

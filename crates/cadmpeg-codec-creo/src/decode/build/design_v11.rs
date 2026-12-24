@@ -460,35 +460,13 @@ fn project_feature(
     let mut projected = operations::operation(record, stated)?;
     let settings = options::source_settings(record)?;
     if !settings.is_empty() {
-        let destination = match &mut projected.operation {
-            FeatureOperation::Extrude(value) => Some(&mut value.source_settings),
-            FeatureOperation::Revolve(value) => Some(&mut value.source_settings),
-            FeatureOperation::Datum(value) => Some(&mut value.source_settings),
-            FeatureOperation::Hole(value) => Some(&mut value.source_settings),
-            FeatureOperation::Fillet(value) => Some(&mut value.source_settings),
-            FeatureOperation::Chamfer(value) => Some(&mut value.source_settings),
-            FeatureOperation::Draft(value) => Some(&mut value.source_settings),
-            FeatureOperation::Shell(value) => Some(&mut value.source_settings),
-            FeatureOperation::Thicken(value) => Some(&mut value.source_settings),
-            FeatureOperation::Patch(value) => Some(&mut value.source_settings),
-            FeatureOperation::SheetMetal(value) => Some(&mut value.source_settings),
-            FeatureOperation::Curve(value) => Some(&mut value.source_settings),
-            FeatureOperation::Native {
-                source_settings, ..
-            }
-            | FeatureOperation::Unresolved {
-                source_settings, ..
-            } => Some(source_settings),
-            // The sketch owns the setting; sketches::project writes it there.
-            FeatureOperation::Sketch(_) => None,
-            _ => {
-                return Err(CodecError::malformed(
-                    "Creo recipe has no source-settings home",
-                ))
-            }
-        };
-        if let Some(destination) = destination {
+        // The sketch owns its settings; sketches::project writes them there.
+        if let Some(destination) = projected.operation.source_settings_mut() {
             destination.extend(settings);
+        } else if !matches!(projected.operation, FeatureOperation::Sketch(_)) {
+            return Err(CodecError::malformed(
+                "Creo recipe has no source-settings home",
+            ));
         }
     }
     let typed = !matches!(

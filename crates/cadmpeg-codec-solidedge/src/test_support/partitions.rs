@@ -10,58 +10,73 @@ pub(crate) fn sphere_partition() -> Vec<u8> {
     bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
     bytes.extend_from_slice(schema);
     bytes.extend_from_slice(&0u32.to_be_bytes());
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
+    sphere_body(&mut bytes, 2);
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
+/// The sphere partition with a second sphere body, of nodes 32 to 35.
+pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
+    let mut bytes = sphere_partition();
+    bytes.truncate(bytes.len() - 4);
+    sphere_body(&mut bytes, 32);
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
+/// The nodes of one sphere body: the body at index `base`, then its shell,
+/// face and surface at the three following indices.
+fn sphere_body(bytes: &mut Vec<u8>, base: u16) {
+    node(bytes, 12, base);
+    integer(bytes, 0);
     for _ in 0..6 {
-        pointer(&mut bytes, 1);
+        pointer(bytes, 1);
     }
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
+    real(bytes, 1.0e-8);
+    real(bytes, 1.0e-8);
     for _ in 0..3 {
-        pointer(&mut bytes, 1);
+        pointer(bytes, 1);
     }
     bytes.push(0);
-    pointer(&mut bytes, 1);
+    pointer(bytes, 1);
     bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
+    pointer(bytes, base + 1);
     for _ in 0..6 {
-        pointer(&mut bytes, 1);
+        pointer(bytes, 1);
     }
-    node(&mut bytes, 13, 3);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 2);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 4);
+    node(bytes, 13, base + 1);
+    integer(bytes, 0);
+    pointer(bytes, 1);
+    pointer(bytes, base);
+    pointer(bytes, 1);
+    pointer(bytes, base + 2);
     for _ in 0..4 {
-        pointer(&mut bytes, 1);
+        pointer(bytes, 1);
     }
-    node(&mut bytes, 14, 4);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    real(&mut bytes, 0.0);
+    node(bytes, 14, base + 2);
+    integer(bytes, 0);
+    pointer(bytes, 1);
+    real(bytes, 0.0);
     for _ in 0..3 {
-        pointer(&mut bytes, 1);
+        pointer(bytes, 1);
     }
-    pointer(&mut bytes, 3);
-    pointer(&mut bytes, 5);
+    pointer(bytes, base + 1);
+    pointer(bytes, base + 3);
     bytes.push(b'+');
     for _ in 0..5 {
-        pointer(&mut bytes, 1);
+        pointer(bytes, 1);
     }
-    node(&mut bytes, 53, 5);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 2);
+    node(bytes, 53, base + 3);
+    integer(bytes, 0);
+    pointer(bytes, 1);
+    pointer(bytes, base);
     for _ in 0..3 {
-        pointer(&mut bytes, 1);
+        pointer(bytes, 1);
     }
     bytes.push(b'+');
     for value in [0.0, 0.0, 0.0, 0.007, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] {
-        real(&mut bytes, value);
+        real(bytes, value);
     }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
 }
 
 /// The sphere partition whose body owns one attribute of the definition

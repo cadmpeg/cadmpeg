@@ -3,7 +3,7 @@
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
-use crate::design::decode::scopes::extrude::is_class_296_two_sided_to_faces_layout;
+use crate::design::decode::scopes::extrude::frame_layouts::CLASS_296_TO_FACES;
 use crate::design::decode::scopes::extrude::through_all;
 use crate::records;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -263,22 +263,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 .is_some_and(|fixed| fixed.against_distance.is_some());
             let has_one_against_carrier =
                 against_count <= 1 && (against_count == 1 || has_fixed_against);
-            let class_296_two_faces_layout = scope
-                .canonical_name_frame_length()
-                .zip(
-                    scope
-                        .reference_count_offset()
-                        .checked_sub(scope.byte_offset()),
-                )
-                .is_some_and(|(frame_length, reference_count_offset)| {
-                    is_class_296_two_sided_to_faces_layout(
-                        scope.class_tag.as_str(),
-                        scope.paired_class_tag.as_str(),
-                        frame_length,
-                        reference_count_offset,
-                        scope.reference_members().len(),
-                    )
-                });
+            let class_296_two_faces_layout = CLASS_296_TO_FACES.matches_scope(scope);
             let inactive_along_distance = prologue.is_legacy_shifted_to_face()
                 && parameter_kind_values("AlongDistance").eq([0.0]);
             let extent_matches_operands = match extrude_extent {

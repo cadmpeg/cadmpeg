@@ -33,7 +33,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
 };
 use crate::records::topology::extrude_selection::{
-    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
@@ -1911,3 +1911,4 @@ mod opaque_walls;
 mod plane_targets;
 mod side_controls;
 mod symmetric_measure;
+mod target_words;

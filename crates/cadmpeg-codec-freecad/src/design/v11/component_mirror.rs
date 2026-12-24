@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_ir::design::construction::{Construction, PlaneValue};
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::{MirrorComponents, MirrorResult};
 use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection};
@@ -66,11 +66,7 @@ fn operation(
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved: Some(PlaneValue {
-                    origin: mirror.origin,
-                    normal: mirror.normal,
-                    x_axis: operations::across(mirror.normal)?,
-                }),
+                resolved: Some(operations::plane(mirror.origin, mirror.normal)),
                 resolved_in: BTreeMap::new(),
             },
             results: vec![MirrorResult {
