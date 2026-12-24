@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence grounding from the assembly state reader.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
@@ -174,7 +174,7 @@ pub(crate) fn stateless_history(
         .ok_or_else(|| CodecError::malformed("Inventor assembly sketch history has no scope"))?;
     projected_scope.occurrences = scope.occurrences;
     projected_scope.unproduced = scope.unproduced;
-    super::parameters::project(ctx, ir, reads.parameters, records, &BTreeSet::new())?;
+    super::parameters::project(ctx, ir, reads.parameters, records, &BTreeSet::new(), losses)?;
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
     super::omissions::charge(
@@ -203,12 +203,11 @@ pub(crate) fn parameters(
     records: super::ParameterRecords<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let mut selected = reads
+    let selected = reads
         .iter()
         .filter(|parameter| parameter.owner.is_none())
         .cloned()
         .collect::<Vec<_>>();
-    selected.sort_by(|a, b| (a.closure_ordinal, &a.id).cmp(&(b.closure_ordinal, &b.id)));
     if selected.is_empty() {
         return Ok(());
     }
@@ -233,26 +232,7 @@ pub(crate) fn parameters(
         ctx.charge_entities(1, "project Inventor assembly design scope")?;
         ir.design.scopes.push(scope);
     }
-    let admitted = selected
-        .iter()
-        .map(|parameter| &parameter.id)
-        .collect::<HashSet<_>>();
-    for parameter in &selected {
-        let missing = parameter
-            .dependencies
-            .iter()
-            .filter(|id| !admitted.contains(id))
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            losses.push(crate::loss::InventorLossCode::ParameterGraphOpen.note(format!(
-                "Parameter {} retains its source expression, but its dependencies {} have no design parameters.",
-                parameter.id,
-                missing.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-            )));
-        }
-    }
-    super::parameters::project(ctx, ir, &selected, records, &BTreeSet::new())?;
-    Ok(())
+    super::parameters::project(ctx, ir, &selected, records, &BTreeSet::new(), losses)
 }
 
 /// The design scope of the root assembly definition whose occurrences `grounded`
@@ -437,8 +417,6 @@ mod tests {
             id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#width")
                 .expect("id"),
             owner: Some(owner.clone()),
-            source_ordinal: 0,
-            closure_ordinal: 0,
             name: "width".into(),
             expression: "3 mm".into(),
             dependencies: Vec::new(),
@@ -674,11 +652,9 @@ mod tests {
         use cadmpeg_ir::design::parameter::ParameterDefinition;
         use cadmpeg_ir::scalar::FiniteReal;
 
-        let read = |name: &str, expression: &str, ordinal: u32| ReadParameter {
+        let read = |name: &str, expression: &str| ReadParameter {
             id: ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id"),
             owner: None,
-            source_ordinal: ordinal,
-            closure_ordinal: ordinal,
             name: name.into(),
             expression: expression.into(),
             dependencies: Vec::new(),
@@ -687,14 +663,14 @@ mod tests {
             symbol: None,
             native_ref: String::new(),
         };
-        let first = read("first", "2 mm", 0);
-        let mut dependent = read("dependent", "first", 1);
+        let first = read("first", "2 mm");
+        let mut dependent = read("dependent", "first");
         dependent.dependencies.push(first.id.clone());
-        let mut owned = read("pi", "3 mm", 0);
+        let mut owned = read("pi", "3 mm");
         owned.owner = Some(FeatureId::mint("inventor:design:feature#owner").expect("feature"));
-        let mut blocked = read("blocked", "pi", 2);
+        let mut blocked = read("blocked", "pi");
         blocked.dependencies.push(owned.id.clone());
-        let mut bridged = read("bridged", "first", 3);
+        let mut bridged = read("bridged", "first");
         bridged
             .dependencies
             .extend([first.id.clone(), owned.id.clone()]);

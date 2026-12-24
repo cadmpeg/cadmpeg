@@ -8,7 +8,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::sketch::read::ReadSketch;
 
 use super::{
-    LoopCurve, Piece, ProfileEdge, ProfileIndex, ProfileWire, SketchFrame,
+    closes, runs, LoopCurve, Piece, ProfileEdge, ProfileIndex, ProfileWire, SketchFrame,
     EPS_PROFILE_WIRE_POINT_MM,
 };
 use crate::feature::edge_selection::geometry::EdgeGeometry;
@@ -301,7 +301,8 @@ impl ProfileIndex<'_> {
                 (name.naming_type == i64::from(link.entity_type)).then_some(name.associative_id)
             })
             .collect::<Option<Vec<_>>>()?;
-        let endpoints = path_endpoints(&wire.edges)?;
+        let run = open_run(&wire.edges)?;
+        let endpoints = [run.first()?[0], run.last()?[1]];
         let mut reference = PathRead::Native(native);
         let mut resolved = false;
         let mut spans = Vec::new();
@@ -360,7 +361,7 @@ impl ProfileIndex<'_> {
         }
         let oriented = oriented_frames;
         if !resolved {
-            if let Some(edges) = straight_wire_edges(&wire.edges, &names, endpoints[0]) {
+            if let Some(edges) = straight_wire_edges(&wire.edges, &names, &run) {
                 if let PathRead::Native(native) = &reference {
                     let native = native.clone();
                     reference = PathRead::Wire { native, edges };
@@ -368,25 +369,20 @@ impl ProfileIndex<'_> {
             }
         }
         let tangent = !oriented.is_empty() && tangent_continuous(&wire.edges, &oriented);
-        let mut path_spans = Vec::new();
-        let mut at = endpoints[0];
-        if !oriented.is_empty() {
-            for ((edge, name), curve) in wire.edges.iter().zip(&names).zip(&oriented) {
-                let (from, to) = if near3(at, edge.start) {
-                    (edge.start, edge.end)
-                } else {
-                    (edge.end, edge.start)
-                };
-                path_spans.push(PathSpan {
-                    name: *name,
-                    curve: *curve,
-                    from,
-                    to,
-                    middle: edge.middle,
-                });
-                at = to;
-            }
-        }
+        let path_spans = wire
+            .edges
+            .iter()
+            .zip(&names)
+            .zip(&run)
+            .zip(&oriented)
+            .map(|(((edge, name), &[from, to]), curve)| PathSpan {
+                name: *name,
+                curve: *curve,
+                from,
+                to,
+                middle: edge.middle,
+            })
+            .collect();
         Some(SelectedPath {
             reference,
             names,
@@ -562,29 +558,14 @@ fn sweep_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> Sw
     }
 }
 
+/// The ends of each edge, as the wire stores them.
+fn wire_ends(edges: &[ProfileEdge]) -> Vec<[Point3; 2]> {
+    edges.iter().map(|edge| [edge.start, edge.end]).collect()
+}
+
 /// Whether the edges, in any direction each, form one closed chain in order.
 fn closed_chain(edges: &[ProfileEdge]) -> bool {
-    let Some(first) = edges.first() else {
-        return false;
-    };
-    [false, true].into_iter().any(|reversed| {
-        let (start, mut at) = if reversed {
-            (first.end, first.start)
-        } else {
-            (first.start, first.end)
-        };
-        edges[1..].iter().all(|edge| {
-            if near3(at, edge.start) {
-                at = edge.end;
-                true
-            } else if near3(at, edge.end) {
-                at = edge.start;
-                true
-            } else {
-                false
-            }
-        }) && near3(at, start)
-    })
+    runs(&wire_ends(edges), near3).any(|run| closes(&run, near3))
 }
 
 /// The unit tangent of `edge` at its end `at`, pointing into the edge.
@@ -654,68 +635,44 @@ fn path_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> Pat
     }
 }
 
-fn path_endpoints(edges: &[ProfileEdge]) -> Option<[Point3; 2]> {
-    let first = edges.first()?;
-    for reversed in [false, true] {
-        let start = if reversed { first.end } else { first.start };
-        let mut at = if reversed { first.start } else { first.end };
-        let connected = edges[1..].iter().all(|edge| {
-            if near3(at, edge.start) {
-                at = edge.end;
-                true
-            } else if near3(at, edge.end) {
-                at = edge.start;
-                true
-            } else {
-                false
-            }
-        });
-        if connected && !near3(start, at) {
-            return Some([start, at]);
-        }
-    }
-    None
+/// The ends of each edge of an open path wire in the direction of travel.
+fn open_run(edges: &[ProfileEdge]) -> Option<Vec<[Point3; 2]>> {
+    runs(&wire_ends(edges), near3).find(|run| !closes(run, near3))
 }
 
-/// The edges of an open path wire from `first`, when every edge is one
-/// straight line: its stored interior point is the midpoint of its two ends.
-/// Each edge runs from its end nearer the previous edge.
+/// The edges of an open path wire that runs through `run`, when every edge is
+/// one straight line: its stored interior point is the midpoint of its two
+/// ends.
 fn straight_wire_edges(
     edges: &[ProfileEdge],
     names: &[i64],
-    first: Point3,
+    run: &[[Point3; 2]],
 ) -> Option<Vec<WireEdge>> {
-    let mut at = first;
-    let mut out = Vec::with_capacity(edges.len());
-    for (edge, name) in edges.iter().zip(names) {
-        let middle = edge.middle?;
-        let chord = Point3::new(
-            f64::midpoint(edge.start.x, edge.end.x),
-            f64::midpoint(edge.start.y, edge.end.y),
-            f64::midpoint(edge.start.z, edge.end.z),
-        );
-        if edge.spline.is_some() || !near3(middle, chord) || near3(edge.start, edge.end) {
-            return None;
-        }
-        let (from, to) = if near3(at, edge.start) {
-            (edge.start, edge.end)
-        } else if near3(at, edge.end) {
-            (edge.end, edge.start)
-        } else {
-            return None;
-        };
-        out.push(WireEdge {
-            name: *name,
-            geometry: EdgeGeometry {
-                start: FinitePoint3::new(from)?,
-                end: FinitePoint3::new(to)?,
-                interior: FinitePoint3::new(middle)?,
-                tangent: UnitVector3::normalized(to.vector_from(from))?,
-            },
-        });
-        at = to;
-    }
-    Some(out)
+    edges
+        .iter()
+        .zip(names)
+        .zip(run)
+        .map(|((edge, name), &[from, to])| {
+            let middle = edge.middle?;
+            let chord = Point3::new(
+                f64::midpoint(edge.start.x, edge.end.x),
+                f64::midpoint(edge.start.y, edge.end.y),
+                f64::midpoint(edge.start.z, edge.end.z),
+            );
+            if edge.spline.is_some() || !near3(middle, chord) || near3(edge.start, edge.end) {
+                return None;
+            }
+            Some(WireEdge {
+                name: *name,
+                geometry: EdgeGeometry {
+                    start: FinitePoint3::new(from)?,
+                    end: FinitePoint3::new(to)?,
+                    interior: FinitePoint3::new(middle)?,
+                    tangent: UnitVector3::normalized(to.vector_from(from))?,
+                },
+            })
+        })
+        .collect()
 }
 
 fn near3(left: Point3, right: Point3) -> bool {

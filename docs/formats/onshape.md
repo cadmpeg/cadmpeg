@@ -1303,16 +1303,18 @@ and vertex overrides have no admitted line-section form.
 
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
-`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope. With
+`NEW`, the operation creates a sheet body and the scope is inactive. With `ADD`,
+the sheet is sewn into the sheets of the scope. This also applies to a surface
+loft. An extrusion with no `surfaceOperationType` creates a sheet body; a
+revolution or a loft without it stays unresolved.
 
 A surface extrusion takes `SKETCH_ENTITY` `EDGE` queries in `surfaceEntities`
 as its profile curves. The curves belong to one sketch and form an open chain or
-a closed curve. With `surfaceOperationType` `NEW`, the operation creates a sheet
-body from the selected sketch entities. With `ADD`, the sheet joins the bodies
-of the stored merge scope. A `BLIND` bound with `symmetric` true takes `depth`
-as the total distance, centered on the sketch plane; with `symmetric` false, the
-sheet starts at the sketch plane. A selected sketch point and a deterministic ID
-without a sketch query stay unresolved.
+a closed curve. A `BLIND` bound with `symmetric` true takes `depth` as the total
+distance, centered on the sketch plane; with `symmetric` false, the sheet starts
+at the sketch plane. A selected sketch point and a deterministic ID without a
+sketch query stay unresolved.
 
 ### Solid feature parameter forms
 
@@ -1421,9 +1423,10 @@ height divided by pitch gives turns. `handedness=CW` turns clockwise when
 viewed from the start along the advance axis; it maps to IR `Hand::Right`.
 `CCW` maps to `Hand::Left`. The right-hand rule fixes the IR turn as the
 helix advances along its placement z axis.
-A following solid sweep can use this helix with its selected profile.
-The design IR stores the two driven quantities in the helical sweep law.
-A standalone `helix` feature is a curve feature with a helix definition.
+A `helix` feature is a curve feature with a helix definition, which holds the
+two driven quantities. A following solid sweep can select the edge of the helix
+as its whole path. The design states it as a sweep whose path is the result of
+the helix feature, with the profile controls of any other sweep path.
 Surface and circle axis types, angle starts, endpoint limits, radius changes,
 and round-up flags retain native forms.
 
@@ -1483,9 +1486,14 @@ native because the flange width fields cannot state those bounds.
 and `IN_PLACE` keeps the fold tangent to the edge's side face. The reading of
 `OUTER` is assumed and charges `sheet-metal.hem-placement-assumed`. The decoder
 refuses a hem with no `hemAlignment` or another value as a native form.
-`oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
-negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
-from `oppositeExtrudeDirection`, as for an extrude.
+`oppositeDirection` controls the fold direction.
+
+A `sheetMetalStart` extrusion takes its travel and its two ends from the same
+rows as an extrude. `oppositeExtrudeDirection` turns the travel against the
+profile normal. `secondDirectionOppositeDirection` is relative to the profile
+normal and not to the travel: when it is false, the second end lies against the
+normal. A CADIR contour flange has no direction and measures its span along the
+profile normal, so the decoder exchanges the two ends of a turned travel.
 
 `sheetMetalCornerBreak` selects corners with `entities`. `allowEdgeOverflow`
 must be false; `keepEdges` is then inactive. `blendType = FILLET` with

@@ -106,7 +106,7 @@ fn surface_curves_keep_sheet_output_and_span() {
 }
 
 #[test]
-fn added_surface_curves_join_their_sheet() {
+fn added_surface_curves_are_sewn_into_their_sheets() {
     for open in [true, false] {
         let result = decode(&surface(open, false, "ADD"));
         let operation = design_operation(result.ir(), "Plate");
@@ -114,7 +114,7 @@ fn added_surface_curves_join_their_sheet() {
         let output = &operation["value"]["output"];
         assert_eq!(output["body"]["kind"], "sheet");
         assert_eq!(output["boolean"]["kind"], "apply");
-        assert_eq!(output["boolean"]["op"]["kind"], "join");
+        assert_eq!(output["boolean"]["op"]["kind"], "sew");
     }
 }
 

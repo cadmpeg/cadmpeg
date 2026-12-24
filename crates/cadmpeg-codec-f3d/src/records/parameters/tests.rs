@@ -96,25 +96,28 @@ fn parameter_flags_round_trip_and_a_document_parameter_has_no_driven_flag() {
     let flags = DesignParameterFlags {
         driven: true,
         favorite: true,
+        detached: true,
     };
     let record = parameter(true).with_flags(flags).unwrap();
     assert_eq!(record.driving(), Some(false));
     let wire = json::to_value(&record).unwrap();
     assert_eq!(
-        (wire["driven"].clone(), wire["favorite"].clone()),
-        (true.into(), true.into())
+        ["driven", "favorite", "detached"].map(|flag| wire[flag] == true),
+        [true; 3]
     );
     let read: DesignParameter = json::from_value(wire).unwrap();
     assert_eq!(read.flags(), flags);
 
     let plain = json::to_value(parameter(true)).unwrap();
-    assert!(plain.get("driven").is_none() && plain.get("favorite").is_none());
+    for flag in ["driven", "favorite", "detached"] {
+        assert!(plain.get(flag).is_none(), "{flag}");
+    }
     assert_eq!(parameter(true).driving(), None);
 
     assert!(parameter(false).with_flags(flags).is_err());
     let favorite = DesignParameterFlags {
-        driven: false,
         favorite: true,
+        ..Default::default()
     };
     assert!(parameter(false).with_flags(favorite).is_ok());
     let mut document = json::to_value(parameter(false)).unwrap();

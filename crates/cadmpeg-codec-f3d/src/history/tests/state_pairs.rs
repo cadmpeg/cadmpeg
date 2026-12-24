@@ -12,6 +12,7 @@
 
 mod base_feature_history;
 mod consumed_states;
+mod derived_base_history;
 mod edge_recipe_faces;
 mod treatment;
 
