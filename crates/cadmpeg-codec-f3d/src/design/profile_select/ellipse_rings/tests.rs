@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 const TOLERANCE: f64 = 1.0e-7;
 
@@ -39,6 +39,25 @@ fn rectangle() -> Vec<SketchGeometry> {
     (0..4)
         .map(|side| line(corners[side], corners[(side + 1) % 4]))
         .collect()
+}
+
+/// An open spline that starts at `start`. The curves that it joins branch, and
+/// a branched component with a spline has no profile loop.
+fn open_spline(start: (f64, f64)) -> SketchGeometry {
+    let (u, v) = start;
+    let spline = PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(u, v),
+            Point2::new(u + 10.0, v - 10.0),
+            Point2::new(u + 20.0, v),
+        ],
+        None::<Vec<f64>>,
+        false,
+    )
+    .unwrap();
+    SketchGeometry::Curve(PlanarCurve::Nurbs(spline))
 }
 
 /// A Sketch of `geometry` with its profile loops. Its curves have the
@@ -190,37 +209,31 @@ fn rings(fixture: &Fixture, regions: &[SketchProfileRegion]) -> Vec<BTreeSet<Ske
         .collect()
 }
 
-/// A clockwise source ellipse stores the flag 1 on its exterior ring.
+/// A clockwise source ellipse stores the flag 1 on its exterior ring. Two
+/// members that name both of its pieces name the whole ellipse.
 #[test]
-fn a_whole_ellipse_is_a_region_with_either_traversal_flag() {
+fn a_full_ellipse_is_its_profile_loop_with_either_traversal_flag() {
     let fixture = Fixture::new(vec![ellipse(None)]);
+    let whole_loop = Some(vec![SketchProfileRegion::loops(0, Vec::new()).unwrap()]);
     for flag in [false, true] {
-        let regions = fixture
-            .stated(&operand(&[(1, flag, WHOLE_CURVE)], &[]))
-            .expect("the ellipse");
-        let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions.as_slice() else {
-            panic!("one region: {regions:?}");
-        };
-        let [only] = outer_boundary.as_slice() else {
-            panic!("one use: {regions:?}");
-        };
-        assert_eq!(
-            only.parameter_range,
-            DirectedParameterRange::new([0.0, TAU]).unwrap()
-        );
-        assert_eq!(
-            rings(&fixture, &regions),
-            [BTreeSet::from([fixture.curve(1)])]
-        );
+        let whole = operand(&[(1, flag, WHOLE_CURVE)], &[]);
+        assert_eq!(fixture.stated(&whole), whole_loop);
+        let pieces = operand(&[(1, flag, [1, 2]), (1, flag, [2, 2])], &[]);
+        assert_eq!(fixture.stated(&pieces), whole_loop);
     }
 }
 
 #[test]
-fn an_elliptical_arc_and_its_chord_are_a_region() {
-    let fixture = Fixture::new(vec![
-        ellipse(Some([0.0, PI])),
-        line((-10.0, 0.0), (10.0, 0.0)),
-    ]);
+fn an_elliptical_arc_and_its_chord_are_a_region_without_a_profile_loop() {
+    let with_chord_end = |end: f64| {
+        Fixture::new(vec![
+            ellipse(Some([0.0, PI])),
+            line((-10.0, 0.0), (end, 0.0)),
+            open_spline((10.0, 0.0)),
+        ])
+    };
+    let fixture = with_chord_end(10.0);
+    assert!(fixture.sketch.profiles.is_empty());
     let regions = fixture
         .stated(&operand(&whole(1..=2), &[]))
         .expect("the half ellipse");
@@ -228,10 +241,11 @@ fn an_elliptical_arc_and_its_chord_are_a_region() {
         rings(&fixture, &regions),
         [BTreeSet::from([fixture.curve(1), fixture.curve(2)])]
     );
-    let gap = Fixture::new(vec![
-        ellipse(Some([0.0, PI])),
-        line((-10.0, 0.0), (9.0, 0.0)),
-    ]);
+    for piece in [[1, 2], [2, 2]] {
+        let ring = [(1, false, piece), (2, false, WHOLE_CURVE)];
+        assert_eq!(fixture.stated(&operand(&ring, &[])), None, "{piece:?}");
+    }
+    let gap = with_chord_end(9.0);
     assert_eq!(gap.stated(&operand(&whole(1..=2), &[])), None);
 }
 
@@ -239,17 +253,27 @@ fn an_elliptical_arc_and_its_chord_are_a_region() {
 fn an_ellipse_is_a_hole_of_a_rectangle() {
     let mut geometry = rectangle();
     geometry.push(ellipse(None));
-    let fixture = Fixture::new(geometry);
-    let regions = fixture
-        .stated(&operand(&whole(1..=4), &[&whole(5..=5)]))
-        .expect("the rectangle around the ellipse");
-    assert_eq!(
-        rings(&fixture, &regions),
-        [
-            (1..=4).map(|side| fixture.curve(side)).collect(),
-            BTreeSet::from([fixture.curve(5)]),
-        ]
-    );
+    let by_loops = Fixture::new(geometry.clone());
+    geometry.push(open_spline((20.0, -8.0)));
+    let by_rings = Fixture::new(geometry);
+    assert_eq!(by_rings.sketch.profiles.len(), 1);
+    for flag in [false, true] {
+        let selection = operand(&whole(1..=4), &[&[(5, flag, WHOLE_CURVE)]]);
+        assert_eq!(
+            by_loops.stated(&selection),
+            Some(vec![SketchProfileRegion::loops(0, vec![1]).unwrap()])
+        );
+        let regions = by_rings
+            .stated(&selection)
+            .expect("the rectangle around the ellipse");
+        assert_eq!(
+            rings(&by_rings, &regions),
+            [
+                (1..=4).map(|side| by_rings.curve(side)).collect(),
+                BTreeSet::from([by_rings.curve(5)]),
+            ]
+        );
+    }
 }
 
 /// The lens of an ellipse and a circle and both crescents have the same two
@@ -266,45 +290,6 @@ fn a_lens_and_both_crescents_of_a_clockwise_ellipse_stay_unresolved() {
             assert!(!fixture.arranged(&operand), "{ring:?}");
         }
     }
-}
-
-#[test]
-fn a_piece_of_an_ellipse_is_not_the_whole_ellipse() {
-    let fixture = Fixture::new(vec![ellipse(None)]);
-    for piece in [[1, 2], [2, 2]] {
-        assert_eq!(fixture.stated(&operand(&[(1, true, piece)], &[])), None);
-    }
-}
-
-/// An elliptical arc that starts at a vertex of a loop with a spline leaves
-/// the loop and its region unchanged.
-#[test]
-fn a_spline_loop_keeps_its_profile_beside_an_attached_elliptical_arc() {
-    let spline = PcurveNurbs::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![
-            Point2::new(10.0, 0.0),
-            Point2::new(20.0, -10.0),
-            Point2::new(30.0, 0.0),
-        ],
-        None::<Vec<f64>>,
-        false,
-    )
-    .unwrap();
-    let mut geometry = vec![
-        SketchGeometry::Curve(PlanarCurve::Nurbs(spline)),
-        line((30.0, 0.0), (10.0, 0.0)),
-    ];
-    let alone = Fixture::new(geometry.clone());
-    geometry.push(ellipse(Some([0.0, PI])));
-    let beside = Fixture::new(geometry);
-    assert_eq!(alone.sketch.profiles.len(), 1);
-    assert_eq!(beside.sketch.profiles, alone.sketch.profiles);
-    let selection = operand(&whole(1..=2), &[]);
-    let loop_region = vec![SketchProfileRegion::loops(0, Vec::new()).unwrap()];
-    assert_eq!(alone.stated(&selection), Some(loop_region.clone()));
-    assert_eq!(beside.stated(&selection), Some(loop_region));
 }
 
 /// The whole-curve reading applies to a selection that names an ellipse.
