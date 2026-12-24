@@ -1165,10 +1165,29 @@ fn curves_that_the_document_lacks_have_sat_loss_codes() {
         .stats
         .undecoded_pcurve_kinds
         .insert("pcurve".into(), 4);
+    graph
+        .stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+    graph.approximated_procedural_curve_edges.push(
+        cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+            edge: cadmpeg_ir::ids::EdgeId::try_from("sat:brep:edge#7").unwrap(),
+            record_index: 7,
+            max_residual: 2.5e-4,
+        },
+    );
     let losses = sphere_losses_with(graph);
     for (code, start) in [
         (SatLossCode::GeometryProceduralCurveUndecoded, "2 edge(s) "),
         (SatLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
+        (
+            SatLossCode::GeometryUseCurveIntervalInvalid,
+            "5 tolerant-coedge use curve(s) ",
+        ),
+        (
+            SatLossCode::GeometryProceduralCurveApproximated,
+            "1 cacheless procedural intcurve edge(s) ",
+        ),
     ] {
         assert!(losses
             .iter()

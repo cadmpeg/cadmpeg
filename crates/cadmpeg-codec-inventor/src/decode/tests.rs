@@ -1047,6 +1047,35 @@ fn kernel_stats_report_curves_that_the_document_lacks() {
 }
 
 #[test]
+fn an_edge_with_a_fitted_curve_is_charged() {
+    let brep = cadmpeg_asm::brep::AsmBrep {
+        approximated_procedural_curve_edges: vec![
+            cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+                edge: cadmpeg_ir::ids::EdgeId::try_from("inventor:brep:edge#7").unwrap(),
+                record_index: 7,
+                max_residual: 2.5e-4,
+            },
+        ],
+        ..Default::default()
+    };
+    let losses = brep
+        .losses()
+        .iter()
+        .filter_map(super::kernel_loss)
+        .collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        loss.code,
+        InventorLossCode::GeometryProceduralCurveApproximated.kind()
+    );
+    assert!(loss
+        .message
+        .starts_with("1 cacheless procedural intcurve edge(s) "));
+}
+
+#[test]
 fn each_history_state_with_assumed_helix_axes_is_charged() {
     let state = |helix_axes_assumed| crate::feature::history_bodies::StateRecords {
         helix_axes_assumed,

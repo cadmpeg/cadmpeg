@@ -390,7 +390,7 @@ fn unresolved_tolerance(name: &str, value: f64) -> LossNote {
 mod tests {
     use super::{
         classify, decode_kernel_stream, from_kernel, kernel_loss, kernel_stream, AlibreContainer,
-        AsmLoss, DecodeContext, LossNote, RetainedKind, Sha256Digest, SAB_STREAM,
+        AsmBrep, AsmLoss, DecodeContext, LossNote, RetainedKind, Sha256Digest, SAB_STREAM,
     };
     use crate::loss::AlibreLossCode;
 
@@ -424,9 +424,9 @@ mod tests {
         assert!(kernel_loss(&AsmLoss::RecordRetained(RetainedKind::Carrier)).is_none());
     }
 
-    /// The losses of the box fixture, decoded with the kernel counts that
-    /// `count` changes.
-    fn box_losses(count: impl FnOnce(&mut cadmpeg_asm::brep::stats::Stats)) -> Vec<LossNote> {
+    /// The losses of the box fixture, whose decoded kernel graph `change`
+    /// edits.
+    fn box_losses(change: impl FnOnce(&mut AsmBrep)) -> Vec<LossNote> {
         use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
         let bytes: &[u8] = include_bytes!("../../../corpus/alibre/box.AD_PRT");
         let arena = DecodeArena::new();
@@ -436,7 +436,7 @@ mod tests {
         let sab = container.stream(&ctx, SAB_STREAM).unwrap();
         let kernel = kernel_stream(sab.window()).unwrap();
         let (mut brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
-        count(&mut brep.stats);
+        change(&mut brep);
         from_kernel(
             &ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::AlibreCodec),
@@ -457,7 +457,7 @@ mod tests {
     fn assumed_helix_axes_are_charged() {
         for (assumed, reported) in [(0, false), (3, true)] {
             assert_eq!(
-                box_losses(|stats| stats.helix_axes_assumed = assumed)
+                box_losses(|brep| brep.stats.helix_axes_assumed = assumed)
                     .iter()
                     .any(
                         |loss| loss.code == AlibreLossCode::GeometryHelixAxisAssumed.kind()
@@ -470,7 +470,16 @@ mod tests {
 
     #[test]
     fn curves_that_the_document_lacks_are_charged() {
-        let losses = box_losses(|stats| {
+        let losses = box_losses(|brep| {
+            brep.approximated_procedural_curve_edges.push(
+                cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+                    edge: cadmpeg_ir::ids::EdgeId::try_from("alibre:brep:edge#7").unwrap(),
+                    record_index: 7,
+                    max_residual: 2.5e-4,
+                },
+            );
+            let stats = &mut brep.stats;
+            stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
             stats.procedural_curve_kinds.insert("intcurve".into(), 2);
             stats
                 .other_record_kinds
@@ -481,6 +490,11 @@ mod tests {
                 AlibreLossCode::GeometryProceduralCurveUndecoded,
                 "2 edge(s) ",
             ),
+            (
+                AlibreLossCode::GeometryProceduralCurveApproximated,
+                "1 cacheless procedural intcurve edge(s) ",
+            ),
+            (AlibreLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
             (
                 AlibreLossCode::GeometryUseCurveIntervalInvalid,
                 "5 tolerant-coedge use curve(s) ",

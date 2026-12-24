@@ -231,7 +231,15 @@ fn curves_that_the_document_lacks_are_charged() {
     let body = face_body("mystery");
     let payload = part(&body, &body);
     let (mut bodies, losses) = classified(&payload);
-    let stats = &mut bodies.brep.as_mut().unwrap().stats;
+    let brep = bodies.brep.as_mut().unwrap();
+    brep.approximated_procedural_curve_edges.push(
+        cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+            edge: cadmpeg_ir::ids::EdgeId::try_from("ironcad:brep:edge#7").unwrap(),
+            record_index: 7,
+            max_residual: 2.5e-4,
+        },
+    );
+    let stats = &mut brep.stats;
     stats.procedural_curve_kinds.insert("intcurve".into(), 2);
     stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
     stats
@@ -240,6 +248,7 @@ fn curves_that_the_document_lacks_are_charged() {
     let decoded = transferred(&payload, bodies, losses);
     for code in [
         IronCadLossCode::CurveUndecoded,
+        IronCadLossCode::CurveApproximated,
         IronCadLossCode::PcurveUndecoded,
         IronCadLossCode::UseCurveIntervalInvalid,
     ] {
