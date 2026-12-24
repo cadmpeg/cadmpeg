@@ -2901,6 +2901,11 @@ impl<'a> F3dDecodeSession<'a> {
                     Ok(None) | Err(_) => false,
                 };
                 let brep_streams = container::design_breps(scan).count();
+                let holds_past_bodies_only = !self.native.design_body_bindings.is_empty()
+                    && !declares_current_body(
+                        &self.native.design_body_bindings,
+                        &self.native.design_body_members,
+                    );
                 apply_carrier_classification(
                     &mut self.report,
                     &DesignCarriers {
@@ -2908,7 +2913,11 @@ impl<'a> F3dDecodeSession<'a> {
                         unjoined_mesh_containers: mesh_projection.unjoined,
                         paramesh_entries: container::paramesh_entries(scan).count(),
                         brep_entries: container::brep_entries(scan).count(),
-                        brep_streams,
+                        current_brep_streams: if holds_past_bodies_only {
+                            0
+                        } else {
+                            brep_streams
+                        },
                         selected_brep_streams: if inputs.model_body_maps_empty {
                             0
                         } else {
@@ -4318,7 +4327,9 @@ pub(crate) struct DesignCarriers {
     pub(crate) paramesh_entries: usize,
     /// Binary and text BREP entries, whether or not their payload opened.
     pub(crate) brep_entries: usize,
-    pub(crate) brep_streams: usize,
+    /// BREP streams, or `0` where every body that the Design names is in the
+    /// past of the design.
+    pub(crate) current_brep_streams: usize,
     /// BREP streams that the model-body maps select.
     pub(crate) selected_brep_streams: usize,
     /// Every selected modern model-body map has zero pairs and no basename.
@@ -4357,7 +4368,11 @@ pub(crate) fn apply_carrier_classification(
         .checked_sub(carriers.unjoined_mesh_containers)
         .filter(|containers| *containers > 0);
     if carriers.decoded_meshes > 0 {
-        apply_mesh_body_classification(report, carriers.brep_streams, carriers.decoded_meshes);
+        apply_mesh_body_classification(
+            report,
+            carriers.current_brep_streams,
+            carriers.decoded_meshes,
+        );
     } else if !assembly {
         if let (Some(untransferred_mesh_containers), 0) =
             (untransferred_mesh_containers, carriers.brep_entries)
@@ -4400,8 +4415,12 @@ pub(crate) fn apply_carrier_classification(
 ///
 /// Mesh bodies use tessellation as their geometry carrier. The report marks
 /// geometry as transferred and records vertex precision.
-fn apply_mesh_body_classification(report: &mut DecodeBody, brep_streams: usize, bodies: usize) {
-    if brep_streams > 0 {
+fn apply_mesh_body_classification(
+    report: &mut DecodeBody,
+    current_brep_streams: usize,
+    bodies: usize,
+) {
+    if current_brep_streams > 0 {
         return;
     }
     report.losses.retain(|loss| {

@@ -1371,6 +1371,18 @@ sha256 = "37e87e3ada491c9052e5ae2cb9f8eea7795cf7299de530054cbaa6757c315bbe"
 notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with its top face picked as the face that stays in place; 1 body, 4800 mm3."
 
 [[file]]
+filename = "f3d/sheet_rule_relief_width.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "de18c4ec22930437a7aee4801e6b644f96c03c3454664c6901daa619c93f445c"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal under the rule R_ef_width with a 5 mm bend radius and a 1.3 mm bend-relief width, and a 20 mm edge flange along its full right edge; 1 body, 6593.98 mm3."
+
+[[file]]
 filename = "f3d/compute_identical.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
