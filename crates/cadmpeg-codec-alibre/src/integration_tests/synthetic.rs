@@ -526,7 +526,7 @@ impl Companions for Beside {
                 id: name.clone(),
                 bytes: bytes.clone(),
             })
-            .ok_or_else(|| format!("{path}: not found"))
+            .ok_or_else(|| "not found".to_owned())
     }
 }
 

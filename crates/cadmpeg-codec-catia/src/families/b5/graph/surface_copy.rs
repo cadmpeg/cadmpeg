@@ -7,7 +7,8 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
 
-use super::{B5Record, B5Surface, ObjectFrame};
+use super::{B5Record, B5Surface};
+use crate::families::object_frames::ObjectFrame;
 use crate::layout::b5_surface_copy_tail as tail;
 use crate::wire;
 use crate::wire::bytes::{compact_int, read_f64_array};

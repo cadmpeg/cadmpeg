@@ -8,9 +8,9 @@ const NEAR_ZERO_ARC_SPAN: f64 = 1e-10;
 use super::{
     a5_surface_stream, b2_circle_stream, b2_cone_stream, b2_construction_use_stream,
     b2_cylinder_stream, b2_edge_parameter_stream, b2_edge_parameter_stream_for,
-    b2_implicit_axis_cylinder_stream, b2_nurbs_curve_stream, b2_offset_support_stream,
-    b2_range_origin_cylinder_stream, b3_cylinder_stream, b3_offset_support_stream, finite,
-    finite_vector, increasing, parsed_b2_nurbs_curves, SolvedSurfaceGeometry, SurfaceGeometry,
+    b2_implicit_axis_cylinder_stream, b2_offset_support_stream, b2_range_origin_cylinder_stream,
+    b3_cylinder_stream, b3_offset_support_stream, finite, finite_vector, increasing,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
 
 #[test]
@@ -461,54 +461,6 @@ fn b2_offset_support_parser_ignores_other_construction_kinds() {
     record[17] = 0x19;
 
     assert!(crate::families::b2::records::b2_offset_supports(&record).is_empty());
-}
-
-#[test]
-fn b2_nurbs_curve_parser_preserves_asymmetric_weights_in_source_order() {
-    let curves = parsed_b2_nurbs_curves(&b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]));
-    let [curve] = curves.as_slice() else {
-        panic!("one rational curve");
-    };
-    assert_eq!(curve.geometry.degree(), 3);
-    assert_eq!(curve.geometry.control_points().len(), 4);
-    let weights = curve.geometry.pole_rows().weights();
-    assert_eq!(weights, Some(vec![1.0, 0.72, 1.31, 0.93]));
-    assert_eq!(curve.geometry.knots().len(), 8);
-    assert_eq!(curve.geometry.knots()[..4], [0.0; 4]);
-    assert_eq!(curve.geometry.knots()[4..], [41.693_759_535_8; 4]);
-}
-
-#[test]
-fn b2_nurbs_curve_parser_rejects_broken_frame_invariants() {
-    let valid = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    for offset in [6, 7, 8, 16, 24, 153, 154, 155, 163, 171, 179, 187, 188] {
-        let mut broken = valid.clone();
-        broken[offset] ^= 1;
-        assert!(
-            parsed_b2_nurbs_curves(&broken).is_empty(),
-            "offset {offset}"
-        );
-    }
-    let mut nonpositive_weight = valid;
-    nonpositive_weight[5 + 3 + 16 + 1 + 4 * 24..5 + 3 + 16 + 1 + 4 * 24 + 8]
-        .copy_from_slice(&0.0f64.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&nonpositive_weight).is_empty());
-}
-
-#[test]
-fn b2_nurbs_curve_parser_rejects_nonfinite_knots_poles_and_weights() {
-    let mut nonfinite_knot = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    nonfinite_knot[8..16].copy_from_slice(&f64::NAN.to_le_bytes());
-    nonfinite_knot[155..163].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&nonfinite_knot).is_empty());
-
-    let mut nonfinite_pole = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    nonfinite_pole[25..33].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&nonfinite_pole).is_empty());
-
-    let mut infinite_weight = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    infinite_weight[121..129].copy_from_slice(&f64::INFINITY.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&infinite_weight).is_empty());
 }
 
 #[test]

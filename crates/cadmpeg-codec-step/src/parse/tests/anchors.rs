@@ -109,6 +109,61 @@ fn parser_resolves_cyclic_local_references_to_null_values() {
     );
 }
 
+/// The anchor values and the parameters of instance `#1` of an exchange with
+/// the given ANCHOR entries and instance parameters.
+fn resolved_anchors(
+    anchors: &str,
+    parameters: &str,
+) -> (Vec<crate::parse::Value>, Vec<crate::parse::Value>) {
+    let source = format!("ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;{anchors}ENDSEC;DATA;#1=ITEM({parameters});ENDSEC;END-ISO-10303-21;");
+    let (exchange, _) =
+        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
+            .expect("exchange with a circular anchor");
+    (
+        exchange
+            .anchors()
+            .iter()
+            .map(|anchor| anchor.value.clone())
+            .collect(),
+        exchange.records()[&1].partials[0]
+            .parameters
+            .as_slice()
+            .to_vec(),
+    )
+}
+
+#[test]
+fn a_circular_anchor_that_nothing_names_is_null_and_the_exchange_is_read() {
+    use crate::parse::Value;
+
+    let (anchors, parameters) = resolved_anchors("<cycle>=<#cycle>;<good>=7;", "<#good>");
+    assert_eq!(anchors, [Value::Omitted, Value::Integer(7)]);
+    assert_eq!(parameters, [Value::Integer(7)]);
+}
+
+#[test]
+fn each_circular_reference_between_anchors_is_null_in_every_order() {
+    use crate::parse::Value;
+
+    let a = "<a>=(<#b>,1);";
+    let b = "<b>=(<#a>,2);";
+    let outside = "<c>=(<#a>,<#b>);";
+    let null_and = |value| Value::List(vec![Value::Omitted, Value::Integer(value)].into());
+    let expected = [null_and(1), null_and(2)];
+    for source in [[a, b, outside], [b, a, outside], [outside, b, a]] {
+        let (_, parameters) = resolved_anchors(&source.concat(), "<#a>,<#b>,<#c>");
+        assert_eq!(
+            parameters,
+            [
+                expected[0].clone(),
+                expected[1].clone(),
+                Value::List(expected.to_vec().into()),
+            ],
+            "{source:?}"
+        );
+    }
+}
+
 #[test]
 fn parser_requires_numeric_reference_left_hand_sides() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;<external>=<authored-resource.p21#root>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";

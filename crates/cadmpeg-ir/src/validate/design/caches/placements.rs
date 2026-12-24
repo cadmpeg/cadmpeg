@@ -63,7 +63,7 @@ pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         .iter()
         .map(|occurrence| (occurrence.id.as_str(), occurrence.prototype.as_str()))
         .collect();
-    for (holder, _, definition) in index.feature_definitions() {
+    for (holder, _, definition) in index.ir.design.feature_definitions() {
         match &definition.operation {
             FeatureOperation::TransformBodies(transform) => {
                 check_transformation(holder, &transform.transformation, within, findings);

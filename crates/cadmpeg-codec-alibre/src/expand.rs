@@ -662,7 +662,7 @@ fn open_component<'a>(
         let name = format!("{stem}.{extension}");
         match ctx.open_companion(anchor, &name)? {
             CompanionLoad::Loaded { id, view } => return Ok(Ok(Opened { id, name, view })),
-            CompanionLoad::Unavailable(why) => reasons.push(why),
+            CompanionLoad::Unavailable(why) => reasons.push(format!("{name}: {why}")),
         }
     }
     Ok(Err(informative(&reasons)))

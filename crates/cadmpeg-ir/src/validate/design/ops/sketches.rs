@@ -6,6 +6,8 @@
 use crate::report::check::Ruled;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::graph::keyed_cycles;
+
 use super::body::{self, RunKind};
 use super::{error, Site};
 use crate::design::dimension::Dimension;
@@ -1761,25 +1763,15 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             }
         }
     }
-    for &start in places.keys() {
-        let mut seen = BTreeSet::new();
-        let mut pending: Vec<&str> = places[start].iter().copied().collect();
-        while let Some(sketch) = pending.pop() {
-            if sketch == start {
-                error(
-                    findings,
-                    start,
-                    crate::rule!(
-                        "design.block-instancing-places-sketch-inside-itself",
-                        "block instancing places the sketch inside itself"
-                    ),
-                );
-                break;
-            }
-            if seen.insert(sketch) {
-                pending.extend(places.get(sketch).into_iter().flatten().copied());
-            }
-        }
+    for sketch in keyed_cycles(places).members() {
+        error(
+            findings,
+            sketch,
+            crate::rule!(
+                "design.block-instancing-places-sketch-inside-itself",
+                "block instancing places the sketch inside itself"
+            ),
+        );
     }
 }
 
