@@ -710,6 +710,76 @@ fn a_radius_group_that_differs_from_its_set_takes_the_parameters_of_the_set() {
     }
 }
 
+/// A set names its edge group alone, and its face group uses the radius and
+/// the weight of the set too.
+#[test]
+fn the_face_group_of_a_set_follows_the_edge_group() {
+    const WEIGHTS: [u32; 2] = [310, 320];
+    const RADII: [u32; 2] = [315, 325];
+    let set = |ordinal: u32, owners: usize| {
+        cadmpeg_core::json!({
+            "record_index": SET + ordinal,
+            "byte_offset": 100 * ordinal,
+            "frame_length": crate::layout::fillet_set_compact_constant::LEN,
+            "group_record_index": GROUP + 2 * ordinal,
+            "law": {"kind": "constant", "radius_owner_record_index": RADII[owners]},
+            "tangency_weight_owner_record_index": WEIGHTS[owners],
+            "tangent_chain": false
+        })
+    };
+    let (_, mut scope) = stream(&Fixture::default());
+    if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut()
+    {
+        slot.sets = Some(
+            json::from_value(cadmpeg_core::json!({
+                "form": "compact",
+                "rolling_ball_corner": true,
+                "sets": [set(0, 1), set(1, 0)]
+            }))
+            .unwrap(),
+        );
+    }
+    // The edge group and the face group of each set, in reference order.
+    let assigned = |ordinal: u32, owners: usize| DesignFilletRadiusGroup {
+        id: format!("{STREAM}:design-fillet-radius-group#{}", GROUP + ordinal),
+        group_ordinal: ordinal,
+        group_record_index: GROUP + ordinal,
+        tangency_weight_parameter_record_index: Some(WEIGHTS[owners] - 1),
+        ..radius_group(RADII[owners] - 1)
+    };
+    let mut radius_groups = [
+        assigned(0, 0),
+        assigned(1, 0),
+        assigned(2, 1),
+        assigned(3, 1),
+    ];
+    let owners = [
+        owned(WEIGHTS[0], "TangencyWeight").1,
+        owned(WEIGHTS[1], "TangencyWeight").1,
+        owned(RADII[0], "Radius").1,
+        owned(RADII[1], "Radius").1,
+    ];
+    let edge_groups = [0, 2].map(|ordinal| (STREAM.to_owned(), SCOPE, GROUP + ordinal));
+    let mut scopes = vec![scope];
+    let conflicts = settle_fillet_sets(
+        &mut scopes,
+        &edge_groups.into_iter().collect(),
+        &mut radius_groups,
+        &owners,
+    );
+    assert_eq!(conflicts, [scopes[0].id.clone()]);
+    assert!(scopes[0].fillet_sets().is_some());
+    assert_eq!(
+        radius_groups,
+        [
+            assigned(0, 1),
+            assigned(1, 1),
+            assigned(2, 0),
+            assigned(3, 0),
+        ]
+    );
+}
+
 /// A short constant set names no weight, and the weights of its scope pair
 /// with the groups by order.
 #[test]

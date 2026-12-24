@@ -32,6 +32,7 @@ impl<'a> FacePoints<'a> {
     pub(crate) fn stated(&self, face: i64) -> Vec<Point3> {
         let mut points = Vec::new();
         self.visit_edges(face, |edge| {
+            let edge = edge.and_then(|edge| self.edges.first(edge));
             for vertex in edge.into_iter().flat_map(ends) {
                 if let Some(position) = self.position(vertex) {
                     push_distinct(&mut points, position);
@@ -50,7 +51,7 @@ impl<'a> FacePoints<'a> {
         let mut points = Vec::new();
         let mut closed_edges_only = true;
         self.visit_edges(face, |edge| {
-            let edge = edge?;
+            let edge = self.edges.first(edge?)?;
             closed_edges_only &= edge.start_vertex == edge.end_vertex;
             for vertex in ends(edge) {
                 push_distinct(&mut points, self.position(vertex)?);
@@ -62,10 +63,10 @@ impl<'a> FacePoints<'a> {
 
     /// Give `visit` the edge of each coedge in the loops of `face`, or `None`
     /// for a row that the state lacks. The walk stops when `visit` gives `None`.
-    fn visit_edges(
+    pub(super) fn visit_edges(
         &self,
         face: i64,
-        mut visit: impl FnMut(Option<&'a AsmHistoricalEdge>) -> Option<()>,
+        mut visit: impl FnMut(Option<i64>) -> Option<()>,
     ) -> Option<()> {
         let Some(loops) = self.boundaries.face_loops.first(face) else {
             return visit(None);
@@ -77,7 +78,7 @@ impl<'a> FacePoints<'a> {
             };
             for &coedge in &coedges.member_refs {
                 let coedge = self.boundaries.coedges.first(coedge);
-                visit(coedge.and_then(|coedge| self.edges.first(coedge.edge)))?;
+                visit(coedge.map(|coedge| coedge.edge))?;
             }
         }
         Some(())

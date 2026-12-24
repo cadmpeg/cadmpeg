@@ -649,10 +649,12 @@ pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> D
 
 /// Settle the fillet sets of each scope against the radius groups that the
 /// order of the owners gives. The radius-law and `TangencyWeight` parameters
-/// of a set apply to its edge group, so a group that differs takes them. A set
-/// list that names an edge group outside the decoded construction-operand
-/// groups of its scope is cleared, unless its laws project without the group.
-/// Returns the scopes with a group that differed.
+/// of a set apply to its groups, so a group that differs takes them. A set
+/// names its edge group alone; its face group is the group that had the
+/// parameters of the edge group. A set list that names an edge group outside
+/// the decoded construction-operand groups of its scope is cleared, unless its
+/// laws project without the group. Returns the scopes with a group that
+/// differed.
 pub(crate) fn settle_fillet_sets(
     scopes: &mut [DesignParameterScope],
     decoded_groups: &DecodedGroupKeys,
@@ -687,27 +689,44 @@ pub(crate) fn settle_fillet_sets(
                 .sole_owner_at(owner_record_index, parameter_owners)
                 .map(DesignParameterOwner::parameter_record_index)
         };
-        let mut differs = false;
-        for group in radius_groups.iter_mut().filter(|group| {
-            native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
-        }) {
-            let Some(set) = sets
-                .sets
+        let set_of = |group: &DesignFilletRadiusGroup| {
+            sets.sets
                 .iter()
                 .find(|set| set.group_record_index == group.group_record_index)
-            else {
+        };
+        let (mut edge_groups, mut face_groups) = radius_groups
+            .iter_mut()
+            .filter(|group| {
+                native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
+            })
+            .partition::<Vec<_>, _>(|group| set_of(group).is_some());
+        let mut differs = false;
+        for group in &mut edge_groups {
+            let Some(set) = set_of(group) else {
                 continue;
             };
             if fillet_set_matches_radius_group(set, group, owned_parameter) {
                 continue;
             }
             differs = true;
+            let before = group.clone();
             if let Some(law) = set.law.radius_law(owned_parameter) {
                 group.law = law;
             }
             if let Some(owner) = set.tangency_weight_owner_record_index {
                 group.tangency_weight_parameter_record_index = owned_parameter(owner);
             }
+            face_groups.retain_mut(|face_group| {
+                let paired = face_group.law == before.law
+                    && face_group.tangency_weight_parameter_record_index
+                        == before.tangency_weight_parameter_record_index;
+                if paired {
+                    face_group.law = group.law.clone();
+                    face_group.tangency_weight_parameter_record_index =
+                        group.tangency_weight_parameter_record_index;
+                }
+                !paired
+            });
         }
         if differs {
             conflicts.push(scope.id.clone());

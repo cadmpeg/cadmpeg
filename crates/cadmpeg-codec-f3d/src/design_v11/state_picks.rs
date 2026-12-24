@@ -182,6 +182,7 @@ pub(crate) fn resolve_scopes(
             })
             .collect(),
         groups_by_scope: groups_by_scope(records),
+        derivations: DerivationSources::new(records),
         linear_tolerance: ir.tolerances.linear.get(),
         angular_tolerance: ir.tolerances.angular.get(),
     };
@@ -218,30 +219,29 @@ pub(crate) fn resolve_scopes(
         let Some(states) = states else {
             return Ok::<_, CodecError>((walked, None));
         };
+        let derives = owned
+            .iter()
+            .any(|(_, stream, record)| document.derivations.names_sketch(stream, *record));
         let walk = ScopeWalk::new(&document, request, states, evaluations, &mut walked.losses);
         walk.walk(owned, &mut walked)?;
-        Ok((walked, walk.into_derivations()))
+        Ok((walked, derives.then_some((walk.states, walk.prefix))))
     });
 
+    let occurrence_breps = if document.derivations.names_occurrence() {
+        build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
+    } else {
+        HashMap::new()
+    };
     let mut resolved = Vec::with_capacity(requests.len());
     for walk in walks {
-        let (walked, derivations) = walk?;
+        let (walked, deriving) = walk?;
         let mut derived = (Vec::new(), Vec::new());
-        if let Some((states, slots, prefix)) = derivations {
-            let occurrence_breps = if slots
-                .sketch_derivation_candidates
-                .values()
-                .any(|(_, occs)| !occs.is_empty())
-            {
-                build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
-            } else {
-                HashMap::new()
-            };
+        if let Some((states, prefix)) = deriving {
             resolve_sketch_derivation_picks(
                 &mut ir.design,
                 &occurrence_breps,
                 &states,
-                &slots,
+                &document.derivations,
                 &prefix,
                 &document.scopes_by_id,
                 (&mut derived.0, &mut derived.1),
@@ -413,6 +413,7 @@ struct DocumentTables<'a> {
     /// The Design stream and the record of each parameter scope.
     scopes_by_id: FastMap<&'a str, (&'a str, u32)>,
     groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
+    derivations: DerivationSources<'a>,
     linear_tolerance: f64,
     angular_tolerance: f64,
 }
@@ -510,15 +511,6 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
             walked.append(chunk?);
         }
         Ok(())
-    }
-
-    /// What the derived sketch entities of the scope read, where a record
-    /// names the source of one.
-    fn into_derivations(self) -> Option<(ScopeStates<'a>, OperandSlots<'a>, String)> {
-        let stated = !(self.slots.sketch_derivations.is_empty()
-            && self.slots.sketch_derivation_candidates.is_empty()
-            && self.slots.sketch_derivation_entities.is_empty());
-        stated.then_some((self.states, self.slots, self.prefix))
     }
 }
 
@@ -745,7 +737,7 @@ fn resolve_sketch_derivation_picks(
     design: &mut cadmpeg_ir::document::Design,
     occurrence_breps: &HashMap<(&str, u32), Option<HashSet<&str>>>,
     states: &ScopeStates<'_>,
-    slots: &OperandSlots<'_>,
+    sources: &DerivationSources<'_>,
     prefix: &str,
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     (marks, losses): (&mut Vec<Mark>, &mut Vec<LossNote>),
@@ -800,7 +792,7 @@ fn resolve_sketch_derivation_picks(
         String,
         Option<(cadmpeg_ir::design::ids::SpatialSketchEntityId, String)>,
     > = HashMap::new();
-    let order = (!slots.sketch_derivation_entities.is_empty()).then(|| {
+    let order = (!sources.entities.is_empty()).then(|| {
         for entity in &design.sketch_entities {
             if let Some(native_ref) = entity.native_ref.as_ref() {
                 let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
@@ -858,9 +850,7 @@ fn resolve_sketch_derivation_picks(
                 entity_kind,
                 slot,
                 history_assumed,
-            }) = slots
-                .sketch_derivations
-                .get(&(stream, scope_record_index, record))
+            }) = sources.resolved.get(&(stream, scope_record_index, record))
             {
                 if stored.is_empty() {
                     continue;
@@ -883,9 +873,10 @@ fn resolve_sketch_derivation_picks(
                 });
                 continue;
             }
-            if let Some((candidates, occurrence_records)) = slots
-                .sketch_derivation_candidates
-                .get(&(stream, scope_record_index, record))
+            if let Some((candidates, occurrence_records)) =
+                sources
+                    .candidates
+                    .get(&(stream, scope_record_index, record))
             {
                 if stored.is_empty() {
                     continue;
@@ -959,9 +950,7 @@ fn resolve_sketch_derivation_picks(
             }
             if let (Some(order), Some(record_id)) = (
                 order.as_ref(),
-                slots
-                    .sketch_derivation_entities
-                    .get(&(stream, scope_record_index, record)),
+                sources.entities.get(&(stream, scope_record_index, record)),
             ) {
                 let target = match (
                     planar_by_native.get(*record_id).and_then(Option::as_ref),
@@ -1240,6 +1229,81 @@ impl<'a> DerivationSlot<'a> {
 
 type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
+/// The sources of the sketch derivations of one document, by
+/// `(stream, sketch_ref, member_record)`.
+struct DerivationSources<'a> {
+    /// Resolved recipe or body sources.
+    resolved: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
+    /// Multi-history candidate sources and any single-level occurrence
+    /// placement records read from compact `2E3AC990` locators.
+    candidates: HashMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
+    /// Resolved direct sketch-entity sources.
+    entities: HashMap<OperandKey<'a>, &'a str>,
+    /// The stream and the record of each sketch that one of the tables names.
+    sketches: FastSet<(&'a str, u32)>,
+}
+
+impl<'a> DerivationSources<'a> {
+    fn new(records: &'a Records) -> Self {
+        let mut sources = Self {
+            resolved: HashMap::new(),
+            candidates: HashMap::new(),
+            entities: HashMap::new(),
+            sketches: FastSet::default(),
+        };
+        for derivation in &records.sketch_derivations {
+            let Some(stream) = native_stream(&derivation.id) else {
+                continue;
+            };
+            let key = |member: u32| (stream, derivation.sketch_reference, member);
+            if let Some(source) = &derivation.resolved_source {
+                sources
+                    .resolved
+                    .insert(key(source.member_record_index), DerivationSlot::new(source));
+            }
+            if let Some(first) = derivation.sibling_candidates.first() {
+                sources.candidates.insert(
+                    key(first.member_record_index),
+                    (
+                        derivation
+                            .sibling_candidates
+                            .iter()
+                            .map(DerivationSlot::new)
+                            .collect(),
+                        derivation.sibling_occurrence_records.as_slice(),
+                    ),
+                );
+            }
+            if let Some(source) = &derivation.resolved_sketch_source {
+                sources
+                    .entities
+                    .insert(key(source.member_record_index), source.record_id.as_str());
+            }
+        }
+        sources.sketches = sources
+            .resolved
+            .keys()
+            .chain(sources.candidates.keys())
+            .chain(sources.entities.keys())
+            .map(|&(stream, sketch, _)| (stream, sketch))
+            .collect();
+        sources
+    }
+
+    /// Whether a derivation of the sketch at `record` has a source that can
+    /// bind to an entity.
+    fn names_sketch(&self, stream: &str, record: u32) -> bool {
+        self.sketches.contains(&(stream, record))
+    }
+
+    /// Whether a source names an occurrence.
+    fn names_occurrence(&self) -> bool {
+        self.candidates
+            .values()
+            .any(|(_, occurrences)| !occurrences.is_empty())
+    }
+}
+
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
     /// The entity that each datum input names in agreement with the stored
@@ -1266,14 +1330,6 @@ struct OperandSlots<'a> {
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     /// Every vertex-recipe operand record.
     vertex_operands: HashSet<OperandKey<'a>>,
-    /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
-    sketch_derivations: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
-    /// Multi-history candidate sketch derivation sources and any single-level
-    /// occurrence placement records read from compact `2E3AC990` locators,
-    /// keyed by `(stream, sketch_ref, member_record)`.
-    sketch_derivation_candidates: HashMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
-    /// Resolved direct sketch-entity derivation sources keyed by `(stream, sketch_ref, member_record)`.
-    sketch_derivation_entities: HashMap<OperandKey<'a>, &'a str>,
 }
 
 /// Ordered-container path lookup for proving one feature strictly precedes
@@ -1791,59 +1847,6 @@ impl<'a> OperandSlots<'a> {
             member_unresolved,
             face_operands,
             vertex_operands,
-            sketch_derivations: records
-                .sketch_derivations
-                .iter()
-                .filter_map(|derivation| {
-                    let resolved = derivation.resolved_source.as_ref()?;
-                    let stream = native_stream(&derivation.id)?;
-                    Some((
-                        (
-                            stream,
-                            derivation.sketch_reference,
-                            resolved.member_record_index,
-                        ),
-                        DerivationSlot::new(resolved),
-                    ))
-                })
-                .collect(),
-            sketch_derivation_candidates: records
-                .sketch_derivations
-                .iter()
-                .filter_map(|derivation| {
-                    let first = derivation.sibling_candidates.first()?;
-                    let stream = native_stream(&derivation.id)?;
-                    let entries = derivation
-                        .sibling_candidates
-                        .iter()
-                        .map(DerivationSlot::new)
-                        .collect();
-                    Some((
-                        (
-                            stream,
-                            derivation.sketch_reference,
-                            first.member_record_index,
-                        ),
-                        (entries, derivation.sibling_occurrence_records.as_slice()),
-                    ))
-                })
-                .collect(),
-            sketch_derivation_entities: records
-                .sketch_derivations
-                .iter()
-                .filter_map(|derivation| {
-                    let resolved = derivation.resolved_sketch_source.as_ref()?;
-                    let stream = native_stream(&derivation.id)?;
-                    Some((
-                        (
-                            stream,
-                            derivation.sketch_reference,
-                            resolved.member_record_index,
-                        ),
-                        resolved.record_id.as_str(),
-                    ))
-                })
-                .collect(),
         }
     }
 

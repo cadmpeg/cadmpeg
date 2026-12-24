@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::face_points::FacePoints;
-use super::topology_cache::FaceBoundaries;
 use super::topology_rows::KeyedRows;
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
@@ -75,7 +74,6 @@ fn against(
     tolerances: (f64, f64),
 ) -> Option<bool> {
     let mut normal: Option<Vector3> = None;
-    let boundaries = FaceBoundaries::new(topology);
     let face_points = FacePoints::new(topology);
     let samples = KeyedRows::new(&topology.edge_samples);
     let mut points = Vec::new();
@@ -87,12 +85,11 @@ fn against(
             Some(_) => return None,
         }
         points.extend(face_points.stated(*slot));
-        points.extend(
-            boundaries
-                .stated_edges(*slot)
-                .filter_map(|edge| samples.first(edge))
-                .map(|sample| sample.interior),
-        );
+        face_points.visit_edges(*slot, |edge| {
+            let sample = edge.and_then(|edge| samples.first(edge));
+            points.extend(sample.map(|sample| sample.interior));
+            Some(())
+        });
     }
     runs_against_plane(axis, normal?, points, reversed, tolerances)
 }
