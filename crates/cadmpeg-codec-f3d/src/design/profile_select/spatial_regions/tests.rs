@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
@@ -371,6 +372,22 @@ fn bound(
     bool,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let end = crate::test_support::extrusion::distance(1.0);
+    bound_at(regions, normal, 0.0, TravelSides::One(end))
+}
+
+/// [`bound`] with profiles at `height` over the Sketch plane and an Extrude
+/// that travels to `sides`.
+fn bound_at(
+    regions: &[Vec<Vec<(u32, u32)>>],
+    normal: Vector3,
+    height: f64,
+    sides: TravelSides,
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design::profile_select::{
         bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
         ProfileGeometryWork, SketchCurveSelectionResolution,
@@ -383,6 +400,8 @@ fn bound(
     let (mut sketch, entities, identities) = fixture();
     for profile in &mut sketch.profiles {
         profile.normal = cadmpeg_ir::units::UnitVector3::normalized(normal).unwrap();
+        profile.origin =
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap();
     }
     let operand = operand(regions);
     let mut placement = crate::test_support::region_selection::sketch_placement();
@@ -401,6 +420,7 @@ fn bound(
         &scope,
         ProfileRef::Planar(PlanarProfileRef::Sketch(planar)),
     );
+    extrusion.travel.sides = sides;
     let spatial_sketches = [sketch];
     let work = ProfileGeometryWork::new();
     let losses = crate::test_support::with_decode_context(|ctx| {
@@ -478,6 +498,31 @@ fn an_extrude_binds_the_profile_of_the_spatial_sketch_that_its_operand_names() {
         F3dLossCode::FeatureProfileRegionUnresolved.kind()
     );
     assert!(loss.message.contains("selects the profiles [0, 1]"));
+}
+
+#[test]
+fn a_profile_off_the_sketch_plane_reports_the_assumed_start() {
+    let code = crate::loss::F3dLossCode::FeatureExtrudeSpatialProfileStartAssumed.kind();
+    let distance = || crate::test_support::extrusion::distance(1.0);
+    let through = || TravelEnd::ThroughAll;
+    for (height, sides, assumed) in [
+        (0.0, TravelSides::One(distance()), false),
+        (0.5 * TOLERANCE, TravelSides::One(distance()), false),
+        (12.0, TravelSides::One(distance()), true),
+        (-12.0, TravelSides::One(through()), true),
+        (12.0, TravelSides::Two(distance(), through()), true),
+        (12.0, TravelSides::Symmetric(distance()), true),
+        (12.0, TravelSides::Two(through(), through()), false),
+        (12.0, TravelSides::Symmetric(through()), false),
+    ] {
+        let square = vec![vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]]];
+        let (_, _, losses) = bound_at(&square, UP, height, sides.clone());
+        assert_eq!(
+            losses.iter().filter(|loss| loss.code == code).count(),
+            usize::from(assumed),
+            "{height} {sides:?}"
+        );
+    }
 }
 
 #[test]

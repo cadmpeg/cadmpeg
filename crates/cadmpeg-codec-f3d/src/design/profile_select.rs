@@ -733,6 +733,20 @@ fn parallel_to_sketch_plane(
     })
 }
 
+/// The distance of the profile `index` of `sketch`, which is parallel to the
+/// plane of the `placement` of the Sketch, from that plane.
+fn height_over_sketch_plane(
+    sketch: &crate::design::sketches::SpatialSketch,
+    index: u32,
+    placement: &DesignSketchPlacement,
+) -> Option<f64> {
+    let profile = sketch.profiles.get(usize::try_from(index).ok()?)?;
+    let rows = placement.transform();
+    let normal = cadmpeg_ir::math::Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+    let origin = crate::design::face_resolve::placement_origin(placement, false);
+    Some(profile.origin.get().vector_from(origin).dot(normal).abs())
+}
+
 /// Why the Extrude profile `profile` states no curves of its spatial Sketch.
 /// `turned` marks a selection whose profile is not parallel to the Sketch
 /// plane.
@@ -1127,19 +1141,23 @@ fn bind_one_extrude_profile_selection_indexed(
                         };
                     // The travel of the Extrude runs along the normal of the
                     // Sketch plane.
-                    turned_profile = !parallel_to_sketch_plane(
-                        spatial_sketch,
-                        &profiles,
-                        curve_resolution.placements.iter().find(|placement| {
-                            native_stream(&placement.id) == Some(stream)
-                                && placement.entity_id == operand.entity_id
-                        }),
-                    );
+                    let placement = curve_resolution.placements.iter().find(|placement| {
+                        native_stream(&placement.id) == Some(stream)
+                            && placement.entity_id == operand.entity_id
+                    });
+                    turned_profile =
+                        !parallel_to_sketch_plane(spatial_sketch, &profiles, placement);
                     if turned_profile {
                         break 'feature_edit;
                     }
                     // The curves of several profiles do not state them.
                     let stated = profiles.len() == 1;
+                    let height = match (profiles.as_slice(), placement) {
+                        ([index], Some(placement)) => {
+                            height_over_sketch_plane(spatial_sketch, *index, placement)
+                        }
+                        _ => None,
+                    };
                     if let Ok(resolved) =
                         ProfileRef::spatial_sketch_profiles(spatial_sketch.id.clone(), profiles)
                     {
@@ -1148,6 +1166,13 @@ fn bind_one_extrude_profile_selection_indexed(
                             *inferred = true;
                             losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
                                 "Feature {feature_id} selects a profile of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
+                            )));
+                        }
+                        if height.is_some_and(|height| height > resolution.linear_tolerance)
+                            && travel.follows_profile_plane()
+                        {
+                            losses.push(crate::loss::F3dLossCode::FeatureExtrudeSpatialProfileStartAssumed.note(format!(
+                                "Feature {feature_id} is assumed to start at the plane of the curves that it selects in a spatial Sketch; this plane is not the plane of the Sketch (DR-4750)."
                             )));
                         }
                     }

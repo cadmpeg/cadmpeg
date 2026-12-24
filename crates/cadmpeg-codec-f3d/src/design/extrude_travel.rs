@@ -73,6 +73,20 @@ impl ExtrudeTravel {
         self.reversed
             .map(|reversed| if reversed { -1.0 } else { 1.0 })
     }
+
+    /// Whether the plane of the profile places the start or an end.
+    pub(crate) fn follows_profile_plane(&self) -> bool {
+        let follows =
+            |end: &TravelEnd| !matches!(end, TravelEnd::Faces { .. } | TravelEnd::ThroughAll);
+        matches!(
+            self.start,
+            TravelStart::ProfilePlane | TravelStart::Offset(_)
+        ) && match &self.sides {
+            TravelSides::Two(first, second) => follows(first) || follows(second),
+            TravelSides::Symmetric(end) => follows(end),
+            TravelSides::One(_) | TravelSides::Unread => true,
+        }
+    }
 }
 
 impl TravelEnd {
