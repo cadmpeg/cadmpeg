@@ -5,7 +5,6 @@ use crate::test_support::lp_utf16;
 use crate::test_support::sheet_metal_rule::Rule;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::HashMap;
 
 fn values(rule: Rule, allowance_version: u32) -> Option<RuleValues> {
     let mut bytes = Vec::new();
@@ -16,7 +15,10 @@ fn values(rule: Rule, allowance_version: u32) -> Option<RuleValues> {
         let end = records.next_offset(start + 1).unwrap_or(bytes.len());
         View::over_retained(&bytes).child(start, end)
     };
-    let types = HashMap::from([(61, (ALLOWANCE_GUID, allowance_version))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        61,
+        (ALLOWANCE_GUID, allowance_version),
+    )]);
     read(frame(60).unwrap(), rule.version, &types, frame)
 }
 
@@ -161,7 +163,7 @@ fn the_reference_run_of_a_version_zero_rule_names_settings_records() {
     let mut bytes = vec![0; 11];
     bytes.extend(Rule::new(0).body());
     let read = |guid| {
-        let types = HashMap::from([(30, (guid, 2))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(30, (guid, 2))]);
         read(View::over_retained(&bytes), 0, &types, |_| None)
     };
     assert!(read(SETTINGS_GUID).is_some());
@@ -172,7 +174,7 @@ fn the_reference_run_of_a_version_zero_rule_names_settings_records() {
 fn a_version_zero_rule_keeps_its_values_behind_another_identifier() {
     let mut bytes = vec![0; 11];
     bytes.extend(Rule::new(0).body());
-    let types = HashMap::new();
+    let types = crate::design::decode::meta::StreamTypes::default();
     let read = |bytes: &[u8]| {
         let values = read(View::over_retained(bytes), 0, &types, |_| None).unwrap();
         (values.k_factor.unwrap().value.get(), values.assumed)
@@ -199,7 +201,7 @@ fn a_rule_with_a_long_expression_keeps_its_values() {
         let at = bytes.windows(short.len()).position(|part| part == short);
         let at = at.expect("the third entry");
         bytes.splice(at..at + short.len(), long.iter().copied());
-        let types = HashMap::new();
+        let types = crate::design::decode::meta::StreamTypes::default();
         let values = read(View::over_retained(&bytes), version, &types, |_| None).unwrap();
         assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
         assert_eq!(values.thickness.unwrap().value.get(), 0.125);
@@ -208,7 +210,7 @@ fn a_rule_with_a_long_expression_keeps_its_values() {
 
 #[test]
 fn a_truncated_rule_or_another_version_is_refused() {
-    let types = HashMap::new();
+    let types = crate::design::decode::meta::StreamTypes::default();
     for version in [0, 1] {
         let mut bytes = vec![0; 11];
         bytes.extend(Rule::new(version).body());
@@ -257,7 +259,10 @@ fn inline_tail_body() -> Vec<u8> {
 #[test]
 fn a_version_one_rule_with_an_inline_tail_states_its_radius_and_name() {
     let bytes = inline_tail_body();
-    let types = HashMap::from([(30, (SETTINGS_GUID, 3)), (31, (SETTINGS_GUID, 3))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (30, (SETTINGS_GUID, 3)),
+        (31, (SETTINGS_GUID, 3)),
+    ]);
     let values = read(View::over_retained(&bytes), 1, &types, |_| None).unwrap();
     assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
     assert_eq!(values.thickness.unwrap().value.get(), 0.125);
@@ -272,7 +277,7 @@ fn a_version_one_rule_with_an_inline_tail_states_its_radius_and_name() {
 fn an_inline_tail_ends_its_record_and_names_settings_records() {
     let bytes = inline_tail_body();
     let read = |bytes: &[u8], guid| {
-        let types = HashMap::from([(31, (guid, 3))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(31, (guid, 3))]);
         read(View::over_retained(bytes), 1, &types, |_| None).is_some()
     };
     assert!(read(&bytes, SETTINGS_GUID));
@@ -293,7 +298,12 @@ fn a_version_zero_rule_stores_a_boolean_after_its_first_entry() {
     let at = at.expect("the first entry") + entry.len() + 8;
     for (byte, reads) in [(0, true), (1, true), (2, false)] {
         bytes[at] = byte;
-        let values = read(View::over_retained(&bytes), 0, &HashMap::new(), |_| None);
+        let values = read(
+            View::over_retained(&bytes),
+            0,
+            &crate::design::decode::meta::StreamTypes::default(),
+            |_| None,
+        );
         assert_eq!(values.is_some(), reads, "byte {byte}");
     }
 }

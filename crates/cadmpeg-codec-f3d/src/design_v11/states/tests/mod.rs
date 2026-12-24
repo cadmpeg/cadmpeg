@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{Coupling, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
@@ -40,11 +40,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, bridged, contest, creates, held, history_owners, holding, inherited_bodies,
-    linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed, project, resolve,
-    role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts, wants,
-    BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan,
-    Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
+    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
+    inherited_bodies, linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed,
+    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
+    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
+    Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -57,6 +57,7 @@ mod linked_scopes;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
+mod starts;
 mod suppressed_groups;
 mod tail_states;
 
@@ -292,7 +293,19 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
 /// The losses of the states of `design` in an archive with no model blob,
 /// after the evaluations go to its document.
 fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote> {
-    let bytes = f3d_with_smbh(&[]);
+    project_blob(design, tails, &[], &[])
+}
+
+/// The losses of the states of `design` in an archive with the model blob
+/// `smbh`, whose states `body_states` hold a body, after the evaluations go to
+/// its document.
+fn project_blob(
+    design: &mut Design,
+    tails: &Tails<'_>,
+    smbh: &[u8],
+    body_states: &[i64],
+) -> Vec<LossNote> {
+    let bytes = f3d_with_smbh(smbh);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, root) =
@@ -307,12 +320,26 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
         history_owners: &history_owners,
         fidelity: &fidelity,
     };
+    let body_states = super::histories(walk.histories)
+        .expect("the archive reads")
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|history| {
+            body_states
+                .iter()
+                .filter_map(move |state| history.states.get(state).cloned())
+        })
+        .collect();
+    let records = super::super::records::Records {
+        body_states,
+        ..Default::default()
+    };
     let mut losses = Vec::new();
     let carried = project(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut design.ir,
-        (&super::super::records::Records::default(), &walk),
+        (&records, &walk),
         &design.scope,
         tails,
         &mut losses,
@@ -477,7 +504,7 @@ fn walk_deleting<'d>(
     deleted: &[Option<usize>],
     stored: &[Stored],
 ) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
-    let mut placed = std::collections::HashSet::new();
+    let mut placed = super::FastSet::default();
     let mut entries = design
         .scope
         .members
@@ -622,7 +649,7 @@ fn walks(
                     ir: stopping.ir,
                     fidelity: stopping.fidelity,
                     shared_ids: &shared_ids,
-                    carried: std::collections::HashMap::new(),
+                    carried: super::FastMap::default(),
                     digests: super::DigestCache::default(),
                 }));
             }
@@ -1185,12 +1212,9 @@ fn a_body_before_the_first_item_of_a_history_is_charged() {
             .iter()
             .map(|state| format!("f3d:asm:state#{state}"))
             .collect();
-        unstated_starts(
-            &design.scope.definition,
-            &entries,
-            &histories(&stored),
-            &held,
-        )
+        let histories = histories(&stored);
+        let starts = body_starts(&entries, &histories, &held);
+        unstated_starts(&design.scope.definition, &entries, &histories, &starts)
     };
     assert!(losses(&[13, 14]).is_empty());
     let [loss] = losses(&[12, 13, 14]).try_into().expect("one loss");
@@ -1230,14 +1254,11 @@ fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let [loss] = unstated_starts(
-        &design.scope.definition,
-        &entries,
-        &histories(&stored),
-        &held,
-    )
-    .try_into()
-    .expect("one loss");
+    let histories = histories(&stored);
+    let starts = body_starts(&entries, &histories, &held);
+    let [loss] = unstated_starts(&design.scope.definition, &entries, &histories, &starts)
+        .try_into()
+        .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
     assert!(
         loss.message.contains(&format!(
@@ -1511,6 +1532,20 @@ fn a_stated_joint_and_a_stated_rigid_group_keep_the_roles_of_their_families() {
         source_settings: BTreeMap::new(),
     }));
     assert_eq!(role(&joint), role(&operation("joint")));
+    let link = FeatureOperation::Joint(Box::new(Joint {
+        connectors: [pick(), pick()],
+        kind: JointKind::Coupling {
+            coupling: Coupling::Gear {
+                ratio: None,
+                radii: [None, None],
+            },
+            joints: None,
+        },
+        alignment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    assert_eq!(role(&link), Role::Inert);
     assert_eq!(role(&group), role(&operation("group")));
 }
 

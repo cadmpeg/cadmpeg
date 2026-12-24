@@ -2,7 +2,7 @@
 //! Read the Sketch curves that the tracked-results table of an Extrude names.
 
 use crate::container::ContainerScan;
-use crate::design::decode::meta::{dynamic_type, metadata_for_bulk_stream};
+use crate::design::decode::meta::metadata_for_bulk_stream;
 use crate::design::extrusions::Extrusion;
 use crate::ids::native_stream;
 use crate::metastream::{raw_indexed_record_header_at, MetaStream};
@@ -81,7 +81,7 @@ impl<'a> Records<'a> {
         if header.record_index != index {
             return None;
         }
-        let (_, row) = dynamic_type(self.meta, &header.design_class_tag()?)?;
+        let (_, row) = self.meta.tagged_type(header.design_class_tag()?.as_str())?;
         if row.version != kind.version
             || row.module != kind.module
             || !row.type_guid.as_str().eq_ignore_ascii_case(kind.guid)

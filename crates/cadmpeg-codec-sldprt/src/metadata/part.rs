@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::View;
 
+use crate::carchive::declaration::declaration_at;
 use crate::layout::{
     mfc_new_class_header as class, part_root_long as long, part_root_short as short,
 };
@@ -22,33 +23,23 @@ pub(crate) enum Root {
     Supported(Prefix),
 }
 
-pub(super) fn declaration(bytes: &[u8], at: usize) -> Option<(u16, &[u8], usize)> {
-    (View::u16_le_at(bytes, at + class::TAG)? == u16::MAX).then_some(())?;
-    let schema = View::u16_le_at(bytes, at + class::SCHEMA)?;
-    let count = usize::from(View::u16_le_at(bytes, at + class::NAME_LENGTH)?);
-    let start = at.checked_add(class::LEN)?;
-    let end = start.checked_add(count)?;
-    Some((schema, bytes.get(start..end)?, end))
-}
-
 pub(crate) fn parse(bytes: &[u8]) -> Root {
-    let Some((schema, name, body)) = declaration(bytes, 0) else {
+    let Some(root) = declaration_at(bytes, 0).filter(|root| root.name.as_bytes() == TOKEN) else {
         return Root::Absent;
     };
-    if name != TOKEN {
-        return Root::Absent;
-    }
-    if schema != 1 {
+    if root.schema != 1 {
         return Root::Unsupported;
     }
+    let body = root.body();
     let Some(first_word) = View::u32_le_at(bytes, body + short::FIRST_WORD) else {
         return Root::Unsupported;
     };
-    let short = declaration(bytes, body + short::LEN)
-        .is_some_and(|(schema, name, _)| schema == 1 && name == b"moHeader_c");
+    let declares = |at: usize, name: &str| {
+        declaration_at(bytes, at).is_some_and(|found| found.schema == 1 && found.name == name)
+    };
+    let short = declares(body + short::LEN, "moHeader_c");
     let long = View::u32_le_at(bytes, body + long::RESERVED) == Some(0)
-        && declaration(bytes, body + long::LEN)
-            .is_some_and(|(schema, name, _)| schema == 1 && name == b"moNodeName_c");
+        && declares(body + long::LEN, "moNodeName_c");
     let trailing_word = match (short, long) {
         (true, false) => None,
         (false, true) => View::u32_le_at(bytes, body + long::TRAILING_WORD),

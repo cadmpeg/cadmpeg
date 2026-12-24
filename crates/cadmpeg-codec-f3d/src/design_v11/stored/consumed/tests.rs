@@ -351,11 +351,11 @@ fn body_states_resolves_multi_hop_and_current_chains_and_deltas() {
     ));
     assert!(losses.is_empty());
 
-    // Direct BodyStates check confirms missing_from_geom is excluded and removed drops "tmp"/"seed".
+    // Direct ScopeBodies check confirms missing_from_geom is excluded and removed drops "tmp"/"seed".
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut resolver = BodyStates::new(&ctx, &ir, &scope);
+    let mut resolver = ScopeBodies::new(&ctx, &ir, &scope);
     let before_set: BTreeSet<&str> = resolver.resolve(0).unwrap().iter().copied().collect();
     assert_eq!(
         before_set,
@@ -425,7 +425,7 @@ fn body_states_rejects_cycles_missing_targets_and_depth_over_limit() {
     let mut policy = DecodePolicy::default();
     policy.limits.max_state_chain_depth = 1;
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut resolver = BodyStates::new(&ctx, &ir, &scope);
+    let mut resolver = ScopeBodies::new(&ctx, &ir, &scope);
     assert!(resolver.resolve(0).is_none()); // cycle
     assert!(resolver.resolve(1).is_none()); // cycle
     assert!(resolver.resolve(2).is_none()); // missing content

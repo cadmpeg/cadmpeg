@@ -274,6 +274,10 @@ impl Sink for Stepper<'_, '_> {
             && !self.pending.contains_key(want)
     }
 
+    fn stands_at(&self) -> Option<i64> {
+        self.previous.0.as_ref().map(|want| want.state)
+    }
+
     fn must_save_revisions(&self, want: &Want) -> bool {
         if self.uses.get(want).copied().unwrap_or(0) != 1 {
             return true;
@@ -472,22 +476,38 @@ impl Sink for Stepper<'_, '_> {
         for (pos, &want) in walk_wants.iter().enumerate() {
             walk_pos.insert(want, pos);
         }
+        let taken = |want: &Want| {
+            Some(want) == head_want
+                || self.pending.contains_key(want)
+                || self.targets[..=self.changes.len()]
+                    .iter()
+                    .flatten()
+                    .any(|target| target == want)
+        };
         let mut compactable = HashSet::new();
+        // The walk position at which the steps reach the target before `t`;
+        // none where `walk_wants` and `taken` lack a target up to it.
+        let mut reached = Some(0_usize);
         for t in (self.changes.len() + 1)..self.targets.len() {
-            let (Some(prev), Some(curr)) = (&self.targets[t - 1], &self.targets[t]) else {
+            let Some(curr) = &self.targets[t] else {
                 continue;
             };
-            if Some(prev) == head_want || Some(curr) == head_want {
-                continue;
-            }
-            if self.uses.get(prev) != Some(&1) {
-                continue;
-            }
-            if let (Some(&wp), Some(&wc)) = (walk_pos.get(prev), walk_pos.get(curr)) {
-                if wc == wp + 1 {
+            let position = walk_pos.get(curr).copied();
+            if let (Some(prev), Some(at), Some(reached)) = (&self.targets[t - 1], position, reached)
+            {
+                if Some(prev) != head_want
+                    && Some(curr) != head_want
+                    && self.uses.get(prev) == Some(&1)
+                    && walk_pos.get(prev) == Some(&reached)
+                    && at == reached + 1
+                {
                     compactable.insert((prev, curr));
                 }
             }
+            reached = match position {
+                Some(at) => reached.map(|reached| reached.max(at)),
+                None => reached.filter(|_| taken(curr)),
+            };
         }
         Some(Box::new(StepCompactor {
             head_sparse: &self.head_sparse,
@@ -512,6 +532,10 @@ impl Sink for Stepper<'_, '_> {
             .and_then(Option::as_ref)
             != Some(want)
         {
+            self.state(
+                want,
+                Err("its change is not taken from the state stepped from".to_owned()),
+            );
             return;
         }
         let change = match step.outcome {

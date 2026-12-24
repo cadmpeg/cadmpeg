@@ -131,6 +131,15 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     pub(super) fn get(&self, key: i64) -> Option<&'a T> {
         self.rank(key).map(|rank| self.at(rank))
     }
+
+    /// The row with `key`, where only one row has it.
+    pub(super) fn sole(&self, key: i64) -> Option<&'a T> {
+        let rank = self.rank(key)?;
+        let repeated = rank
+            .checked_sub(1)
+            .is_some_and(|before| self.at(before).key() == key);
+        (!repeated).then(|| self.at(rank))
+    }
 }
 
 impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
@@ -663,8 +672,8 @@ pub(crate) fn historical_topology_with_tags(
         let Some(entity_ref) = entity_ref else {
             continue;
         };
-        let design_references = tag.design_references.clone();
-        let token = tag.token.as_str().to_owned();
+        let design_references = std::sync::Arc::from(tag.design_references.as_slice());
+        let token = crate::history_records::SharedStr::from(tag.token.as_str());
 
         topology.persistent_subentity_tags.push(
             crate::history_records::AsmHistoricalPersistentSubentityTag {
@@ -673,6 +682,7 @@ pub(crate) fn historical_topology_with_tags(
                 selector: tag.selector,
                 token,
                 token_integer: tag.token_integer,
+                discriminator: tag.discriminator,
                 design_references,
                 ordinal: tag.ordinal,
             },

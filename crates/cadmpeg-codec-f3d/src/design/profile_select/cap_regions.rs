@@ -37,18 +37,19 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::planar::segment::point_chord_distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
     boundary_use_carrier_indexed, boundary_use_samples, boundary_use_samples_indexed,
-    point_in_polygon, point_segment_distance, profile_loop_contains_points, AtomicSketchRegion,
-    BoundaryCarrier, ProfileGeometryWork,
+    point_in_polygon, profile_loop_contains_points, AtomicSketchRegion, BoundaryCarrier,
+    ProfileGeometryWork,
 };
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPlane,
-    AsmHistoricalTopology, AsmHistory,
+    AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
 
 /// Line segments one full circle or arc of a cap boundary is drawn with.
@@ -279,7 +280,7 @@ impl Piece {
     /// The distance from `point` to the piece.
     fn distance(&self, point: Point2) -> f64 {
         match *self {
-            Piece::Line(start, end) => point_segment_distance(point, (start, end)),
+            Piece::Line(start, end) => point_chord_distance(point, (start, end)),
             Piece::Arc {
                 center,
                 radius,
@@ -735,40 +736,26 @@ struct Sampled<'a> {
     nested: Vec<usize>,
 }
 
-/// The regions the cap of the transition from `previous_state_id` to
-/// `state_id` proves, when `current` covers other regions or is unknown.
+/// The regions the cap of the step to the first of `state_ids` from the second
+/// proves, when `current` covers other regions or is unknown.
 /// `None` when the cap proves nothing, or proves `current`.
 pub(super) fn cap_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
     end: Option<f64>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     let entities = resolution.entities;
-    let histories = resolution.histories;
     let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work;
     let ctx = resolution.ctx;
-    let Some((topology, state)) = unique_state(histories, state_id) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let topology = &*topology;
-    let Some(transition) = state.transition.as_ref() else {
-        return Ok(None);
-    };
-    if transition.previous_state_id != Some(previous_state_id) {
-        return Ok(None);
-    }
     let frame = PlaneFrame::of_sketch(sketch);
-    let Some((far, caps)) = far_caps(
-        &frame,
-        topology,
-        &transition.topology.faces.inserted,
-        end,
-        tolerance,
-    ) else {
+    let inserted = &step.transition.topology.faces.inserted;
+    let Some((far, caps)) = far_caps(&frame, &step.after, inserted, end, tolerance) else {
         return Ok(None);
     };
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
@@ -801,16 +788,10 @@ pub(super) fn cap_profile_selection(
     selected.sort_unstable();
     // A far face over material the plane already held is what a cut left, not
     // what the transition selected.
-    let Some((before, _)) = unique_state(histories, previous_state_id) else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    let before = &*before;
-    let Some(planes) = changed_planes(
-        sketch,
-        (before, topology),
-        &transition.topology.faces,
-        tolerance,
-    ) else {
+    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
         return Ok(None);
     };
     if planes
@@ -852,36 +833,14 @@ pub(super) fn after_state_cap_offsets(
     travel: &crate::design::extrude_travel::ExtrudeTravel,
 ) -> Option<Vec<f64>> {
     use crate::design::extrude_travel::{TravelSides, TravelStart};
-    let start = match travel.start {
-        TravelStart::ProfilePlane => 0.0,
-        TravelStart::Offset(offset) => offset,
-        TravelStart::Faces { .. } => return Some(Vec::new()),
-        TravelStart::Unread => return None,
-    };
-    match &travel.sides {
-        TravelSides::Symmetric(end) => {
-            let half = end.blind()? / 2.0;
-            Some(vec![-half, half])
-        }
-        TravelSides::One(end) => {
-            let mut offsets = vec![start];
-            if let Some(distance) = end
-                .blind()
-                .zip(travel.sign())
-                .map(|(distance, sign)| distance * sign)
-            {
-                offsets.push(start + distance);
-            }
-            Some(offsets)
-        }
-        TravelSides::Two(first, second) => {
-            let sign = travel.sign()?;
-            Some(vec![
-                start + sign * first.blind()?,
-                start - sign * second.blind()?,
-            ])
-        }
-        TravelSides::Unread => None,
+    if matches!(travel.start, TravelStart::Faces { .. }) {
+        return Some(Vec::new());
+    }
+    let start = travel.start_height()?;
+    match (travel.heights(), &travel.sides) {
+        (Some(heights), _) => Some(heights.to_vec()),
+        (None, TravelSides::One(_)) => Some(vec![start]),
+        (None, _) => None,
     }
 }
 
@@ -1213,15 +1172,8 @@ pub(super) fn after_state_selection_with_fallback(
         outline_assumed,
         ..
     } = eval;
-    let island_absence_assumed = chosen.as_ref().is_some_and(|selected| {
-        selected
-            .iter()
-            .any(|index| sampled[*index].region.island_absence_assumed)
-    });
-    let result = chosen.and_then(|selected| trimmed_selection(&sampled, &selected, tolerance));
-    if result.is_some() && island_absence_assumed {
-        resolution.profile_work.note_island_absence_assumed();
-    }
+    let work = resolution.profile_work;
+    let result = chosen.and_then(|selected| chosen_regions(&sampled, &selected, tolerance, work));
     if result.is_some() && carrier_assumed {
         resolution.profile_work.note_cap_carrier_assumed();
     }
@@ -1238,6 +1190,32 @@ struct PlaneSides {
     offset: f64,
     before: Vec<Cap>,
     after: Vec<Cap>,
+}
+
+impl PlaneSides {
+    /// Whether the plane held material over `point` before the transition.
+    fn held(&self, point: Point2) -> bool {
+        self.before.iter().any(|cap| cap.contains(point))
+    }
+
+    /// Whether the plane holds material over `point` after the transition.
+    fn holds(&self, point: Point2) -> bool {
+        self.after.iter().any(|cap| cap.contains(point))
+    }
+
+    fn changed(&self, point: Point2) -> bool {
+        self.held(point) != self.holds(point)
+    }
+
+    /// The regions over which the transition changed the material.
+    fn changed_regions(&self, sampled: &[Sampled<'_>]) -> Vec<usize> {
+        sampled
+            .iter()
+            .enumerate()
+            .filter(|(_, region)| self.changed(region.point))
+            .map(|(index, _)| index)
+            .collect()
+    }
 }
 
 /// The planes parallel to the sketch that the transition from `before` to
@@ -1322,18 +1300,10 @@ fn changed_planes_with_gaps(
 pub(super) fn removed_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    removed_regions(
-        sketch,
-        resolution,
-        state_id,
-        previous_state_id,
-        current,
-        false,
-    )
+    removed_regions(sketch, resolution, state_ids, current, false)
 }
 
 /// The regions a Cut removed from the changed planes, whatever curves bound
@@ -1347,18 +1317,10 @@ pub(super) fn removed_profile_selection(
 pub(super) fn removed_regions_beyond_profile(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    removed_regions(
-        sketch,
-        resolution,
-        state_id,
-        previous_state_id,
-        current,
-        true,
-    )
+    removed_regions(sketch, resolution, state_ids, current, true)
 }
 
 /// The profile loops a stored profile reading names: its loops, or the outer
@@ -1384,8 +1346,7 @@ fn stored_profile_loops(current: &ResolvedProfileSelection) -> Option<Vec<u32>> 
 fn removed_regions(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
     beyond_profile: bool,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
@@ -1409,26 +1370,13 @@ fn removed_regions(
     let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work;
     let ctx = resolution.ctx;
-    let Some((after, state)) = unique_state(resolution.histories, state_id) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let after = &*after;
-    let Some(transition) = state.transition.as_ref() else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    if transition.previous_state_id != Some(previous_state_id) {
-        return Ok(None);
-    }
-    let Some((before, _)) = unique_state(resolution.histories, previous_state_id) else {
-        return Ok(None);
-    };
-    let before = &*before;
-    let Some(planes) = changed_planes(
-        sketch,
-        (before, after),
-        &transition.topology.faces,
-        tolerance,
-    ) else {
+    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
         return Ok(None);
     };
     if planes.is_empty() {
@@ -1455,9 +1403,7 @@ fn removed_regions(
         let mut removed = false;
         let mut kept = false;
         for plane in &planes {
-            let held = plane.before.iter().any(|cap| cap.contains(region.point));
-            let holds = plane.after.iter().any(|cap| cap.contains(region.point));
-            match (held, holds) {
+            match (plane.held(region.point), plane.holds(region.point)) {
                 (true, true) => kept = true,
                 (true, false) => removed = true,
                 (false, true) => return Ok(None),
@@ -1492,7 +1438,7 @@ fn removed_regions(
     {
         return Ok(None);
     }
-    let selection = trimmed_selection(&sampled, &selected, tolerance);
+    let selection = chosen_regions(&sampled, &selected, tolerance, work);
     if selection.is_some() {
         if beyond_profile {
             work.note_cut_regions_beyond_profile();
@@ -1501,6 +1447,24 @@ fn removed_regions(
         }
     }
     Ok(selection)
+}
+
+/// The `selected` regions as `trimmed_selection` states them, with a note for
+/// `work` where a curve outside the arrangement can make an island in one.
+fn chosen_regions(
+    sampled: &[Sampled<'_>],
+    selected: &[usize],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<ResolvedProfileSelection> {
+    let regions = trimmed_selection(sampled, selected, tolerance)?;
+    if selected
+        .iter()
+        .any(|index| sampled[*index].region.island_absence_assumed)
+    {
+        work.note_island_absence_assumed();
+    }
+    Some(regions)
 }
 
 /// The `selected` regions as trimmed regions, each with every region nested
@@ -1734,7 +1698,7 @@ fn outlines_agree_indexed(
 fn polyline_distance(point: Point2, points: &[Point2]) -> f64 {
     points
         .windows(2)
-        .map(|pair| point_segment_distance(point, (pair[0], pair[1])))
+        .map(|pair| point_chord_distance(point, (pair[0], pair[1])))
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -1779,6 +1743,43 @@ fn unique_state(
         return None;
     }
     Some((history.topology(state)?, state))
+}
+
+/// One transition between two states, and the topology after it.
+struct Step<'a> {
+    histories: &'a [AsmHistory],
+    after: std::sync::Arc<AsmHistoricalTopology>,
+    transition: &'a AsmHistoricalTransition,
+}
+
+impl<'a> Step<'a> {
+    /// The step to the first state from the second. `None` when several states
+    /// have the first id, or when its transition starts at another state.
+    fn of(histories: &'a [AsmHistory], (state_id, previous): (i64, i64)) -> Option<Self> {
+        let (after, state) = unique_state(histories, state_id)?;
+        let transition = state.transition.as_ref()?;
+        (transition.previous_state_id == Some(previous)).then_some(Self {
+            histories,
+            after,
+            transition,
+        })
+    }
+
+    /// The topology before the step.
+    fn before(&self) -> Option<std::sync::Arc<AsmHistoricalTopology>> {
+        let (before, _) = unique_state(self.histories, self.transition.previous_state_id?)?;
+        Some(before)
+    }
+
+    fn changed_planes(
+        &self,
+        before: &AsmHistoricalTopology,
+        sketch: &crate::design::sketches::Sketch,
+        tolerance: f64,
+    ) -> Option<Vec<PlaneSides>> {
+        let faces = &self.transition.topology.faces;
+        changed_planes(sketch, (before, &self.after), faces, tolerance)
+    }
 }
 
 fn unique_state_pair_with_envelopes(
@@ -1906,6 +1907,18 @@ const SORTED_EDGE_CURVES: u16 = 1 << 9;
 const SORTED_CURVE_AXES: u16 = 1 << 10;
 const SORTED_SURFACE_CYLINDERS: u16 = 1 << 11;
 
+struct CoedgesByEdge<'a> {
+    coedges: Vec<&'a AsmHistoricalCoedge>,
+    ranges: FastSlotMap<i64, std::ops::Range<usize>>,
+}
+
+impl<'a> CoedgesByEdge<'a> {
+    fn get(&self, edge: i64) -> Option<&[&'a AsmHistoricalCoedge]> {
+        let range = self.ranges.get(&edge)?;
+        self.coedges.get(range.clone())
+    }
+}
+
 /// Zero-allocation sorted-slice view over one [`AsmHistoricalTopology`],
 /// building reverse indexes only lazily when a non-straight edge queries
 /// adjacent cylindrical faces.
@@ -1913,7 +1926,7 @@ pub(super) struct HistoricalTopologyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
     sorted_mask: u16,
     loop_owner_face: std::cell::OnceCell<FastSlotMap<i64, OneOrMany<i64>>>,
-    coedges_by_edge: std::cell::OnceCell<FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>>>,
+    coedges_by_edge: std::cell::OnceCell<CoedgesByEdge<'a>>,
 }
 
 impl<'a> HistoricalTopologyIndex<'a> {
@@ -2093,18 +2106,37 @@ impl<'a> HistoricalTopologyIndex<'a> {
         })
     }
 
-    fn coedges_by_edge(&self) -> &FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>> {
+    fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
         self.coedges_by_edge.get_or_init(|| {
             use std::hash::BuildHasherDefault;
-            let mut map: FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>> =
-                FastSlotMap::with_capacity_and_hasher(
-                    self.topology.edge_vertices.len(),
-                    BuildHasherDefault::default(),
-                );
+            let mut counts: FastSlotMap<i64, usize> = FastSlotMap::with_capacity_and_hasher(
+                self.topology.edge_vertices.len(),
+                BuildHasherDefault::default(),
+            );
             for row in &self.topology.coedge_topology {
-                map.entry(row.edge).or_default().push(row);
+                *counts.entry(row.edge).or_insert(0) += 1;
             }
-            map
+            let mut ranges: FastSlotMap<i64, std::ops::Range<usize>> =
+                FastSlotMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
+            let mut cursors: FastSlotMap<i64, usize> =
+                FastSlotMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
+            let mut offset = 0_usize;
+            for (edge, count) in counts {
+                ranges.insert(edge, offset..offset + count);
+                cursors.insert(edge, offset);
+                offset += count;
+            }
+            let mut coedges = Vec::with_capacity(offset);
+            if let Some(first) = self.topology.coedge_topology.first() {
+                coedges.resize(offset, first);
+                for row in &self.topology.coedge_topology {
+                    if let Some(slot) = cursors.get_mut(&row.edge) {
+                        coedges[*slot] = row;
+                        *slot += 1;
+                    }
+                }
+            }
+            CoedgesByEdge { coedges, ranges }
         })
     }
 }
@@ -2459,14 +2491,14 @@ fn edge_piece_indexed(
                 && off_line(to) <= tolerance
             {
                 return match interior {
-                    Some(point) if point_segment_distance(point, (start, end)) > tolerance => None,
+                    Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
                     _ => Some((Piece::Line(start, end), None)),
                 };
             }
         }
     }
     let mut surfaces = Vec::new();
-    if let Some(coedges) = index.coedges_by_edge().get(&edge) {
+    if let Some(coedges) = index.coedges_by_edge().get(edge) {
         let loop_owners = index.loop_owner_face();
         for row in coedges {
             let owner = sole_indexed(loop_owners, row.owner_loop).ok()??;
@@ -2681,7 +2713,7 @@ fn edge_piece(
                 && off_line(to) <= tolerance
             {
                 return match interior {
-                    Some(point) if point_segment_distance(point, (start, end)) > tolerance => None,
+                    Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
                     _ => Some((Piece::Line(start, end), None)),
                 };
             }
@@ -2765,7 +2797,7 @@ fn sampled_piece(
         return None;
     }
     let Some(middle) =
-        interior.filter(|point| point_segment_distance(*point, (start, end)) > tolerance)
+        interior.filter(|point| point_chord_distance(*point, (start, end)) > tolerance)
     else {
         // An axis that ran along the chord would have proven the line.
         return axis.is_none().then_some(Piece::Line(start, end));
@@ -2843,7 +2875,7 @@ fn polygon_area(ring: &[Point2]) -> f64 {
 
 fn clearance(point: Point2, ring: &[Point2]) -> f64 {
     (0..ring.len())
-        .map(|i| point_segment_distance(point, (ring[i], ring[(i + 1) % ring.len()])))
+        .map(|i| point_chord_distance(point, (ring[i], ring[(i + 1) % ring.len()])))
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -2960,7 +2992,7 @@ fn sample_points(
                     }
                 }
             }
-            if point_segment_distance(point, (seg.a, seg.b)) <= tolerance {
+            if point_chord_distance(point, (seg.a, seg.b)) <= tolerance {
                 return true;
             }
         }
@@ -2995,7 +3027,7 @@ fn sample_points(
                     }
                 }
             }
-            let d = point_segment_distance(point, (seg.a, seg.b));
+            let d = point_chord_distance(point, (seg.a, seg.b));
             if d <= tolerance {
                 return false;
             }
@@ -3112,7 +3144,7 @@ fn sample_points(
                                 }
                             }
                         }
-                        let dist = point_segment_distance(point, (seg.a, seg.b));
+                        let dist = point_chord_distance(point, (seg.a, seg.b));
                         if dist < room {
                             room = dist;
                             room_sq = dist * dist;

@@ -15,7 +15,6 @@ use crate::records::feature::rib::{DesignRibCurve, DesignRibOperation};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
-use std::collections::HashMap;
 
 pub(super) const RIB_TYPE_GUID: &str = "3ADC8F37-EE17-4A94-AFC6-36188081F201";
 pub(super) const WEB_TYPE_GUID: &str = "0D9CECE3-B155-4796-8422-2F1F29C072AC";
@@ -73,7 +72,7 @@ const WEB_NO_BLOCK_HEAD: Head = Head {
 pub(super) fn decode(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignRibOperation> {
     let (guid, version, heads) = match scope.kind() {
         DesignFeatureKind::Rib => (

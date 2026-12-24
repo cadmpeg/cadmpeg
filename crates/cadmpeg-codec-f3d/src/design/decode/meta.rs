@@ -8,6 +8,10 @@ use crate::history_records::fast_map::FastMap;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+/// Type GUID and record version keyed by Design entity id, using a fast
+/// integer hasher.
+pub(crate) type StreamTypes<'a> = HashMap<u64, (&'a str, u32), cadmpeg_ir::index::FastBuildHasher>;
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
@@ -615,34 +619,13 @@ pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
-pub(super) fn dynamic_type<'a>(
-    meta: &'a crate::metastream::MetaStream,
-    class_tag: &crate::records::references::DesignClassTag,
-) -> Option<(usize, &'a SegmentTypeData)> {
-    let ordinal = class_tag.as_str().parse::<usize>().ok()?.checked_sub(256)?;
-    Some((ordinal, meta.types.get(ordinal)?))
-}
-
 pub(super) fn record_header_class_tag(
     bytes: &[u8],
     at: usize,
     end: usize,
     expected_entity_id: u64,
 ) -> Option<crate::records::references::DesignClassTag> {
-    let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-    let indexed_matches = after_tag
-        .checked_add(4)
-        .filter(|entity_end| *entity_end <= end)
-        .and_then(|_| View::u32_le_at(bytes, after_tag))
-        .is_some_and(|entity_id| u64::from(entity_id) == expected_entity_id);
-    let named_matches = after_tag
-        .checked_add(8)
-        .filter(|entity_end| *entity_end <= end)
-        .and_then(|_| View::u64_le_at(bytes, after_tag))
-        == Some(expected_entity_id);
-    if !indexed_matches && !named_matches {
-        return None;
-    }
+    let class_tag = crate::metastream::indexed_header_tag(bytes, at, end, expected_entity_id)?;
     crate::design::decode::text::class_tag_from_view(class_tag).ok()
 }
 
@@ -792,7 +775,7 @@ fn design_primary_frame<'a>(
             "F3D primary record index points to an invalid record header".into(),
         ));
     };
-    let Some((type_ordinal, design_type)) = dynamic_type(meta, &class_tag) else {
+    let Some((type_ordinal, design_type)) = meta.tagged_type(class_tag.as_str()) else {
         return Err(CodecError::Malformed(
             "F3D primary record class tag is outside its type table".into(),
         ));
@@ -810,7 +793,7 @@ fn design_primary_frame<'a>(
                 "F3D secondary record index points to an invalid nested header".into(),
             ));
         };
-        if dynamic_type(meta, &nested_class_tag).is_none() {
+        if meta.tagged_type(nested_class_tag.as_str()).is_none() {
             return Err(CodecError::Malformed(
                 "F3D secondary record header is incompatible with its primary record".into(),
             ));
@@ -1006,14 +989,16 @@ where
 pub(crate) fn stream_types_by_entity<'a>(
     types: &'a [SegmentType],
     bulk_entry_name: &str,
-) -> HashMap<u64, (&'a str, u32)> {
-    let mut by_entity = HashMap::new();
+) -> StreamTypes<'a> {
+    let cap: usize = bulk_stream_types(types, bulk_entry_name)
+        .map(|design_type| design_type.entities.len())
+        .sum();
+    let mut by_entity =
+        StreamTypes::with_capacity_and_hasher(cap, std::hash::BuildHasherDefault::default());
     for design_type in bulk_stream_types(types, bulk_entry_name) {
+        let value = (design_type.type_guid.as_str(), design_type.version);
         for &entity_id in design_type.entities.values() {
-            by_entity.insert(
-                entity_id,
-                (design_type.type_guid.as_str(), design_type.version),
-            );
+            by_entity.insert(entity_id, value);
         }
     }
     by_entity
@@ -1716,9 +1701,11 @@ pub(crate) fn decode_feature_timelines(
                 }
 
                 let stated = tails.of(&timeline);
+                let pins = tails.pins(&meta, &timeline);
                 out.push(
                     timeline
                         .with_item_tails(stated)
+                        .and_then(|timeline| timeline.with_pins(pins))
                         .map_err(CodecError::Malformed)?,
                 );
             }

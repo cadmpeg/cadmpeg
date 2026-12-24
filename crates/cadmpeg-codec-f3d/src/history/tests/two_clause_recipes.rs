@@ -119,7 +119,8 @@ fn block(names: &[(i64, &str, &[i64])], deleted: &[i64]) -> AsmHistoricalTopolog
                 selector: 1,
                 token: token.into(),
                 token_integer: 0,
-                design_references: design_references.to_vec(),
+                discriminator: 0,
+                design_references: design_references.to_vec().into(),
                 ordinal: 0,
             },
         )

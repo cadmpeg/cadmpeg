@@ -491,7 +491,7 @@ fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejec
 /// to millimetres.
 fn compose_levels(mut placed: Transform, levels: &[CompactMatrix]) -> Result<Transform, Rejection> {
     for matrix in levels {
-        let level = level_transform(matrix).ok_or_else(|| {
+        let level = matrix.placement().ok_or_else(|| {
             Rejection::new(
                 InventorLossCode::AssemblyConstraintPathNative,
                 "a level matrix is not a placement",
@@ -505,20 +505,6 @@ fn compose_levels(mut placed: Transform, levels: &[CompactMatrix]) -> Result<Tra
         })?;
     }
     Ok(placed)
-}
-
-/// A level matrix as a millimetre transform. The bottom row must be
-/// `0 0 0 1`.
-fn level_transform(matrix: &CompactMatrix) -> Option<Transform> {
-    let rows = matrix.rows();
-    if rows[3] != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    Transform::affine([
-        [rows[0][0], rows[0][1], rows[0][2], rows[0][3] * MM_PER_CM],
-        [rows[1][0], rows[1][1], rows[1][2], rows[1][3] * MM_PER_CM],
-        [rows[2][0], rows[2][1], rows[2][2], rows[2][3] * MM_PER_CM],
-    ])
 }
 
 /// The pick of a side: a native pick of its geometry copy record.
@@ -1572,17 +1558,9 @@ fn frame_value(
 
 /// Whether three axes are unit, pairwise perpendicular, and right-handed.
 fn orthonormal(x: [f64; 3], y: [f64; 3], z: [f64; 3]) -> bool {
-    let unit = |axis: [f64; 3]| {
-        let length = norm(axis);
-        length.is_finite() && (length - 1.0).abs() <= SENSE_TOLERANCE
-    };
-    unit(x)
-        && unit(y)
-        && unit(z)
-        && dot(x, y).abs() <= SENSE_TOLERANCE
-        && dot(y, z).abs() <= SENSE_TOLERANCE
-        && dot(z, x).abs() <= SENSE_TOLERANCE
-        && dot(cross(x, y), z) >= 1.0 - SENSE_TOLERANCE
+    Transform::affine(std::array::from_fn(|row| [x[row], y[row], z[row], 0.0]))
+        .and_then(|axes| axes.nearest_rigid(SENSE_TOLERANCE))
+        .is_some()
 }
 
 /// The length value of a rotational or rigid joint, role `0x0003`.

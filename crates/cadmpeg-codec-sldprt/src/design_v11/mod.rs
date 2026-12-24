@@ -82,7 +82,7 @@ use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
-pub(crate) use parameters::{bare_display_number, displayed_length, DisplayedLength};
+pub(crate) use parameters::{bare_display_number, display_body, displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
 /// What the decoder reads of a part's operations from more than their
@@ -537,7 +537,7 @@ pub(crate) fn project(
                     witnessed,
                     part_version,
                 )?,
-                ir.tolerances.angular.get(),
+                ir.tolerances,
             ),
         ));
     }
@@ -589,7 +589,7 @@ pub(crate) fn project(
             losses,
         ),
         objects,
-        ir.tolerances.angular.get(),
+        ir.tolerances,
     );
     let built = match stated(&timeline.features, rollback.clone()) {
         Ok((built, None)) => Some(built),
@@ -953,6 +953,7 @@ pub(crate) fn project(
             let settled = states::booleans::settle(
                 &mut timeline.features,
                 &states::booleans::Settled {
+                    scope: &definition,
                     evaluations: states
                         .evaluations
                         .iter()
@@ -961,6 +962,7 @@ pub(crate) fn project(
                     configuration: configurations.active.as_ref(),
                     current: (&at, &bodies),
                 },
+                &ctx.policy().limits,
                 &mut unread,
                 |feature| {
                     let native = feature

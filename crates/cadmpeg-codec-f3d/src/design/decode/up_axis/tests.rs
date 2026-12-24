@@ -414,7 +414,7 @@ fn settings_form(
 #[test]
 fn every_reference_slot_and_separator_form_reads() {
     let slots = [Reference::Null, Reference::Plain, Reference::Typed];
-    for unit in [Reference::Plain, Reference::Typed] {
+    for unit in slots {
         for first in slots {
             for separator in [[0u8], [1]] {
                 for second in slots {
@@ -431,29 +431,35 @@ fn every_reference_slot_and_separator_form_reads() {
 }
 
 #[test]
-fn the_six_zero_separator_needs_three_plain_references() {
+fn the_six_byte_separator_needs_a_form_without_a_typed_reference() {
     let slots = [Reference::Null, Reference::Plain, Reference::Typed];
     for unit in [Reference::Plain, Reference::Typed] {
         for first in slots {
             for second in slots {
-                let bytes = settings_form(unit, first, &[0; 6], second);
-                let plain = [unit, first, second] == [Reference::Plain; 3];
-                assert_eq!(
-                    read_stream(&bytes),
-                    Some(if plain {
-                        UpAxisRead::Stated(UpAxis::Y)
-                    } else {
-                        UpAxisRead::RecordUnreadable
-                    }),
-                    "{unit:?} {first:?} {second:?}"
-                );
+                for flag in [0, 1] {
+                    let bytes = settings_form(unit, first, &[flag, 0, 0, 0, 0, 0], second);
+                    assert_eq!(
+                        read_stream(&bytes),
+                        Some(untyped_read(&[unit, first, second])),
+                        "{unit:?} {first:?} {flag} {second:?}"
+                    );
+                }
             }
         }
     }
 }
 
-/// The long run between the slots: a zero byte, a plain reference, a zero
-/// `u32`, and a second plain reference.
+/// The read of a Y-up form that only untyped references close.
+fn untyped_read(references: &[Reference]) -> UpAxisRead {
+    if references.contains(&Reference::Typed) {
+        UpAxisRead::RecordUnreadable
+    } else {
+        UpAxisRead::Stated(UpAxis::Y)
+    }
+}
+
+/// The long run between the slots: a zero flag byte, a plain reference, a
+/// zero `u32`, and a second plain reference.
 fn long_run(word: u32) -> Vec<u8> {
     let mut run = vec![0];
     run.extend_from_slice(&Reference::Plain.bytes());
@@ -463,20 +469,15 @@ fn long_run(word: u32) -> Vec<u8> {
 }
 
 #[test]
-fn the_long_run_needs_three_plain_references() {
+fn the_long_run_needs_a_form_without_a_typed_reference() {
     let slots = [Reference::Null, Reference::Plain, Reference::Typed];
     for unit in [Reference::Plain, Reference::Typed] {
         for first in slots {
             for second in slots {
                 let bytes = settings_form(unit, first, &long_run(0), second);
-                let plain = [unit, first, second] == [Reference::Plain; 3];
                 assert_eq!(
                     read_stream(&bytes),
-                    Some(if plain {
-                        UpAxisRead::Stated(UpAxis::Y)
-                    } else {
-                        UpAxisRead::RecordUnreadable
-                    }),
+                    Some(untyped_read(&[unit, first, second])),
                     "{unit:?} {first:?} {second:?}"
                 );
             }
@@ -497,7 +498,7 @@ fn the_long_run_needs_three_plain_references() {
     );
     unmarked[settings::NAMED_VIEWS + PLAIN + 1 + PLAIN + 4] = 2;
     assert_eq!(read_stream(&unmarked), Some(UpAxisRead::RecordUnreadable));
-    for (at, value) in [(0, 1), (1, 2), (1 + 5, 1), (1 + PLAIN + 4 + 5, 1)] {
+    for (at, value) in [(0, 2), (1, 2), (1 + 5, 1), (1 + PLAIN + 4 + 5, 1)] {
         let mut run = long_run(0);
         run[at] = value;
         assert_eq!(
@@ -506,6 +507,78 @@ fn the_long_run_needs_three_plain_references() {
             "run byte {at} = {value}"
         );
     }
+}
+
+#[test]
+fn the_long_run_reads_with_either_flag_and_either_untyped_reference() {
+    let untyped = [Reference::Null, Reference::Plain];
+    for flag in [0, 1] {
+        for first in untyped {
+            for second in untyped {
+                let mut run = vec![flag];
+                run.extend_from_slice(&first.bytes());
+                run.extend_from_slice(&[0; 4]);
+                run.extend_from_slice(&second.bytes());
+                for lighting in untyped {
+                    let bytes = settings_form(Reference::Plain, Reference::Plain, &run, lighting);
+                    assert_eq!(
+                        read_stream(&bytes),
+                        Some(UpAxisRead::Stated(UpAxis::Y)),
+                        "{flag} {first:?} {second:?} {lighting:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `record` with `viewports` in its viewport list and `names` in its
+/// client-type name list. The unit-system reference of `record` is plain.
+fn listed(record: &[u8], viewports: &[[i32; 4]], names: &[&str]) -> Vec<u8> {
+    let names_at = settings::ZERO_D;
+    let mut out = record[..settings::UNIT_SYSTEM - 4].to_vec();
+    out.extend_from_slice(&u32::try_from(viewports.len()).unwrap().to_le_bytes());
+    for side in viewports.iter().flatten() {
+        out.extend_from_slice(&side.to_le_bytes());
+    }
+    out.extend_from_slice(&record[settings::UNIT_SYSTEM..names_at]);
+    out.extend_from_slice(&u32::try_from(names.len()).unwrap().to_le_bytes());
+    for name in names {
+        out.extend_from_slice(&crate::bytes::lp_utf16_bytes(name).unwrap());
+    }
+    out.extend_from_slice(&record[names_at + 4..]);
+    out
+}
+
+#[test]
+fn the_pairs_move_with_the_viewport_and_client_type_lists() {
+    let split = [
+        [0, 0, 2148, 1182],
+        [0, 1186, 2148, 1198],
+        [2152, 0, 2160, 682],
+        [2152, 686, 2160, 1198],
+    ];
+    let no_name: &[&str] = &[];
+    let record = plain_form(&[0]);
+    for viewports in [&split[..0], &split[..1], &split[..], &[[-640, -480, 0, 0]]] {
+        for names in [no_name, &["JointClientType"], &["JointClientType", "Other"]] {
+            assert_eq!(
+                read_stream(&listed(&record, viewports, names)),
+                Some(UpAxisRead::Stated(UpAxis::Y)),
+                "{viewports:?} {names:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_list_that_does_not_close_moves_nothing() {
+    let record = plain_form(&[0]);
+    let unordered = listed(&record, &[[640, 0, 0, 480]], &[]);
+    assert_eq!(read_stream(&unordered), Some(UpAxisRead::RecordUnreadable));
+    let mut counted = listed(&record, &[], &["JointClientType"]);
+    counted[settings::ZERO_D..settings::ZERO_D + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(read_stream(&counted), Some(UpAxisRead::RecordUnreadable));
 }
 
 /// A Y-up record with three plain references and `separator` between the
@@ -561,11 +634,11 @@ fn the_fixed_offsets_supply_agreeing_stored_pairs_where_no_form_closes() {
 }
 
 #[test]
-fn the_widest_form_reads_within_its_own_length() {
+fn the_form_with_typed_references_reads_within_its_own_length() {
     let mut bytes = settings_form(Reference::Typed, Reference::Typed, &[1], Reference::Typed);
+    assert_eq!(read_stream(&bytes), Some(UpAxisRead::Stated(UpAxis::Y)));
     bytes.extend_from_slice(&[0xAA; 64]);
     assert_eq!(read_stream(&bytes), Some(UpAxisRead::Stated(UpAxis::Y)));
-    assert_eq!(super::WIDEST_FORM_LEN, bytes.len() - 64);
 }
 
 #[test]
@@ -600,9 +673,6 @@ fn the_pairs_move_with_the_reference_widths() {
 fn an_unstored_form_is_unreadable() {
     let separator = settings_form(Reference::Plain, Reference::Plain, &[2], Reference::Plain);
     assert_eq!(read_stream(&separator), Some(UpAxisRead::RecordUnreadable));
-
-    let null_unit = settings_form(Reference::Null, Reference::Plain, &[0], Reference::Plain);
-    assert_eq!(read_stream(&null_unit), Some(UpAxisRead::RecordUnreadable));
 
     let mut marker = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Plain);
     marker[settings::NAMED_VIEWS] = 2;

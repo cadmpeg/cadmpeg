@@ -38,7 +38,7 @@ use crate::scalar::{
     NonZeroReal, PositiveReal, SegmentPosition, UnitCosine,
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
-use crate::transform::Transform;
+use crate::transform::{Transform, Turn};
 use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -53,6 +53,9 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 
 /// Resource policies for geometry evaluation.
 pub mod admission;
+
+/// The radius of a blend along a straight edge, from the rails of the blend.
+pub mod blend_rails;
 
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
@@ -73,6 +76,8 @@ mod fast_nurbs;
 mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
+/// Cubic B-spline approximation of planar offsets.
+pub mod offset_nurbs;
 mod pole_hull_bounds;
 mod polyline;
 pub(crate) mod projected_curve;
@@ -236,7 +241,13 @@ pub fn analytic_surface_parameters_solved(
             let axis = sphere_surface.frame().axis().as_raw();
             let ref_direction = sphere_surface.frame().reference().as_raw();
             let (x, y, z) = components(center, *axis, *ref_direction);
-            let (x, y, z) = (x?, y?, z?);
+            let (mut x, mut y, mut z) = (x?, y?, z?);
+            // A negative radius has at `(u, v)` the point opposite to the one
+            // that the positive radius has there.
+            if sphere_surface.radius().get() < 0.0 {
+                let opposite = |value: FiniteReal| FiniteReal::new(0.0 - value.get());
+                (x, y, z) = (opposite(x)?, opposite(y)?, opposite(z)?);
+            }
             Some(FinitePoint2::from_coordinates(
                 FiniteReal::atan2(y, x),
                 ExtendedReal::atan2(finite(z), ExtendedReal::hypot(x, y)),
@@ -4121,7 +4132,15 @@ fn model_curve_differential_by_id_inner(
                 ProceduralCurveDefinition::Helix(helix) => {
                     return helix_differential(helix, parameter);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_differential(
+                            admission, index, offset, parameter,
+                        );
+                    }
+                }
             }
         }
         if let Some(cache) = curve.geometry.solved_cache() {
@@ -4201,7 +4220,13 @@ fn model_curve_differential_point_by_id_inner(
                     return helix_differential(helix, parameter)
                         .map(|differential| differential.point);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_point(admission, index, offset, parameter);
+                    }
+                }
             }
         }
         let solved = curve.geometry.solved().ok_or(EvaluationFailure::NoValue)?;
@@ -4236,35 +4261,6 @@ fn subset_source_parameter(
     })
 }
 
-/// The admitted revolution axis scaled by the reciprocal of its length. The
-/// admission holds the length within `1e-9` of one without rescaling, and the
-/// rotation needs unit length to rounding.
-fn unit_length_axis(direction: UnitVector3) -> Vector3 {
-    let direction = *direction.as_raw();
-    scale_vector(direction, 1.0 / direction.norm())
-}
-
-fn rotate_vector_about_axis(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    vector_sum(&[
-        (cosine, vector),
-        (sine, axis.cross(vector)),
-        (axis.dot(vector) * (1.0 - cosine), axis),
-    ])
-}
-
-/// `point` rotated by `angle` about the unit `axis` through `axis_origin`.
-fn revolved_point(point: Point3, axis_origin: Point3, axis: Vector3, angle: f64) -> Point3 {
-    offset(
-        axis_origin,
-        &[(
-            1.0,
-            rotate_vector_about_axis(point_displacement(point, axis_origin), axis, angle),
-        )],
-    )
-}
-
 /// The point of a directrix revolved about an axis, or why it has none. A
 /// directrix point outside the finite range leaves the surface there, at the
 /// point its revolution reaches.
@@ -4280,10 +4276,10 @@ fn model_axis_revolution_point(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
     let point = model_curve_point_by_id(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a directrix revolved about an axis, or why its point has none.
@@ -4302,22 +4298,19 @@ fn model_axis_revolution_jet(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
+    let axis = turn.axis();
     let differential = model_curve_differential_by_id_inner(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    let rotated = rotate_vector_about_axis(
-        point_displacement(differential.point.get(), axis_origin),
-        axis,
-        angle,
-    );
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    let rotated = turn.vector(differential.point.get().vector_from(axis_origin));
     let point = admit_point(offset(axis_origin, &[(1.0, rotated)]))?;
     let du = axis.cross(rotated);
     let rotated_tangent = differential
         .tangent
-        .map(|tangent| rotate_vector_about_axis(tangent.get(), axis, angle));
+        .map(|tangent| turn.vector(tangent.get()));
     let rotated_acceleration = differential
         .acceleration
-        .map(|acceleration| rotate_vector_about_axis(acceleration.get(), axis, angle));
+        .map(|acceleration| turn.vector(acceleration.get()));
     Ok(SurfaceJet::formed(
         point,
         rotated_tangent.map(|tangent| [du, tangent]),
@@ -4802,15 +4795,15 @@ fn model_native_revolution_point(
     )?;
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
     let axis_origin = construction.axis_origin().get();
-    let axis = unit_length_axis(construction.axis_direction());
+    let turn = Turn::new(construction.axis_direction(), angle);
     let point = model_curve_differential_point_by_id_inner(
         admission,
         index,
         construction.directrix(),
         carrier.parameter.get(),
     )
-    .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+    .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a native revolution, or why its point has none. Each partial
@@ -4910,8 +4903,14 @@ fn model_curve_point_by_id_inner(
         {
             projected_curve::projection_point(admission, index, payload, parameter)
         }
-        ProceduralCurveDefinition::Offset(payload) if curve.geometry.solved_cache().is_none() => {
-            projected_curve::offset_point(admission, index, payload, parameter)
+        definition @ (ProceduralCurveDefinition::Offset(_)
+        | ProceduralCurveDefinition::SpatialOffset(_))
+            if curve.geometry.solved_cache().is_none() =>
+        {
+            let offset = definition
+                .plane_offset()
+                .ok_or(EvaluationFailure::NoValue)?;
+            projected_curve::offset_point(admission, index, offset, parameter)
         }
         ProceduralCurveDefinition::Replica { source, transform } => placed_point(
             *transform,

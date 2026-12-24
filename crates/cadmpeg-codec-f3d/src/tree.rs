@@ -459,7 +459,8 @@ pub(crate) fn own_once(
 
     // The placement each child of a definition with several placements
     // belongs to.
-    let mut assigned = HashMap::<usize, usize>::new();
+    let mut assigned =
+        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
     for (definition, row) in definitions.iter().enumerate() {
         if placements[definition].len() < 2 {
             continue;
@@ -481,10 +482,18 @@ pub(crate) fn own_once(
 
     let mut nodes = Vec::<Node>::new();
     let mut visited = vec![false; occurrences.len()];
-    let mut first_placement = HashMap::<usize, Option<usize>>::new();
+    let mut first_placement = std::collections::HashMap::<
+        usize,
+        Option<usize>,
+        cadmpeg_ir::index::FastBuildHasher,
+    >::default();
     let mut canonical_children = BTreeMap::<usize, Vec<usize>>::new();
     let mut by_relative = HashMap::<(usize, String), usize>::new();
-    let mut identities = HashMap::<usize, OccurrenceId>::new();
+    let mut identities = std::collections::HashMap::<
+        usize,
+        OccurrenceId,
+        cadmpeg_ir::index::FastBuildHasher,
+    >::default();
     let mut used = BTreeSet::<OccurrenceId>::new();
     let mut losses = OwnLosses::default();
     let mut stack = Vec::new();
@@ -581,7 +590,8 @@ pub(crate) fn own_once(
     };
 
     let mut stated = Vec::<Occurrence>::new();
-    let mut stated_at = HashMap::<usize, usize>::new();
+    let mut stated_at =
+        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
     for (&canonical, members) in &instances {
         let node = &nodes[canonical];
         if node.transparent {
@@ -1043,18 +1053,7 @@ const EPS_SAME_SHIFT_MM: f64 = 1.0e-4;
 const EPS_SAME_LINEAR: f64 = 1.0e-6;
 
 fn same_placement(base: Option<Transform>, other: Transform) -> bool {
-    let Some(base) = base else {
-        return false;
-    };
-    let (base, other) = (base.affine_rows(), other.affine_rows());
-    let shift = (0..3)
-        .map(|row| (base[row][3] - other[row][3]).powi(2))
-        .sum::<f64>()
-        .sqrt();
-    shift <= EPS_SAME_SHIFT_MM
-        && (0..3)
-            .flat_map(|row| (0..3).map(move |column| (row, column)))
-            .all(|(row, column)| (base[row][column] - other[row][column]).abs() <= EPS_SAME_LINEAR)
+    base.is_some_and(|base| base.agrees_with(other, EPS_SAME_SHIFT_MM, EPS_SAME_LINEAR))
 }
 
 /// The definitions that place a root component only through its identity

@@ -35,6 +35,8 @@ cadmpeg_core::named_optional_field!(
     Located<SketchPlacementMatrix>,
     "local_frame"
 );
+cadmpeg_core::named_optional_field!(deserialize_cylinder_target_group, u32, "target_group");
+cadmpeg_core::named_optional_field!(deserialize_cylinder_bodies, DesignCylinderBodies, "bodies");
 /// Exact construction data of a solid primitive scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(rename_all = "snake_case", tag = "primitive")]
@@ -104,7 +106,7 @@ pub(crate) struct DesignBoxPrimitive {
 }
 
 /// Exact `Cylinder` primitive construction.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     try_from = "DesignCylinderPrimitiveWire",
     into = "DesignCylinderPrimitiveWire"
@@ -132,16 +134,42 @@ pub(crate) struct DesignCylinderPrimitive {
     pub(crate) operation_offset: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignCylinderConstruction {
     pub(crate) placement_record_index: u32,
-    pub(crate) reference: Located<u32>,
+    /// The bodies that the scope names after its placement; `None` when its
+    /// body runs do not read.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cylinder_bodies"
+    )]
+    pub(crate) bodies: Option<DesignCylinderBodies>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_cylinder_local_frame"
     )]
     pub(crate) local_frame: Option<Located<SketchPlacementMatrix>>,
+}
+
+/// The bodies that a `Cylinder` primitive creates, consumes and acts on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignCylinderBodies {
+    /// Browser nodes of the bodies that a new-body cylinder creates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) created: Vec<u32>,
+    /// Browser nodes of the bodies that a join merges into its target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) consumed: Vec<u32>,
+    /// Construction group of the target bodies.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cylinder_target_group"
+    )]
+    pub(crate) target_group: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]

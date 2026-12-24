@@ -261,10 +261,29 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
         let result = super::corpus_decode(bytes);
         let note = result.report().losses.iter().find(|loss| {
             loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
-                && loss.message.contains("conversion method selector")
+                && loss.message.contains("the output wrapper references")
         });
         assert_eq!(note.is_some(), expected);
     }
+}
+
+/// The save converts the mesh facet by facet.
+#[test]
+fn a_conversion_states_its_method_and_the_body_that_the_tessellate_makes() {
+    let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..];
+    let ir = wire(super::corpus_decode(bytes).ir());
+    let mut conversions = rows(&ir["design"]["features"])
+        .iter()
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "mesh");
+    let mesh = operation(conversions.next().expect("one mesh operation"), "mesh");
+    assert!(conversions.next().is_none());
+    assert_eq!(mesh["kind"]["kind"], "convert");
+    assert_eq!(mesh["kind"]["value"]["method"]["kind"], "faceted");
+    let produced = tessellation(bytes).operands[0]
+        .as_ref()
+        .and_then(|operand| operand.body)
+        .expect("produced mesh body");
+    assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
 }
 
 /// The save reduces the mesh to half its faces.
@@ -335,4 +354,49 @@ fn a_tessellate_operation_states_its_selector_and_operands() {
         }
         assert!(!options.contains_key(&format!("f3d:operand:{bodies}")));
     }
+}
+
+/// Fusion states 596 triangles, 520 of them in 260 quads. The last triangle of
+/// the mesh is in no quad.
+#[test]
+fn a_mesh_with_quads_states_its_triangles_and_quad_numbers() {
+    let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_quads.f3d")[..];
+    let result = super::corpus_decode(bytes);
+    let [mesh] = result.ir().model.tessellations.as_slice() else {
+        panic!("one mesh");
+    };
+    let triangles = mesh.triangles();
+    assert_eq!(triangles.len(), 596);
+    let channel = mesh
+        .channels()
+        .iter()
+        .find(|channel| channel.kind() == "f3d:role-3-element-7")
+        .expect("quad channel");
+    let words = channel
+        .data()
+        .chunks_exact(4)
+        .map(|word| i32::from_le_bytes(word.try_into().expect("four bytes")))
+        .collect::<Vec<_>>();
+    let (last, steps) = words.split_last().expect("quad numbers");
+    let mut number = last - steps.iter().sum::<i32>();
+    let mut numbers = vec![number];
+    for step in steps {
+        number += step;
+        numbers.push(number);
+    }
+    assert_eq!(numbers.len(), triangles.len());
+    let mut quads = std::collections::BTreeMap::<i32, Vec<usize>>::new();
+    for (triangle, number) in numbers.into_iter().enumerate() {
+        quads.entry(number).or_default().push(triangle);
+    }
+    let outside = quads.remove(&-1).expect("triangles outside every quad");
+    assert_eq!(outside.len(), 76);
+    assert!(quads.keys().copied().eq(1..=260));
+    assert!(quads
+        .values()
+        .all(|halves| matches!(halves.as_slice(), [first, second] if *second == first + 1)));
+
+    assert_eq!(tessellation(bytes).quads, Some(true));
+    let without = &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..];
+    assert_eq!(tessellation(without).quads, Some(false));
 }

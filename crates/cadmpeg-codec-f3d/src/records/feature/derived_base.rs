@@ -131,33 +131,46 @@ impl DesignDerivedBaseOwner {
             derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
         };
 
-        let first = byte_offset.checked_add(u64_from_index(
-            crate::layout::derived_base_owner_reference::RECORD_INDEX,
-        ));
-        let in_frame = paired_byte_offset.checked_sub(u64_from_index(REPEAT_FROM_END))
-            == Some(self.repeat_offset);
-        let in_companion = self.record_index.value != 0
+        let Some(shift) = byte_offset
+            .checked_add(u64_from_index(
+                crate::layout::derived_base_owner_reference::RECORD_INDEX,
+            ))
+            .and_then(|first| self.record_index.offset.checked_sub(first))
+        else {
+            return false;
+        };
+        let in_run = shift == 0
+            || (shift.is_multiple_of(u64_from_index(2 * BODY_REFERENCE_LEN))
+                && self.record_index.offset < self.repeat_offset);
+        let in_frame = in_run
+            && paired_byte_offset.checked_sub(u64_from_index(REPEAT_FROM_END))
+                == Some(self.repeat_offset);
+        let in_companion = shift == 0
+            && self.record_index.value != 0
             && byte_offset.checked_add(u64_from_index(mirror::PAIRED_HEADER))
                 == Some(paired_byte_offset)
             && byte_offset.checked_add(u64_from_index(mirror::LEN + companion::OWNER_REFERENCE))
                 == Some(self.repeat_offset);
-        first == Some(self.record_index.offset)
-            && match self.result_body {
-                Some(body) => {
-                    in_companion
-                        && body.value != 0
-                        && byte_offset
-                            .checked_add(u64_from_index(mirror::RESULT_BODY_REFERENCE + 1))
-                            == Some(body.offset)
-                }
-                None => in_frame || in_companion,
+        match self.result_body {
+            Some(body) => {
+                in_companion
+                    && body.value != 0
+                    && byte_offset.checked_add(u64_from_index(mirror::RESULT_BODY_REFERENCE + 1))
+                        == Some(body.offset)
             }
+            None => in_frame || in_companion,
+        }
     }
 }
 
 /// Distance from the end of a derived base frame to the repeated owner
 /// reference.
 pub(crate) const REPEAT_FROM_END: usize = 12;
+
+/// The length of one body reference of a derived base frame.
+pub(crate) const BODY_REFERENCE_LEN: usize =
+    crate::layout::derived_base_mirror_scope::RESULT_BODY_REFERENCE
+        - crate::layout::derived_base_mirror_scope::FIRST_BODY_REFERENCE;
 
 /// The type GUID of a `Derived Base Feature` scope.
 pub(crate) const TYPE_GUID: &str = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
@@ -167,7 +180,12 @@ pub(crate) const FAMILY: &str = "Derived Base Feature";
 
 /// Whether `scope` is a `Derived Base Feature` scope.
 pub(crate) fn is_derived_base(scope: &super::scope::DesignParameterScope) -> bool {
-    matches!(scope.kind_name(), FAMILY | "DerivedBaseFeature")
+    is_derived_base_kind(scope.kind_name())
+}
+
+/// Whether `kind` is a kind spelling of a `Derived Base Feature` scope.
+pub(crate) fn is_derived_base_kind(kind: &str) -> bool {
+    matches!(kind, FAMILY | "DerivedBaseFeature")
 }
 
 rewrite_native_record!(DesignDerivedBaseOwner, []; {record_index, repeat_offset, result_body});
@@ -330,10 +348,10 @@ pub(crate) fn derived_base_result_scopes<'a>(
 
 /// `outputs` in the order of the scopes of a derived base group, each scope
 /// contributing the outputs of its own history state.
-pub(crate) fn derived_base_output_order(
+pub(crate) fn derived_base_output_order<S: std::hash::BuildHasher>(
     group: &[&super::scope::DesignParameterScope],
     history_index: usize,
-    state_outputs: &std::collections::HashMap<(usize, i64), Option<Vec<i64>>>,
+    state_outputs: &std::collections::HashMap<(usize, i64), Option<Vec<i64>>, S>,
     outputs: Vec<i64>,
 ) -> Vec<i64> {
     let mut ordered = Vec::new();

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, Relation, ScalarDimension, Subject,
+    kinds, Construction, ConstructionInput, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
+use cadmpeg_ir::design::selection::{Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -24,7 +24,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::body::{input, Source, MM_PER_CM};
+use super::body::{input, names_bodies, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
 use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
@@ -33,7 +33,11 @@ use crate::design::feature_project::hole::{
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
-use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
+use crate::records::dimensions::names_nothing;
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::hole::{
+    DesignHoleConstruction, DesignHoleScope, POINT_DATA_EDGE_CENTER,
+};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
@@ -144,36 +148,33 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
 }
 
 /// The participant bodies of the hole: the whole bodies of its one group of
-/// role `0x4` or `0x8`.
+/// role `0x4` or `0x8`. A hole is a cut.
 fn targets(source: &mut Source<'_>) -> Targets {
-    const BODIES: &str = "the target bodies";
-    let (read, scope) = (source.read, source.scope);
-    let types = read.index.design_types;
-    let mut groups = read.groups(scope).iter().copied().filter(|group| {
-        matches!(
-            group.role(),
-            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-        )
-    });
-    let group = groups.next().filter(|group| {
-        groups.next().is_none()
-            && !group.members().is_empty()
-            && foreign_bodies(scope, group, types).is_empty()
-    });
-    let Some(group) = group else {
-        source.unread.push(BODIES);
-        return Targets::unread(Anchor::Input);
-    };
-    let unverified = unverified_bodies(scope, group, types);
-    if !unverified.is_empty() {
-        source.assume(
-            F3dLossCode::HoleParticipantBodyUnverified,
-            format_args!(
-                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
-            ),
-        );
-    }
-    Targets::Selected(source.members(Some(group), BODIES))
+    let held = source.holds_bodies();
+    source.targets(DesignExtrudeOperation::Cut, held, |source| {
+        let (read, scope) = (source.read, source.scope);
+        let types = read.index.design_types;
+        let mut groups = read
+            .groups(scope)
+            .iter()
+            .copied()
+            .filter(|group| names_bodies(group.role()));
+        let group = groups.next().filter(|group| {
+            groups.next().is_none()
+                && !group.members().is_empty()
+                && foreign_bodies(scope, group, types).is_empty()
+        });
+        let unverified = group.map(|group| unverified_bodies(scope, group, types));
+        if let Some(unverified) = unverified.filter(|unverified| !unverified.is_empty()) {
+            source.assume(
+                F3dLossCode::HoleParticipantBodyUnverified,
+                format_args!(
+                    "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+                ),
+            );
+        }
+        source.members(group, TARGET_BODIES)
+    })
 }
 
 /// The tap type of a tapped hole.
@@ -261,11 +262,112 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     };
     let references = references(source);
     match placed.as_mut_slice() {
-        [point] => point.inputs = references,
+        [entry] => {
+            let places = edge_places(point, entry, source);
+            entry.inputs = references;
+            entry.inputs.extend(places);
+        }
         _ if references.is_empty() => {}
         _ => source.unstated("the distances of a position"),
     }
     HolePositions::Placed(placed)
+}
+
+/// The edges that point records place the hole on, or at the center of.
+fn edge_places(
+    point: Option<&DesignHoleConstruction>,
+    entry: &Construction<kinds::Point>,
+    source: &mut Source<'_>,
+) -> Vec<ConstructionInput> {
+    const EDGE: &str = "the edge of a position";
+    let locations = point.map_or(&[][..], |point| point.locations.as_slice());
+    let edges = locations
+        .iter()
+        .filter_map(|location| Some((location.reference_type, location.edge.as_ref()?)));
+    let mut inputs = Vec::new();
+    for (reference_type, edge) in edges {
+        let pick = source.read.pick(source.scope, edge.record_index);
+        let ends = pick.witness.as_ref().and_then(|witness| witness.endpoints);
+        let picks = source.selection(vec![pick], EDGE);
+        if reference_type == POINT_DATA_EDGE_CENTER {
+            inputs.push(input(picks, Some((Subject::Whole, Relation::Center))));
+            continue;
+        }
+        let fraction = edge
+            .fraction
+            .map(|fraction| fraction.value)
+            .filter(|fraction| (0.0..=1.0).contains(&fraction.get()));
+        let Some(fraction) = fraction else {
+            source.unstated("the place of a position on its edge");
+            inputs.push(input(picks, Some((Subject::Whole, Relation::Coincident))));
+            continue;
+        };
+        let place = edge_place(fraction.get(), ends, entry.resolved, source);
+        let assumed = match place {
+            EdgePlace::FromStart => None,
+            EdgePlace::FromEnd => Some(
+                "measured from the end of the edge, because its position lies there and not at that place from the start",
+            ),
+            EdgePlace::Open => Some("a fraction of the length of the edge from its start"),
+        };
+        if let Some(reading) = assumed {
+            source.assume(
+                F3dLossCode::HoleEdgeFractionAssumed,
+                format_args!(
+                    "the stored place {} of its position on an edge is read as {reading} (DR-220)",
+                    fraction.get()
+                ),
+            );
+        }
+        inputs.push(ConstructionInput {
+            value: Some(ScalarDimension::Ratio(Dimension::Literal(fraction))),
+            reversed: (place == EdgePlace::FromEnd).then_some(true),
+            ..input(picks, Some((Subject::Whole, Relation::AtParameter)))
+        });
+    }
+    inputs
+}
+
+/// Where the ends of an edge show that a stored place on it lies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgePlace {
+    /// At the fraction of the length from the start of the edge.
+    FromStart,
+    /// At the fraction of the length from the end of the edge.
+    FromEnd,
+    /// The ends do not show the place.
+    Open,
+}
+
+/// Where `entry` lies on an edge with these `ends` and the stored place
+/// `fraction`. The segment between the ends shows every place on a straight
+/// edge, and the places `0` and `1` on a curved one.
+fn edge_place(
+    fraction: f64,
+    ends: Option<[FinitePoint3; 2]>,
+    entry: Option<FinitePoint3>,
+    source: &Source<'_>,
+) -> EdgePlace {
+    let (Some([start, end]), Some(entry)) = (ends, entry) else {
+        return if fraction == 0.0 || fraction == 1.0 {
+            EdgePlace::FromStart
+        } else {
+            EdgePlace::Open
+        };
+    };
+    let (start, end, entry) = (start.get(), end.get(), entry.get());
+    let lies_from = |from: Point3, to: Point3| {
+        from.translated(to.vector_from(from), fraction)
+            .distance(entry)
+            <= source.read.tolerances.linear.get()
+    };
+    if lies_from(start, end) {
+        EdgePlace::FromStart
+    } else if lies_from(end, start) {
+        EdgePlace::FromEnd
+    } else {
+        EdgePlace::Open
+    }
 }
 
 /// The edges that a hole lies at a stored distance from. `RefDimN` is the
@@ -352,11 +454,11 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
             if source
                 .read
                 .hole_start_face(source.scope, record)
-                .is_some_and(|(_, placed)| placed)
+                .is_some_and(|(_, assumed)| assumed)
             {
                 source.assume(
                     F3dLossCode::HoleStartFaceAssumed,
-                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face",
+                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face, and its transition does not state the face",
                 );
             }
             Some(source.records([record], "the start face"))
@@ -581,8 +683,8 @@ struct BodyFollower {
     names_body: bool,
 }
 
-/// The direct `bounded_face` operand without references, alternate selector
-/// faces or resolved faces that follows the role-0x5 body, where its face
+/// The direct `bounded_face` operand whose prefix names nothing, without
+/// alternate selector faces or resolved faces, that follows the role-0x5 body, where its face
 /// lanes and support contexts are empty, or where its two candidate lanes hold
 /// exactly the two or more preceding faces of the role-0x4 body and its
 /// preceding and changed lanes and support contexts hold only those faces.
@@ -591,7 +693,7 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
     let follower = source.read.face(source.scope, body.next_record_index())?;
     if follower.group_record_index().is_some()
         || follower.recipe_kind != ConstructionRecipeKind::BoundedFace
-        || !follower.recipe_references.is_empty()
+        || !names_nothing(&follower.recipe_references)
         || !follower.alternate_selector_candidate_faces.is_empty()
         || !follower.resolved_face_slots.is_empty()
         || follower.resolved_active_face.is_some()
