@@ -575,6 +575,7 @@ fn type_scalars_from_archive(
     exact.insert_contexts(&lane.id, std::mem::take(&mut walk.contexts));
     exact.insert_entities(&lane.id, std::mem::take(&mut walk.entities));
     exact.insert_thin_walls(&lane.id, std::mem::take(&mut walk.thin_walls));
+    exact.insert_reference_lists(&lane.id, std::mem::take(&mut walk.reference_lists));
     exact.insert_chamfers(&lane.id, std::mem::take(&mut walk.chamfers));
     exact.insert_edge_refs(&lane.id, std::mem::take(&mut walk.edge_refs));
     exact.insert_end_specs(&lane.id, std::mem::take(&mut walk.end_specs));

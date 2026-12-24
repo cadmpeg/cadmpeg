@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use super::parameter_scope::tail_label;
 use super::shared_frames::marked_record_reference;
 
+mod moved_bodies;
 mod owned_body_runs;
 
 fn marked_u64_reference(bytes: &[u8], marker_offset: usize, marker_value: u8) -> Option<u64> {
@@ -1171,10 +1172,14 @@ pub(super) fn timeline_owned_base_feature(
                 .join(", "),
             owner.record
         )));
-        if let DesignBaseFeatureConstruction::TimelineOwnedBodies { copy_sources, .. } =
-            &mut construction
+        if let DesignBaseFeatureConstruction::TimelineOwnedBodies {
+            copy_sources,
+            moved_bodies,
+            ..
+        } = &mut construction
         {
             copy_sources.clear();
+            moved_bodies.clear();
         }
         if !owner.pastes {
             losses.extend(source_losses);
@@ -1249,6 +1254,21 @@ pub(super) fn exact_timeline_owned_base_feature(
     } else {
         Vec::new()
     };
+    let moved = match owner
+        .tail
+        .filter(|_| owner.pastes && !owner.keeps_sources)
+    {
+        None => Vec::new(),
+        Some(span) => {
+            moved_bodies::read(stream.window(), owner, span).unwrap_or_else(|| {
+                source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
+                    "{} belongs to a paste object that keeps no source bodies; the moved bodies and their placement in timeline object {} are unreadable.",
+                    scope.id, owner.record
+                )));
+                Vec::new()
+            })
+        }
+    };
     Ok(Some((
         DesignBaseFeatureConstruction::TimelineOwnedBodies {
             parameter_bodies,
@@ -1259,6 +1279,7 @@ pub(super) fn exact_timeline_owned_base_feature(
             owner_timeline_name: owner
                 .tail
                 .and_then(|tail| owner_timeline_name(stream.window(), tail)),
+            moved_bodies: moved,
         },
         source_losses,
     )))
