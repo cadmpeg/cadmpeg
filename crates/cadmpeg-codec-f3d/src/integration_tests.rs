@@ -48,6 +48,7 @@ mod fusion_component_reedit;
 mod fusion_copy_paste;
 mod fusion_cut_taper;
 mod fusion_cylinder_489;
+mod fusion_cylinder_primitives;
 mod fusion_datum_picks;
 mod fusion_double_tags;
 mod fusion_drafts;
