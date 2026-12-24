@@ -12,7 +12,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 fn curve(geometry: SolvedCurveGeometry) -> Curve {
     Curve {
-        id: CurveId::mint("test:curve#1").unwrap(),
+        id: CurveId::mint("test:brep:curve#1").unwrap(),
         geometry: CurveGeometry::Solved(geometry),
         parameter_range: None,
         source_object: None,
@@ -22,9 +22,9 @@ fn curve(geometry: SolvedCurveGeometry) -> Curve {
 fn edge(range: Option<[f64; 2]>, ends: [&str; 2]) -> Edge {
     let [start, end] = ends.map(|end| VertexId::mint(end).unwrap());
     Edge {
-        id: EdgeId::mint("test:edge#1").unwrap(),
+        id: EdgeId::mint("test:brep:edge#1").unwrap(),
         carrier: EdgeCarrier::from_finite_parts(
-            Some(CurveId::mint("test:curve#1").unwrap()),
+            Some(CurveId::mint("test:brep:curve#1").unwrap()),
             range.map(|range| range.map(|end| FiniteReal::new(end).unwrap())),
         )
         .unwrap(),
@@ -33,8 +33,8 @@ fn edge(range: Option<[f64; 2]>, ends: [&str; 2]) -> Edge {
     }
 }
 
-const OPEN: [&str; 2] = ["test:vertex#1", "test:vertex#2"];
-const CLOSED: [&str; 2] = ["test:vertex#1", "test:vertex#1"];
+const OPEN: [&str; 2] = ["test:brep:vertex#1", "test:brep:vertex#2"];
+const CLOSED: [&str; 2] = ["test:brep:vertex#1", "test:brep:vertex#1"];
 
 fn circle() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Circle(
