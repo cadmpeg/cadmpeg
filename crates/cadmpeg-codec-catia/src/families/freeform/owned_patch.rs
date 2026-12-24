@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded patches from source-owned faces and their boundaries.
 
+mod curve_gauge;
 mod edge_alignment;
 mod extrusion;
 mod roster;
-mod ruled;
+pub(super) mod ruled;
 mod sheet_carrier;
-pub(super) mod sheet_group;
+pub(in crate::families::freeform) mod sheet_group;
 mod stations;
 pub(in crate::families::freeform) mod surface_fit;
 mod transfer;
@@ -32,6 +33,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::families::b2::records::{b2_edge_nodes_from_records, b2_parameter_points_from_records};
 use crate::families::FamilyEntityAdmission;
+use crate::solve::closed_walk::link_directions;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
     records_are_contiguous, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
@@ -155,6 +157,29 @@ fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)
         allocation_reference(bytes, &mut at)?;
     }
     let mut tail = View::over_retained(bytes.get(at..)?);
+    if tail.remaining() == 28 {
+        if tail.u16_le()? != 4 || tail.u16_le()? != 1 {
+            return None;
+        }
+        let radius = tail.f64_le()?;
+        let s1 = tail.i16_le()?;
+        let s2 = tail.i16_le()?;
+        let zero = tail.take(8)?;
+        let order = tail.u16_le()?;
+        let closure = tail.u16_le()?;
+        if !matches!(s1, -1 | 1)
+            || !matches!(s2, -1 | 1)
+            || zero != [0; 8]
+            || !matches!(order, 0 | 1)
+            || closure != 1
+            || !tail.is_empty()
+            || !radius.is_finite()
+            || radius <= 0.0
+        {
+            return None;
+        }
+        return Some((carrier, radius));
+    }
     if tail.take(2)? != [0x11, 0x05] {
         return None;
     }
@@ -341,8 +366,8 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
     let edges = boundary.sides.each_ref().map(|side| side.vertices);
     let uv = uv.map(|[a, b]| a.zip(b).map(|(a, b)| [a, b]));
     let uv = [uv[0]?, uv[1]?, uv[2]?, uv[3]?];
-    let (vertex_order, _) = cycle(edges)?;
-    let (corner_order, corner_forward) = cycle(uv)?;
+    let vertex_order = walk_corners(edges)?;
+    let corner_order = walk_corners(uv)?;
     let mut specs = [SideSpec {
         curve: 0,
         vertices: [0, 0],
@@ -369,34 +394,17 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
             increasing,
         };
     }
-    Some((specs, corner_forward))
+    Some((specs, (corner_order[0] + 1) % 4 == corner_order[1]))
 }
 
-fn cycle(edges: [[usize; 2]; 4]) -> Option<([usize; 4], bool)> {
-    let mut solution = None;
-    for reverse in [false, true] {
-        let start = edges[0][usize::from(reverse)];
-        let mut vertex = start;
-        let mut order = [0; 4];
-        for (slot, [a, b]) in edges.into_iter().enumerate() {
-            order[slot] = vertex;
-            vertex = match (a == vertex, b == vertex) {
-                (true, false) => b,
-                (false, true) => a,
-                _ => break,
-            };
-            if slot == 3
-                && vertex == start
-                && order.iter().copied().collect::<BTreeSet<_>>().len() == 4
-            {
-                if solution.is_some() {
-                    return None;
-                }
-                solution = Some((order, (order[0] + 1) % 4 == order[1]));
-            }
-        }
+/// The start node of each side on the closed walk over four distinct nodes.
+fn walk_corners(sides: [[usize; 2]; 4]) -> Option<[usize; 4]> {
+    let directions = link_directions(&sides)?;
+    let mut corners = [0; 4];
+    for ((corner, [first, second]), forward) in corners.iter_mut().zip(sides).zip(directions) {
+        *corner = if forward { first } else { second };
     }
-    solution
+    (BTreeSet::from(corners).len() == corners.len()).then_some(corners)
 }
 
 fn fit(
@@ -509,6 +517,7 @@ pub(super) struct OwnedPatchOutcome {
     pub(super) loss: Option<LossNote>,
     pub(super) complete_exact: bool,
     pub(super) selection_resolved: bool,
+    pub(super) shown_wires: Option<sheet_group::shown_wires::ShownWires>,
     pub(super) referenced_tensors: BTreeSet<usize>,
 }
 
@@ -516,6 +525,7 @@ pub(super) fn has_sheet_group_root(data: &[u8], records: &[ConsolidatedRecord]) 
     records
         .iter()
         .any(|frame| sheet_group::root(frame, data) || sheet_group::backward_root(frame, data))
+        || sheet_group::has_distant_sheet_root(data, records)
 }
 
 pub(super) fn append(
@@ -532,16 +542,12 @@ pub(super) fn append(
         records,
         ..
     } = stream;
-    if carriers.is_empty()
-        && stream.selection.is_none()
-        && !records
-            .iter()
-            .any(|frame| sheet_group::root(frame, data) || sheet_group::backward_root(frame, data))
-    {
+    if carriers.is_empty() && stream.selection.is_none() && !has_sheet_group_root(data, records) {
         return Ok(OwnedPatchOutcome {
             loss: None,
             complete_exact: false,
             selection_resolved: false,
+            shown_wires: None,
             referenced_tensors: BTreeSet::new(),
         });
     }
@@ -629,6 +635,7 @@ pub(super) fn append(
             wires,
             body_roots: &sheets.roots,
             containers: &sheets.containers,
+            tags: &sheets.tags,
             selected_face_count,
             selected_wire_count,
             unresolved_selected_groups: sheets.unresolved_selected_groups,
@@ -641,6 +648,7 @@ pub(super) fn append(
         loss: outcome.loss,
         complete_exact: outcome.complete_exact,
         selection_resolved,
+        shown_wires: sheets.shown_wires,
         referenced_tensors,
     })
 }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::test_support::design_facts::{operation, pick_records, rows, wire};
+use crate::test_support::design_facts::{operation, pick_records, resolved_bodies, rows, wire};
 
 /// The decode of a corpus file, after checking that the neutral model
 /// validates and that the paste resolves its sources and inserts its copies
@@ -15,9 +15,42 @@ fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let code = F3dLossCode::FeaturePasteSourcesUnresolved.kind();
-    assert!(result.report().losses.iter().all(|loss| loss.code != code));
+    for code in [
+        F3dLossCode::FeaturePasteSourcesUnresolved,
+        F3dLossCode::FeatureScopePayloadUninterpreted,
+    ] {
+        assert!(!charges(&result, code), "{code:?}");
+    }
     result
+}
+
+fn charges(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> bool {
+    let kind = code.kind();
+    result.report().losses.iter().any(|loss| loss.code == kind)
+}
+
+/// `archive` with the marker of the table of `copies` source GUID pairs
+/// cleared, so that the pairs do not read.
+fn without_source_pairs(archive: &[u8], copies: u8) -> Vec<u8> {
+    // Byte 1, four zero bytes, the u32 pair count, and the code-unit count of
+    // the first GUID.
+    let table = [1, 0, 0, 0, 0, copies, 0, 0, 0, 36, 0, 0, 0];
+    crate::test_support::zip_fixture::with_member(
+        archive,
+        "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
+        |payload| {
+            let mut tables = payload
+                .windows(table.len())
+                .enumerate()
+                .filter(|(_, bytes)| *bytes == table)
+                .map(|(at, _)| at);
+            let at = tables.next().expect("a pair table");
+            assert!(tables.next().is_none());
+            let mut edited = payload.to_vec();
+            edited[at] = 0;
+            edited
+        },
+    )
 }
 
 /// The one paste-owned scope of a decode.
@@ -107,7 +140,8 @@ fn assert_each_copy_has_its_source_volume(
 }
 
 /// The paste's one feature extracts a copy of each of its sources and inserts
-/// the bodies of its copies, and none of its sources.
+/// the bodies of its copies, and none of its sources. Each pick of a source
+/// resolves to the body of that source in the state before the paste.
 fn assert_paste_inserts_its_copies(
     ir: &cadmpeg_ir::document::CadIr,
     native: &crate::native::F3dNative,
@@ -122,8 +156,9 @@ fn assert_paste_inserts_its_copies(
     let paste = features.next().expect("the paste's feature");
     assert!(features.next().is_none());
     assert_eq!(paste["name"], "CopyPasteBodies1");
+    let source = &operation(paste, "extract")["source"];
     assert_eq!(
-        pick_records(&operation(paste, "extract")["source"]),
+        pick_records(source),
         construction
             .copy_source_suffixes()
             .map(|suffix| vec![suffix])
@@ -138,6 +173,7 @@ fn assert_paste_inserts_its_copies(
         .copy_source_suffixes()
         .map(|suffix| bound_body(native, scope, suffix))
         .collect::<Vec<_>>();
+    assert_eq!(resolved_bodies(source), sources);
     assert_eq!(outputs.len(), copies);
     assert!(outputs.iter().all(|output| !sources.contains(output)));
 }
@@ -176,5 +212,109 @@ fn a_paste_inserts_its_copies_and_each_copy_names_its_source() {
         if volumes_pair_sources {
             assert_each_copy_has_its_source_volume(result.ir(), &native, copies);
         }
+    }
+}
+
+/// The body groups of a paste object select the sources that the GUID pairs
+/// name, in the order of the pasted bodies.
+#[test]
+fn a_paste_without_source_pairs_names_the_same_sources() {
+    let sources = |result: &cadmpeg_ir::DecodeResult| {
+        let native = crate::test_support::native_fixture::f3d_native(result.ir());
+        paste_scope(&native)
+            .base_feature_construction()
+            .expect("a paste")
+            .copy_source_suffixes()
+            .collect::<Vec<_>>()
+    };
+    for (bytes, copies) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/copy_paste_one_body.f3d")[..],
+            1,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/copy_paste_two_bodies.f3d")[..],
+            2,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/copy_paste_two_components.f3d")[..],
+            2,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/copy_paste_three_bodies.f3d")[..],
+            3,
+        ),
+    ] {
+        let paired = decoded(bytes);
+        let unpaired = decoded(&without_source_pairs(bytes, copies));
+        assert_eq!(sources(&unpaired), sources(&paired));
+        let native = crate::test_support::native_fixture::f3d_native(unpaired.ir());
+        assert_paste_inserts_its_copies(unpaired.ir(), &native, usize::from(copies));
+        let assumed = F3dLossCode::FeatureOwnedBodyPairingAssumed;
+        assert!(!charges(&paired, assumed));
+        assert_eq!(charges(&unpaired, assumed), copies > 1);
+    }
+}
+
+/// A Cut/Paste Bodies that moves the box P2 of the root into the component K,
+/// whose occurrence stands 40 mm along y.
+#[test]
+fn a_cut_and_paste_links_the_moved_body_to_its_source() {
+    let result = decoded(include_bytes!(
+        "../../../../corpus/f3d/cut_paste_body_into_component.f3d"
+    ));
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
+        scope
+            .base_feature_construction()
+            .is_some_and(|construction| !construction.moved_bodies().is_empty())
+    });
+    let scope = scopes.next().expect("a scope of moved bodies");
+    assert!(scopes.next().is_none());
+    let construction = scope.base_feature_construction().expect("a paste");
+    let [moved] = construction.moved_bodies() else {
+        panic!("one moved body")
+    };
+    let wire = wire(result.ir());
+    let paste = rows(&wire["design"]["features"])
+        .iter()
+        .find(|feature| feature["native_ref"] == scope.id.as_str())
+        .expect("the paste's feature");
+    let stored = operation(paste, "stored");
+    let outputs = construction
+        .body_entity_suffixes()
+        .map(|suffix| bound_body(&native, scope, suffix))
+        .collect::<Vec<_>>();
+    assert_eq!(stored["bodies"], cadmpeg_core::json!(outputs));
+    let origin = &stored["origin"];
+    assert_eq!(origin["kind"], "linked");
+    assert_eq!(pick_records(&origin["source"]), [vec![moved.source.value]]);
+    let after = &wire["design"]["scopes"][0]["current"][0]["at"];
+    assert_eq!(after["value"]["value"], paste["id"]);
+    let state = rows(&wire["design"]["evaluations"])
+        .iter()
+        .find(|evaluation| evaluation["of"]["value"] == *after)
+        .expect("the state after the paste");
+    assert_eq!(state["content"]["base"]["kind"], "current");
+    assert_eq!(state["content"]["base"]["value"], *after);
+    let link = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Stored {
+                origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(link),
+                ..
+            } => Some(link),
+            _ => None,
+        })
+        .expect("a link");
+    let rows = link.transform.expect("a transform").rows();
+    for (value, expected) in [rows[0][3], rows[1][3], rows[2][3]]
+        .into_iter()
+        .zip([0.0, -40.0, 0.0])
+    {
+        assert!((value - expected).abs() < 1e-9, "{value} {expected}");
     }
 }

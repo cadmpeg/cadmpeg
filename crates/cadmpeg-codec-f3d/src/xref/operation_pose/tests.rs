@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing)]
 
+mod recorded_container;
+
 use std::collections::BTreeSet;
 
 use super::*;
@@ -381,6 +383,9 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 path_record_indices: vec![10],
                 path_ordinal: None,
                 table_version: Some(1),
+                record: None,
+                overruled: false,
+                container_unconfirmed: false,
             },
         )]),
     )

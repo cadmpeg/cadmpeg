@@ -4,10 +4,11 @@
 use cadmpeg_core::convert::f64_from_index;
 
 use super::{
-    nurbs_surface_parameter_domain, NURBS_SURFACE_BACKTRACK_STEPS, NURBS_SURFACE_MAX_SEEDS,
-    NURBS_SURFACE_MEMBERSHIP_TOLERANCE, NURBS_SURFACE_REFINEMENT_ITERATIONS,
-    NURBS_SURFACE_SEEDS_PER_SPAN,
+    NURBS_SURFACE_BACKTRACK_STEPS, NURBS_SURFACE_MAX_SEEDS, NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
+    NURBS_SURFACE_REFINEMENT_ITERATIONS, NURBS_SURFACE_SEEDS_PER_SPAN,
 };
+use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, split};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
 
@@ -96,6 +97,29 @@ fn refine_nurbs_surface_point(
         }
     }
     nurbs_surface_point_distance(ctx, surface, point, parameters)
+}
+
+/// Whether the refinement that starts at the pole nearest to `point` reaches
+/// the membership tolerance. A `false` result proves nothing.
+pub(super) fn nearest_pole_witnesses_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    surface: &NurbsSurface,
+    point: Point3,
+) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    let (Some(seed), Some(domains)) = (
+        nearest_pole_parameters(surface, point),
+        nurbs_surface_parameter_domain(surface),
+    ) else {
+        return Ok(false);
+    };
+    let seed = Point2::new(
+        seed.u.max(domains[0][0]).min(domains[0][1]),
+        seed.v.max(domains[1][0]).min(domains[1][1]),
+    );
+    Ok(
+        refine_nurbs_surface_point(ctx, surface, point, seed, domains)?
+            .is_some_and(|distance| distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE),
+    )
 }
 
 pub(super) fn nurbs_surface_witness_distance(
@@ -395,7 +419,6 @@ fn patch_box_distance(patch: &HomogeneousPatch, target: [f64; 3]) -> Option<BoxD
 
 /// Decompose a non-periodic positive-weight surface into Bezier patches.
 fn homogeneous_patches(surface: &NurbsSurface) -> Option<Vec<HomogeneousPatch>> {
-    use cadmpeg_ir::geometry::nurbs::bezier::homogeneous_spans;
     use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
 
     if surface.u_periodic() || surface.v_periodic() {
@@ -488,30 +511,12 @@ fn homogeneous_patches(surface: &NurbsSurface) -> Option<Vec<HomogeneousPatch>> 
     Some(patches)
 }
 
-/// Split one homogeneous Bezier polygon at its parameter midpoint.
-fn split_polygon(controls: &[[f64; 4]]) -> [Vec<[f64; 4]>; 2] {
-    let mut work = controls.to_vec();
-    let mut left = Vec::with_capacity(work.len());
-    let mut right = Vec::with_capacity(work.len());
-    while let (Some(&first), Some(&last)) = (work.first(), work.last()) {
-        left.push(first);
-        right.push(last);
-        for index in 0..work.len() - 1 {
-            work[index] =
-                std::array::from_fn(|axis| 0.5 * (work[index][axis] + work[index + 1][axis]));
-        }
-        work.pop();
-    }
-    right.reverse();
-    [left, right]
-}
-
 fn split_patch_u(patch: &HomogeneousPatch) -> [HomogeneousPatch; 2] {
     let columns = patch.first().map_or(0, Vec::len);
     let mut halves = [vec![Vec::new(); patch.len()], vec![Vec::new(); patch.len()]];
     for v in 0..columns {
         let column: Vec<[f64; 4]> = patch.iter().map(|row| row[v]).collect();
-        for (half, polygon) in halves.iter_mut().zip(split_polygon(&column)) {
+        for (half, polygon) in halves.iter_mut().zip(split(&column, 0.5)) {
             for (row, control) in half.iter_mut().zip(polygon) {
                 row.push(control);
             }
@@ -526,7 +531,7 @@ fn split_patch_v(patch: &HomogeneousPatch) -> [HomogeneousPatch; 2] {
         Vec::with_capacity(patch.len()),
     ];
     for row in patch {
-        for (half, polygon) in halves.iter_mut().zip(split_polygon(row)) {
+        for (half, polygon) in halves.iter_mut().zip(split(row, 0.5)) {
             half.push(polygon);
         }
     }
@@ -536,8 +541,8 @@ fn split_patch_v(patch: &HomogeneousPatch) -> [HomogeneousPatch; 2] {
 #[cfg(test)]
 mod tests {
     use super::{
-        nurbs_surface_excludes_point, nurbs_surface_witness_distance, refine_nurbs_surface_point,
-        NurbsSurface, Point2, Point3,
+        nearest_pole_witnesses_point, nurbs_surface_excludes_point, nurbs_surface_witness_distance,
+        refine_nurbs_surface_point, NurbsSurface, Point2, Point3,
     };
     use cadmpeg_test_support::model::unit_square_surface;
 
@@ -590,6 +595,56 @@ mod tests {
                 &surface,
                 Point3::new(1.5, 0.5, 0.2)
             ));
+        });
+    }
+
+    /// Quadratic ridges over eight u spans and three v spans.
+    fn ridges() -> NurbsSurface {
+        let knots = |spans: u8| {
+            let inner = (0..=spans).map(f64::from);
+            let end = f64::from(spans);
+            [0.0; 2]
+                .into_iter()
+                .chain(inner)
+                .chain([end; 2])
+                .collect::<Vec<f64>>()
+        };
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(2, knots(8), false),
+            NurbsSurfaceAxis::new(2, knots(3), false),
+            NurbsSurfaceLanes::new(
+                (0..10_u8)
+                    .map(|u| {
+                        (0..5_u8)
+                            .map(|v| Point3::new(f64::from(u), f64::from(v), f64::from(u % 2)))
+                            .collect()
+                    })
+                    .collect(),
+                None,
+            ),
+            false,
+        )
+        .expect("ridged sheet")
+    }
+
+    #[test]
+    fn nearest_pole_witnesses_only_points_on_the_surface() {
+        let surface = ridges();
+        crate::test_support::with_service_context(|ctx| {
+            let witnessed = |point| {
+                nearest_pole_witnesses_point(ctx, &surface, point).expect("one refinement fits")
+            };
+            for u in 0..=16_u8 {
+                for v in 0..=6_u8 {
+                    let (u, v) = (f64::from(u) / 2.0, f64::from(v) / 2.0);
+                    let on = cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, &surface, u, v)
+                        .expect("ridge point")
+                        .get();
+                    assert!(witnessed(on), "{u} {v}");
+                    let off = Point3::new(on.x, on.y, on.z + 0.05);
+                    assert!(!witnessed(off), "{u} {v}");
+                }
+            }
         });
     }
 
@@ -700,29 +755,6 @@ mod tests {
                 .expect("refine NURBS surface point"),
                 Some(0.0)
             );
-        });
-    }
-
-    #[test]
-    fn conservative_face_membership_uses_the_control_net() {
-        let geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(unit_square_surface()),
-        );
-        crate::test_support::with_service_context(|ctx| {
-            assert!(super::super::point_on_standard_face(
-                ctx,
-                Point3::new(0.3, 0.7, 0.0),
-                &geometry,
-                None
-            )
-            .expect("possible membership uses only borrowed poles"));
-            assert!(!super::super::point_on_standard_face(
-                ctx,
-                Point3::new(0.3, 0.7, 0.25),
-                &geometry,
-                None
-            )
-            .expect("outside the control net is impossible"));
         });
     }
 }

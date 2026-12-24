@@ -35,6 +35,14 @@ pub(crate) enum InventorLossCode {
     GeometryKernelCarrierNotTransferred,
     /// Faces use procedural surfaces without a decoded carrier.
     GeometryProceduralSurfaceNotTransferred,
+    /// Edges rest on procedural curve records without a decoded carrier.
+    GeometryProceduralCurveUndecoded,
+    /// Edges carry a curve fitted to the intersection of their surfaces.
+    GeometryProceduralCurveApproximated,
+    /// Coedges name pcurve records with no decodable 2D carrier.
+    GeometryPcurveUndecoded,
+    /// Tolerant-coedge use curves have decreasing carrier endpoints.
+    GeometryUseCurveIntervalInvalid,
     /// The faces on a spindle torus do not select one sheet, so the surface
     /// carries no sheet selection.
     SurfaceTorusSheetUnresolved,
@@ -262,6 +270,8 @@ pub(crate) enum InventorLossCode {
     FeatureCornerSeamNative,
     FeatureCornerSeamControlsAssumed,
     FeatureCornerSeamGapMeasureAssumed,
+    /// Two selected edges read as the two walls of one corner.
+    FeatureCornerSeamPairingAssumed,
     /// A corner with several attachment edges reads as unchanged because no generated name has its source.
     FeatureCornerUnchangedEdgesAssumed,
     /// A corner reads as unchanged from a control, relief, and secondary form whose effect is not proven.
@@ -303,6 +313,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalWallAttachmentRefused,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
+    /// Contour plate-side `(2, 1)` reads as the side opposite to `(2, 0)`.
+    FeatureSheetMetalContourSideAssumed,
     /// An attached contour keeps its setback and width controls unresolved.
     FeatureSheetMetalContourPositionUnresolved,
     /// The legacy feature record of a contour flange stays native; the note
@@ -516,18 +528,21 @@ pub(crate) enum InventorLossCode {
     /// Text uses Windows-1252 when its section has no code-page property.
     PropertySetCodePageAssumed,
     /// A nonempty scalar on a root property-set stream has no neutral field.
-    /// Nested property sets, settled summary fields, named BOM properties,
-    /// section parameters, and the design-tracking-control identifiers are
-    /// outside this count.
+    /// Nested property sets, settled summary fields, named properties, section
+    /// parameters, and the design-tracking-control identifiers are outside this
+    /// count.
     MetadataPropertyUnmapped,
     /// The Protein package contains no decoded appearance assets.
     ProteinAppearanceAbsent,
     /// `PmApp` document-default appearance assignments did not resolve.
     AppearanceDefaultUnresolved,
-    /// Protein catalog asset GUIDs collide; ambiguous texture joins were refused.
+    /// A Protein catalog GUID names different textures; its texture joins were
+    /// refused.
     ProteinGuidAmbiguous,
     /// A Protein texture states a distance with no length conversion.
     MaterialDistanceUnitUntyped,
+    /// A Protein appearance states a transparency outside the unit interval.
+    MaterialTransparencyInvalid,
     /// `PmGraphics` face appearance overrides did not resolve.
     /// An empty style-collection member list is the document default and is
     /// outside this count.
@@ -711,6 +726,10 @@ impl InventorLossCode {
             Self::GeometryProceduralSurfaceNotTransferred => {
                 "geometry.procedural-surface-not-transferred"
             }
+            Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
+            Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
+            Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
             Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
@@ -836,6 +855,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalBendControlsNative => "feature.sheet-metal-bend-controls-native",
             Self::FeatureCornerSeamNative => "feature.corner-seam-native",
             Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
+            Self::FeatureCornerSeamPairingAssumed => "feature.corner-seam-pairing-assumed",
             Self::FeatureCornerUnchangedEdgesAssumed => "feature.corner-unchanged-edges-assumed",
             Self::FeatureCornerTreatmentAssumed => "feature.corner-treatment-assumed",
             Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
@@ -880,6 +900,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
             }
+            Self::FeatureSheetMetalContourSideAssumed => "feature.sheet-metal-contour-side-assumed",
             Self::FeatureSheetMetalContourPositionUnresolved => {
                 "feature.sheet-metal-contour-position-unresolved"
             }
@@ -995,6 +1016,7 @@ impl InventorLossCode {
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
+            Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
@@ -1076,9 +1098,14 @@ impl InventorLossCode {
             }
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred
+            | Self::GeometryPcurveUndecoded
+            | Self::GeometryUseCurveIntervalInvalid
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
                 LossTaxonomy::TopologyNotTransferred
             }
@@ -1160,6 +1187,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureCornerSeamNative
             | Self::FeatureCornerSeamGapMeasureAssumed
+            | Self::FeatureCornerSeamPairingAssumed
             | Self::FeatureCornerUnchangedEdgesAssumed
             | Self::FeatureCornerTreatmentAssumed
             | Self::FeatureCornerSeamControlsAssumed
@@ -1182,6 +1210,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalPlateAttachmentNotStored
             | Self::FeatureSheetMetalWallAttachmentRefused
             | Self::FeatureSheetMetalContourControlsRetained
+            | Self::FeatureSheetMetalContourSideAssumed
             | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
             | Self::FeatureSheetMetalFoldControlsRetained
@@ -1315,6 +1344,7 @@ impl InventorLossCode {
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
             | Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTransparencyInvalid
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
@@ -1381,6 +1411,10 @@ mod tests {
             [
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
+                "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
+                "geometry.pcurve-undecoded",
+                "geometry.use-curve-interval-invalid",
                 "surface.torus-sheet-unresolved",
                 "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",
@@ -1477,6 +1511,7 @@ mod tests {
                 "feature.corner-seam-native",
                 "feature.corner-seam-controls-assumed",
                 "feature.corner-seam-gap-measure-assumed",
+                "feature.corner-seam-pairing-assumed",
                 "feature.corner-unchanged-edges-assumed",
                 "feature.corner-treatment-assumed",
                 "feature.sheet-metal-corner-effect-native",
@@ -1498,6 +1533,7 @@ mod tests {
                 "feature.sheet-metal-plate-attachment-not-stored",
                 "feature.sheet-metal-wall-attachment-refused",
                 "feature.sheet-metal-contour-controls-retained",
+                "feature.sheet-metal-contour-side-assumed",
                 "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
                 "feature.sheet-metal-fold-controls-retained",
@@ -1593,6 +1629,7 @@ mod tests {
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
+                "material.transparency-invalid",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
                 "ufrx.table-malformed",

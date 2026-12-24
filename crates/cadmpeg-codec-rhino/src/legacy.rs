@@ -11,6 +11,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
     pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
@@ -22,9 +24,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point, Region, Sense,
-    Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
+    Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
@@ -840,14 +843,13 @@ fn legacy_curve_segments(
 }
 
 fn legacy_curve(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
 ) -> Result<NurbsCurve, CodecError> {
     let offset = range.start;
     let segments = legacy_curve_segments(data, range, scale)?;
-    crate::curves::join_nurbs_segments(ctx, segments, offset)
+    crate::curves::join_nurbs_segments(&segments, offset)
         .map(|joined| joined.curve)
         .map_err(geometry_error)
 }
@@ -1569,6 +1571,19 @@ fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     Ok([curve.knots()[degree], curve.knots()[end]])
 }
 
+/// The points of `curve` at the two ends of its domain.
+fn curve_ends(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+) -> Result<[FinitePoint3; 2], CodecError> {
+    let [start, end] = curve_domain(curve)?;
+    let point = |parameter| {
+        finite_or_refusal(nurbs_curve_point_at(ctx, curve, parameter))?
+            .ok_or_else(|| CodecError::malformed("V1 curve has no finite end point"))
+    };
+    Ok([point(start)?, point(end)?])
+}
+
 fn append_legacy_brep(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1682,14 +1697,7 @@ fn append_legacy_brep(
 
     let mut group_points = BTreeMap::<usize, [Point3; 2]>::new();
     for (root, curve) in &group_curve {
-        let domain = curve_domain(curve)?;
-        group_points.insert(
-            *root,
-            [
-                evaluate_nurbs(curve, domain[0])?,
-                evaluate_nurbs(curve, domain[1])?,
-            ],
-        );
+        group_points.insert(*root, curve_ends(ctx, curve)?.map(FinitePoint3::get));
     }
     let mut next_global = 0;
     for (face_index, face) in brep.faces.iter().enumerate() {
@@ -1937,7 +1945,6 @@ fn append_legacy_brep(
     }
     let mut shell_faces = Vec::<cadmpeg_ir::ids::FaceId>::new();
 
-    let mut coedges_by_root = BTreeMap::<usize, Vec<cadmpeg_ir::ids::CoedgeId>>::new();
     let mut global_trim = 0_usize;
     for (face_index, face_record) in brep.faces.into_iter().enumerate() {
         let surface_id = cadmpeg_ir::ids::SurfaceId::compose(
@@ -2042,10 +2049,6 @@ fn append_legacy_brep(
                         "{suffix}.face-{face_index}-{loop_index}-{trim_index}"
                     ))?,
                 );
-                coedges_by_root
-                    .entry(root)
-                    .or_default()
-                    .push(coedge_id.clone());
                 coedge_ids.push(coedge_id.clone());
                 geometry.coedges.push(Coedge {
                     id: coedge_id.clone(),
@@ -2057,20 +2060,8 @@ fn append_legacy_brep(
                     } else {
                         Sense::Forward
                     },
-                    pcurves: vec![PcurveUse {
-                        pcurve: pcurve_id,
-                        isoparametric: None,
-                        parameter_range: Some(
-                            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                if face_reversed {
-                                    [pcurve_domain[1], pcurve_domain[0]]
-                                } else {
-                                    pcurve_domain
-                                },
-                            )
-                            .map_err(CodecError::malformed)?,
-                        ),
-                    }],
+                    pcurves: vec![PcurveUse::over(pcurve_id, pcurve_domain, face_reversed)
+                        .map_err(CodecError::malformed)?],
                     use_curve: None,
                 });
                 global_trim += 1;
@@ -2130,18 +2121,7 @@ fn append_legacy_brep(
         shell_faces.push(face_id);
     }
 
-    let mut coedge_positions = BTreeMap::new();
-    for (index, coedge) in geometry.coedges.iter().enumerate() {
-        let id = cadmpeg_ir::ids::CoedgeId::try_from(coedge.id.as_str().to_owned())
-            .map_err(|error| CodecError::malformed(error.to_string()))?;
-        coedge_positions.insert(id, index);
-    }
-    for ring in coedges_by_root.values() {
-        for index in 0..ring.len() {
-            geometry.coedges[coedge_positions[&ring[index]]].radial_next =
-                ring[(index + 1) % ring.len()].clone();
-        }
-    }
+    radial_rings::link(&mut geometry.coedges);
     if shell_faces.is_empty() {
         return Err(cadmpeg_core::CodecError::Malformed(
             cadmpeg_ir::members::BodySelectionError::Empty.to_string(),
@@ -2168,7 +2148,6 @@ fn append_legacy_brep(
 }
 
 fn legacy_trim(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
@@ -2191,10 +2170,10 @@ fn legacy_trim(
     let tolerance_3d = reader.f64().map_err(|error| malformed(&error))? * scale.value();
     let tolerance_2d = reader.f64().map_err(|error| malformed(&error))?;
     let pcurve_wrapper = nested_chunk(data, &mut reader, TCODE_LEGACY_CRV)?;
-    let pcurve = legacy_curve(ctx, data, pcurve_wrapper.body(), MillimeterScale::IDENTITY)?;
+    let pcurve = legacy_curve(data, pcurve_wrapper.body(), MillimeterScale::IDENTITY)?;
     let curve = if has_edge {
         let curve_wrapper = nested_chunk(data, &mut reader, TCODE_LEGACY_CRV)?;
-        Some(legacy_curve(ctx, data, curve_wrapper.body(), scale)?)
+        Some(legacy_curve(data, curve_wrapper.body(), scale)?)
     } else {
         None
     };
@@ -2209,7 +2188,6 @@ fn legacy_trim(
 }
 
 fn legacy_loop(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
@@ -2241,13 +2219,12 @@ fn legacy_loop(
     let mut trims = Vec::new();
     for _ in 0..count {
         let trim = nested_chunk(data, &mut reader, TCODE_LEGACY_TRM)?;
-        trims.push(legacy_trim(ctx, data, trim.body(), scale)?);
+        trims.push(legacy_trim(data, trim.body(), scale)?);
     }
     Ok(LegacyLoop { role, trims })
 }
 
 fn legacy_face(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
@@ -2297,7 +2274,7 @@ fn legacy_face(
     let mut loops = Vec::new();
     for _ in 0..boundary_count {
         let loop_chunk = nested_chunk(data, &mut reader, TCODE_LEGACY_BND)?;
-        loops.push(legacy_loop(ctx, data, loop_chunk.body(), scale)?);
+        loops.push(legacy_loop(data, loop_chunk.body(), scale)?);
     }
     Ok(LegacyFace {
         reversed,
@@ -2308,13 +2285,12 @@ fn legacy_face(
 }
 
 fn legacy_brep(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     chunk: &crate::chunks::Chunk,
     scale: MillimeterScale,
 ) -> Result<LegacyBrep, CodecError> {
     if chunk.typecode == TCODE_LEGACY_FAC {
-        let face = legacy_face(ctx, data, chunk.body().clone(), scale)?;
+        let face = legacy_face(data, chunk.body().clone(), scale)?;
         return Ok(LegacyBrep {
             shell_glue: Vec::new(),
             faces: vec![face],
@@ -2351,7 +2327,7 @@ fn legacy_brep(
     let mut faces = Vec::new();
     for _ in 0..face_count {
         let face = nested_chunk(data, &mut reader, TCODE_LEGACY_FAC)?;
-        faces.push(legacy_face(ctx, data, face.body(), scale)?);
+        faces.push(legacy_face(data, face.body(), scale)?);
     }
     Ok(LegacyBrep { shell_glue, faces })
 }
@@ -2485,68 +2461,6 @@ fn legacy_mesh(
         Vec::new(),
     )
     .map_err(|err| CodecError::Malformed(err.to_string()))
-}
-
-fn evaluate_nurbs(curve: &NurbsCurve, parameter: f64) -> Result<Point3, CodecError> {
-    let degree = usize::try_from(curve.degree())
-        .map_err(|_| CodecError::Malformed("V1 curve degree overflow".to_string()))?;
-    let last = curve
-        .pole_count()
-        .checked_sub(1)
-        .ok_or_else(|| CodecError::Malformed("V1 curve has no control points".to_string()))?;
-    let span = if parameter >= curve.knots()[last + 1] {
-        last
-    } else {
-        (degree..=last)
-            .find(|index| {
-                parameter >= curve.knots()[*index] && parameter < curve.knots()[*index + 1]
-            })
-            .ok_or_else(|| {
-                CodecError::Malformed("V1 curve parameter is outside knot domain".to_string())
-            })?
-    };
-    let count = degree.checked_add(1).ok_or_else(|| {
-        CodecError::NotImplemented("Rhino V1 curve degree exceeds address space".to_string())
-    })?;
-
-    let mut values = Vec::new();
-    let poles = curve.pole_rows();
-    for j in 0..count {
-        let index = span - degree + j;
-        let (point, weight) = match poles {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => (points[index], 1.0),
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                (points[index].point, points[index].weight.get())
-            }
-        };
-        values.push([point.x * weight, point.y * weight, point.z * weight, weight]);
-    }
-    for level in 1..=degree {
-        for j in (level..=degree).rev() {
-            let index = span - degree + j;
-            let denominator = curve.knots()[index + degree + 1 - level] - curve.knots()[index];
-            let alpha = if denominator == 0.0 {
-                0.0
-            } else {
-                (parameter - curve.knots()[index]) / denominator
-            };
-            let previous = values[j - 1];
-            for (coordinate, value) in values[j].iter_mut().enumerate() {
-                *value = (1.0 - alpha) * previous[coordinate] + alpha * *value;
-            }
-        }
-    }
-    let value = values[degree];
-    if value[3] == 0.0 || !value[3].is_finite() {
-        return Err(CodecError::Malformed(
-            "V1 curve evaluates with invalid weight".to_string(),
-        ));
-    }
-    Ok(Point3::new(
-        value[0] / value[3],
-        value[1] / value[3],
-        value[2] / value[3],
-    ))
 }
 
 /// Decodes the V1 flat geometry stream.
@@ -2713,25 +2627,15 @@ pub(crate) fn decode_v1(
                 point: point_id,
                 tolerance: None,
             });
-            ir.geometry.shells.push(Shell::with_free_vertex(
-                shell_id.clone(),
-                region_id.clone(),
-                vertex_id,
-            ));
-            ir.geometry.regions.push(Region::new(
-                region_id.clone(),
-                body_id.clone(),
-                vec![shell_id],
-            ));
-            ir.geometry.bodies.push(Body {
-                id: body_id,
-                kind: BodyKind::General,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            ir.geometry.push_wire_body(
+                WireBodyIds {
+                    body: body_id,
+                    region: region_id,
+                    shell: shell_id,
+                },
+                Vec::new(),
+                vec![vertex_id],
+            );
             push_v1_record(
                 ctx,
                 &mut typed_source_records,
@@ -2847,27 +2751,14 @@ pub(crate) fn decode_v1(
                             &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
                             legacy_identity_key(format!("{suffix}.end"))?,
                         );
-                        let degree = usize::try_from(segment.degree()).map_err(|_| {
-                            CodecError::Malformed("V1 curve degree is negative".to_string())
-                        })?;
-                        let parameter_range = [
-                            segment.knots()[degree],
-                            segment.knots()[segment.knots().len() - degree - 1],
-                        ];
-                        let start = evaluate_nurbs(&segment, parameter_range[0])?;
-                        let end = evaluate_nurbs(&segment, parameter_range[1])?;
+                        let parameter_range = curve_domain(&segment)?;
+                        let [start, end] = curve_ends(ctx, &segment)?;
                         ir.geometry.curves.push(Curve {
                             parameter_range: None,
                             id: curve_id.clone(),
                             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment)),
                             source_object: None,
                         });
-                        let start = FinitePoint3::new(start)
-                            .ok_or(Point::NON_FINITE_POSITION)
-                            .map_err(cadmpeg_core::CodecError::malformed)?;
-                        let end = FinitePoint3::new(end)
-                            .ok_or(Point::NON_FINITE_POSITION)
-                            .map_err(cadmpeg_core::CodecError::malformed)?;
                         ir.geometry.points.extend([
                             Point::new(start_point.clone(), start, None),
                             Point::new(end_point.clone(), end, None),
@@ -2897,25 +2788,15 @@ pub(crate) fn decode_v1(
                             )),
                             tolerance: None,
                         });
-                        ir.geometry.shells.push(Shell::with_wire_edge(
-                            shell_id.clone(),
-                            region_id.clone(),
-                            edge_id,
-                        ));
-                        ir.geometry.regions.push(Region::new(
-                            region_id.clone(),
-                            body_id.clone(),
-                            vec![shell_id],
-                        ));
-                        ir.geometry.bodies.push(Body {
-                            id: body_id,
-                            kind: BodyKind::General,
-                            transform: None,
-                            name: None,
-                            color: None,
-                            visible: None,
-                            unstated: None,
-                        });
+                        ir.geometry.push_wire_body(
+                            WireBodyIds {
+                                body: body_id,
+                                region: region_id,
+                                shell: shell_id,
+                            },
+                            vec![edge_id],
+                            Vec::new(),
+                        );
                         decoded_curves += 1;
                     }
                     push_v1_record(
@@ -2945,7 +2826,7 @@ pub(crate) fn decode_v1(
                 }
             }
         } else if matches!(chunk.typecode, TCODE_LEGACY_FAC | TCODE_LEGACY_SHL) && !chunk.short() {
-            match legacy_brep(ctx, data, &chunk, scale).and_then(|brep| {
+            match legacy_brep(data, &chunk, scale).and_then(|brep| {
                 append_legacy_brep(
                     ctx,
                     &mut ir,

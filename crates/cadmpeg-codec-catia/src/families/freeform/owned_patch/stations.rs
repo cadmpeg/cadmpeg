@@ -183,7 +183,7 @@ fn operands(
             },
         )
     };
-    Some([bind(mapping.source_operand)?, bind(mapping.target_operand)?])
+    Some([bind(mapping.target_operand)?, bind(mapping.source_operand)?])
 }
 
 pub(super) fn mapped_range(
@@ -431,7 +431,7 @@ pub(super) fn mapped_circle_endpoint(
             },
         )
     };
-    if bind(mapping.source_operand)? != circle || mapping.target_range.endpoints() != range {
+    if bind(mapping.target_operand)? != circle || mapping.target_range.endpoints() != range {
         return None;
     }
     let station_bytes = payload(bytes, typed(station, 0x06)?)?;
@@ -439,7 +439,7 @@ pub(super) fn mapped_circle_endpoint(
     if station_bytes.first() != Some(&0x83)
         || resolve(station, allocation_reference(station_bytes, &mut at)?)? != map
         || resolve(station, allocation_reference(station_bytes, &mut at)?)?
-            != bind(mapping.target_operand)?
+            != bind(mapping.source_operand)?
         || resolve(station, allocation_reference(station_bytes, &mut at)?)? != circle
     {
         return None;
@@ -486,10 +486,10 @@ pub(super) fn mapped_spline_parameter(
             },
         )
     };
-    if bind(mapping.source_operand)? != curve || mapping.target_range.endpoints() != range {
+    if bind(mapping.target_operand)? != curve || mapping.target_range.endpoints() != range {
         return None;
     }
-    let basis = bind(mapping.target_operand)?;
+    let basis = bind(mapping.source_operand)?;
     let companion_record = records.get(basis)?;
     let companion = owned_pcurve_from_record(bytes, companion_record)?;
     let knots = companion

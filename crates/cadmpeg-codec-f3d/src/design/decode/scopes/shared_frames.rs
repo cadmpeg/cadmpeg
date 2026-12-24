@@ -2,8 +2,8 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
-use crate::bytes::f64s_at;
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::matrix_rows_at;
 use crate::bytes::take_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
@@ -31,16 +31,31 @@ pub(super) fn exact_same_segment_record_reference(bytes: &[u8], at: usize) -> Op
     (cursor == at.checked_add(11)?).then_some((target, u64::try_from(at.checked_add(1)?).ok()?))
 }
 
+/// The start and the paired header of the one record `record_index` that has
+/// `class_tag`, spans `frame_length` bytes and ends at a header with
+/// `paired_class_tag`.
+pub(super) fn exact_record_frame(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    [class_tag, paired_class_tag]: [&str; 2],
+    frame_length: usize,
+) -> Option<(usize, usize)> {
+    let mut candidates = records.frames(record_index).filter(|(start, paired_at)| {
+        Some(*paired_at) == start.checked_add(frame_length)
+            && exact_indexed_header_at(bytes, *start, record_index).as_deref() == Some(class_tag)
+            && exact_indexed_header_at(bytes, *paired_at, record_index).as_deref()
+                == Some(paired_class_tag)
+    });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate)
+}
+
 pub(in crate::design::decode) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    let values = f64s_at::<16>(bytes, at)?;
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    transform.try_into().ok()
+    matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

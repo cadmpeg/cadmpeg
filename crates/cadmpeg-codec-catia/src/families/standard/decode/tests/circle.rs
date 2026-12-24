@@ -140,7 +140,7 @@ fn unknown_standard_circle_carrier_does_not_create_a_sphere_pcurve() {
 #[test]
 fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     use crate::families::standard::decode::edge_geometry::circle_axis_from_carrier;
-    use crate::families::standard::decode::point_on_surface_if_supported;
+    use crate::families::standard::decode::edge_geometry::point_on_surface;
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
@@ -150,20 +150,20 @@ fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     ));
     for axial in [0.0, 1e8, 1e200] {
         assert_eq!(
-            point_on_surface_if_supported(
+            point_on_surface(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 Point3::new(1.0, 0.0, axial),
                 &cylinder
             ),
-            Ok(Some(true))
+            Ok(true)
         );
         assert_eq!(
-            point_on_surface_if_supported(
+            point_on_surface(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 Point3::new(2.0, 0.0, axial),
                 &cylinder
             ),
-            Ok(Some(false))
+            Ok(false)
         );
     }
     let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
@@ -251,6 +251,33 @@ fn numerical_seventh_short_witnessed_arc_retains_its_sweep() {
     assert_eq!(
         range(&geometry, point(0.0), point(0.0), Some(point(1.0))),
         Some([0.0, std::f64::consts::TAU])
+    );
+}
+
+#[test]
+fn a_closed_ellipse_edge_spans_one_turn_from_its_vertex() {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+        )
+        .expect("valid test ellipse"),
+    ));
+    let vertex = Point3::new(0.0, 1.0, 0.0);
+    let witness = Point3::new(0.0, -1.0, 0.0);
+    assert_eq!(
+        crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range(
+            &geometry,
+            vertex,
+            vertex,
+            Some(witness)
+        ),
+        Some([FRAC_PI_2, FRAC_PI_2 + TAU])
     );
 }
 

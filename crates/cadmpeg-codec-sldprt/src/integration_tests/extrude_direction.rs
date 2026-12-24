@@ -579,7 +579,7 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
 #[test]
 fn a_depth_edited_off_its_stored_caps_is_written() {
     use cadmpeg_ir::design::edit::Literal;
-    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+    use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 
     let travel = |ir: &cadmpeg_ir::CadIr| {
         let mut features = ir.design.features.iter();
@@ -599,10 +599,7 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
     let depth = depth.expect("the depth").id.clone();
     let (written, losses) = edit_and_write(decoded, |ir| {
         let value = cadmpeg_ir::scalar::FiniteReal::new(1500.0).expect("a finite depth");
-        let unit = Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).expect("a power"),
-        }]);
+        let unit = Unit::from(UnitSymbol::Mm);
         ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
             .expect("the design edits")
             .set_dimension(&depth, Literal::Number { value, unit })

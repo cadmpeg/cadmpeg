@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{build_edge_curve, edge_curve, two_plane_native_support};
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
 use crate::families::standard::decode::edge_geometry::standard_spline_line;
-use crate::families::standard::decode::tests::{
-    assert_entity_refusal, ir_with_points, surface_id, test_surface,
-};
 use crate::families::standard::decode::StandardEdgeSupport;
 use crate::families::standard::decode::CYLINDER_CYLINDER_CONIC_TOLERANCE;
 use crate::families::standard::decode::CYLINDER_PLANE_CONIC_TOLERANCE;
 use crate::families::standard::decode::SPHERE_SECTION_ENDPOINT_TOLERANCE;
 use crate::families::standard::records::StandardCurveGeometry;
 use crate::families::standard::records::StandardCurveSupport;
-use crate::test_support::test_geometry::{cylinder, plane};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::RollingBallJetDerivative;
 use cadmpeg_ir::geometry::blends::RollingBallJetSite;
@@ -150,69 +145,89 @@ fn standard_planar_spline_edge_solves_line_and_retains_intersection_construction
     assert_eq!(context.parameter_range().endpoints(), [0.0, 3.0]);
 }
 
-/// Builds the spline edge between `points` on the two surfaces and returns the unbounded
-/// carrier that the route derives for it.
-#[track_caller]
-fn derived_intersection_carrier(
-    points: [Point3; 2],
-    surfaces: [(&str, SurfaceGeometry); 2],
-) -> SolvedCurveGeometry {
-    let mut ir = ir_with_points("point-", &points);
-    let mut faces = Vec::new();
-    for (index, (key, geometry)) in surfaces.into_iter().enumerate() {
-        faces.push((surface_id(key), false, index));
-        ir.geometry.surfaces.push(test_surface(key, geometry));
-    }
+#[test]
+fn standard_sphere_plane_spline_edge_derives_unbounded_circle_carrier() {
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let section_radius = 3.0_f64.sqrt();
+    ir.geometry.points.extend(
+        [
+            Point3::new(1.0 + section_radius, 3.0, 3.0),
+            Point3::new(1.0 - section_radius, 3.0, 3.0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, position)| {
+            Point::new(
+                PointId::mint(format!("catia:test:point#point-{index}")).expect("identity grammar"),
+                cadmpeg_ir::units::FinitePoint3::new(position)
+                    .expect("a finite position is a point"),
+                None,
+            )
+        }),
+    );
+    let sphere_id =
+        SurfaceId::mint("catia:test:surface#sphere".to_string()).expect("identity grammar");
+    let plane_id =
+        SurfaceId::mint("catia:test:surface#plane".to_string()).expect("identity grammar");
+    ir.geometry.surfaces.extend([
+        Surface {
+            id: sphere_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+                    Point3::new(1.0, 2.0, 3.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    2.0,
+                )
+                .expect("valid SphereSurface fixture"),
+            )),
+            source_object: None,
+        },
+        Surface {
+            id: plane_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(1.0, 3.0, 3.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("valid PlaneSurface fixture"),
+            )),
+            source_object: None,
+        },
+    ]);
     let support = StandardCurveSupport {
         pos: 12,
         tag: 7,
         faces: [0, 1],
         geometry: StandardCurveGeometry::Bspline,
     };
-    let (id, range) = edge_curve(&mut ir, &faces, &support, None, None);
+    let (id, range) = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut annotations,
+                bindings: &[(sphere_id.clone(), false, 0), (plane_id.clone(), false, 1)],
+                surface_indices: &HashMap::from([(sphere_id, 0), (plane_id, 1)]),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: None,
+                limit_curve: None,
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        )
+    })
+    .expect("valid source object identity");
     let id = id.expect("spline support identifies a curve carrier");
     assert_eq!(range, None);
-    assert_eq!(ir.geometry.curves[0].id, id);
-    assert!(ir.geometry.procedural_curves.is_empty());
-    ir.geometry.curves[0]
-        .geometry
-        .solved()
-        .cloned()
-        .expect("solved carrier")
-}
-
-#[test]
-fn standard_sphere_plane_spline_edge_derives_unbounded_circle_carrier() {
-    let section_radius = 3.0_f64.sqrt();
-    let carrier = derived_intersection_carrier(
-        [
-            Point3::new(1.0 + section_radius, 3.0, 3.0),
-            Point3::new(1.0 - section_radius, 3.0, 3.0),
-        ],
-        [
-            (
-                "sphere",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                    cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                        Point3::new(1.0, 2.0, 3.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        2.0,
-                    )
-                    .expect("valid SphereSurface fixture"),
-                )),
-            ),
-            (
-                "plane",
-                plane(
-                    Point3::new(1.0, 3.0, 3.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ),
-            ),
-        ],
-    );
-    let SolvedCurveGeometry::Circle(circle_curve) = carrier else {
+    let Some(SolvedCurveGeometry::Circle(circle_curve)) = ir.geometry.curves[0].geometry.solved()
+    else {
         panic!("sphere-plane spline did not derive a circle");
     };
     let center = circle_curve.center().get();
@@ -221,37 +236,96 @@ fn standard_sphere_plane_spline_edge_derives_unbounded_circle_carrier() {
     assert!(center.distance(Point3::new(1.0, 3.0, 3.0)) <= SPHERE_SECTION_ENDPOINT_TOLERANCE);
     assert!(axis.cross(Vector3::new(0.0, 1.0, 0.0)).norm() <= SPHERE_SECTION_ENDPOINT_TOLERANCE);
     assert!((radius - section_radius).abs() <= SPHERE_SECTION_ENDPOINT_TOLERANCE);
+    assert_eq!(ir.geometry.curves[0].id, id);
+    assert!(ir.geometry.procedural_curves.is_empty());
 }
 
 #[test]
 fn standard_cylinder_plane_spline_edge_derives_ellipse_carrier() {
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
     let sqrt_three = 3.0_f64.sqrt();
-    let carrier = derived_intersection_carrier(
+    ir.geometry.points.extend(
         [
             Point3::new(0.0, -2.0 / sqrt_three, -2.0),
             Point3::new(0.0, 2.0 / sqrt_three, 2.0),
-        ],
-        [
-            (
-                "cylinder",
-                cylinder(
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, position)| {
+            Point::new(
+                PointId::mint(format!("catia:test:point#point-{index}")).expect("identity grammar"),
+                cadmpeg_ir::units::FinitePoint3::new(position)
+                    .expect("a finite position is a point"),
+                None,
+            )
+        }),
+    );
+    let cylinder_id =
+        SurfaceId::mint("catia:test:surface#cylinder".to_string()).expect("identity grammar");
+    let plane_id =
+        SurfaceId::mint("catia:test:surface#plane".to_string()).expect("identity grammar");
+    ir.geometry.surfaces.extend([
+        Surface {
+            id: cylinder_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 1.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
                     2.0,
-                ),
-            ),
-            (
-                "plane",
-                plane(
+                )
+                .expect("valid CylinderSurface fixture"),
+            )),
+            source_object: None,
+        },
+        Surface {
+            id: plane_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, sqrt_three / 2.0, -0.5),
                     Vector3::new(1.0, 0.0, 0.0),
-                ),
-            ),
-        ],
-    );
-    let SolvedCurveGeometry::Ellipse(ellipse_curve) = carrier else {
+                )
+                .expect("valid PlaneSurface fixture"),
+            )),
+            source_object: None,
+        },
+    ]);
+    let support = StandardCurveSupport {
+        pos: 12,
+        tag: 7,
+        faces: [0, 1],
+        geometry: StandardCurveGeometry::Bspline,
+    };
+    let (id, range) = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut annotations,
+                bindings: &[
+                    (cylinder_id.clone(), false, 0),
+                    (plane_id.clone(), false, 1),
+                ],
+                surface_indices: &HashMap::from([(cylinder_id, 0), (plane_id, 1)]),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: None,
+                limit_curve: None,
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        )
+    })
+    .expect("valid source object identity");
+    let id = id.expect("spline support identifies a curve carrier");
+    assert_eq!(range, None);
+    let Some(SolvedCurveGeometry::Ellipse(ellipse_curve)) = ir.geometry.curves[0].geometry.solved()
+    else {
         panic!("cylinder-plane spline did not derive an ellipse");
     };
     let center = ellipse_curve.center().get();
@@ -272,21 +346,91 @@ fn standard_cylinder_plane_spline_edge_derives_ellipse_carrier() {
     );
     assert!((major_radius - 4.0 / sqrt_three).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE);
     assert!((minor_radius - 2.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE);
+    assert_eq!(ir.geometry.curves[0].id, id);
+    assert!(ir.geometry.procedural_curves.is_empty());
 }
 
 #[test]
 fn standard_equal_perpendicular_cylinders_select_one_ellipse_branch() {
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    let x = Vector3::new(1.0, 0.0, 0.0);
-    let z = Vector3::new(0.0, 0.0, 1.0);
-    let carrier = derived_intersection_carrier(
-        [Point3::new(2.0, 0.0, 2.0), Point3::new(-2.0, 0.0, -2.0)],
-        [
-            ("first-cylinder", cylinder(origin, z, x, 2.0)),
-            ("second-cylinder", cylinder(origin, x, z, 2.0)),
-        ],
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    ir.geometry.points.extend(
+        [Point3::new(2.0, 0.0, 2.0), Point3::new(-2.0, 0.0, -2.0)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, position)| {
+                Point::new(
+                    PointId::mint(format!("catia:test:point#point-{index}"))
+                        .expect("identity grammar"),
+                    cadmpeg_ir::units::FinitePoint3::new(position)
+                        .expect("a finite position is a point"),
+                    None,
+                )
+            }),
     );
-    let SolvedCurveGeometry::Ellipse(ellipse_curve) = carrier else {
+    let first_id =
+        SurfaceId::mint("catia:test:surface#first-cylinder".to_string()).expect("identity grammar");
+    let second_id = SurfaceId::mint("catia:test:surface#second-cylinder".to_string())
+        .expect("identity grammar");
+    ir.geometry.surfaces.extend([
+        Surface {
+            id: first_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    2.0,
+                )
+                .expect("valid CylinderSurface fixture"),
+            )),
+            source_object: None,
+        },
+        Surface {
+            id: second_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    2.0,
+                )
+                .expect("valid CylinderSurface fixture"),
+            )),
+            source_object: None,
+        },
+    ]);
+    let support = StandardCurveSupport {
+        pos: 12,
+        tag: 7,
+        faces: [0, 1],
+        geometry: StandardCurveGeometry::Bspline,
+    };
+    let (id, range) = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut annotations,
+                bindings: &[(first_id.clone(), false, 0), (second_id.clone(), false, 1)],
+                surface_indices: &HashMap::from([(first_id, 0), (second_id, 1)]),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: None,
+                limit_curve: None,
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        )
+    })
+    .expect("valid source object identity");
+    let id = id.expect("spline support identifies a curve carrier");
+    assert_eq!(range, None);
+    let Some(SolvedCurveGeometry::Ellipse(ellipse_curve)) = ir.geometry.curves[0].geometry.solved()
+    else {
         panic!("perpendicular cylinders did not select an ellipse branch");
     };
     let center = ellipse_curve.center().get();
@@ -308,6 +452,8 @@ fn standard_equal_perpendicular_cylinders_select_one_ellipse_branch() {
     );
     assert!((major_radius - 2.0 * 2.0_f64.sqrt()).abs() <= CYLINDER_CYLINDER_CONIC_TOLERANCE);
     assert!((minor_radius - 2.0).abs() <= CYLINDER_CYLINDER_CONIC_TOLERANCE);
+    assert_eq!(ir.geometry.curves[0].id, id);
+    assert!(ir.geometry.procedural_curves.is_empty());
 }
 
 #[test]
@@ -390,6 +536,7 @@ fn standard_spline_retains_a_procedural_rolling_ball_support() {
                 definition: Box::new(rolling_ball_definition.clone()),
             },
         ],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [2.0, 5.0],
     };
@@ -435,19 +582,80 @@ fn standard_spline_retains_a_procedural_rolling_ball_support() {
 
 #[test]
 fn standard_intersection_entity_limit_refuses_before_procedural_curve_creation() {
-    let carrier = |height| {
-        plane(
-            Point3::new(0.0, 0.0, height),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
+    let mut ir = CadIr::empty();
+    ir.geometry.points.extend(
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, position)| {
+                Point::new(
+                    PointId::mint(format!("catia:test:point#point-{index}"))
+                        .expect("identity grammar"),
+                    cadmpeg_ir::units::FinitePoint3::new(position)
+                        .expect("a finite position is a point"),
+                    None,
+                )
+            }),
+    );
+    let support = StandardCurveSupport {
+        pos: 12,
+        tag: 40,
+        faces: [0, 0],
+        geometry: StandardCurveGeometry::Bspline,
     };
-    let (mut ir, support, native) = two_plane_native_support([carrier(0.0), carrier(1.0)]);
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .expect("valid LinePcurve fixture"),
+    );
+    let carrier = |height| {
+        crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, height),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("valid PlaneSurface fixture"),
+            ),
+        ))
+    };
+    let native = StandardEdgeSupport {
+        surface_object_ids: [20, 21],
+        carriers: [carrier(0.0), carrier(1.0)],
+        charts: <[_; 2]>::default(),
+        pcurves: [pcurve.clone(), pcurve],
+        parameter_range: [2.0, 5.0],
+    };
     crate::test_support::with_entity_limit(3, |ctx| {
-        assert_entity_refusal(
-            &build_edge_curve(ctx, &mut ir, &[], &support, Some(&native), None),
-            3,
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut AnnotationBuilder::new(),
+                bindings: &[],
+                surface_indices: &HashMap::new(),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: Some(&native),
+                limit_curve: None,
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        ) else {
+            panic!("intersection construction must exceed the three-entity limit");
+        };
+        assert_eq!(
+            limit.dimension,
+            cadmpeg_core::decode::ResourceDimension::Entities
         );
+        assert_eq!(limit.used, 3);
+        assert_eq!(limit.operation, "admit CATIA family model entity");
     });
     assert_eq!(ir.geometry.curves.len(), 1);
     assert_eq!(ir.geometry.surfaces.len(), 2);

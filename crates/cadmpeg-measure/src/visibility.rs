@@ -7,6 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::CadIr;
@@ -91,6 +92,7 @@ pub(crate) fn bodies<'ir>(
                 .map(|definition| (*definition, Vec::new())),
         );
     }
+    let display = DisplayIndex::of(ir);
     let mut out = HashMap::new();
     while let Some((definition, path)) = pending.pop() {
         ctx.charge_entities(1, "measure visibility instance")?;
@@ -100,12 +102,16 @@ pub(crate) fn bodies<'ir>(
                 continue;
             }
             ctx.charge_entities(1, "measure visibility body")?;
-            let target = InstanceTarget {
-                entity: AppearanceTarget::Body(body.clone()),
-                path: (!path.0.is_empty()).then(|| path.clone()),
-                state: None,
+            let visible = if path.0.is_empty() {
+                Some(display.is_shown(body))
+            } else {
+                let target = InstanceTarget {
+                    entity: AppearanceTarget::Body(body.clone()),
+                    path: Some(path.clone()),
+                    state: None,
+                };
+                ir.effective_visibility(&target).ok()
             };
-            let visible = ir.effective_visibility(&target).ok();
             out.entry(body.as_str())
                 .and_modify(|held| *held = either(*held, visible))
                 .or_insert(visible);
@@ -133,12 +139,8 @@ pub(crate) fn bodies<'ir>(
         }
     }
     for body in &ir.geometry.bodies {
-        out.entry(body.id.as_str()).or_insert_with(|| {
-            ir.effective_visibility(&InstanceTarget::new(AppearanceTarget::Body(
-                body.id.clone(),
-            )))
-            .ok()
-        });
+        out.entry(body.id.as_str())
+            .or_insert_with(|| Some(display.is_shown(&body.id)));
     }
     Ok(out)
 }

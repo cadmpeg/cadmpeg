@@ -11,11 +11,11 @@
 
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputRole, Relation, ScalarDimension, Subject,
+    kinds, Construction, ConstructionInput, FrameValue, InputRole, Relation, ScalarDimension,
+    Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -46,7 +46,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, Ordered, PickTarget, PrincipalEntity, Selection, Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroReal, PositiveReal, SlopeAngle};
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
@@ -55,15 +57,12 @@ use super::names;
 use super::sketch::{self, Frame, V3};
 use super::SketchUse;
 
-/// How far from a full turn a circular pattern's total angle may round
-/// and still spread its copies evenly around.
-const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 /// How far a draft pull direction may stray from the neutral plane normal
 /// and still count as its pull frame.
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
-/// How small the squared sine between a coil axis and +x may be before the
-/// axis counts as along x, whose start direction is then perpendicular.
-const COIL_AXIS_ALONG_X: f64 = 1.0e-12;
+/// How small the sine between a coil axis and +x may be before the axis
+/// counts as along x, whose start direction is then perpendicular.
+const COIL_AXIS_ALONG_X: f64 = 1.0e-6;
 
 /// The model state an operation reads.
 pub(super) struct Inputs<'i> {
@@ -117,14 +116,6 @@ fn length(scope: &Scope, value: Option<&Value>) -> Option<f64> {
 fn unit(vector: V3) -> Option<V3> {
     let norm = sketch::dot(vector, vector).sqrt();
     (norm.is_finite() && norm > 0.0).then(|| vector.map(|component| component / norm))
-}
-
-fn count(scope: &Scope, value: Option<&Value>) -> Option<u32> {
-    let count = scope.eval_json(value?, Kind::Unitless)?.round();
-    if !(1.0..=f64::from(u32::MAX)).contains(&count) {
-        return None;
-    }
-    format!("{count:.0}").parse().ok()
 }
 
 impl Inputs<'_> {
@@ -716,8 +707,8 @@ impl Inputs<'_> {
         };
         Some(LinearRun {
             direction: make::direction(direction)?,
-            run: PatternRun {
-                spacing: Spacing::Pitch {
+            run: PatternRun::new(
+                Spacing::Pitch {
                     count: Some(super::bind::count_dimension(
                         self.scope,
                         count_expr,
@@ -725,7 +716,7 @@ impl Inputs<'_> {
                     )?),
                     pitch: Some(pitch),
                 },
-                sides: Some(if alignment == "center" {
+                Some(if alignment == "center" {
                     RunSides::Symmetric {
                         count: Some(SymmetricMeasure::PerSide),
                         extent: None,
@@ -733,9 +724,7 @@ impl Inputs<'_> {
                 } else {
                     RunSides::One
                 }),
-                seed: None,
-                increments: Vec::new(),
-            },
+            ),
         })
     }
 
@@ -746,10 +735,11 @@ impl Inputs<'_> {
         } else {
             None
         };
+        let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
         Some(PatternLayout::Linear(LinearLayout {
             first,
             second,
-            seed_only: None,
+            seed_only,
         }))
     }
 
@@ -761,82 +751,43 @@ impl Inputs<'_> {
     fn circular(&self, pattern: &Value) -> Option<PatternLayout> {
         let origin = sketch::point(pattern.get("origin"), self.scope)?;
         let mut axis = unit(sketch::numbers3(pattern.get("axis"))?)?;
-        let count = count(self.scope, pattern.get("count"))?;
-        let total = self.scope.eval_json(pattern.get("angle")?, Kind::Angle)?;
-        let steps = f64::from(count) - 1.0;
-        let full = (total.abs() - TAU).abs() < FULL_TURN_ROUNDING;
-        let step = if full {
-            total / f64::from(count)
-        } else if steps > 0.0 {
-            total / steps
-        } else {
-            0.0
-        };
-        let reversed = pattern.get("reversed").and_then(Value::as_bool) == Some(true);
-        let (mut spacing, sides) = match pattern.get("alignment").and_then(Value::as_str) {
-            None | Some("right" | "left") => {
-                let left = pattern.get("alignment").and_then(Value::as_str) == Some("left");
-                if (step < 0.0) != (left != reversed) {
-                    axis = axis.map(|component| -component);
-                }
-                (
-                    Spacing::Pitch {
-                        count: Some(Dimension::Literal(count)),
-                        pitch: Some(make::angle(step.abs())?),
-                    },
-                    RunSides::One,
-                )
-            }
+        let count = super::bind::count_dimension(self.scope, pattern.get("count")?, self.integers)?;
+        let angle = pattern.get("angle")?;
+        let total = self.scope.eval_json(angle, Kind::Angle)?;
+        let (left, sides) = match pattern.get("alignment").and_then(Value::as_str) {
+            None | Some("right") => (false, RunSides::One),
+            Some("left") => (true, RunSides::One),
             // The copies alternate about the seed, the first on the positive
             // side.
-            Some("center") => {
-                if (step < 0.0) != reversed {
-                    axis = axis.map(|component| -component);
-                }
-                (
-                    Spacing::Pitch {
-                        count: Some(Dimension::Literal(count)),
-                        pitch: Some(make::angle(step.abs())?),
-                    },
-                    RunSides::Symmetric {
-                        count: Some(SymmetricMeasure::Total),
-                        extent: None,
-                    },
-                )
-            }
+            Some("center") => (
+                false,
+                RunSides::Symmetric {
+                    count: Some(SymmetricMeasure::Total),
+                    extent: Some(SymmetricMeasure::Total),
+                },
+            ),
             Some(_) => return None,
         };
-        // The writer emits a parameter from a span or a full-turn fit. A
-        // pitch is only written when both the count and the angle are literals,
-        // which is the form a literal pattern already has. A centered run is
-        // not one-sided, so it keeps that pitch.
-        if matches!(sides, RunSides::One) && total >= 0.0 {
-            if let Some(count_dim) =
-                super::bind::count_dimension(self.scope, pattern.get("count")?, self.integers)
-            {
-                let angle = super::bind::angle_link(self.scope, pattern.get("angle")?);
-                if matches!(count_dim, Dimension::Parameter(_)) || angle.is_some() {
-                    spacing = if angle.is_none() && full {
-                        Spacing::Fit {
-                            count: Some(count_dim),
-                        }
-                    } else {
-                        Spacing::Span {
-                            count: Some(count_dim),
-                            span: Some(angle.or_else(|| make::angle(total))?),
-                        }
-                    };
-                }
-            }
+        let reversed = pattern.get("reversed").and_then(Value::as_bool) == Some(true);
+        if (total < 0.0) != (left != reversed) {
+            axis = axis.map(|component| -component);
         }
+        // The axis carries the sign of a negative angle, so its span is the
+        // literal magnitude and binds no parameter.
+        let span = if total < 0.0 {
+            make::angle(-total)?
+        } else {
+            super::bind::angle_link(self.scope, angle).or_else(|| make::angle(total))?
+        };
         Some(PatternLayout::Circular(CircularLayout {
             axis: make::axis(origin, axis)?,
-            angular: PatternRun {
-                spacing,
-                sides: Some(sides),
-                seed: None,
-                increments: Vec::new(),
-            },
+            angular: PatternRun::new(
+                Spacing::Span {
+                    count: Some(count),
+                    span: Some(span),
+                },
+                Some(sides),
+            ),
             radial: None,
             orientation: None,
         }))
@@ -896,12 +847,7 @@ impl Inputs<'_> {
         };
         Some(PatternLayout::Path {
             path: self.path_curves(pattern)?,
-            run: PatternRun {
-                spacing,
-                sides: Some(RunSides::One),
-                seed: None,
-                increments: Vec::new(),
-            },
+            run: PatternRun::new(spacing, Some(RunSides::One)),
             orientation: None,
         })
     }
@@ -1002,7 +948,7 @@ impl Inputs<'_> {
         if record.get("sketch").is_some_and(|sketch| !sketch.is_null()) {
             return None;
         }
-        let axis = unit(sketch::numbers3(record.get("axis")).unwrap_or([0.0, 0.0, 1.0]))?;
+        let axis = make::unit3(sketch::numbers3(record.get("axis")).unwrap_or([0.0, 0.0, 1.0]))?;
         let base = sketch::point(record.get("base"), self.scope)?;
         let size = make::positive(length(self.scope, record.get("section_size"))?)?;
         let diameter = make::positive(length(self.scope, record.get("diameter"))?)?;
@@ -1015,20 +961,15 @@ impl Inputs<'_> {
             None | Some(Value::Null) => 0.0,
             Some(angle) => self.scope.eval_json(angle, Kind::Angle)?,
         };
-        let along = sketch::dot([1.0, 0.0, 0.0], axis);
-        let x0 = unit([1.0 - axis[0] * along, -axis[1] * along, -axis[2] * along])
-            .filter(|_| {
-                sketch::dot(cross(axis, [1.0, 0.0, 0.0]), cross(axis, [1.0, 0.0, 0.0]))
-                    > COIL_AXIS_ALONG_X
-            })
-            .or_else(|| unit(cross(axis, [0.0, 1.0, 0.0])))?;
-        let turned = cross(axis, x0);
-        let (sin, cos) = (start.portable_sin(), start.portable_cos());
-        let radial = [
-            x0[0] * cos + turned[0] * sin,
-            x0[1] * cos + turned[1] * sin,
-            x0[2] * cos + turned[2] * sin,
-        ];
+        let toward_x = axis.perpendicular_part(Vector3::new(1.0, 0.0, 0.0));
+        let unturned = if toward_x.norm() > COIL_AXIS_ALONG_X {
+            toward_x
+        } else {
+            axis.as_raw().cross(Vector3::new(0.0, 1.0, 0.0))
+        }
+        .unit()?;
+        let turned = axis.as_raw().cross(unturned);
+        let radial = unturned.scale(start.portable_cos()) + turned.scale(start.portable_sin());
         let shape = match record.get("section").and_then(Value::as_str) {
             None | Some("circular") => SectionShape::Circle {
                 diameter: Some(size),
@@ -1049,7 +990,11 @@ impl Inputs<'_> {
         };
         let output = make::output(record, self.bodies);
         // The helix starts on the frame's x axis.
-        let placed = make::frame(make::frame_of(base, radial, axis)?);
+        let placed = make::frame(FrameValue::from_axes(
+            make::point3(base)?,
+            axis,
+            UnitVector3::normalized(radial)?,
+        )?);
         Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
             section: HelicalSection::Generated {
                 shape,

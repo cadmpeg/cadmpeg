@@ -5,12 +5,38 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 
+use crate::design::decode::meta::registers_other_component;
 use crate::history_records::AsmHistory;
 use crate::ids::native_stream;
 use crate::records::bodies::DesignBodyBinding;
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
+
+/// The component of `naming_spaces` in the stream of the scope `id`, where all
+/// are those of one component.
+fn bound_component(naming_spaces: &[DesignComponentNamingSpace], id: &str) -> Option<u64> {
+    let mut components = naming_spaces
+        .iter()
+        .filter(|space| native_stream(&space.id) == native_stream(id))
+        .map(|space| space.component_record_index);
+    let first = components.next()?;
+    components
+        .all(|component| component == first)
+        .then_some(first)
+}
+
+/// The bound component of the stream of the scope `id`, where the stream
+/// registers no other component in `types`.
+pub(crate) fn sole_component(
+    naming_spaces: &[DesignComponentNamingSpace],
+    types: &[SegmentType],
+    id: &str,
+) -> Option<u64> {
+    let component = bound_component(naming_spaces, id)?;
+    (!registers_other_component(types, native_stream(id)?, component)).then_some(component)
+}
 
 /// Result of following one scope's preceding state through internal scopes.
 pub(crate) enum ScopeHistoryPredecessor<'a> {
@@ -43,6 +69,7 @@ impl<'a> ScopeHistoryGraph<'a> {
         edge_recipes: crate::history::edge_recipe_scope::Sources<'_>,
         component_naming_spaces: &[DesignComponentNamingSpace],
         histories: &[AsmHistory],
+        timelines: &[crate::records::entity_header::DesignFeatureTimeline],
     ) -> Self {
         let binding = if histories.is_empty() {
             ScopeHistoryBinding::Absent
@@ -53,6 +80,7 @@ impl<'a> ScopeHistoryGraph<'a> {
                 body_recipe_operands,
                 edge_recipes,
                 histories,
+                timelines,
                 &mut Vec::new(),
             ))
         };

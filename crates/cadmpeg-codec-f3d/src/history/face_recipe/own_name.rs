@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Select the face that the first prefix operand of a bounded-face recipe
+//! names, for a recipe whose nodes bind no complete boundary.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+
+use super::{FaceRecipeIndex, Lanes};
+use crate::design::decode::dimension_frames::is_standard_recipe_reference_frame;
+use crate::history::body_closures::stable_ref;
+use crate::history::face_resolution::effective_faces;
+use crate::history_records::AsmHistoricalTopology;
+use crate::records::dimensions::DesignRecipeReference;
+use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use crate::records::topology::face::DesignFaceOperand;
+
+/// A persistent name of the recipe's own face.
+struct OwnName<'a> {
+    token_offset: u64,
+    token: &'a str,
+    token_integer: u32,
+    discriminator: u32,
+    design_references: Vec<i64>,
+}
+
+/// What a face that carries a name of the recipe's own face agrees with.
+struct NamedFace {
+    slot: i64,
+    /// The recipe nodes that bind an edge of the face.
+    nodes: BTreeSet<usize>,
+    /// The stored names that a tag group of the face repeats in full.
+    names: BTreeSet<usize>,
+}
+
+impl NamedFace {
+    /// Whether this face agrees with everything that `other` agrees with, and
+    /// with more.
+    fn outranks(&self, other: &Self) -> bool {
+        self.nodes.is_superset(&other.nodes)
+            && self.names.is_superset(&other.names)
+            && (self.nodes != other.nodes || self.names != other.names)
+    }
+}
+
+/// The first prefix operand of a counted recipe, which names the recipe's own
+/// face.
+struct OwnOperand<'a> {
+    references: Vec<&'a DesignRecipeReference>,
+    /// By node, the prefix operand that names the face across its edge.
+    across: Vec<usize>,
+}
+
+impl<'a> OwnOperand<'a> {
+    /// The first prefix operand of `operand`, where its prefix is standard and
+    /// every node counts that operand as one of its two faces.
+    fn read(operand: &'a DesignFaceOperand) -> Option<Self> {
+        if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
+            return None;
+        }
+        let (ordinals, nodes) = FaceRecipeIndex::counted(operand)?;
+        let across = nodes
+            .iter()
+            .map(|node| match [node.root, node.prelude[0]] {
+                [0, other] | [other, 0] => usize::try_from(other).ok(),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let references = operand
+            .recipe_references
+            .iter()
+            .zip(ordinals)
+            .filter(|(_, ordinal)| *ordinal == 0)
+            .map(|(reference, _)| reference)
+            .collect();
+        Some(Self { references, across })
+    }
+
+    /// The faces that carry a name of the operand.
+    fn faces(&self) -> impl Iterator<Item = &'a cadmpeg_ir::ids::FaceId> + '_ {
+        self.references
+            .iter()
+            .filter(|reference| reference.design_reference >= 0)
+            .flat_map(|reference| effective_faces(reference))
+    }
+}
+
+/// The faces of `topology` that carry a name of the own face of the recipe of
+/// `operand`.
+pub(in crate::history) fn named_faces(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+) -> BTreeSet<i64> {
+    let Some(own) = OwnOperand::read(operand) else {
+        return BTreeSet::new();
+    };
+    crate::history::selection::faces_in_topology(own.faces(), topology)
+        .iter()
+        .filter_map(|face| stable_ref(face.as_str()))
+        .collect()
+}
+
+fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
+    let mut names = Vec::<OwnName<'a>>::new();
+    for reference in references {
+        match names.last_mut() {
+            Some(name) if name.token_offset == reference.token_offset => {
+                name.design_references.push(reference.design_reference);
+            }
+            _ => names.push(OwnName {
+                token_offset: reference.token_offset,
+                token: &reference.token,
+                token_integer: reference.token_integer,
+                discriminator: reference.discriminator,
+                design_references: vec![reference.design_reference],
+            }),
+        }
+    }
+    names
+}
+
+/// The names of `names` that the tag groups of each face of `faces`
+/// repeat in full.
+fn carried_names(
+    faces: &BTreeSet<i64>,
+    names: &[OwnName<'_>],
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<BTreeMap<i64, BTreeSet<usize>>, BudgetExhausted> {
+    let tags = &topology.persistent_subentity_tags;
+    if !work.charge_by(tags.len()) {
+        return Err(BudgetExhausted);
+    }
+    let mut carried = BTreeMap::<i64, BTreeSet<usize>>::new();
+    for tag in tags {
+        if tag.entity_kind != AsmHistoricalEntityKind::Face || !faces.contains(&tag.entity_ref) {
+            continue;
+        }
+        if !work.charge_by(names.len()) {
+            return Err(BudgetExhausted);
+        }
+        for (ordinal, name) in names.iter().enumerate() {
+            if tag.token.as_ref() == name.token
+                && tag.token_integer == name.token_integer
+                && tag.discriminator == name.discriminator
+                && tag.design_references.as_ref() == name.design_references.as_slice()
+            {
+                carried.entry(tag.entity_ref).or_default().insert(ordinal);
+            }
+        }
+    }
+    Ok(carried)
+}
+
+/// By node, the faces that the prefix operand across its edge names.
+fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a BTreeSet<i64>> {
+    own.across
+        .iter()
+        .filter_map(|&ordinal| lanes.get(ordinal))
+        .collect()
+}
+
+impl FaceRecipeIndex {
+    /// The one face of `topology` that the first prefix operand of `operand`
+    /// names, where every node counts that operand as one of its two faces.
+    ///
+    /// Of several named faces, the one that outranks every other is selected.
+    /// A face that no node binds an edge of, and that repeats no stored name in
+    /// full, is not selected.
+    pub(in crate::history) fn resolve_own_name(
+        &self,
+        operand: &DesignFaceOperand,
+        topology: &AsmHistoricalTopology,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        let Some(own) = OwnOperand::read(operand) else {
+            return Ok(None);
+        };
+        let Some(recipe) = self.prepare(operand, Lanes::Any) else {
+            return Ok(None);
+        };
+        let unreadable = own.faces().any(|face| {
+            stable_ref(face.as_str()).is_none_or(|slot| !self.boundaries.contains_key(&slot))
+        });
+        let Some(named) = recipe.lanes.first().filter(|_| !unreadable) else {
+            return Ok(None);
+        };
+        let neighbors = lanes_across(&own, &recipe.lanes);
+        let mut carried = carried_names(named, &own_names(&own.references), topology, work)?;
+        let mut faces = Vec::with_capacity(named.len());
+        for &slot in named {
+            faces.push(NamedFace {
+                slot,
+                nodes: self.bound_nodes(slot, &neighbors, work)?,
+                names: carried.remove(&slot).unwrap_or_default(),
+            });
+        }
+        let Some(best) = faces
+            .iter()
+            .reduce(|best, face| if face.outranks(best) { face } else { best })
+        else {
+            return Ok(None);
+        };
+        let unique = faces
+            .iter()
+            .all(|face| face.slot == best.slot || best.outranks(face));
+        Ok((unique && !(best.nodes.is_empty() && best.names.is_empty())).then_some(best.slot))
+    }
+
+    /// The faces of `named`, faces that carry a name of the own face of the
+    /// recipe of `operand`, that the most nodes bind an edge of.
+    pub(in crate::history) fn closest_named_faces(
+        &self,
+        operand: &DesignFaceOperand,
+        named: &BTreeSet<i64>,
+        work: &WorkBudget,
+    ) -> Result<Vec<i64>, BudgetExhausted> {
+        let Some((own, recipe)) = OwnOperand::read(operand).zip(self.prepare(operand, Lanes::Any))
+        else {
+            return Ok(Vec::new());
+        };
+        let neighbors = lanes_across(&own, &recipe.lanes);
+        let mut closest = Vec::new();
+        let mut most = 0;
+        for &face in named {
+            let count = self.bound_nodes(face, &neighbors, work)?.len();
+            if count > most {
+                most = count;
+                closest.clear();
+            }
+            if count == most {
+                closest.push(face);
+            }
+        }
+        Ok(closest)
+    }
+
+    /// The nodes whose other face, one of `neighbors`, shares an edge with
+    /// `face`.
+    fn bound_nodes(
+        &self,
+        face: i64,
+        neighbors: &[&BTreeSet<i64>],
+        work: &WorkBudget,
+    ) -> Result<BTreeSet<usize>, BudgetExhausted> {
+        let edges = self.boundaries.get(&face).map_or(&[][..], Vec::as_slice);
+        if !work.charge_by(edges.len()) {
+            return Err(BudgetExhausted);
+        }
+        let mut around = BTreeSet::new();
+        for edge in edges {
+            if let Some([left, right]) = self.edge_faces.get(edge).map(Vec::as_slice) {
+                around.insert(if *left == face { *right } else { *left });
+            }
+        }
+        let mut nodes = BTreeSet::new();
+        for (ordinal, lane) in neighbors.iter().enumerate() {
+            if !work.charge_by(around.len()) || !work.charge_by(lane.len()) {
+                return Err(BudgetExhausted);
+            }
+            if !around.is_disjoint(lane) {
+                nodes.insert(ordinal);
+            }
+        }
+        Ok(nodes)
+    }
+}

@@ -15,7 +15,7 @@ use crate::test_support::test_container::{
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
-    outer_container_object_graph_catpart, separator_head, standard_catpart_with_catalog,
+    outer_container_object_graph_catpart, standard_catpart_with_catalog,
     standard_catpart_with_object_graph, standard_catpart_with_value_block, value_block_stream,
 };
 
@@ -45,6 +45,8 @@ fn native_finjpl_segment_retains_its_bytes() {
         crate::native::CatiaNative::decode_with_record_sources(
             ctx,
             &bytes,
+            &crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &[], None)?,
+            &[],
             &[],
             &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
@@ -78,26 +80,31 @@ fn native_namespace_retains_summary_preview_bytes() {
 }
 
 #[test]
-fn native_value_blocks_distinguish_the_terminal_schema_sentinel() {
-    let mut bytes = value_block_stream(&[0x32, 4, 0, 0, 0, 0x83, 0x32, 5, 0, 0, 0, 0x82]);
+fn a_value_block_selects_the_last_catalog_entry_by_its_ordinal() {
+    let mut bytes = value_block_stream(&[0x32, 5, 0, 0, 0, 0x83, 0x32, 6, 0, 0, 0, 0x82]);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
         "catalogLinks",
         "",
+        "VPGlobal",
     ]));
 
     let native = crate::native::CatiaNative::decode(&bytes);
-    let block = &native.value_blocks[0];
-    assert_eq!(block.schema_selections.len(), 1);
-    assert_eq!(block.schema_selections[0].ordinal, 4);
-    assert_eq!(block.schema_selections[0].entry(), None);
-    assert_eq!(block.schema_selections[0].name(), None);
-    assert!(block.schema_selections[0].encoded_value().is_empty());
-    assert!(block.fields().iter().any(|field| matches!(
-        field,
-        crate::value_block::ValueField::SchemaSelector { ordinal: 5, .. }
-    )));
+    let [selection] = native.value_blocks[0].schema_selections.as_slice() else {
+        panic!("one selection in range")
+    };
+    assert_eq!(selection.ordinal, 5);
+    assert_eq!(selection.entry, native.catalogs[0].entries[4].id);
+    assert_eq!(selection.name, "VPGlobal");
+    assert!(matches!(
+        selection.encoded_value.as_slice(),
+        [
+            crate::value_block::ValueField::Atom { value: 3, .. },
+            crate::value_block::ValueField::SchemaSelector { ordinal: 6, .. },
+            crate::value_block::ValueField::Atom { value: 2, .. },
+        ]
+    ));
 }
 
 #[test]
@@ -125,7 +132,7 @@ fn native_value_blocks_frame_values_between_catalog_valid_selectors() {
     );
     assert_eq!(selections[0].ordinal, 3);
     assert!(matches!(
-        selections[0].encoded_value(),
+        selections[0].encoded_value.as_slice(),
         [
             crate::value_block::ValueField::Atom { value: 3, .. },
             crate::value_block::ValueField::SchemaSelector { ordinal: 5, .. },
@@ -133,10 +140,10 @@ fn native_value_blocks_frame_values_between_catalog_valid_selectors() {
         ]
     ));
     assert_eq!(selections[1].ordinal, 2);
-    assert!(selections[1].encoded_value().is_empty());
+    assert!(selections[1].encoded_value.is_empty());
     assert_eq!(selections[2].ordinal, 1);
     assert!(matches!(
-        selections[2].encoded_value(),
+        selections[2].encoded_value.as_slice(),
         [crate::value_block::ValueField::Atom { value: 2, .. }]
     ));
 }
@@ -159,10 +166,8 @@ fn native_design_inventory_excludes_records_inside_object_payloads() {
     );
     payload.extend_from_slice(&nested);
     payload.push(0xfe);
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa1, 1, None),
-        &payload,
-    )]);
+    let bytes =
+        object_graph_from_records(&[object_graph_record(&[0x14, 0x01, 0x82, 0x82], &payload)]);
 
     let native = crate::native::CatiaNative::decode(&bytes);
     assert_eq!(native.object_graphs.len(), 1);
@@ -199,10 +204,8 @@ fn native_design_inventory_excludes_records_inside_value_payloads() {
 
 #[test]
 fn native_design_inventory_excludes_object_graphs_inside_value_payloads() {
-    let nested = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa1, 1, None),
-        &[0xfe],
-    )]);
+    let nested =
+        object_graph_from_records(&[object_graph_record(&[0x14, 0x01, 0x82, 0x82], &[0xfe])]);
     let mut bytes = value_block_stream(&nested);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
@@ -258,11 +261,11 @@ fn decode_retains_outer_object_graph_order_and_references() {
     assert_eq!(graph.records.len(), 2);
     assert_eq!(graph.records[0].ordinal, 0);
     assert_eq!(graph.records[0].owner_entity_id(), Some(2));
-    assert_eq!(graph.records[0].class_ref(), None);
+    assert_eq!(graph.records[0].class_ref(), Some(3));
     assert_eq!(graph.records[0].storage_ref(), Some(4));
     assert_eq!(graph.records[1].ordinal, 1);
     assert_eq!(graph.records[1].owner_entity_id(), Some(2));
-    assert_eq!(graph.records[1].class_ref(), None);
+    assert_eq!(graph.records[1].class_ref(), Some(4));
     assert_eq!(native.design_objects.len(), 1);
     let object = &native.design_objects[0];
     assert_eq!(object.parent, graph.id);
@@ -372,14 +375,10 @@ fn decode_retains_outer_object_graph_order_and_references() {
 
 #[test]
 fn object_graphs_retain_exact_finjpl_containment() {
-    let preamble_graph = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa1, 1, None),
-        &[0xfe],
-    )]);
-    let segment_graph = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa2, 2, None),
-        &[0xfe],
-    )]);
+    let preamble_graph =
+        object_graph_from_records(&[object_graph_record(&[0x14, 0x01, 0x82, 0x82], &[0xfe])]);
+    let segment_graph =
+        object_graph_from_records(&[object_graph_record(&[0x14, 0x01, 0x83, 0x83], &[0xfe])]);
     let mut bytes = preamble_graph;
     bytes.extend_from_slice(b"FINJPL  ");
     bytes.extend_from_slice(&0x0101_0001u32.to_be_bytes());
@@ -473,20 +472,19 @@ fn decode_retains_value_blocks_at_their_schema_boundary() {
     );
     assert_eq!(
         native.value_blocks[0].payload,
-        [0x81, 0x83, 0x32, 4, 0, 0, 0, 0x83, 0x82]
+        [0x81, 0x83, 0x32, 5, 0, 0, 0, 0x83, 0x82]
     );
     assert_eq!(native.value_blocks[0].schema_selections.len(), 1);
-    assert_eq!(native.value_blocks[0].schema_selections[0].ordinal, 4);
+    assert_eq!(native.value_blocks[0].schema_selections[0].ordinal, 5);
     assert_eq!(
-        native.value_blocks[0].schema_selections[0].entry(),
-        Some(native.catalogs[0].entries[4].id.as_str())
+        native.value_blocks[0].schema_selections[0].entry,
+        native.catalogs[0].entries[4].id
     );
+    assert_eq!(native.value_blocks[0].schema_selections[0].name, "VPGlobal");
     assert_eq!(
-        native.value_blocks[0].schema_selections[0].name(),
-        Some("VPGlobal")
-    );
-    assert_eq!(
-        native.value_blocks[0].schema_selections[0].encoded_value(),
+        native.value_blocks[0].schema_selections[0]
+            .encoded_value
+            .as_slice(),
         [
             crate::value_block::ValueField::Atom {
                 value: 3,
@@ -503,10 +501,9 @@ fn decode_retains_value_blocks_at_their_schema_boundary() {
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Attribute
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains("1 visualization value block(s)")
             && loss
                 .message
-                .contains("1 schema-selected presentation value(s)")
+                .contains("1 of 1 visualization value block(s) have no reading")
     }));
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
@@ -804,33 +801,4 @@ fn storage_property_members_do_not_enter_the_surface_alias_inventory() {
         loaded.storage_property_members,
         native.storage_property_members
     );
-}
-
-#[test]
-fn extent_owners_agree_with_pairwise_containment() {
-    let extents = [
-        (0, 10),
-        (2, 3),
-        (5, 0),
-        (5, 5),
-        (9, 1),
-        (usize::MAX - 1, 4),
-        (usize::MAX, 0),
-    ];
-    for owners_len in 0..=extents.len() {
-        let owners = &extents[..owners_len];
-        let index = super::super::ExtentOwners::new(owners.iter().copied());
-        for start in (0..12).chain([usize::MAX - 1, usize::MAX]) {
-            for len in [0, 1, 3, 5, 8, usize::MAX] {
-                let pairwise = owners.iter().any(|&(owner, owner_len)| {
-                    crate::object_graph::extent_contains(owner, owner_len, start, len)
-                });
-                assert_eq!(
-                    index.contains(start, len),
-                    pairwise,
-                    "{owners:?} {start} {len}"
-                );
-            }
-        }
-    }
 }

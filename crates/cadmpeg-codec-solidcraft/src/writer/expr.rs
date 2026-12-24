@@ -182,6 +182,15 @@ fn canonical_literal(node: &Node<ParameterRef>) -> Result<String, String> {
         .ok_or_else(|| "no representable literal".into())
 }
 
+/// Radians. How far from a full turn a stored angle may round and still be one.
+const FULL_TURN_ROUNDING: f64 = 1.0e-9;
+
+/// Whether a literal `angle`, in radians, is a full turn in either sense. An
+/// expression is not: `SolidCraft` evaluates it by its own limit.
+pub(super) fn is_full_turn(angle: f64) -> bool {
+    (angle.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_ROUNDING
+}
+
 pub(super) fn dimension<T: Copy>(
     value: Option<&Dimension<T>>,
     names: &Names,

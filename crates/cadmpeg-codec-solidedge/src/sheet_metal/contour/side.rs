@@ -104,7 +104,11 @@ pub(super) fn thickness_side(
     profile: u32,
     left: bool,
 ) -> Result<(WallSide, &'static str), String> {
-    let (curves, unread) = crate::sketches::profile_side_curves(cluster, types, profile)?;
+    let crate::sketches::ProfileSideCurves {
+        curves,
+        unread,
+        clockwise,
+    } = crate::sketches::profile_side_curves(cluster, types, profile)?;
     if unread {
         return Err("a profile member does not read".to_owned());
     }
@@ -130,7 +134,7 @@ pub(super) fn thickness_side(
         .ok_or("the sketch of the profile states no curve")?;
     // The sketch states a clockwise arc in the counterclockwise direction.
     let turned = matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
-        && crate::sketches::clockwise_member(cluster, types, *member);
+        && clockwise.contains(member);
     let Walk { against, assumed } = walk(&chain, target)?;
     let side = if left ^ against ^ turned {
         WallSide::Left

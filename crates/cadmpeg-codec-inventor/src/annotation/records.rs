@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::feature::thread::Designation;
 use crate::layout::{
     pm_dc_751ade_label_owner_body_v25 as diameter_v25,
     pm_dc_751ade_label_owner_body_v28 as diameter_v28, pm_dc_annotation_value_block as value_block,
@@ -494,7 +495,11 @@ pub(super) fn thread_diameter(
         (0..tail.len()).find(|offset| (0..4).all(|index| parameter_at(offset + 4 * index)))?;
     let (designation, designation_start) = counted_text_before(ctx, tail, start)?;
     let (size, _) = counted_text_before(ctx, tail, designation_start)?;
-    let diameter = metric_size(&designation)?;
+    let Designation::Metric { diameter, pitch } = Designation::read(&designation)? else {
+        return None;
+    };
+    decimal(pitch)?;
+    let diameter = decimal(diameter)?;
     if decimal(&size)? != diameter {
         return None;
     }
@@ -532,14 +537,6 @@ fn counted_text_before(
 /// Largest unit count of a thread-note size or designation text.
 // resource-cap: MAX_THREAD_TEXT_UNITS = 1
 const MAX_THREAD_TEXT_UNITS: usize = 64;
-
-/// The size `d` of an ISO metric thread designation `M<d>x<p>`, with `d`
-/// and `p` positive decimal numbers.
-fn metric_size(designation: &str) -> Option<f64> {
-    let (size, pitch) = designation.strip_prefix('M')?.split_once('x')?;
-    decimal(pitch)?;
-    decimal(size)
-}
 
 /// The positive value of `text` written as decimal digits with at most one
 /// decimal point between digits.

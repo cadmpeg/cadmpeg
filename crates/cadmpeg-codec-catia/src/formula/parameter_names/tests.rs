@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Document parameter name collision guards.
-use super::super::record::{Parameter, Value};
+use super::super::record::Parameter;
 use super::normalize;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::scalar::Length;
-use std::collections::BTreeMap;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 fn parameter(id: &str, native_ref: &str) -> Parameter {
     Parameter {
         id: ParameterId::mint(format!("synthetic:test:id#{id}")).expect("identity grammar"),
         ordinal: 99,
         name: id.to_string(),
-        expression: "1 mm".to_string(),
-        value: Some(Value::Length(Length::new(1.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
+        kind: ValueKind::Quantity(Quantity::LENGTH),
+        value: None,
+        definition: ParameterDefinition::Unset,
+        user: false,
+        options: std::collections::BTreeMap::new(),
+        tolerance: None,
         native_ref: Some(native_ref.to_string()),
+        feature: None,
     }
 }
 
@@ -38,11 +41,6 @@ fn disambiguates_parameter_names_without_hiding_a_later_source_name() {
             .collect::<Vec<_>>(),
         ["Angle", "Angle#2", "Angle#1"]
     );
-    assert_eq!(
-        parameters[1].properties.get("source_name"),
-        Some(&"Angle".to_string())
-    );
-    assert!(!parameters[2].properties.contains_key("source_name"));
 }
 #[test]
 fn normalizes_unnamed_document_parameters() {
@@ -60,7 +58,4 @@ fn normalizes_unnamed_document_parameters() {
             .collect::<Vec<_>>(),
         ["Parameter#1", "Parameter#2"]
     );
-    assert!(parameters
-        .iter()
-        .all(|value| value.properties.get("source_name").map(String::as_str) == Some("")));
 }

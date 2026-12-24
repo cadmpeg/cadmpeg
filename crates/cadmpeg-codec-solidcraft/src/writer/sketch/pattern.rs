@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
+use super::super::expr::is_full_turn;
 use super::{
     configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction,
     Construct, EntityIndices,
@@ -159,9 +160,15 @@ fn layout(
                 }
                 total *= f64::from(n - 1);
             }
-            let degrees = total.to_degrees();
+            if expression.is_none() && is_full_turn(total) {
+                total = std::f64::consts::TAU.copysign(total);
+            }
+            let mut degrees = total.to_degrees();
             let full = (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG;
-            if degrees.abs() <= MIN_SPAN_DEG || degrees.abs() > 360.0 || (full && angle.is_some()) {
+            if full {
+                degrees = 360.0_f64.copysign(degrees);
+            }
+            if degrees.abs() <= MIN_SPAN_DEG || degrees.abs() > 360.0 || (full && pitch) {
                 return Err(refuse(
                     "circular pattern span cannot represent the specified spacing",
                 ));

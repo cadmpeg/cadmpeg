@@ -38,6 +38,7 @@ memchr.workspace = true
 base64.workspace = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
 cadmpeg-core = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 # The hand-written-`Deserialize` census parses the wire crates' source.

@@ -34,6 +34,9 @@ fn relative_paths_resolve_against_their_prim() {
     assert_eq!(resolve_relative("/A/B", ".x"), "/A/B.x");
     assert_eq!(resolve_relative("/A", "../B.x"), "/B.x");
     assert_eq!(resolve_relative("/A", "/Z"), "/Z");
+    assert_eq!(resolve_relative("/A/B", "."), "/A/B");
+    assert_eq!(resolve_relative("/A/B", "./../C"), "/A/C");
+    assert_eq!(resolve_relative("/A/B", ""), "");
 }
 
 #[test]

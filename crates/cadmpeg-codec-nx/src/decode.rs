@@ -37,7 +37,6 @@ pub(crate) mod design_v11;
 pub(crate) mod emit;
 pub(crate) mod ids;
 pub(crate) mod jpeg;
-pub(crate) mod procedural_owners;
 pub(crate) mod report;
 mod selection;
 mod xt_host;

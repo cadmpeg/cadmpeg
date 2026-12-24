@@ -71,14 +71,14 @@ fn class25_selectors_preserve_addressing_forms_and_accuracy_encodings() {
             }
             let map = parsed.expect("complete map");
             assert_eq!(u16::from(map.selector), selector);
-            assert_eq!(map.source_operand.value, 139);
-            assert_eq!(
-                map.source_operand.encoding,
-                AllocationReferenceEncoding::TaggedU8
-            );
-            assert_eq!(map.target_operand.value, 449);
+            assert_eq!(map.target_operand.value, 139);
             assert_eq!(
                 map.target_operand.encoding,
+                AllocationReferenceEncoding::TaggedU8
+            );
+            assert_eq!(map.source_operand.value, 449);
+            assert_eq!(
+                map.source_operand.encoding,
                 AllocationReferenceEncoding::TaggedU16
             );
             assert!(match lead {
@@ -266,4 +266,28 @@ fn class25_uncompressed_selectors_decode_absent_affine_and_sampled_maps() {
             _ => panic!("unexpected branch"),
         }
     }
+}
+
+#[test]
+fn class25_allows_range_scaled_rounding_between_signed_and_fit_tolerance() {
+    let build = |t0: f64, t1: f64, signed: f64, fit_tolerance: f64| {
+        let mut bytes = vec![0x82, 0x06, 0x8b, 0x0a, 0xc1, 0x01, 0x0a];
+        bytes.extend_from_slice(&0x0001_u16.to_le_bytes());
+        for value in [t0, t1, signed, t0, t1, fit_tolerance] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    };
+    assert!(parse_a(&build(0.0, 40.0, 2.05e-13, 1.97e-13)).is_some());
+    assert!(parse_a(&build(-40.0, -1.0, 2.05e-13, 1.97e-13)).is_some());
+    assert!(parse_a(&build(-1.0e-12, 1.0e-12, 1.0e-15, 0.0)).is_none());
+    assert!(parse_a(&build(0.0, 40.0, 0.25, 0.1)).is_none());
+    assert!(parse_a(&build(0.0, 1.0, 1.0e-8, 0.0)).is_none());
+
+    let mut affine_large_source = vec![0x82, 0x06, 0x8b, 0x0a, 0xc1, 0x01, 0x0a];
+    affine_large_source.extend_from_slice(&0x0d87_u16.to_le_bytes());
+    for value in [-5.0_f64, 0.0, 2.0e-10, 0.0, 5.0e5, -1.0e-5, 0.0, 1.5e-10] {
+        affine_large_source.extend_from_slice(&value.to_le_bytes());
+    }
+    assert!(parse_a(&affine_large_source).is_some());
 }

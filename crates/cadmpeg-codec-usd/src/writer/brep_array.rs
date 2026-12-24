@@ -118,7 +118,7 @@ pub(super) struct Prepared<'ir> {
     pub(super) breps: Vec<String>,
     pub(super) untrimmed_breps: Vec<String>,
     pub(super) pole_breps: Vec<String>,
-    pub(super) unmeshed: Vec<String>,
+    pub(super) faults: super::brep::FaceFaults,
     pub(super) tessellated: bool,
 }
 
@@ -139,7 +139,7 @@ impl<'ir> Prepared<'ir> {
             breps: Vec::new(),
             untrimmed_breps: Vec::new(),
             pole_breps: Vec::new(),
-            unmeshed: Vec::new(),
+            faults: super::brep::FaceFaults::default(),
             tessellated: false,
         };
         let mut meshes = FaceMeshes::new();
@@ -188,8 +188,8 @@ impl<'ir> Prepared<'ir> {
             }
             if !meshed.is_empty() {
                 batch.set_options(job.display);
-                let (mesh, unmeshed) = super::brep::mesh(body, &meshed, batch, meshes);
-                result.unmeshed = unmeshed;
+                let (mesh, faults) = super::brep::mesh(body, &meshed, batch, meshes);
+                result.faults = faults;
                 if let Some((mesh, faces)) = mesh {
                     result.tessellated = !exact;
                     let prim_count = result.prims.len() + 1 + usize::from(job.has_wires);
@@ -209,11 +209,7 @@ impl<'ir> Prepared<'ir> {
                         })
                         .map(Box::new);
                     let can_drop_mesh = properties.is_some()
-                        && mesh.colors().is_none()
-                        && mesh.texture_coordinates().is_empty()
-                        && mesh.channels().is_empty()
-                        && mesh.texture_assignments().is_empty()
-                        && mesh.triangle_groups().is_empty()
+                        && !mesh.stated_properties().any(super::read_from_the_mesh)
                         && matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Body { .. })
                         && mesh.state.is_none();
                     let tessellation_id = mesh.id.clone();
@@ -476,7 +472,7 @@ impl<'ir> Writer<'ir, '_> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
-        let binding = self.binding_path(&body.id.to_string());
+        let binding = self.binding_path(&body.id);
         self.geometry_head(
             crate::brep::solid::PRIM_TYPE,
             name,
@@ -488,7 +484,7 @@ impl<'ir> Writer<'ir, '_> {
             let high = max.map(|value| outward(value, true));
             super::extent(&mut self.out, Some((low, high)));
         }
-        self.color_primvars(body.color);
+        self.color_primvars(self.display.color(&body.id));
         match brep.properties {
             Ok(properties) => self.out.append(properties),
             Err(packed) => brep_properties(&mut self.out, &packed),

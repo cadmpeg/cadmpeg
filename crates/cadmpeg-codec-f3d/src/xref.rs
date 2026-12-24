@@ -26,6 +26,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
@@ -33,7 +34,6 @@ use crate::bytes::{
 };
 use crate::container::ContainerScan;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;
-use crate::layout::legacy_attributed_external_placement_attributes as legacy_attributes;
 use crate::layout::legacy_attributed_external_placement_empty_attributes as legacy_empty_attributes;
 use crate::layout::legacy_attributed_external_placement_identity_control as legacy_identity_control;
 use crate::layout::legacy_attributed_external_placement_identity_tail as legacy_identity_tail;
@@ -41,6 +41,7 @@ use crate::layout::legacy_attributed_external_placement_matrix_tail as legacy_ma
 use crate::layout::legacy_attributed_external_placement_members as legacy_members;
 use crate::layout::legacy_attributed_external_placement_prefix as legacy_prefix;
 use crate::layout::root_instance_prefix as root_instance;
+use crate::metastream::RecordIndex;
 use crate::records::scene::ROOT_INSTANCE_NAME;
 use crate::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
@@ -69,13 +70,17 @@ pub(crate) struct XrefTable {
     /// Outgoing XREF placements in source order; empty for a leaf document.
     pub(crate) references: Vec<XrefReference>,
     pub(crate) derived_references: Vec<DerivedReference>,
+    /// The Design asset GUID of the source document of a derived reference, by
+    /// its ordinal, where the table states one.
+    pub(crate) derived_assets: std::collections::BTreeMap<u32, String>,
     pub(crate) unplaced_references: Vec<String>,
-    /// Type-admitted placements that do not close under their generation grammar.
+    /// Type-admitted placements that do not close under their generation
+    /// grammar, and the `pose_unstated` placements that no reference takes.
     pub(crate) placement_failures: Vec<OccurrencePlacementFailure>,
     pub(crate) unbound_legacy_placements: Vec<OccurrencePlacementFailure>,
-    /// The `pose_unstated` placements that a two-element component path names,
-    /// with their stream.
-    pub(crate) path_posed: Vec<(String, OccurrencePlacementFailure)>,
+    /// The `pose_unstated` placements that a reference takes, by Design stream
+    /// and record.
+    pub(crate) unnamed_insertion_frames: std::collections::BTreeSet<(String, u64)>,
     /// Placements named by two or more component-path carriers, as
     /// `(placement record, carrier records)`; they keep their placement matrix.
     pub(crate) ambiguous_current_poses: Vec<(u64, Vec<u64>)>,
@@ -224,6 +229,18 @@ impl ReferenceFieldsJson {
             neutron_role,
             neutron_data,
             transform: None,
+        })
+    }
+
+    fn into_derived(self, ordinal: usize) -> Result<DerivedReference, CodecError> {
+        let reference = self.into_record(ordinal)?;
+        Ok(DerivedReference {
+            id: format!("f3d:derived:reference#{ordinal}"),
+            ordinal: reference.ordinal,
+            from: reference.from,
+            relative_path: reference.relative_path,
+            neutron_role: reference.neutron_role,
+            neutron_data: reference.neutron_data,
         })
     }
 }
@@ -532,15 +549,7 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
         match reference {
             ReferenceJson::Xref(fields) => admitted_references.push(fields.into_record(ordinal)?),
             ReferenceJson::Derived(fields) => {
-                let reference = fields.into_record(ordinal)?;
-                derived_references.push(DerivedReference {
-                    id: format!("f3d:derived:reference#{ordinal}"),
-                    ordinal: reference.ordinal,
-                    from: reference.from,
-                    relative_path: reference.relative_path,
-                    neutron_role: reference.neutron_role,
-                    neutron_data: reference.neutron_data,
-                });
+                derived_references.push(fields.into_derived(ordinal)?);
             }
         }
     }
@@ -721,6 +730,9 @@ pub(crate) struct ExternalOccurrenceProjection {
         cadmpeg_ir::ids::OccurrenceId,
         Option<cadmpeg_ir::ids::OccurrenceId>,
     )>,
+    /// The occurrences at the document root that stand at the pose of a
+    /// component path.
+    pub(crate) at_current_pose: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
@@ -873,7 +885,6 @@ fn bind_occurrences(
             carriers,
             placements,
             failures,
-            path_posed,
             metadata_missing,
         } = match occurrence_records(scan, &entry.name) {
             Ok(records) => records,
@@ -884,12 +895,6 @@ fn bind_occurrences(
             }
         };
         table.placement_metadata_missing |= metadata_missing;
-        let native_stream = crate::ids::native_scope(&entry.name);
-        table.path_posed.extend(
-            path_posed
-                .into_iter()
-                .map(|failure| (native_stream.clone(), failure)),
-        );
         let poses = carriers
             .iter()
             .filter_map(|record| bytes.get(record.offset..record.end))
@@ -909,15 +914,11 @@ fn bind_occurrences(
         streams.push((
             placements,
             failures,
-            native_stream,
+            crate::ids::native_scope(&entry.name),
             (poses, contained, owned),
         ));
     }
     let mut expanded = Vec::new();
-    let placement_failures = streams
-        .iter()
-        .flat_map(|(_, failures, _, _)| failures.iter().cloned())
-        .collect();
     let roles = table
         .references
         .iter()
@@ -1027,17 +1028,7 @@ fn bind_occurrences(
         }
         let keep_reference_id = table.derived_references.is_empty()
             && occurrences.len() == 1
-            && legacy_attributed_placement_details(&occurrences[0].0.frame_bytes).is_some_and(
-                |details| {
-                    View::u16_le_at(
-                        &occurrences[0].0.frame_bytes,
-                        legacy_prefix::LEN
-                            + legacy_attributes::LEN
-                            + legacy_members::CONTROL
-                            + details.lead,
-                    ) == Some(legacy_identity_control::CONTROL_VALUE)
-                },
-            );
+            && states_control_one(&occurrences[0].0.frame_bytes);
         for (
             occurrence_ordinal,
             (placement, stream, current_pose, (contained_poses, owned_poses)),
@@ -1073,8 +1064,27 @@ fn bind_occurrences(
             });
         }
     }
+    let taken = expanded
+        .iter()
+        .filter_map(|reference| reference.placement_source.as_ref())
+        .filter(|source| stores_insertion_frame(&source.frame_bytes))
+        .map(|source| (source.stream.clone(), source.carrier_record_index))
+        .collect::<HashSet<_>>();
+    for (_, failures, stream, _) in streams {
+        for failure in failures {
+            let frame = failure
+                .carrier_record_index
+                .map(|record| (stream.clone(), record))
+                .filter(|frame| failure.pose_unstated && taken.contains(frame));
+            match frame {
+                Some(frame) => {
+                    table.unnamed_insertion_frames.insert(frame);
+                }
+                None => table.placement_failures.push(failure),
+            }
+        }
+    }
     table.references = expanded;
-    table.placement_failures = placement_failures;
     table.unbound_legacy_placements = unbound_legacy_placements;
     table.placement_overrides = placement_overrides;
     table.ambiguous_current_poses = ambiguous_current_poses;
@@ -1089,9 +1099,6 @@ struct OccurrenceRecords<'a> {
     carriers: Vec<IndexedRecord>,
     placements: Vec<OccurrencePlacement>,
     failures: Vec<OccurrencePlacementFailure>,
-    /// The `pose_unstated` failures whose placement a two-element component
-    /// path names.
-    path_posed: Vec<OccurrencePlacementFailure>,
     /// Whether the stream has no metastream to frame its typed records.
     metadata_missing: bool,
 }
@@ -1115,12 +1122,12 @@ fn occurrence_records<'a>(
         let meta_bytes = scan.entry_bytes(&meta_entry.name).map_err(in_meta)?;
         let serializer_magic =
             crate::metastream::serializer_magic(meta_bytes, &meta_entry.name).map_err(in_meta)?;
+        let index = RecordIndex::new(bytes, &meta).map_err(in_stream)?;
         (
             Some(serializer_magic),
-            typed_occurrence_placement_records(bytes, &meta).map_err(in_stream)?,
-            typed_records(bytes, &meta, "CommonData", COMPONENT_PATH_TYPE_GUID)
-                .map_err(in_stream)?,
-            operation_table_targets(bytes, &meta).map_err(in_stream)?,
+            typed_occurrence_placement_records(&index),
+            typed_records(&index, "CommonData", COMPONENT_PATH_TYPE_GUID),
+            operation_table_targets(&index),
         )
     } else {
         (None, Vec::new(), Vec::new(), HashSet::new())
@@ -1133,14 +1140,13 @@ fn occurrence_records<'a>(
         .filter_map(|record| bytes.get(record.offset..record.end))
         .filter_map(|body| posed_placement(body, serializer_magic))
         .collect::<HashSet<_>>();
-    let path_posed = take_path_posed(&mut failures, &posed_placements);
+    retain_unnamed(&mut failures, &posed_placements);
     Ok(OccurrenceRecords {
         bytes,
         serializer_magic,
         carriers,
         placements,
         failures,
-        path_posed,
         metadata_missing: meta_entry.is_none(),
     })
 }
@@ -1150,20 +1156,15 @@ fn posed_placement(body: &[u8], serializer_magic: Option<u32>) -> Option<u64> {
     two_element_path(body, serializer_magic).map(|path| path.placement_record_index)
 }
 
-/// Take out the `pose_unstated` entries whose placement a two-element
-/// component path names: that carrier states a pose of the placement.
-fn take_path_posed(
-    failures: &mut Vec<OccurrencePlacementFailure>,
-    posed_placements: &HashSet<u64>,
-) -> Vec<OccurrencePlacementFailure> {
-    let (posed, kept) = std::mem::take(failures).into_iter().partition(|failure| {
-        failure.pose_unstated
-            && failure
+/// Drop the `pose_unstated` entries whose placement a two-element component
+/// path names.
+fn retain_unnamed(failures: &mut Vec<OccurrencePlacementFailure>, posed_placements: &HashSet<u64>) {
+    failures.retain(|failure| {
+        !failure.pose_unstated
+            || failure
                 .carrier_record_index
-                .is_some_and(|placement| posed_placements.contains(&placement))
+                .is_none_or(|placement| !posed_placements.contains(&placement))
     });
-    *failures = kept;
-    posed
 }
 
 /// The component-path carriers that name one placement.
@@ -1308,80 +1309,42 @@ fn superseded_placement_count(
 
 /// The occurrence-placement records that the admitted direct operation tables
 /// of one Design stream name.
-fn operation_table_targets(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<HashSet<u64>, CodecError> {
-    let mut versions = std::collections::HashMap::new();
-    for design_type in meta.types.iter().filter(|design_type| {
-        design_type.module == "Fusion"
-            && design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(operation_pose::TYPE_GUID)
-    }) {
-        for &entity in design_type.entities.values() {
-            versions.insert(entity, design_type.version);
-        }
-    }
-    if versions.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    Ok(operation_pose::direct_table_targets(
-        frames.iter().filter_map(|frame| {
-            let version = *versions.get(&frame.entity_id)?;
-            let body = bytes.get(frame.start..frame.member_end)?;
-            (View::u64_le_at(body, 7) == Some(frame.entity_id)).then_some((version, body))
-        }),
-    ))
+fn operation_table_targets(index: &RecordIndex<'_>) -> HashSet<u64> {
+    operation_pose::direct_table_targets(
+        index
+            .typed("Fusion", operation_pose::TYPE_GUID)
+            .iter()
+            .map(|record| (record.design_type.version, record.members)),
+    )
 }
 
 /// Return the `BulkStream` offsets whose type-table identity is the stable
 /// occurrence-placement type. Dynamic class tags and record shape are not
 /// sufficient because unrelated component records can share that shape.
-fn typed_occurrence_placement_records(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<Vec<IndexedRecord>, CodecError> {
-    typed_records(bytes, meta, "Component", OCCURRENCE_PLACEMENT_TYPE_GUID)
+fn typed_occurrence_placement_records(index: &RecordIndex<'_>) -> Vec<IndexedRecord> {
+    typed_records(index, "Component", OCCURRENCE_PLACEMENT_TYPE_GUID)
 }
 
 /// Return the `BulkStream` record extents registered to one type-table
 /// identity, checking each primary header against its registration.
-fn typed_records(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-    module: &str,
-    type_guid: &str,
-) -> Result<Vec<IndexedRecord>, CodecError> {
-    let frames = crate::metastream::typed_record_frames(
-        bytes,
-        meta,
-        module,
-        type_guid,
-        format_args!("{module} record"),
-    )?;
-    Ok(frames
+fn typed_records(index: &RecordIndex<'_>, module: &str, type_guid: &str) -> Vec<IndexedRecord> {
+    index
+        .typed(module, type_guid)
         .into_iter()
-        .map(|frame| IndexedRecord {
-            offset: frame.start,
-            end: frame.member_end,
+        .map(|record| IndexedRecord {
+            offset: record.frame.start,
+            end: record.frame.member_end,
         })
-        .collect())
+        .collect()
 }
 
 /// The record bytes that the type table of one Design stream registers as
 /// component paths.
-fn component_path_bodies<'a>(
-    bytes: &'a [u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<impl Iterator<Item = &'a [u8]>, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .into_iter()
-            .filter_map(move |record| bytes.get(record.offset..record.end)),
-    )
+fn component_path_bodies<'a>(index: &RecordIndex<'a>) -> impl Iterator<Item = &'a [u8]> {
+    index
+        .typed("CommonData", COMPONENT_PATH_TYPE_GUID)
+        .into_iter()
+        .map(|record| record.members)
 }
 
 #[derive(Debug)]
@@ -1457,8 +1420,8 @@ pub(crate) struct OccurrencePlacementFailure {
     /// Link names recovered from the valid target-path prefix.
     pub(crate) link_names: Vec<String>,
     /// The record closes as a compact legacy placement, which stores only the
-    /// insertion frame, and no direct operation table names it. The placement
-    /// is admitted at the insertion frame.
+    /// insertion frame, and neither a direct operation table nor a two-element
+    /// component path names it. The placement is admitted at the insertion frame.
     pub(crate) pose_unstated: bool,
 }
 
@@ -1516,7 +1479,7 @@ fn occurrence_placements_with_failures(
             continue;
         }
         let unposed = posed.is_some_and(|posed| {
-            (compact_legacy_placement(body) || prefixed_legacy_placement(body))
+            stores_insertion_frame(body)
                 && View::u64_le_at(body, 7).is_none_or(|record| !posed.contains(&record))
         });
         let placement = occurrence_placement(body, serializer_magic)?;
@@ -1705,8 +1668,24 @@ pub(crate) fn legacy_placement_metadata_native(source: &XrefPlacementSource) -> 
     legacy_external_placement_details(&source.frame_bytes).is_some()
 }
 
+/// Whether the occurrence that `reference` places is grounded to its parent
+/// component. `None` where its placement record states no value.
+pub(crate) fn grounded_to_parent(reference: &XrefReference) -> Option<bool> {
+    let source = reference.placement_source.as_ref()?;
+    legacy_external_placement_details(&source.frame_bytes)?.grounded_to_parent
+}
+
+/// The number after the colon in the browser name of the occurrence that
+/// `reference` places. `None` where its placement record states no number.
+pub(crate) fn instance_ordinal(reference: &XrefReference) -> Option<u32> {
+    let source = reference.placement_source.as_ref()?;
+    legacy_external_placement_details(&source.frame_bytes).map(|details| details.ordinal)
+}
+
 struct LegacyExternalPlacementDetails<'a> {
     carrier_record_index: u64,
+    /// The one-based number of the occurrence among those of its component.
+    ordinal: u32,
     occurrence_guid: crate::records::mesh::DesignRelaxedGuidText,
     occurrence_guid_offset: usize,
     owner: u64,
@@ -1718,6 +1697,9 @@ struct LegacyExternalPlacementDetails<'a> {
     lead: usize,
     /// The byte before the ordinal of a compact placement that stores one.
     ordinal_prefix: Option<u8>,
+    /// Whether the occurrence is grounded to its parent component. A compact
+    /// placement states no value.
+    grounded_to_parent: Option<bool>,
     leading_null_discriminator_assumed: bool,
     leading_target_differs_assumed: bool,
 }
@@ -1829,9 +1811,7 @@ fn compact_legacy_members<'a>(
     ordinal_prefix: Option<u8>,
 ) -> Option<LegacyExternalPlacementDetails<'a>> {
     let mut at = at;
-    if View::u32_le_at(body, at)? == 0 {
-        return None;
-    }
+    let ordinal = View::u32_le_at(body, at).filter(|ordinal| *ordinal != 0)?;
     at += 4;
     let (metadata_guid, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
     if !metadata_guid.is_guid_relaxed() {
@@ -1882,6 +1862,7 @@ fn compact_legacy_members<'a>(
     };
     (owner != 0 && at == body.len()).then_some(LegacyExternalPlacementDetails {
         carrier_record_index: View::u64_le_at(body, legacy_prefix::ENTITY)?,
+        ordinal,
         occurrence_guid,
         occurrence_guid_offset,
         owner,
@@ -1891,6 +1872,7 @@ fn compact_legacy_members<'a>(
         transform_offset,
         lead: 0,
         ordinal_prefix,
+        grounded_to_parent: None,
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
@@ -1951,6 +1933,7 @@ fn legacy_leading_path_placement_details(
     let units = usize::try_from(legacy_identity_tail::ROLE_LENGTH_VALUE).ok()?;
     Some(LegacyExternalPlacementDetails {
         carrier_record_index: details.carrier_record_index,
+        ordinal: details.ordinal,
         occurrence_guid: details.occurrence_guid,
         occurrence_guid_offset: details.occurrence_guid_offset.checked_add(lead)?,
         owner: details.owner,
@@ -1963,6 +1946,7 @@ fn legacy_leading_path_placement_details(
         },
         lead,
         ordinal_prefix: None,
+        grounded_to_parent: details.grounded_to_parent,
         leading_null_discriminator_assumed,
         leading_target_differs_assumed,
     })
@@ -1989,9 +1973,8 @@ fn legacy_attributed_placement_generation(
         }
         pathless::LEN
     };
-    let attributes = body.get(prefix_len..)?;
-    let attributes_len = legacy_placement_attributes_len(attributes)?;
-    let members_start = prefix_len + attributes_len;
+    let properties = legacy_placement_properties(body, prefix_len)?;
+    let members_start = properties.end();
     let leading_len = if leading_placement {
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
@@ -2015,10 +1998,11 @@ fn legacy_attributed_placement_generation(
     };
     let members = body.get(members_start..members_start + legacy_members::LEN + leading_len)?;
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
+    let ordinal = View::u32_le_at(members, legacy_members::ORDINAL)?;
     if (control != legacy_members::CONTROL_VALUE
         && !(control == legacy_identity_control::CONTROL_VALUE
-            && (leading_placement || attributes_len == legacy_attributes::LEN)))
-        || View::u32_le_at(members, legacy_members::ORDINAL)? == 0
+            && (leading_placement || properties.count() != 0)))
+        || ordinal == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
     {
@@ -2107,6 +2091,7 @@ fn legacy_attributed_placement_generation(
     let tracking_units = usize::try_from(legacy_members::TRACKING_GUID_LENGTH_VALUE).ok()?;
     Some(LegacyExternalPlacementDetails {
         carrier_record_index: View::u64_le_at(body, legacy_prefix::ENTITY)?,
+        ordinal,
         occurrence_guid: lp_utf16_bounded_view(
             members,
             member_offset(legacy_members::TRACKING_GUID_LENGTH),
@@ -2126,6 +2111,7 @@ fn legacy_attributed_placement_generation(
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
         lead: 0,
         ordinal_prefix: None,
+        grounded_to_parent: Some(control == legacy_identity_control::CONTROL_VALUE),
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
@@ -2167,61 +2153,23 @@ pub(crate) fn attributed_component_insert_carrier(
     })
 }
 
-fn legacy_placement_attributes_len(body: &[u8]) -> Option<usize> {
-    if body.get(legacy_empty_attributes::MARKER) != Some(&legacy_empty_attributes::MARKER_VALUE) {
+/// Whether the attributed legacy placement `body` has a property and control
+/// word `1`.
+fn states_control_one(body: &[u8]) -> bool {
+    legacy_attributed_placement_details(body)
+        .and_then(|details| legacy_placement_properties(body, legacy_prefix::LEN + details.lead))
+        .filter(|properties| properties.count() != 0)
+        .and_then(|properties| View::u16_le_at(body, properties.end() + legacy_members::CONTROL))
+        == Some(legacy_identity_control::CONTROL_VALUE)
+}
+
+/// The present property block of an attributed legacy placement whose prefix
+/// ends at `at`.
+fn legacy_placement_properties(body: &[u8], at: usize) -> Option<PropertyBlock<'_>> {
+    if body.get(at) != Some(&legacy_empty_attributes::MARKER_VALUE) {
         return None;
     }
-    match View::u32_le_at(body, legacy_empty_attributes::COUNT)? {
-        legacy_empty_attributes::COUNT_VALUE => Some(legacy_empty_attributes::LEN),
-        legacy_attributes::COUNT_VALUE => {
-            let body = body.get(..legacy_attributes::LEN)?;
-            for (offset, units, expected) in [
-                (
-                    legacy_attributes::PARENT_NAME_LENGTH,
-                    legacy_attributes::PARENT_NAME_LENGTH_VALUE,
-                    legacy_attributes::PARENT_NAME_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::PARENT_TYPE_LENGTH,
-                    legacy_attributes::PARENT_TYPE_LENGTH_VALUE,
-                    legacy_attributes::PARENT_TYPE_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::RESOLUTION_NAME_LENGTH,
-                    legacy_attributes::RESOLUTION_NAME_LENGTH_VALUE,
-                    legacy_attributes::RESOLUTION_NAME_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::RESOLUTION_TYPE_LENGTH,
-                    legacy_attributes::RESOLUTION_TYPE_LENGTH_VALUE,
-                    legacy_attributes::RESOLUTION_TYPE_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::SELF_NAME_LENGTH,
-                    legacy_attributes::SELF_NAME_LENGTH_VALUE,
-                    legacy_attributes::SELF_NAME_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::SELF_TYPE_LENGTH,
-                    legacy_attributes::SELF_TYPE_LENGTH_VALUE,
-                    legacy_attributes::SELF_TYPE_VALUE.as_slice(),
-                ),
-            ] {
-                let units = usize::try_from(units).ok()?;
-                if lp_ascii_strict(body, offset, units..=units)?.0.as_bytes() != expected {
-                    return None;
-                }
-            }
-            (body.get(legacy_attributes::PARENT_VALUE)
-                == Some(&legacy_attributes::PARENT_VALUE_VALUE)
-                && View::u32_le_at(body, legacy_attributes::RESOLUTION_VALUE)?
-                    == legacy_attributes::RESOLUTION_VALUE_VALUE
-                && body.get(legacy_attributes::SELF_VALUE)
-                    == Some(&legacy_attributes::SELF_VALUE_VALUE))
-            .then_some(legacy_attributes::LEN)
-        }
-        _ => None,
-    }
+    PropertyBlock::read(body, at)
 }
 
 macro_rules! xref_some {
@@ -2708,9 +2656,14 @@ fn placement_matrix_and_tail_with(
     None
 }
 
+/// The tag byte of a closing run that stores the numbers of its occurrences.
+pub(crate) const NUMBERED_CHAIN: u8 = 3;
+
 struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
+    /// The number of occurrence numbers of a run without references.
+    numbers: u32,
 }
 
 fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
@@ -2732,9 +2685,15 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     for _ in 0..count {
         take_reference(body, &mut end)?;
     }
+    let numbers = if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
+        View::u32_le_at(body, end + 1)?
+    } else {
+        0
+    };
     Some(ClosingOccurrenceChain {
         references: view.child(start, end)?,
         count,
+        numbers,
     })
 }
 
@@ -3719,13 +3678,12 @@ pub(crate) fn local_component_path_pose(
 /// The local component-path poses of one Design stream, from the records its
 /// type table registers as component paths.
 pub(crate) fn local_component_path_poses(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<Vec<LocalComponentPathPose>, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> Vec<LocalComponentPathPose> {
+    component_path_bodies(index)
         .filter_map(|body| local_component_path_pose(body, serializer_magic))
-        .collect())
+        .collect()
 }
 
 /// A component-path carrier whose path elements are all local records.
@@ -3792,50 +3750,44 @@ pub(crate) fn component_path_carrier(
 /// The component-path carriers of one Design stream, from the records its
 /// type table registers as component paths.
 pub(crate) fn component_path_carriers(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<Vec<ComponentPathCarrier>, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> Vec<ComponentPathCarrier> {
+    component_path_bodies(index)
         .filter_map(|body| component_path_carrier(body, serializer_magic))
-        .collect())
+        .collect()
 }
 
 /// Count the component-path records of one Design stream whose path elements
 /// are all local references but that neither the two-element current-pose form
 /// nor the any-length local form admits.
 pub(crate) fn unadmitted_local_component_paths(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<usize, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> usize {
+    component_path_bodies(index)
         .filter(|body| local_component_path_unadmitted(body, serializer_magic))
-        .count())
+        .count()
 }
 
 /// Count the component-path records of one Design stream, whatever their form.
-pub(crate) fn stored_component_paths(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<usize, CodecError> {
-    Ok(typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?.len())
+pub(crate) fn stored_component_paths(index: &RecordIndex<'_>) -> usize {
+    component_path_bodies(index).count()
 }
 
 /// Count the component-path records of one Design stream that neither the
 /// two-element current-pose form nor the any-length local form reads, whatever
 /// their path elements are.
 pub(crate) fn unread_component_paths(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<usize, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> usize {
+    component_path_bodies(index)
         .filter(|body| {
             local_component_path_pose(body, serializer_magic).is_none()
                 && component_path_carrier(body, serializer_magic).is_none()
         })
-        .count())
+        .count()
 }
 
 /// Whether a component-path record has only local path elements and matches
@@ -3871,11 +3823,15 @@ pub(crate) fn component_path_matches(
 }
 
 /// Whether the closing occurrence chain of a component path ends at the local
-/// record `target`.
-fn closing_chain_ends_at(body: &[u8], target: u64) -> bool {
+/// record `target`. A chain of occurrence numbers ends at any record: the ACT
+/// instance records that bind the numbers are not part of the path.
+fn closing_chain_can_end_at(body: &[u8], target: u64) -> bool {
     let Some(chain) = component_path_closing_chain(body) else {
         return false;
     };
+    if chain.numbers != 0 {
+        return true;
+    }
     let mut at = 0;
     (0..chain.count)
         .map_while(|_| take_reference(chain.references.window(), &mut at))
@@ -3885,7 +3841,7 @@ fn closing_chain_ends_at(body: &[u8], target: u64) -> bool {
 
 /// Re-read a local occurrence's retained current pose through the carrier
 /// parser and require it to name this occurrence's component and carrier. A
-/// superseded pose has a closing chain that ends at the carrier.
+/// superseded pose has a closing chain that can end at the carrier.
 pub(crate) fn local_current_pose_matches(
     occurrence: &crate::records::feature::assembly_features::DesignComponentOccurrence,
 ) -> bool {
@@ -3893,7 +3849,7 @@ pub(crate) fn local_current_pose_matches(
         return true;
     };
     if current.superseded
-        && !closing_chain_ends_at(&current.frame_bytes, u64::from(occurrence.record_index))
+        && !closing_chain_can_end_at(&current.frame_bytes, u64::from(occurrence.record_index))
     {
         return false;
     }
@@ -3960,6 +3916,12 @@ pub(crate) fn compact_legacy_placement(body: &[u8]) -> bool {
 /// Whether `body` is a compact legacy placement with a one-byte ordinal prefix.
 fn prefixed_legacy_placement(body: &[u8]) -> bool {
     compact_legacy_placement_details(body).is_some_and(|details| details.ordinal_prefix.is_some())
+}
+
+/// Whether the matrix of the placement `body` is the insertion frame of its
+/// occurrence.
+pub(crate) fn stores_insertion_frame(body: &[u8]) -> bool {
+    compact_legacy_placement(body) || prefixed_legacy_placement(body)
 }
 
 /// The legacy typed placement with the payload offset of its role and the

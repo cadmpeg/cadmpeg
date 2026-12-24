@@ -191,8 +191,9 @@ fn discover(
 ) {
     const DESIGN: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let key = |entity: u64, start: usize| (entity, u64::try_from(start).unwrap());
-    let frames = crate::metastream::primary_record_frames(meta, bytes.len()).unwrap();
-    let typed = super::super::occurrence_frames(bytes, meta).unwrap();
+    let index = crate::metastream::RecordIndex::new(bytes, meta).unwrap();
+    let frames = index.frames();
+    let typed = super::super::occurrence_frames(&index);
     let primary = frames
         .iter()
         .map(|frame| key(frame.entity_id, frame.start))
@@ -263,6 +264,29 @@ fn a_leading_flag_frame_under_another_type_is_kept_with_a_registration_loss() {
             crate::loss::F3dLossCode::LocalOccurrenceTypeUnregistered.kind()
         );
         assert!(losses[0].message.contains(&occurrences[0].id));
+    }
+}
+
+/// The first of the two bytes before the ordinal is `isGroundToParent`.
+#[test]
+fn a_leading_flag_frame_states_whether_it_is_grounded_to_its_parent() {
+    let placement = registered(&[(super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, 253, 0)]);
+    for matrix in [false, true] {
+        for (prefix, grounded) in [([0, 0], false), ([1, 0], true)] {
+            let mut bytes = frame(matrix);
+            header(&mut bytes, b"256", 253);
+            if matrix {
+                bytes[46..50].copy_from_slice(&2_u32.to_le_bytes());
+            }
+            bytes[44..46].copy_from_slice(&prefix);
+            let (occurrences, losses, _) = discover(&bytes, &placement);
+            assert!(losses.is_empty(), "{losses:?}");
+            let [occurrence] = occurrences.as_slice() else {
+                panic!("one occurrence: {occurrences:?}")
+            };
+            assert!(occurrence.is_leading_flag());
+            assert_eq!(occurrence.grounded_to_parent(), Some(grounded));
+        }
     }
 }
 

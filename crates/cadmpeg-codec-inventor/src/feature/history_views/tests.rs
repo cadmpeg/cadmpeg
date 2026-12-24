@@ -7,7 +7,7 @@ use cadmpeg_asm::test_support::carrier::{
     push_bilinear_sum_spline, push_ref_spline, push_solid_on_surface, push_stub_spline, put_plain,
     put_sphere_solid, REF,
 };
-use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use std::rc::Rc;
 
@@ -83,23 +83,21 @@ fn with_views<R>(
     with_chain(|ctx, carrier, closed| check(ctx, &StateViews::new(carrier, closed, limit)))
 }
 
-/// Work that the walk charges to reach each state, head state first: the
-/// walk charges every state it passes and stops at the requested one.
-fn walk_costs(closed: &Closed<'_>) -> Vec<usize> {
-    let mut passed = Vec::new();
+/// Work of the view of each state, head state first: the changes of the states
+/// that the walk passes, and the records of the state it stops at.
+fn view_costs(closed: &Closed<'_>) -> Vec<usize> {
+    let mut passed = 0;
+    let mut costs = Vec::new();
     walk_entity_versions(
         &closed.views,
         closed.active_count,
         &closed.archived_ids,
-        |_, versions| passed.push(work_units(versions.len())),
+        |view, versions| {
+            costs.push(passed + versions.len());
+            passed += closed.views[view].changes.len();
+        },
     );
-    passed
-        .iter()
-        .scan(0, |sum, cost| {
-            *sum += cost;
-            Some(*sum)
-        })
-        .collect()
+    costs
 }
 
 fn model(outcome: Result<Rc<StateModel>, CodecError>) -> Rc<StateModel> {
@@ -256,13 +254,17 @@ fn a_view_over_its_work_cap_is_bounded() {
             StateModel::Bounded(StateLimit::Work)
         ));
     });
-    // The walk to the older state passes the head state and charges both.
     with_chain(|ctx, carrier, closed| {
-        let costs = walk_costs(closed);
+        let costs = view_costs(closed);
         let views = StateViews::new(carrier, closed, costs[1] - 1);
         assert!(matches!(
             &*model(views.after(ctx, OLDER)),
             StateModel::Bounded(StateLimit::Work)
+        ));
+        let views = StateViews::new(carrier, closed, costs[1]);
+        assert!(matches!(
+            &*model(views.after(ctx, OLDER)),
+            StateModel::Model(_)
         ));
     });
 }
@@ -270,7 +272,7 @@ fn a_view_over_its_work_cap_is_bounded() {
 #[test]
 fn the_walk_stops_at_the_requested_state_and_views_share_one_budget() {
     with_chain(|ctx, carrier, closed| {
-        let costs = walk_costs(closed);
+        let costs = view_costs(closed);
         let views = StateViews::new(carrier, closed, costs[0]);
         // The head state is the first state of the walk.
         assert!(matches!(
@@ -287,7 +289,7 @@ fn the_walk_stops_at_the_requested_state_and_views_share_one_budget() {
 #[test]
 fn two_sources_of_one_state_decode_it_once() {
     with_chain(|ctx, carrier, closed| {
-        let costs = walk_costs(closed);
+        let costs = view_costs(closed);
         // The cap pays for one walk to the older state only.
         let views = StateViews::new(carrier, closed, costs[1]);
         let first = model(views.after(ctx, OLDER));
@@ -400,6 +402,7 @@ fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
     let header = BinaryHeader {
+        family: cadmpeg_asm::kernel_header::KernelFamily::Asm,
         width: RefWidth::Eight,
         metadata: KernelHeader {
             save_format_version: None,

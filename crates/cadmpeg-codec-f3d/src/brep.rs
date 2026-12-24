@@ -10,7 +10,7 @@ use cadmpeg_asm::brep::attributes::attribute_key;
 #[cfg(test)]
 use cadmpeg_asm::brep::decode_with_purpose;
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
+use cadmpeg_asm::brep::{append_vec, decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::bounded_len;
@@ -18,18 +18,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) mod graph_ops;
 
 pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
     entry.rsplit('/').next()?.strip_prefix("BREP.")
-}
-
-fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
-    for (kind, count) in source {
-        *target.entry(kind).or_default() += count;
-    }
 }
 
 /// The ASM B-rep graph plus links derived from Fusion attribute records.
@@ -144,64 +138,7 @@ impl Brep {
     pub(crate) fn append(&mut self, mut other: Self) {
         self.sketch_region_bodies_omitted += other.sketch_region_bodies_omitted;
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
-        let mut asm = other.asm;
-        macro_rules! append_vecs {
-            ($($field:ident),+ $(,)?) => {
-                $(append_vec(&mut self.asm.$field, &mut asm.$field);)+
-            };
-        }
-        append_vecs!(
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves,
-            edge_continuities,
-            edge_ownerships,
-            vertex_ownerships,
-            face_sidedness,
-            face_native_keys,
-            tolerant_coedge_parameters,
-            tolerant_edge_tails,
-            tolerant_vertex_tails,
-            mesh_surface_sentinels,
-            transform_hints,
-            body_native_keys,
-            wire_topologies,
-            attributes,
-            unknowns,
-            annotation_records,
-            unbounded_faces,
-            undecoded_procedural_curve_edges,
-            approximated_procedural_curve_edges,
-        );
-        self.asm.stats.mesh_surface_faces += asm.stats.mesh_surface_faces;
-        self.asm.stats.nurbs_surfaces += asm.stats.nurbs_surfaces;
-        self.asm.stats.nurbs_curves += asm.stats.nurbs_curves;
-        self.asm.stats.partial_procedural_supports += asm.stats.partial_procedural_supports;
-        self.asm.stats.helix_axes_assumed += asm.stats.helix_axes_assumed;
-        macro_rules! merge_count_maps {
-            ($($field:ident),+ $(,)?) => {
-                $(merge_brep_counts(&mut self.asm.stats.$field, std::mem::take(&mut asm.stats.$field));)+
-            };
-        }
-        merge_count_maps!(
-            missing_face_surface_kinds,
-            unknown_surface_kinds,
-            procedural_curve_kinds,
-            undecoded_pcurve_kinds,
-            other_record_kinds,
-        );
-        let mut other = Self { asm, ..other };
+        self.asm.append(other.asm);
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
                 $(append_vec(&mut self.$field, &mut other.$field);)+
@@ -213,16 +150,6 @@ impl Brep {
             persistent_subentity_tags,
             creation_timestamps,
         );
-    }
-}
-
-/// Moves the elements of `from` to the end of `to`, without a copy where
-/// `to` is empty.
-fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
-    if to.is_empty() {
-        std::mem::swap(to, from);
-    } else {
-        to.append(from);
     }
 }
 
@@ -254,20 +181,11 @@ fn model_graph(
     Ok(brep)
 }
 
-/// Decode a framed active slice into the IR B-rep graph.
+/// Decode a framed active slice into the IR B-rep graph, with `workers` threads
+/// for its NURBS carriers.
 ///
 /// `stream` names the source ZIP entry for provenance. Ids are minted as
 /// `<format>:brep:entity#<record-index>`, unique across the `RecordTable`.
-pub(crate) fn decode(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
-    bytes: &[u8],
-    stream: &str,
-    format: IdFormat,
-) -> Result<Brep, cadmpeg_core::CodecError> {
-    decode_with_workers(ctx, records, bytes, stream, format, 1)
-}
-
 pub(crate) fn decode_with_workers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -748,17 +666,19 @@ fn persistent_subentity_tags(
             };
             design_references.push(*value);
         }
-        if matches!(version, GenericTagVersion::V3) {
-            if !matches!(
-                rest.get(reference_end),
-                Some(Some(AttributeValue::Integer(0)))
-            ) {
+        let discriminator = if matches!(version, GenericTagVersion::V3) {
+            let Some(Some(AttributeValue::Integer(word))) = rest.get(reference_end) else {
                 return Ok(Vec::new());
-            }
+            };
+            let Ok(word) = u32::try_from(*word) else {
+                return Ok(Vec::new());
+            };
             position = reference_end + 1;
+            word
         } else {
             position = reference_end;
-        }
+            0
+        };
         let ordinal = u32::try_from(ordinal).map_err(|_| {
             CodecError::Malformed("F3D persistent subentity ordinal overflows".into())
         })?;
@@ -771,6 +691,7 @@ fn persistent_subentity_tags(
             selector: *selector,
             token,
             token_integer,
+            discriminator,
             design_references,
             ordinal,
         };

@@ -8,7 +8,7 @@ use super::{
 };
 
 rewrite_native_enum!(DesignCircularPatternAxis, []; {
-    Inline {origin, origin_offset, direction, direction_offset},
+    Inline {origin, origin_offset, direction, direction_offset, entity_kind, record_length},
     HistoricalEdge {wrappers, persistent_identity, resolved},
 });
 rewrite_native_record!(DesignCircularPatternConstruction, []; {count, count_record_index, count_offset, angle, angle_record_index, angle_offset, axis, axis_record_index, selection_record_index});

@@ -31,7 +31,8 @@ fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
                 selector: 1,
                 token: token.into(),
                 token_integer: 0,
-                design_references: vec![23, 50],
+                discriminator: 0,
+                design_references: vec![23, 50].into(),
                 ordinal: 0,
             })
             .collect(),

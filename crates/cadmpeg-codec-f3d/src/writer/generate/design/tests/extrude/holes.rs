@@ -4,7 +4,11 @@
 //! profile with circular holes" and "Sketch links of the start cap").
 
 use cadmpeg_ir::attributes::AttributeTarget;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::swept::Extrude;
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::units::UnitSymbol;
@@ -35,6 +39,7 @@ use super::{
     blind, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of, square, u32_at,
     u64_at, CONTACT, SIDE, TOLERANCE,
 };
+use crate::test_support::placed_carriers::with_placed_carriers;
 
 /// `lines` (see [`planned`]) then one circle per `(center, radius)`, in cm.
 pub(super) fn with_circles<'a>(
@@ -411,7 +416,7 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
 }
 
 /// The cube's square with a round hole of radius 2 mm at its centre.
-fn plate() -> CadIr {
+pub(super) fn plate() -> CadIr {
     let mut profile = square();
     profile.entity(
         "hole",
@@ -614,6 +619,70 @@ fn a_square_with_a_round_hole_is_written_as_an_extrude() {
         "{:#?}",
         report.losses
     );
+}
+
+#[test]
+fn an_extrude_that_states_the_default_nesting_and_side_is_written() {
+    for (loops, outside) in [
+        (Some(LoopNesting::Alternate), None),
+        (Some(LoopNesting::OneLevel), Some(false)),
+        (None, Some(false)),
+    ] {
+        let mut ir = plate();
+        let extrude = extrude_of(&mut ir);
+        extrude.loops = loops;
+        extrude.outside = outside.map(Dimension::Literal);
+        let (report, decoded) = write(&ir);
+        assert_eq!(
+            kinds(&decoded),
+            ["sketch", "extrude"],
+            "{loops:?} {outside:?}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
+fn an_extrude_with_placed_carriers_is_written() {
+    let (report, decoded) = write(&with_placed_carriers(plate()));
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
+    );
+    assert_eq!(decoded.geometry.faces.len(), 7);
+}
+
+#[test]
+fn an_extrude_that_states_another_nesting_or_the_outside_is_not_written() {
+    for (loops, outside) in [
+        (Some(LoopNesting::Independent), None),
+        (Some(LoopNesting::EveryLevel), None),
+        (None, Some(true)),
+    ] {
+        let mut ir = plate();
+        let extrude = extrude_of(&mut ir);
+        extrude.loops = loops;
+        extrude.outside = outside.map(Dimension::Literal);
+        let (_, decoded) = write(&ir);
+        assert!(
+            !kinds(&decoded).contains(&"extrude"),
+            "{loops:?} {outside:?}"
+        );
+    }
+}
+
+/// The `Extrude` operation of `ir`.
+pub(super) fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
+    ir.design
+        .features
+        .iter_mut()
+        .find_map(|feature| match &mut feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => Some(&mut **extrude),
+            _ => None,
+        })
+        .expect("an extrude")
 }
 
 /// Each side entry of the tracked-results table of the `Extrude` scope

@@ -1,53 +1,16 @@
 mod binding;
 mod circle;
 mod evidence;
+mod point_table;
 mod population_merge;
 mod topology_bounds;
 mod transfer;
 
-use crate::families::standard::records::{StandardCurveGeometry, StandardCurveSupport};
-use cadmpeg_ir::document::CadIr;
+use crate::families::standard::records::StandardCurveSupport;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::{CurveGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::{PointId, SurfaceId};
+use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::units::FinitePoint3;
-
-fn surface_id(key: &str) -> SurfaceId {
-    SurfaceId::mint(format!("catia:test:surface#{key}")).expect("identity grammar")
-}
-
-fn test_surface(key: &str, geometry: SurfaceGeometry) -> Surface {
-    Surface {
-        id: surface_id(key),
-        geometry,
-        source_object: None,
-    }
-}
-
-/// A model that holds only `positions`, as points `catia:test:point#{prefix}{index}`.
-fn ir_with_points(prefix: &str, positions: &[Point3]) -> CadIr {
-    let mut ir = CadIr::empty();
-    for (index, &position) in positions.iter().enumerate() {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#{prefix}{index}")).expect("identity grammar"),
-            FinitePoint3::new(position).expect("a finite position is a point"),
-            None,
-        ));
-    }
-    ir
-}
-
-/// A support with the given geometry between faces 0 and 1.
-fn face_pair_support(geometry: StandardCurveGeometry) -> StandardCurveSupport {
-    StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry,
-    }
-}
 
 fn standard_pcurve_geometry(
     surface: &SurfaceGeometry,
@@ -114,5 +77,3 @@ fn checked_circle(
         radius: cadmpeg_ir::scalar::PositiveLength::new(radius).expect("positive circle radius"),
     }
 }
-
-mod numeric_conversions;
