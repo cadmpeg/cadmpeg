@@ -11,8 +11,6 @@ mod mint;
 
 mod emission;
 
-mod derived;
-
 mod intersection;
 
 mod refined_chart;

@@ -166,12 +166,12 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
             .collect(),
         edge_samples: keys
             .iter()
-            .map(|&key| AsmHistoricalEdgeSample {
-                bounds: None,
-                edge: key,
-                interior: origin,
-                tangent: if changed { None } else { Some(axis) },
-                carrier: None,
+            .map(|&key| {
+                AsmHistoricalEdgeSample::compact(
+                    key,
+                    origin,
+                    if changed { None } else { Some(axis) },
+                )
             })
             .collect(),
         face_samples: keys
@@ -203,7 +203,7 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
                     token: if changed { "changed" } else { "tag" }.into(),
                     token_integer: 0,
                     discriminator: 0,
-                    design_references: vec![30],
+                    design_references: vec![30].into(),
                     ordinal,
                 });
         }
@@ -211,7 +211,7 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
     topology
 }
 
-fn chain() -> AsmHistory {
+pub(super) fn chain() -> AsmHistory {
     let topologies = [
         AsmHistoricalTopology {
             bodies: vec![1],

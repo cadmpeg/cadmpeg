@@ -659,7 +659,7 @@ pub(crate) fn typed_path_wrapper_gap(
     locator: u32,
     path: u32,
     wrapper: u32,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -709,7 +709,7 @@ pub(crate) fn path_keys_allow_wrapper_gap(
 pub(crate) fn path_has_wrapper_gap(
     scope: &DesignParameterScope,
     path: &DesignAssemblyOperandPath,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let link = path.link();
     path_keys_allow_wrapper_gap(scope, path)
@@ -1334,14 +1334,16 @@ fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)
         .flatten()
 }
 
-/// The activation bytes of the motion record of an `Assemble` scope's joint.
+/// The activation bytes of the motion record of the joint of an `Assemble`
+/// scope or of a compact `As-built` scope.
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
     motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
 ) -> Option<crate::records::feature::joint_motion::DesignJointActivation> {
-    motion
-        .and_then(|motion| motion.activation)
-        .filter(|_| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble)
+    motion.and_then(|motion| motion.activation).filter(|_| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
+            || compact_placement_as_built_scope(scope)
+    })
 }
 
 /// The decoded motion of an `Assemble` scope's joint: the one motion of
@@ -1891,7 +1893,7 @@ fn projected_frame_sense(
 pub(super) fn compact_as_built_relation_only(
     scope: &DesignParameterScope,
     alignment: &crate::records::feature::assembly::DesignAssemblyAlignment,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let older_joint = scope
         .record_index

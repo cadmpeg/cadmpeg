@@ -9,13 +9,10 @@ use cadmpeg_test_support::edit;
 
 use super::{solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points};
 use crate::decode::analytic::edges::nonperiodic_nurbs_endpoint_points;
-use crate::decode::analytic::pcurve_geometry::{
-    meridian_circle_pcurve, ruled_generator_line_pcurve, surface_of_revolution_parallel_pcurve,
-};
+use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
 use crate::decode::analytic::pcurves::{
     directed_pcurve_points, linear_pcurve_carrier, mapped_pcurve_endpoints,
-    oriented_native_pcurve_endpoints, planar_curve_pcurve, unique_oriented_native_pcurve,
-    OrientedNativePcurve,
+    oriented_native_pcurve_endpoints, unique_oriented_native_pcurve, OrientedNativePcurve,
 };
 use crate::lane_refusal::LaneRefusals;
 use cadmpeg_ir::document::CadIr;
@@ -539,6 +536,14 @@ fn plane() -> SurfaceGeometry {
     ))
 }
 
+/// The pcurve of `curve` on `surface`, which the construction `tag` makes.
+#[track_caller]
+fn tagged_pcurve(surface: &SurfaceGeometry, curve: &CurveGeometry, tag: &str) -> PcurveGeometry {
+    let (pcurve, construction) = revolved_curve_pcurve(surface, curve, 0.0).expect(tag);
+    assert_eq!(construction, tag);
+    pcurve
+}
+
 fn assert_pcurve_matches_curve(
     surface: &SurfaceGeometry,
     curve: &CurveGeometry,
@@ -744,7 +749,7 @@ fn projects_a_coaxial_cylinder_circle_with_its_native_angle() {
         [0.0, 1.0, 0.0],
         2.0,
     ));
-    let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle).expect("cylinder pcurve");
+    let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 5.0).abs() <= 1.0e-12);
@@ -757,7 +762,7 @@ fn projects_a_coaxial_cylinder_circle_with_its_native_angle() {
         [0.0, 1.0, 0.0],
         2.0,
     ));
-    assert!(surface_of_revolution_parallel_pcurve(&surface, &off_axis).is_none());
+    assert!(revolved_curve_pcurve(&surface, &off_axis, 0.0).is_none());
 }
 
 #[test]
@@ -780,8 +785,7 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
             [1.0, 0.0, 0.0],
             radius,
         ));
-        let pcurve =
-            surface_of_revolution_parallel_pcurve(&surface, &circle).expect("cone section pcurve");
+        let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
@@ -807,7 +811,7 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
         [1.0, 0.0, 0.0],
         5.0,
     ));
-    assert!(surface_of_revolution_parallel_pcurve(&elliptical, &circle).is_none());
+    assert!(revolved_curve_pcurve(&elliptical, &circle, 0.0).is_none());
     for (height, major_radius, minor_radius, expected_phase) in
         [(3.0, 5.0, 2.5, 0.0), (-3.0, 1.0, 0.5, std::f64::consts::PI)]
     {
@@ -821,8 +825,7 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
             )
             .expect("valid EllipseCurve fixture"),
         ));
-        let pcurve = surface_of_revolution_parallel_pcurve(&elliptical, &ellipse)
-            .expect("elliptical cone parallel pcurve");
+        let pcurve = tagged_pcurve(&elliptical, &ellipse, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
@@ -847,8 +850,7 @@ fn projects_sphere_latitude_circles_to_the_canonical_polar_chart() {
             [0.0, 1.0, 0.0],
             4.0,
         ));
-        let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle)
-            .expect("sphere latitude pcurve");
+        let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
         assert!((origin.v - axial.atan2(4.0)).abs() <= 1.0e-12);
@@ -862,7 +864,7 @@ fn projects_sphere_latitude_circles_to_the_canonical_polar_chart() {
         [1.0, 0.0, 0.0],
         4.1,
     ));
-    assert!(surface_of_revolution_parallel_pcurve(&surface, &invalid_circle).is_none());
+    assert!(revolved_curve_pcurve(&surface, &invalid_circle, 0.0).is_none());
 }
 
 #[test]
@@ -884,8 +886,7 @@ fn projects_torus_parallel_circles_with_signed_ring_branches() {
             [1.0, 0.0, 0.0],
             circle_radius,
         ));
-        let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle)
-            .expect("torus parallel pcurve");
+        let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
@@ -911,7 +912,7 @@ fn projects_torus_meridian_circles_with_native_angle_phase() {
         [0.0, 0.0, 1.0],
         1.5,
     ));
-    let pcurve = meridian_circle_pcurve(&surface, &circle).expect("meridian pcurve");
+    let pcurve = tagged_pcurve(&surface, &circle, "projected_meridian_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
@@ -924,7 +925,7 @@ fn projects_torus_meridian_circles_with_native_angle_phase() {
         [0.0, 0.0, 1.0],
         1.5,
     ));
-    assert!(meridian_circle_pcurve(&surface, &displaced).is_none());
+    assert!(revolved_curve_pcurve(&surface, &displaced, 0.0).is_none());
 }
 
 #[test]
@@ -941,7 +942,7 @@ fn projects_sphere_meridians_through_both_poles() {
         [0.0, 0.0, 1.0],
         5.0,
     ));
-    let pcurve = meridian_circle_pcurve(&surface, &circle).expect("sphere meridian pcurve");
+    let pcurve = tagged_pcurve(&surface, &circle, "projected_meridian_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!(origin.u.abs() <= 1.0e-12);
     assert!((origin.v - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
@@ -965,7 +966,7 @@ fn projects_sphere_meridians_through_both_poles() {
         [0.0, 0.0, 1.0],
         4.0,
     ));
-    assert!(meridian_circle_pcurve(&surface, &small_circle).is_none());
+    assert!(revolved_curve_pcurve(&surface, &small_circle, 0.0).is_none());
 }
 
 #[test]
@@ -985,8 +986,11 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let pcurve =
-        ruled_generator_line_pcurve(&cylinder, &cylinder_line).expect("cylinder generator pcurve");
+    let pcurve = tagged_pcurve(
+        &cylinder,
+        &cylinder_line,
+        "projected_ruled_generator_pcurve",
+    );
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 5.0).abs() <= 1.0e-12);
@@ -1001,7 +1005,7 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    assert!(ruled_generator_line_pcurve(&cylinder, &tiny_skew).is_none());
+    assert!(revolved_curve_pcurve(&cylinder, &tiny_skew, 0.0).is_none());
 
     let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
@@ -1023,7 +1027,7 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let pcurve = ruled_generator_line_pcurve(&cone, &cone_line).expect("cone generator pcurve");
+    let pcurve = tagged_pcurve(&cone, &cone_line, "projected_ruled_generator_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 3.0).abs() <= 1.0e-12);
@@ -1052,8 +1056,11 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let pcurve = ruled_generator_line_pcurve(&elliptical_cone, &elliptical_generator)
-        .expect("elliptical cone generator pcurve");
+    let pcurve = tagged_pcurve(
+        &elliptical_cone,
+        &elliptical_generator,
+        "projected_ruled_generator_pcurve",
+    );
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_4).abs() <= 1.0e-12);
     assert!((origin.v - 3.0).abs() <= 1.0e-12);
@@ -1075,5 +1082,5 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    assert!(ruled_generator_line_pcurve(&cone, &skew).is_none());
+    assert!(revolved_curve_pcurve(&cone, &skew, 0.0).is_none());
 }

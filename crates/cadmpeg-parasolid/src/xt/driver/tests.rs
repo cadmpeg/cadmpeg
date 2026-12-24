@@ -59,7 +59,10 @@ impl FixedLayout for FixtureLayout {
 }
 
 /// A host that selects nothing and refuses every phase after selection.
-struct EmptyHost;
+#[derive(Default)]
+struct EmptyHost {
+    admitted_entities: u64,
+}
 
 impl XtHostHooks for EmptyHost {
     fn select_streams(
@@ -75,12 +78,8 @@ impl XtHostHooks for EmptyHost {
         Err(unexpected("source_meta"))
     }
 
-    fn admit_entities(
-        &mut self,
-        _ctx: &DecodeContext<'_>,
-        _ir: &cadmpeg_ir::CadIr,
-    ) -> Result<(), CodecError> {
-        Err(unexpected("admit_entities"))
+    fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+        (&mut self.admitted_entities, "admit fixture entities")
     }
 
     fn extract_native(
@@ -238,7 +237,7 @@ const TEST_PROFILES: crate::xt::identity::XtProfiles<'static> =
 fn decode_returns_none_without_a_carrier() {
     with_decode_context(|ctx| {
         let streams = [empty_stream()];
-        let mut hooks = EmptyHost;
+        let mut hooks = EmptyHost::default();
         let mut host = XtHost {
             profiles: TEST_PROFILES,
             stream_base: 0,

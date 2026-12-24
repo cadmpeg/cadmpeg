@@ -32,9 +32,9 @@ pub(super) enum BlendSpine {
 }
 
 /// The axis row and midpoint tangent of one edge.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct EdgeGeometry {
-    axis: Option<(Point3, Vector3)>,
+    pub(super) axis: Option<(Point3, Vector3)>,
     tangent: Option<Vector3>,
 }
 
@@ -191,8 +191,11 @@ pub(super) fn unique_rows<'a, R, V>(
 where
     R: 'a,
 {
-    let mut unique = FastMap::default();
-    for entry in rows {
+    let iter = rows.into_iter();
+    let cap = iter.size_hint().0;
+    let mut unique =
+        FastMap::with_capacity_and_hasher(cap, std::hash::BuildHasherDefault::default());
+    for entry in iter {
         let (slot, value) = row(entry);
         unique
             .entry(slot)
@@ -200,6 +203,27 @@ where
             .or_insert(Some(value));
     }
     unique
+}
+
+fn unique_row_by_key<T: crate::history_records::PrimaryKey>(
+    rows: &crate::history_records::SharedVec<T>,
+    key: i64,
+) -> Option<&T> {
+    if rows.is_sorted_by_primary_key() {
+        let idx = rows.partition_point(|row| row.primary_key() < key);
+        let row = rows.get(idx).filter(|row| row.primary_key() == key)?;
+        if rows
+            .get(idx + 1)
+            .is_some_and(|next| next.primary_key() == key)
+        {
+            return None;
+        }
+        Some(row)
+    } else {
+        let mut iter = rows.iter().filter(|row| row.primary_key() == key);
+        let row = iter.next()?;
+        iter.next().is_none().then_some(row)
+    }
 }
 
 fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
@@ -215,7 +239,10 @@ pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, Blend
         (row.surface, (row.origin, row.direction))
     });
     let radii = unique_rows(&result.surface_radii, |row| (row.surface, row.radius));
-    let mut spines = FastMap::default();
+    let mut spines = FastMap::with_capacity_and_hasher(
+        result.surfaces.len(),
+        std::hash::BuildHasherDefault::default(),
+    );
     for &surface in &result.surfaces {
         let spine = match (cylinders.get(&surface), unique(&axes, surface)) {
             (Some(Some(axis)), _) => axis.unit().map(|direction| BlendSpine::Line { direction }),
@@ -230,6 +257,17 @@ pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, Blend
         }
     }
     spines
+}
+
+/// The axis row and midpoint tangent of one edge in a preceding state,
+/// resolved on demand via binary search when the tables are sorted.
+pub(super) fn edge_geometry_for(preceding: &AsmHistoricalTopology, edge: i64) -> EdgeGeometry {
+    let axis = unique_row_by_key(&preceding.edge_curves, edge)
+        .and_then(|row| row.carrier)
+        .and_then(|curve| unique_row_by_key(&preceding.curve_axes, curve))
+        .map(|row| (row.origin, row.direction));
+    let tangent = unique_row_by_key(&preceding.edge_samples, edge).and_then(|row| row.tangent);
+    EdgeGeometry { axis, tangent }
 }
 
 /// The axis row and midpoint tangent of each edge in a preceding state.
