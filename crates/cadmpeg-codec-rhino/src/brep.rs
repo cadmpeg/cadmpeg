@@ -1451,12 +1451,9 @@ fn parse_legacy_major2(
         endpoint_vertices.push(index);
     }
     let mut edges = Vec::new();
-    let mut vertex_index = std::collections::HashMap::new();
-    for (i, v) in vertices.iter().enumerate() {
-        vertex_index
-            .entry(vertex_key(v.vertex.point.get()))
-            .or_insert(i);
-    }
+    // Only the ends of edges without a trim share a vertex by position. The
+    // vertices of the trims have none until each edge adds its endpoints.
+    let mut loose_vertices = std::collections::HashMap::new();
     for (edge_index, curve) in c3_meta.iter().enumerate() {
         let endpoints = if let Some(trim_index) = edge_trim_indexes[edge_index].first() {
             let trim = &trims[*trim_index];
@@ -1467,13 +1464,13 @@ fn parse_legacy_major2(
         } else {
             let start = legacy_vertex(
                 &mut vertices,
-                &mut vertex_index,
+                &mut loose_vertices,
                 curve.endpoints[0],
                 curve.range.start,
             )?;
             let end = legacy_vertex(
                 &mut vertices,
-                &mut vertex_index,
+                &mut loose_vertices,
                 curve.endpoints[1],
                 curve.range.start,
             )?;
@@ -1757,13 +1754,14 @@ fn legacy_trim_endpoint_for_edge(
     legacy_trim_endpoint(trim_index, trim_endpoint)
 }
 
-/// The index of the legacy Brep vertex at `point`, adding it when the archive
-/// states no vertex there yet.
-///
+/// The key of `point` in a vertex index. Both zeros are one position.
 fn vertex_key(point: [f64; 3]) -> [u64; 3] {
     point.map(|x| if x == 0.0 { 0 } else { x.to_bits() })
 }
 
+/// The index of the legacy Brep vertex of `by_point` at `point`, adding it when
+/// there is none.
+///
 /// The vertex index lane of a legacy Brep archive is an `i32`, so the rule
 /// [`cadmpeg_core::decode::id_from_index`] states applies at that width: a
 /// position the lane cannot state is a refusal, and the refusal names the
@@ -4105,6 +4103,117 @@ mod tests {
             },
         ];
         raw
+    }
+
+    /// A major-2 Brep of one face on the unit square whose first corner is
+    /// `corner`, with an edge that no trim uses for each pair of `loose`.
+    fn legacy_square_payload(corner: [f64; 3], loose: &[[[f64; 3]; 2]]) -> Vec<u8> {
+        use crate::test_support::test_archive::{polycurve_payload, segment_curve_payload};
+
+        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let place = |[u, v]: [f64; 2]| [corner[0] + u, corner[1] + v, corner[2]];
+        let sides = [0, 1, 2, 3].map(|side| [square[side], square[(side + 1) % 4]]);
+        let segment = |dimension: i32, poles: &[f64]| {
+            let class = crate::surfaces::NURBS_CURVE.to_wire();
+            polycurve_payload(
+                &[0.0, 1.0],
+                &[(class, segment_curve_payload(dimension, poles))],
+            )
+        };
+        let edges = sides
+            .map(|side| side.map(place))
+            .into_iter()
+            .chain(loose.iter().copied())
+            .collect::<Vec<_>>();
+
+        let int = |value: usize| i32::try_from(value).expect("fixture count").to_le_bytes();
+        let reals = |values: &[f64]| -> Vec<u8> {
+            values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect()
+        };
+        let mut payload = vec![0x20];
+        for count in [1, edges.len(), 1, sides.len(), 0] {
+            payload.extend(int(count));
+        }
+        payload.extend([0; 48]);
+        for side in sides {
+            payload.extend(segment(2, &side.concat()));
+        }
+        for edge in edges {
+            payload.extend(segment(3, &edge.concat()));
+        }
+        payload.push(0x10);
+        for value in [3, 0, 2, 2, 2, 2, 0, 0] {
+            payload.extend(int(value));
+        }
+        payload.extend([0; 48]);
+        for _ in ["u", "v"] {
+            payload.extend(int(2));
+            payload.extend(reals(&[0.0, 1.0]));
+        }
+        payload.extend(int(4));
+        for uv in [square[0], square[3], square[1], square[2]] {
+            payload.extend(reals(&place(uv)));
+        }
+        payload.extend([int(0), int(0), int(0), int(0)].concat());
+        payload.extend([0; 48]);
+        payload.extend(int(1));
+        payload.extend([int(0), int(0)].concat());
+        payload.extend([0; 32]);
+        payload.extend(int(sides.len()));
+        for side in 0..sides.len() {
+            payload.extend(int(side));
+            payload.extend((-1_i32).to_le_bytes());
+            payload.push(1);
+            payload.extend([int(side), int(0), int(0), int(0)].concat());
+            payload.extend(reals(&[0.01, 0.01]));
+        }
+        payload.push(0);
+        payload
+    }
+
+    /// The vertex positions of a major-2 Brep and the vertices of its edges.
+    fn legacy_vertices(payload: &[u8]) -> (Vec<[f64; 3]>, Vec<[i32; 2]>) {
+        let parsed = parse(payload, 0..payload.len(), ArchiveVersion::V5, None, &[])
+            .expect("parse the legacy Brep");
+        let super::BrepParse::Valid(brep) = parsed else {
+            panic!("a coherent legacy Brep");
+        };
+        let raw = brep.raw();
+        (
+            raw.vertices
+                .iter()
+                .map(|vertex| vertex.point.get())
+                .collect(),
+            raw.edges.iter().map(|edge| edge.vertices).collect(),
+        )
+    }
+
+    #[test]
+    fn a_legacy_edge_without_a_trim_leaves_the_face_corners_alone() {
+        let corners = [
+            [10.0, 0.0, 0.0],
+            [11.0, 0.0, 0.0],
+            [11.0, 1.0, 0.0],
+            [10.0, 1.0, 0.0],
+        ];
+        let loose = [[0.0, 0.0, 0.0], [0.0, 0.0, 5.0]];
+        let payload = legacy_square_payload(corners[0], &[loose]);
+        let (points, edges) = legacy_vertices(&payload);
+        assert_eq!(points[..4], corners);
+        assert_eq!(points[4..], loose);
+        assert_eq!(edges, [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5]]);
+    }
+
+    #[test]
+    fn legacy_edges_without_a_trim_share_the_vertex_of_one_position() {
+        let origin = [0.0, 0.0, 0.0];
+        let loose = [[origin, [0.0, 0.0, 5.0]], [[0.0, 3.0, 0.0], origin]];
+        let (points, edges) = legacy_vertices(&legacy_square_payload([10.0, 0.0, 0.0], &loose));
+        assert_eq!(points[4..], [origin, [0.0, 0.0, 5.0], [0.0, 3.0, 0.0]]);
+        assert_eq!(edges[4..], [[4, 5], [6, 4]]);
     }
 
     #[test]

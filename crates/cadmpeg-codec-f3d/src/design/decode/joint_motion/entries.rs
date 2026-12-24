@@ -8,6 +8,7 @@ use cadmpeg_core::text::NonBlankString;
 use super::{FreedomEntry, JOINT_TYPE_GUID};
 use crate::bytes::{lp_ascii_filtered_view, take_reference};
 use crate::layout::assembly_motion_suffix as suffix;
+use crate::layout::assembly_motion_v2_state as v2_state;
 use crate::records::feature::joint_motion::{DesignJointActivation, DesignJointFreedomWord};
 use crate::records::identity::Located;
 
@@ -26,7 +27,7 @@ pub(super) struct RegisteredMotion {
     /// The one parent of the joint type in the record's own segment.
     pub(super) joint: Option<u32>,
     pub(super) entries: Vec<FreedomEntry>,
-    /// The state of a version-3 record.
+    /// The state that the record stores beside its slots.
     pub(super) activation: Option<DesignJointActivation>,
 }
 
@@ -72,7 +73,8 @@ pub(super) fn registered_motion<'t>(
     for _ in 0..view.u32_le()? {
         skip_reference(record, &mut view)?;
     }
-    view.skip(if version == 2 { 6 } else { 4 })?;
+    let before_slots = view;
+    view.skip(if version == 2 { v2_state::LEN } else { 4 })?;
 
     let mut entries = Vec::new();
     for codes in SLOT_CODES {
@@ -86,9 +88,16 @@ pub(super) fn registered_motion<'t>(
         [joint] => Some(*joint),
         _ => None,
     };
-    let activation = (version == 3)
-        .then(|| activation(&view, &entries))
-        .flatten();
+    let activation = match version {
+        2 => activation(
+            &before_slots,
+            v2_state::SUPPRESSED,
+            v2_state::LIGHT_BULB,
+            &entries,
+        ),
+        3 => activation(&view, suffix::SUPPRESSED, suffix::LIGHT_BULB, &entries),
+        _ => None,
+    };
     Some(RegisteredMotion {
         joint,
         entries,
@@ -96,9 +105,14 @@ pub(super) fn registered_motion<'t>(
     })
 }
 
-/// The state after the slots, where `view` stands: the suppression byte, the
-/// u32 joint ordinal, and the light-bulb byte, with the lock of the entries.
-fn activation(view: &View<'_>, entries: &[FreedomEntry]) -> Option<DesignJointActivation> {
+/// The suppression and light-bulb bytes, each at its offset from the position
+/// of `view`, with the lock of the entries.
+fn activation(
+    view: &View<'_>,
+    suppressed: usize,
+    light_bulb: usize,
+    entries: &[FreedomEntry],
+) -> Option<DesignJointActivation> {
     let flag = |at: usize| {
         let mut view = *view;
         let offset = view.position().checked_add(at)?;
@@ -122,8 +136,8 @@ fn activation(view: &View<'_>, entries: &[FreedomEntry]) -> Option<DesignJointAc
     }
     Some(DesignJointActivation {
         locked,
-        suppressed: flag(suffix::SUPPRESSED)?,
-        light_bulb: flag(suffix::LIGHT_BULB)?,
+        suppressed: flag(suppressed)?,
+        light_bulb: flag(light_bulb)?,
     })
 }
 

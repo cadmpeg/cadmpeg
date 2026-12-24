@@ -7,8 +7,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::{HashMap, HashSet};
 
 use crate::design::profiles::{
-    NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileLoops,
-    SketchProfileRegion,
+    PlanarProfileRef, ProfileRef, SketchProfileLoops, SketchProfileRegion,
 };
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
@@ -57,23 +56,18 @@ pub(crate) struct Selected {
     groups: HashMap<String, DesignGroupSelection>,
 }
 
-#[derive(Clone, Copy)]
-struct PendingTrimmed<'a> {
-    sketch: &'a SketchId,
-    outer: &'a [SketchProfileBoundaryUse],
-    holes: &'a [NonEmpty<SketchProfileBoundaryUse>],
-}
+/// The count of trimmed regions from which they are read in parallel.
+const PARALLEL_TRIMMED_REGIONS: usize = 16;
 
-enum StagedRegion {
-    Ready(SketchRegion),
-    Pending(usize),
-}
+/// A region of a profile, with its sketch.
+type PendingRegion<'a> = (&'a Sketch, &'a SketchProfileRegion);
 
 enum StagedProfile {
     Ready(DesignSelectedProfile),
-    PendingRegions {
+    /// The profile of the next `count` pending regions.
+    Regions {
         sketch: SketchId,
-        regions: Vec<StagedRegion>,
+        count: usize,
     },
 }
 
@@ -89,7 +83,7 @@ pub(crate) fn read(
     for sketch in sources.sketches {
         sketches.entry(&sketch.id).or_insert(sketch);
     }
-    let mut pending = Vec::<PendingTrimmed<'_>>::new();
+    let mut pending = Vec::<PendingRegion<'_>>::new();
     let total = extrusions.len() + revolutions.len();
     let mut staged = Vec::with_capacity(total);
     for extrusion in extrusions {
@@ -142,35 +136,27 @@ pub(crate) fn read(
             face_pick,
         ));
     }
-    let resolve_pending = |index: usize| {
-        let PendingTrimmed {
-            sketch,
-            outer,
-            holes,
-        } = pending[index];
-        sources
-            .trimmed
-            .region(sources.entities, sketch, outer, holes)
+    let resolve = |index: usize| {
+        let (sketch, selected) = pending[index];
+        region(sketch, sources.entities, sources.trimmed, selected)
     };
-    let resolved_pending: Vec<Option<SketchRegion>> = if pending.len() >= 16 {
-        crate::scoped::ordered(pending.len(), resolve_pending)
+    let trimmed = pending
+        .iter()
+        .filter(|(_, region)| matches!(region, SketchProfileRegion::Trimmed { .. }));
+    let resolved: Vec<Option<SketchRegion>> = if trimmed.count() >= PARALLEL_TRIMMED_REGIONS {
+        crate::scoped::ordered(pending.len(), resolve)
     } else {
-        (0..pending.len()).map(resolve_pending).collect()
+        (0..pending.len()).map(resolve).collect()
     };
+    let mut resolved = resolved.into_iter();
     for (scope, prof, (axis, axis_sense), inferred, face_pick) in staged {
         let prof = prof.and_then(|staged| match staged {
             StagedProfile::Ready(prof) => Some(prof),
-            StagedProfile::PendingRegions { sketch, regions } => {
-                let regions = regions
-                    .into_iter()
-                    .map(|region| match region {
-                        StagedRegion::Ready(r) => Some(r),
-                        StagedRegion::Pending(idx) => resolved_pending[idx].clone(),
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+            StagedProfile::Regions { sketch, count } => {
+                let regions: Vec<_> = resolved.by_ref().take(count).collect();
                 Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                     sketch,
-                    regions,
+                    regions: regions.into_iter().collect::<Option<_>>()?,
                 }))
             }
         });
@@ -536,8 +522,8 @@ fn member_slots(
 fn profile_staged<'a>(
     profile: &'a PlanarProfileRef,
     sources: &Sources<'_>,
-    sketches: &FastMap<&SketchId, &Sketch>,
-    pending: &mut Vec<PendingTrimmed<'a>>,
+    sketches: &FastMap<&SketchId, &'a Sketch>,
+    pending: &mut Vec<PendingRegion<'a>>,
 ) -> Option<StagedProfile> {
     let held = |id: &SketchId| sketches.get(id).copied();
     match profile {
@@ -549,28 +535,10 @@ fn profile_staged<'a>(
             regions: selected,
         } => {
             let held = held(sketch)?;
-            let mut staged_regions = Vec::with_capacity(selected.len());
-            for region in selected {
-                match region {
-                    SketchProfileRegion::Loops { loops } => {
-                        staged_regions.push(StagedRegion::Ready(loop_region(held, loops)?));
-                    }
-                    SketchProfileRegion::Trimmed {
-                        outer_boundary,
-                        hole_boundaries,
-                    } => {
-                        staged_regions.push(StagedRegion::Pending(pending.len()));
-                        pending.push(PendingTrimmed {
-                            sketch,
-                            outer: outer_boundary,
-                            holes: hole_boundaries,
-                        });
-                    }
-                }
-            }
-            Some(StagedProfile::PendingRegions {
+            pending.extend(selected.iter().map(|region| (held, region)));
+            Some(StagedProfile::Regions {
                 sketch: sketch.clone(),
-                regions: staged_regions,
+                count: selected.len(),
             })
         }
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
@@ -609,14 +577,24 @@ fn regions<'a>(
 ) -> Option<Vec<SketchRegion>> {
     selected
         .into_iter()
-        .map(|region| match region {
-            SketchProfileRegion::Loops { loops } => loop_region(sketch, loops),
-            SketchProfileRegion::Trimmed {
-                outer_boundary,
-                hole_boundaries,
-            } => trimmed.region(entities, &sketch.id, outer_boundary, hole_boundaries),
-        })
+        .map(|selected| region(sketch, entities, trimmed, selected))
         .collect()
+}
+
+/// The region of `sketch` that `selected` bounds.
+fn region(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    trimmed: &TrimmedRegions,
+    selected: &SketchProfileRegion,
+) -> Option<SketchRegion> {
+    match selected {
+        SketchProfileRegion::Loops { loops } => loop_region(sketch, loops),
+        SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } => trimmed.region(entities, &sketch.id, outer_boundary, hole_boundaries),
+    }
 }
 
 /// The region that whole loops of `sketch` bound.
