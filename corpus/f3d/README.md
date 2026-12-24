@@ -166,6 +166,32 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
 
+### Extrude to a face behind its sketch
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` on the top face contains a square over `x = 15..25`, `y = 10..20 mm`, with normal `+Z`. `Extrude2` is a one-sided Cut of that square with an object as its extent.
+
+| File | Target object | Removed |
+| --- | --- | --- |
+| `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
+
+### Extrude to construction planes
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `T` on the root `XY` plane contains a radius-`4 mm` circle at the origin, with normal `+Z`. `EXT` extrudes it as a new body to construction planes parallel to `XY`, with offset `0 mm`.
+
+| File | Side one | Side two | Body |
+| --- | --- | --- | --- |
+| `extrude_to_plane_above_reversed.f3d` | Plane at `z = 12`, direction hint `−Z` | None | `z = 0..12 mm` |
+| `extrude_two_targets_swapped.f3d` | Plane at `z = −7` | Plane at `z = 12` | `z = −7..12 mm` |
+
+### Extrude from a construction plane with an offset
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `S` on the root `XY` plane contains a `10 × 10 mm` square with normal `+Z`. `Ext` extrudes it as a new body from a construction plane at `z = 5`, with start offset `2 mm`.
+
+| File | Normal of the start plane | Extent | Body |
+| --- | --- | --- | --- |
+| `extrude_from_plane_to_plane_below.f3d` | `+Z` | To the plane at `z = −10` | `z = −10..7 mm` |
+| `extrude_from_flipped_plane_reversed.f3d` | `−Z` | Distance `−6 mm` | `z = −3..3 mm` |
+
 ### Extrude of a face where two bodies touch
 
 Built through the Fusion API in Fusion `2706.1.17`. A `20 × 20 × 10 mm` box is split by a plane at `z = 5 mm` into a lower and an upper body of `2000 mm³` each. The face of each body at `z = 5` has the same outline. One New Body Extrude takes one of these faces as its profile, with a one-sided distance of `3 mm` in the negative direction. The API states the body and the outward normal of the profile face just before the Extrude. The new body has `1200 mm³`.

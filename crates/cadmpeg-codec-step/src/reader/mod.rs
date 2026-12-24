@@ -2101,7 +2101,8 @@ fn inherited_attribute<'a, T>(
 }
 
 /// The pcurves a surface curve lists. `complex_list` finds the list in the
-/// surface curve partial of a complex instance.
+/// surface curve partial of a complex instance, which states it second and
+/// holds no other list.
 fn listed_pcurves<'a>(
     record: &'a RawRecord,
     complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
