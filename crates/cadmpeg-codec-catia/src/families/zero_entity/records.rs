@@ -8,7 +8,6 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::decode::{DecodeContext, View};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -492,10 +491,13 @@ pub(crate) fn zero_entity_records_in_range(
     }
     let mut records = Vec::new();
     let mut position = range.start;
-    while position + a9_03::LEN <= range.end {
-        if data[position + a9_03::FAMILY..position + a9_03::TAG_HI] != [0xa9, 0x03] {
-            position += 1;
-            continue;
+    while let Some(skipped) = data
+        .get(position + a9_03::FAMILY..range.end)
+        .and_then(|rest| memchr::memmem::find(rest, &[0xa9, 0x03]))
+    {
+        position += skipped;
+        if position + a9_03::LEN > range.end {
+            break;
         }
         let tag = [
             data[position + a9_03::TAG_HI],
@@ -1625,10 +1627,6 @@ fn zero_entity_model_curve(
         };
         let (curve, parameters) = match surface {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                let u_axis = plane_surface.frame().reference().as_raw();
-                let v_axis = normal.cross(*u_axis);
                 let degree_index = usize::try_from(nurbs.degree()).ok()?;
                 let parameters = [
                     *nurbs.knots().get(degree_index)?,
@@ -1636,17 +1634,10 @@ fn zero_entity_model_curve(
                         .knots()
                         .get(nurbs.knots().len().checked_sub(degree_index + 1)?)?,
                 ];
-                let lifted = zero_entity_lift_pcurve(
-                    nurbs,
-                    |point| {
-                        Point3::new(
-                            origin.x + point.u * u_axis.x + point.v * v_axis.x,
-                            origin.y + point.u * u_axis.y + point.v * v_axis.y,
-                            origin.z + point.u * u_axis.z + point.v * v_axis.z,
-                        )
-                    },
+                let lifted = crate::nurbs::note_refusal(
+                    nurbs.lift(|uv| plane_surface.point(uv)),
                     refusal,
-                    record,
+                    format_args!("zero-entity planar edge curve lifted from its pcurve: {record}"),
                 )?;
                 Some((
                     CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
@@ -1862,35 +1853,6 @@ fn zero_entity_model_curve(
         )))
     })()
     .transpose()
-}
-
-fn zero_entity_lift_pcurve(
-    nurbs: &PcurveNurbs,
-    mut lift: impl FnMut(Point2) -> Point3,
-    refusal: &mut crate::nurbs::LaneRefusals,
-    record: &dyn std::fmt::Display,
-) -> Option<NurbsCurve> {
-    let mut points = Vec::new();
-
-    let weights = match nurbs.pole_rows() {
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points: source } => {
-            points.extend(source.iter().map(|point| lift(point.get())));
-            None
-        }
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points: source } => {
-            points.extend(source.iter().map(|pole| lift(pole.point.get())));
-            let mut weights = Vec::new();
-
-            weights.extend(source.iter().map(|pole| pole.weight));
-            Some(weights)
-        }
-    };
-    let knots = nurbs.knots().clone();
-    crate::nurbs::note_refusal(
-        NurbsCurve::from_checked_lanes(nurbs.degree(), knots, points, weights, nurbs.periodic()),
-        refusal,
-        format_args!("zero-entity planar edge curve lifted from its pcurve: {record}"),
-    )
 }
 
 fn zero_entity_model_curve_construction(
@@ -2412,8 +2374,7 @@ fn zero_entity_cylinder(payload: &[u8]) -> Option<SurfaceGeometry> {
 
 fn zero_entity_cone(payload: &[u8]) -> Option<SurfaceGeometry> {
     let mut c = crate::wire::cursor::Cursor::new_at(payload, 8)?;
-    let (geometry, _, _) = crate::analytic::cone_ozra(&mut c)?;
-    Some(geometry)
+    crate::analytic::cone_ozra(&mut c).map(|(geometry, _, _)| geometry)
 }
 
 fn zero_entity_torus(payload: &[u8]) -> Option<SurfaceGeometry> {
@@ -3174,6 +3135,15 @@ mod tests {
             matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
                 if { cone_surface.radius().get() == 2_000_000.0 })
         );
+
+        cone[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
+        assert!(
+            matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
+                if { cone_surface.radius().get() == 0.0 })
+        );
+
+        cone[112..120].copy_from_slice(&(-1.0_f64).to_le_bytes());
+        assert!(zero_entity_cone(&cone).is_none());
 
         let mut torus = vec![0_u8; 120];
         torus[32..40].copy_from_slice(&1.0_f64.to_le_bytes());

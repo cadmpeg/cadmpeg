@@ -89,10 +89,10 @@ Focused parser harnesses invoke their crate's `::fuzz` entry points, except the 
 
 | Domain | Targets | Notes |
 | --- | --- | --- |
-| Kernel | `acis_header`, `asm_acis_interned`, `parasolid_native` | Shared ACIS/ASM and Parasolid parsers. |
+| Kernel | `acis_header`, `sab_solved_records`, `parasolid_native` | Shared ACIS/ASM and Parasolid parsers. |
 | F3D | `f3d_asm_header`, `f3d_sab_frame`, `f3d_nurbs_surfaces`, `f3d_nurbs_curves`, `f3d_nurbs_pcurves` | ASM header, SAB framing, and NURBS carriers. |
 | SolidWorks | `sldprt_parasolid`, `sldprt_container_scan`, `sldprt_entity`, `sldprt_xt_stream` | Container scan, entity records, and Parasolid/XT streams. |
-| CATIA V5 | `catia_geometry_vertices`, `catia_geometry_surfaces`, `catia_a8_surfaces`, `catia_a5_surfaces`, `catia_b5`, `catia_e5`, `catia_zero_entity`, `catia_container_dir`, `catia_e5_orientation`, `catia_value_block`, `catia_catalog`, `catia_object_graph`, `catia_topology` | Directory, catalog, object graph, topology, and surface records. |
+| CATIA V5 | `catia_geometry_vertices`, `catia_geometry_surfaces`, `catia_a8_surfaces`, `catia_a5_surfaces`, `catia_b5`, `catia_e5`, `catia_zero_entity`, `catia_container_dir`, `catia_e5_orientation`, `catia_value_block`, `catia_catalog`, `catia_object_graph`, `catia_topology`, `catia_naming_report`, `catia_legacy_run`, `catia_display_tables` | Directory, catalog, object graph, topology, surface records, naming reports, legacy runs, and display meshes. |
 | Creo | `creo_psb_tokens`, `creo_compact_int`, `creo_short_form_float`, `creo_container_scan`, `creo_surface_rows`, `creo_curve_prototypes`, `creo_datum`, `creo_scalar` | PSB container tokens, primitives, curves, surfaces, and datums. |
 | NX | `nx_parasolid`, `nx_geometry_points`, `nx_geometry_surfaces`, `nx_geometry_curves`, `nx_nurbs_surfaces`, `nx_nurbs_curves`, `nx_om`, `nx_topology`, `nx_deltas`, `nx_intersection` | OM records, Deltas, Parasolid XT wrappers, and geometry. |
 | Inventor and shared containers | `inventor_codec`, `inventor_database`, `inventor_rse_meta`, `inventor_rse_records`, `inventor_property_set`, `inventor_protein_envelope`, `compound_snapshot`, `protein_decode` | `InventorCodec`, RSe databases, OLE properties, Protein, and CFB snapshots. |

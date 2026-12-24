@@ -302,7 +302,7 @@ mod tests {
     use cadmpeg_ir::design::edit::{DependencyNode, Literal};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::parameter::ParameterValue;
-    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+    use cadmpeg_ir::design::units::{Unit, UnitSymbol};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::FiniteReal;
 
@@ -400,10 +400,7 @@ mod tests {
                 &width,
                 Literal::Number {
                     value: FiniteReal::new(30.0).unwrap(),
-                    unit: Unit(vec![UnitFactor {
-                        symbol: UnitSymbol::Mm,
-                        power: std::num::NonZeroI8::new(1).unwrap(),
-                    }]),
+                    unit: Unit::from(UnitSymbol::Mm),
                 },
             )
             .unwrap();

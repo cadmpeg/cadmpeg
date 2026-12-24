@@ -3,6 +3,7 @@
 //! record.
 
 use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_test_support::appearance::stated_color;
 
 use super::decode;
 use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
@@ -76,7 +77,8 @@ fn reading(entry: &FaceEntry, version: u32) -> Reading {
                     && appearance.visual_guid.as_deref() == Some(entry.visual)
             })
     });
-    let shown = face.color.is_some_and(|color| {
+    let color = stated_color(ir, &face.id);
+    let shown = color.is_some_and(|color| {
         [color.r(), color.g(), color.b()]
             .into_iter()
             .zip(SHOWN)
@@ -86,7 +88,7 @@ fn reading(entry: &FaceEntry, version: u32) -> Reading {
         (true, true, 0, 0) => Reading::Shown,
         (true, true, 1, 0) => Reading::Assumed,
         (false, false, 0, 1) => {
-            assert_eq!(face.color, None);
+            assert_eq!(color, None);
             Reading::Unread
         }
         other => panic!("binding, colour, assumed, unread: {other:?}"),
@@ -155,6 +157,10 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         library: PHYSICAL_MATERIAL_LIBRARY_ID,
         ..PLAIN
     };
+    let edited_with_color = FaceEntry {
+        color: SHOWN,
+        ..PLAIN_EDITED
+    };
     let other_form = FaceEntry { form: 2, ..PLAIN };
     let other_end = FaceEntry {
         end: [0.0, 2.0],
@@ -163,7 +169,8 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
     for (entry, expected) in [
         (PLAIN, Reading::Shown),
         (PLAIN_COLORED, Reading::Shown),
-        (PLAIN_EDITED, Reading::Assumed),
+        (PLAIN_EDITED, Reading::Shown),
+        (edited_with_color, Reading::Assumed),
         (user_library, Reading::Unread),
         (material_library, Reading::Unread),
         (other_form, Reading::Unread),
@@ -264,9 +271,8 @@ fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) 
                 .and_then(|appearance| appearance.visual_guid.clone())
         })?
     });
-    let color = ir.geometry.faces[0]
-        .color
-        .map(|color| [color.r(), color.g(), color.b()]);
+    let color =
+        stated_color(ir, &ir.geometry.faces[0].id).map(|color| [color.r(), color.g(), color.b()]);
     let losses = result.report().losses.iter();
     let losses = losses
         .filter(|loss| loss.code.local_code() == "material.face-appearance-ambiguous")

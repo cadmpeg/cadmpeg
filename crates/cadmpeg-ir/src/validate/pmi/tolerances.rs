@@ -10,7 +10,6 @@ use super::nominals::{nominal_quantity, BoundParameters};
 use crate::design::dimension::Dimension;
 use crate::design::parameter::{Deviations, FitDeviations, LimitSide, ParameterValue, Tolerance};
 use crate::pmi::{LimitsAndFits, PmiAnnotation, PmiDimension, PmiQuantity};
-use crate::products::{AngularGeneral, LinearGeneral};
 use crate::report::check::Finding;
 use crate::report::check::Ruled;
 use crate::scalar::FiniteReal;
@@ -23,41 +22,28 @@ pub(super) fn check_dimension_tolerance(
     let Some(tolerance) = &dimension.tolerance else {
         return;
     };
-    let deviations = match tolerance {
-        Tolerance::Deviations(deviations) => Some(deviations),
-        Tolerance::Fit {
-            fit,
-            mate,
-            deviations,
-        } => {
-            if mate.as_ref().is_some_and(|mate| mate.zone == fit.zone) {
-                error(
-                    findings,
-                    annotation,
-                    crate::rule!(
-                        "pmi.dimension-fit-mate-state-same-zone",
-                        "dimension's fit and its mate state the same zone"
-                    ),
-                );
-            }
-            deviations.as_ref().map(|deviations| match deviations {
-                FitDeviations::Cell(deviations)
-                | FitDeviations::Own(deviations)
-                | FitDeviations::Unchecked(deviations) => deviations,
-            })
+    if let Tolerance::Fit { fit, mate, .. } = tolerance {
+        if mate.as_ref().is_some_and(|mate| mate.zone == fit.zone) {
+            error(
+                findings,
+                annotation,
+                crate::rule!(
+                    "pmi.dimension-fit-mate-state-same-zone",
+                    "dimension's fit and its mate state the same zone"
+                ),
+            );
         }
-        Tolerance::Basic | Tolerance::General | Tolerance::SingleLimit(_) => None,
-    };
-    if let Some(Deviations { lower, upper }) = deviations {
-        if lower.get() >= upper.get() {
+    }
+    if let Some(deviations) = tolerance.deviations() {
+        if !deviations.is_ordered() {
             error(
                 findings,
                 annotation,
                 crate::rule!(
                     "pmi.dimension-lower-deviation-not-below-upper",
                     "dimension's lower deviation {} is not below its upper deviation {}",
-                    lower.get(),
-                    upper.get()
+                    deviations.lower.get(),
+                    deviations.upper.get()
                 ),
             );
         }
@@ -216,29 +202,10 @@ fn check_general(
     let general = context
         .definition(definition)
         .and_then(|definition| definition.general_tolerance.as_ref());
-    let at_decimals = |map: &std::collections::BTreeMap<u8, Deviations>| {
-        dimension.decimals.is_some_and(|key| map.contains_key(&key))
-    };
-    let entry = match (quantity, general) {
-        (Some(PmiQuantity::Length), Some(general)) => {
-            general.linear.as_ref().map(|linear| match linear {
-                LinearGeneral::Iso2768(class) => {
-                    nominal_number(parameters, dimension).is_some_and(|size| {
-                        crate::validate::design::tolerances::iso2768_holds(*class, size)
-                    })
-                }
-                LinearGeneral::ByDecimals(map) => at_decimals(map),
-                LinearGeneral::Uniform(_) => true,
-            })
-        }
-        (Some(PmiQuantity::Angle), Some(general)) => {
-            general.angular.as_ref().map(|angular| match angular {
-                AngularGeneral::ByDecimals(map) => at_decimals(map),
-                AngularGeneral::Uniform(_) => true,
-            })
-        }
-        _ => None,
-    };
+    let entry = quantity.zip(general).and_then(|(quantity, general)| {
+        let size = nominal_number(parameters, dimension);
+        general.has_entry(quantity, dimension.decimals, size)
+    });
     match entry {
         Some(true) => {}
         Some(false) => error(
@@ -315,12 +282,8 @@ fn check_designation(
     designation: &LimitsAndFits,
     findings: &mut Vec<Finding>,
 ) {
-    let letters = &designation.form_variance;
-    if !letters
-        .as_str()
-        .chars()
-        .all(|letter| letter.is_ascii_uppercase())
-    {
+    if !designation.is_in_capitals() {
+        let letters = &designation.form_variance;
         error(
             findings,
             annotation,

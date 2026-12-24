@@ -9,6 +9,20 @@ fn record(index: u32, length: usize) -> Vec<u8> {
     bytes
 }
 
+/// The mesh-operation records of the stream `bytes` that `meta` frames.
+pub(super) fn index_records(
+    bytes: &[u8],
+    meta: std::sync::Arc<crate::metastream::MetaStream>,
+) -> MeshOperationRecords<'_> {
+    let frames = crate::design::decode::meta::collect_cached_design_primary_frames(bytes, &meta)
+        .unwrap_or_default();
+    MeshOperationRecords::index(
+        View::over_retained(bytes),
+        meta,
+        std::sync::Arc::new(frames),
+    )
+}
+
 fn put(bytes: &mut [u8], offset: usize, value: &[u8]) {
     bytes[offset..offset + value.len()].copy_from_slice(value);
 }
@@ -415,7 +429,7 @@ fn scope_validation_requires_the_operation_type_and_version() {
             .unwrap(),
         offset: 0,
     };
-    let records = MeshOperationRecords::index(View::over_retained(&stream), meta.clone());
+    let records = index_records(&stream, meta.clone());
     assert_eq!(
         records
             .validate_scope(MeshOperationKind::ReverseNormals, 8)
@@ -426,11 +440,9 @@ fn scope_validation_requires_the_operation_type_and_version() {
         .validate_scope(MeshOperationKind::Section, 8)
         .is_err());
     std::sync::Arc::make_mut(&mut meta).types[0].version = 1;
-    assert!(
-        MeshOperationRecords::index(View::over_retained(&stream), meta)
-            .validate_scope(MeshOperationKind::ReverseNormals, 8)
-            .is_err()
-    );
+    assert!(index_records(&stream, meta)
+        .validate_scope(MeshOperationKind::ReverseNormals, 8)
+        .is_err());
 }
 
 #[test]
@@ -515,6 +527,57 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
             .iter()
             .any(|loss| loss.message.contains("output wrapper references")));
     });
+}
+
+#[test]
+fn repair_remesh_and_shell_state_the_owners_that_they_name() {
+    assert_eq!(
+        stated_settings(MeshOperationFields::Repair {
+            density_owner: 11,
+            offset_owner: 0,
+            rebuild_mode: 2,
+            method: 3,
+        }),
+        Some(DesignMeshSettings::Repair {
+            density_owner: Some(11),
+            offset_owner: None,
+            rebuild_mode: 2,
+            method: 3,
+        })
+    );
+    assert_eq!(
+        stated_settings(MeshOperationFields::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: true,
+            distribution: 1,
+            shape_preservation_owner: Some(13),
+            preserve_boundaries: false,
+            edge_length_owner: Some(12),
+            target: 1,
+        }),
+        Some(DesignMeshSettings::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: true,
+            distribution: 1,
+            shape_preservation_owner: Some(13),
+            preserve_boundaries: false,
+            edge_length_owner: Some(12),
+            target: 1,
+        })
+    );
+    assert_eq!(
+        stated_settings(MeshOperationFields::Shell { thickness_owner: 0 }),
+        Some(DesignMeshSettings::Shell {
+            thickness_owner: None
+        })
+    );
+    assert_eq!(
+        stated_settings(MeshOperationFields::Section {
+            section_group: 8,
+            sketch_scope: 9,
+        }),
+        None
+    );
 }
 
 #[test]

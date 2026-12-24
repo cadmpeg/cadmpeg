@@ -16,17 +16,17 @@ use crate::families::b5::graph::vertex_refs::B5VertexRef;
 use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
 use crate::families::b5::transfer::edges::b5_supports_agree;
-use crate::families::b5::transfer::{curve_on_parameter_range, transfer, SurfacePlan};
+use crate::families::b5::transfer::{transfer, SurfacePlan};
+use crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{SurfaceId, UnknownId};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::{CoedgeId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -47,180 +47,6 @@ fn endpoint_gate_residuals(
 }
 
 use super::super::referenced_surface_ids;
-
-#[test]
-fn affine_curve_ranges_reparameterize_without_changing_geometry() {
-    let nurbs = NurbsCurve::from_lanes(
-        1,
-        vec![10.0, 10.0, 20.0, 20.0],
-        vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)],
-        None,
-        false,
-    )
-    .expect("valid affine curve");
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(translated)) = curve_on_parameter_range(
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.clone())),
-        [10.0, 20.0],
-        crate::test_support::test_b5::increasing([0.0, 10.0]),
-        &"test record",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("equal-span NURBS translation") else {
-        panic!("unexpected branch");
-    };
-    assert_eq!(translated.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
-    assert_eq!(translated.control_points(), nurbs.control_points());
-
-    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(10.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
-    assert_eq!(
-        curve_on_parameter_range(
-            line,
-            [10.0, 20.0],
-            crate::test_support::test_b5::increasing([0.0, 10.0]),
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new()
-        ),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(20.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0)
-            )
-            .expect("valid LineCurve fixture")
-        )))
-    );
-    assert_eq!(
-        curve_on_parameter_range(
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.clone())),
-            [10.0, 20.0],
-            crate::test_support::test_b5::increasing([12.0, 18.0]),
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        ),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            nurbs.clone()
-        )))
-    );
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(scaled)) = curve_on_parameter_range(
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        [10.0, 20.0],
-        crate::test_support::test_b5::increasing([0.0, 2.0]),
-        &"test record",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("positive affine NURBS mapping") else {
-        panic!("unexpected branch");
-    };
-    assert_eq!(scaled.knots().as_slice(), [0.0, 0.0, 2.0, 2.0]);
-    assert_eq!(
-        curve_on_parameter_range(
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    Point3::new(10.0, 0.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0)
-                )
-                .expect("valid LineCurve fixture")
-            )),
-            [10.0, 20.0],
-            crate::test_support::test_b5::increasing([0.0, 2.0]),
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        ),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            NurbsCurve::from_lanes(
-                1,
-                vec![0.0, 0.0, 2.0, 2.0],
-                vec![Point3::new(20.0, 0.0, 0.0), Point3::new(30.0, 0.0, 0.0)],
-                None,
-                false,
-            )
-            .expect("valid NurbsCurve fixture")
-        )))
-    );
-}
-
-#[test]
-fn wide_affine_nurbs_range_maps_finite_exterior_knots() {
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![-0.01, 0.0, 1.0, 1.01],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("finite NURBS with exterior knots");
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mapped)) = curve_on_parameter_range(
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        [0.0, 1.0],
-        crate::test_support::test_b5::increasing([-9.0e307, 9.0e307]),
-        &"wide interval",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("wide target maps finite exterior knots") else {
-        panic!("NURBS carrier");
-    };
-    let knots = mapped.knots().as_slice();
-    assert!(knots.iter().all(|knot| knot.is_finite()));
-    assert!((knots[0] / 9.0e307 + 1.02).abs() <= 4.0 * f64::EPSILON);
-    assert_eq!(&knots[1..3], &[-9.0e307, 9.0e307]);
-    assert!((knots[3] / 9.0e307 - 1.02).abs() <= 4.0 * f64::EPSILON);
-}
-
-#[test]
-fn tiny_affine_nurbs_range_maps_when_scale_ratio_overflows() {
-    let tiny = f64::MIN_POSITIVE / 4.0;
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, tiny, tiny],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("finite NURBS with a tiny domain");
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mapped)) = curve_on_parameter_range(
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        [0.0, tiny],
-        crate::test_support::test_b5::increasing([0.0, 1.0]),
-        &"tiny interval",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("finite target despite overflowing scale ratio") else {
-        panic!("NURBS carrier");
-    };
-    assert_eq!(mapped.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-}
-
-#[test]
-fn wide_affine_line_range_keeps_finite_endpoints() {
-    let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    )
-    .expect("finite line");
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mapped)) = curve_on_parameter_range(
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-        [0.0, 1.0],
-        crate::test_support::test_b5::increasing([-f64::MAX, f64::MAX]),
-        &"wide interval",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("wide line range keeps its finite endpoint points") else {
-        panic!("NURBS line carrier");
-    };
-    assert_eq!(
-        mapped.knots().as_slice(),
-        [-f64::MAX, -f64::MAX, f64::MAX, f64::MAX]
-    );
-    assert_eq!(
-        mapped.control_points(),
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
-    );
-}
 
 #[test]
 fn explicit_pcurve_range_must_be_a_subrange_of_its_knot_domain() {
@@ -372,6 +198,13 @@ fn occurrence_interval_orders_and_bounds_native_stations() {
         Some(crate::test_support::test_b5::finite_pair([8.0, 2.0]))
     );
 
+    // Distinct stations that clamp to one end of the domain.
+    assert!(bounded_occurrence_range(
+        crate::test_support::test_b5::finite_pair([10.0 + 1.0e-11, 10.0 + 2.0e-11]),
+        crate::test_support::test_b5::finite_pair([0.0, 10.0])
+    )
+    .is_none());
+
     let tiny = 1e-200_f64;
     assert_eq!(
         bounded_occurrence_range(
@@ -404,8 +237,11 @@ fn edge_parameters_follow_ordered_edge_refs_for_a_closed_vertex() {
         implicit_pcurves: BTreeMap::new(),
         surfaces: BTreeMap::new(),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::from([
             (
@@ -444,6 +280,7 @@ fn edge_parameters_follow_ordered_edge_refs_for_a_closed_vertex() {
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::from([(30, [40, 41])]),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
 
@@ -476,7 +313,8 @@ fn incomplete_graph_does_not_publish_a_partial_face_body() {
         crate::test_support::with_service_context(|ctx| ownership_plan(ctx, &graph))
             .expect("service decode")
             .expect("the complete population has unique loop ownership")
-            .body_kind,
+            .bodies[0]
+            .kind,
         BodyKind::Solid
     );
     graph
@@ -509,8 +347,9 @@ fn incomplete_graph_does_not_publish_a_partial_face_body() {
     assert_eq!(ir, CadIr::empty());
 }
 
-#[test]
-fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
+/// A closed walk of the edges 30, 31, 32 along the line pcurve 20: to the
+/// middle, on to the end, and back to the start.
+fn walk_along_one_pcurve() -> B5Graph {
     let mut graph = B5Graph {
         complete: true,
         faces: vec![B5Face {
@@ -561,8 +400,11 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
             },
         )]),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::from([
             (
@@ -626,24 +468,40 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::from([(30, [40, 41]), (31, [41, 42]), (32, [42, 40])]),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
-    graph.loops.get_mut(&2).expect("required loop").members[1].controls[2] = -1;
-    let mut ir = CadIr::empty();
+    graph.loops.get_mut(&2).expect("required loop").members[2].controls[2] = -1;
+    graph
+}
 
+fn transferred(graph: &B5Graph) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut ir = CadIr::empty();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
     crate::test_support::with_service_context(|ctx| {
         let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
         assert!(transfer(
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &graph,
+            graph,
             &UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
                 .expect("identity grammar"),
-            &mut crate::nurbs::LaneRefusals::new(),
+            &mut refusal,
             &mut admission,
         )
         .expect("transfer the B5 topology"));
     });
+    (ir, refusal.take_notes())
+}
+
+#[test]
+fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
+    let (ir, notes) = transferred(&walk_along_one_pcurve());
+    assert!(notes.is_empty());
+    assert_eq!(
+        assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-9),
+        3
+    );
     assert_eq!(ir.geometry.pcurves.len(), 3);
     assert_eq!(ir.geometry.coedges.len(), 3);
     assert_eq!(
@@ -691,33 +549,58 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
                 .parameter_range
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints))
             .collect::<Vec<_>>(),
-        [None, Some([1.0, 0.5]), None]
+        [Some([0.0, 0.5]), Some([0.5, 1.0]), Some([1.0, 0.0])]
     );
     assert_eq!(ir.geometry.loops.len(), 1);
     assert_eq!(
         ir.geometry.loops[0]
-            .anchored_vertex_uses()
+            .coedges()
             .iter()
-            .map(|use_| use_.vertex.as_str())
+            .map(CoedgeId::as_str)
             .collect::<Vec<_>>(),
         [
-            "catia:b5:vertex#1",
-            "catia:b5:vertex#2",
-            "catia:b5:vertex#0"
+            "catia:b5:coedge#2-0",
+            "catia:b5:coedge#2-1",
+            "catia:b5:coedge#2-2"
         ]
+    );
+    assert!(ir.geometry.loops[0].anchored_vertex_uses().is_empty());
+}
+
+#[test]
+fn a_pcurve_without_a_span_loses_only_its_own_use() {
+    let mut graph = walk_along_one_pcurve();
+    let mut unspanned = graph.pcurves[&20].clone();
+    unspanned.object_id = 21;
+    // Both ends pass the last knot and clamp to it.
+    unspanned.parameter_range = Some(crate::test_support::test_b5::finite_pair([
+        1.0 + 1.0e-12,
+        1.0 + 2.0e-12,
+    ]));
+    graph.pcurves.insert(21, unspanned);
+    graph.loops.get_mut(&2).expect("required loop").members[1].pcurve = 21;
+
+    let (ir, notes) = transferred(&graph);
+    assert_eq!(
+        ir.geometry
+            .coedges
+            .iter()
+            .map(|coedge| coedge.pcurves.len())
+            .collect::<Vec<_>>(),
+        [1, 0, 1]
     );
     assert_eq!(
-        ir.geometry.loops[0]
-            .anchored_vertex_uses()
-            .iter()
-            .map(|use_| Some(use_.after.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            Some("catia:b5:coedge#2-0"),
-            Some("catia:b5:coedge#2-1"),
-            Some("catia:b5:coedge#2-2")
-        ]
+        assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-9),
+        2
     );
+    let [note] = notes.as_slice() else {
+        panic!("one loss note: {notes:?}");
+    };
+    assert_eq!(
+        note.code.local_code(),
+        "geometry.pcurve-source-use-untransferred"
+    );
+    assert!(note.message.contains("object id: 21."));
 }
 
 #[test]
@@ -1047,19 +930,20 @@ fn exact_revolution_builders_reject_unbounded_subdivision_counts() {
         false,
     )
     .expect("valid revolution profile");
-    assert!(
-        crate::test_support::with_service_context(|ctx| revolve_nurbs(
-            ctx,
-            &profile,
-            [0.0; 3],
-            [0.0, 0.0, 1.0],
-            [[0.0, 1.0e300], [0.0, 1.0]],
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        ))
-        .expect("revolve NURBS")
-        .is_none()
-    );
+    let axis = (Point3::new(0.0, 0.0, 0.0), UnitVector3::Z_AXIS);
+    let quarters = |count: f64| {
+        crate::nurbs::bounded_arc([0.0, count * std::f64::consts::FRAC_PI_2], [0.0, 1.0])
+    };
+    assert!(crate::nurbs::bounded_arc([0.0, 1.0e300], [0.0, 1.0]).is_none());
+    let turn = quarters(4096.0).expect("a turn of the most spans");
+    assert!(revolve_nurbs(
+        &profile,
+        axis,
+        turn,
+        &"test record",
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
+    .is_some());
     let mut wide_knots = vec![0.0; 123];
     wide_knots.extend([1.0, 1.0]);
     let wide_profile = NurbsCurve::from_lanes(
@@ -1070,19 +954,14 @@ fn exact_revolution_builders_reject_unbounded_subdivision_counts() {
         false,
     )
     .expect("valid wide revolution profile");
-    assert!(
-        crate::test_support::with_service_context(|ctx| revolve_nurbs(
-            ctx,
-            &wide_profile,
-            [0.0; 3],
-            [0.0, 0.0, 1.0],
-            [[0.0, 4096.0 * std::f64::consts::FRAC_PI_2], [0.0, 1.0]],
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        ))
-        .expect("revolve NURBS")
-        .is_none()
-    );
+    assert!(revolve_nurbs(
+        &wide_profile,
+        axis,
+        turn,
+        &"test record",
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
+    .is_none());
 }
 
 #[test]
@@ -1114,8 +993,11 @@ fn body_kind_requires_unique_complete_loop_ownership() {
         implicit_pcurves: BTreeMap::new(),
         surfaces: BTreeMap::new(),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -1131,6 +1013,7 @@ fn body_kind_requires_unique_complete_loop_ownership() {
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::new(),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
 
@@ -1138,7 +1021,8 @@ fn body_kind_requires_unique_complete_loop_ownership() {
         ownership_plan(&ctx, &graph)
             .expect("build the ownership plan")
             .expect("required invariant")
-            .body_kind,
+            .bodies[0]
+            .kind,
         BodyKind::Sheet
     );
     graph.faces[0].loops.push(2);
@@ -1181,7 +1065,7 @@ fn body_kind_requires_unique_complete_loop_ownership() {
         .expect("required invariant");
     assert_eq!(ownership.face_components, vec![0, 1]);
     assert_eq!(ownership.components().len(), 2);
-    assert_eq!(ownership.body_kind, BodyKind::Sheet);
+    assert_eq!(ownership.bodies[0].kind, BodyKind::Sheet);
     assert_eq!(ownership.loop_owners.get(&2), Some(&0));
     assert_eq!(ownership.loop_owners.get(&6), Some(&1));
 
@@ -1199,7 +1083,8 @@ fn body_kind_requires_unique_complete_loop_ownership() {
         ownership_plan(&ctx, &graph)
             .expect("build the ownership plan")
             .expect("required invariant")
-            .body_kind,
+            .bodies[0]
+            .kind,
         BodyKind::General
     );
     graph
@@ -1215,7 +1100,7 @@ fn body_kind_requires_unique_complete_loop_ownership() {
         .expect("required invariant");
     assert_eq!(ownership.face_components, vec![0, 0]);
     assert_eq!(ownership.components().len(), 1);
-    assert_eq!(ownership.body_kind, BodyKind::Solid);
+    assert_eq!(ownership.bodies[0].kind, BodyKind::Solid);
 
     graph.faces.pop();
     graph.loops.remove(&6);
@@ -1248,8 +1133,11 @@ fn loop_orientation_reverses_member_order_and_rejects_frustrated_parity() {
         implicit_pcurves: BTreeMap::new(),
         surfaces: BTreeMap::new(),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -1262,6 +1150,7 @@ fn loop_orientation_reverses_member_order_and_rejects_frustrated_parity() {
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::new(),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
     graph.loops.get_mut(&2).expect("required loop").members[1].controls[2] = -1;
@@ -1348,8 +1237,11 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
         implicit_pcurves: BTreeMap::new(),
         surfaces: BTreeMap::new(),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::from([
             (
@@ -1394,6 +1286,7 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::from([(3, [20, 21])]),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
     let pcurves = BTreeMap::from([(
@@ -1516,4 +1409,72 @@ fn b5_supports_with_an_overflowing_placed_endpoint_agree_on_their_finite_endpoin
         )
         .expect("valid PlacedSurface fixture"),
     )));
+}
+
+#[test]
+fn an_offset_of_an_offset_sums_the_distances_over_the_first_support() {
+    let offset = |object_id, source_surface, distance| B5OffsetSurface {
+        object_id,
+        carrier_surface: object_id + 100,
+        source_surface,
+        distance: crate::test_support::test_b5::finite(distance),
+        carrier_kind: crate::families::b5::graph::B5OffsetCarrierKind::Plane,
+        parameter_bounds: crate::test_support::test_b5::increasing_bounds([[0.0, 1.0]; 2]),
+    };
+    let plane = B5Surface::Plane {
+        origin: crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
+        frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
+        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+    };
+    let graph = |first: B5OffsetSurface| B5Graph {
+        complete: false,
+        faces: Vec::new(),
+        face_records: BTreeMap::new(),
+        loops: BTreeMap::new(),
+        pcurves: BTreeMap::new(),
+        opaque_pcurves: BTreeMap::new(),
+        implicit_pcurves: BTreeMap::new(),
+        surfaces: BTreeMap::from([(40, plane.clone())]),
+        surface_aliases: BTreeMap::from([(15, 20)]),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
+        offset_surfaces: BTreeMap::from([(10, offset(10, 15, -1.0)), (20, first)]),
+        extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
+        supported_surfaces: BTreeMap::new(),
+        parameter_incidences: BTreeMap::new(),
+        edges: BTreeMap::new(),
+        vertex_incidence_links: BTreeMap::new(),
+        vertices: crate::families::b5::graph::vertex_refs::B5Vertices::try_new(
+            Vec::new(),
+            vec![B5LogicalVertex {
+                object_id: 50,
+                point: crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
+            }],
+            BTreeMap::from([(30, [B5VertexRef::Logical(0), B5VertexRef::Logical(0)])]),
+        )
+        .expect("valid vertex bindings"),
+        edge_parameter_incidences: BTreeMap::from([(30, [40, 41])]),
+        vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+    };
+    let resolve = |graph: &B5Graph| {
+        crate::test_support::with_service_context(|ctx| {
+            super::super::resolved_offset_surface(
+                ctx,
+                graph,
+                10,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
+        .expect("resolve the offset")
+    };
+    let resolved = resolve(&graph(offset(20, 40, 3.0))).expect("offset surface");
+    assert_eq!(resolved.support_object_id, 40);
+    assert_eq!(resolved.carrier_object_id, 110);
+    assert!((resolved.distance.get() - 2.0).abs() <= 1.0e-12);
+    assert!(resolve(&graph(offset(20, 10, 3.0))).is_none());
 }

@@ -17,35 +17,38 @@ pub(super) fn from_object(
     source: u32,
 ) -> Option<(usize, Vec<(usize, u32)>)> {
     let first = first_names(lane);
-    let start = usize::try_from(*first.get(&source)?).ok()?;
+    let start = *first.get(&source)?;
     let mut after = first
         .into_iter()
-        .filter_map(|(id, offset)| Some((usize::try_from(offset).ok()?, id)))
-        .filter(|&(offset, _)| offset > start)
+        .filter(|(_, offset)| *offset > start)
+        .map(|(id, offset)| (offset, id))
         .collect::<Vec<_>>();
     after.sort_unstable();
     Some((start, after))
 }
 
-/// The object of `lane` whose first name is the last one before the offset
-/// `start`.
-pub(super) fn object_before(lane: &FeatureInputLane, start: usize) -> Option<u32> {
-    first_names(lane)
+/// The identifiers of the objects of `lane` whose first name is before the
+/// offset `start`, the nearest first.
+pub(super) fn before(lane: &FeatureInputLane, start: usize) -> Vec<u32> {
+    let mut before = first_names(lane)
         .into_iter()
-        .filter(|(_, offset)| usize::try_from(*offset).is_ok_and(|offset| offset < start))
-        .max_by_key(|(_, offset)| *offset)
-        .map(|(id, _)| id)
+        .filter(|(_, offset)| *offset < start)
+        .map(|(id, offset)| (offset, id))
+        .collect::<Vec<_>>();
+    before.sort_unstable_by(|left, right| right.cmp(left));
+    before.into_iter().map(|(_, id)| id).collect()
 }
 
 /// The offset of the first name of each object of `lane`, by its identifier.
-fn first_names(lane: &FeatureInputLane) -> HashMap<u32, u64> {
-    let mut first = HashMap::<u32, u64>::new();
+fn first_names(lane: &FeatureInputLane) -> HashMap<u32, usize> {
+    let mut first = HashMap::<u32, usize>::new();
     for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
+        let id = name.object_id.and_then(ObjectId::value);
+        if let (Some(id), Ok(offset)) = (id, usize::try_from(name.offset)) {
             first
                 .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
+                .and_modify(|first| *first = (*first).min(offset))
+                .or_insert(offset);
         }
     }
     first

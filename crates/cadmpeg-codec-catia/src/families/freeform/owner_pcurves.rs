@@ -14,9 +14,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense, Vertex};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::families::b2::records::{
-    b2_edge_nodes_from_records, b2_sphere_geometry, b2_spheres_from_records,
-};
+use super::weighted_edges::FileEdgeTables;
+use crate::families::b2::records::{b2_sphere_geometry, b2_spheres_from_records};
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::edge_identity::{endpoint_address, source_tag};
 use crate::families::consolidated::owner_closure::OwnerClosureIndex;
@@ -234,6 +233,7 @@ pub(in crate::families) struct OwnerPcurvesSource<'a> {
     pub(in crate::families) records: &'a [ConsolidatedRecord],
     pub(in crate::families) journal: &'a AllocationJournal<'a>,
     pub(in crate::families) owners: &'a OwnerClosureIndex,
+    pub(in crate::families) edge_tables: &'a FileEdgeTables,
 }
 
 #[cfg(test)]
@@ -256,6 +256,7 @@ pub(in crate::families) fn attach_in_sources(
             records,
             journal: &journal,
             owners: &owners,
+            edge_tables: &FileEdgeTables::default(),
         },
         refusal,
         admission,
@@ -274,6 +275,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
         records,
         journal,
         owners,
+        edge_tables,
     } = *source;
     let mut result = AttachResult::default();
     if ir.geometry.coedges.is_empty()
@@ -284,25 +286,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
         return Ok(result);
     }
     let ctx = admission.context();
-    let count = records
-        .iter()
-        .filter(|r| r.family() == ConsolidatedFamily::B && r.class() == 0x5e)
-        .count();
-    let mut nodes = ctx.alloc_filled(count, None, OPERATION)?;
-    for (slot, (at, record)) in nodes.iter_mut().zip(
-        records
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.family() == ConsolidatedFamily::B && r.class() == 0x5e),
-    ) {
-        if let (Some(tag), Some(node)) = (
-            journal.absolute_address(at),
-            b2_edge_nodes_from_records(data, std::slice::from_ref(record)).next(),
-        ) {
-            *slot = Some((tag, at, node));
-        }
-    }
-    nodes.sort_unstable_by_key(|node| node.as_ref().map(|(tag, _, _)| *tag));
+    let nodes = edge_tables.nodes(data, records, journal);
     let mut coedges = ctx.alloc_filled(
         ir.geometry.coedges.len(),
         (0, &ir.geometry.coedges[0]),
@@ -339,13 +323,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
             let Some(tag) = source_tag(curve.source_object.as_ref(), "edge-support") else {
                 continue;
             };
-            let lower = nodes.partition_point(|node| node.as_ref().map(|x| x.0) < Some(tag));
-            let upper = nodes.partition_point(|node| node.as_ref().map(|x| x.0) <= Some(tag));
-
-            if upper.checked_sub(lower) != Some(1) {
-                continue;
-            }
-            let Some((_, node_index, node)) = &nodes[lower] else {
+            let Some(Some((node_index, node))) = nodes.full.get(&tag) else {
                 continue;
             };
             let Some(start) = edge
@@ -465,7 +443,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 let Some(geometry) = super::consolidated_jet_pcurve(
                     &jet,
                     &super::ConsolidatedCarrierChart::Sphere {
-                        radius: sphere.radius.get(),
+                        construction_radius: sphere.construction_radius.get(),
                     },
                     refusal,
                 ) else {

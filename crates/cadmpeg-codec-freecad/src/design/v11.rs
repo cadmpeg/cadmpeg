@@ -8,7 +8,8 @@
 //! outside every Body is one feature, a member of the scope's root unordered
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
 //! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
-//! that `Group` (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
+//! that `Group`, or a `ComponentPattern` where the numbers of the array give
+//! its copies (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
 //! whose cells are its parameters (§5.12). A document with no design object,
 //! no link, and no parameter has no scope (§5.1).
 
@@ -51,7 +52,10 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
+mod build_order;
 mod component_mirror;
+mod component_pattern;
 mod joints;
 mod native_values;
 pub(crate) mod omissions;
@@ -60,6 +64,7 @@ mod ownership;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
+mod text_outlines;
 
 /// The link records of a document, its joint records, and the decoded
 /// topology the joints' element names select.
@@ -77,11 +82,25 @@ pub(crate) struct Document<'a> {
     pub(crate) features: &'a [ReadFeature],
 }
 
+/// What the projection found that decides which losses the caller charges.
+pub(crate) struct Projection {
+    /// The features that the design states and that were read as native ones:
+    /// the texts whose outline is a sketch.
+    pub(crate) texts: BTreeSet<FeatureId>,
+    /// The loss of each object with a binding that no design parameter holds, by
+    /// the object. The caller charges it where the process records do not read
+    /// the object's bindings either.
+    pub(crate) unheld: Vec<(String, LossNote)>,
+}
+
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
 /// the root definition `definition`. A record the projection cannot state in
 /// full is stated as far as it is read, with a loss in `losses` (§3.3). The
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
+///
+/// Returns what the caller needs to charge the losses of native objects and
+/// of bindings.
 ///
 /// # Errors
 ///
@@ -94,7 +113,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Projection, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -141,7 +160,7 @@ pub(crate) fn project(
     let mut roots = Vec::new();
     let mut current = Vec::new();
     for body in &history.bodies {
-        let id = body_container(&body.read.id);
+        let id = own_container(&body.read.id);
         let members = body
             .members
             .iter()
@@ -194,6 +213,19 @@ pub(crate) fn project(
             placement: source.placement(&body.read.object),
         });
     }
+    for flat in &history.flat_patterns {
+        let id = own_container(flat);
+        roots.push(id.clone());
+        containers.push(Container::Ordered {
+            name: None,
+            id,
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(flat.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+    }
     roots.extend(joints.groups.iter().map(|group| group.id().clone()));
     containers.extend(joints.groups);
     if !grouped.is_empty() {
@@ -211,8 +243,15 @@ pub(crate) fn project(
     }
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut minted = joints.parameters;
+    minted.extend(component_pattern::parameters(
+        &assembly.nodes.patterns,
+        objects,
+        &source,
+        losses,
+    )?);
     let parameters = parameters::project(
-        [&document.read.parameters, &joints.parameters],
+        [&document.read.parameters, &minted],
         &definition,
         &body_containers,
         &features,
@@ -220,6 +259,14 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    component_pattern::project(
+        ir,
+        &assembly.nodes.patterns,
+        &mut features,
+        &operations::index(&parameters),
+        losses,
+    );
+    let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         definition,
         roots,
@@ -232,13 +279,19 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(());
+            return Ok(Projection {
+                texts: BTreeSet::new(),
+                unheld,
+            });
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(());
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let bodies = objects
         .iter()
@@ -283,7 +336,10 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(());
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let scope = sketches::Scope {
         ctx,
@@ -302,7 +358,8 @@ pub(crate) fn project(
         grouped: &grouped,
         containers: &containers,
     };
-    let sketches = sketches::project(&scope, &mut features, losses)?;
+    let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
+    let mut sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;
     let stated_features = features
         .iter()
         .map(|feature| feature.id.clone())
@@ -350,6 +407,8 @@ pub(crate) fn project(
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
+        texts: &texts,
+        geometry: &ir.geometry,
     };
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
@@ -374,6 +433,7 @@ pub(crate) fn project(
     }
     native_values::project(
         &mut features,
+        &mut sketches.sketches,
         &history.features,
         &parameters,
         &document.read.parameters,
@@ -408,7 +468,10 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(())
+    Ok(Projection {
+        texts: texts.outlines.into_keys().collect(),
+        unheld,
+    })
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
@@ -724,10 +787,11 @@ fn frame_value(frame: FiniteFrame) -> Option<FrameValue> {
     })
 }
 
-/// The container of the Body `body`.
-pub(super) fn body_container(body: &FeatureId) -> ContainerId {
+/// The container of the Body `feature`, or the timeline of the flat pattern
+/// `feature`.
+pub(super) fn own_container(feature: &FeatureId) -> ContainerId {
     ContainerId::from(
-        Identity::from(body.clone()).with_kind(&cadmpeg_ir::identity_component!("container")),
+        Identity::from(feature.clone()).with_kind(&cadmpeg_ir::identity_component!("container")),
     )
 }
 
@@ -825,10 +889,13 @@ fn multi_transform_stages<'a>(
 pub(super) struct History<'a> {
     features: BTreeMap<&'a FeatureId, &'a ReadFeature>,
     pub(super) bodies: Vec<BodyHistory<'a>>,
+    /// The flat patterns that Bodies hold. A flat pattern is a result beside
+    /// its Body, so no Body has it as a member.
+    flat_patterns: Vec<FeatureId>,
     contained: BTreeSet<FeatureId>,
 }
 
-/// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
+/// A `PartDesign::Body`: its members in the order it builds them and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
     pub(super) members: Vec<FeatureId>,
@@ -837,6 +904,7 @@ pub(super) struct BodyHistory<'a> {
 
 impl<'a> History<'a> {
     pub(super) fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
+        let build_order = build_order::BuildOrder::of(read);
         let mut ordered = read.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
         let mut features = BTreeMap::new();
@@ -850,23 +918,32 @@ impl<'a> History<'a> {
         }
         let mut bodies = Vec::new();
         let mut contained = BTreeSet::new();
+        let mut flat_patterns = Vec::new();
         for (feature, tree) in trees {
             let mut members = Vec::new();
             for child in &tree.children {
-                if features.contains_key(child) && contained.insert(child.clone()) {
-                    members.push(child.clone());
+                let Some(read) = features.get(child) else {
+                    continue;
+                };
+                if contained.insert(child.clone()) {
+                    if read.operation.unfolded().is_some() {
+                        flat_patterns.push(child.clone());
+                    } else {
+                        members.push(child.clone());
+                    }
                 }
             }
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                members,
+                members: build_order.members(&feature.id, &members, tip.as_ref()),
                 tip,
             });
         }
         Self {
             features,
             bodies,
+            flat_patterns,
             contained,
         }
     }
@@ -966,7 +1043,11 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
                 source_settings: BTreeMap::new(),
             };
         }
-        ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
+        ReadOperation::Native(_)
+        | ReadOperation::Spreadsheet
+        | ReadOperation::Body(_)
+        | ReadOperation::BaseWall(_)
+        | ReadOperation::Fold(_) => {
             return native(&read.kind);
         }
         ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
@@ -994,6 +1075,12 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         | ReadOperation::Helix(_)
         | ReadOperation::Section(_)
         | ReadOperation::Projection(_) => OperationFamily::Curve,
+        ReadOperation::BendWall(_) | ReadOperation::CornerRelief(_) | ReadOperation::Unfold(_) => {
+            if read.operation.refusal().is_some() {
+                return native(&read.kind);
+            }
+            OperationFamily::SheetMetal
+        }
     };
     FeatureOperation::unresolved(family)
 }

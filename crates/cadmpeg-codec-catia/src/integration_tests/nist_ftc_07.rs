@@ -29,6 +29,10 @@ fn nist_ftc_07_agrees_with_its_ap242_model() {
     nist_ftc_07_transfers_every_solid_face_carrier(&decoded);
     nist_ftc_07_circular_edge_agrees_with_both_face_curves(&decoded);
     nist_ftc_07_transfers_all_freeform_boundary_curves(&decoded);
+    crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(
+        &decoded.ir().geometry,
+        2.0e-3,
+    );
     nist_ftc_07_transfers_both_planar_sheet_bodies(&decoded);
     nist_ftc_07_planar_rims_classify_and_counterwind_their_holes(&decoded);
     nist_ftc_07_plane_semicircle_follows_the_edge_interval(&decoded);
@@ -99,16 +103,69 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
         .arena_as("consolidated_a5_charts")
         .expect("reload native chart records");
     assert_eq!(charts.len(), 20);
-    let inferences: Vec<_> = decoded
-        .report()
-        .losses
+    let ellipses: HashSet<_> = geometry
+        .curves
         .iter()
-        .filter(|loss| loss.code.local_code() == "geometry.conic-branch-bounds-inferred")
+        .filter(|curve| {
+            matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_))
+                    | CurveGeometry::Procedural {
+                        cache: Some(SolvedCurveGeometry::Ellipse(_)),
+                        ..
+                    }
+            )
+        })
+        .map(|curve| &curve.id)
         .collect();
-    assert_eq!(inferences.len(), 28);
-    assert!(inferences
+    let mut elliptic_edges = geometry
+        .edges
         .iter()
-        .all(|loss| loss.message.contains("stored-box excess")));
+        .filter(|edge| edge.curve().is_some_and(|curve| ellipses.contains(curve)))
+        .peekable();
+    assert!(elliptic_edges.peek().is_some());
+    assert!(elliptic_edges.all(|edge| edge.param_range().is_some()));
+    assert!(
+        !decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code().starts_with("geometry.conic-branch")),
+        "the display samples select every conic interval",
+    );
+}
+
+/// The curve of `edge` on the face that `surface` carries.
+fn face_curve<'a>(
+    geometry: &'a cadmpeg_ir::document::Topology,
+    edge: &cadmpeg_ir::topology::Edge,
+    surface: &str,
+) -> &'a cadmpeg_ir::geometry::pcurve::Pcurve {
+    let carries = |coedge: &&cadmpeg_ir::topology::Coedge| {
+        let owner = geometry
+            .loops
+            .iter()
+            .find(|item| item.id == coedge.owner_loop);
+        owner
+            .and_then(|owner| geometry.faces.iter().find(|item| item.id == owner.face))
+            .is_some_and(|face| face.surface.as_str() == surface)
+    };
+    let mut uses = geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.edge == edge.id)
+        .filter(carries);
+    let (Some(coedge), None) = (uses.next(), uses.next()) else {
+        panic!("one use of the edge on the face");
+    };
+    let [pcurve] = &coedge.pcurves[..] else {
+        panic!("one face curve");
+    };
+    geometry
+        .pcurves
+        .iter()
+        .find(|item| item.id == pcurve.pcurve)
+        .expect("face pcurve")
 }
 
 fn nist_ftc_07_circular_edge_agrees_with_both_face_curves(decoded: &EditableDecodeResult) {
@@ -137,20 +194,13 @@ fn nist_ftc_07_circular_edge_agrees_with_both_face_curves(decoded: &EditableDeco
         cadmpeg_ir::eval::decode::curve_point(admission, &curve.geometry, lower.midpoint(upper))
             .expect("edge midpoint")
             .get();
-    for (surface_id, pcurve_id) in [
-        ("catia:standard:surf#10", "catia:standard:pcurve#10:0:0"),
-        ("catia:standard:surf#139", "catia:standard:pcurve#139:0:5"),
-    ] {
+    for surface_id in ["catia:standard:surf#10", "catia:standard:surf#139"] {
         let surface = geometry
             .surfaces
             .iter()
             .find(|item| item.id.as_str() == surface_id)
             .expect("face surface");
-        let pcurve = geometry
-            .pcurves
-            .iter()
-            .find(|item| item.id.as_str() == pcurve_id)
-            .expect("face pcurve");
+        let pcurve = face_curve(geometry, edge, surface_id);
         let [first, last] = pcurve.parameter_range().expect("pcurve interval").get();
         let uv =
             cadmpeg_ir::eval::decode::pcurve_uv(admission, &pcurve.geometry, first.midpoint(last))
@@ -418,15 +468,10 @@ fn nist_ftc_07_transfers_all_freeform_boundary_curves(decoded: &EditableDecodeRe
                 panic!("{id}: {} must have one source pcurve", coedge.id);
             };
             let pcurve = pcurves[&use_.pcurve];
-            let [pfirst, plast] = use_.parameter_range.map_or_else(
-                || {
-                    pcurve
-                        .parameter_range()
-                        .unwrap_or_else(|| panic!("{id}: {} has no source interval", pcurve.id))
-                        .get()
-                },
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-            );
+            let [pfirst, plast] = use_
+                .parameter_range
+                .unwrap_or_else(|| panic!("{id}: {} states no interval", coedge.id))
+                .endpoints();
             let mut lifted = Vec::new();
             for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let parameter = pfirst * (1.0 - fraction) + plast * fraction;
@@ -770,11 +815,7 @@ fn nist_ftc_07_plane_semicircle_follows_the_edge_interval(decoded: &EditableDeco
         .iter()
         .find(|s| s.id.as_str() == "catia:standard:surf#4")
         .expect("plane");
-    let pcurve = model
-        .pcurves
-        .iter()
-        .find(|p| p.id.as_str() == "catia:standard:pcurve#4:0:0")
-        .expect("pcurve");
+    let pcurve = face_curve(model, edge, "catia:standard:surf#4");
     let [a, b] = edge.param_range().expect("edge interval").get();
     let [u, v] = pcurve.parameter_range().expect("pcurve interval").get();
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
@@ -964,13 +1005,14 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
     }
 }
 
-/// Owners and keyed references of the design graph of the part.
+/// Owners, storage links, list members, and keyed references of the design graph.
 #[test]
 fn nist_ftc_07_object_graph_owners_and_field_keys() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart");
     let bytes = std::fs::read(path).expect("read FTC-07 CATPart");
     let native = crate::native::CatiaNative::decode(&bytes);
+    let named = crate::native::named_records::NamedRecords::new(&bytes, &native);
     let records: Vec<_> = native
         .object_graphs
         .iter()
@@ -997,28 +1039,33 @@ fn nist_ftc_07_object_graph_owners_and_field_keys() {
     assert_eq!(record(1730).class_name(), Some("PRTSketch"));
     assert_eq!(record(2110).class_name(), Some("PRTSketch"));
     assert_eq!(record(2167).class_name(), Some("GSMFill"));
-    let keys = |entity_id| -> Vec<_> {
-        record(entity_id)
-            .field_keys
-            .iter()
-            .map(|key| (key.selection.name.as_deref(), key.target_entity_id))
-            .collect()
+    let field_entities = |entity_id: u32, field: &str| -> Vec<u32> {
+        let rec = record(entity_id);
+        named
+            .record(&rec.parent, entity_id)
+            .expect("named record")
+            .fields()
+            .entities(field)
+            .to_vec()
     };
-    assert_eq!(
-        keys(1730),
-        [(Some("SolveManager"), 1731), (Some("AbsoluteAxis"), 1732)]
-    );
-    assert_eq!(
-        keys(2110),
-        [(Some("SolveManager"), 2111), (Some("AbsoluteAxis"), 2112)]
-    );
-    assert!(keys(2167).contains(&(Some("Boundary"), 2110)));
-    assert!(keys(2186).contains(&(Some("StartPoint"), 2128)));
-    assert!(keys(2186).contains(&(Some("EndPoint"), 2187)));
-    // A compact reference after the key selects the solid of the part.
+    assert_eq!(field_entities(1730, "SolveManager"), [1731]);
+    assert_eq!(field_entities(1730, "AbsoluteAxis"), [1732]);
+    assert_eq!(field_entities(2110, "SolveManager"), [2111]);
+    assert_eq!(field_entities(2110, "AbsoluteAxis"), [2112]);
+    assert_eq!(field_entities(2167, "Boundary"), [2110]);
+    assert_eq!(field_entities(2186, "StartPoint"), [2128]);
+    assert_eq!(field_entities(2186, "EndPoint"), [2187]);
     assert_eq!(record(19).class_name(), Some("Solid"));
-    assert!(keys(1202).contains(&(Some("Support"), 19)));
-    assert!(keys(2116).contains(&(Some("Support"), 19)));
+    assert_eq!(field_entities(1202, "Support"), [19]);
+    assert_eq!(field_entities(2116, "Support"), [19]);
+    assert!(records.iter().all(|rec| {
+        let Some(id) = rec.entity_id() else {
+            return true;
+        };
+        named
+            .record(&rec.parent, id)
+            .is_none_or(|named_rec| !named_rec.fields().names().any(|name| name == "Profile"))
+    }));
     let stored: Vec<_> = records
         .iter()
         .filter(|record| record.parent.ends_with("0000376162") && record.lead == 0x54)
@@ -1061,24 +1108,6 @@ fn nist_ftc_07_object_graph_owners_and_field_keys() {
     assert_eq!(first_list(1730), first_roster);
     assert_eq!(first_list(2110), second_roster);
     assert_eq!(first_list(1680), [1730, 2110, 2167, 3107, 3137, 3097]);
-    for (sketch, roster) in [(1730, &first_roster[..]), (2110, &second_roster)] {
-        let membership = native
-            .design_objects
-            .iter()
-            .find(|object| {
-                object.parent.ends_with("0000376162") && object.owner_entity_id == sketch
-            })
-            .and_then(|object| object.sketch_membership.as_ref())
-            .expect("sketch roster");
-        assert_eq!(
-            membership
-                .items
-                .iter()
-                .map(|item| item.entity_id)
-                .collect::<Vec<_>>(),
-            roster
-        );
-    }
     let names_of = |stored: u32, selections: Vec<(u32, Option<&str>)>| {
         let mut names: Vec<_> = selections
             .into_iter()
@@ -1109,17 +1138,6 @@ fn nist_ftc_07_object_graph_owners_and_field_keys() {
             .collect();
         assert_eq!(names_of(stored, selections), [name]);
     }
-    let suffixes = entities()
-        .filter_map(|entity| entity.suffix_schema_selection.as_ref())
-        .map(|selection| (selection.ordinal, Some(selection.name.as_str())))
-        .collect();
-    assert_eq!(names_of(404, suffixes), ["Real"]);
-    assert!(records.iter().all(|record| {
-        record
-            .field_keys
-            .iter()
-            .all(|key| key.selection.name.as_deref() != Some("Profile"))
-    }));
 }
 
 /// The compact and the fixed form of a definition selector name the class and

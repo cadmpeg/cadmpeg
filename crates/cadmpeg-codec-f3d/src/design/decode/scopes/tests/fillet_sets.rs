@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::fillet_set::{
-    decoded_group_keys, fillet_set_conflict_loss, retain_consistent_fillet_sets,
+    decoded_group_keys, fillet_set_conflict_loss, retain_consistent_fillet_sets, FilletSetNotes,
 };
 use crate::records::feature::fillet_set::{DesignFilletSetLaw, DesignFilletSetListForm};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -290,12 +290,20 @@ fn compact_set_follows_prologue_and_compact_flag_run() {
 /// Compact flag-run start in a prologue-one prefix of one set.
 const COMPACT_RUN_AT: usize = 44;
 
+/// The notes of a list whose flag run stores `1` in its flag.
+const fn notes(padding_assumed: bool) -> FilletSetNotes {
+    FilletSetNotes {
+        padding_assumed,
+        run_flag_clear: false,
+    }
+}
+
 fn decode_bytes(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<(
     crate::records::feature::fillet_set::DesignFilletSetList,
-    bool,
+    FilletSetNotes,
 )> {
     decode_bytes_as(bytes, scope, "Radius")
 }
@@ -306,7 +314,7 @@ fn decode_bytes_as(
     law_kind: &str,
 ) -> Option<(
     crate::records::feature::fillet_set::DesignFilletSetList,
-    bool,
+    FilletSetNotes,
 )> {
     let (law_parameter, law_owner) = owned(LAW_OWNER, law_kind);
     let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
@@ -333,7 +341,7 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
         [1, 1],
         "fixture places the compact run"
     );
-    assert!(!decode_bytes(&bytes, &scope).unwrap().1);
+    assert!(!decode_bytes(&bytes, &scope).unwrap().1.padding_assumed);
     let zeroed = decode_bytes(&bytes, &scope).unwrap().0;
     let set_start =
         crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
@@ -341,10 +349,10 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
         .copy_from_slice(&[0, 0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0]);
     bytes[set_start + 70..set_start + 74].copy_from_slice(&[0x30, 0, 0x30, 0]);
     bytes[set_start + 89..set_start + 93].copy_from_slice(&[0x11, 0xe4, 0x4a, 0xc0]);
-    let (list, assumed) = decode_bytes(&bytes, &scope).expect("unset bytes hold any value");
+    let (list, noted) = decode_bytes(&bytes, &scope).expect("unset bytes hold any value");
     assert_eq!(list.form, DesignFilletSetListForm::Compact);
     assert_eq!(list, zeroed);
-    assert!(!assumed);
+    assert_eq!(noted, notes(false));
     for (at, assumed) in [
         (COMPACT_RUN_AT + 2, true),
         (COMPACT_RUN_AT + 3, false),
@@ -358,7 +366,7 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
         single[at] = 0x30;
         assert_eq!(
             decode_bytes(&single, &scope),
-            Some((zeroed.clone(), assumed)),
+            Some((zeroed.clone(), notes(assumed))),
             "byte {at}"
         );
     }
@@ -388,16 +396,118 @@ fn current_padding_bytes_after_the_law_and_weight_owners_hold_any_value() {
         });
         let set_start =
             crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-        assert!(!decode_bytes_as(&bytes, &scope, kind).unwrap().1);
+        assert!(
+            !decode_bytes_as(&bytes, &scope, kind)
+                .unwrap()
+                .1
+                .padding_assumed
+        );
         for (at, padding) in [(70, false), (74, true), (89, false), (93, true)] {
             let mut bytes = bytes.clone();
             bytes[set_start + at] = 0x30;
             assert_eq!(
-                decode_bytes_as(&bytes, &scope, kind).map(|(_, holds)| holds),
+                decode_bytes_as(&bytes, &scope, kind).map(|(_, notes)| notes.padding_assumed),
                 padding.then_some(true),
                 "byte {at}"
             );
         }
+    }
+}
+
+/// Current flag-run start in a prologue-zero prefix of one set.
+const CURRENT_RUN_AT: usize = 40;
+
+#[test]
+fn current_flag_run_padding_holds_any_value_under_an_assumption() {
+    for corner in [0, 1] {
+        let (mut bytes, scope) = stream(&Fixture::default());
+        bytes[CURRENT_RUN_AT] = corner;
+        assert_eq!(
+            bytes[CURRENT_RUN_AT + 1..CURRENT_RUN_AT + 3],
+            [0, 1],
+            "fixture places the current run"
+        );
+        let (zeroed, noted) = decode_bytes(&bytes, &scope).unwrap();
+        assert_eq!(zeroed.form, DesignFilletSetListForm::Current);
+        assert_eq!(zeroed.rolling_ball_corner, corner == 1);
+        assert_eq!(noted, notes(false));
+        for padding in [
+            [0, b'n', 0, b'o', 0, b't', 0, b'e', 0],
+            [0, 0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0],
+            [0xff; 9],
+        ] {
+            let mut bytes = bytes.clone();
+            bytes[CURRENT_RUN_AT + 3..CURRENT_RUN_AT + 12].copy_from_slice(&padding);
+            assert_eq!(
+                decode_bytes(&bytes, &scope),
+                Some((zeroed.clone(), notes(true))),
+                "corner {corner}, padding {padding:?}"
+            );
+        }
+        for at in CURRENT_RUN_AT + 3..CURRENT_RUN_AT + 12 {
+            let mut bytes = bytes.clone();
+            bytes[at] = 0x30;
+            assert_eq!(
+                decode_bytes(&bytes, &scope),
+                Some((zeroed.clone(), notes(true))),
+                "byte {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_clear_flag_of_the_current_run_reads_the_same_list_and_is_noted() {
+    let (bytes, scope) = stream(&Fixture::default());
+    let (set_flag, _) = decode_bytes(&bytes, &scope).unwrap();
+    let mut clear = bytes.clone();
+    clear[CURRENT_RUN_AT + 2] = 0;
+    assert_eq!(
+        decode_bytes(&clear, &scope),
+        Some((
+            set_flag.clone(),
+            FilletSetNotes {
+                padding_assumed: false,
+                run_flag_clear: true,
+            }
+        ))
+    );
+    clear[CURRENT_RUN_AT + 11] = 0x30;
+    assert_eq!(
+        decode_bytes(&clear, &scope),
+        Some((
+            set_flag,
+            FilletSetNotes {
+                padding_assumed: true,
+                run_flag_clear: true,
+            }
+        ))
+    );
+}
+
+#[test]
+fn a_padded_current_flag_run_keeps_each_refusal_of_the_prefix() {
+    let (mut bytes, scope) = stream(&Fixture::default());
+    bytes[CURRENT_RUN_AT + 4..CURRENT_RUN_AT + 12]
+        .copy_from_slice(&[b'n', 0, b'o', 0, b't', 0, b'e', 0]);
+    assert!(decode_bytes(&bytes, &scope).is_some());
+    for (at, value) in [
+        // The corner byte, the zero byte, and the flag.
+        (CURRENT_RUN_AT, 2),
+        (CURRENT_RUN_AT + 1, 1),
+        (CURRENT_RUN_AT + 2, 2),
+        // The group count and the presence byte of the group reference.
+        (CURRENT_RUN_AT + 12, 2),
+        (CURRENT_RUN_AT + 16, 0),
+        // The code-unit count of the entity GUID.
+        (CURRENT_RUN_AT + 27, 35),
+    ] {
+        let mut broken = bytes.clone();
+        broken[at] = value;
+        assert!(
+            decode_bytes(&broken, &scope).is_none(),
+            "byte {at} = {value}"
+        );
     }
 }
 
@@ -596,8 +706,8 @@ fn each_unadmitted_byte_rejects_the_set_list() {
         (20, 2),
         (21, 9),
         (36, 1),
-        (42, 0),
-        (44, 1),
+        (41, 1),
+        (42, 2),
         (67, 35),
         (set_start + 23, 0),
         (set_start + 26, 2),

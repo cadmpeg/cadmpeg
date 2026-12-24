@@ -20,7 +20,7 @@ pub const EDGE: u16 = 16;
 /// A fin, one use of an edge by a loop, `FIN`.
 pub const FIN: u16 = 17;
 /// A vertex, `VERTEX`.
-pub(crate) const VERTEX: u16 = 18;
+pub const VERTEX: u16 = 18;
 /// A region, `REGION`.
 pub const REGION: u16 = 19;
 /// A point, `POINT`.
@@ -66,7 +66,7 @@ pub const ATTRIB_DEF: u16 = 80;
 /// An attribute instance, `ATTRIBUTE`.
 pub const ATTRIBUTE: u16 = 81;
 /// Integer attribute values, `INT_VALUES`.
-pub(crate) const INT_VALUES: u16 = 82;
+pub const INT_VALUES: u16 = 82;
 /// Real attribute values, `REAL_VALUES`.
 pub const REAL_VALUES: u16 = 83;
 /// Character attribute values, `CHAR_VALUES`.

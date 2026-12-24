@@ -50,12 +50,30 @@ struct Named {
     plane: Option<([f64; 3], [f64; 3])>,
 }
 
+/// One face of the body that a fillet-face record names.
+struct FilletFace {
+    record: u32,
+    face: FaceId,
+    /// The fillet that made the face.
+    fillet: FeatureId,
+    /// The two face records beside the edge that the fillet replaced.
+    edge: (u32, u32),
+}
+
+/// The face that a fillet made in the place of one edge.
+pub(crate) struct Blend<'a> {
+    pub(crate) face: &'a FaceId,
+    /// The faces beside the edge.
+    pub(crate) sides: [&'a FaceId; 2],
+}
+
 /// The face records that name one face of the body each.
 pub(crate) struct Selections {
     autograph: Autograph,
     /// The faces by the records they carry: the face record, then the piece
     /// records of the splits that made the face.
     named: BTreeMap<Vec<u32>, Named>,
+    fillet_faces: Vec<FilletFace>,
     /// For each face record that a later feature split: the number of faces
     /// that carry it as the face they were split from.
     split: BTreeMap<u32, usize>,
@@ -253,9 +271,28 @@ impl Selections {
         let planes = Self::planes(ir);
         let mut named = BTreeMap::new();
         let mut split = BTreeMap::new();
+        let mut fillet_faces = Vec::new();
         for (records, faces) in claims {
             if let [first, _, ..] = records.as_slice() {
                 *split.entry(*first).or_insert(0) += faces.len();
+            }
+            if let ([record], [face]) = (records.as_slice(), faces.as_slice()) {
+                let made = autograph
+                    .fillet(*record)
+                    .filter(|entry| states.get(face) == Some(&i64::from(entry.state)));
+                let fillet = made.and_then(|entry| {
+                    let at = history.indexed.get(&entry.state)?;
+                    Some((entry, features.get(*at)?))
+                });
+                if let Some((entry, fillet)) = fillet {
+                    fillet_faces.push(FilletFace {
+                        record: *record,
+                        face: (*face).clone(),
+                        fillet: fillet.clone(),
+                        edge: entry.edge,
+                    });
+                    continue;
+                }
             }
             let ([face], Some(entry)) = (faces.as_slice(), autograph.face(records[0])) else {
                 continue;
@@ -295,6 +332,7 @@ impl Selections {
         Self {
             autograph,
             named,
+            fillet_faces,
             split,
         }
     }
@@ -391,6 +429,40 @@ impl Selections {
             witness: None,
             resolved: None,
             resolution: None,
+        })
+    }
+
+    /// The feature that made `face`, where one face record names it and no
+    /// later feature split it.
+    pub(crate) fn maker(&self, face: &FaceId) -> Option<&FeatureId> {
+        let (records, _) = self.named.iter().find(|(_, entry)| entry.face == *face)?;
+        let [record] = records.as_slice() else {
+            return None;
+        };
+        match &self.whole(*record)?.name {
+            TopoName::Generated { feature, .. } => Some(feature),
+            _ => None,
+        }
+    }
+
+    /// The face that `fillet` made in the place of the edge that `signature`
+    /// selects, where one fillet-face record states that edge and no later
+    /// feature split the face.
+    pub(crate) fn blend(&self, signature: &str, fillet: &FeatureId) -> Option<Blend<'_>> {
+        let Target::Edge(first, second) = self.autograph.target(signature)? else {
+            return None;
+        };
+        let mut made = self.fillet_faces.iter().filter(|made| {
+            made.fillet == *fillet && (made.edge == (first, second) || made.edge == (second, first))
+        });
+        let blend = made.next()?;
+        if made.next().is_some() || self.split.contains_key(&blend.record) {
+            return None;
+        }
+        let sides = [&self.whole(first)?.face, &self.whole(second)?.face];
+        (sides[0] != sides[1]).then_some(Blend {
+            face: &blend.face,
+            sides,
         })
     }
 
@@ -492,6 +564,7 @@ mod tests {
         let selections = Selections {
             autograph: Autograph::parse(View::over_retained(&bytes)).unwrap(),
             named,
+            fillet_faces: Vec::new(),
             split: BTreeMap::from([(1, 2)]),
         };
         assert!(selections.edge("#0").is_none());

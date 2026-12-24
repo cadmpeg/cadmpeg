@@ -550,9 +550,9 @@ pub(super) fn check_sheet_metal(
                     check_one(
                         site,
                         "CornerRelief.corners",
-                        "cylindrical face",
+                        "edge",
                         selection,
-                        picks::is_face,
+                        picks::is_edge,
                         findings,
                     );
                 }

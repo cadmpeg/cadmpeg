@@ -52,15 +52,20 @@ fn typed_from(relief: CornerRelief) -> (Vec<Feature>, Vec<LossNote>) {
     (features, notes)
 }
 
-fn stated(feature: &Feature) -> (&[[SetSelection; 2]], &CornerCut) {
+fn stated(feature: &Feature) -> (&[[SetSelection; 2]], &Relief) {
     let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
         panic!("sheet metal: {feature:?}")
     };
-    let SheetMetalKind::CornerRelief { corners, cut, rule } = &sheet.kind else {
+    let SheetMetalKind::CornerRelief {
+        corners,
+        relief,
+        centre,
+    } = &sheet.kind
+    else {
         panic!("a corner relief: {sheet:?}")
     };
-    assert_eq!(*rule, None);
-    (corners, cut)
+    assert_eq!(*centre, CornerReliefCentre::WallEndLines);
+    (corners, relief)
 }
 
 fn length(millimetres: f64) -> Option<Dimension<PositiveLength>> {
@@ -78,8 +83,8 @@ fn a_relief_states_its_cut_in_millimetres_between_its_two_bends() {
     let (corners, cut) = stated(&features[2]);
     assert_eq!(
         *cut,
-        CornerCut::Round {
-            radius: length(4.0)
+        Relief::Round {
+            diameter: length(8.0)
         }
     );
     let [corner] = corners else {
@@ -103,10 +108,10 @@ fn a_square_cut_states_its_width_and_a_tear_no_size() {
     let (features, _) = typed_from(relief(Some(Cut::Square(0.006)), Some([3, 4])));
     assert_eq!(
         *stated(&features[2]).1,
-        CornerCut::Square { width: length(6.0) }
+        Relief::Square { width: length(6.0) }
     );
     let (features, _) = typed_from(relief(Some(Cut::Tear), Some([3, 4])));
-    assert_eq!(*stated(&features[2]).1, CornerCut::Tear);
+    assert_eq!(*stated(&features[2]).1, Relief::Tear);
 }
 
 #[test]

@@ -3,21 +3,24 @@
 //! `CornerRelief` (§6.6).
 //!
 //! The shape and the size of the cut are the stored ones. The corner is the
-//! two bends the object names, each a native pick within the bend's feature.
+//! two bends the object names, each edge a native pick within the bend's
+//! feature.
 //! A relief whose cut is not read stays native.
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::sheet_metal::{CornerCut, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    CornerRelief as Relief, CornerReliefCentre, SheetMetalKind,
+};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picks, SetSelection,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 
-use super::sheet_metal::{native_position, note, one_rule, position, typed, MM_PER_M};
+use super::sheet_metal::{native_position, note, position, typed, MM_PER_M};
 use super::sketch::pick;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::corner_reliefs::{CornerRelief, Cut};
@@ -48,8 +51,8 @@ pub(super) fn project(features: &mut [Feature], reliefs: &[CornerRelief]) -> Vec
         ));
         let kind = SheetMetalKind::CornerRelief {
             corners: vec![bends.unwrap_or_else(|| [unread_bend(), unread_bend()])],
-            cut,
-            rule: one_rule(&features[..at]),
+            relief: cut,
+            centre: CornerReliefCentre::WallEndLines,
         };
         typed(&mut features[at], kind);
     }
@@ -67,17 +70,17 @@ pub(super) fn project(features: &mut [Feature], reliefs: &[CornerRelief]) -> Vec
     .collect()
 }
 
-/// The cut `stated` in metres, in millimetres.
-fn cut(stated: Cut) -> Option<CornerCut> {
+/// The relief that the cut `stated` in metres makes, in millimetres.
+fn cut(stated: Cut) -> Option<Relief> {
     let size = |metres: f64| PositiveLength::new(metres * MM_PER_M).map(Dimension::Literal);
     Some(match stated {
-        Cut::Round(radius) => CornerCut::Round {
-            radius: Some(size(radius)?),
+        Cut::Round(radius) => Relief::Round {
+            diameter: Some(size(2.0 * radius)?),
         },
-        Cut::Square(width) => CornerCut::Square {
+        Cut::Square(width) => Relief::Square {
             width: Some(size(width)?),
         },
-        Cut::Tear => CornerCut::Tear,
+        Cut::Tear => Relief::Tear,
     })
 }
 

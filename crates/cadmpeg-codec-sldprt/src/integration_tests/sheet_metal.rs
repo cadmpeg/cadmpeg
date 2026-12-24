@@ -769,7 +769,7 @@ fn corner_relief_lane(radius: f64) -> Vec<u8> {
 
 #[test]
 fn a_corner_relief_is_typed_with_its_cut_and_the_two_bends_it_names() {
-    use cadmpeg_ir::design::ops::sheet_metal::{CornerCut, SheetMetalKind};
+    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerReliefCentre, SheetMetalKind};
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
 
     use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
@@ -797,16 +797,22 @@ fn a_corner_relief_is_typed_with_its_cut_and_the_two_bends_it_names() {
     let FeatureOperation::SheetMetal(sheet) = &named("Relief").definition.operation else {
         panic!("sheet metal")
     };
-    let SheetMetalKind::CornerRelief { corners, cut, .. } = &sheet.kind else {
+    let SheetMetalKind::CornerRelief {
+        corners,
+        relief,
+        centre,
+    } = &sheet.kind
+    else {
         panic!("a corner relief: {:?}", sheet.kind)
     };
-    let CornerCut::Round {
-        radius: Some(Dimension::Literal(radius)),
-    } = cut
+    assert_eq!(*centre, CornerReliefCentre::WallEndLines);
+    let CornerRelief::Round {
+        diameter: Some(Dimension::Literal(diameter)),
+    } = relief
     else {
-        panic!("a round cut: {cut:?}")
+        panic!("a round relief: {relief:?}")
     };
-    assert!((radius.get() - 3.5).abs() < 1.0e-12);
+    assert!((diameter.get() - 7.0).abs() < 1.0e-12);
     let [corner] = corners.as_slice() else {
         panic!("one corner")
     };

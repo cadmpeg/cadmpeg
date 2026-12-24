@@ -9,11 +9,12 @@ use crate::card::{CardScan, Section};
 use crate::directory::{DirectoryEntry, SeqIndex};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 use std::cell::RefCell;
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap};
 
 /// The largest sequence address representable by an IGES pointer constant.
 // resource-cap: MAX_POINTER_SEQUENCE = 1
@@ -549,45 +550,15 @@ fn accepts(kind: ReferenceKind, source: &DirectoryEntry, target: &DirectoryEntry
     }
 }
 
-fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> BTreeSet<u32> {
-    let mut next = BTreeMap::new();
-    for (source, values) in edges {
-        if let Some(target) = values
+/// The entries on a cycle of transformation matrix pointers.
+fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> Vec<u32> {
+    let transforms = edges.iter().filter_map(|(&source, edges)| {
+        let target = edges
             .iter()
-            .find_map(|edge| edge.resolved_target_sequence_for(ReferenceKind::Transform))
-        {
-            next.insert(*source, target);
-        }
-    }
-    let mut cyclic = BTreeSet::new();
-    let mut completed = BTreeSet::new();
-    let mut active = BTreeMap::<u32, usize>::new();
-    for start in next.keys().copied() {
-        let mut path = Vec::new();
-        let mut current = start;
-        loop {
-            if completed.contains(&current) {
-                break;
-            }
-            if let Some(position) = active.get(&current).copied() {
-                for node in path[position..].iter().copied() {
-                    cyclic.insert(node);
-                }
-                break;
-            }
-            active.insert(current, path.len());
-            path.push(current);
-            let Some(target) = next.get(&current).copied() else {
-                break;
-            };
-            current = target;
-        }
-        for node in path {
-            active.remove(&node);
-            completed.insert(node);
-        }
-    }
-    cyclic
+            .find_map(|edge| edge.resolved_target_sequence_for(ReferenceKind::Transform))?;
+        Some((source, [target]))
+    });
+    keyed_cycles(transforms).members().collect()
 }
 
 const GRAPH_BUILD_CHUNK: usize = 512;

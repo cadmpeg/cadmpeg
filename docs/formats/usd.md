@@ -110,7 +110,7 @@ A triple-delimited asset path ends at the first run of three to five `@` that is
 
 ### 2.9 Path references
 
-A path reference is `<` then a scene path then `>`, or the empty reference `<>`. A scene path is absolute (`</World/Geom>`) or relative (`<../Geom>`, `<.points>`). A path names a prim, a property (`</World/Geom.points>`), a relationship target, or a variant selection (`</A{v=x}B>`). A relationship target (§6.3) cannot contain a variant selection.
+A path reference is `<` then a scene path then `>`, or the empty reference `<>`. A scene path is absolute (`</World/Geom>`) or relative (`<../Geom>`, `<.points>`). The path `<.>` names the prim that it is relative to. A path names a prim, a property (`</World/Geom.points>`), a relationship target, or a variant selection (`</A{v=x}B>`). A relationship target (§6.3) cannot contain a variant selection.
 
 ## 3. Layer
 
@@ -960,7 +960,9 @@ When `pointWeights` is authored, it has one entry per point and the curves are r
 
 A closed or periodic NURBS curve is written as an open curve whose first and last points coincide, with the knot vector that gives the required continuity.
 
-This codec writes a wire edge or free curve whose carrier is a circle, ellipse, parabola, or hyperbola, alone or under a placement that keeps lengths in proportion and orientation, as the exact rational form of that curve. The form runs on the stated parameter range. An edge with no stated range runs between the parameters of its two vertex positions, increasing by one turn on a circle or ellipse, and the written curve must reach each vertex within the linear tolerance. An edge whose two ends are one vertex is one full turn from that vertex. A closed edge with no vertex, or a free curve with no range, is one full turn from angle 0 on a circle or ellipse. A circle or ellipse spans at most one turn. Any other case is not written.
+This codec writes a wire edge or free curve whose carrier is a circle, ellipse, parabola, or hyperbola, alone or under a placement that keeps lengths in proportion and orientation, as the exact rational form of that curve. The form runs on the stated parameter range, and a circle or ellipse spans at most one turn. A wire edge on a NURBS curve keeps the control points and knots of that curve and writes the range in `ranges`; a range that crosses the seam of a periodic NURBS curve leaves its knot domain, and the edge is then written over the whole curve (`usd/export.curve-range-not-written`). A free curve with no range, and a closed edge with no vertex, is the whole curve: the parameters of a trimmed curve, one full turn from angle 0 of a circle or ellipse, or the knot domain of a NURBS curve. Any other curve with no range is not written.
+
+An edge with no stated range, as a wire edge or as an edge of a `BrepArray` (§17.2), takes the range that its vertices fix on its curve. Each vertex inverts onto the curve within the allowance of the edge: the largest of the coincidence tolerance, the linear tolerance of the document, and the tolerances of the edge, its two vertices and the cache fit of its curve. An edge whose two ends are one vertex is one full turn of a circle or ellipse from that vertex, and the whole of a NURBS curve or a trimmed curve. A circle or ellipse edge runs forward from its start vertex. A trimmed curve does not repeat, whatever curve it is trimmed from. An edge that runs against a curve that does not repeat is written with its ends exchanged and its uses reversed. Where the curve passes a vertex on two arcs, the edge takes the shortest arc that passes neither vertex between its ends (`usd/export.edge-range-assumed`). An edge with exchanged ends on a closed curve does not pass the closing point, and has the same loss. An edge on a line, a circle, an ellipse, a parabola or a hyperbola whose vertex lies beyond the allowance runs between the vertices' feet on the curve, the nearer end of a trimmed curve for a foot past it, and is charged `export:record.invalid`. On any other such edge, a vertex farther from the end of the range than its own allowance has its tolerance raised to that distance (`usd/export.vertex-tolerance-widened`). An open edge on a NURBS curve that misses a vertex by more than the allowance runs between the nearest parameters in a `BrepArray` and over the whole curve as a wire edge (`usd/export.curve-range-not-written`).
 
 ## 14. NurbsPatch
 
@@ -1020,6 +1022,8 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 ### 15.1 Material binding
 
 A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
+
+This codec reads the binding for the `preview` purpose: the `material:binding:preview` of a prim or of its ancestors takes priority over each `material:binding`. A preview binding above an instance applies to that instance only, and the prototype keeps its own bindings.
 
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 
@@ -1413,7 +1417,7 @@ A `GeomSubset` child of a `BrepArray` prim with `elementType = "face"` selects f
 
 ### 17.5 Fallback prims
 
-A geometry prim that states `customData = { string brepArray = "N" }` is a fallback of the sibling `BrepArray` prim named `N`: a `Mesh` is a tessellation of its B-reps, and a `NurbsPatch` is a face of them. A reader that reads the B-reps of `N` reads a fallback `Mesh` as their tessellation and does not read a fallback `NurbsPatch`.
+A geometry prim that states `customData = { string brepArray = "N" }` is a fallback of the sibling `BrepArray` prim named `N`: a `Mesh` is a tessellation of its B-reps, and a `NurbsPatch` is a face of them. A reader that reads the B-reps of `N` reads a fallback `Mesh` as their tessellation and does not read a fallback `NurbsPatch`. A constant `primvars:displayColor` of a fallback `Mesh` that differs from the color of its body does not transfer.
 
 ## 18. Given-up records and strict floors
 

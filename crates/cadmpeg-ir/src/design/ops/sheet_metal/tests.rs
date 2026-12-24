@@ -327,9 +327,9 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             rule: None,
         },
         SheetMetalKind::CornerRelief {
-            corners: vec![[selection(1), selection(2)]],
-            cut: corner_cut_samples().remove(0),
-            rule: Some(id("sheet-metal-rule", 1)),
+            corners: vec![[selection(1), selection(2)], [selection(3), selection(4)]],
+            relief: corner_relief_samples().remove(1),
+            centre: CornerReliefCentre::WallEndLines,
         },
         SheetMetalKind::ExtendWall {
             edge: selection(1),
@@ -564,21 +564,6 @@ fn corner_relief_samples() -> Vec<CornerRelief> {
         CornerRelief::Tear,
         CornerRelief::TrimToBend,
         CornerRelief::Native(text("codec:native")),
-    ]
-}
-
-fn corner_cut_samples() -> Vec<CornerCut> {
-    vec![
-        CornerCut::Round {
-            radius: Some(lit(positive(2.0))),
-        },
-        CornerCut::Round { radius: None },
-        CornerCut::Square {
-            width: Some(lit(positive(2.0))),
-        },
-        CornerCut::Square { width: None },
-        CornerCut::Tear,
-        CornerCut::Native(text("codec:native")),
     ]
 }
 
@@ -822,6 +807,7 @@ fn bend_position_samples() -> Vec<BendPosition> {
         BendPosition::MaterialOutside,
         BendPosition::AtEdge,
         BendPosition::TangentToSide,
+        BendPosition::OuterRadiusInside,
     ]
 }
 
@@ -980,7 +966,6 @@ fn every_sheet_metal_type_round_trips() {
     report.check("CornerBreak", corner_break_samples());
     report.check("CornerSeamForm", corner_seam_form_samples());
     report.check("CornerRelief", corner_relief_samples());
-    report.check("CornerCut", corner_cut_samples());
     report.check("ConvertBend", convert_bend_samples());
     report.check("NormalSide", normal_side_samples());
     report.check("VertexBend", vertex_bend_samples());
@@ -1064,10 +1049,9 @@ fn each_sheet_metal_enum_has_its_tag_form() {
 /// tagged enum is its `kind` alone and refuses a stated `value`.
 #[test]
 fn every_adjacent_unit_variant_refuses_a_stated_value() {
-    let readers: [(&'static str, Reader); 6] = [
+    let readers: [(&'static str, Reader); 5] = [
         ("BendQuantity", reads::<BendQuantity>),
         ("CornerBreak", reads::<CornerBreak>),
-        ("CornerCut", reads::<CornerCut>),
         ("CornerRelief", reads::<CornerRelief>),
         ("FlangeWidth", reads::<FlangeWidth>),
         ("ReliefShape", reads::<ReliefShape>),
@@ -1090,6 +1074,33 @@ fn a_bend_table_grid_is_rows_of_angles() {
         json!({"thickness": 1.0, "radii": [0.0, 2.0], "angles": [0.5], "values": [[0.1, 0.2]]})
     );
     round_trip(&block).unwrap();
+}
+
+/// A corner relief always states its relief and its centre.
+#[test]
+fn a_corner_relief_has_one_spelling() {
+    let kind = SheetMetalKind::CornerRelief {
+        corners: vec![[selection(1), selection(2)]],
+        relief: CornerRelief::Tear,
+        centre: CornerReliefCentre::WallEndLines,
+    };
+    let written = to_value(&kind);
+    assert_eq!(written["kind"], json!("corner_relief"));
+    assert_eq!(written["value"]["relief"], json!({"kind": "tear"}));
+    assert_eq!(written["value"]["centre"], json!("wall_end_lines"));
+    round_trip(&kind).unwrap();
+
+    let mut one = written.clone();
+    one["value"]["corners"][0].as_array_mut().unwrap().pop();
+    refuses::<SheetMetalKind>(&one.to_string());
+    for field in ["relief", "centre"] {
+        let mut absent = written.clone();
+        absent["value"].as_object_mut().unwrap().remove(field);
+        refuses::<SheetMetalKind>(&absent.to_string());
+    }
+    let mut extra = written;
+    extra["value"]["rule"] = json!(null);
+    refuses::<SheetMetalKind>(&extra.to_string());
 }
 
 /// A corner seam's corner is a fixed pair of selections, and its optional

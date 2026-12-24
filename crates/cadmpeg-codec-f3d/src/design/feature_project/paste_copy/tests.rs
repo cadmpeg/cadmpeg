@@ -59,6 +59,7 @@ pub(crate) fn paste_scope(sources: &[u64], copies: &[u64]) -> DesignParameterSco
                 })
                 .collect(),
             owner_timeline_name: None,
+            moved_bodies: Vec::new(),
         });
     }
     scope

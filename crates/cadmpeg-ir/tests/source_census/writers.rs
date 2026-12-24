@@ -51,10 +51,12 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "PolygonalSurface",
         None,
     ),
+    // `NurbsSurface` writes through `NurbsSurfaceInner` in its hand-written
+    // `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/nurbs.rs",
         "NurbsSurfaceWire",
-        "NurbsSurface",
+        "NurbsSurfaceInner",
         None,
     ),
     (

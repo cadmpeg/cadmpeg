@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
-use super::lane_objects::{from_object, object_before};
+use super::lane_objects::{before, from_object};
 use super::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 
@@ -251,8 +251,9 @@ fn lane_reading(
         children_disagree: false,
         outline: match outlines.as_slice() {
             [only] => Some(only.clone()),
-            [] => object_before(lane, begin)
-                .and_then(|source| *by_source.get(&source)?)
+            [] => before(lane, begin)
+                .first()
+                .and_then(|source| *by_source.get(source)?)
                 .filter(|feature| is_profile_feature_object(feature))
                 .map(|feature| feature.id.clone()),
             _ => None,

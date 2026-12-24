@@ -56,13 +56,7 @@ pub(crate) fn edge_sample(
     interior: cadmpeg_ir::math::Point3,
     tangent: Option<cadmpeg_ir::math::Vector3>,
 ) -> crate::history_records::AsmHistoricalEdgeSample {
-    crate::history_records::AsmHistoricalEdgeSample {
-        edge,
-        interior,
-        tangent,
-        bounds: None,
-        carrier: None,
-    }
+    crate::history_records::AsmHistoricalEdgeSample::compact(edge, interior, tangent)
 }
 
 pub(crate) type State = (
@@ -260,6 +254,7 @@ pub(crate) fn unlocated_recipe_reference(
         selector_offset: 0,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference,
         design_reference_offset: 0,
@@ -512,6 +507,45 @@ pub(crate) fn four_face_bounded_operand() -> crate::records::topology::face::Des
             });
     }
     operand
+}
+
+/// [`four_face_bounded_operand`] with a standard recipe prefix.
+pub(crate) fn standard_prefix_operand() -> crate::records::topology::face::DesignFaceOperand {
+    let mut operand = four_face_bounded_operand();
+    let mut prefix = vec![0; 10];
+    for value in [1u32, 3, 4] {
+        prefix.extend_from_slice(&value.to_le_bytes());
+    }
+    operand.recipe_prefix_bytes = prefix.into();
+    operand
+}
+
+/// [`standard_prefix_operand`] where the third prefix operand names a face
+/// that the topology does not hold: the nodes bind two of the three edges of
+/// face 100.
+pub(crate) fn changed_boundary_operand() -> crate::records::topology::face::DesignFaceOperand {
+    let mut operand = standard_prefix_operand();
+    operand.recipe_references[2].token = "gone".into();
+    operand.recipe_references[2].candidate_faces.clear();
+    operand
+}
+
+/// The tag group with which `face` carries the name `token` of `references`.
+pub(crate) fn face_name_tag(
+    face: i64,
+    token: &str,
+    references: &[i64],
+) -> crate::history_records::AsmHistoricalPersistentSubentityTag {
+    crate::history_records::AsmHistoricalPersistentSubentityTag {
+        entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+        entity_ref: face,
+        selector: 1,
+        token: token.into(),
+        token_integer: 0,
+        discriminator: 0,
+        design_references: references.to_vec().into(),
+        ordinal: 0,
+    }
 }
 
 /// A cylinder of the faces `cap`, `wall` and `opposite`, where edge 10 bounds
@@ -786,6 +820,39 @@ pub(crate) fn tetrahedron_topology() -> AsmHistoricalTopology {
         ],
         &[[10, 11, 12], [10, 13, 14], [11, 14, 15], [12, 15, 13]],
     )
+}
+
+/// The closed tetrahedron of [`tetrahedron_topology`] beside a second one of
+/// faces 104 to 107 and edges 20 to 25.
+pub(crate) fn two_tetrahedra_topology() -> AsmHistoricalTopology {
+    let mut topology = triangle_face_topology(
+        &[
+            (10, 1, 2),
+            (11, 2, 3),
+            (12, 3, 1),
+            (13, 1, 4),
+            (14, 4, 2),
+            (15, 3, 4),
+            (20, 5, 6),
+            (21, 6, 7),
+            (22, 7, 5),
+            (23, 5, 8),
+            (24, 8, 6),
+            (25, 7, 8),
+        ],
+        &[
+            [10, 11, 12],
+            [10, 13, 14],
+            [11, 14, 15],
+            [12, 15, 13],
+            [20, 21, 22],
+            [20, 23, 24],
+            [21, 24, 25],
+            [22, 25, 23],
+        ],
+    );
+    topology.vertices.extend(5..=8);
+    topology
 }
 
 /// Three faces that meet at vertex 40 only, at model point (40, 30, 0) mm.

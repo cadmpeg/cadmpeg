@@ -516,18 +516,19 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
-            "corner relief with a round cut",
+            "corner relief with a round relief about the wall end lines",
             corner_relief_document(
-                json!({"kind": "round", "value": {"radius": {"kind": "literal", "value": 4.0}}}),
+                json!({"kind": "round", "value": {"diameter": {"kind": "literal", "value": 8.0}}}),
+                "wall_end_lines",
             ),
         ),
         (
-            "corner relief with a square cut of no stated width",
-            corner_relief_document(json!({"kind": "square", "value": {}})),
+            "corner relief with a square relief of no stated width",
+            corner_relief_document(json!({"kind": "square", "value": {}}), "bend_centre_lines"),
         ),
         (
             "corner relief with a tear",
-            corner_relief_document(json!({"kind": "tear"})),
+            corner_relief_document(json!({"kind": "tear"}), "wall_end_lines"),
         ),
         (
             "pick resolution with alias and unresolved evidence",
@@ -616,19 +617,19 @@ fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
     corner_document("corner_seam", &value)
 }
 
-/// A design whose one feature is a one-corner relief with `cut`.
-fn corner_relief_document(cut: Value) -> Value {
-    let face = |key: u32| {
+/// A design whose one feature is a one-corner relief about `centre`.
+fn corner_relief_document(relief: Value, centre: &str) -> Value {
+    let edge = |key: u32| {
         json!({
             "at": {"kind": "input"},
             "picks": {"kind": "named", "value": [{"target": {"kind": "feature", "value": format!("test:sweep:feature#{key}")}}]},
         })
     };
     let mut value = json!({
-        "corners": [[face(1), face(2)]],
-        "rule": "test:sweep:sheet-metal-rule#0",
+        "corners": [[edge(1), edge(2)]],
+        "centre": centre,
     });
-    value["cut"] = cut;
+    value["relief"] = relief;
     corner_document("corner_relief", &value)
 }
 

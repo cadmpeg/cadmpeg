@@ -27,6 +27,8 @@ struct Document {
     sketches: Sketches,
     listed: BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: BTreeSet<ProductDefinitionId>,
+    /// What the owner collection of each joint names, by scope id.
+    joints: HashMap<String, StoredOwner>,
     changed: BTreeMap<String, HistoryOwner>,
 }
 
@@ -56,6 +58,7 @@ impl Document {
             sketches: Sketches::default(),
             listed: BTreeMap::new(),
             implicit_roots: BTreeSet::new(),
+            joints: HashMap::new(),
             changed: BTreeMap::new(),
         }
     }
@@ -156,6 +159,7 @@ impl Document {
             bodies: &[],
             listed: &self.listed,
             implicit_roots: &self.implicit_roots,
+            joints: &self.joints,
             changed: &self.changed,
         };
         let native = &self.native;
@@ -172,9 +176,22 @@ impl Document {
                 presentation_frames: &native.design_dimension_presentation_frames,
             },
             &mut Vec::new(),
-        )
-        .unwrap();
-        let owned = super::read(native, &sources, &parameters, &mut losses).unwrap();
+        );
+        let scope_histories = crate::history::scope_histories::bind_scope_histories(
+            &native.design_parameter_scopes,
+            &native.design_body_bindings,
+            &native.design_body_recipe_operands,
+            crate::history::edge_recipe_scope::Sources {
+                operands: &native.design_edge_operands,
+                recipes: &native.construction_recipes,
+                tags: &native.persistent_subentity_tags,
+            },
+            &native.asm_histories,
+            &native.design_feature_timelines,
+            &mut Vec::new(),
+        );
+        let owned =
+            super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
     }
 
@@ -250,6 +267,194 @@ fn a_feature_before_every_naming_space_has_no_owner() {
     let (owned, losses) = document.read();
     assert!(owned[0].owner.is_none());
     assert!(losses.is_empty());
+}
+
+/// A joint stored after the second component belongs to the component that its
+/// owner collection names, and to none where it names none.
+#[test]
+fn a_joint_belongs_to_the_component_of_its_owner_collection() {
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        for (component, owner) in [(Some(10), Some(0)), (Some(30), Some(1)), (None, None)] {
+            let mut document = Document::new([(5, kind.clone()), (40, kind.clone())]);
+            for record in [5, 40] {
+                let id = document.scope(record).id.clone();
+                let stored = component.map_or(StoredOwner::Unnamed, StoredOwner::Component);
+                document.joints.insert(id, stored);
+                assert_eq!(document.owner(record), owner, "{record} {component:?}");
+            }
+            let (_, losses) = document.read();
+            assert_eq!(losses.len(), if component.is_some() { 0 } else { 2 });
+            assert!(losses
+                .iter()
+                .all(|loss| loss.code == F3dLossCode::AssemblyJointOwnerUnread.kind()));
+        }
+    }
+}
+
+/// In a stream of one component, a joint without a read owner collection
+/// belongs to that component.
+#[test]
+fn a_joint_of_a_sole_component_belongs_to_it() {
+    let mut document = Document::new([20, 40].map(|at| (at, DesignFeatureKind::Assemble)));
+    document.native.design_component_naming_spaces.remove(0);
+    for record in [20, 40] {
+        let id = document.scope(record).id.clone();
+        document.joints.insert(id, StoredOwner::Unnamed);
+        assert_eq!(document.owner(record), Some(1));
+    }
+    assert!(document.read().1.is_empty());
+}
+
+/// The stream registers the component naming spaces 10 and 30 and binds the
+/// first, that of the document.
+fn partly_bound(kind: DesignFeatureKind) -> Document {
+    let mut document = Document::new([(20, kind)]);
+    document.native.design_component_naming_spaces.truncate(1);
+    document
+        .native
+        .design_types
+        .push(crate::test_support::origin_types::component_row(
+            "f3d:Design/MetaStream.dat",
+            [10, 30],
+        ));
+    let root = document.definitions.remove(0).id;
+    document.definitions.clear();
+    document.implicit_roots.insert(root);
+    document
+}
+
+/// A joint that names a component without a naming space takes the definition of
+/// that component's record, or none. It does not take the one component that has
+/// a naming space, and neither does a joint that names no component.
+#[test]
+fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
+    let archive = crate::ids::archive_product_definition_id();
+    let record = crate::ids::neutral_component_record_id("f3d:Design/BulkStream.dat", 31);
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved;
+    for (stored, defined, owner, code) in [
+        (StoredOwner::Component(10), false, Some(&archive), None),
+        (StoredOwner::Unbound(31), true, Some(&record), None),
+        (StoredOwner::Unbound(31), false, None, Some(unresolved)),
+        (
+            StoredOwner::Unnamed,
+            false,
+            None,
+            Some(F3dLossCode::AssemblyJointOwnerUnread),
+        ),
+    ] {
+        let mut document = partly_bound(DesignFeatureKind::Assemble);
+        if defined {
+            let mut definition = definition(&component_naming_space(
+                30,
+                "22222222-2222-2222-2222-222222222222",
+            ));
+            definition.id = record.clone();
+            document.definitions.push(definition);
+        }
+        let id = document.scope(20).id.clone();
+        document.joints.insert(id, stored);
+        let (owned, losses) = document.read();
+        assert_eq!(owned[0].owner.as_ref(), owner, "{stored:?}");
+        assert_eq!(
+            losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
+            code.map(F3dLossCode::kind).into_iter().collect::<Vec<_>>(),
+            "{stored:?}"
+        );
+    }
+}
+
+/// In a stream that binds no naming space, a joint takes the definition of the
+/// record that it names, or none, where the stream registers two components, and
+/// that of the document where it registers at most one.
+#[test]
+fn a_joint_of_a_stream_without_a_bound_naming_space_takes_the_document_of_a_sole_component() {
+    let archive = crate::ids::archive_product_definition_id();
+    let stream = "f3d:Design/BulkStream.dat";
+    let record = crate::ids::neutral_component_record_id(stream, 31);
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved;
+    let unread = F3dLossCode::AssemblyJointOwnerUnread;
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        for (registered, named, defined, owner, code) in [
+            (vec![10, 30], Some(31), true, Some(&record), None),
+            (vec![10, 30], Some(31), false, None, Some(unresolved)),
+            (vec![10, 30], None, false, None, Some(unread)),
+            (vec![10], Some(31), false, Some(&archive), None),
+            (vec![10], None, false, Some(&archive), None),
+            (Vec::new(), None, false, Some(&archive), None),
+        ] {
+            let mut document = Document::new([(20, kind.clone())]);
+            document.native.design_component_naming_spaces.clear();
+            document.native.design_types = vec![crate::test_support::origin_types::component_row(
+                "f3d:Design/MetaStream.dat",
+                registered.iter().copied(),
+            )];
+            document.definitions.truncate(usize::from(defined));
+            if let Some(definition) = document.definitions.first_mut() {
+                definition.id = record.clone();
+            }
+            let id = document.scope(20).id.clone();
+            document.joints = super::stored_owners([(id, named)].into(), &BTreeMap::new(), &[]);
+            let (owned, losses) = document.read();
+            assert_eq!(owned[0].owner.as_ref(), owner, "{registered:?} {named:?}");
+            assert_eq!(
+                losses
+                    .iter()
+                    .map(|loss| loss.code.clone())
+                    .collect::<Vec<_>>(),
+                code.map(F3dLossCode::kind).into_iter().collect::<Vec<_>>(),
+                "{registered:?} {named:?}"
+            );
+        }
+    }
+}
+
+/// A stream whose naming spaces are bound but whose components do not read
+/// tells no definition record apart.
+#[test]
+fn a_definition_record_of_an_unread_stream_with_a_naming_space_is_not_named() {
+    let id = scope(20, DesignFeatureKind::Assemble).id;
+    let bound = component_naming_space(10, "11111111-1111-1111-1111-111111111111");
+    let owners = super::stored_owners([(id.clone(), Some(31))].into(), &BTreeMap::new(), &[bound]);
+    assert_eq!(owners[&id], StoredOwner::Unnamed);
+}
+
+/// A definition record without a naming space is told apart from an owner
+/// collection that names no component, unless a naming space of the stream has no
+/// known definition record.
+#[test]
+fn a_definition_record_without_a_naming_space_is_told_apart() {
+    let stream = "f3d:Design/BulkStream.dat";
+    let bound = component_naming_space(10, "11111111-1111-1111-1111-111111111111");
+    let mut components = StreamComponents {
+        root_entities: [10].into(),
+        ..Default::default()
+    };
+    components.roots.insert(
+        11,
+        crate::design::decode::components::ComponentDefinition {
+            root_entity: 10,
+            context_uuid: bound.context_uuid.clone(),
+            name: None,
+        },
+    );
+    let id = |record: u32| scope(record, DesignFeatureKind::Assemble).id;
+    for (entity, stored) in [
+        (None, StoredOwner::Unbound(31)),
+        (Some(30), StoredOwner::Unnamed),
+    ] {
+        components.root_entities.extend(entity);
+        let owners = super::stored_owners(
+            [(id(20), Some(11)), (id(40), Some(31)), (id(50), None)].into(),
+            &BTreeMap::from([(stream.to_owned(), components.clone())]),
+            std::slice::from_ref(&bound),
+        );
+        assert_eq!(owners[&id(20)], StoredOwner::Component(10));
+        assert_eq!(owners[&id(40)], stored);
+        assert_eq!(owners[&id(50)], StoredOwner::Unnamed);
+    }
 }
 
 #[test]
@@ -952,6 +1157,53 @@ fn a_feature_that_changes_a_consumed_body_does_not_follow_its_consumer() {
     }
 }
 
+/// The owner that the scope of a joint names outranks the owner of a history
+/// that the joint changes.
+#[test]
+fn a_joint_does_not_follow_the_history_that_it_changes() {
+    for (kind, owner, charges) in [
+        (DesignFeatureKind::Extrude, 1, 1),
+        (DesignFeatureKind::Assemble, 0, 0),
+        (DesignFeatureKind::AsBuilt, 0, 0),
+    ] {
+        let mut document = Document::new([(20, kind)]);
+        let id = document.scope(20).id.clone();
+        let holder = HistoryOwner {
+            definition: document.definitions[1].id.clone(),
+            clustered: true,
+        };
+        document.changed.insert(id, holder);
+        assert_eq!(document.owner(20), Some(owner));
+        assert_eq!(document.read().1.len(), charges);
+    }
+}
+
+/// A joint keeps its owner and every output body, whether another component
+/// holds all of them or a part, and whether their membership is admitted.
+#[test]
+fn a_joint_does_not_follow_the_component_of_its_outputs() {
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        for outputs in [&[Some(1)][..], &[Some(0), Some(1)][..], &[None][..]] {
+            let mut document = Document::new([(20, kind.clone())]);
+            for (at, definition) in outputs.iter().enumerate() {
+                let body = body(&format!("output-{at}"));
+                document.scope(20).output_bodies.push(body.clone());
+                match definition {
+                    Some(definition) => document.definitions[*definition].bodies.push(body),
+                    None => document
+                        .native
+                        .design_body_bindings
+                        .push(unadmitted_binding(&body, 0)),
+                }
+            }
+            assert_eq!(document.owner(20), Some(0), "{kind:?} {outputs:?}");
+            let (owned, losses) = document.read();
+            assert!(losses.is_empty(), "{losses:?}");
+            assert_eq!(document.feature(&owned, 20).outputs.len(), outputs.len());
+        }
+    }
+}
+
 /// The selection operand of the feature 20 that names `identity`, or the
 /// entity `part` of it.
 fn selection(
@@ -1078,4 +1330,161 @@ fn a_scope_states_the_component_or_the_document_that_owns_its_feature() {
         document.scope(40).product_owner,
         Some(DesignScopeOwner::Document)
     );
+}
+
+/// A history state of `id` with no link metadata; the fixture links its
+/// states from newest to oldest.
+fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support::history::State {
+    (
+        crate::history_records::AsmDeltaState {
+            id: format!("{history}:state-{state_id}"),
+            parent: history.into(),
+            byte_offset: 0,
+            state_id,
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: None,
+            next_ref: None,
+            node_index: node,
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: None,
+        },
+        None,
+        Vec::new(),
+    )
+}
+
+#[test]
+fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
+    // Component 0's naming space precedes record 20, which creates its body
+    // in history "a" (state 2). Component 1's naming space follows at 30, and
+    // record 40 edits the body of component 0 again (state 2 to 3) after it;
+    // record 50 creates component 1's own body in history "b". The
+    // naming-space position puts record 40 in component 1; the body history
+    // it continues puts it in component 0.
+    let mut document =
+        Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
+    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 1, 5)] {
+        document
+            .scope(record)
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    document.native.asm_histories = vec![
+        crate::test_support::history::history(
+            "a".into(),
+            0,
+            None,
+            false,
+            vec![
+                history_state("a", 3, 0),
+                history_state("a", 2, 1),
+                history_state("a", 1, 2),
+            ],
+        ),
+        crate::test_support::history::history(
+            "b".into(),
+            0,
+            None,
+            false,
+            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
+        ),
+    ];
+    assert_eq!(document.owner(20), Some(0));
+    assert_eq!(document.owner(40), Some(0));
+    assert_eq!(document.owner(50), Some(1));
+}
+
+#[test]
+fn an_input_follows_a_feature_its_body_history_moves() {
+    // As above, with component 1's body created at record 32 and record 40 an
+    // extrusion of the sketch of record 35, which follows component 1's
+    // naming space. The body history moves record 40 into component 0, and
+    // the sketch it alone consumes moves with it.
+    let mut document = Document::new([
+        (20, DesignFeatureKind::Extrude),
+        (32, DesignFeatureKind::Extrude),
+        (35, DesignFeatureKind::Sketch),
+        (40, DesignFeatureKind::Extrude),
+    ]);
+    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (32, 1, 5)] {
+        document
+            .scope(record)
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    // The state edit rebuilds the scope, so the profile is set after it.
+    let sketch = document.place(35, 1);
+    document.extrude(40, &sketch);
+    document.native.asm_histories = vec![
+        crate::test_support::history::history(
+            "a".into(),
+            0,
+            None,
+            false,
+            vec![
+                history_state("a", 3, 0),
+                history_state("a", 2, 1),
+                history_state("a", 1, 2),
+            ],
+        ),
+        crate::test_support::history::history(
+            "b".into(),
+            0,
+            None,
+            false,
+            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
+        ),
+    ];
+    assert_eq!(document.owner(40), Some(0));
+    assert_eq!(document.owner(35), Some(0));
+    assert_eq!(document.owner(32), Some(1));
+}
+
+#[test]
+fn a_joint_keeps_the_component_of_its_owner_collection_beside_a_body_history() {
+    // Record 20 creates the body of component 0, and records 40 and 50
+    // continue its history after the naming space of component 1.
+    let mut document = Document::new([
+        (20, DesignFeatureKind::Extrude),
+        (40, DesignFeatureKind::Assemble),
+        (50, DesignFeatureKind::Extrude),
+    ]);
+    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 3, 4)] {
+        document
+            .scope(record)
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    document.native.asm_histories = vec![crate::test_support::history::history(
+        "a".into(),
+        0,
+        None,
+        false,
+        vec![
+            history_state("a", 4, 0),
+            history_state("a", 3, 1),
+            history_state("a", 2, 2),
+            history_state("a", 1, 3),
+        ],
+    )];
+    let id = document.scope(40).id.clone();
+    document.joints.insert(id, StoredOwner::Component(30));
+    assert_eq!(document.owner(40), Some(1));
+    assert_eq!(document.owner(50), Some(0));
 }

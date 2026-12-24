@@ -12,9 +12,13 @@ const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 
 fn utf16(text: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
-    for unit in text.bytes() {
-        bytes.extend_from_slice(&[unit, 0]);
+    bytes.extend_from_slice(
+        &u32::try_from(text.encode_utf16().count())
+            .unwrap()
+            .to_le_bytes(),
+    );
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
     }
     bytes
 }
@@ -28,6 +32,11 @@ fn reference(target: u64) -> Vec<u8> {
 
 /// A derive frame with `results` host entities and one source body.
 fn frame(index: u32, results: &[u64]) -> Vec<u8> {
+    frame_of(index, results, "source")
+}
+
+/// [`frame`] with the source document `source`.
+fn frame_of(index: u32, results: &[u64], source: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"390");
@@ -43,8 +52,8 @@ fn frame(index: u32, results: &[u64]) -> Vec<u8> {
     bytes.extend_from_slice(&utf16(ASSET));
     bytes.extend_from_slice(&occurrence_reference(3, 77, COMPONENT_TYPE));
     bytes.push(0);
-    bytes.extend_from_slice(&utf16("source"));
-    bytes.extend_from_slice(&utf16("source"));
+    bytes.extend_from_slice(&utf16(source));
+    bytes.extend_from_slice(&utf16(source));
     for target in [203, 207, 215] {
         bytes.extend_from_slice(&reference(target));
     }
@@ -53,7 +62,7 @@ fn frame(index: u32, results: &[u64]) -> Vec<u8> {
     bytes.extend_from_slice(&[0xff; 4]);
     bytes.extend_from_slice(&utf16("ExternalDerived"));
     bytes.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&utf16("Derived from source"));
+    bytes.extend_from_slice(&utf16(&format!("Derived from {source}")));
     bytes.extend_from_slice(&reference(202));
     bytes
 }
@@ -75,6 +84,15 @@ fn derive_record_names_its_source_asset_scope_and_elements() {
             sketch_targets: Vec::new(),
         }
     );
+}
+
+#[test]
+fn derive_record_reads_names_outside_ascii_and_refuses_control_characters() {
+    let derive = parse_frame(&frame_of(202, &[232], "Gehäuse"), 202).unwrap();
+    assert_eq!(derive.source_name, "Gehäuse");
+    assert_eq!(derive.derived_name, "Derived from Gehäuse");
+    assert_eq!(derive.body_targets, vec![275]);
+    assert!(parse_frame(&frame_of(202, &[232], "a\u{1}b"), 202).is_none());
 }
 
 #[test]

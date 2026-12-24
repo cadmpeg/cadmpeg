@@ -264,34 +264,7 @@ impl<'a> Source<'a> {
     }
 
     fn hole_key(&self, key: &'static str) -> &'static str {
-        if self.kind() != Some("hole")
-            || !(features::enabled(self.record, "isV2") == Ok(true)
-                || features::value(self.record, "holeVersion") == Some("V3"))
-        {
-            return key;
-        }
-        let versioned = match key {
-            "style" => "styleV2",
-            "endStyle" => "endStyleV2",
-            "holeDiameter" => "holeDiameterV2",
-            "tapDrillDiameter" => "tapDrillDiameterV2",
-            "majorDiameter" => "majorDiameterV2",
-            "cBoreDiameter" => "cBoreDiameterV2",
-            "cBoreDepth" => "cBoreDepthV2",
-            "cSinkDiameter" => "cSinkDiameterV2",
-            "cSinkAngle" => "cSinkAngleV2",
-            "holeDepth" => "holeDepthV2",
-            "tipAngle" => "tipAngleV2",
-            "depthToTip" => "depthToTipV2",
-            "tappedDepth" => "tappedDepthV2",
-            "isTappedThrough" => "isTappedThroughV2",
-            _ => return key,
-        };
-        if features::parameter(self.record, versioned).is_ok() {
-            versioned
-        } else {
-            key
-        }
+        features::hole_key(self.record, key)
     }
 
     fn peek_tag(&self, key: &'static str) -> Option<&str> {
@@ -553,10 +526,11 @@ impl Source<'_> {
         let native = super::text(self.record, "featureId")?;
         parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
-            if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
+            let row = self.hole_key(key);
+            if features::parameter(self.record, row).is_err() || !self.quantity_active(key) {
                 continue;
             }
-            let id = parameter::mint(&format!("{native}/{key}"))?;
+            let id = parameter::mint(&format!("{native}/{row}"))?;
             if history.parameters.iter().any(|known| known.id == id) {
                 continue;
             }
@@ -567,7 +541,7 @@ impl Source<'_> {
                     role
                 };
             if let Some(parameter) =
-                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+                features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {
                 self.parameters.push(parameter);
             }
@@ -803,7 +777,9 @@ pub(super) fn project<'a>(
         let unstated =
             sketched.unread.contains(&feature) || typed_operation && source.usage.unread();
         let mut operation = operation;
-        attach_dependency_identities(&mut operation, &source.dependency_identities);
+        if let Some(settings) = operation.source_settings_mut() {
+            write_dependency_identities(settings, &source.dependency_identities);
+        }
         designed.push(Feature {
             unstated: unstated.then_some(Unstated::Members),
             id: feature,
@@ -965,50 +941,6 @@ pub(super) fn external_definition_id(
         &format!("{document}/{version}/{element}"),
     ))
     .map_err(|_| "the pinned Part Studio identity is invalid".into())
-}
-
-fn attach_dependency_identities(
-    operation: &mut FeatureOperation,
-    identities: &DependencyIdentities,
-) {
-    if identities.is_empty() {
-        return;
-    }
-    let settings = match operation {
-        FeatureOperation::Datum(op) => &mut op.source_settings,
-        FeatureOperation::Extrude(op) => &mut op.source_settings,
-        FeatureOperation::Revolve(op) => &mut op.source_settings,
-        FeatureOperation::Sweep(op) => &mut op.source_settings,
-        FeatureOperation::HelicalSweep(op) => &mut op.source_settings,
-        FeatureOperation::Loft(op) => &mut op.source_settings,
-        FeatureOperation::Fillet(op) => &mut op.source_settings,
-        FeatureOperation::Chamfer(op) => &mut op.source_settings,
-        FeatureOperation::Shell(op) => &mut op.source_settings,
-        FeatureOperation::Draft(op) => &mut op.source_settings,
-        FeatureOperation::Thicken(op) => &mut op.source_settings,
-        FeatureOperation::Offset(op) => &mut op.source_settings,
-        FeatureOperation::Hole(op) => &mut op.source_settings,
-        FeatureOperation::Pattern(op) => &mut op.source_settings,
-        FeatureOperation::Combine(op) => &mut op.source_settings,
-        FeatureOperation::Split(op) => &mut op.source_settings,
-        FeatureOperation::DeleteBodies(op) => &mut op.source_settings,
-        FeatureOperation::TransformBodies(op) => &mut op.source_settings,
-        FeatureOperation::MoveFaces(op) => &mut op.source_settings,
-        FeatureOperation::DeleteFaces(op) => &mut op.source_settings,
-        FeatureOperation::Extend(op) => &mut op.source_settings,
-        FeatureOperation::SheetMetal(op) => &mut op.source_settings,
-        FeatureOperation::Stored {
-            source_settings, ..
-        }
-        | FeatureOperation::Unresolved {
-            source_settings, ..
-        }
-        | FeatureOperation::Native {
-            source_settings, ..
-        } => source_settings,
-        _ => return,
-    };
-    write_dependency_identities(settings, identities);
 }
 
 fn write_dependency_identities(settings: &mut NativeOptions, identities: &DependencyIdentities) {

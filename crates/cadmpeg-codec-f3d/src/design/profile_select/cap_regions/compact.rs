@@ -3,10 +3,10 @@
 
 use super::super::ResolvedProfileSelection;
 use super::{
-    changed_planes, changed_planes_with_gaps, covered_regions, distance, face_cap_indexed,
-    intervals_cover, oriented_loops_indexed, outlines_agree, parallel_plane,
-    parallel_plane_indexed, sample_regions, unique_state, Agreement, Cap, HistoricalTopologyIndex,
-    ParallelPlane, Piece, PlaneFrame, PlaneSides, PARALLEL_CAP, SIDE_OFFSET, STRAIGHT_CARRIER,
+    changed_planes_with_gaps, covered_regions, distance, face_cap_indexed, intervals_cover,
+    oriented_loops_indexed, outlines_agree, parallel_plane, parallel_plane_indexed, sample_regions,
+    Agreement, Cap, HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PlaneSides, Step,
+    PARALLEL_CAP, SIDE_OFFSET, STRAIGHT_CARRIER,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -14,13 +14,19 @@ use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
+
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 mod two_sided;
 
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const SAME_SIDE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 pub(in crate::design::profile_select) fn selection_agrees(
     sketch: &crate::design::sketches::Sketch,
@@ -38,20 +44,13 @@ pub(in crate::design::profile_select) fn selection_agrees(
         }
         _ => return Ok(false),
     };
-    let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(false);
     };
-    let after = &*after;
-    let Some(transition) = state.transition.as_ref() else {
+    let Some(before) = step.before() else {
         return Ok(false);
     };
-    if transition.previous_state_id != Some(state_ids.1) {
-        return Ok(false);
-    }
-    let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
-        return Ok(false);
-    };
-    let before = &*before;
+    let transition = step.transition;
     let Some((near, far)) = signed_interval(travel) else {
         return Ok(false);
     };
@@ -59,7 +58,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     let tolerance = resolution.linear_tolerance;
     for (topology, faces) in [
         (
-            before,
+            &*before,
             transition
                 .topology
                 .faces
@@ -68,7 +67,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
                 .chain(&transition.topology.faces.updated),
         ),
         (
-            after,
+            &*step.after,
             transition
                 .topology
                 .faces
@@ -138,27 +137,13 @@ pub(in crate::design::profile_select) fn selection_agrees(
     if selected.is_empty() {
         return Ok(false);
     }
-    let Some(planes) = changed_planes(
-        sketch,
-        (before, after),
-        &transition.topology.faces,
-        tolerance,
-    ) else {
+    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
         return Ok(false);
     };
-    let mut witnessed = HashSet::new();
+    let mut witnessed = FastSet::default();
     let mut outline = Vec::new();
     for plane in &planes {
-        let changed = |point| {
-            plane.before.iter().any(|cap| cap.contains(point))
-                != plane.after.iter().any(|cap| cap.contains(point))
-        };
-        let covered: Vec<_> = sampled
-            .iter()
-            .enumerate()
-            .filter(|(_, region)| changed(region.point))
-            .map(|(index, _)| index)
-            .collect();
+        let covered = plane.changed_regions(&sampled);
         if covered.iter().any(|index| !selected.contains(index)) {
             return Ok(false);
         }
@@ -172,9 +157,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
         for index in covered {
             let point = sampled[index].point;
             let at_floor = (plane.offset - far).abs() <= tolerance;
-            if plane.before.iter().any(|cap| cap.contains(point))
-                || (at_floor && plane.before.is_empty())
-            {
+            if plane.held(point) || (at_floor && plane.before.is_empty()) {
                 witnessed.insert(index);
             } else if !at_floor {
                 return Ok(false);
@@ -185,9 +168,9 @@ pub(in crate::design::profile_select) fn selection_agrees(
     if witnessed.len() != selected.len() {
         return Ok(false);
     }
-    let deleted = deleted_sides(before, &transition.topology.faces.deleted, &frame);
+    let deleted = deleted_sides(&before, &transition.topology.faces.deleted, &frame);
     Ok(inserted_sides_agree(
-        after,
+        &step.after,
         &transition.topology.faces.inserted,
         &deleted,
         &frame,
@@ -207,10 +190,6 @@ fn changed_outline(
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     tolerance: f64,
 ) -> Result<Option<Vec<Piece>>, CodecError> {
-    let changed = |point| {
-        plane.before.iter().any(|cap| cap.contains(point))
-            != plane.after.iter().any(|cap| cap.contains(point))
-    };
     let mut cap = Cap::new(Vec::new(), Vec::new(), Vec::new(), 0.0, Vec::new());
     let endpoints: Vec<_> = plane
         .before
@@ -228,7 +207,7 @@ fn changed_outline(
                 let Some((left, right)) = fragment.sides_of_middle(SIDE_OFFSET * tolerance) else {
                     return Ok(None);
                 };
-                if changed(left) != changed(right) {
+                if plane.changed(left) != plane.changed(right) {
                     cap.pieces.push(fragment);
                 }
             }
@@ -262,13 +241,10 @@ struct DeletedSide {
 }
 
 enum SideCarrier {
-    Plane {
-        origin: Point3,
-        normal: Vector3,
-    },
+    /// A point and the normal.
+    Plane((Point3, UnitVector3)),
     Cylinder {
-        origin: Point3,
-        axis: Vector3,
+        axis: (Point3, UnitVector3),
         radius: f64,
     },
 }
@@ -285,50 +261,34 @@ impl SideCarrier {
             .iter()
             .find(|row| row.surface == surface)
         {
-            return Some(Self::Plane {
-                origin: plane.origin,
-                normal: unit(plane.normal)?,
-            });
+            return plane.point_normal().map(Self::Plane);
         }
         let cylinder = topology
             .surface_cylinders
             .iter()
             .find(|row| row.surface == surface)?;
         Some(Self::Cylinder {
-            origin: cylinder.origin,
-            axis: unit(cylinder.axis)?,
+            axis: cylinder.axis_line()?,
             radius: cylinder.radius,
         })
     }
 
     fn coincides(&self, other: &Self, tolerance: f64) -> bool {
-        let parallel = |a: Vector3, b: Vector3| (a.dot(b).abs() - 1.0).abs() <= PARALLEL_CAP;
         match (self, other) {
-            (
-                Self::Plane { origin, normal },
-                Self::Plane {
-                    origin: other_origin,
-                    normal: other_normal,
-                },
-            ) => {
-                parallel(*normal, *other_normal)
-                    && other_origin.vector_from(*origin).dot(*normal).abs() <= tolerance
+            (Self::Plane(plane), Self::Plane(other)) => {
+                parallel::planes(*plane, *other, SAME_SIDE_SINE)
+                    .is_some_and(|(_, distance)| distance.abs() <= tolerance)
             }
             (
+                Self::Cylinder { axis, radius },
                 Self::Cylinder {
-                    origin,
-                    axis,
-                    radius,
-                },
-                Self::Cylinder {
-                    origin: other_origin,
                     axis: other_axis,
                     radius: other_radius,
                 },
             ) => {
-                parallel(*axis, *other_axis)
-                    && (radius - other_radius).abs() <= tolerance
-                    && other_origin.vector_from(*origin).cross(*axis).norm() <= tolerance
+                (radius - other_radius).abs() <= tolerance
+                    && parallel::lines(*axis, *other_axis, SAME_SIDE_SINE)
+                        .is_some_and(|(_, distance)| distance <= tolerance)
             }
             _ => false,
         }
@@ -561,27 +521,14 @@ pub(in crate::design::profile_select) fn removed_candidate(
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let after = &*after;
-    let Some(transition) = state.transition.as_ref() else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    if transition.previous_state_id != Some(state_ids.1) {
-        return Ok(None);
-    }
-    let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
-        return Ok(None);
-    };
-    let before = &*before;
     let tolerance = resolution.linear_tolerance;
-    let Some(planes) = changed_planes(
-        sketch,
-        (before, after),
-        &transition.topology.faces,
-        tolerance,
-    ) else {
+    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
         return Ok(None);
     };
     let work = ProfileGeometryWork::new();
@@ -602,10 +549,9 @@ pub(in crate::design::profile_select) fn removed_candidate(
         .iter()
         .enumerate()
         .filter(|(_, region)| {
-            planes.iter().any(|plane| {
-                plane.before.iter().any(|cap| cap.contains(region.point))
-                    && !plane.after.iter().any(|cap| cap.contains(region.point))
-            })
+            planes
+                .iter()
+                .any(|plane| plane.held(region.point) && !plane.holds(region.point))
         })
         .map(|(index, _)| index)
         .collect();
@@ -665,7 +611,7 @@ fn floor_regions(
     sampled
         .iter()
         .enumerate()
-        .filter(|(_, region)| floor.after.iter().any(|cap| cap.contains(region.point)))
+        .filter(|(_, region)| floor.holds(region.point))
         .map(|(index, _)| index)
         .collect()
 }
@@ -690,22 +636,15 @@ pub(in crate::design::profile_select) fn added_candidate(
     let Some((near, far)) = blind_interval(travel) else {
         return Ok(None);
     };
-    let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let after = &*after;
-    let Some(transition) = state
-        .transition
-        .as_ref()
-        .filter(|transition| transition.previous_state_id == Some(state_ids.1))
-    else {
-        return Ok(None);
-    };
+    let faces = &step.transition.topology.faces;
     let frame = PlaneFrame::of_sketch(sketch);
     let Some((height, caps)) = super::far_caps(
         &frame,
-        after,
-        &transition.topology.faces.inserted,
+        &step.after,
+        &faces.inserted,
         Some(far),
         resolution.linear_tolerance,
     ) else {
@@ -720,7 +659,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         ..resolution
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids.0, state_ids.1, None, Some(far))?
+        super::cap_profile_selection(sketch, scoped, state_ids, None, Some(far))?
     else {
         return Ok(None);
     };
@@ -731,14 +670,13 @@ pub(in crate::design::profile_select) fn added_candidate(
         .iter()
         .flat_map(|cap| cap.pieces.iter().cloned())
         .collect::<Vec<_>>();
-    let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    let before = &*before;
-    let deleted = deleted_sides(before, &transition.topology.faces.deleted, &frame);
+    let deleted = deleted_sides(&before, &faces.deleted, &frame);
     if !inserted_sides_agree(
-        after,
-        &transition.topology.faces.inserted,
+        &step.after,
+        &faces.inserted,
         &deleted,
         &frame,
         &outline,
@@ -761,15 +699,8 @@ fn signed_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
 /// starts and ends: `(0, signed length)` from the profile plane, and
 /// `(offset, offset + signed length)` from an offset plane.
 pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
-    let near = match travel.start {
-        TravelStart::ProfilePlane => 0.0,
-        TravelStart::Offset(offset) => offset,
-        TravelStart::Faces { .. } | TravelStart::Unread => return None,
-    };
-    let TravelSides::One(end) = &travel.sides else {
-        return None;
-    };
-    Some((near, near + travel.sign()? * end.blind()?))
+    let [near, far] = travel.heights()?;
+    matches!(travel.sides, TravelSides::One(_)).then_some((near, far))
 }
 
 fn lateral_carrier_agrees(
@@ -1001,31 +932,10 @@ fn edge_height_is_bounded(
     })
 }
 
-/// The heights above the sketch plane that the tool of a blind Extrude spans,
-/// from its start plane along its direction, or on both sides of the profile
-/// plane for a symmetric extent. `None` for a start, direction or
-/// side that is not a blind distance without draft.
+/// The lowest and the highest height above the sketch plane that the tool of a
+/// blind Extrude spans.
 fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
-    let start = match travel.start {
-        TravelStart::ProfilePlane => 0.0,
-        TravelStart::Offset(offset) => offset,
-        TravelStart::Faces { .. } | TravelStart::Unread => return None,
-    };
-    let sign = travel.sign()?;
-    let (first, second) = match &travel.sides {
-        TravelSides::One(end) => (start, start + sign * end.blind()?),
-        TravelSides::Two(first, second) => (
-            start - sign * second.blind()?,
-            start + sign * first.blind()?,
-        ),
-        TravelSides::Symmetric(end) => {
-            // The mirrored side spans both sides of the profile plane, not of
-            // an offset start.
-            let half = end.blind()? / 2.0;
-            (-half, half)
-        }
-        TravelSides::Unread => return None,
-    };
+    let [first, second] = travel.heights()?;
     Some((first.min(second), first.max(second)))
 }
 
@@ -1039,24 +949,19 @@ fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
 fn intersect_agrees(
     planes: &[PlaneSides],
     sampled: &[super::Sampled<'_>],
-    removed: &HashSet<usize>,
+    removed: &FastSet<usize>,
     kept: &[usize],
 ) -> bool {
     let removed_material = removed.iter().any(|index| {
-        planes
-            .iter()
-            .flat_map(|plane| &plane.after)
-            .any(|cap| cap.contains(sampled[*index].point))
+        let point = sampled[*index].point;
+        planes.iter().any(|plane| plane.holds(point))
     });
     let kept_gain = kept.iter().any(|index| {
         let point = sampled[*index].point;
         planes
             .iter()
             .filter(|plane| !plane.before.is_empty())
-            .any(|plane| {
-                !plane.before.iter().any(|cap| cap.contains(point))
-                    && plane.after.iter().any(|cap| cap.contains(point))
-            })
+            .any(|plane| !plane.held(point) && plane.holds(point))
     });
     !removed_material && !kept_gain
 }
@@ -1106,7 +1011,7 @@ fn fragment(
 /// boundary curve of the remaining faces.
 fn profile_faces(
     sampled: &[super::Sampled<'_>],
-    removed: &HashSet<usize>,
+    removed: &FastSet<usize>,
     named: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 ) -> Vec<usize> {
     let mut across: HashMap<(&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]), Vec<usize>> =
@@ -1195,26 +1100,18 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     let Some((low, high)) = extent_interval(travel) else {
         return Ok(None);
     };
-    let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let after = &*after;
-    let Some(transition) = state
-        .transition
-        .as_ref()
-        .filter(|transition| transition.previous_state_id == Some(state_ids.1))
-    else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
-        return Ok(None);
-    };
-    let before = &*before;
+    let (before, after) = (&*before, &*step.after);
     let tolerance = resolution.linear_tolerance;
     let Some((mut planes, gaps)) = changed_planes_with_gaps(
         sketch,
         (before, after),
-        &transition.topology.faces,
+        &step.transition.topology.faces,
         tolerance,
     ) else {
         return Ok(None);
@@ -1284,14 +1181,12 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
         return Ok(None);
     };
-    let mut removed = HashSet::new();
+    let mut removed = FastSet::default();
     let mut retained = Vec::new();
     for (index, region) in sampled.iter().enumerate() {
         let (mut lost, mut held) = (false, false);
         for plane in &planes {
-            let before = plane.before.iter().any(|cap| cap.contains(region.point));
-            let after = plane.after.iter().any(|cap| cap.contains(region.point));
-            match (before, after) {
+            match (plane.held(region.point), plane.holds(region.point)) {
                 (true, false) => lost = true,
                 (true, true) => held = true,
                 _ => {}
@@ -1310,7 +1205,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         return Ok(None);
     }
     let kept = profile_faces(&sampled, &removed, named);
-    let kept_set: HashSet<usize> = kept.iter().copied().collect();
+    let kept_set: FastSet<usize> = kept.iter().copied().collect();
     if kept.is_empty()
         || retained.iter().any(|index| !kept_set.contains(index))
         || kept
@@ -1319,24 +1214,15 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     {
         return Ok(None);
     }
-    let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::trimmed_selection(&sampled, &kept, tolerance)
-    else {
-        return Ok(None);
-    };
-    let Ok(candidate) = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions) else {
-        return Ok(None);
-    };
     if !intersect_agrees(&planes, &sampled, &removed, &kept) {
         return Ok(None);
     }
-    if kept
-        .iter()
-        .any(|index| sampled[*index].region.island_absence_assumed)
-    {
-        resolution.profile_work.note_island_absence_assumed();
-    }
-    Ok(Some(candidate))
+    let Some(ResolvedProfileSelection::Regions(regions)) =
+        super::chosen_regions(&sampled, &kept, tolerance, resolution.profile_work)
+    else {
+        return Ok(None);
+    };
+    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }
 
 #[cfg(test)]

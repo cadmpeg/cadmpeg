@@ -5,8 +5,7 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
-use cadmpeg_core::collections::unique_values;
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
+use cadmpeg_core::decode::unique_index;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
@@ -18,7 +17,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::ids::{FaceId, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
@@ -80,6 +79,36 @@ pub(crate) fn annotate(
     )
 }
 
+/// Removes the topology and the pcurves of a trial that the route does not
+/// keep. The carriers that the trial added differ by route.
+pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
+    ir.geometry.bodies.clear();
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
+    ir.geometry.faces.clear();
+    ir.geometry.loops.clear();
+    ir.geometry.coedges.clear();
+    ir.geometry.edges.clear();
+    ir.geometry.pcurves.clear();
+}
+
+/// One give-up for each face, undecoded for `cause` under `code`.
+pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
+    faces: impl IntoIterator<Item = F>,
+    code: CatiaLossCode,
+    cause: &'static str,
+) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
+    let code = code.kind();
+    faces.into_iter().map(move |face| {
+        cadmpeg_ir::unknown::part::GivenUpRecord::new(
+            face,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            format_args!("{code}: {cause}"),
+        )
+        .loss()
+    })
+}
+
 /// Judge one candidate neutral model after canonicalizing arena order.
 ///
 /// Matches [`DecodeResult::new`](cadmpeg_ir::codec::DecodeResult::new), which
@@ -97,6 +126,92 @@ pub(crate) fn neutral_model_is_admissible(
         pending_unknowns.iter().map(|record| record.id().as_str()),
         cadmpeg_ir::CATIA_ADMISSION,
     )
+}
+
+/// Judge one candidate neutral model as [`neutral_model_is_admissible`] does.
+///
+/// `None` admits the model. Otherwise return the faces that the findings name
+/// through their boundary, geometry, or owners. A finding on another entity
+/// names no face.
+pub(crate) fn inadmissible_faces(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    pending_unknowns: &[UnknownRecord],
+) -> Result<Option<BTreeSet<FaceId>>, cadmpeg_core::CodecError> {
+    ir.finalize();
+    let report = cadmpeg_ir::validate::admit::admit_with_native_unknowns(
+        ctx,
+        ir,
+        ("catia", pending_unknowns),
+        None,
+        cadmpeg_ir::CATIA_ADMISSION,
+    )??;
+    if report.is_ok() {
+        return Ok(None);
+    }
+    let named = report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity == cadmpeg_ir::report::Severity::Error)
+        .flat_map(|finding| finding.entity.iter().chain(&finding.related))
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let geometry = &ir.geometry;
+    let vertices = geometry
+        .vertices
+        .iter()
+        .filter(|vertex| {
+            named.contains(vertex.id.as_str()) || named.contains(vertex.point.as_str())
+        })
+        .map(|vertex| &vertex.id)
+        .collect::<HashSet<_>>();
+    let edges = geometry
+        .edges
+        .iter()
+        .filter(|edge| {
+            named.contains(edge.id.as_str())
+                || edge
+                    .carrier
+                    .curve()
+                    .is_some_and(|curve| named.contains(curve.as_str()))
+                || edge.ends.as_ref().is_some_and(|ends| {
+                    vertices.contains(&ends.start) || vertices.contains(&ends.end)
+                })
+        })
+        .map(|edge| &edge.id)
+        .collect::<HashSet<_>>();
+    let loops = geometry
+        .coedges
+        .iter()
+        .filter(|coedge| {
+            named.contains(coedge.id.as_str())
+                || edges.contains(&coedge.edge)
+                || coedge
+                    .pcurves
+                    .iter()
+                    .any(|occurrence| named.contains(occurrence.pcurve.as_str()))
+        })
+        .map(|coedge| &coedge.owner_loop)
+        .collect::<HashSet<_>>();
+    let faces = geometry
+        .loops
+        .iter()
+        .filter(|ring| named.contains(ring.id.as_str()) || loops.contains(&ring.id))
+        .map(|ring| &ring.face)
+        .collect::<HashSet<_>>();
+    Ok(Some(
+        geometry
+            .faces
+            .iter()
+            .filter(|face| {
+                faces.contains(&face.id)
+                    || [face.id.as_str(), face.surface.as_str(), face.shell.as_str()]
+                        .into_iter()
+                        .any(|id| named.contains(id))
+            })
+            .map(|face| face.id.clone())
+            .collect(),
+    ))
 }
 
 /// One curve or surface carrier identity.
@@ -150,6 +265,9 @@ fn surface_construction_reads(
         ProceduralSurfaceDefinition::LinearSweep(payload) => {
             Some(vec![Carrier::Curve(payload.directrix().as_str())])
         }
+        ProceduralSurfaceDefinition::AxisRevolution(payload) => {
+            Some(vec![Carrier::Curve(payload.directrix().as_str())])
+        }
         _ => None,
     }
 }
@@ -189,7 +307,7 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
 fn unique_owners<'a, K: Eq + std::hash::Hash>(
     carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
 ) -> HashMap<K, Option<Carrier<'a>>> {
-    unique_values(
+    unique_index(
         carriers
             .into_iter()
             .filter_map(|(construction, carrier)| Some((construction?, carrier))),
@@ -600,6 +718,13 @@ pub(crate) fn source_meta(
             format_args!("{}", preview.components),
         )?;
     }
+    if let Some(name) = &scan.document_name {
+        resource::source_attribute(
+            &mut attributes,
+            format_args!("document_name"),
+            format_args!("{name}"),
+        )?;
+    }
     for (index, reference) in scan.external_references.iter().enumerate() {
         resource::source_attribute(
             &mut attributes,
@@ -712,18 +837,6 @@ pub(crate) fn build_geometry_report(
     }
 
     insert_unresolved_carrier_loss(ir, &mut losses);
-
-    losses.push(
-        CatiaLossCode::AttributesMaterialsMetadataNotTransferred.note(
-            "Standard circles with an exact adjacent-carrier section normal or two \
-                  non-collinear endpoint radii, plane-plane lines, and same-surface cylinder or \
-                  cone generators are transferred as curves. Standard spline edges retain exact \
-                  two-surface intersection constructions and their identity-bound support \
-                  pcurves when present, but unbound serialized 3D NURBS caches, materials, and \
-                  document metadata are not yet transferred."
-                .to_string(),
-        ),
-    );
 
     {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -852,22 +965,37 @@ pub(crate) fn link_payload_carriers(
     Ok(())
 }
 
+/// The note that a part without a boundary representation has. A product has
+/// none, because its components store the bodies.
+pub(crate) fn absent_boundary_note(
+    scan: &ContainerScan,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (scan.document_kind != crate::container::V5DocumentKind::CatProduct).then(|| {
+        CatiaLossCode::GeometryBrepAbsent
+            .note("This part stores no boundary representation.".to_string())
+    })
+}
+
 pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
     let mut losses = Vec::new();
-    losses.push(CatiaLossCode::GeometryBrepNotTransferred.note(format!(
-        "No B-rep geometry was transferred. This file's storage variant is `{}` ({}); the \
-         applicable decoded record families transfer geometry in this codec.",
-        scan.variant.id(),
-        scan.variant.description()
-    )));
+    if crate::container::stores_no_boundary_representation(scan) {
+        losses.extend(absent_boundary_note(scan));
+    } else {
+        losses.push(CatiaLossCode::GeometryBrepNotTransferred.note(format!(
+            "No B-rep geometry was transferred. This file's storage variant is `{}` ({}); the \
+             applicable decoded record families transfer geometry in this codec.",
+            scan.variant.id(),
+            scan.variant.description()
+        )));
 
-    losses.push(
-        CatiaLossCode::TopologyGraphNotBuilt.note(
-            "B-rep topology graph (body/region/shell/face/loop/coedge/edge/vertex) was not built \
-                  for this file."
-                .to_string(),
-        ),
-    );
+        losses.push(
+            CatiaLossCode::TopologyGraphNotBuilt.note(
+                "B-rep topology graph (body/region/shell/face/loop/coedge/edge/vertex) was not built \
+                      for this file."
+                    .to_string(),
+            ),
+        );
+    }
 
     {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -901,79 +1029,14 @@ pub(crate) fn rational_pcurve_arc(
     refusal: &mut crate::nurbs::LaneRefusals,
     record: &str,
 ) -> Option<PcurveGeometry> {
-    let span = range[1] - range[0];
-    if !center.into_iter().all(f64::is_finite)
-        || !range.into_iter().all(f64::is_finite)
-        || range[0] >= range[1]
-        || !radius.is_finite()
-        || radius <= 0.0
-        || !span.is_finite()
-    {
-        return None;
-    }
-    let segment_count = (span.abs() / std::f64::consts::FRAC_PI_2).ceil();
-    if !segment_count.is_finite() || segment_count > crate::MAX_EXACT_ARC_SPANS {
-        return None;
-    }
-    // `ceil` answers zero only for an angular span of exactly zero: an arc that
-    // sweeps no angle states no span, which this route refuses as it refuses
-    // every other degeneracy.
-    let segment_count =
-        truncate_f64_to_usize(segment_count).and_then(std::num::NonZeroUsize::new)?;
-    let segment_count = segment_count.get();
-    let step = span / f64_from_index(segment_count)?;
-    let mut control_points = Vec::new();
-
-    let mut weights = Vec::new();
-
-    let mut knots = Vec::new();
-
-    knots.extend([range[0]; 3]);
-    for index in 0..segment_count {
-        let start = range[0] + f64_from_index(index)? * step;
-        let end = start + step;
-        let middle = (start + end) * 0.5;
-        let middle_weight = (step * 0.5).cos();
-        if !middle_weight.is_finite() || middle_weight == 0.0 {
-            return None;
-        }
-        if index == 0 {
-            control_points.push(Point2::new(
-                center[0] + radius * start.cos(),
-                center[1] + radius * start.sin(),
-            ));
-            weights.push(1.0);
-        }
-        control_points.push(Point2::new(
-            center[0] + radius / middle_weight * middle.cos(),
-            center[1] + radius / middle_weight * middle.sin(),
-        ));
-        control_points.push(Point2::new(
-            center[0] + radius * end.cos(),
-            center[1] + radius * end.sin(),
-        ));
-        weights.extend([middle_weight, 1.0]);
-        if index + 1 < segment_count {
-            knots.extend([end; 2]);
-        }
-    }
-    knots.extend([range[1]; 3]);
-    if !knots.iter().copied().all(f64::is_finite)
-        || !control_points
-            .iter()
-            .copied()
-            .all(|point| point.is_finite())
-        || !weights.iter().copied().all(f64::is_finite)
-    {
+    if !center.into_iter().all(f64::is_finite) || !radius.is_finite() || radius <= 0.0 {
         return None;
     }
     crate::nurbs::note_refusal(
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-            2,
-            knots,
-            control_points,
-            Some(weights),
-            false,
+        crate::nurbs::bounded_arc(range, range)?.pcurve(
+            Point2::new(center[0], center[1]),
+            Point2::new(radius, 0.0),
+            Point2::new(0.0, radius),
         ),
         refusal,
         record,
@@ -1094,7 +1157,7 @@ mod route_tests {
         assert!(rational_pcurve_arc(
             [0.0, 0.0],
             f64::MAX,
-            [0.0, 1.0],
+            [-0.5, 0.5],
             &mut crate::nurbs::LaneRefusals::new(),
             "test record"
         )
@@ -1584,6 +1647,82 @@ mod route_tests {
             .message
             .contains("No B-rep geometry was transferred"));
         assert!(report.losses[1].message.contains("topology graph"));
+    }
+
+    #[test]
+    fn e5_part_with_template_faces_only_reports_absent_boundary() {
+        use crate::test_support::test_container::object_main_catpart;
+        use crate::test_support::test_e5::{append_e5_record, e5_two_plane_bodies_stream};
+        let codes = |stream: &[u8]| {
+            let scan = crate::test_support::with_service_context(|ctx| {
+                crate::container::scan_bytes(ctx, object_main_catpart(stream))
+            })
+            .expect("scan the container");
+            assert_eq!(scan.variant, crate::variant::Variant::E5Stream);
+            super::build_container_report(&scan)
+                .losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut template = Vec::new();
+        for id in 0..12 {
+            append_e5_record(&mut template, 0xfe, id, &[]);
+        }
+        let face = template.len();
+        append_e5_record(&mut template, 0x00, 20, &[0x82, 0x81, 0x82, 1, 0]);
+        template[face + 2] = 0x83;
+        assert_eq!(
+            codes(&template),
+            [crate::loss::CatiaLossCode::GeometryBrepAbsent.kind()]
+        );
+        template[face + 2] = 0x03;
+        assert!(!codes(&template).contains(&crate::loss::CatiaLossCode::GeometryBrepAbsent.kind()));
+        assert!(!codes(&e5_two_plane_bodies_stream())
+            .contains(&crate::loss::CatiaLossCode::GeometryBrepAbsent.kind()));
+    }
+
+    #[test]
+    fn unknown_part_without_brep_records_reports_absent_boundary() {
+        let scan = crate::test_support::with_service_context(|ctx| {
+            crate::container::scan_bytes(
+                ctx,
+                crate::test_support::test_container::outer_directory_catpart(),
+            )
+        })
+        .expect("scan the container");
+        let report = super::build_container_report(&scan);
+        assert_eq!(report.losses.len(), 1);
+        assert_eq!(
+            report.losses[0].code,
+            crate::loss::CatiaLossCode::GeometryBrepAbsent.kind()
+        );
+        assert_eq!(
+            report.losses[0].message,
+            "This part stores no boundary representation."
+        );
+    }
+
+    #[test]
+    fn unknown_part_with_e5_markers_keeps_brep_not_transferred() {
+        let scan = crate::test_support::with_service_context(|ctx| {
+            crate::container::scan_bytes(
+                ctx,
+                crate::test_support::test_container::outer_body_catpart(&[
+                    0xe5, 0x0d, 0x03, 0x00, 0x96,
+                ]),
+            )
+        })
+        .expect("scan the container");
+        let report = super::build_container_report(&scan);
+        assert_eq!(
+            report.losses[0].code,
+            crate::loss::CatiaLossCode::GeometryBrepNotTransferred.kind()
+        );
+        assert_eq!(
+            report.losses[1].code,
+            crate::loss::CatiaLossCode::TopologyGraphNotBuilt.kind()
+        );
     }
 
     #[test]

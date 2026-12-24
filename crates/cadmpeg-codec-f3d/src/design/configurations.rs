@@ -13,6 +13,7 @@ use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -296,6 +297,17 @@ impl CellValue {
             Quantity::ANGLE => Angle::new(value.get()).map(Self::Angle),
             _ => Some(Self::Real(value)),
         }
+    }
+
+    /// The number of a length, an angle or a real, with its quantity.
+    pub(crate) fn number(&self) -> Option<Value> {
+        let (value, quantity) = match self {
+            Self::Length(value) => (FiniteReal::new(value.get())?, Quantity::LENGTH),
+            Self::Angle(value) => (FiniteReal::new(value.get())?, Quantity::ANGLE),
+            Self::Real(value) => (*value, Quantity::REAL),
+            Self::Integer(_) | Self::Boolean(_) | Self::String(_) => return None,
+        };
+        Some(Value::Number { value, quantity })
     }
 
     /// `value` of a design parameter of `kind`. A value of no stated kind has

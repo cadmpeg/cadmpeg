@@ -9,7 +9,6 @@ use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
-use std::collections::HashMap;
 
 /// The linear bend-allowance record that a version-1 rule names.
 const ALLOWANCE_GUID: &str = "B4439D38-AFFE-464E-A4CB-CD6620BEBB78";
@@ -27,6 +26,8 @@ pub(super) struct RuleValues {
     /// Whether the places of the bend radius and the K factor are taken from
     /// the version-1 form.
     pub(super) assumed: bool,
+    /// The display name of the rule.
+    pub(super) name: Option<String>,
 }
 
 /// Read a rule record of `version` whose primary frame is `view`.
@@ -34,7 +35,7 @@ pub(super) struct RuleValues {
 pub(super) fn read<'a>(
     mut view: View<'a>,
     version: u32,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     frame: impl Fn(u32) -> Option<View<'a>>,
 ) -> Option<RuleValues> {
     if !matches!(version, 0 | 1) {
@@ -66,7 +67,7 @@ pub(super) fn read<'a>(
     view.u32_le()?;
     view.u32_le()?;
     entry(&mut view)?;
-    let (thickness, k_factor) = if version == 0 {
+    let (thickness, k_factor, name) = if version == 0 {
         text(&mut view)?;
         let k_factor = Located {
             offset: u64_from_index(view.position()),
@@ -74,21 +75,22 @@ pub(super) fn read<'a>(
         };
         text(&mut view)?;
         entry(&mut view)?;
-        text(&mut view)?;
+        let name = text(&mut view)?;
         let thickness = entry(&mut view)?;
         reference(&mut view)?;
-        (thickness, finite(k_factor))
+        (thickness, finite(k_factor), Some(name))
     } else {
         text(&mut view)?;
-        if let Some(thickness) = inline_factor_tail(view, types) {
-            (thickness, None)
+        if let Some((thickness, name)) = inline_factor_tail(view, types) {
+            (thickness, None, Some(name))
         } else {
             text(&mut view)?;
             entry(&mut view)?;
             let thickness = entry(&mut view)?;
             reference(&mut view)?;
             let target = reference(&mut view)?;
-            (thickness, allowance(target, types, frame))
+            let name = closing(view, types).map(|(_, name)| name);
+            (thickness, allowance(target, types, frame), name)
         }
     };
     Some(RuleValues {
@@ -96,32 +98,45 @@ pub(super) fn read<'a>(
         thickness: positive(thickness),
         k_factor,
         assumed: version == 0,
+        name,
     })
 }
 
-/// The thickness of a version-1 rule that stores an f64 before its material
-/// name and its settings references at its end. `view` starts at that f64.
+/// The thickness and the name of a version-1 rule that stores an f64 before
+/// its material name and its settings references at its end. `view` starts at
+/// that f64.
 fn inline_factor_tail(
     mut view: View<'_>,
-    types: &HashMap<u64, (&str, u32)>,
-) -> Option<Located<f64>> {
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<(Located<f64>, String)> {
     view.f64_le()?;
     text(&mut view)?;
     entry(&mut view)?;
     let thickness = entry(&mut view)?;
     reference(&mut view)?;
+    let (flag, name) = closing(view, types)?;
+    (flag == 1).then_some((thickness, name))
+}
+
+/// The byte `0` or `1` and the display name of a version-1 rule, whose record
+/// closes with the settings records that name it. `view` starts at the unit.
+fn closing(
+    mut view: View<'_>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<(u8, String)> {
     text(&mut view)?;
-    if view.u8()? != 1 {
-        return None;
-    }
+    let flag = view.u8()?;
     text(&mut view)?;
-    text(&mut view)?;
+    let name = text(&mut view)?;
     settings_references(&mut view, types)?;
-    (view.remaining() == 0).then_some(thickness)
+    (flag <= 1 && view.remaining() == 0).then_some((flag, name))
 }
 
 /// A u32 count and that many references to settings records.
-fn settings_references(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<()> {
+fn settings_references(
+    view: &mut View<'_>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<()> {
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), 11)?;
     for _ in 0..count.get() {
@@ -175,7 +190,10 @@ fn typed_reference<'a>(view: &mut View<'a>) -> Option<(u32, Option<&'a str>)> {
 
 /// A reference of a settings run. A type that the reference
 /// carries, or that is registered for its target, is the settings type.
-fn settings_reference(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<()> {
+fn settings_reference(
+    view: &mut View<'_>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<()> {
     let (target, inline) = typed_reference(view)?;
     let registered = types.get(&u64::from(target)).map(|(guid, _)| *guid);
     let mut guids = inline.into_iter().chain(registered);
@@ -204,7 +222,7 @@ fn uuid(view: &mut View<'_>) -> Option<()> {
 /// The K factor of the allowance record `target` that a version-1 rule names.
 fn allowance<'a>(
     target: u32,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     frame: impl Fn(u32) -> Option<View<'a>>,
 ) -> Option<Located<FiniteReal>> {
     let (guid, version) = types.get(&u64::from(target))?;

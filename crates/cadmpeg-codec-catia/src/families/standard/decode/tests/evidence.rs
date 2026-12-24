@@ -1,47 +1,32 @@
 use crate::families::b5::graph::B5Graph;
 use crate::families::b5::graph::B5Profile;
 use crate::families::b5::graph::B5Surface;
-use crate::families::standard::decode::attach_free_vertices;
-use crate::families::standard::decode::edge_geometry::analytic_surface_uv;
+use crate::families::standard::decode::edge_geometry::attach_free_vertices;
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
 use crate::families::standard::decode::edge_geometry::circle_axis_from_endpoints;
-use crate::families::standard::decode::edge_geometry::circular_range_choices_have_simple_selection;
-use crate::families::standard::decode::edge_geometry::circular_ranges_are_nonoverlapping_or_coincident;
 use crate::families::standard::decode::edge_geometry::native_support_circle_param_range;
 use crate::families::standard::decode::edge_geometry::point_on_surface;
 use crate::families::standard::decode::edge_geometry::standard_circle_param_range;
 use crate::families::standard::decode::edge_geometry::standard_oriented_native_support_pcurves;
-use crate::families::standard::decode::refine_repeated_face_domains_by_geometry_and_bounds;
-use crate::families::standard::decode::resolve_standard_endpoint_pairs;
 use crate::families::standard::decode::resolve_standard_limit_curve_binding;
-use crate::families::standard::decode::retry_rejected_mesh_solution;
-use crate::families::standard::decode::standard_edge_identity_is_admitted;
 use crate::families::standard::decode::standard_limit_curve_bindings;
 use crate::families::standard::decode::standard_limit_curve_point_parameter;
-use crate::families::standard::decode::standard_line_pair_solution_is_simple;
-use crate::families::standard::decode::standard_line_pair_solution_is_simple_cached;
 use crate::families::standard::decode::standard_native_support_endpoint_pair;
 use crate::families::standard::decode::standard_object_evidence_with_selected_faces;
 use crate::families::standard::decode::standard_plane_normals_from_face_frames;
-use crate::families::standard::decode::standard_shared_boundary_group_domains;
 use crate::families::standard::decode::standard_surface_evidence;
-use crate::families::standard::decode::tests::ir_with_points;
 use crate::families::standard::decode::StandardEdgeSupport;
 use crate::families::standard::decode::StandardSurfaceProcedure;
 use crate::families::standard::records::AnalyticSurfaceKind;
 use crate::families::standard::records::StandardCurveGeometry;
 use crate::families::standard::records::StandardCurveSupport;
-use crate::families::standard::records::StandardFaceBounds;
 use crate::families::standard::records::StandardSurfaceRecord;
 use crate::families::standard::records::SurfacePrefix;
 use crate::test_support::test_b5::{append_b5_record, b5_closed_triangle_stream};
 use crate::test_support::test_bytes::le_f64;
-use crate::test_support::test_geometry::{line_pcurve, plane};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::CurveId;
 
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -58,231 +43,9 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
 use cadmpeg_ir::AnnotationBuilder;
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
-
-/// A unit-radius cone about +Z whose cross-section radius overflows at
-/// v = 1e308, with the pcurve that lifts onto its unit circle and the pcurve
-/// that lifts to points without finite coordinates.
-fn overflowing_cone_support(parameter_range: [f64; 2]) -> StandardEdgeSupport {
-    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-            1.0,
-            1.5,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let line = |origin_v: f64| {
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, origin_v),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        )
-    };
-    StandardEdgeSupport {
-        surface_object_ids: [20, 21],
-        carriers: [
-            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cone.clone()),
-            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cone),
-        ],
-        pcurves: [line(0.0), line(1.0e308)],
-        parameter_range,
-    }
-}
-
-/// Builds the edge curve of `support` from point 0 to point 1 of `ir`. `faces` holds the
-/// face bindings in surface order, and no face has bounds.
-fn build_edge_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    faces: &[(SurfaceId, bool, usize)],
-    support: &StandardCurveSupport,
-    native_support: Option<&StandardEdgeSupport>,
-    limit_curve: Option<(&NurbsCurve, [f64; 2])>,
-) -> Result<(Option<CurveId>, Option<[f64; 2]>), cadmpeg_core::CodecError> {
-    let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-    let surface_indices = faces
-        .iter()
-        .enumerate()
-        .map(|(index, (id, ..))| (id.clone(), index))
-        .collect();
-    build_standard_edge_curve(
-        ctx,
-        crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
-            ir,
-            annotations: &mut AnnotationBuilder::new(),
-            bindings: faces,
-            surface_indices: &surface_indices,
-            brep: &[],
-            support,
-            points: [0, 1],
-            face_bounds: &[],
-            native_support,
-            limit_curve,
-            refusal: &mut crate::nurbs::LaneRefusals::new(),
-            admission: &mut admission,
-        },
-    )
-}
-
-#[track_caller]
-fn edge_curve(
-    ir: &mut CadIr,
-    faces: &[(SurfaceId, bool, usize)],
-    support: &StandardCurveSupport,
-    native_support: Option<&StandardEdgeSupport>,
-    limit_curve: Option<(&NurbsCurve, [f64; 2])>,
-) -> (Option<CurveId>, Option<[f64; 2]>) {
-    crate::test_support::with_service_context(|ctx| {
-        build_edge_curve(ctx, ir, faces, support, native_support, limit_curve)
-    })
-    .expect("valid source object identity")
-}
-
-/// Two model points, a spline support, and a native support whose two planar carriers
-/// share one unit line pcurve.
-fn two_plane_native_support(
-    carriers: [SurfaceGeometry; 2],
-) -> (CadIr, StandardCurveSupport, StandardEdgeSupport) {
-    let ir = ir_with_points(
-        "point-",
-        &[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-    );
-    let support = StandardCurveSupport {
-        pos: 12,
-        tag: 40,
-        faces: [0, 0],
-        geometry: StandardCurveGeometry::Bspline,
-    };
-    let pcurve = line_pcurve([0.0, 0.0], [1.0, 0.0]);
-    let native = StandardEdgeSupport {
-        surface_object_ids: [20, 21],
-        carriers: carriers.map(crate::families::b5::transfer::ResolvedPcurveSurface::Geometry),
-        pcurves: [pcurve.clone(), pcurve],
-        parameter_range: [2.0, 5.0],
-    };
-    (ir, support, native)
-}
-
-fn standard_shared_nurbs_boundary_pair_options(
-    left: &SurfaceGeometry,
-    right: &SurfaceGeometry,
-    points: &[Point3],
-    options: &[[usize; 2]],
-) -> Option<Vec<[usize; 2]>> {
-    crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_shared_nurbs_boundary_pair_options(
-            ctx, left, right, points, options,
-        )
-    })
-    .expect("compute the standard shared NURBS boundary pair options")
-}
-
-#[test]
-fn repeated_face_domain_geometry_and_bounds_keep_only_a_unique_winner() {
-    let bounds = |center: [f64; 3], half_extents: [f64; 3]| StandardFaceBounds {
-        aabb_center: crate::test_support::test_b5::finite_array(center),
-        aabb_half_extents: half_extents.map(crate::test_support::test_b5::nonnegative_length),
-        sphere_center: crate::test_support::test_b5::finite_array(center),
-        sphere_radius: crate::test_support::test_b5::nonnegative_length(10.0),
-    };
-    let edge_faces = [[0, 0]];
-    let face_bounds = [
-        Some(bounds([0.0, 0.0, 0.0], [4.0, 4.0, 4.0])),
-        Some(bounds([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])),
-        Some(bounds([0.0, 5.0, 0.0], [1.0, 1.0, 1.0])),
-    ];
-    let mut allowed_faces = vec![vec![1, 2]];
-
-    refine_repeated_face_domains_by_geometry_and_bounds(
-        &edge_faces,
-        &mut allowed_faces,
-        Some(&face_bounds),
-        None,
-        &[],
-    );
-    assert_eq!(allowed_faces, vec![vec![1]]);
-
-    let face_bounds = [
-        Some(bounds([0.0, 0.0, 0.0], [4.0, 4.0, 4.0])),
-        Some(bounds([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])),
-        Some(bounds([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])),
-    ];
-    let mut tied = vec![vec![1, 2]];
-    refine_repeated_face_domains_by_geometry_and_bounds(
-        &edge_faces,
-        &mut tied,
-        Some(&face_bounds),
-        None,
-        &[],
-    );
-    assert_eq!(tied, vec![vec![1, 2]]);
-
-    let face_bounds = [
-        Some(bounds([0.0, 0.0, 0.0], [4.0, 4.0, 4.0])),
-        Some(bounds([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])),
-        None,
-    ];
-    let mut incomplete = vec![vec![1, 2]];
-    refine_repeated_face_domains_by_geometry_and_bounds(
-        &edge_faces,
-        &mut incomplete,
-        Some(&face_bounds),
-        None,
-        &[],
-    );
-    assert_eq!(incomplete, vec![vec![1, 2]]);
-}
-
-#[test]
-fn repeated_circle_face_domain_prefers_a_distinct_carrier_before_bounds() {
-    let bounds = |center: [f64; 3], half_extents: [f64; 3]| StandardFaceBounds {
-        aabb_center: crate::test_support::test_b5::finite_array(center),
-        aabb_half_extents: half_extents.map(crate::test_support::test_b5::nonnegative_length),
-        sphere_center: crate::test_support::test_b5::finite_array(center),
-        sphere_radius: crate::test_support::test_b5::nonnegative_length(10.0),
-    };
-    let plane = |origin: Point3| {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                origin,
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ))
-    };
-    let edge_faces = [[0, 0]];
-    let face_bounds = [
-        Some(bounds([0.0, 0.0, 0.0], [4.0, 4.0, 4.0])),
-        Some(bounds([0.0, 5.0, 0.0], [1.0, 1.0, 1.0])),
-        Some(bounds([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])),
-    ];
-    let face_geometries = [
-        plane(Point3::new(0.0, 0.0, 0.0)),
-        plane(Point3::new(0.0, 1.0, 0.0)),
-        plane(Point3::new(0.0, 0.0, 0.0)),
-    ];
-    let edge_geometries = [super::checked_circle(Point3::new(0.0, 0.0, 0.0), 1.0)];
-    let mut allowed_faces = vec![vec![1, 2]];
-
-    refine_repeated_face_domains_by_geometry_and_bounds(
-        &edge_faces,
-        &mut allowed_faces,
-        Some(&face_bounds),
-        Some(&face_geometries.iter().collect::<Vec<_>>()),
-        &edge_geometries.iter().collect::<Vec<_>>(),
-    );
-    assert_eq!(allowed_faces, vec![vec![1]]);
-}
 
 #[test]
 fn targeted_face_surface_evidence_follows_an_analytic_offset() {
@@ -385,8 +148,11 @@ fn targeted_surface_evidence_retains_revolution_construction() {
             },
         )]),
         surface_aliases: BTreeMap::new(),
+        placed_surfaces: std::collections::BTreeSet::new(),
+        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
         supported_surfaces: BTreeMap::new(),
         parameter_incidences: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -399,6 +165,7 @@ fn targeted_surface_evidence_retains_revolution_construction() {
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::new(),
         vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::from([(
             11,
             B5Profile::Line {
@@ -414,11 +181,12 @@ fn targeted_surface_evidence_retains_revolution_construction() {
     })
     .expect("compute the standard surface evidence")
     .expect("revolution evidence");
-    let Some(StandardSurfaceProcedure::Revolution(revolution)) = evidence.procedure_ref() else {
+    let (geometry, procedure) = evidence.into_parts();
+    let Some(StandardSurfaceProcedure::Revolution(revolution)) = procedure else {
         panic!("surface-of-revolution evidence must retain its construction");
     };
     assert!(matches!(
-        evidence.geometry_ref(),
+        geometry,
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
     ));
     assert_eq!(revolution.angular_interval, angular_range);
@@ -462,7 +230,7 @@ fn object_evidence_exports_revolution_cache_and_construction() {
         (143, 1.0),
         (151, 1.0),
         (159, 0.0),
-        (168, std::f64::consts::PI),
+        (168, std::f64::consts::FRAC_PI_2),
     ] {
         revolution[offset..offset + 8].copy_from_slice(&le_f64(value));
     }
@@ -496,52 +264,7 @@ fn object_evidence_exports_revolution_cache_and_construction() {
 }
 
 #[test]
-fn analytic_surface_uv_accepts_finite_nonzero_carrier_scales() {
-    let tiny = 1e-200;
-    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-            tiny,
-            std::f64::consts::FRAC_PI_6,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let cone_point = cadmpeg_ir::eval::decode::surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &cone,
-        0.5,
-        1.0,
-    )
-    .expect("cone point")
-    .get();
-    let cone_uv = analytic_surface_uv(&cone, cone_point).expect("cone parameters");
-    assert!((cone_uv.u - 0.5).abs() < 1.0e-12);
-    assert_eq!(cone_uv.v, 1.0);
-
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            -tiny,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
-    let sphere_point = cadmpeg_ir::eval::decode::surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &sphere,
-        0.5,
-        0.25,
-    )
-    .expect("sphere point")
-    .get();
-    let sphere_uv = analytic_surface_uv(&sphere, sphere_point).expect("sphere parameters");
-    assert!(sphere_uv.u.is_finite());
-    assert!((sphere_uv.v - 0.25).abs() < 1.0e-12);
-
+fn a_point_lies_on_a_carrier_with_a_negative_radius() {
     let signed_sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
         cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -597,77 +320,6 @@ fn analytic_surface_uv_accepts_finite_nonzero_carrier_scales() {
 }
 
 #[test]
-fn mesh_retry_runs_only_after_exact_rejection() {
-    use crate::solve::incidence::IncidenceRejection;
-    use crate::solve::mesh_quotient::{
-        MeshCandidateAmbiguity, MeshCandidateExhaustion, MeshCandidateFailure,
-        MeshCandidateRejection, MeshEndpointIncidenceRejection, MeshSolve,
-    };
-
-    let called = Cell::new(false);
-    let outcome = retry_rejected_mesh_solution(
-        MeshSolve::Failed(MeshCandidateFailure::Exhausted(
-            MeshCandidateExhaustion::IncidenceEnumeration,
-        )),
-        || {
-            called.set(true);
-            MeshSolve::Failed(MeshCandidateFailure::Rejected(
-                MeshCandidateRejection::EndpointIncidence(
-                    MeshEndpointIncidenceRejection::NoAssignment(
-                        IncidenceRejection::ComponentComposition,
-                    ),
-                ),
-            ))
-        },
-    );
-    assert!(matches!(
-        outcome,
-        MeshSolve::Failed(MeshCandidateFailure::Exhausted(
-            MeshCandidateExhaustion::IncidenceEnumeration
-        ))
-    ));
-    assert!(!called.get());
-
-    let outcome = retry_rejected_mesh_solution(
-        MeshSolve::Failed(MeshCandidateFailure::Exhausted(
-            MeshCandidateExhaustion::PreferredSolutionSearch,
-        )),
-        || {
-            called.set(true);
-            MeshSolve::Failed(MeshCandidateFailure::Rejected(
-                MeshCandidateRejection::InputStructure,
-            ))
-        },
-    );
-    assert!(matches!(
-        outcome,
-        MeshSolve::Failed(MeshCandidateFailure::Rejected(
-            MeshCandidateRejection::InputStructure
-        ))
-    ));
-    assert!(called.get());
-
-    let outcome = retry_rejected_mesh_solution(
-        MeshSolve::Failed(MeshCandidateFailure::Rejected(
-            MeshCandidateRejection::InputStructure,
-        )),
-        || {
-            called.set(true);
-            MeshSolve::Failed(MeshCandidateFailure::Ambiguous(
-                MeshCandidateAmbiguity::EndpointResolution,
-            ))
-        },
-    );
-    assert!(matches!(
-        outcome,
-        MeshSolve::Failed(MeshCandidateFailure::Ambiguous(
-            MeshCandidateAmbiguity::EndpointResolution
-        ))
-    ));
-    assert!(called.get());
-}
-
-#[test]
 fn non_collinear_circle_endpoints_determine_the_carrier_plane() {
     let axis = circle_axis_from_endpoints(
         Point3::new(1.0, 2.0, 3.0),
@@ -684,335 +336,6 @@ fn non_collinear_circle_endpoints_determine_the_carrier_plane() {
         Point3::new(-1.0, 2.0, 3.0),
     )
     .is_none());
-}
-
-#[test]
-fn circular_face_intervals_allow_seams_but_reject_crossing_boundaries() {
-    let tau = std::f64::consts::TAU;
-    assert!(circular_ranges_are_nonoverlapping_or_coincident(&[
-        [0.0, 1.0],
-        [1.0, 3.0],
-        [3.0, tau],
-    ]));
-    assert!(circular_ranges_are_nonoverlapping_or_coincident(&[
-        [0.0, std::f64::consts::PI],
-        [0.0, std::f64::consts::PI],
-        [std::f64::consts::PI, tau],
-    ]));
-    assert!(!circular_ranges_are_nonoverlapping_or_coincident(&[
-        [0.0, 4.0],
-        [2.0, 5.0],
-    ]));
-    assert!(circular_ranges_are_nonoverlapping_or_coincident(&[
-        [5.0, 7.0],
-        [7.0 - tau, 5.0],
-    ]));
-}
-
-#[test]
-fn circular_face_interval_choices_select_disjoint_arc_branches() {
-    let tau = std::f64::consts::TAU;
-    let simple = vec![
-        vec![[0.0, 0.125], [0.125, tau]],
-        vec![
-            [3.0, std::f64::consts::PI],
-            [std::f64::consts::PI, tau + 3.0],
-        ],
-    ];
-    let crossing = vec![
-        vec![
-            [0.125, std::f64::consts::PI],
-            [std::f64::consts::PI, tau + 0.125],
-        ],
-        vec![[0.0, 3.0], [3.0, tau]],
-    ];
-
-    assert_eq!(
-        circular_range_choices_have_simple_selection(&simple),
-        Ok(true)
-    );
-    assert_eq!(
-        circular_range_choices_have_simple_selection(&crossing),
-        Ok(false)
-    );
-}
-
-#[test]
-fn circular_face_interval_budget_cannot_admit_an_unproved_selection() {
-    let mut choices = vec![vec![[0.0, 1.0], [2.0, 3.0]]; 12];
-    choices.push(vec![[0.5, 2.5]]);
-    assert_eq!(
-        circular_range_choices_have_simple_selection(&choices),
-        Err(crate::families::standard::decode::SearchBounded)
-    );
-}
-
-#[test]
-fn circle_pair_selection_bound_rejects_the_solution_with_a_loss() {
-    use crate::families::standard::decode::{
-        push_circular_selection_bounded, StandardCirclePairConstraint,
-    };
-
-    let mut ir = CadIr::empty();
-    for (index, angle) in [0.0_f64, 1.0, 0.5, 3.0].into_iter().enumerate() {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ));
-    }
-    let surface_id =
-        SurfaceId::mint("catia:test:surface#plane".to_string()).expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    });
-    let bindings = [(surface_id.clone(), false, 0)];
-    let surface_indices = HashMap::from([(surface_id, 0)]);
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 0],
-        geometry: super::checked_circle(Point3::new(0.0, 0.0, 0.0), 1.0),
-    };
-    // Twelve arcs between angles 0 and 1 admit every selection of their two
-    // ranges, and the arc between 0.5 and 3 crosses both, so the check walks
-    // every selection of the twelve before it can refuse.
-    let solve = |arcs: usize| {
-        let supports = vec![support; arcs + 1];
-        let mut options = vec![vec![[0, 1], [1, 0]]; arcs];
-        options.push(vec![[2, 3], [3, 2]]);
-        let mut pairs = vec![Some([0, 1]); arcs];
-        pairs.push(Some([2, 3]));
-        let constraint = StandardCirclePairConstraint::new(&supports, &options);
-        let simple = constraint.solution_is_simple(
-            &ir,
-            &bindings,
-            &surface_indices,
-            &supports,
-            &options,
-            &pairs,
-        );
-        (simple, constraint.selection_bounded())
-    };
-
-    assert_eq!(solve(2), (false, false));
-    assert_eq!(solve(12), (false, true));
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    push_circular_selection_bounded(&mut refusal);
-    let notes = refusal.take_notes();
-    let [note] = notes.as_slice() else {
-        panic!("one bounded selection check");
-    };
-    assert_eq!(
-        note.code,
-        crate::loss::CatiaLossCode::TopologyStandardSearchBounded.kind()
-    );
-    assert!(note.message.contains("bound of 4096 states"));
-}
-
-/// Four points on the X axis and three line rows between faces 0 and 1.
-fn collinear_line_rows() -> (Vec<Point>, Vec<StandardCurveSupport>) {
-    let positions = [0.0, 1.0, 2.0, 3.0].map(|x| Point3::new(x, 0.0, 0.0));
-    let supports = (0..3)
-        .map(|tag| StandardCurveSupport {
-            pos: tag,
-            tag: u32::try_from(tag).expect("fixture value fits u32"),
-            faces: [0, 1],
-            geometry: StandardCurveGeometry::Line,
-        })
-        .collect();
-    (ir_with_points("p", &positions).geometry.points, supports)
-}
-
-#[test]
-fn standard_line_interval_constraint_rejects_partial_collinear_overlap() {
-    let (points, supports) = collinear_line_rows();
-    let options = vec![vec![[0, 1], [0, 2]]; 3];
-    let simple = [Some([0, 1]), Some([1, 2]), Some([2, 3])];
-    let overlapping = [Some([0, 2]), Some([2, 3]), Some([1, 3])];
-
-    assert!(standard_line_pair_solution_is_simple(
-        &points, &supports, &options, &simple,
-    ));
-    assert!(!standard_line_pair_solution_is_simple(
-        &points,
-        &supports,
-        &options,
-        &overlapping,
-    ));
-    let zero_length = [Some([1, 1]), None, None];
-    assert!(!standard_line_pair_solution_is_simple(
-        &points,
-        &supports,
-        &options,
-        &zero_length,
-    ));
-    assert!(!standard_line_pair_solution_is_simple_cached(
-        &points,
-        &supports,
-        &options,
-        &zero_length,
-    ));
-}
-
-#[test]
-fn standard_edge_identity_requires_coordinate_bound_evidence() {
-    assert!(!standard_edge_identity_is_admitted(
-        None, None, false, false
-    ));
-    assert!(standard_edge_identity_is_admitted(
-        Some([0, 1]),
-        None,
-        false,
-        false,
-    ));
-    assert!(standard_edge_identity_is_admitted(
-        None,
-        Some([0, 1]),
-        false,
-        false,
-    ));
-    assert!(standard_edge_identity_is_admitted(None, None, true, false,));
-    assert!(standard_edge_identity_is_admitted(None, None, false, true,));
-}
-
-#[test]
-fn shared_nurbs_boundary_filters_identity_free_endpoint_pairs() {
-    let surface = |reverse_shared_boundary: bool, offset: f64| {
-        let shared = if reverse_shared_boundary {
-            [Point3::new(offset, 1.0, 0.0), Point3::new(offset, 0.0, 0.0)]
-        } else {
-            [Point3::new(offset, 0.0, 0.0), Point3::new(offset, 1.0, 0.0)]
-        };
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                    vec![
-                        vec![shared[0], shared[1]],
-                        vec![
-                            Point3::new(
-                                offset + if reverse_shared_boundary { 1.0 } else { -1.0 },
-                                shared[0].y,
-                                0.0,
-                            ),
-                            Point3::new(
-                                offset + if reverse_shared_boundary { 1.0 } else { -1.0 },
-                                shared[1].y,
-                                0.0,
-                            ),
-                        ],
-                    ],
-                    None,
-                ),
-                false,
-            )
-            .expect("valid bilinear NURBS"),
-        ))
-    };
-    let left = surface(false, 0.0);
-    let right = surface(true, 0.0);
-    let points = vec![
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(0.0, 0.5, 1.0),
-    ];
-    let options = [[0, 1], [0, 2], [2, 3], [0, 3]];
-
-    assert_eq!(
-        standard_shared_nurbs_boundary_pair_options(&left, &right, &points, &options),
-        Some(vec![[0, 1]])
-    );
-    assert!(standard_shared_nurbs_boundary_pair_options(
-        &left,
-        &surface(false, 2.0),
-        &points,
-        &options,
-    )
-    .is_none());
-}
-
-/// Two shared boundary rows that each admit the same four endpoint pairs.
-fn shared_boundary_rows() -> Vec<Vec<[usize; 2]>> {
-    vec![vec![[2, 8], [2, 9], [3, 8], [3, 9]]; 2]
-}
-
-fn filter_shared_boundary_rows(filtered: &mut [Vec<[usize; 2]>], boundary_witnesses: [bool; 2]) {
-    let supports = [0, 1].map(|pos| StandardCurveSupport {
-        pos,
-        tag: u32::try_from(pos).expect("fixture value fits u32"),
-        faces: [3, 7],
-        geometry: StandardCurveGeometry::Bspline,
-    });
-    standard_shared_boundary_group_domains(
-        &supports,
-        &shared_boundary_rows(),
-        filtered,
-        &[false, false],
-        &boundary_witnesses,
-    );
-}
-
-#[test]
-fn repeated_shared_boundary_rows_keep_domains_when_one_witness_cannot_cover_them() {
-    let mut filtered = vec![vec![[2, 8]], vec![[2, 8]]];
-    filter_shared_boundary_rows(&mut filtered, [true, true]);
-    assert_eq!(filtered, shared_boundary_rows());
-}
-
-#[test]
-fn repeated_shared_boundary_rows_keep_positive_narrowing_when_witnesses_cover_rows() {
-    let mut filtered = vec![vec![[2, 8]], vec![[3, 9]]];
-    filter_shared_boundary_rows(&mut filtered, [true, true]);
-    assert_eq!(filtered, vec![vec![[2, 8]], vec![[3, 9]]]);
-}
-
-#[test]
-fn repeated_shared_boundary_rows_keep_domains_when_a_witness_is_unavailable() {
-    let mut filtered = vec![vec![[2, 8]], shared_boundary_rows()[1].clone()];
-    filter_shared_boundary_rows(&mut filtered, [true, false]);
-    assert_eq!(filtered, shared_boundary_rows());
-}
-
-#[test]
-fn cached_standard_line_pair_preference_matches_the_geometry_rule() {
-    let (points, supports) = collinear_line_rows();
-    let options = vec![
-        vec![[0, 1], [0, 2], [1, 2], [1, 3], [2, 3]],
-        vec![[0, 1], [0, 2], [1, 2], [1, 3], [2, 3]],
-        vec![[0, 1], [0, 2], [1, 2], [1, 3], [2, 3]],
-    ];
-    let simple = [Some([0, 1]), Some([1, 2]), Some([2, 3])];
-    let overlapping = [Some([0, 2]), Some([2, 3]), Some([1, 3])];
-
-    assert_eq!(
-        standard_line_pair_solution_is_simple_cached(&points, &supports, &options, &simple),
-        standard_line_pair_solution_is_simple(&points, &supports, &options, &simple),
-    );
-    assert_eq!(
-        standard_line_pair_solution_is_simple_cached(&points, &supports, &options, &overlapping),
-        standard_line_pair_solution_is_simple(&points, &supports, &options, &overlapping),
-    );
 }
 
 #[test]
@@ -1065,13 +388,83 @@ fn standard_plane_normals_require_signed_face_frame_vectors() {
 
 #[test]
 fn standard_spline_uses_identity_bound_native_support_pcurves() {
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    let x = Vector3::new(1.0, 0.0, 0.0);
-    let (mut ir, support, native) = two_plane_native_support([
-        plane(origin, Vector3::new(0.0, 0.0, 1.0), x),
-        plane(origin, Vector3::new(0.0, 1.0, 0.0), x),
-    ]);
-    let (curve, range) = edge_curve(&mut ir, &[], &support, Some(&native), None);
+    let mut ir = CadIr::empty();
+    ir.geometry.points.extend(
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, position)| {
+                Point::new(
+                    PointId::mint(format!("catia:test:point#point-{index}"))
+                        .expect("identity grammar"),
+                    cadmpeg_ir::units::FinitePoint3::new(position)
+                        .expect("a finite position is a point"),
+                    None,
+                )
+            }),
+    );
+    let support = StandardCurveSupport {
+        pos: 12,
+        tag: 40,
+        faces: [0, 0],
+        geometry: StandardCurveGeometry::Bspline,
+    };
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .expect("valid LinePcurve fixture"),
+    );
+    let native = StandardEdgeSupport {
+        surface_object_ids: [20, 21],
+        carriers: [
+            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("valid PlaneSurface fixture"),
+                )),
+            ),
+            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 1.0, 0.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("valid PlaneSurface fixture"),
+                )),
+            ),
+        ],
+        charts: <[_; 2]>::default(),
+        pcurves: [pcurve.clone(), pcurve],
+        parameter_range: [2.0, 5.0],
+    };
+    let (curve, range) = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut AnnotationBuilder::new(),
+                bindings: &[],
+                surface_indices: &HashMap::new(),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: Some(&native),
+                limit_curve: None,
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        )
+    })
+    .expect("valid source object identity");
     let curve = curve.expect("native support identifies the curve");
     assert_eq!(range, Some([2.0, 5.0]));
     assert_eq!(ir.geometry.surfaces.len(), 2);
@@ -1134,6 +527,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
                 )),
             ),
         ],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [1.0, 4.0],
     };
@@ -1143,8 +537,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &native,
             &points,
-            &[0, 1],
-            None
+            [0, 1]
         )
         .expect("evaluator allocation succeeds"),
         Some([0, 1])
@@ -1180,8 +573,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &native,
             &points,
-            &[0, 1],
-            Some([0, 2])
+            [0, 2]
         )
         .expect("evaluator allocation succeeds"),
         None
@@ -1200,8 +592,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &reversed,
             &points,
-            &[0, 1],
-            None
+            [0, 1]
         )
         .expect("evaluator allocation succeeds"),
         Some([0, 1])
@@ -1218,8 +609,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &native,
             &points,
-            &[0, 1, 2],
-            None
+            [0, 2]
         )
         .expect("evaluator allocation succeeds"),
         None
@@ -1238,8 +628,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &disagreeing,
             &points,
-            &[0, 1],
-            None
+            [0, 1]
         )
         .expect("evaluator allocation succeeds"),
         None
@@ -1489,33 +878,87 @@ fn limit_curve_point_search_bound_skips_the_curve_with_a_loss() {
 
 #[test]
 fn standard_line_edge_uses_distance_parameterization() {
-    let mut ir = ir_with_points(
-        "p",
-        &[Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 6.0, 3.0)],
-    );
+    let mut ir = CadIr::empty();
+    for (index, position) in [Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 6.0, 3.0)]
+        .into_iter()
+        .enumerate()
+    {
+        ir.geometry.points.push(Point::new(
+            PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
+            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            None,
+        ));
+    }
     let support = StandardCurveSupport {
         pos: 12,
         tag: 7,
         faces: [0, 1],
         geometry: StandardCurveGeometry::Line,
     };
-    let (_, range) = edge_curve(&mut ir, &[], &support, None, None);
+    let (_, range) = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut AnnotationBuilder::new(),
+                bindings: &[],
+                surface_indices: &HashMap::new(),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: None,
+                limit_curve: None,
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        )
+    })
+    .expect("valid source object identity");
     assert_eq!(range, Some([0.0, 5.0]));
 }
 
 #[test]
 fn standard_line_edge_accepts_a_finite_nonzero_distance() {
-    let mut ir = ir_with_points(
-        "p",
-        &[Point3::new(0.0, 0.0, 0.0), Point3::new(1e-200, 0.0, 0.0)],
-    );
+    let mut ir = CadIr::empty();
+    for (index, position) in [Point3::new(0.0, 0.0, 0.0), Point3::new(1e-200, 0.0, 0.0)]
+        .into_iter()
+        .enumerate()
+    {
+        ir.geometry.points.push(Point::new(
+            PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
+            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            None,
+        ));
+    }
     let support = StandardCurveSupport {
         pos: 12,
         tag: 7,
         faces: [0, 1],
         geometry: StandardCurveGeometry::Line,
     };
-    let (curve, range) = edge_curve(&mut ir, &[], &support, None, None);
+    let (curve, range) = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut AnnotationBuilder::new(),
+                bindings: &[],
+                surface_indices: &HashMap::new(),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: None,
+                limit_curve: None,
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        )
+    })
+    .expect("valid source object identity");
     assert!(curve.is_some());
     assert_eq!(range, Some([0.0, 1e-200]));
 }
@@ -1578,12 +1021,6 @@ fn witnessed_cylinder_circle_edge_uses_complementary_angular_range() {
 mod face_evidence;
 mod surface_intersections;
 
-#[test]
-fn line_pair_constraint_rejects_pairs_beyond_edge_roles() {
-    let constraint = super::super::StandardLinePairConstraint::new(&[], &[], &[]);
-    assert!(constraint.edge_pairs(&[None]).is_none());
-}
-
 mod overflowing_support;
 
 mod circle_ranges;
@@ -1631,6 +1068,7 @@ fn native_support_keeps_its_pcurves_without_bound_endpoints() {
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],
         carriers: [carrier.clone(), carrier],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [0.0, 1.0],
     };
@@ -1683,6 +1121,7 @@ fn native_support_matches_endpoints_and_reverses_pcurves() {
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],
         carriers: [plane.clone(), plane],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [1.0, 4.0],
     };
@@ -1691,8 +1130,7 @@ fn native_support_matches_endpoints_and_reverses_pcurves() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &native,
             &points,
-            &[0, 1],
-            Some([0, 1])
+            [0, 1]
         ),
         Ok(Some([0, 1]))
     );
@@ -1711,10 +1149,14 @@ fn native_support_matches_endpoints_and_reverses_pcurves() {
 
 #[test]
 fn bspline_edge_takes_its_limit_curve_geometry() {
-    let mut ir = ir_with_points(
-        "",
-        &[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-    );
+    let mut ir = CadIr::empty();
+    for (index, x) in [0.0, 1.0].into_iter().enumerate() {
+        ir.geometry.points.push(Point::new(
+            PointId::mint(format!("catia:test:point#{index}")).expect("identity"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point"),
+            None,
+        ));
+    }
     let support = StandardCurveSupport {
         pos: 10,
         tag: 20,
@@ -1729,13 +1171,27 @@ fn bspline_edge_takes_its_limit_curve_geometry() {
         false,
     )
     .expect("valid linear NURBS");
-    let admitted = edge_curve(
-        &mut ir,
-        &[],
-        &support,
-        None,
-        Some((&limit_curve, [0.0, 1.0])),
-    );
+    let admitted = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        build_standard_edge_curve(
+            ctx,
+            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
+                ir: &mut ir,
+                annotations: &mut AnnotationBuilder::new(),
+                bindings: &[],
+                surface_indices: &HashMap::new(),
+                brep: &[],
+                support: &support,
+                points: [0, 1],
+                face_bounds: &[],
+                native_support: None,
+                limit_curve: Some((&limit_curve, [0.0, 1.0])),
+                refusal: &mut crate::nurbs::LaneRefusals::new(),
+                admission: &mut admission,
+            },
+        )
+    })
+    .expect("build standard edge curve");
     assert!(admitted.0.is_some());
     assert!(matches!(&ir.geometry.curves[0].geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) if curve == &limit_curve));

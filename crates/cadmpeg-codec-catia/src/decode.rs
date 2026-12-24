@@ -11,41 +11,37 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::decode::ArenaClass;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::appearance::Appearances;
 use crate::assemble::{build_container_report, build_metadata_fallback};
 use crate::container::{self, ContainerScan};
 use crate::design_feature;
 use crate::entity_table;
 use crate::families;
 use crate::formula;
+use crate::legacy_entity::restatement::DesignSource;
+use crate::legacy_entity::{CatiaLegacyIdentityLead, RunStreams};
 use crate::loss::CatiaLossCode;
-use crate::native::schema_configuration_chain::CatiaSchemaConfigurationRowChain;
-use crate::native::{CatiaNative, CatiaObjectGraph};
+use crate::native::display::BlockDisplay;
+use crate::native::named_records::NamedRecords;
+use crate::native::{CatiaLegacyValue, CatiaNative, CatiaObjectGraph};
 use crate::pmi;
+use crate::presentation;
+use crate::product::structure::Structure;
 use crate::sketch;
-
-fn schema_configuration_row_chain_coverage(native: &CatiaNative) -> (usize, usize) {
-    (
-        native.schema_configuration_row_chains.len(),
-        native
-            .schema_configuration_row_chains
-            .iter()
-            .map(|chain| chain.links().len())
-            .sum(),
-    )
-}
 
 /// Decodes a `.CATPart` reader into an IR document and decode report.
 ///
@@ -255,8 +251,8 @@ fn decode_over_routes(
     routes: &[families::Route],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Decoded, CodecError> {
-    let scan = container::scan_bytes(ctx, root.window())?;
-    let matched = crate::dialect::classify(&scan)?;
+    let mut scan = container::scan_bytes(ctx, root.window())?;
+    let mut matched = crate::dialect::classify(&scan)?;
 
     if ctx.container_only() {
         let (ir, annotations, unknowns, untyped) = build_metadata_fallback(ctx, &scan)?;
@@ -268,8 +264,8 @@ fn decode_over_routes(
             &matched,
             ir,
             report,
-            (annotations, unknowns, untyped),
-            Vec::new(),
+            None,
+            (annotations, unknowns, untyped, Vec::new()),
         );
     }
 
@@ -298,7 +294,17 @@ fn decode_over_routes(
                 _ => Some(standard),
             };
         }
-        if let Some(out) = output {
+        if let Some(mut out) = output {
+            if scan.variant == crate::variant::Variant::E5Stream && e5_result_is_incomplete(&out) {
+                if let Some((nested_variant, nested)) =
+                    nested_spine_after_incomplete_e5(ctx, &mut scan, &out, refusal)?
+                {
+                    scan.variant = nested_variant;
+                    matched = crate::dialect::classify(&scan)?;
+                    out = nested;
+                    standard_face_population = true;
+                }
+            }
             return finish_decode(
                 ctx,
                 token,
@@ -313,6 +319,7 @@ fn decode_over_routes(
                     untyped: BTreeSet::new(),
                     admitted_model_entities: out.admitted_model_entities,
                     standard_face_population,
+                    face_families: out.face_families,
                     fell_through: &fell_through,
                     refusal,
                 },
@@ -350,58 +357,163 @@ fn decode_over_routes(
             untyped,
             admitted_model_entities: 0,
             standard_face_population: false,
+            face_families: crate::face_family::FaceFamilies::default(),
             fell_through: &fell_through,
             refusal,
         },
     )
 }
 
-#[derive(Default)]
-struct IncomingEntityIncidenceCounts {
-    payload: usize,
-    storage: usize,
-    classified: usize,
-    zero: usize,
-    one: usize,
-    multiple: usize,
-}
+/// Largest distance between a transferred vertex and its stored row.
+const NESTED_SPINE_ROW_REACH_MM: f64 = 1.0e-5;
 
-impl IncomingEntityIncidenceCounts {
-    fn total(&self) -> usize {
-        self.payload + self.storage
-    }
-}
+/// Largest distance between a vertex of an E5 result and the vertex of the
+/// nested body that stands for it.
+const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = 2.0e-3;
 
-fn incoming_entity_incidence_counts<'a>(
-    incidences: impl Iterator<
-        Item = (
-            &'a [crate::native::CatiaEntityIncomingReference],
-            &'a [crate::native::CatiaEntityIncomingStorageReference],
-        ),
-    >,
-) -> IncomingEntityIncidenceCounts {
-    let mut counts = IncomingEntityIncidenceCounts::default();
-    for (payload_references, storage_references) in incidences {
-        let payload_count = payload_references.len();
-        let storage_count = storage_references.len();
-        let total = payload_count + storage_count;
-        counts.payload += payload_count;
-        counts.storage += storage_count;
-        counts.classified += payload_references
+/// Distances that the check of a nested body can compute. A body that needs
+/// more is no evidence for the part.
+// resource-cap: MAX_NESTED_SPINE_ROW_COMPARISONS = 4
+const MAX_NESTED_SPINE_ROW_COMPARISONS: usize = 1 << 24;
+
+/// Whether an E5 result has no face, lacks a face or a face surface, or is one
+/// of several candidates.
+fn e5_result_is_incomplete(output: &families::FamilyOutput) -> bool {
+    output.ir.geometry.faces.is_empty()
+        || output.report.losses.iter().any(|loss| {
+            [
+                CatiaLossCode::TopologyE5StageTie,
+                CatiaLossCode::TopologyE5FaceUnread,
+                CatiaLossCode::GeometryE5FaceCarrierUnread,
+            ]
             .iter()
-            .filter_map(|reference| reference.source_entity.as_ref())
-            .chain(
-                storage_references
-                    .iter()
-                    .filter_map(|reference| reference.source_entity.as_ref()),
-            )
-            .filter(|entity| entity.class_name().is_some())
-            .count();
-        counts.zero += usize::from(total == 0);
-        counts.one += usize::from(total == 1);
-        counts.multiple += usize::from(total > 1);
+            .any(|code| loss.code == code.kind())
+        })
+}
+
+fn nested_spine_after_incomplete_e5(
+    ctx: &DecodeContext<'_>,
+    scan: &mut ContainerScan<'_>,
+    e5: &families::FamilyOutput,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<(crate::variant::Variant, families::FamilyOutput)>, CodecError> {
+    let Some(nested_variant) = container::admitted_nested_spine_variant(ctx, scan)? else {
+        return Ok(None);
+    };
+    let original = std::mem::replace(&mut scan.variant, nested_variant);
+    let mut nested_refusal = refusal.clone();
+    let decoded = families::try_decode_standard(ctx, scan, &mut nested_refusal)?;
+    scan.variant = original;
+    let Some(mut nested) = decoded else {
+        return Ok(None);
+    };
+    let faces = nested.ir.geometry.faces.len();
+    if faces == 0 {
+        return Ok(None);
     }
-    counts
+    let e5_faces = e5.ir.geometry.faces.len();
+    let conflict = match nested_spine_conflict(ctx, scan, &nested)? {
+        None if e5_faces > 0 => e5_result_conflict(e5, &nested),
+        conflict => conflict,
+    };
+    if let Some(cause) = conflict {
+        refusal.push_nested_spine_withheld(e5_faces, faces, cause);
+        return Ok(None);
+    }
+    *refusal = nested_refusal;
+    nested
+        .report
+        .losses
+        .push(CatiaLossCode::TopologyE5NestedSpineFallback.note(format!(
+            "The E5 result is incomplete and has {e5_faces} face(s). The nested FBB population \
+             transferred {faces} face(s) in its place."
+        )));
+    Ok(Some((nested_variant, nested)))
+}
+
+/// Why the nested body does not stand for an E5 result with faces, or `None`
+/// when it has no fewer faces and a vertex at each vertex of the result.
+fn e5_result_conflict(
+    e5: &families::FamilyOutput,
+    nested: &families::FamilyOutput,
+) -> Option<&'static str> {
+    if nested.ir.geometry.faces.len() < e5.ir.geometry.faces.len() {
+        return Some("it has fewer faces than the E5 result");
+    }
+    let positions = |output: &families::FamilyOutput| -> Vec<Point3> {
+        let points = &output.ir.geometry.points;
+        points.iter().map(|point| point.position().get()).collect()
+    };
+    (!points_lie_on_rows(
+        positions(e5).into_iter(),
+        &positions(nested),
+        NESTED_SPINE_E5_VERTEX_REACH_MM,
+    ))
+    .then_some("it has no vertex at a vertex of the E5 result")
+}
+
+/// Why the nested body is not evidence for this part, or `None` when its
+/// boundary graph closes and every vertex lies on a stored vertex row.
+fn nested_spine_conflict(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    nested: &families::FamilyOutput,
+) -> Result<Option<&'static str>, CodecError> {
+    if nested
+        .report
+        .losses
+        .iter()
+        .any(|loss| loss.code == CatiaLossCode::TopologyBoundaryGraphNotEmitted.kind())
+    {
+        return Ok(Some("its boundary graph does not close"));
+    }
+    let stored = match scan.main_data_stream() {
+        Some(main) => crate::families::standard::fbb::stored_nested_spine_points(ctx, main)?,
+        None => Vec::new(),
+    };
+    let transferred = nested
+        .ir
+        .geometry
+        .points
+        .iter()
+        .map(|point| point.position().get());
+    let stored = stored
+        .into_iter()
+        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .collect::<Vec<_>>();
+    Ok(
+        (!points_lie_on_rows(transferred, &stored, NESTED_SPINE_ROW_REACH_MM))
+            .then_some("a vertex lies on no stored vertex row"),
+    )
+}
+
+/// Whether each point is at most `reach` from a row.
+fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
+    let cell = |value: f64| (value / reach).floor();
+    // Adding zero gives both signs of zero one key.
+    let key = |cell: [f64; 3]| cell.map(|step| (step + 0.0).to_bits());
+    let mut grid = HashMap::<_, Vec<Point3>>::new();
+    for row in rows {
+        grid.entry(key([row.x, row.y, row.z].map(cell)))
+            .or_default()
+            .push(*row);
+    }
+    let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
+    let steps = [-1.0, 0.0, 1.0];
+    points.into_iter().all(|point| {
+        let [x, y, z] = [point.x, point.y, point.z].map(cell);
+        steps.iter().any(|dx| {
+            steps.iter().any(|dy| {
+                steps.iter().any(|dz| {
+                    grid.get(&key([x + dx, y + dy, z + dz]))
+                        .into_iter()
+                        .flatten()
+                        .take_while(|_| budget.charge())
+                        .any(|row| row.distance(point) <= reach)
+                })
+            })
+        })
+    })
 }
 
 // Keep the single classified match explicit beside the independently built decode artifacts.
@@ -419,6 +531,7 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     untyped: BTreeSet<ArenaClass>,
     admitted_model_entities: u64,
     standard_face_population: bool,
+    face_families: crate::face_family::FaceFamilies,
     fell_through: &'input2 [cadmpeg_ir::report::loss::LossNote],
     refusal: &'input3 mut crate::nurbs::LaneRefusals,
 }
@@ -439,6 +552,7 @@ fn finish_decode(
         untyped,
         mut admitted_model_entities,
         standard_face_population,
+        face_families,
         fell_through,
         refusal,
     } = inputs;
@@ -458,16 +572,90 @@ fn finish_decode(
         .find(|record| record.data() == Some(scan.data.as_ref()))
         .map(|record| cadmpeg_ir::ids::Identity::from(record.id().clone()));
     given_up.extend(refusal.take_given_up(ctx, image.as_ref())?);
+    let e5 = scan.variant == crate::variant::Variant::E5Stream;
+    let tables = scan.visualization_tables();
+    let mut tables_unread = scan.main_data_stream().is_some_and(|main| {
+        crate::display_mesh::attach(tables, main, &mut ir, &mut report, &face_families)
+    });
+    crate::compact_mesh::attach(ctx, scan.data.as_ref(), &mut ir, &mut report)?;
+    let mut e5_display = if e5 {
+        crate::surfacic_mesh::read_e5(ctx, tables, &ir)?
+    } else {
+        None
+    };
+    if let Some(display) = e5_display.take_if(|display| display.complete) {
+        display.emit(&mut ir, &mut report);
+        tables_unread = false;
+    }
+    let mut display_stream = if !ir.model.tessellations.is_empty() {
+        None
+    } else if tables.is_from_main() {
+        scan.main_data_stream()
+    } else {
+        // An E5 part can store its display tables outside the main data stream.
+        e5.then_some(scan.data.as_ref())
+    };
+    if let Some(stream) = display_stream {
+        if crate::display_mesh::attach_declared(
+            tables,
+            stream,
+            &mut ir,
+            &mut report,
+            &face_families,
+        ) {
+            tables_unread = false;
+        }
+    }
+    if ir.model.tessellations.is_empty()
+        && e5_display.is_some_and(|display| display.emit(&mut ir, &mut report))
+    {
+        tables_unread = false;
+        display_stream = None;
+    }
+    if let Some(stream) = display_stream {
+        if crate::surfacic_mesh::attach(ctx, tables, stream, &mut ir, &mut report)? {
+            tables_unread = false;
+        }
+    }
+    if tables_unread {
+        crate::display_mesh::charge_unreadable(&mut report);
+    }
+    if tables.exhausted() {
+        crate::display_mesh::charge_exhausted(&mut report);
+    }
+    crate::mesh_owner::bind_and_orient(ctx, &mut ir)?;
+    crate::edge_sections::complete(ctx, &mut ir, &mut annotations, &mut report.losses)?;
+    crate::families::freeform::surface_caches::complete(
+        ctx,
+        &mut ir,
+        &mut annotations,
+        &mut report.losses,
+    )?;
+    report
+        .losses
+        .extend(crate::face_check::losses(ctx, &ir, &face_families)?);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         &mut admitted_model_entities,
         "admit CATIA route entities",
     )?;
     let consolidated_record_sources = container::consolidated_record_sources(scan);
-    let mut native = CatiaNative::decode_with_record_sources(
+    let legacy_streams = RunStreams::of(&scan.data);
+    let legacy_runs = legacy_streams.runs();
+    let design = DesignSource::new(
         ctx,
         &scan.data,
+        &legacy_runs,
+        scan.outer
+            .as_ref()
+            .map(|outer| (outer, scan.outer_container_declarations.as_slice())),
+    )?;
+    let native = CatiaNative::decode_with_record_sources(
+        ctx,
+        &scan.data,
+        &design,
         &consolidated_record_sources,
+        &legacy_runs,
         &scan.edge_blocks,
         refusal,
     )?;
@@ -483,9 +671,17 @@ fn finish_decode(
         report.losses.push(note);
     }
     given_up.extend(refusal.take_given_up(ctx, image.as_ref())?);
-    let modeling_graph_scope =
-        modeling_graph_scope(scan.has_outer_container_declarations, &native.object_graphs);
-    crate::native::project_range::bind(ctx, &mut native, &ir.geometry, &modeling_graph_scope)?;
+    let modeling_graph_scope = if scan.document_kind == crate::V5DocumentKind::CatProduct
+        && !native.object_graphs.iter().any(|graph| {
+            graph
+                .outer_container
+                .as_ref()
+                .is_some_and(|container| container.class_name == "CATPrtCont")
+        }) {
+        ModelingGraphScope::Unresolved
+    } else {
+        modeling_graph_scope(scan.has_outer_container_declarations, &native.object_graphs)
+    };
     let modeling_object_records = (native
         .object_graphs
         .iter()
@@ -493,40 +689,42 @@ fn finish_decode(
         .flat_map(|graph| graph.records.iter().map(|record| record.id.as_str())))
     .map(str::to_owned)
     .collect::<std::collections::HashSet<String>>();
+    let named = NamedRecords::new(design.bytes(), &native);
     let mut design_feature_transfer =
-        design_feature::transfer_design_features(ctx, &native, &modeling_graph_scope)?;
-    sketch::frame::transfer(&native, &mut design_feature_transfer, &modeling_graph_scope);
-    let transferred_constraint_range_records = sketch::transfer_constraint_ranges(
+        design_feature::transfer_design_features(ctx, &native, &named, &modeling_graph_scope)?;
+    if design_feature_transfer.unpaired_compact_count != 0 {
+        let count = u64_from_index(design_feature_transfer.unpaired_compact_count);
+        report.losses.push(
+            CatiaLossCode::DesignTreeRecordsUnstated
+                .note(format!(
+                    "{count} compact principal-plane or sketch entity record(s) have no paired \
+                     object record or neutral identity and were not stated."
+                ))
+                .with_count(count),
+        );
+    }
+    sketch::transfer(
         ctx,
         &native,
+        &named,
         &mut design_feature_transfer,
         &modeling_graph_scope,
-    )?;
-    let transferred_pmi_dimension_count = pmi::transfer_dimensions(
-        ctx,
-        &mut ir,
-        &native,
-        &modeling_graph_scope,
-        &transferred_constraint_range_records,
     )?;
     let mut pmi_annotations =
         cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
     let tolerance_transfer = pmi::geometric_tolerance::transfer(
         ctx,
-        cadmpeg_core::decode::View::over_retained(&scan.data),
+        cadmpeg_core::decode::View::over_retained(design.bytes()),
         &mut ir,
         &mut pmi_annotations,
         &native,
         &modeling_graph_scope,
     )?;
     annotations = pmi_annotations.build();
-    let transferred_pmi_annotations = transferred_pmi_dimension_count
-        .checked_add(tolerance_transfer.annotations)
-        .ok_or_else(|| CodecError::malformed("CATIA PMI annotation count overflow"))?;
-    if transferred_pmi_annotations != 0 {
+    if tolerance_transfer.annotations != 0 {
         report.coverage.record(
             crate::coverage::TRANSFERRED_PMI_ANNOTATION_COUNT,
-            transferred_pmi_annotations,
+            tolerance_transfer.annotations,
         );
     }
     if tolerance_transfer.main_tolerances != 0 {
@@ -621,19 +819,45 @@ fn finish_decode(
             )),
         );
     }
-    let formula_transfer = formula::transfer_parameters(ctx, &native, &modeling_graph_scope)?;
-    let appearance_transfer = crate::appearance::transfer(
+    let displays = BlockDisplay::all(&native);
+    let structure =
+        crate::product::read(ctx, scan.document_kind, design.bytes(), &named, &displays)?;
+    let formula_transfer = formula::transfer_parameters(
         ctx,
-        &mut ir,
+        &named,
         &native,
         &modeling_graph_scope,
-        standard_face_population
-            .then_some(scan.main_data_stream().or(scan.brep.as_deref()))
-            .flatten(),
+        structure.as_ref(),
     )?;
+    let face_rows = if standard_face_population {
+        scan.main_data_stream().or(scan.brep.as_deref())
+    } else if scan.variant == crate::variant::Variant::E5Stream {
+        scan.main_data_stream()
+    } else {
+        None
+    };
+    let mut appearances = Appearances::default();
+    let mut row_colors = match face_rows {
+        Some(rows) => crate::appearance::bind_faces(ctx, &mut ir, &mut appearances, rows)?,
+        None => crate::appearance::RowColors::default(),
+    };
+    if row_colors.bound == 0 && scan.variant == crate::variant::Variant::E5Stream {
+        let stores = scan.main_data_streams(ctx)?;
+        let of_other =
+            crate::appearance::bind_faces_of_one_store(ctx, &mut ir, &mut appearances, &stores)?;
+        row_colors = of_other.unwrap_or(row_colors);
+    }
+    if row_colors.unbound != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::AttributesVisualizationUnbound.note(format!(
+                "{} stored face color(s) bind to no transferred face.",
+                row_colors.unbound
+            )));
+    }
     let sheet_count = sketch::outer_sheet::transfer(
         ctx,
-        cadmpeg_core::decode::View::over_retained(&scan.data),
+        cadmpeg_core::decode::View::over_retained(design.bytes()),
         &mut ir,
         &mut annotations,
         &native,
@@ -713,18 +937,6 @@ fn finish_decode(
     let unresolved_object_record_reference_count = object_record_reference_count
         - resolved_object_record_reference_count
         - null_object_record_reference_count;
-    let repeated_reference_suffix_count = native
-        .object_graphs
-        .iter()
-        .flat_map(|graph| &graph.records)
-        .filter(|record| crate::object_graph::has_repeated_reference_suffix(&record.payload))
-        .count();
-    let repeated_reference_schema_selection_count = native
-        .object_graphs
-        .iter()
-        .flat_map(|graph| &graph.records)
-        .filter(|record| record.repeated_reference_schema_selection.is_some())
-        .count();
     let design_field_count = native
         .design_objects
         .iter()
@@ -873,186 +1085,48 @@ fn finish_decode(
         .filter_map(|run| run.schema_program.as_ref())
         .map(|program| program.identifiers.len())
         .sum();
-    let legacy_evaluated_value_name_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| {
-            let bindings = run
-                .role_selectors
-                .iter()
-                .filter(|role| role.field_code == Some(0x17c4))
-                .filter_map(|role| Some((role.entity_id, role.end_offset()?.checked_add(6)?)))
-                .collect::<std::collections::BTreeSet<_>>();
-            let evaluation_name_bound =
-                |entity_id, value_offset| bindings.contains(&(entity_id, value_offset));
-            run.scalar_values
-                .iter()
-                .filter(|value| {
-                    value.name.is_some()
-                        && evaluation_name_bound(value.entity_id, value.byte_offset)
-                })
-                .count()
-                + run
-                    .string_values
-                    .iter()
-                    .filter(|value| {
-                        value.name.is_some()
-                            && evaluation_name_bound(value.entity_id, value.byte_offset)
-                    })
-                    .count()
-                + run
-                    .integer_values
-                    .iter()
-                    .filter(|value| {
-                        value.name.is_some()
-                            && evaluation_name_bound(value.entity_id, value.byte_offset)
-                    })
-                    .count()
-        })
-        .sum();
-    let (
-        legacy_identity_lead_81_count,
-        legacy_identity_lead_82_count,
-        legacy_identity_lead_e5_count,
-        legacy_identity_lead_fd_count,
-    ) = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.identities)
-        .fold(
-            (0, 0, 0, 0),
-            |(lead_81, lead_82, lead_e5, lead_fd), identity| match identity.lead {
-                crate::legacy_entity::CatiaLegacyIdentityLead::Lead81 => {
-                    (lead_81 + 1, lead_82, lead_e5, lead_fd)
-                }
-                crate::legacy_entity::CatiaLegacyIdentityLead::Lead82 => {
-                    (lead_81, lead_82 + 1, lead_e5, lead_fd)
-                }
-                crate::legacy_entity::CatiaLegacyIdentityLead::LeadE5 => {
-                    (lead_81, lead_82, lead_e5 + 1, lead_fd)
-                }
-                crate::legacy_entity::CatiaLegacyIdentityLead::LeadFd => {
-                    (lead_81, lead_82, lead_e5, lead_fd + 1)
-                }
-            },
-        );
-    let legacy_text_field_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.text_fields.len())
-        .sum();
-    let legacy_e3_role_tail_text_field_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.text_fields)
-        .filter(|field| {
-            field.encoding == crate::native::CatiaLegacyTextEncoding::U8InclusiveLengthE3RoleTail
-        })
+    let legacy_lead_count = |lead| {
+        native
+            .legacy_entity_runs
+            .iter()
+            .flat_map(|run| &run.identities)
+            .filter(|identity| identity.lead == lead)
+            .count()
+    };
+    let legacy_identity_lead_81_count = legacy_lead_count(CatiaLegacyIdentityLead::Lead81);
+    let legacy_identity_lead_82_count = legacy_lead_count(CatiaLegacyIdentityLead::Lead82);
+    let legacy_identity_lead_83_count = legacy_lead_count(CatiaLegacyIdentityLead::Lead83);
+    let legacy_identity_lead_84_count = legacy_lead_count(CatiaLegacyIdentityLead::Lead84);
+    let legacy_identity_lead_e5_count = legacy_lead_count(CatiaLegacyIdentityLead::LeadE5);
+    let legacy_identity_lead_fd_count = legacy_lead_count(CatiaLegacyIdentityLead::LeadFd);
+    let legacy_fields = || native.legacy_entity_runs.iter().flat_map(|run| &run.fields);
+    let legacy_field_count = legacy_fields().count();
+    let legacy_text_field_count = legacy_fields()
+        .filter(|field| matches!(field.value, Some(CatiaLegacyValue::Text { .. })))
         .count();
-    let legacy_role_selector_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.role_selectors.len())
-        .sum();
-    let legacy_selected_role_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.role_selectors)
-        .filter(|role| {
-            matches!(
-                &role.name,
-                crate::legacy_entity::LegacyRoleName::Selector(_)
-            )
-        })
-        .count();
-    let legacy_role_field_binding_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.role_selectors)
-        .filter(|role| role.field_code.is_some())
-        .count();
-    let legacy_role_text_field_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.text_fields)
-        .filter(|field| field.role.is_some())
-        .count();
-    let legacy_schema_field_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.schema_fields.len())
-        .sum();
     let legacy_relation_count = native
         .legacy_entity_runs
         .iter()
         .map(|run| run.relations.len())
         .sum();
-    let legacy_parameter_relation_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.relations)
-        .filter(|relation| relation.parameter_entity_id.is_some())
-        .count();
-    let legacy_synchronous_state_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.synchronous_states.len())
-        .sum();
-    let legacy_synchronous_relation_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.synchronous_states)
-        .filter(|state| state.synchronous)
-        .count();
-    let legacy_asynchronous_relation_count =
-        legacy_synchronous_state_count - legacy_synchronous_relation_count;
-    let legacy_type_descriptor_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.type_descriptors.len())
-        .sum();
-    let legacy_literal_type_descriptor_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.type_descriptors)
-        .filter(|descriptor| {
-            matches!(
-                &descriptor.value,
-                crate::native::CatiaLegacyTypeValue::Name { .. }
-            )
-        })
-        .count();
-    let legacy_scalar_value_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.scalar_values.len())
-        .sum();
-    let legacy_named_scalar_value_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.scalar_values)
-        .filter(|value| value.name.is_some())
-        .count();
-    let legacy_string_value_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.string_values.len())
-        .sum();
-    let legacy_named_string_value_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.string_values)
-        .filter(|value| value.name.is_some())
-        .count();
-    let legacy_integer_value_count = native
-        .legacy_entity_runs
-        .iter()
-        .map(|run| run.integer_values.len())
-        .sum();
-    let legacy_named_integer_value_count = native
-        .legacy_entity_runs
-        .iter()
-        .flat_map(|run| &run.integer_values)
+    let legacy_update_state_count = |state| {
+        legacy_fields()
+            .filter(|field| {
+                field.role.as_deref() == Some("synchrone")
+                    && field.value == Some(CatiaLegacyValue::Integer { value: state })
+            })
+            .count()
+    };
+    let legacy_synchronous_relation_count = legacy_update_state_count(1);
+    let legacy_asynchronous_relation_count = legacy_update_state_count(0);
+    let legacy_typed_values = || {
+        native
+            .legacy_entity_runs
+            .iter()
+            .flat_map(|run| &run.typed_values)
+    };
+    let legacy_typed_value_count = legacy_typed_values().count();
+    let legacy_named_value_count = legacy_typed_values()
         .filter(|value| value.name.is_some())
         .count();
     let definition_schema_selection_count = native
@@ -1119,60 +1193,18 @@ fn finish_decode(
         .entity_records
         .iter()
         .filter_map(|record| record.reference_signature.as_ref())
-        .filter(|signature| {
-            signature.production.prefix() == entity_table::ReferenceSignaturePrefix::Atom2
-        })
+        .filter(|signature| signature.prefix() == entity_table::ReferenceSignaturePrefix::Atom2)
         .count();
     let reference_signature_prefix_atom_35_count =
         reference_signature_count - reference_signature_prefix_atom_2_count;
-    let reference_signature_cohort_count = native.reference_signature_cohorts.len();
-    let multi_member_reference_signature_cohort_count = native
-        .reference_signature_cohorts
-        .iter()
-        .filter(|cohort| cohort.members.len() > 1)
-        .count();
-    let reference_signature_cohort_member_count = native
-        .reference_signature_cohorts
-        .iter()
-        .map(|cohort| cohort.members.len())
-        .sum();
-    let schema_selected_reference_signature_cohort_count = native
-        .reference_signature_cohorts
-        .iter()
-        .filter(|cohort| cohort.schema_selection.is_some())
-        .count();
     let (reference_signature_instruction_count, reference_signature_token_count) = native
         .entity_records
         .iter()
         .filter_map(|record| record.reference_signature.as_ref())
         .fold((0_usize, 0_usize), |(instructions, tokens), signature| {
-            let (instruction_count, token_count) =
-                signature.production.instruction_and_token_counts();
+            let (instruction_count, token_count) = signature.instruction_and_token_counts();
             (instructions + instruction_count, tokens + token_count)
         });
-    let (
-        resolved_reference_signature_entity_count,
-        null_reference_signature_entity_count,
-        unresolved_reference_signature_entity_count,
-        classified_reference_signature_entity_count,
-    ) = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.reference_signature.as_ref())
-        .flat_map(|signature| [&signature.first_entity, &signature.second_entity])
-        .fold(
-            (0_usize, 0_usize, 0_usize, 0_usize),
-            |(resolved, null, unresolved, classified), reference| {
-                let classified = classified + usize::from(reference.class_name().is_some());
-                if reference.is_null() {
-                    (resolved, null + 1, unresolved, classified)
-                } else if reference.entity().is_some() {
-                    (resolved + 1, null, unresolved, classified)
-                } else {
-                    (resolved, null, unresolved + 1, classified)
-                }
-            },
-        );
     let consolidated_edge_run_count = native.consolidated_edge_runs.len();
     let consolidated_edge_run_support_binding_count = native
         .consolidated_edge_runs
@@ -1202,649 +1234,20 @@ fn finish_decode(
         .iter()
         .filter(|run| run.endpoint_loci.is_some())
         .count();
-    let (
-        relation_expression_count,
-        placeholder_state_relation_expression_count,
-        parser_version_relation_expression_count,
-        boolean_parser_version_relation_expression_count,
-        opened_boolean_parser_version_relation_expression_count,
-        typed_relation_expression_count,
-    ) = native
+    let (relation_expression_count, typed_relation_expression_count) = native
         .entity_records
         .iter()
-        .filter_map(|record| record.relation_expression())
-        .try_fold(
-            (0_usize, 0_usize, 0_usize, 0_usize, 0_usize, 0_usize),
-            |(total, placeholder, parser, boolean, opened, typed), expression| {
-                let (placeholder, parser, boolean, opened) = match expression.framing {
-                    crate::native::CatiaRelationExpressionFraming::PlaceholderState { .. } => {
-                        (placeholder + 1, parser, boolean, opened)
-                    }
-                    crate::native::CatiaRelationExpressionFraming::ParserVersion { .. } => {
-                        (placeholder, parser + 1, boolean, opened)
-                    }
-                    crate::native::CatiaRelationExpressionFraming::BooleanParserVersion {
-                        ..
-                    } => (placeholder, parser, boolean + 1, opened),
-                    crate::native::CatiaRelationExpressionFraming::OpenedBooleanParserVersion {
-                        ..
-                    } => (placeholder, parser, boolean, opened + 1),
-                };
-                Ok::<_, CodecError>((
-                    total + 1,
-                    placeholder,
-                    parser,
-                    boolean,
-                    opened,
-                    typed + usize::from(expression.signature().is_some()),
-                ))
-            },
-        )?;
-    let parameter_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| record.parameter_value().is_some())
-        .count();
-    let (
-        range_interval_count,
-        range_interval_no_slot_count,
-        range_interval_nominal_count,
-        range_interval_finite_slot_count,
-        range_interval_unset_slot_count,
-    ) = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.range_interval.as_ref())
-        .fold(
-            (0_usize, 0_usize, 0_usize, 0_usize, 0_usize),
-            |(total, no_slot, nominal, finite, unset), range| {
-                let nominal = nominal + usize::from(range.nominal.is_some());
-                let Some(slots) = &range.interval.slots else {
-                    return (total + 1, no_slot + 1, nominal, finite, unset);
-                };
-                let (finite_slots, unset_slots) =
-                    slots
-                        .iter()
-                        .fold((0_usize, 0_usize), |(finite, unset), slot| match slot {
-                            crate::entity_table::RangeIntervalSlot::Binary64 { .. }
-                            | crate::entity_table::RangeIntervalSlot::ZeroLiteral { .. } => {
-                                (finite + 1, unset)
-                            }
-                        });
-                (
-                    total + 1,
-                    no_slot,
-                    nominal,
-                    finite + finite_slots,
-                    unset + unset_slots,
-                )
-            },
-        );
-    let (
-        constraint_range_count,
-        dimension_constraint_range_count,
-        complex_constraint_range_count,
-        evaluated_constraint_range_count,
-        unset_constraint_range_count,
-    ) = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.constraint_range())
-        .fold(
-            (0_usize, 0_usize, 0_usize, 0_usize, 0_usize),
-            |(total, dimensions, complex, evaluated, unset), range| {
-                let (dimensions, complex) = match range.framing {
-                    crate::native::CatiaConstraintRangeFraming::DimensionB8
-                    | crate::native::CatiaConstraintRangeFraming::DimensionC1
-                    | crate::native::CatiaConstraintRangeFraming::DimensionDC
-                    | crate::native::CatiaConstraintRangeFraming::DimensionDF => {
-                        (dimensions + 1, complex)
-                    }
-                    crate::native::CatiaConstraintRangeFraming::ComplexC9 => {
-                        (dimensions, complex + 1)
-                    }
-                };
-                let (evaluated, unset) = match range.evaluation {
-                    crate::native::CatiaEntityEvaluation::Scalar { .. }
-                    | crate::native::CatiaEntityEvaluation::UnitLiteral
-                    | crate::native::CatiaEntityEvaluation::ZeroLiteral => (evaluated + 1, unset),
-                    crate::native::CatiaEntityEvaluation::Unset => (evaluated, unset + 1),
-                };
-                (total + 1, dimensions, complex, evaluated, unset)
-            },
-        );
-    let unresolved_dimension_quantity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.constraint_range())
-        .filter(|range| {
-            matches!(
-                range.framing,
-                crate::native::CatiaConstraintRangeFraming::DimensionB8
-                    | crate::native::CatiaConstraintRangeFraming::DimensionC1
-                    | crate::native::CatiaConstraintRangeFraming::DimensionDC
-                    | crate::native::CatiaConstraintRangeFraming::DimensionDF
-            ) && range
-                .evaluation
-                .bits()
-                .is_some_and(|bits| f64::from_bits(bits).is_finite())
-        })
-        .count();
-    let constraint_range_incidences = incoming_entity_incidence_counts(
-        native
-            .entity_records
-            .iter()
-            .filter_map(|record| record.constraint_range())
-            .map(|range| {
-                (
-                    range.incoming_references.as_slice(),
-                    range.incoming_storage_references.as_slice(),
-                )
-            }),
-    );
-    let constraint_range_incoming_reference_count = constraint_range_incidences.total();
-    let IncomingEntityIncidenceCounts {
-        payload: constraint_range_incoming_payload_reference_count,
-        storage: constraint_range_incoming_storage_reference_count,
-        classified: classified_constraint_range_source_entity_count,
-        zero: unreferenced_constraint_range_count,
-        one: uniquely_referenced_constraint_range_count,
-        multiple: multiply_referenced_constraint_range_count,
-    } = constraint_range_incidences;
-    let range_interval_incidences = incoming_entity_incidence_counts(
-        native
-            .entity_records
-            .iter()
-            .filter_map(|record| record.range_interval.as_ref())
-            .map(|range| {
-                (
-                    range.incoming_references.as_slice(),
-                    range.incoming_storage_references.as_slice(),
-                )
-            }),
-    );
-    let range_interval_incoming_reference_count = range_interval_incidences.total();
-    let IncomingEntityIncidenceCounts {
-        payload: range_interval_incoming_payload_reference_count,
-        storage: range_interval_incoming_storage_reference_count,
-        classified: classified_range_interval_source_entity_count,
-        zero: unreferenced_range_interval_count,
-        one: uniquely_referenced_range_interval_count,
-        multiple: multiply_referenced_range_interval_count,
-    } = range_interval_incidences;
-    let definition_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| record.definition_value().is_some())
-        .count();
-    let owned_definition_value_count = native
-        .design_objects
-        .iter()
-        .map(|object| object.definition_values.len())
-        .sum::<usize>();
-    let owned_definition_value_ids = (native
-        .design_objects
-        .iter()
-        .flat_map(|object| object.definition_values.iter().map(String::as_str)))
-    .collect::<std::collections::HashSet<_>>();
-    let unowned_definition_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.definition_value().is_some()
-                && !owned_definition_value_ids.contains(record.id.as_str())
-        })
-        .count();
-    let (
-        definition_chain_value_count,
-        definition_chain_evaluation_count,
-        evaluated_definition_chain_count,
-        unset_definition_chain_count,
-        definition_chain_atom_count,
-        definition_chain_control_count,
-        definition_chain_separator_count,
-        definition_chain_schema_selector_count,
-    ) = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.definition_chain_value())
-        .fold(
+        .filter_map(|record| record.relation_expression.as_ref())
+        .fold((0_usize, 0_usize), |(total, typed), expression| {
             (
-                0_usize, 0_usize, 0_usize, 0_usize, 0_usize, 0_usize, 0_usize, 0_usize,
-            ),
-            |(total, evaluations, evaluated, unset, atoms, controls, separators, schemas),
-             value| {
-                use crate::native::{
-                    CatiaEntityEvaluation, CatiaEntitySuffixSchemaValue as Selected,
-                };
-                match &value.value {
-                    Selected::Evaluation {
-                        evaluation:
-                            CatiaEntityEvaluation::Scalar { .. }
-                            | CatiaEntityEvaluation::UnitLiteral
-                            | CatiaEntityEvaluation::ZeroLiteral,
-                        ..
-                    } => (
-                        total + 1,
-                        evaluations + 1,
-                        evaluated + 1,
-                        unset,
-                        atoms,
-                        controls,
-                        separators,
-                        schemas,
-                    ),
-                    Selected::Evaluation {
-                        evaluation: CatiaEntityEvaluation::Unset,
-                        ..
-                    } => (
-                        total + 1,
-                        evaluations + 1,
-                        evaluated,
-                        unset + 1,
-                        atoms,
-                        controls,
-                        separators,
-                        schemas,
-                    ),
-                    Selected::Atom { .. } => (
-                        total + 1,
-                        evaluations,
-                        evaluated,
-                        unset,
-                        atoms + 1,
-                        controls,
-                        separators,
-                        schemas,
-                    ),
-                    Selected::Separator37 => (
-                        total + 1,
-                        evaluations,
-                        evaluated,
-                        unset,
-                        atoms,
-                        controls,
-                        separators + 1,
-                        schemas,
-                    ),
-                    Selected::SchemaSelector { .. } => (
-                        total + 1,
-                        evaluations,
-                        evaluated,
-                        unset,
-                        atoms,
-                        controls,
-                        separators,
-                        schemas + 1,
-                    ),
-                }
-            },
-        );
+                total + 1,
+                typed + usize::from(expression.signature().is_some()),
+            )
+        });
     let formula_relation_count = native
         .entity_records
         .iter()
         .filter(|record| record.formula_relation().is_some())
-        .count();
-    let relation_program_instance_count = native
-        .entity_records
-        .iter()
-        .filter(|record| record.relation_program_instance().is_some())
-        .count();
-    let relation_program_output_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.output_entity().is_some())
-        .count();
-    let resolved_relation_program_output_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.output_entity())
-        .filter(|output| output.entity().is_some())
-        .count();
-    let null_relation_program_output_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.output_entity())
-        .filter(|output| output.is_null())
-        .count();
-    let unresolved_relation_program_output_count = relation_program_output_count
-        - resolved_relation_program_output_count
-        - null_relation_program_output_count;
-    let relation_program_reference_incidence_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .map(|instance| instance.reference_incidences.len())
-        .sum::<usize>();
-    let resolved_relation_program_reference_incidence_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .flat_map(|instance| &instance.reference_incidences)
-        .filter(|incidence| incidence.reference.entity().is_some())
-        .count();
-    let null_relation_program_reference_incidence_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .flat_map(|instance| &instance.reference_incidences)
-        .filter(|incidence| incidence.reference.is_null())
-        .count();
-    let unresolved_relation_program_reference_incidence_count =
-        relation_program_reference_incidence_count
-            - resolved_relation_program_reference_incidence_count
-            - null_relation_program_reference_incidence_count;
-    let classified_relation_program_reference_incidence_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .flat_map(|instance| &instance.reference_incidences)
-        .filter(|incidence| incidence.reference.class_name().is_some())
-        .count();
-    let (lead12_relation_program_instance_count, lead54_relation_program_instance_count) = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .fold((0, 0), |(lead12, lead54), instance| {
-            match instance.framing {
-                crate::native::CatiaRelationProgramInstanceFraming::Lead12 { .. } => {
-                    (lead12 + 1, lead54)
-                }
-                crate::native::CatiaRelationProgramInstanceFraming::Lead54 { .. } => {
-                    (lead12, lead54 + 1)
-                }
-            }
-        });
-    let resolved_lead54_relation_program_trailing_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.lead54_trailing_entity())
-        .filter(|trailing| trailing.entity().is_some())
-        .count();
-    let null_lead54_relation_program_trailing_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.lead54_trailing_entity())
-        .filter(|trailing| trailing.is_null())
-        .count();
-    let unresolved_lead54_relation_program_trailing_entity_count =
-        lead54_relation_program_instance_count
-            - resolved_lead54_relation_program_trailing_entity_count
-            - null_lead54_relation_program_trailing_entity_count;
-    let resolved_lead12_relation_program_context_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.lead12_context_entity())
-        .filter(|context| context.entity().is_some())
-        .count();
-    let null_lead12_relation_program_context_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.lead12_context_entity())
-        .filter(|context| context.is_null())
-        .count();
-    let unresolved_lead12_relation_program_context_entity_count =
-        lead12_relation_program_instance_count
-            - resolved_lead12_relation_program_context_entity_count
-            - null_lead12_relation_program_context_entity_count;
-    let classified_lead12_relation_program_context_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.lead12_context_entity())
-        .filter(|context| context.class_name().is_some())
-        .count();
-    let lead12_relation_program_paramout_context_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.lead12_context_entity())
-        .filter(|context| context.class_name() == Some("paramout"))
-        .count();
-    let other_lead12_relation_program_context_class_count =
-        classified_lead12_relation_program_context_entity_count
-            - lead12_relation_program_paramout_context_entity_count;
-    let unclassified_lead12_relation_program_context_entity_count =
-        lead12_relation_program_instance_count
-            - classified_lead12_relation_program_context_entity_count;
-    let resolved_relation_program_instance_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.program_entity.entity().is_some())
-        .count();
-    let null_relation_program_instance_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.program_entity.is_null())
-        .count();
-    let unresolved_relation_program_instance_count = relation_program_instance_count
-        - resolved_relation_program_instance_count
-        - null_relation_program_instance_count;
-    let resolved_relation_program_repeated_reference_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.repeated_entity.entity().is_some())
-        .count();
-    let null_relation_program_repeated_reference_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.repeated_entity.is_null())
-        .count();
-    let unresolved_relation_program_repeated_reference_count = relation_program_instance_count
-        - resolved_relation_program_repeated_reference_count
-        - null_relation_program_repeated_reference_count;
-    let classified_relation_program_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.program_entity.class_name().is_some())
-        .count();
-    let classified_relation_program_repeated_entity_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.repeated_entity.class_name().is_some())
-        .count();
-    let relation_expression_instance_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.relation_expression.is_some())
-        .count();
-    let mut typed_relation_expression_entities = std::collections::HashSet::new();
-    for entity in &native.entity_records {
-        let Some(expression) = entity.relation_expression() else {
-            continue;
-        };
-        if expression.signature().is_some() {
-            typed_relation_expression_entities.insert(entity.id.as_str());
-        }
-    }
-    let typed_relation_program_instance_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.relation_expression.as_deref())
-        .filter(|entity| typed_relation_expression_entities.contains(entity))
-        .count();
-    let resolved_relation_program_input_instance_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter(|instance| instance.inputs.is_some())
-        .count();
-    let unresolved_relation_program_input_instance_count =
-        typed_relation_program_instance_count - resolved_relation_program_input_instance_count;
-    let resolved_relation_program_input_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.inputs.as_ref())
-        .map(Vec::len)
-        .sum::<usize>();
-    let distinct_relation_program_input_entity_count = (native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.inputs.as_ref())
-        .flatten()
-        .filter_map(|input| input.entity.entity()))
-    .collect::<std::collections::HashSet<_>>()
-    .len();
-    let instanced_relation_expression_count = (native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.relation_expression.as_deref()))
-    .collect::<std::collections::HashSet<_>>()
-    .len();
-    let relation_program_parameter_dependency_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .map(|instance| instance.parameter_dependencies.len())
-        .sum::<usize>();
-    let resolved_relation_program_parameter_dependency_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .flat_map(|instance| &instance.parameter_dependencies)
-        .filter(|dependency| dependency.candidates.len() == 1)
-        .count();
-    let ambiguous_relation_program_parameter_dependency_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .flat_map(|instance| &instance.parameter_dependencies)
-        .filter(|dependency| dependency.candidates.len() > 1)
-        .count();
-    let unresolved_relation_program_parameter_dependency_count =
-        relation_program_parameter_dependency_count
-            - resolved_relation_program_parameter_dependency_count;
-    let other_relation_program_instance_count =
-        resolved_relation_program_instance_count - relation_expression_instance_count;
-    let schema_configuration_record_count = native
-        .entity_records
-        .iter()
-        .filter(|record| record.schema_configuration_record().is_some())
-        .count();
-    let resolved_schema_configuration_reference_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.schema_configuration_record())
-        .filter(|record| record.entity_reference.reference.entity().is_some())
-        .count();
-    let null_schema_configuration_reference_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.schema_configuration_record())
-        .filter(|record| record.entity_reference.reference.is_null())
-        .count();
-    let unresolved_schema_configuration_reference_count = schema_configuration_record_count
-        - resolved_schema_configuration_reference_count
-        - null_schema_configuration_reference_count;
-    let classified_schema_configuration_entity_reference_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.schema_configuration_record())
-        .filter(|record| record.entity_reference.reference.class_name().is_some())
-        .count();
-    let schema_configuration_row_link_count = native
-        .entity_records
-        .iter()
-        .filter(|record| record.schema_configuration_row_link().is_some())
-        .count();
-    let resolved_schema_configuration_row_class_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.schema_configuration_row_link())
-        .filter(|link| link.class_reference.entity().is_some())
-        .count();
-    let null_schema_configuration_row_class_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.schema_configuration_row_link())
-        .filter(|link| link.class_reference.is_null())
-        .count();
-    let resolved_schema_configuration_row_successor_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.schema_configuration_row_link())
-        .filter(|link| link.successor.entity().is_some())
-        .count();
-    let null_schema_configuration_row_successor_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.schema_configuration_row_link())
-        .filter(|link| link.successor.is_null())
-        .count();
-    let (
-        complete_schema_configuration_row_chain_count,
-        ordered_schema_configuration_row_link_count,
-    ) = schema_configuration_row_chain_coverage(&native);
-    let unordered_schema_configuration_row_link_count =
-        schema_configuration_row_link_count - ordered_schema_configuration_row_link_count;
-    let resolved_schema_configuration_row_chain_terminal_count = native
-        .schema_configuration_row_chains
-        .iter()
-        .filter(|chain| chain.terminal.entity().is_some())
-        .count();
-    let null_schema_configuration_row_chain_terminal_count = native
-        .schema_configuration_row_chains
-        .iter()
-        .filter(|chain| chain.terminal.is_null())
-        .count();
-    let unresolved_schema_configuration_row_chain_terminal_count =
-        complete_schema_configuration_row_chain_count
-            - resolved_schema_configuration_row_chain_terminal_count
-            - null_schema_configuration_row_chain_terminal_count;
-    let classified_schema_configuration_row_chain_terminal_count = native
-        .schema_configuration_row_chains
-        .iter()
-        .filter(|chain| chain.terminal.class_name().is_some())
-        .count();
-    let schema_configuration_row_intervening_entity_count = native
-        .schema_configuration_row_chains
-        .iter()
-        .flat_map(CatiaSchemaConfigurationRowChain::links)
-        .filter_map(|link| link.intervening_entities.as_ref())
-        .flatten()
-        .count();
-    let schema_configuration_row_source_interval_chain_count = native
-        .schema_configuration_row_chains
-        .iter()
-        .filter(|chain| {
-            chain
-                .links()
-                .iter()
-                .all(|link| link.intervening_entities.is_some())
-        })
-        .count();
-    let schema_configuration_entities = (native
-        .entity_records
-        .iter()
-        .filter(|entity| entity.schema_configuration_record().is_some())
-        .map(|entity| entity.id.as_str()))
-    .collect::<std::collections::HashSet<_>>();
-    let schema_configuration_row_intervening_schema_configuration_count = native
-        .schema_configuration_row_chains
-        .iter()
-        .flat_map(CatiaSchemaConfigurationRowChain::links)
-        .filter_map(|link| link.intervening_entities.as_ref())
-        .flatten()
-        .filter_map(|reference| reference.entity())
-        .filter(|entity| schema_configuration_entities.contains(entity))
         .count();
     let formula_referenced_relation_expressions = (native
         .entity_records
@@ -1852,26 +1255,17 @@ fn finish_decode(
         .filter_map(|record| record.formula_relation())
         .filter_map(|formula| formula.expression_entity.reference.entity()))
     .collect::<std::collections::HashSet<_>>();
-    let program_referenced_relation_expressions = (native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.relation_program_instance())
-        .filter_map(|instance| instance.relation_expression.as_deref()))
-    .collect::<std::collections::HashSet<_>>();
-    let referenced_relation_expressions = (formula_referenced_relation_expressions
-        .union(&program_referenced_relation_expressions)
-        .copied())
-    .collect::<std::collections::HashSet<_>>();
     let formula_referenced_relation_expression_count =
         formula_referenced_relation_expressions.len();
-    let program_referenced_relation_expression_count =
-        program_referenced_relation_expressions.len();
     let referenced_relation_expression_count = native
         .entity_records
         .iter()
         .filter(|record| {
-            record.relation_expression().is_some()
-                && referenced_relation_expressions.contains(record.id.as_str())
+            record.relation_expression.is_some()
+                && (formula_referenced_relation_expressions.contains(record.id.as_str())
+                    || formula_transfer
+                        .knowledge_expressions
+                        .contains(record.id.as_str()))
         })
         .count();
     let unreferenced_relation_expression_count =
@@ -1930,13 +1324,6 @@ fn finish_decode(
         .flat_map(|formula| &formula.parameter_dependencies)
         .filter(|dependency| dependency.candidates.len() == 1)
         .count();
-    let ambiguous_formula_parameter_dependency_count = native
-        .entity_records
-        .iter()
-        .filter_map(|record| record.formula_relation())
-        .flat_map(|formula| &formula.parameter_dependencies)
-        .filter(|dependency| dependency.candidates.len() > 1)
-        .count();
     let unresolved_formula_parameter_dependency_count =
         formula_parameter_dependency_count - resolved_formula_parameter_dependency_count;
     let (
@@ -1946,7 +1333,7 @@ fn finish_decode(
         paged_atom_state_01_entity_suffix_count,
     ) = native.entity_records.iter().fold(
         (0, 0, 0, 0),
-        |(escaped, token, fixed, paged), record| match record.suffix_framing() {
+        |(escaped, token, fixed, paged), record| match &record.suffix_framing {
             Some(crate::native::CatiaEntitySuffixFraming::EscapedWord(_)) => {
                 (escaped + 1, token, fixed, paged)
             }
@@ -1962,132 +1349,10 @@ fn finish_decode(
             None => (escaped, token, fixed, paged),
         },
     );
-    let scalar_entity_suffix_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.suffix_value().is_some_and(|value| {
-                matches!(
-                    value.payload,
-                    crate::native::CatiaEntitySuffixPayload::Evaluation {
-                        evaluation: crate::native::CatiaEntityEvaluation::Scalar { .. }
-                            | crate::native::CatiaEntityEvaluation::UnitLiteral
-                            | crate::native::CatiaEntityEvaluation::ZeroLiteral,
-                        ..
-                    }
-                )
-            })
-        })
-        .count();
-    let unset_entity_suffix_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.suffix_value().is_some_and(|value| {
-                matches!(
-                    value.payload,
-                    crate::native::CatiaEntitySuffixPayload::Evaluation {
-                        evaluation: crate::native::CatiaEntityEvaluation::Unset,
-                        ..
-                    }
-                )
-            })
-        })
-        .count();
-    let (control_e8_entity_suffix_value_count, control_e9_entity_suffix_value_count) = native
-        .entity_records
-        .iter()
-        .fold((0, 0), |(e8, e9), record| {
-            match record.suffix_value().map(|value| &value.payload) {
-                Some(crate::native::CatiaEntitySuffixPayload::ControlE9) => (e8, e9 + 1),
-                _ => (e8, e9),
-            }
-        });
-    let control_entity_suffix_value_count =
-        control_e8_entity_suffix_value_count + control_e9_entity_suffix_value_count;
-    let separator_entity_suffix_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.suffix_value().is_some_and(|value| {
-                matches!(
-                    value.payload,
-                    crate::native::CatiaEntitySuffixPayload::Separator37
-                )
-            })
-        })
-        .count();
-    let atom_entity_suffix_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.suffix_value().is_some_and(|value| {
-                matches!(
-                    value.payload,
-                    crate::native::CatiaEntitySuffixPayload::Atom { .. }
-                )
-            })
-        })
-        .count();
-    let (
-        schema_selected_atom_entity_suffix_value_count,
-        schema_selected_evaluation_entity_suffix_value_count,
-        schema_selected_control_entity_suffix_value_count,
-        schema_selected_separator_entity_suffix_value_count,
-        schema_selected_schema_entity_suffix_value_count,
-    ) = native.entity_records.iter().fold(
-        (0, 0, 0, 0, 0),
-        |(atoms, evaluations, controls, separators, schemas), record| {
-            let Some(crate::native::CatiaEntitySuffixPayload::SchemaSelected { value, .. }) =
-                record.suffix_value().map(|suffix| &suffix.payload)
-            else {
-                return (atoms, evaluations, controls, separators, schemas);
-            };
-            match value {
-                crate::native::CatiaEntitySuffixSelectedValue::Atom { .. } => {
-                    (atoms + 1, evaluations, controls, separators, schemas)
-                }
-                crate::native::CatiaEntitySuffixSelectedValue::Evaluation { .. } => {
-                    (atoms, evaluations + 1, controls, separators, schemas)
-                }
-                crate::native::CatiaEntitySuffixSelectedValue::Separator37 => {
-                    (atoms, evaluations, controls, separators + 1, schemas)
-                }
-                crate::native::CatiaEntitySuffixSelectedValue::SchemaSelector { .. } => {
-                    (atoms, evaluations, controls, separators, schemas + 1)
-                }
-            }
-        },
-    );
-    let schema_selected_entity_suffix_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| record.suffix_schema_selection.is_some())
-        .count();
-    let wide_prefix_entity_suffix_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record
-                .suffix_value()
-                .as_ref()
-                .is_some_and(|value| value.prefix_atom_widths.iter().any(|width| *width > 1))
-        })
-        .count();
     let unresolved_design_owner_count = native
         .design_objects
         .iter()
         .filter(|object| object.owner_record.is_none())
-        .count();
-    let object_records_by_id = (native
-        .object_graphs
-        .iter()
-        .flat_map(|graph| &graph.records)
-        .map(|record| (record.id.as_str(), record)))
-    .collect::<std::collections::HashMap<_, _>>();
-    let unassigned_owner_slot_count = object_records_by_id
-        .values()
-        .filter(|record| record.has_unassigned_owner())
         .count();
     let structurally_owned_records = (native
         .design_objects
@@ -2096,74 +1361,6 @@ fn finish_decode(
         .flat_map(|object| object.fields.iter().map(String::as_str)))
     .map(str::to_owned)
     .collect::<std::collections::HashSet<String>>();
-    let structurally_owned_definition_chain_value_count = native
-        .design_objects
-        .iter()
-        .filter(|object| object.owner_record.is_some())
-        .map(|object| object.definition_chain_values.len())
-        .sum::<usize>();
-    let structurally_owned_definition_chain_value_ids = (native
-        .design_objects
-        .iter()
-        .filter(|object| object.owner_record.is_some())
-        .flat_map(|object| object.definition_chain_values.iter().map(String::as_str)))
-    .collect::<std::collections::HashSet<_>>();
-    let unowned_definition_chain_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.definition_chain_value().is_some()
-                && !structurally_owned_definition_chain_value_ids.contains(record.id.as_str())
-        })
-        .count();
-    let unassigned_definition_chain_value_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.definition_chain_value().is_some()
-                && object_records_by_id
-                    .get(record.object_record.as_str())
-                    .is_some_and(|record| record.has_unassigned_owner())
-        })
-        .count();
-    let structurally_owned_definition_chain_evaluation_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.definition_chain_value().is_some_and(|value| {
-                matches!(
-                    &value.value,
-                    crate::native::CatiaEntitySuffixSchemaValue::Evaluation { .. }
-                )
-            }) && structurally_owned_records.contains(&record.object_record)
-        })
-        .count();
-    let unowned_definition_chain_evaluation_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.definition_chain_value().is_some_and(|value| {
-                matches!(
-                    &value.value,
-                    crate::native::CatiaEntitySuffixSchemaValue::Evaluation { .. }
-                )
-            }) && !structurally_owned_records.contains(&record.object_record)
-        })
-        .count();
-    let unassigned_definition_chain_evaluation_count = native
-        .entity_records
-        .iter()
-        .filter(|record| {
-            record.definition_chain_value().is_some_and(|value| {
-                matches!(
-                    &value.value,
-                    crate::native::CatiaEntitySuffixSchemaValue::Evaluation { .. }
-                )
-            }) && object_records_by_id
-                .get(record.object_record.as_str())
-                .is_some_and(|record| record.has_unassigned_owner())
-        })
-        .count();
     let transferred_formula_design_records = (formula_transfer
         .consumed_object_records
         .intersection(&structurally_owned_records)
@@ -2184,7 +1381,6 @@ fn finish_decode(
     .collect::<std::collections::HashSet<String>>();
     let transferred_design_records = (transferred_formula_design_records
         .union(&transferred_design_feature_records)
-        .chain(transferred_constraint_range_records.intersection(&structurally_owned_records))
         .map(String::as_str))
     .map(str::to_owned)
     .collect::<std::collections::HashSet<String>>();
@@ -2230,22 +1426,6 @@ fn finish_decode(
         })
         .count();
     for (key, count) in [
-        (
-            crate::coverage::DECODED_APPEARANCE_PACKET_COUNT,
-            appearance_transfer.decoded_packets(),
-        ),
-        (
-            crate::coverage::UNRESOLVED_APPEARANCE_PACKET_COUNT,
-            appearance_transfer.unresolved_packets(),
-        ),
-        (
-            crate::coverage::TRANSFERRED_APPEARANCE_ASSET_COUNT,
-            appearance_transfer.emitted_assets,
-        ),
-        (
-            crate::coverage::TRANSFERRED_APPEARANCE_BINDING_COUNT,
-            appearance_transfer.emitted_bindings,
-        ),
         (
             crate::coverage::DECODED_CONSOLIDATED_CIRCLE_COUNT,
             native.consolidated_circles.len(),
@@ -2638,7 +1818,10 @@ fn finish_decode(
             crate::coverage::DECODED_OBJECT_GRAPH_COUNT,
             native.object_graphs.len(),
         ),
-        (crate::coverage::DECODED_OBJECT_RECORD_COUNT, object_record_count),
+        (
+            crate::coverage::DECODED_OBJECT_RECORD_COUNT,
+            object_record_count,
+        ),
         (
             crate::coverage::MODELING_OBJECT_GRAPH_COUNT,
             modeling_graph_scope.graph_count(native.object_graphs.len()),
@@ -2680,18 +1863,13 @@ fn finish_decode(
             unresolved_object_record_reference_count,
         ),
         (
-            crate::coverage::DECODED_REPEATED_REFERENCE_SUFFIX_COUNT,
-            repeated_reference_suffix_count,
-        ),
-        (
-            crate::coverage::DECODED_REPEATED_REFERENCE_SCHEMA_SELECTION_COUNT,
-            repeated_reference_schema_selection_count,
-        ),
-        (
             crate::coverage::DECODED_DESIGN_OBJECT_COUNT,
             native.design_objects.len(),
         ),
-        (crate::coverage::DECODED_DESIGN_FIELD_COUNT, design_field_count),
+        (
+            crate::coverage::DECODED_DESIGN_FIELD_COUNT,
+            design_field_count,
+        ),
         (
             crate::coverage::CLASSIFIED_DESIGN_OBJECT_COUNT,
             classified_design_object_count,
@@ -2793,10 +1971,6 @@ fn finish_decode(
             legacy_schema_identifier_count,
         ),
         (
-            crate::coverage::DECODED_LEGACY_EVALUATED_VALUE_NAME_COUNT,
-            legacy_evaluated_value_name_count,
-        ),
-        (
             crate::coverage::DECODED_LEGACY_IDENTITY_LEAD_81_COUNT,
             legacy_identity_lead_81_count,
         ),
@@ -2813,44 +1987,24 @@ fn finish_decode(
             legacy_identity_lead_fd_count,
         ),
         (
+            crate::coverage::DECODED_LEGACY_FIELD_COUNT,
+            legacy_field_count,
+        ),
+        (
             crate::coverage::DECODED_LEGACY_TEXT_FIELD_COUNT,
             legacy_text_field_count,
         ),
         (
-            crate::coverage::DECODED_LEGACY_E3_ROLE_TAIL_TEXT_FIELD_COUNT,
-            legacy_e3_role_tail_text_field_count,
+            crate::coverage::DECODED_LEGACY_TYPED_VALUE_COUNT,
+            legacy_typed_value_count,
         ),
         (
-            crate::coverage::DECODED_LEGACY_ROLE_SELECTOR_COUNT,
-            legacy_role_selector_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_SELECTED_ROLE_COUNT,
-            legacy_selected_role_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_ROLE_FIELD_BINDING_COUNT,
-            legacy_role_field_binding_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_ROLE_TEXT_FIELD_COUNT,
-            legacy_role_text_field_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_SCHEMA_FIELD_COUNT,
-            legacy_schema_field_count,
+            crate::coverage::DECODED_LEGACY_NAMED_VALUE_COUNT,
+            legacy_named_value_count,
         ),
         (
             crate::coverage::DECODED_LEGACY_RELATION_COUNT,
             legacy_relation_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_PARAMETER_RELATION_COUNT,
-            legacy_parameter_relation_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_SYNCHRONOUS_STATE_COUNT,
-            legacy_synchronous_state_count,
         ),
         (
             crate::coverage::DECODED_LEGACY_SYNCHRONOUS_RELATION_COUNT,
@@ -2859,38 +2013,6 @@ fn finish_decode(
         (
             crate::coverage::DECODED_LEGACY_ASYNCHRONOUS_RELATION_COUNT,
             legacy_asynchronous_relation_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_TYPE_DESCRIPTOR_COUNT,
-            legacy_type_descriptor_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_LITERAL_TYPE_DESCRIPTOR_COUNT,
-            legacy_literal_type_descriptor_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_SCALAR_VALUE_COUNT,
-            legacy_scalar_value_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_NAMED_SCALAR_VALUE_COUNT,
-            legacy_named_scalar_value_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_STRING_VALUE_COUNT,
-            legacy_string_value_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_NAMED_STRING_VALUE_COUNT,
-            legacy_named_string_value_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_INTEGER_VALUE_COUNT,
-            legacy_integer_value_count,
-        ),
-        (
-            crate::coverage::DECODED_LEGACY_NAMED_INTEGER_VALUE_COUNT,
-            legacy_named_integer_value_count,
         ),
         (
             crate::coverage::DECODED_DEFINITION_SCHEMA_SELECTION_COUNT,
@@ -2925,44 +2047,12 @@ fn finish_decode(
             reference_signature_prefix_atom_35_count,
         ),
         (
-            crate::coverage::DECODED_REFERENCE_SIGNATURE_COHORT_COUNT,
-            reference_signature_cohort_count,
-        ),
-        (
-            crate::coverage::DECODED_MULTI_MEMBER_REFERENCE_SIGNATURE_COHORT_COUNT,
-            multi_member_reference_signature_cohort_count,
-        ),
-        (
-            crate::coverage::DECODED_REFERENCE_SIGNATURE_COHORT_MEMBER_COUNT,
-            reference_signature_cohort_member_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_SELECTED_REFERENCE_SIGNATURE_COHORT_COUNT,
-            schema_selected_reference_signature_cohort_count,
-        ),
-        (
             crate::coverage::DECODED_REFERENCE_SIGNATURE_INSTRUCTION_COUNT,
             reference_signature_instruction_count,
         ),
         (
             crate::coverage::DECODED_REFERENCE_SIGNATURE_TOKEN_COUNT,
             reference_signature_token_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_REFERENCE_SIGNATURE_ENTITY_COUNT,
-            resolved_reference_signature_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_REFERENCE_SIGNATURE_ENTITY_COUNT,
-            null_reference_signature_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_UNRESOLVED_REFERENCE_SIGNATURE_ENTITY_COUNT,
-            unresolved_reference_signature_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_REFERENCE_SIGNATURE_ENTITY_COUNT,
-            classified_reference_signature_entity_count,
         ),
         (
             crate::coverage::DECODED_COMPACT_ENTITY_VALUE_PACKET_COUNT,
@@ -2975,22 +2065,6 @@ fn finish_decode(
         (
             crate::coverage::DECODED_RELATION_EXPRESSION_COUNT,
             relation_expression_count,
-        ),
-        (
-            crate::coverage::DECODED_PLACEHOLDER_STATE_RELATION_EXPRESSION_COUNT,
-            placeholder_state_relation_expression_count,
-        ),
-        (
-            crate::coverage::DECODED_PARSER_VERSION_RELATION_EXPRESSION_COUNT,
-            parser_version_relation_expression_count,
-        ),
-        (
-            crate::coverage::DECODED_BOOLEAN_PARSER_VERSION_RELATION_EXPRESSION_COUNT,
-            boolean_parser_version_relation_expression_count,
-        ),
-        (
-            crate::coverage::DECODED_OPENED_BOOLEAN_PARSER_VERSION_RELATION_EXPRESSION_COUNT,
-            opened_boolean_parser_version_relation_expression_count,
         ),
         (
             crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT,
@@ -3009,473 +2083,8 @@ fn finish_decode(
             formula_referenced_relation_expression_count,
         ),
         (
-            crate::coverage::DECODED_PROGRAM_REFERENCED_RELATION_EXPRESSION_COUNT,
-            program_referenced_relation_expression_count,
-        ),
-        (
-            crate::coverage::DECODED_RELATION_PROGRAM_INSTANCE_COUNT,
-            relation_program_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_RELATION_PROGRAM_OUTPUT_COUNT,
-            relation_program_output_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_RELATION_PROGRAM_OUTPUT_COUNT,
-            resolved_relation_program_output_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_RELATION_PROGRAM_OUTPUT_COUNT,
-            null_relation_program_output_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_RELATION_PROGRAM_OUTPUT_COUNT,
-            unresolved_relation_program_output_count,
-        ),
-        (
-            crate::coverage::DECODED_RELATION_PROGRAM_REFERENCE_INCIDENCE_COUNT,
-            relation_program_reference_incidence_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_RELATION_PROGRAM_REFERENCE_INCIDENCE_COUNT,
-            resolved_relation_program_reference_incidence_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_RELATION_PROGRAM_REFERENCE_INCIDENCE_COUNT,
-            null_relation_program_reference_incidence_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_RELATION_PROGRAM_REFERENCE_INCIDENCE_COUNT,
-            unresolved_relation_program_reference_incidence_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_RELATION_PROGRAM_REFERENCE_INCIDENCE_COUNT,
-            classified_relation_program_reference_incidence_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_RELATION_PROGRAM_REFERENCE_INCIDENCE_COUNT,
-            relation_program_reference_incidence_count
-                - classified_relation_program_reference_incidence_count,
-        ),
-        (
-            crate::coverage::DECODED_LEAD12_RELATION_PROGRAM_INSTANCE_COUNT,
-            lead12_relation_program_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_LEAD54_RELATION_PROGRAM_INSTANCE_COUNT,
-            lead54_relation_program_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_LEAD12_RELATION_PROGRAM_CONTEXT_ENTITY_COUNT,
-            resolved_lead12_relation_program_context_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_LEAD12_RELATION_PROGRAM_CONTEXT_ENTITY_COUNT,
-            null_lead12_relation_program_context_entity_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_LEAD12_RELATION_PROGRAM_CONTEXT_ENTITY_COUNT,
-            unresolved_lead12_relation_program_context_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_LEAD12_RELATION_PROGRAM_PARAMOUT_CONTEXT_ENTITY_COUNT,
-            lead12_relation_program_paramout_context_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_OTHER_LEAD12_RELATION_PROGRAM_CONTEXT_CLASS_COUNT,
-            other_lead12_relation_program_context_class_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_LEAD12_RELATION_PROGRAM_CONTEXT_ENTITY_COUNT,
-            unclassified_lead12_relation_program_context_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_LEAD54_RELATION_PROGRAM_TRAILING_ENTITY_COUNT,
-            resolved_lead54_relation_program_trailing_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_LEAD54_RELATION_PROGRAM_TRAILING_ENTITY_COUNT,
-            null_lead54_relation_program_trailing_entity_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_LEAD54_RELATION_PROGRAM_TRAILING_ENTITY_COUNT,
-            unresolved_lead54_relation_program_trailing_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_RELATION_PROGRAM_INSTANCE_COUNT,
-            resolved_relation_program_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_RELATION_PROGRAM_INSTANCE_COUNT,
-            null_relation_program_instance_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_RELATION_PROGRAM_INSTANCE_COUNT,
-            unresolved_relation_program_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_RELATION_PROGRAM_REPEATED_REFERENCE_COUNT,
-            resolved_relation_program_repeated_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_RELATION_PROGRAM_REPEATED_REFERENCE_COUNT,
-            null_relation_program_repeated_reference_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_RELATION_PROGRAM_REPEATED_REFERENCE_COUNT,
-            unresolved_relation_program_repeated_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_RELATION_PROGRAM_ENTITY_COUNT,
-            classified_relation_program_entity_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_RELATION_PROGRAM_ENTITY_COUNT,
-            relation_program_instance_count - classified_relation_program_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_RELATION_PROGRAM_REPEATED_ENTITY_COUNT,
-            classified_relation_program_repeated_entity_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_RELATION_PROGRAM_REPEATED_ENTITY_COUNT,
-            relation_program_instance_count - classified_relation_program_repeated_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_RELATION_EXPRESSION_PROGRAM_INSTANCE_COUNT,
-            relation_expression_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_OTHER_RELATION_PROGRAM_INSTANCE_COUNT,
-            other_relation_program_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_TYPED_RELATION_PROGRAM_INSTANCE_COUNT,
-            typed_relation_program_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_RELATION_PROGRAM_INPUT_INSTANCE_COUNT,
-            resolved_relation_program_input_instance_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_RELATION_PROGRAM_INPUT_INSTANCE_COUNT,
-            unresolved_relation_program_input_instance_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_RELATION_PROGRAM_INPUT_COUNT,
-            resolved_relation_program_input_count,
-        ),
-        (
-            crate::coverage::DECODED_DISTINCT_RELATION_PROGRAM_INPUT_ENTITY_COUNT,
-            distinct_relation_program_input_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_RELATION_PROGRAM_PARAMETER_DEPENDENCY_COUNT,
-            relation_program_parameter_dependency_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_RELATION_PROGRAM_PARAMETER_DEPENDENCY_COUNT,
-            resolved_relation_program_parameter_dependency_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_RELATION_PROGRAM_PARAMETER_DEPENDENCY_COUNT,
-            unresolved_relation_program_parameter_dependency_count,
-        ),
-        (
-            crate::coverage::AMBIGUOUS_RELATION_PROGRAM_PARAMETER_DEPENDENCY_COUNT,
-            ambiguous_relation_program_parameter_dependency_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_CONFIGURATION_RECORD_COUNT,
-            schema_configuration_record_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_CONFIGURATION_SELECTOR_COUNT,
-            schema_configuration_record_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_SCHEMA_CONFIGURATION_ENTITY_REFERENCE_COUNT,
-            resolved_schema_configuration_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_SCHEMA_CONFIGURATION_ENTITY_REFERENCE_COUNT,
-            null_schema_configuration_reference_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_SCHEMA_CONFIGURATION_ENTITY_REFERENCE_COUNT,
-            unresolved_schema_configuration_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_SCHEMA_CONFIGURATION_ENTITY_REFERENCE_COUNT,
-            classified_schema_configuration_entity_reference_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_SCHEMA_CONFIGURATION_ENTITY_REFERENCE_COUNT,
-            schema_configuration_record_count
-                - classified_schema_configuration_entity_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_CONFIGURATION_ROW_LINK_COUNT,
-            schema_configuration_row_link_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_SCHEMA_CONFIGURATION_ROW_CLASS_COUNT,
-            resolved_schema_configuration_row_class_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_SCHEMA_CONFIGURATION_ROW_CLASS_COUNT,
-            null_schema_configuration_row_class_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_SCHEMA_CONFIGURATION_ROW_CLASS_COUNT,
-            schema_configuration_row_link_count
-                - resolved_schema_configuration_row_class_count
-                - null_schema_configuration_row_class_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_SCHEMA_CONFIGURATION_ROW_SUCCESSOR_COUNT,
-            resolved_schema_configuration_row_successor_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_SCHEMA_CONFIGURATION_ROW_SUCCESSOR_COUNT,
-            null_schema_configuration_row_successor_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_SCHEMA_CONFIGURATION_ROW_SUCCESSOR_COUNT,
-            schema_configuration_row_link_count
-                - resolved_schema_configuration_row_successor_count
-                - null_schema_configuration_row_successor_count,
-        ),
-        (
-            crate::coverage::DECODED_COMPLETE_SCHEMA_CONFIGURATION_ROW_CHAIN_COUNT,
-            complete_schema_configuration_row_chain_count,
-        ),
-        (
-            crate::coverage::DECODED_ORDERED_SCHEMA_CONFIGURATION_ROW_LINK_COUNT,
-            ordered_schema_configuration_row_link_count,
-        ),
-        (
-            crate::coverage::DECODED_RESOLVED_SCHEMA_CONFIGURATION_ROW_CHAIN_TERMINAL_COUNT,
-            resolved_schema_configuration_row_chain_terminal_count,
-        ),
-        (
-            crate::coverage::DECODED_NULL_SCHEMA_CONFIGURATION_ROW_CHAIN_TERMINAL_COUNT,
-            null_schema_configuration_row_chain_terminal_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_SCHEMA_CONFIGURATION_ROW_CHAIN_TERMINAL_COUNT,
-            unresolved_schema_configuration_row_chain_terminal_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_SCHEMA_CONFIGURATION_ROW_CHAIN_TERMINAL_COUNT,
-            classified_schema_configuration_row_chain_terminal_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_SCHEMA_CONFIGURATION_ROW_CHAIN_TERMINAL_COUNT,
-            complete_schema_configuration_row_chain_count
-                - classified_schema_configuration_row_chain_terminal_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_SCHEMA_CONFIGURATION_ROW_ORDER_COUNT,
-            unordered_schema_configuration_row_link_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_CONFIGURATION_ROW_INTERVENING_ENTITY_COUNT,
-            schema_configuration_row_intervening_entity_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_CONFIGURATION_ROW_SOURCE_INTERVAL_CHAIN_COUNT,
-            schema_configuration_row_source_interval_chain_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_CONFIGURATION_ROW_INTERVENING_SCHEMA_CONFIGURATION_COUNT,
-            schema_configuration_row_intervening_schema_configuration_count,
-        ),
-        (
-            crate::coverage::DECODED_INSTANCED_RELATION_EXPRESSION_COUNT,
-            instanced_relation_expression_count,
-        ),
-        (
             crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT,
             unreferenced_relation_expression_count,
-        ),
-        (
-            crate::coverage::DECODED_PARAMETER_VALUE_COUNT,
-            parameter_value_count,
-        ),
-        (crate::coverage::DECODED_RANGE_INTERVAL_COUNT, range_interval_count),
-        (
-            crate::coverage::DECODED_RANGE_INTERVAL_NO_SLOT_COUNT,
-            range_interval_no_slot_count,
-        ),
-        (
-            crate::coverage::DECODED_RANGE_INTERVAL_NOMINAL_COUNT,
-            range_interval_nominal_count,
-        ),
-        (
-            crate::coverage::DECODED_RANGE_INTERVAL_FINITE_SLOT_COUNT,
-            range_interval_finite_slot_count,
-        ),
-        (
-            crate::coverage::DECODED_RANGE_INTERVAL_UNSET_SLOT_COUNT,
-            range_interval_unset_slot_count,
-        ),
-        (
-            crate::coverage::DECODED_RANGE_INTERVAL_INCOMING_REFERENCE_COUNT,
-            range_interval_incoming_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_RANGE_INTERVAL_INCOMING_PAYLOAD_REFERENCE_COUNT,
-            range_interval_incoming_payload_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_RANGE_INTERVAL_INCOMING_STORAGE_REFERENCE_COUNT,
-            range_interval_incoming_storage_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_RANGE_INTERVAL_SOURCE_ENTITY_COUNT,
-            classified_range_interval_source_entity_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_RANGE_INTERVAL_SOURCE_ENTITY_COUNT,
-            range_interval_incoming_reference_count - classified_range_interval_source_entity_count,
-        ),
-        (
-            crate::coverage::UNREFERENCED_RANGE_INTERVAL_COUNT,
-            unreferenced_range_interval_count,
-        ),
-        (
-            crate::coverage::UNIQUELY_REFERENCED_RANGE_INTERVAL_COUNT,
-            uniquely_referenced_range_interval_count,
-        ),
-        (
-            crate::coverage::MULTIPLY_REFERENCED_RANGE_INTERVAL_COUNT,
-            multiply_referenced_range_interval_count,
-        ),
-        (
-            crate::coverage::DECODED_CONSTRAINT_RANGE_COUNT,
-            constraint_range_count,
-        ),
-        (
-            crate::coverage::DECODED_DIMENSION_CONSTRAINT_RANGE_COUNT,
-            dimension_constraint_range_count,
-        ),
-        (
-            crate::coverage::DECODED_COMPLEX_CONSTRAINT_RANGE_COUNT,
-            complex_constraint_range_count,
-        ),
-        (
-            crate::coverage::DECODED_EVALUATED_CONSTRAINT_RANGE_COUNT,
-            evaluated_constraint_range_count,
-        ),
-        (
-            crate::coverage::DECODED_UNSET_CONSTRAINT_RANGE_COUNT,
-            unset_constraint_range_count,
-        ),
-        (
-            crate::coverage::DECODED_CONSTRAINT_RANGE_INCOMING_REFERENCE_COUNT,
-            constraint_range_incoming_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_CONSTRAINT_RANGE_INCOMING_PAYLOAD_REFERENCE_COUNT,
-            constraint_range_incoming_payload_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_CONSTRAINT_RANGE_INCOMING_STORAGE_REFERENCE_COUNT,
-            constraint_range_incoming_storage_reference_count,
-        ),
-        (
-            crate::coverage::DECODED_CLASSIFIED_CONSTRAINT_RANGE_SOURCE_ENTITY_COUNT,
-            classified_constraint_range_source_entity_count,
-        ),
-        (
-            crate::coverage::UNCLASSIFIED_CONSTRAINT_RANGE_SOURCE_ENTITY_COUNT,
-            constraint_range_incoming_reference_count
-                - classified_constraint_range_source_entity_count,
-        ),
-        (
-            crate::coverage::UNREFERENCED_CONSTRAINT_RANGE_COUNT,
-            unreferenced_constraint_range_count,
-        ),
-        (
-            crate::coverage::UNIQUELY_REFERENCED_CONSTRAINT_RANGE_COUNT,
-            uniquely_referenced_constraint_range_count,
-        ),
-        (
-            crate::coverage::MULTIPLY_REFERENCED_CONSTRAINT_RANGE_COUNT,
-            multiply_referenced_constraint_range_count,
-        ),
-        (
-            crate::coverage::DECODED_DEFINITION_VALUE_COUNT,
-            definition_value_count,
-        ),
-        (
-            crate::coverage::DECODED_OWNED_DEFINITION_VALUE_COUNT,
-            owned_definition_value_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_DEFINITION_VALUE_OWNER_COUNT,
-            unowned_definition_value_count,
-        ),
-        (
-            crate::coverage::DECODED_DEFINITION_CHAIN_VALUE_COUNT,
-            definition_chain_value_count,
-        ),
-        (
-            crate::coverage::DECODED_STRUCTURALLY_OWNED_DEFINITION_CHAIN_VALUE_COUNT,
-            structurally_owned_definition_chain_value_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_DEFINITION_CHAIN_VALUE_OWNER_COUNT,
-            unowned_definition_chain_value_count,
-        ),
-        (
-            crate::coverage::DECODED_UNASSIGNED_DEFINITION_CHAIN_VALUE_COUNT,
-            unassigned_definition_chain_value_count,
-        ),
-        (
-            crate::coverage::DECODED_DEFINITION_CHAIN_EVALUATION_COUNT,
-            definition_chain_evaluation_count,
-        ),
-        (
-            crate::coverage::DECODED_EVALUATED_DEFINITION_CHAIN_COUNT,
-            evaluated_definition_chain_count,
-        ),
-        (
-            crate::coverage::DECODED_UNSET_DEFINITION_CHAIN_COUNT,
-            unset_definition_chain_count,
-        ),
-        (
-            crate::coverage::DECODED_DEFINITION_CHAIN_ATOM_COUNT,
-            definition_chain_atom_count,
-        ),
-        (
-            crate::coverage::DECODED_DEFINITION_CHAIN_CONTROL_COUNT,
-            definition_chain_control_count,
-        ),
-        (
-            crate::coverage::DECODED_DEFINITION_CHAIN_SEPARATOR_COUNT,
-            definition_chain_separator_count,
-        ),
-        (
-            crate::coverage::DECODED_DEFINITION_CHAIN_SCHEMA_SELECTOR_COUNT,
-            definition_chain_schema_selector_count,
-        ),
-        (
-            crate::coverage::DECODED_STRUCTURALLY_OWNED_DEFINITION_CHAIN_EVALUATION_COUNT,
-            structurally_owned_definition_chain_evaluation_count,
-        ),
-        (
-            crate::coverage::UNRESOLVED_DEFINITION_CHAIN_EVALUATION_OWNER_COUNT,
-            unowned_definition_chain_evaluation_count,
-        ),
-        (
-            crate::coverage::DECODED_UNASSIGNED_DEFINITION_CHAIN_EVALUATION_COUNT,
-            unassigned_definition_chain_evaluation_count,
-        ),
-        (
-            crate::coverage::DECODED_UNASSIGNED_OBJECT_OWNER_SLOT_COUNT,
-            unassigned_owner_slot_count,
         ),
         (
             crate::coverage::DECODED_FORMULA_RELATION_COUNT,
@@ -3535,10 +2144,6 @@ fn finish_decode(
             unresolved_formula_parameter_dependency_count,
         ),
         (
-            crate::coverage::AMBIGUOUS_FORMULA_PARAMETER_DEPENDENCY_COUNT,
-            ambiguous_formula_parameter_dependency_count,
-        ),
-        (
             crate::coverage::DECODED_ESCAPED_WORD_ENTITY_SUFFIX_COUNT,
             escaped_word_entity_suffix_count,
         ),
@@ -3555,62 +2160,6 @@ fn finish_decode(
             paged_atom_state_01_entity_suffix_count,
         ),
         (
-            crate::coverage::DECODED_SCALAR_ENTITY_SUFFIX_VALUE_COUNT,
-            scalar_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_UNSET_ENTITY_SUFFIX_VALUE_COUNT,
-            unset_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_CONTROL_ENTITY_SUFFIX_VALUE_COUNT,
-            control_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_CONTROL_E8_ENTITY_SUFFIX_VALUE_COUNT,
-            control_e8_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_CONTROL_E9_ENTITY_SUFFIX_VALUE_COUNT,
-            control_e9_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_SEPARATOR_ENTITY_SUFFIX_VALUE_COUNT,
-            separator_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_ATOM_ENTITY_SUFFIX_VALUE_COUNT,
-            atom_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_SELECTED_ATOM_ENTITY_SUFFIX_VALUE_COUNT,
-            schema_selected_atom_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_SELECTED_EVALUATION_ENTITY_SUFFIX_VALUE_COUNT,
-            schema_selected_evaluation_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_SELECTED_CONTROL_ENTITY_SUFFIX_VALUE_COUNT,
-            schema_selected_control_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_SELECTED_SEPARATOR_ENTITY_SUFFIX_VALUE_COUNT,
-            schema_selected_separator_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_SELECTED_SCHEMA_ENTITY_SUFFIX_VALUE_COUNT,
-            schema_selected_schema_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_SCHEMA_SELECTED_ENTITY_SUFFIX_VALUE_COUNT,
-            schema_selected_entity_suffix_value_count,
-        ),
-        (
-            crate::coverage::DECODED_WIDE_PREFIX_ENTITY_SUFFIX_VALUE_COUNT,
-            wide_prefix_entity_suffix_value_count,
-        ),
-        (
             crate::coverage::UNRESOLVED_DESIGN_OWNER_COUNT,
             unresolved_design_owner_count,
         ),
@@ -3618,7 +2167,10 @@ fn finish_decode(
             crate::coverage::DECODED_VALUE_BLOCK_COUNT,
             native.value_blocks.len(),
         ),
-        (crate::coverage::DECODED_VALUE_FIELD_COUNT, value_field_count),
+        (
+            crate::coverage::DECODED_VALUE_FIELD_COUNT,
+            value_field_count,
+        ),
         (
             crate::coverage::DECODED_VALUE_SCHEMA_SELECTION_COUNT,
             value_selection_count,
@@ -3632,28 +2184,12 @@ fn finish_decode(
             formula_transfer.parameters.len(),
         ),
         (
-            crate::coverage::TRANSFERRED_RELATION_PROGRAM_INPUT_PARAMETER_COUNT,
-            formula_transfer.relation_program_parameter_count,
-        ),
-        (
             crate::coverage::TRANSFERRED_LEGACY_PARAMETER_COUNT,
-            formula_transfer.legacy_parameter_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_LEGACY_SELECTOR_PARAMETER_COUNT,
-            formula_transfer.legacy_selector_parameter_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_LEGACY_FORMULA_COUNT,
-            formula_transfer.legacy_formula_count,
+            formula_transfer.legacy.parameters,
         ),
         (
             crate::coverage::TRANSFERRED_FORMULA_DESIGN_RECORD_COUNT,
             transferred_formula_design_records.len(),
-        ),
-        (
-            crate::coverage::TRANSFERRED_DEFINITION_CHAIN_PARAMETER_COUNT,
-            formula_transfer.definition_chain_parameter_count,
         ),
         (
             crate::coverage::TRANSFERRED_PRINCIPAL_PLANE_RECORD_COUNT,
@@ -3674,12 +2210,6 @@ fn finish_decode(
     ] {
         report.coverage.record(key, count);
     }
-    if transferred_pmi_dimension_count != 0 {
-        report.coverage.record(
-            crate::coverage::TRANSFERRED_PMI_DIMENSION_COUNT,
-            transferred_pmi_dimension_count,
-        );
-    }
     let owned_bodies_complete = !ir.geometry.bodies.is_empty()
         && ir.geometry.bodies.iter().all(|body| {
             body.id.as_str().starts_with("catia:owned-patch:")
@@ -3691,7 +2221,9 @@ fn finish_decode(
                 "topology.b5-graph-unclosed" | "topology.owned-patch-subset"
             )
         });
-    let untransferred_line_profile_count = if owned_bodies_complete {
+    // The line records of a product are the carriers of its connectors.
+    let is_product = scan.document_kind == crate::container::V5DocumentKind::CatProduct;
+    let untransferred_line_profile_count = if owned_bodies_complete || is_product {
         0
     } else {
         native
@@ -3837,7 +2369,19 @@ fn finish_decode(
                 native.zero_entity_oriented_use_pairs.len(),
             )));
     }
-    if modeling_scope_is_unresolved {
+    // A product has no part design. The reader of its structure gives the
+    // graph or the run that has its design.
+    let reads_product = structure.is_some()
+        && native.object_graphs.iter().all(|graph| {
+            let container = graph.outer_container.as_ref();
+            container.is_none_or(|container| container.class_name != "CATPrtCont")
+        });
+    if reads_product {
+        report
+            .losses
+            .extend(crate::product::application_data_loss(&native));
+    }
+    if modeling_scope_is_unresolved && !reads_product {
         report.losses.push(
             (CatiaLossCode::HistoryModelingScopeUnresolved).note(format!(
                 "CATIA outer declarations do not unambiguously select one object graph physically \
@@ -3849,47 +2393,217 @@ fn finish_decode(
             )),
         );
     }
-    if formula_transfer.native_only_definition_chain_count != 0 {
+    if formula_transfer.untransferred_formula_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryDefinitionChainsRetained.note(format!(
-                "{native_data} {} typed two-definition value chain(s) that no formula \
-                 input selects; their catalog selectors declare no parameter name, so no neutral \
-                 parameter transfers.",
-                formula_transfer.native_only_definition_chain_count
+            .push(CatiaLossCode::HistoryFormulasUntransferred.note(format!(
+                "{} formula(s) do not transfer, because their text has no reading, their \
+                 expression does not reproduce the stored value of their output, or a record \
+                 states no single input or output. Each output with a stored value transfers as a \
+                 parameter without an expression.",
+                formula_transfer.untransferred_formula_count
             )));
     }
-    let literal_range_nominal_count = native
-        .entity_records
+    if formula_transfer.external_formula_count
+        + formula_transfer.external_relation_count
+        + formula_transfer.external_parameter_count
+        != 0
+    {
+        report.losses.push(
+            CatiaLossCode::HistoryExternalParameterUnlinked.note(format!(
+                "{} formula(s) read or drive a parameter of another document and do not transfer. \
+                 {} other relation(s) name a parameter of another document and have no link to \
+                 it. {} value(s) repeat a parameter of another document and transfer as stored, \
+                 without the link.",
+                formula_transfer.external_formula_count,
+                formula_transfer.external_relation_count,
+                formula_transfer.external_parameter_count
+            )),
+        );
+    }
+    if formula_transfer.inactive_formula_count != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::HistoryFormulasInactive.note(format!(
+                "{} inactive formula(s) do not transfer. They do not drive their outputs, which \
+                 transfer with their stored values.",
+                formula_transfer.inactive_formula_count
+            )));
+    }
+    if formula_transfer.unchecked_formula_count != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::HistoryFormulasUnchecked.note(format!(
+                "{} formula(s) transfer without a check against the stored value of their output, \
+                 because an operand has no read value or a function has no neutral form.",
+                formula_transfer.unchecked_formula_count
+            )));
+    }
+    if formula_transfer.assumed_unit_count != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::HistoryParameterUnitAssumed.note(format!(
+                "{} parameter(s) of an area, volume, mass, or density type transfer with their \
+                 stored numbers read in units of the metre and the kilogram.",
+                formula_transfer.assumed_unit_count
+            )));
+    }
+    report.losses.extend(knowledge_losses(&formula_transfer));
+    if formula_transfer.unread_value_count != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::HistoryParameterValueUnread.note(format!(
+                "{} parameter(s) transfer without a value, because their stored value has no \
+                 reading.",
+                formula_transfer.unread_value_count
+            )));
+    }
+    let unread_parameters =
+        formula_transfer.unread_set_member_count + formula_transfer.legacy.unread;
+    if unread_parameters != 0 {
+        let count = u64_from_index(unread_parameters);
+        report.losses.push(
+            CatiaLossCode::HistoryParameterValueUnread
+                .note(format!(
+                    "{count} parameter-set member(s) or legacy inline value(s) do not transfer \
+                     because their stored value has no reading or is not finite."
+                ))
+                .with_count(count),
+        );
+    }
+    if unresolved_object_record_count != 0 {
+        report.losses.push((CatiaLossCode::HistoryObjectRecordsUnresolved).note(format!(
+            "{native_data} {} design object(s), {design_field_count} grouped field(s), {object_record_count} object-graph field record(s), {object_record_reference_count} payload reference(s), comprising {resolved_object_record_reference_count} resolved, {null_object_record_reference_count} null, and {unresolved_object_record_reference_count} unresolved identities, {entity_value_field_count} entity-value field(s), {entity_value_schema_selection_count} entity-value schema selection(s), {numeric_entity_value_pair_count} complete numeric entity-value pair(s), {reference_signature_count} complete reference-signature packet(s) containing {reference_signature_token_count} descriptor token(s), {numeric_entity_value_packet_count} embedded numeric entity-value packet(s), {compact_entity_value_packet_count} compact value packet(s), {layout_entity_value_packet_count} layout-bearing value packet(s), {e9_scalar_entity_value_packet_count} E9 scalar packet(s), {escaped_word_entity_suffix_count} escaped-word entity suffix(es), {token_8149_entity_suffix_count} standalone 8149 suffix token(s), {fixed_fe_f6_entity_suffix_count} fixed FE-F6 suffix frame(s), {paged_atom_state_01_entity_suffix_count} paged-atom state-01 suffix(es), {relation_expression_count} complete relation expression(s), {formula_relation_count} complete formula relation(s), comprising {resolved_formula_output_count} resolved, {null_formula_output_count} null, and {unresolved_formula_output_count} unresolved output identities, {formula_parameter_dependency_count} formula parameter symbol occurrence(s), comprising {resolved_formula_parameter_dependency_count} uniquely resolved and {unresolved_formula_parameter_dependency_count} unresolved, {definition_schema_selection_count} definition-schema selection(s), {design_object_owner_link_count} structural owner link(s), and {design_object_relation_count} exact outbound design-field relation occurrence(s), including {design_same_object_relation_count} within one design object, {design_reflexive_field_relation_count} reflexive field occurrence(s), and {design_unowned_field_relation_count} to fields without owner groups; {classified_design_object_count} design object(s) have class evidence and {unresolved_design_owner_count} owner identity or identities remain unresolved; {} typed parameter(s), {} exact formula, expression, or parameter field record(s), and {} exact principal-plane field record(s) transferred, while {unresolved_object_record_count} modeling-scope field record(s) across {unresolved_design_object_count} design object(s), neutral features with unresolved semantics, other parameters, sketch placement, geometry, profiles, constraints, configurations, and re-derivable history remain unresolved; {} sketch identity record(s) transfer.",
+            native.design_objects.len(),
+            formula_transfer.typed_parameter_count,
+            transferred_formula_design_records.len(),
+            transferred_principal_plane_records.len(),
+            design_feature_transfer.sketches().count(),
+        )));
+    }
+    let unrestated_run_count = native
+        .legacy_entity_runs
         .iter()
-        .filter(|record| {
-            record
-                .range_interval
-                .as_ref()
-                .is_some_and(|range| range.nominal.is_some())
-                && record.suffix_value().is_some_and(|suffix| {
-                    matches!(
-                        suffix.payload,
-                        crate::native::CatiaEntitySuffixPayload::Evaluation {
-                            evaluation: crate::native::CatiaEntityEvaluation::UnitLiteral
-                                | crate::native::CatiaEntityEvaluation::ZeroLiteral,
-                            ..
-                        }
-                    )
-                })
+        .filter(|run| {
+            !native
+                .object_graphs
+                .iter()
+                .any(|graph| graph.legacy_run == Some(run.catalog_offset))
         })
         .count();
-    if formula_transfer.literal_value_count != 0
-        || formula_transfer.contradicted_literal_count != 0
-        || literal_range_nominal_count != 0
-    {
-        report
-            .losses
-            .push(CatiaLossCode::HistoryParameterLiteralAssumed.note(format!(
-                "{} design parameter(s) and {literal_range_nominal_count} Range nominal(s) read a stored E7 or E8 literal as the value one or zero; {} formula output(s) whose evaluated expression contradicts that value keep no value.",
-                formula_transfer.literal_value_count, formula_transfer.contradicted_literal_count
-            )));
+    if unrestated_run_count != 0 && !reads_product {
+        report.losses.push((CatiaLossCode::HistoryLegacyRunsUnresolved).note(format!(
+            "{native_data} {} legacy design run(s) with {legacy_schema_program_count} complete compact schema program(s), containing {legacy_schema_identifier_count} complete identifier packet(s), and {legacy_entity_identity_count} source-ordered entity identity marker(s), comprising {legacy_identity_lead_81_count} lead-81, {legacy_identity_lead_82_count} lead-82, {legacy_identity_lead_83_count} lead-83, {legacy_identity_lead_84_count} lead-84, {legacy_identity_lead_e5_count} lead-E5, and {legacy_identity_lead_fd_count} lead-FD record(s), {legacy_field_count} schema field(s), including {legacy_text_field_count} text field(s), {legacy_relation_count} typed expression/signature pair(s), {legacy_synchronous_relation_count} synchronous and {legacy_asynchronous_relation_count} asynchronous update state(s), and {legacy_typed_value_count} typed value(s), including {legacy_named_value_count} named value(s); {} legacy parameter(s) transferred, while the relation owners and parameters of {unrestated_run_count} run(s) without an object graph remain unresolved.",
+            native.legacy_entity_runs.len(),
+            formula_transfer.legacy.parameters,
+        )));
     }
+    if formula_transfer.legacy.unitless != 0 {
+        report.losses.push(CatiaLossCode::HistoryLegacyInlineQuantityUnread.note(format!(
+            "{} legacy value(s) transfer as stored numbers; their roles or types do not establish a physical quantity.",
+            formula_transfer.legacy.unitless
+        )));
+    }
+    if formula_transfer.legacy.unnamed != 0 {
+        let count = u64_from_index(formula_transfer.legacy.unnamed);
+        report.losses.push(
+            CatiaLossCode::HistoryLegacyNamesUnresolved
+                .note(format!(
+                    "{count} legacy value(s) do not transfer; their names, identities, texts, or \
+                     values are absent or unreadable."
+                ))
+                .with_count(count),
+        );
+    }
+    let (reports, elements) = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
+        let reports = crate::naming_report::read(design.bytes(), &scan.finjpl_segments);
+        let elements =
+            ctx.run_part(|| families::stored_elements::read(ctx, scan, &reports.read))?;
+        let elements = elements.unwrap_or_else(|error| {
+            report.losses.push(
+                cadmpeg_ir::unknown::part::Cause::Undecoded
+                    .note(format!("catia stored datum geometry is not read: {error}")),
+            );
+            std::collections::BTreeMap::new()
+        });
+        (reports, elements)
+    } else {
+        Default::default()
+    };
+    let mds = scan.main_data_stream();
+    let scene = mds.and_then(container::scene_tree::SceneTree::read);
+    let mut selected = crate::appearance::SelectedFaces::new();
+    if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
+        let symbols = scene
+            .as_ref()
+            .zip(mds)
+            .map_or_else(std::collections::BTreeMap::new, |(scene, mds)| {
+                scene.symbols(mds)
+            });
+        let stated_design = ir.design.clone();
+        let definitions = ir.model.product_definitions.clone();
+        let reported = report.losses.len();
+        match ctx.run_part(|| {
+            crate::design_v11::project(
+                ctx,
+                &mut ir,
+                &native,
+                &modeling_graph_scope,
+                &crate::design_v11::Records {
+                    named: &named,
+                    reports: &reports,
+                    elements: &elements,
+                    symbols: &symbols,
+                    parameters: &formula_transfer.parameters,
+                    programs: &formula_transfer.programs,
+                    table: formula_transfer.table.as_ref(),
+                    constraints: &design_feature_transfer.constraints,
+                    operations: &design_feature_transfer.operations,
+                },
+                &mut report.losses,
+            )
+        })? {
+            Err(error) => {
+                ir.design = stated_design;
+                ir.model.product_definitions = definitions;
+                report.losses.truncate(reported);
+                report.losses.push(
+                    cadmpeg_ir::unknown::part::Cause::Undecoded
+                        .note(format!("catia v11 design layer is not stated: {error}")),
+                );
+            }
+            Ok(faces) => {
+                selected = faces;
+                let mut stated =
+                    cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+                crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
+                crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
+                annotations = stated.build();
+            }
+        }
+    }
+    let owners = transfer_presentation(
+        ctx,
+        scene.as_ref(),
+        &PresentationSource {
+            native: &native,
+            named: &named,
+            displays: &displays,
+            scope: &modeling_graph_scope,
+            face_starts: &face_families.population_starts,
+            product: structure.as_ref(),
+            selected: &selected,
+        },
+        &mut ir,
+        &mut appearances,
+        &mut annotations,
+        &mut report,
+    )?;
+    let producers = if ir.design.scopes.is_empty() {
+        Vec::new()
+    } else {
+        crate::design_v11::producers::read(&reports.read, &named, &native, &ir.geometry)
+    };
     let unclosed_list_count = native
         .object_graphs
         .iter()
@@ -3903,152 +2617,145 @@ fn finish_decode(
         })
         .count();
     if unclosed_list_count != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::HistoryObjectListEndAssumed.note(format!(
-                "{unclosed_list_count} object list(s) have no token after the final member; the \
-                 decoder keeps that member and ends the list there."
-            )));
-    }
-    if unresolved_object_record_count != 0 {
-        report.losses.push((CatiaLossCode::HistoryObjectRecordsUnresolved).note(format!(
-            "{native_data} {} design object(s), {design_field_count} grouped field(s), {object_record_count} object-graph field record(s), including {unassigned_owner_slot_count} with an explicit literal unassigned owner slot, {object_record_reference_count} payload reference(s), comprising {resolved_object_record_reference_count} resolved, {null_object_record_reference_count} terminal-null, and {unresolved_object_record_reference_count} unresolved identities, {entity_value_field_count} entity-value field(s), {entity_value_schema_selection_count} entity-value schema selection(s), {numeric_entity_value_pair_count} complete numeric entity-value pair(s), {reference_signature_count} complete reference-signature packet(s) containing {reference_signature_token_count} descriptor token(s) and selecting {resolved_reference_signature_entity_count} resolved, {null_reference_signature_entity_count} terminal-null, and {unresolved_reference_signature_entity_count} unresolved entity incidences, including {classified_reference_signature_entity_count} with a resolved class, {numeric_entity_value_packet_count} embedded numeric entity-value packet(s), {compact_entity_value_packet_count} compact value packet(s), {layout_entity_value_packet_count} layout-bearing value packet(s), {e9_scalar_entity_value_packet_count} E9 scalar packet(s), {escaped_word_entity_suffix_count} escaped-word entity suffix(es), {token_8149_entity_suffix_count} standalone 8149 suffix token(s), {fixed_fe_f6_entity_suffix_count} fixed FE-F6 suffix frame(s), {paged_atom_state_01_entity_suffix_count} paged-atom state-01 suffix(es), {scalar_entity_suffix_value_count} scalar entity-suffix value(s), {unset_entity_suffix_value_count} unset entity-suffix value(s), {atom_entity_suffix_value_count} atom entity-suffix value(s), {separator_entity_suffix_value_count} separator entity-suffix value(s), {schema_selected_atom_entity_suffix_value_count} schema-selected atom value(s), {schema_selected_evaluation_entity_suffix_value_count} schema-selected evaluation(s), {schema_selected_control_entity_suffix_value_count} schema-selected control value(s), {schema_selected_separator_entity_suffix_value_count} schema-selected separator(s), {schema_selected_schema_entity_suffix_value_count} schema-selected schema value(s), {schema_selected_entity_suffix_value_count} suffix value(s) with resolved schema selectors, {wide_prefix_entity_suffix_value_count} suffix value(s) with multi-byte prefix atoms, {control_entity_suffix_value_count} direct control entity-suffix value(s), comprising {control_e8_entity_suffix_value_count} E8 and {control_e9_entity_suffix_value_count} E9 state(s), {relation_expression_count} complete relation expression(s), {relation_program_instance_count} complete compound relation-program instance(s), comprising {lead12_relation_program_instance_count} lead-12 and {lead54_relation_program_instance_count} lead-54 frames, {resolved_relation_program_instance_count} resolved and {unresolved_relation_program_instance_count} unresolved program identities, with {resolved_relation_program_repeated_reference_count} resolved and {unresolved_relation_program_repeated_reference_count} unresolved repeated-reference identities, {resolved_lead12_relation_program_context_entity_count} resolved and {unresolved_lead12_relation_program_context_entity_count} unresolved lead-12 context identities, and {resolved_lead54_relation_program_trailing_entity_count} resolved and {unresolved_lead54_relation_program_trailing_entity_count} unresolved lead-54 trailing identities; {relation_expression_instance_count} select relation-expression programs, {other_relation_program_instance_count} select other resolved entities, and those relation-expression instances select {instanced_relation_expression_count} distinct expression entity or entities and retain {relation_program_parameter_dependency_count} parameter symbol occurrence(s), comprising {resolved_relation_program_parameter_dependency_count} uniquely resolved and {unresolved_relation_program_parameter_dependency_count} unresolved, including {ambiguous_relation_program_parameter_dependency_count} with multiple candidates; {typed_relation_program_instance_count} typed program instance(s) comprise {resolved_relation_program_input_instance_count} with complete ordered inputs and {unresolved_relation_program_input_instance_count} with incomplete input binding, retaining {resolved_relation_program_input_count} resolved input occurrence(s) selecting {distinct_relation_program_input_entity_count} distinct entity identity or identities; {schema_configuration_record_count} complete schema-configuration Configuration record(s) retain {resolved_schema_configuration_reference_count} resolved, {null_schema_configuration_reference_count} terminal-null, and {unresolved_schema_configuration_reference_count} unresolved reference identities; {schema_configuration_row_link_count} complete configrow link(s) retain {resolved_schema_configuration_row_class_count} resolved and {null_schema_configuration_row_class_count} terminal-null class identities plus {resolved_schema_configuration_row_successor_count} resolved and {null_schema_configuration_row_successor_count} terminal-null successor identities, with {ordered_schema_configuration_row_link_count} row link(s) in {complete_schema_configuration_row_chain_count} complete chain(s), comprising {resolved_schema_configuration_row_chain_terminal_count} resolved, {null_schema_configuration_row_chain_terminal_count} terminal-null, and {unresolved_schema_configuration_row_chain_terminal_count} unresolved terminals; {schema_configuration_row_source_interval_chain_count} source-ordered chain(s) retain {schema_configuration_row_intervening_entity_count} entity or entities from the open intervals between rows and successors, including {schema_configuration_row_intervening_schema_configuration_count} complete schema-configuration Configuration record(s), while {unordered_schema_configuration_row_link_count} row link(s) have unresolved order; {parameter_value_count} complete named parameter value(s), {range_interval_count} complete source-schema Range interval(s), comprising {range_interval_no_slot_count} no-slot production(s), {range_interval_nominal_count} finite nominal(s), {range_interval_finite_slot_count} finite deviation slot(s), and {range_interval_unset_slot_count} unset deviation slot(s), {constraint_range_count} complete constraint-range value(s), comprising {dimension_constraint_range_count} dimension and {complex_constraint_range_count} complex-constraint range(s), with {evaluated_constraint_range_count} finite evaluation(s) and {unset_constraint_range_count} unset evaluation(s), {definition_value_count} definition-bound suffix value(s), including {owned_definition_value_count} assigned to design objects and {unowned_definition_value_count} without a resolved owner, {definition_chain_evaluation_count} two-definition chain evaluation(s), comprising {evaluated_definition_chain_count} finite and {unset_definition_chain_count} unset value(s), with {structurally_owned_definition_chain_evaluation_count} structurally owned and {unowned_definition_chain_evaluation_count} without a resolved structural owner; {unassigned_definition_chain_value_count} chain value(s), including {unassigned_definition_chain_evaluation_count} evaluation(s), occupy explicit literal unassigned owner slots; {formula_relation_count} complete formula relation(s), comprising {resolved_formula_output_count} resolved, {null_formula_output_count} terminal-null, and {unresolved_formula_output_count} unresolved output identities, {formula_parameter_dependency_count} formula parameter symbol occurrence(s), comprising {resolved_formula_parameter_dependency_count} uniquely resolved and {unresolved_formula_parameter_dependency_count} unresolved, including {ambiguous_formula_parameter_dependency_count} with multiple candidates, {repeated_reference_suffix_count} repeated-reference suffix(es), {repeated_reference_schema_selection_count} repeated-reference schema selection(s), {definition_schema_selection_count} definition-schema selection(s), {design_object_owner_link_count} structural owner link(s), and {design_object_relation_count} exact outbound design-field relation occurrence(s), including {design_same_object_relation_count} within one design object, {design_reflexive_field_relation_count} reflexive field occurrence(s), and {design_unowned_field_relation_count} to fields without owner groups; {classified_design_object_count} design object(s) have class evidence and {unresolved_design_owner_count} owner identity or identities remain unresolved; {} typed parameter(s), including {} selected through complete relation-program inputs, {} exact formula, expression, or parameter field record(s), and {} exact principal-plane field record(s) transferred, while {unresolved_object_record_count} modeling-scope field record(s) across {unresolved_design_object_count} design object(s), neutral features with unresolved semantics, other parameters, sketch placement, geometry, profiles, constraints, configurations, and re-derivable history remain unresolved; {} sketch identity record(s) transfer.",
-            native.design_objects.len(),
-            formula_transfer.typed_parameter_count,
-            formula_transfer.relation_program_parameter_count,
-            transferred_formula_design_records.len(),
-            transferred_principal_plane_records.len(),
-            design_feature_transfer.sketches().count(),
-        )));
-    }
-    if !native.legacy_entity_runs.is_empty() {
-        report.losses.push((CatiaLossCode::HistoryLegacyRunsUnresolved).note(format!(
-            "{native_data} {} legacy design run(s) with {legacy_schema_program_count} complete compact schema program(s), containing {legacy_schema_identifier_count} complete identifier packet(s), and {legacy_entity_identity_count} source-ordered entity identity marker(s), comprising {legacy_identity_lead_81_count} lead-81, {legacy_identity_lead_82_count} lead-82, {legacy_identity_lead_e5_count} lead-E5, and {legacy_identity_lead_fd_count} lead-FD record(s), {legacy_role_selector_count} complete schema role selector(s), including {legacy_selected_role_count} unresolved schema-selected role name(s) and {legacy_role_field_binding_count} immediate schema-field binding(s), {legacy_schema_field_count} complete role-bounded schema field(s), {legacy_text_field_count} complete schema text field(s), including {legacy_e3_role_tail_text_field_count} with E3 paged-role tails and {legacy_role_text_field_count} role-bound text field(s), {legacy_relation_count} typed expression/signature pair(s), including {legacy_parameter_relation_count} with exact parameter identities, {legacy_synchronous_state_count} relation update-state field(s), comprising {legacy_synchronous_relation_count} synchronous and {legacy_asynchronous_relation_count} asynchronous state(s), {legacy_type_descriptor_count} type descriptor(s), including {legacy_literal_type_descriptor_count} literal name(s), {legacy_scalar_value_count} typed scalar evaluation(s), including {legacy_named_scalar_value_count} named scalar(s), {legacy_string_value_count} string value(s), including {legacy_named_string_value_count} named string(s), and {legacy_integer_value_count} signed integer value(s), including {legacy_named_integer_value_count} named integer(s); {} uniquely named, literal-typed parameter(s), including {} resolved through descriptor selectors, and {} local-input legacy formula(s) transferred, while remaining selector semantics, unbound relation ownership and parameters, unresolved selector types, feature semantics, and feature history remain unresolved.",
-            native.legacy_entity_runs.len(),
-            formula_transfer.legacy_parameter_count,
-            formula_transfer.legacy_selector_parameter_count,
-            formula_transfer.legacy_formula_count,
-        )));
-    }
-    if unresolved_dimension_quantity_count != 0 {
+        let count = u64_from_index(unclosed_list_count);
         report.losses.push(
-            (CatiaLossCode::AttributesDimensionQuantityUnresolved).note(format!(
-                "{unresolved_dimension_quantity_count} finite `Range`/`CstAttr_Dimension` \
-                 scalar production(s) remain native because the admitted selectors, suffix \
-                 framing, interval, and owner incidences do not assign a physical quantity."
-            )),
+            CatiaLossCode::HistoryObjectListEndAssumed
+                .note(format!(
+                    "{count} object list(s) have no token after the final member; the \
+                     decoder keeps that member and ends the list there"
+                ))
+                .with_count(count),
         );
     }
-    if !native.value_blocks.is_empty() {
-        report.losses.push((CatiaLossCode::AttributesVisualizationUnbound).note(format!(
-                "{native_data} {} visualization value block(s), {value_field_count} encoded field(s), and {value_selection_count} schema-selected presentation value(s); {} display-color packet(s) remain without a proven typed face or body target ({} packet(s) transferred), while other visualization fields remain native.",
-                native.value_blocks.len(),
-                appearance_transfer.unresolved_packets(),
-                appearance_transfer.transferred_packets(),
-            )));
-    }
-    if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
-        let design = ir.design.clone();
-        let definitions = ir.model.product_definitions.clone();
-        let reported = report.losses.len();
-        if let Err(error) = ctx.run_part(|| {
-            crate::design_v11::project(
-                ctx,
-                &mut ir,
-                &native,
-                &modeling_graph_scope,
-                &crate::design_v11::Records {
-                    parameters: &formula_transfer.parameters,
-                    constraints: &design_feature_transfer.constraints,
-                    operations: &design_feature_transfer.operations,
-                },
-                &mut report.losses,
-            )
-        })? {
-            ir.design = design;
-            ir.model.product_definitions = definitions;
-            report.losses.truncate(reported);
-            report.losses.push(
-                cadmpeg_ir::unknown::part::Cause::Undecoded
-                    .note(format!("catia v11 design layer is not stated: {error}")),
-            );
-        } else {
-            let mut stated =
-                cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-            crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
-            crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
-            annotations = stated.build();
-        }
+    let nonzero_opener_count: usize = native
+        .object_graphs
+        .iter()
+        .flat_map(|graph| &graph.records)
+        .map(|record| record.payload.nonzero_list_openers)
+        .sum();
+    if nonzero_opener_count != 0 {
+        let count = u64_from_index(nonzero_opener_count);
+        report.losses.push(
+            CatiaLossCode::HistoryObjectListOpenerAssumed
+                .note(format!(
+                    "{count} object list(s) carry a nonzero opener selector; the decoder reads \
+                     their members and discards the opener offset"
+                ))
+                .with_count(count),
+        );
     }
     let omitted = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         native.store_owned(ctx, ir.native.own_mut(token))?;
         None
     } else {
-        let referenced = referenced_native_records(&ir);
+        let referenced = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
         let (stored, held) = native.store_referenced(ctx, ir.native.own_mut(token), &referenced)?;
         Some(format!(
             "a geometry-depth decode stores {stored} of the {held} `native.catia` records it \
              read: the records that the model names"
         ))
     };
+    state_root(ctx, &mut ir)?;
+    report.losses.extend(crate::design_v11::state_unproduced(
+        ctx,
+        &mut ir,
+        token,
+        crate::design_v11::current::Origins {
+            owners: &owners,
+            producers: &producers,
+        },
+    )?);
     let mut decoded = decode_result(
         ctx,
         scan,
         matched,
         ir,
         report,
-        (annotations, unknowns, untyped),
-        given_up,
+        structure.as_ref(),
+        (annotations, unknowns, untyped, given_up),
     )?;
     decoded.body.notes.extend(omitted);
     Ok(decoded)
 }
 
-/// The native records that a `native_ref` of the model names.
-fn referenced_native_records(ir: &CadIr) -> std::collections::HashSet<String> {
-    let model = &ir.model;
-    model
-        .appearance_bindings
-        .iter()
-        .filter_map(|binding| binding.native_ref.as_ref())
-        .chain(
-            model
-                .pmi
-                .iter()
-                .filter_map(|annotation| annotation.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .presentation_layers
-                .iter()
-                .filter_map(|layer| layer.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .product_definitions
-                .iter()
-                .filter_map(|definition| definition.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .occurrences
-                .iter()
-                .filter_map(|occurrence| occurrence.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .declared_measures
-                .iter()
-                .filter_map(|measure| measure.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .assets
-                .iter()
-                .filter_map(|asset| asset.native_ref.as_ref()),
-        )
-        .map(|identity| identity.as_str().to_owned())
-        .collect()
+/// The losses of the parameter sets, the design tables, and the relations
+/// other than formulas.
+fn knowledge_losses(
+    transfer: &formula::FormulaTransfer,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    let mut charge = |count: usize, code: CatiaLossCode, message: &str| {
+        if count != 0 {
+            losses.push(code.note(format!("{count} {message}")));
+        }
+    };
+    charge(
+        transfer.untransferred_rule_count + transfer.inactive_rule_count,
+        CatiaLossCode::HistoryRulesUntransferred,
+        &format!(
+            "rule(s) or law(s) do not transfer: {} are inactive, and the others have no \
+             signature that names their outputs, or do not reproduce a stored output. Their text \
+             stays in the native records.",
+            transfer.inactive_rule_count
+        ),
+    );
+    charge(
+        transfer.unchecked_rule_count,
+        CatiaLossCode::HistoryRulesUnchecked,
+        "rule(s) or law(s) transfer without a check against each stored output, because their \
+         text has a construct or an operand without a value.",
+    );
+    charge(
+        transfer.law_count,
+        CatiaLossCode::HistoryLawsAsPrograms,
+        "law(s) transfer as programs that set their formal output from the stored value of their \
+         formal input. No neutral record states a function of a formal input.",
+    );
+    charge(
+        transfer.check_count,
+        CatiaLossCode::HistoryChecksAsParameters,
+        "check(s) transfer as Boolean parameters that hold the predicate. The severity and the \
+         message of a check are native options.",
+    );
+    let (reactions, bases, optimizations) = (
+        transfer.reaction_count,
+        transfer.rule_base_count,
+        transfer.optimization_count,
+    );
+    charge(
+        reactions + bases + optimizations,
+        CatiaLossCode::HistoryKnowledgeObjectsNative,
+        &format!(
+            "knowledge object(s) have no neutral record: {reactions} reaction(s), {bases} rule \
+             base(s), and {optimizations} optimization set(s). Their text stays in the native \
+             records."
+        ),
+    );
+    charge(
+        transfer.domain_count,
+        CatiaLossCode::HistoryParameterDomainsNative,
+        "parameter(s) hold their list or range of permitted values as native options.",
+    );
+    charge(
+        transfer.native_quantity_count,
+        CatiaLossCode::HistoryParameterQuantityNative,
+        "parameter(s) of a quantity without a neutral form transfer with a native kind and their \
+         stored numbers.",
+    );
+    charge(
+        transfer.table.as_ref().map_or(0, |table| table.rows.len()),
+        CatiaLossCode::DesignTableRowsAssumed,
+        "configuration(s) are the rows of a design table, whose stored cells are read as rows \
+         below one header row.",
+    );
+    charge(
+        transfer.unstated_table_count,
+        CatiaLossCode::DesignTableRowsUnstated,
+        "design table(s) that bind parameters state no configuration: the table is inactive, its \
+         cells are in an external sheet, its row in force does not hold the stored values, or the \
+         part has several tables.",
+    );
+    losses
 }
 
 /// Modeling scope of a part's decoded object graphs.
@@ -4100,10 +2807,17 @@ fn modeling_graph_scope(
             .as_ref()
             .is_some_and(|container| container.class_name == "CATPrtCont")
     });
-    match (part_graphs.next(), part_graphs.next()) {
-        (Some(graph), None) => ModelingGraphScope::Scoped(graph.id.clone()),
-        _ => ModelingGraphScope::Unresolved,
-    }
+    let part = match (part_graphs.next(), part_graphs.next()) {
+        (Some(graph), None) => Some(graph),
+        // A run that no container holds is restated only as the part.
+        (None, _) => graphs
+            .iter()
+            .find(|graph| graph.legacy_run.is_some() && graph.outer_container.is_none()),
+        (Some(_), Some(_)) => None,
+    };
+    part.map_or(ModelingGraphScope::Unresolved, |graph| {
+        ModelingGraphScope::Scoped(graph.id.clone())
+    })
 }
 
 /// The single site that finishes a decode and records dialect admission loss.
@@ -4117,10 +2831,15 @@ fn decode_result(
     matched: &DialectMatch,
     mut ir: CadIr,
     mut body: DecodeBody,
-    retained: (Annotations, Vec<UnknownRecord>, BTreeSet<ArenaClass>),
-    given_up: Vec<GivenUpPart>,
+    structure: Option<&Structure>,
+    retained: (
+        Annotations,
+        Vec<UnknownRecord>,
+        BTreeSet<ArenaClass>,
+        Vec<GivenUpPart>,
+    ),
 ) -> Result<Decoded, CodecError> {
-    let (mut annotations, unknowns, untyped) = retained;
+    let (mut annotations, unknowns, untyped, given_up) = retained;
     // The BREP buffer is `MainDataStream` followed by `SurfacicReps`; a note
     // that holds a record's position in it moves to the stream that holds the
     // record, so the retained buffer starts at offset 0 of `MainDataStream`.
@@ -4151,28 +2870,55 @@ fn decode_result(
         }
     }
     let annotations = builder.build();
-    ir.state_root_definition(
-        ctx,
-        cadmpeg_ir::ids::ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
-            cadmpeg_ir::identity_key!("root"),
-        ),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
-    body.losses
-        .extend(crate::design_v11::state_unproduced(&mut ir));
+    if let Some(definition) = state_root(ctx, &mut ir)? {
+        if let Some(name) = scan.document_name.clone() {
+            definition.source_name = Some(name);
+        }
+    }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
     ir.source = Some(crate::assemble::source_meta(scan, matched)?);
     body.notes = crate::container::notes(scan);
-    if scan.document_kind.is_non_part() {
-        body.losses
-            .push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
-                "document kind is {}; the container is not a CATPart",
-                scan.document_kind.as_str()
-            )));
-    }
+    let admission = if ctx.container_only() {
+        crate::product::admission(
+            ctx,
+            scan.document_kind,
+            &scan.data,
+            scan.outer
+                .as_ref()
+                .map(|outer| (outer, scan.outer_container_declarations.as_slice())),
+        )?
+    } else {
+        crate::product::apply(
+            ctx,
+            &mut ir,
+            structure,
+            scan.document_name.as_deref(),
+            &scan.external_references,
+        )?
+    };
+    crate::product::record_losses(&mut body.losses, admission, scan.document_kind);
     if let Some(loss) = crate::dialect::dialect_loss(matched) {
         body.losses.push(loss);
+    }
+    let unread = scan
+        .e5_records
+        .as_ref()
+        .map_or(0, crate::container::E5RecordStream::unread_early_records);
+    if unread > 0 {
+        body.losses
+            .push(CatiaLossCode::GeometryE5EarlyRecordUnread.note(format!(
+                "{unread} record(s) of the early geometry stream have no known field layout"
+            )));
+    }
+    let unread_tail = scan
+        .e5_records
+        .as_ref()
+        .map_or(0, crate::container::E5RecordStream::unread_early_tail);
+    if unread_tail > 0 {
+        body.losses
+            .push(CatiaLossCode::GeometryE5EarlyRecordUnread.note(format!(
+                "{unread_tail} byte(s) after the last readable record of the early geometry stream are not read"
+            )));
     }
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(&scan.data));
@@ -4186,15 +2932,190 @@ fn decode_result(
             source_fidelity.mark_untyped(id.as_str(), untyped.iter().copied())?;
         }
     }
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,
         source_fidelity,
     })
+}
+
+/// The root definition of the document, stated where the model holds none.
+fn state_root<'i>(
+    ctx: &DecodeContext<'_>,
+    ir: &'i mut CadIr,
+) -> Result<Option<&'i mut cadmpeg_ir::products::ProductDefinition>, CodecError> {
+    ir.state_root_definition(
+        ctx,
+        cadmpeg_ir::ids::ProductDefinitionId::compose(
+            &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
+            cadmpeg_ir::identity_key!("root"),
+        ),
+        cadmpeg_ir::products::ExternalDocument::default(),
+    )
+}
+
+/// The records that state how a document shows.
+struct PresentationSource<'a, 'n> {
+    native: &'n CatiaNative,
+    named: &'a NamedRecords<'n>,
+    displays: &'a [BlockDisplay<'a>],
+    scope: &'a ModelingGraphScope,
+    /// The first face of each standard face population.
+    face_starts: &'a [usize],
+    product: Option<&'a Structure>,
+    /// The faces that the selection records of the part name.
+    selected: &'a crate::appearance::SelectedFaces,
+}
+
+/// Give each transferred body the name, the visibility, the color and the
+/// material that the part stores for it, and each design record and product
+/// component its color.
+/// Returns the record that owns each body, in body order.
+fn transfer_presentation(
+    ctx: &DecodeContext<'_>,
+    tree: Option<&container::scene_tree::SceneTree>,
+    stated: &PresentationSource<'_, '_>,
+    ir: &mut CadIr,
+    appearances: &mut Appearances,
+    annotations: &mut Annotations,
+    report: &mut DecodeBody,
+) -> Result<Vec<Option<u32>>, CodecError> {
+    let PresentationSource {
+        native,
+        named,
+        displays,
+        scope,
+        face_starts,
+        product,
+        selected,
+    } = *stated;
+    let part = presentation::Part::read(native, displays, scope);
+    let places = presentation::places(ir, tree, part.as_ref(), face_starts);
+    if let Some(part) = &part {
+        let mut stated = cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(annotations));
+        presentation::state_bodies(ctx, ir, &mut stated, part, &places)?;
+        *annotations = stated.build();
+        let materials = presentation::materials(part, &places);
+        if materials.untransferred != 0 {
+            report
+                .losses
+                .push(CatiaLossCode::AttributesMaterialUntransferred.note(format!(
+                    "{} stored material name(s) do not transfer, because the name has no reading \
+                     or its owner is not the part or a transferred body.",
+                    materials.untransferred
+                )));
+        }
+        if materials.part.is_some() || !materials.bodies.is_empty() {
+            let described = crate::native::material::described(native, named);
+            if let Some(root) = state_root(ctx, ir)?.map(|definition| definition.id.clone()) {
+                let lacking = presentation::state_materials(ctx, ir, root, &materials, &described)?;
+                let differs = "because it has no reading or the materials of one name differ in it";
+                for (count, lacks) in [
+                    (lacking.density, format!("density, {differs}")),
+                    (lacking.rendering, format!("rendering, {differs}")),
+                    (
+                        lacking.values,
+                        "values of the rendering that have no reading".to_owned(),
+                    ),
+                    (
+                        lacking.texture,
+                        "texture, because the file names an image that it does not hold".to_owned(),
+                    ),
+                ] {
+                    if count != 0 {
+                        report
+                            .losses
+                            .push(CatiaLossCode::AttributesMaterialUntransferred.note(format!(
+                                "{count} material(s) are stated without their stored {lacks}."
+                            )));
+                    }
+                }
+            }
+        }
+    }
+    let components = match product {
+        Some(product) => state_root(ctx, ir)?
+            .and_then(|root| crate::product::ColorTargets::of(product, &root.id)),
+        None => None,
+    };
+    let colors = crate::appearance::bind_records(
+        ctx,
+        ir,
+        appearances,
+        displays,
+        (part.as_ref(), &places),
+        components.as_ref(),
+        selected,
+    )?;
+    if colors.components != 0 {
+        let count = u64_from_index(colors.components);
+        report.losses.push(
+            CatiaLossCode::AssemblyComponentColorRankAssumed
+                .note(format!(
+                    "{count} color(s) of a component override the colors inside it where the \
+                     record passes the color, and yield to them otherwise"
+                ))
+                .with_count(count),
+        );
+    }
+    for (key, count) in [
+        (
+            crate::coverage::DECODED_APPEARANCE_PACKET_COUNT,
+            colors.decoded(),
+        ),
+        (
+            crate::coverage::UNRESOLVED_APPEARANCE_PACKET_COUNT,
+            colors.unresolved,
+        ),
+        (
+            crate::coverage::TRANSFERRED_APPEARANCE_ASSET_COUNT,
+            ir.model.appearances.len(),
+        ),
+        (
+            crate::coverage::TRANSFERRED_APPEARANCE_BINDING_COUNT,
+            ir.model.appearance_bindings.len(),
+        ),
+    ] {
+        report.coverage.record(key, count);
+    }
+    let unread_blocks = displays.iter().filter(|display| !display.is_read()).count();
+    let mut unread = BTreeMap::<&str, usize>::new();
+    for (_, record) in displays.iter().flat_map(BlockDisplay::records) {
+        for property in &record.unread {
+            *unread.entry(*property).or_default() += 1;
+        }
+    }
+    if !colors.unbound.is_empty() || unread_blocks != 0 || !unread.is_empty() {
+        report
+            .losses
+            .push(CatiaLossCode::AttributesVisualizationUnbound.note(format!(
+                "{} of {} display color(s) have no neutral target, by the class and the \
+                 attribute set of their record: {}. {} other display value(s) do not transfer, by \
+                 property: {}. {unread_blocks} of {} visualization value block(s) have no reading.",
+                colors.unbound.values().sum::<usize>(),
+                colors.decoded(),
+                tally(&colors.unbound),
+                unread.values().sum::<usize>(),
+                tally(&unread),
+                displays.len(),
+            )));
+    }
+    Ok(places.into_iter().map(|place| place.owner).collect())
+}
+
+/// The name and the number of each entry, or `none`.
+fn tally<K: std::fmt::Display>(counts: &BTreeMap<K, usize>) -> String {
+    if counts.is_empty() {
+        return "none".to_owned();
+    }
+    let entries = counts.iter().map(|(name, count)| format!("{name} {count}"));
+    entries.collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]

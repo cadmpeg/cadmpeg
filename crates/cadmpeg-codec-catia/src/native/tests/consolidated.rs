@@ -1638,7 +1638,7 @@ fn plane_wire_rejects_selector_direction_and_range_contradictions() {
 fn b2_owner_packet_stream_projects_one_owner_packet() {
     let bytes = crate::test_support::test_b2::b2_owner_packet_stream();
     let records = crate::wire::records::consolidated_records(&bytes);
-    let packets = super::super::projection::consolidated_owner_packets(&bytes, &records)
+    let packets = super::super::projection::consolidated_owner_packets(&bytes, &records, &[])
         .expect("valid source fixture");
     assert_eq!(packets.len(), 1);
 }

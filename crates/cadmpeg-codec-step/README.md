@@ -80,6 +80,8 @@ Review [`ExportReport::losses`] and [`ExportReport::census`] (`EntityCensus::tot
 - non-rigid body transforms and non-rigid or scaled root occurrence placements report losses;
 - native-only pcurve metadata, textures, shaders, source attributes, and retained opaque records report losses;
 - unsupported procedural definitions emit solved carriers with a loss;
+- a solid region whose shell roles [`StepWriteOptions`] marks undecided keeps its stated shell order, with `topology.region-shell-order-assumed`;
+- a void that several solids of a region can hold is written into the solid that [`StepWriteOptions`] names, with `topology.region-void-owner-assumed`;
 - signed sphere radii and nonstandard torus minor radii normalize to valid STEP parameters.
 
 An empty or unrepresentable model produces a valid empty representation with a warning. Output streams directly to the sink; I/O failures return `cadmpeg_ir::codec::write::EncodeError::Io` and may leave a partial file.

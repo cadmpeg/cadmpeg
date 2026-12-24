@@ -30,7 +30,8 @@ use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_protein::appearance::{
-    is_physical_schema, neutral_property_name, texture_asset, TextureAssetResult,
+    appearance_catalog, base_color_property, is_physical_schema, library_id, AppearanceCatalog,
+    NO_ASSET_LIB_ID,
 };
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
@@ -54,33 +55,19 @@ mod face_entries;
 pub(crate) mod occurrences;
 
 use appearance_index::{AppearanceIndex, BodySelections, Selection};
-use face_entries::{face_entries, FaceEntries};
-
-/// The `AssetLibID` [`encode_protein`] writes for an appearance that names no
-/// library. A stored library identifier is a library GUID or a library path;
-/// the null GUID names neither.
-const NO_ASSET_LIB_ID: &str = "00000000-0000-0000-0000-000000000000";
+use face_entries::{face_entries, is_body_entry, FaceEntries};
 
 /// The type versions of a body-presentation record for which Fusion shows the
 /// appearance of the last visual token on the body.
 const SETTLED_BODY_APPEARANCE_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 
-/// The type versions of a body-presentation record for which Fusion shows the
-/// colour of the appearance on a face whose entry stores the default colour.
-const SETTLED_DEFAULT_FACE_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
+/// The type versions of a body-presentation record that store the appearance
+/// entry of the body as the settled versions do, before the end of the record.
+const BODY_ENTRY_VERSIONS: [u32; 3] = [10, 12, 17];
 
 /// The largest difference between a component of a face entry, stored as f32,
 /// and the equal component of its appearance.
 const FACE_COLOR_TOLERANCE: f64 = 1.0e-6;
-
-/// The library identifier an `InstanceProperties` record stores, when it names
-/// a library.
-fn library_id(asset_lib_id: &str) -> Option<String> {
-    if asset_lib_id.is_empty() || asset_lib_id == NO_ASSET_LIB_ID {
-        return None;
-    }
-    Some(asset_lib_id.to_owned())
-}
 
 fn named_act_channels(
     owner: std::fmt::Arguments<'_>,
@@ -577,12 +564,11 @@ fn patch_instance_colors<'a>(
         };
         if let Some(color) = edit.color {
             let relative = if let Some(decoded_record) = decoded_record {
-                let property_id =
-                    appearance_base_color_property_id(decoded_record).ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "Protein appearance {guid} has no schema-selected color carrier"
-                        ))
-                    })?;
+                let property_id = base_color_property(decoded_record).ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "Protein appearance {guid} has no schema-selected color carrier"
+                    ))
+                })?;
                 let property = decoded_record
                     .properties
                     .get(property_id)
@@ -902,12 +888,12 @@ fn decode_protein_entry<'a>(
             )?);
         }
         let records = outcome.records;
-        let (mut decoded, untyped_count) = appearances_from_schema_records(ctx, &records)?;
-        untyped_distance_properties = untyped_distance_properties
-            .checked_add(untyped_count)
-            .ok_or_else(|| {
-                CodecError::Malformed("untyped material distance count overflows".into())
-            })?;
+        let AppearanceCatalog {
+            appearances: mut decoded,
+            untyped_distances,
+            ..
+        } = appearances_from_schema_records(&records)?;
+        untyped_distance_properties = untyped_distances;
         phys_defs.extend(physical_materials_from_schema_records(
             &records,
             &descriptions,
@@ -1361,7 +1347,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if assumed_face_entries != 0 {
         losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
-            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a shader family and no stored colour, in a combination for which that they set the appearance of the face is assumed (DR-4320)."
+            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a colour beside a shader family of form 0, in a combination for which that they set the appearance of the face is assumed (DR-4320)."
         )));
     }
     if assumed_default_colors != 0 {
@@ -1459,176 +1445,25 @@ pub(crate) fn decode_with_body_bindings<'a>(
     bind_with_body_bindings(ctx, scan, assets, &assignments, body_bindings)
 }
 
+/// The appearances of one package. A texture GUID with two payloads or a
+/// transparency outside the unit interval refuses the package.
 fn appearances_from_schema_records(
-    ctx: &DecodeContext<'_>,
     records: &[cadmpeg_protein::DecodedRecord],
-) -> Result<(Vec<Appearance>, usize), CodecError> {
-    let mut textures = BTreeMap::new();
-    let mut untyped_distance_properties = 0usize;
-    for record in records {
-        let texture = match texture_asset(ctx, record)? {
-            TextureAssetResult::NotTexture => continue,
-            TextureAssetResult::UnknownDistanceUnit { count } => {
-                untyped_distance_properties = untyped_distance_properties
-                    .checked_add(count)
-                    .ok_or_else(|| {
-                        CodecError::Malformed("untyped material distance count overflows".into())
-                    })?;
-                continue;
-            }
-            TextureAssetResult::Usable(texture) => *texture,
-        };
-        match textures.get(&texture.asset_guid) {
-            None => {
-                let key = texture.asset_guid.clone();
-                textures.insert(key, texture);
-            }
-            Some(existing) if existing == &texture => {}
-            Some(_) => {
-                return Err(CodecError::malformed(format_args!(
-                    "Protein texture asset {} has conflicting payloads",
-                    texture.asset_guid
-                )));
-            }
-        }
+) -> Result<AppearanceCatalog, CodecError> {
+    let catalog = appearance_catalog(records.iter().map(|record| ((), record)), |(), record| {
+        Ok(crate::ids::appearance_id(appearance_key(&record.guid)?))
+    })?;
+    if let Some(guid) = catalog.ambiguous_textures.first() {
+        return Err(CodecError::malformed(format_args!(
+            "Protein texture asset {guid} has conflicting payloads"
+        )));
     }
-    let mut appearances = Vec::new();
-    for record in records.iter().filter(|record| {
-        !matches!(
-            record.schema.as_str(),
-            "UnifiedBitmapSchema" | "BumpMapSchema"
-        )
-    }) {
-        let mut properties = BTreeMap::new();
-        let mut connected = Vec::new();
-        for (id, property) in &record.properties {
-            if let Some(value) = property
-                .value()
-                .and_then(cadmpeg_protein::property::PropertyValue::float_value)
-            {
-                properties.insert(neutral_property_name(id).to_owned(), value);
-            }
-            for guid in property.connections() {
-                if let Some(texture) = textures.get(guid) {
-                    let reference = texture.to_ref(ctx, id)?;
-                    connected.push(reference);
-                }
-            }
-        }
-        connected.sort_by(|left, right| {
-            left.slot
-                .cmp(&right.slot)
-                .then_with(|| left.asset_guid.cmp(&right.asset_guid))
-        });
-        let base_color = appearance_base_color(record)
-            .map(|color| appearance_opacity(record, color))
-            .transpose()?;
-        let appearance = Appearance {
-            id: crate::ids::appearance_id(appearance_key(&record.guid)?),
-            name: Some(record.base.clone()),
-            asset_guid: Some(record.guid.clone()),
-            library_id: library_id(&record.asset_lib_id),
-            visual_guid: if is_physical_schema(&record.schema) {
-                None
-            } else {
-                Some(record.guid.clone())
-            },
-            physical_token: None,
-            schema: Some(record.schema.clone()),
-            category: None,
-            base_color,
-            properties: cadmpeg_core::text::named_entries(
-                format_args!("f3d:design:appearance#{}", record.guid),
-                properties,
-            )?,
-            textures: connected,
-        };
-        appearances.push(appearance);
+    if let Some(guid) = catalog.invalid_transparencies.first() {
+        return Err(CodecError::malformed(format_args!(
+            "Protein asset {guid} generic_transparency must be a scalar in [0, 1]"
+        )));
     }
-    Ok((appearances, untyped_distance_properties))
-}
-
-/// Resolve the one schema member that supplies an appearance's neutral base
-/// colour. An enabled common tint replaces the shader family's primary colour;
-/// a disabled or absent tint does not participate in selection.
-fn appearance_base_color(record: &cadmpeg_protein::DecodedRecord) -> Option<Color> {
-    color_property(record, appearance_base_color_property_id(record)?)
-}
-
-fn appearance_opacity(
-    record: &cadmpeg_protein::DecodedRecord,
-    color: Color,
-) -> Result<Color, CodecError> {
-    if record.schema != "GenericSchema" {
-        return Ok(color);
-    }
-    let Some(property) = record.properties.get("generic_transparency") else {
-        return Ok(color);
-    };
-    let transparency = property
-        .value()
-        .and_then(cadmpeg_protein::property::PropertyValue::float_value)
-        .filter(|value| (0.0..=1.0).contains(&value.get()))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "Protein asset {} generic_transparency must be a scalar in [0, 1]",
-                record.guid
-            ))
-        })?;
-    color
-        .with_alpha(1.0 - transparency.get())
-        .ok_or_else(|| CodecError::Malformed("Protein opacity is outside [0, 1]".into()))
-}
-
-/// Select the serialized color carrier that represents the neutral base color.
-fn appearance_base_color_property_id(
-    record: &cadmpeg_protein::DecodedRecord,
-) -> Option<&'static str> {
-    if matches!(
-        record
-            .properties
-            .get("common_Tint_toggle")
-            .and_then(|property| property.value()),
-        Some(cadmpeg_protein::property::PropertyValue::Boolean(true))
-    ) {
-        return Some("common_Tint_color");
-    }
-
-    let id = match record.schema.as_str() {
-        "GenericSchema" => "generic_diffuse",
-        "MetalSchema" => "metal_color",
-        "MetallicPaintSchema" => "metallicpaint_base_color",
-        "PlasticVinylSchema" => "plasticvinyl_color",
-        "PrismLayeredSchema" => "layered_diffuse",
-        "PrismMetalSchema" => "metal_f0",
-        "PrismOpaqueSchema" => "opaque_albedo",
-        "PrismTransparentSchema" => "transparent_color",
-        // `PrismCommonSchema` supplies the common fallback used by derived
-        // families that do not define one primary constant-colour member.
-        _ if record.properties.contains_key("surface_albedo") => "surface_albedo",
-        _ => return None,
-    };
-    Some(id)
-}
-
-fn color_property(record: &cadmpeg_protein::DecodedRecord, id: &str) -> Option<Color> {
-    let cadmpeg_protein::property::PropertyValue::Color([r, g, b, a]) =
-        record
-            .properties
-            .get(id)
-            .and_then(|property| property.value())?
-    else {
-        return None;
-    };
-    decoded_color([r.get(), g.get(), b.get(), a.get()])
-}
-
-fn decoded_color(values: [f64; 4]) -> Option<Color> {
-    values
-        .iter()
-        .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
-        .then(|| Color::new(values[0], values[1], values[2], values[3]))
-        .flatten()
+    Ok(catalog)
 }
 
 impl DecodedMaterialAssets {
@@ -1772,14 +1607,15 @@ fn appearance_body(
     let Some(map_pair) = unique_body_map_pair_indexed(body_map, entity_suffix) else {
         return Ok(None);
     };
-    resolved_body_for_map_pair_indexed(
+    let binding = binding_for_map_pair(
         body_index,
         &crate::ids::native_design_body_binding_id(&stream.stream, map_pair.asm_key_offset),
         map_pair.asm_key,
         u64_from_index(map_pair.asm_key_offset),
         map_pair.entity_suffix,
         u64_from_index(map_pair.entity_suffix_offset()),
-    )
+    )?;
+    Ok(binding.and_then(|binding| binding.body.clone()))
 }
 
 /// One per-face appearance assignment from a Design `BulkStream`.
@@ -1909,15 +1745,7 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
                 out.unread.extend(entries.unread);
                 out.assumed.extend(entries.assumed);
             }
-            if version
-                .is_some_and(|version| !SETTLED_DEFAULT_FACE_COLOR_VERSIONS.contains(&version))
-            {
-                out.assumed_default_colors += entries
-                    .settled
-                    .iter()
-                    .filter(|face| face.color.is_none())
-                    .count();
-            }
+            out.assumed_default_colors += entries.assumed_default_colors;
             out.settled.extend(entries.settled);
             out.settled.extend(paired);
         }
@@ -2133,15 +1961,39 @@ fn collect_body_appearances(
         return Ok(out);
     }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let containers = metadata
+        .types
+        .iter()
+        .filter(|row| {
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(crate::records::presentation::BREP_CONTAINER_TYPE_GUID)
+        })
+        .flat_map(|row| row.entities.values().copied())
+        .collect::<BTreeSet<u64>>();
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if let Some(version) = bodies.get(&frame.entity_id) {
-            let settled = SETTLED_BODY_APPEARANCE_VERSIONS.contains(version);
-            let record = lp_utf16_strings(&bytes[frame.start..frame.end]);
+            let stored_record = &bytes[frame.start..frame.end];
+            let record = lp_utf16_strings(stored_record);
+            // The entry that names the appearance of the body itself.
+            let own = stored_appearance(&record).filter(|(visual, _)| {
+                BODY_ENTRY_VERSIONS.contains(version)
+                    && is_body_entry(stored_record, record[*visual].0, *version, |entity| {
+                        containers.contains(&entity)
+                    })
+            });
+            let settled = |entity: u64, token: &str| {
+                SETTLED_BODY_APPEARANCE_VERSIONS.contains(version)
+                    || (entity == frame.entity_id
+                        && own.is_some_and(|(visual, _)| record[visual].1 == token))
+            };
             let set = body_record_appearances(&record, &nodes);
-            if !settled {
-                out.version_assumed.extend(set.iter().cloned());
-            }
+            out.version_assumed.extend(
+                set.iter()
+                    .filter(|(entity, token)| !settled(*entity, token))
+                    .cloned(),
+            );
             for given in &set {
                 if given.0 == frame.entity_id {
                     owned.insert(given.clone());
@@ -2165,7 +2017,7 @@ fn collect_body_appearances(
                 continue;
             }
             if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
-                if !settled {
+                if !settled(frame.entity_id, &token) {
                     out.version_assumed.push((frame.entity_id, token.clone()));
                 }
                 out.material.push((frame.entity_id, token));
@@ -2508,7 +2360,7 @@ fn bind_bodies(
     let index = AppearanceIndex::new(appearances);
     let mut out = Vec::new();
     for assignment in assignments {
-        let Some(body) = resolved_body_for_map_pair_indexed(
+        let Some(body) = binding_for_map_pair(
             body_index,
             &assignment.id,
             assignment.asm_body_key,
@@ -2516,7 +2368,7 @@ fn bind_bodies(
             assignment.entity_id.suffix(),
             assignment.entity_suffix_offset,
         )?
-        else {
+        .and_then(|binding| binding.body.clone()) else {
             continue;
         };
         selections
@@ -2556,7 +2408,7 @@ fn bind_bodies(
 }
 
 enum ResolvedBodyEntry<'a> {
-    Unique(Option<&'a BodyId>),
+    Unique(&'a DesignBodyBinding),
     Ambiguous,
 }
 
@@ -2578,7 +2430,7 @@ fn index_body_bindings<'a>(
         );
         map.entry(key)
             .and_modify(|entry| *entry = ResolvedBodyEntry::Ambiguous)
-            .or_insert_with(|| ResolvedBodyEntry::Unique(binding.body.as_ref()));
+            .or_insert(ResolvedBodyEntry::Unique(binding));
     }
     map
 }
@@ -2586,14 +2438,14 @@ fn index_body_bindings<'a>(
 /// Resolve one material owner through its exact ordered body-map pair.
 ///
 /// ASM keys are local to the pair's BREP basename.
-fn resolved_body_for_map_pair_indexed(
-    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
+fn binding_for_map_pair<'a>(
+    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'a>>,
     owner_id: &str,
     asm_body_key: u64,
     asm_body_key_offset: u64,
     entity_suffix: u64,
     entity_suffix_offset: u64,
-) -> Result<Option<BodyId>, CodecError> {
+) -> Result<Option<&'a DesignBodyBinding>, CodecError> {
     let owner_stream = crate::ids::native_stream(owner_id).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "F3D material owner has no native stream: {owner_id}"
@@ -2607,7 +2459,7 @@ fn resolved_body_for_map_pair_indexed(
         entity_suffix_offset,
     )) {
         None => Ok(None),
-        Some(ResolvedBodyEntry::Unique(body)) => Ok(body.cloned()),
+        Some(ResolvedBodyEntry::Unique(binding)) => Ok(Some(binding)),
         Some(ResolvedBodyEntry::Ambiguous) => Err(CodecError::malformed(format_args!(
             "F3D material owner {owner_id} matches multiple exact body-map pairs"
         ))),
@@ -3106,15 +2958,20 @@ fn resolve_body_physical_materials(
                     map_pair.asm_key_offset,
                 ),
             };
-            let Some(body) = resolved_body_for_map_pair_indexed(
+            let binding = binding_for_map_pair(
                 body_index,
                 &owner_id,
                 map_pair.asm_key,
                 u64_from_index(map_pair.asm_key_offset),
                 presentation.entity_suffix,
                 u64_from_index(map_pair.entity_suffix_offset()),
-            )?
-            else {
+            )?;
+            let Some(body) = binding.and_then(|binding| binding.body.clone()) else {
+                // The owner is a body outside the current model, which
+                // `HistoryOnlyBodyOmitted` reports with its presentation.
+                if binding.is_some_and(|binding| binding.history_only) {
+                    continue;
+                }
                 losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
                     "Body-presentation owner {owner_id} (ASM body key {}) resolves to no active model body; its native record stays retained and its appearance, physical material, and display name stay unbound.",
                     map_pair.asm_key
@@ -3271,14 +3128,7 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         name: Some(base),
         asset_guid: Some(guid.clone()),
         library_id: library_id(&asset_lib_id),
-        visual_guid: (!matches!(
-            schema.as_str(),
-            "PhysMatSchema"
-                | "StructuralMetalSchema"
-                | "StructuralPlasticSchema"
-                | "ThermalSolidSchema"
-        ))
-        .then_some(guid),
+        visual_guid: (!is_physical_schema(&schema)).then_some(guid),
         physical_token: None,
         schema: Some(schema),
         category: None,
@@ -3306,12 +3156,8 @@ fn fixed_tagged_scalar(
 }
 
 fn fixed_rgba(bytes: &[u8], offset: usize) -> Option<Color> {
-    let mut values = [0.0; 4];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let at = offset + ordinal * 8;
-        *value = View::f64_le_at(bytes, at)?;
-    }
-    decoded_color(values)
+    let channel = |ordinal: usize| View::f64_le_at(bytes, offset + ordinal * 8);
+    Color::new(channel(0)?, channel(1)?, channel(2)?, channel(3)?)
 }
 
 fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> {

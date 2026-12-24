@@ -649,21 +649,16 @@ pub enum SheetMetalKind {
         )]
         rule: Option<SheetMetalRuleId>,
     },
-    /// A relief cut where two bends meet, at a corner whose walls other
-    /// features close.
+    /// A relief cut where the bends of two walls meet, with the walls left as
+    /// they are.
     CornerRelief {
-        /// The corners, each the two bends that meet there, each bend picked
-        /// by one of its cylindrical faces.
+        /// The corners, each a pair of sheet edges, one at the bend of each
+        /// wall, that meet at the corner.
         corners: Vec<[SetSelection; 2]>,
-        /// The shape of the cut.
-        cut: CornerCut,
-        /// The sheet-metal rule the feature names, where the source names one.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_rule"
-        )]
-        rule: Option<SheetMetalRuleId>,
+        /// The relief.
+        relief: CornerRelief,
+        /// The point the relief is cut about.
+        centre: CornerReliefCentre,
     },
     /// An existing wall carried on from an edge, in the wall's own surface,
     /// until it meets a plane.
@@ -1091,9 +1086,9 @@ pub enum CornerSeamForm {
     Native(NonBlankString),
 }
 
-/// The relief a corner seam cuts through the sheet where the two walls' bends
-/// meet. Its centre is the corner point: in the flat state, the point where the
-/// centre lines of the two bends' developed zones meet.
+/// The relief cut through the sheet where the bends of two walls meet. Its
+/// centre is the corner point: in the flat state, the point where the centre
+/// lines of the two bends' developed zones meet.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -1140,46 +1135,17 @@ pub enum CornerRelief {
     Native(NonBlankString),
 }
 
-/// The cut of a corner relief that closes no seam. Its centre is, in the flat
-/// state, the point where the lines of the two walls' end faces at the corner
-/// meet.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+/// The point that a corner relief is cut about, in the flat state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
-pub enum CornerCut {
-    /// A round hole about the centre.
-    Round {
-        /// The hole's radius.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_radius"
-        )]
-        radius: Option<Dimension<PositiveLength>>,
-    },
-    /// A square hole about the centre, its sides parallel to the bends'
-    /// centre lines.
-    Square {
-        /// The length of each side.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_width"
-        )]
-        width: Option<Dimension<PositiveLength>>,
-    },
-    /// Each bend zone cut along the line of its wall's end face as far as the
-    /// centre, no material removed.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Tear,
-    /// A source cut whose meaning is not established.
-    Native(NonBlankString),
+pub enum CornerReliefCentre {
+    /// The corner point: where the centre lines of the two bends' developed
+    /// zones meet.
+    BendCentreLines,
+    /// Where the lines of the two walls' end faces at the corner meet.
+    WallEndLines,
 }
 
 /// A bend of a conversion.
@@ -1831,6 +1797,9 @@ pub enum BendPosition {
     /// The side face is the reference plane, with the bend tangent to it where
     /// the angle is 90° or more.
     TangentToSide,
+    /// The bend starts one outside bend radius, the inside radius plus the
+    /// thickness, inside the selected edge, at any angle.
+    OuterRadiusInside,
 }
 
 /// How a connect's faces meet its bend.
