@@ -20,6 +20,7 @@ use crate::records::{
     Configuration, Feature, FeatureContent, FeatureHistory, HistoryContent, HistoryElement,
     HistoryElementContent,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -822,14 +823,7 @@ pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {
             if let Some(class) = feature.input_class.as_ref() {
-                by_token
-                    .entry(feature.kind.clone())
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(class) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert_with(|| Some(class.clone()));
+                insert_consistent(&mut by_token, feature.kind.clone(), class.clone());
             }
         }
         for feature in history

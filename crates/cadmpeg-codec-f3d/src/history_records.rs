@@ -8,6 +8,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use crate::records::feature::scope_layout::sole;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
@@ -1293,19 +1294,12 @@ pub(crate) struct AsmHistoricalRelation {
 
 /// The members of the only row of `rows` that `owner` holds.
 pub(crate) fn sole_relation_members(rows: &[AsmHistoricalRelation], owner: i64) -> Option<&[i64]> {
-    let mut rows = rows.iter().filter(|row| row.owner_ref == owner);
-    let row = rows.next()?;
-    rows.next().is_none().then_some(row.member_refs.as_slice())
+    sole(rows.iter().filter(|row| row.owner_ref == owner)).map(|row| row.member_refs.as_slice())
 }
 
 impl AsmHistoricalTopology {
     /// The outward normal of a planar face slot.
     pub(crate) fn outward_normal(&self, slot: i64) -> Option<Vector3> {
-        fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
-            let row = rows.next()?;
-            rows.next().is_none().then_some(row)
-        }
-
         if !self.faces.contains(&slot) {
             return None;
         }

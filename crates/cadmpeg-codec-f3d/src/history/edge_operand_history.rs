@@ -24,6 +24,7 @@ use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::units::UnitVector3;
@@ -1621,9 +1622,9 @@ pub(super) fn unique_open_boundary_recipe_edge(
             .filter_map(free_edges)
             .flatten()
             .collect::<BTreeSet<_>>();
-        let edge = super::own_edge::sole(&marked).or_else(|| {
+        let edge = sole(marked.into_iter()).or_else(|| {
             let mut marks = own.iter().filter_map(free_edges);
-            super::own_edge::sole(&marks.find(|edges| !edges.is_empty())?)
+            sole(marks.find(|edges| !edges.is_empty())?.into_iter())
         })?;
         return Some((edge, EdgeReading::FirstNamed));
     }

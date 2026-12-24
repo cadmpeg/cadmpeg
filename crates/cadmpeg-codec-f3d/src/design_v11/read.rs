@@ -1721,14 +1721,12 @@ impl<'a> Read<'a> {
             return None;
         };
         let sketch = &self.spatial_entities_by_id.get(entity)?.sketch;
-        let placement = self
-            .index
+        self.index
             .sketch_placements
             .values()
             .flatten()
-            .find(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?;
-        let rows = placement.transform();
-        UnitVector3::normalized(Vector3::new(rows[0][2], rows[1][2], rows[2][2]))
+            .find(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?
+            .normal()
     }
 
     /// The free and derived planar curves of the sketch entities `ids`, in
@@ -2540,8 +2538,7 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
     ) -> Option<(Point3, Vector3)> {
         let placement = self.profile_placement(scope)?;
-        let rows = placement.transform();
-        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+        let normal = *placement.normal()?.as_raw();
         Some((placement_origin(placement, false), normal))
     }
 

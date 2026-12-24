@@ -72,6 +72,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
@@ -1518,14 +1519,7 @@ impl<'a> OperandSlots<'a> {
                     .into_iter()
                     .map(|(slot, face)| (slot, body_brep_source(face)))
                     .collect::<Vec<_>>();
-                datum_face_candidates
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&named) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(named));
+                insert_consistent(&mut datum_face_candidates, key, named);
             }
         }
 
@@ -1627,14 +1621,7 @@ impl<'a> OperandSlots<'a> {
                     DesignGroupEntity::Edge => &mut group_edges,
                 };
                 let candidate = (vec![slot], selected.inferred);
-                target
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&candidate) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(candidate));
+                insert_consistent(target, key, candidate);
             }
         }
 
