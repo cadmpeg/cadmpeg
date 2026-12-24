@@ -1251,6 +1251,18 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
+            "code": "sketch.spline-layout-assumed",
+            "kind": "metadata_not_transferred"
+          }
+        },
+        "severity": "warning",
+        "message": "1 sketch spline(s) in FusionAssetName[Active]/Design1/BulkStream.dat are read in a form that is assumed from their stored values (DR-4614): f3d.md §3.1 settles only the layout of carrier type version `4` with the u32 `0` or `3` and four 11-byte references."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
             "code": "sketch.curve-tail-construction-assumed",
             "kind": "metadata_not_transferred"
           }
