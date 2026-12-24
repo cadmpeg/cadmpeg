@@ -1,6 +1,7 @@
 //! The turn sense a revolution object stores (sldprt.md §2.3).
 
 use super::{is_class_token, DeclaredEnd, CLASS_MARKER};
+use crate::carchive::declaration::declaration_at;
 use crate::layout::revolution_turn_block as turn;
 use cadmpeg_core::decode::View;
 
@@ -28,23 +29,17 @@ impl TurnSense {
 /// or `5`, a u32 and the axis reference follow. `None` where the interval
 /// holds no such block or more than one.
 pub(crate) fn turn_sense(payload: &[u8], start: usize, end: usize) -> Option<TurnSense> {
-    const SUOBLIST: &[u8] = b"suObList";
     let end = DeclaredEnd::of(end, payload.len())?.get();
     let payload = &payload[..end];
     let list_end = |list: usize| {
-        let declared = payload.get(list..list + CLASS_MARKER.len()) == Some(CLASS_MARKER)
-            && View::u16_le_at(payload, list + CLASS_MARKER.len())
-                == u16::try_from(SUOBLIST.len()).ok()
-            && payload
-                .get(list + CLASS_MARKER.len() + 2..list + CLASS_MARKER.len() + 2 + SUOBLIST.len())
-                == Some(SUOBLIST);
-        if declared {
-            Some(list + CLASS_MARKER.len() + 2 + SUOBLIST.len())
-        } else {
-            View::u16_le_at(payload, list)
-                .is_some_and(is_class_token)
-                .then_some(list + 2)
-        }
+        declaration_at(payload, list)
+            .filter(|declaration| declaration.schema == 1 && declaration.name == "suObList")
+            .map(|declaration| declaration.body())
+            .or_else(|| {
+                View::u16_le_at(payload, list)
+                    .is_some_and(is_class_token)
+                    .then_some(list + 2)
+            })
     };
     let sense_at = |block: usize| {
         let field = |offset: usize, len: usize| payload.get(block + offset..block + offset + len);

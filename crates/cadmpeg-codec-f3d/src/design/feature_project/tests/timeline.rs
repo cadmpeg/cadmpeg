@@ -113,3 +113,48 @@ fn history_state_predecessors_are_component_qualified() {
     };
     assert_eq!(predecessor.id, local_predecessor.id);
 }
+
+#[test]
+fn a_position_without_references_keeps_the_order_of_a_stream_without_a_timeline() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::identity::ReferenceRun;
+
+    let scope = |record_index: u32, kind: DesignFeatureKind, ordinal: u32, members: Vec<u32>| {
+        let mut scope = DesignParameterScope::empty(
+            &format!("f3d:stream:design-parameter-scope#{record_index}"),
+            kind,
+            record_index,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.feature_ordinal = std::num::NonZeroU32::new(ordinal).unwrap();
+                draft.reference_members = ReferenceRun::unlocated(members);
+                draft.layout_fixture_references();
+            })
+            .unwrap();
+        scope
+    };
+    let position = |members| scope(3, DesignFeatureKind::native("Position"), 1, members);
+    let sketches = [
+        scope(1, DesignFeatureKind::Sketch, 2, vec![7]),
+        scope(2, DesignFeatureKind::Sketch, 1, vec![7]),
+    ];
+    let order = |scopes: &[DesignParameterScope]| {
+        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(scopes, &[])
+            .map(|order| {
+                let mut order = order
+                    .into_iter()
+                    .map(|((_, record), ordinal)| (record, ordinal))
+                    .collect::<Vec<_>>();
+                order.sort_unstable();
+                order
+            })
+    };
+    let [first, second] = &sketches;
+    assert_eq!(
+        order(&[position(Vec::new()), first.clone(), second.clone()]).unwrap(),
+        [(1, 1), (2, 0)]
+    );
+    assert_eq!(order(&[position(Vec::new())]).unwrap(), []);
+    assert!(order(&[position(vec![7]), first.clone(), second.clone()]).is_err());
+}

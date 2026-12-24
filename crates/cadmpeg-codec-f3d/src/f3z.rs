@@ -60,12 +60,14 @@ pub(crate) fn decode_input_with<'a>(
     ) {
         return decode_with_compact(ctx, token, &scan, full_native);
     }
+    let followed = derives::single::resolve(ctx, &scan)?;
     let prepared = crate::decode::start_standalone(ctx, token, &scan, &mut buffers, full_native)?;
     drop(scan);
     drop(buffers);
     drop(design);
-    let decoded =
+    let mut decoded =
         crate::decode::finish_standalone(ctx, token, root.window(), prepared, full_native)?;
+    derives::single::apply(ctx, token, &followed, &mut decoded)?;
     drop(scan_arena);
     Ok(decoded)
 }
@@ -82,7 +84,10 @@ pub(crate) fn decode_scanned(
     ) {
         return decode_full(ctx, token, scan);
     }
-    crate::decode::decode_scanned_single(ctx, token, scan)
+    let followed = derives::single::resolve(ctx, scan)?;
+    let mut decoded = crate::decode::decode_scanned_single(ctx, token, scan)?;
+    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    Ok(decoded)
 }
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {
