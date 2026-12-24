@@ -7158,8 +7158,8 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
-/// Why the Revolve profile `profile`, which `operand` selects, names no region
-/// of its Sketch and stays a native pick.
+/// What the Revolve keeps as its profile, where `profile`, which `operand`
+/// selects, names no region of its Sketch, and why.
 fn unresolved_revolve_reason(
     scope: &DesignParameterScope,
     profile: &crate::design::profiles::PlanarProfileRef,
@@ -7175,29 +7175,34 @@ fn unresolved_revolve_reason(
         _ => return None,
     };
     let held = resolution.sketches.iter().find(|held| held.id == *sketch)?;
-    let operand = operand
-        .filter(|operand| operand.planar_region_selection().is_some())
-        .zip(native_stream(&scope.id));
-    let reason = match operand {
-        Some((operand, stream)) => unresolved_region_reason(
-            stream,
-            operand,
-            held,
-            resolution.curve_identities,
-            resolution.sketch_entities,
-        ),
-        None if resolution.profile_curves.iter().any(|selection| {
-            native_stream(&selection.id) == native_stream(&scope.id)
-                && selection.scope_record_index == scope.record_index
-        }) =>
-        {
-            format!(
-                "its curve selections bound no unique region of the curve arrangement of Sketch {sketch}"
+    let stream = native_stream(&scope.id)?;
+    if let Some(operand) = operand.filter(|operand| operand.planar_region_selection().is_some()) {
+        return Some(format!(
+            "a native pick within its Sketch: {}",
+            unresolved_region_reason(
+                stream,
+                operand,
+                held,
+                resolution.curve_identities,
+                resolution.sketch_entities,
             )
-        }
-        None => return None,
-    };
-    Some(format!("a native pick within its Sketch: {reason}"))
+        ));
+    }
+    resolution
+        .profile_curves
+        .iter()
+        .any(|selection| {
+            native_stream(&selection.id) == Some(stream)
+                && selection.scope_record_index == scope.record_index
+        })
+        .then(|| {
+            // An operand without a region selection states its whole Sketch.
+            let stated = match operand {
+                Some(_) => "its whole Sketch",
+                None => "a native pick within its Sketch",
+            };
+            format!("{stated}: its curve selections bound no unique region of the curve arrangement of Sketch {sketch}")
+        })
 }
 
 /// What binding the sketch selections of profile operands yields.
