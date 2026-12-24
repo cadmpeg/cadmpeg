@@ -214,14 +214,6 @@ fn composed(transform: Transform, placed: &Transform) -> Result<Transform, Codec
     })
 }
 
-/// Whether `curve` is a composite curve, also below placements.
-fn is_composite(mut curve: &SolvedCurveGeometry) -> bool {
-    while let SolvedCurveGeometry::Transformed(placed) = curve {
-        curve = placed.basis();
-    }
-    matches!(curve, SolvedCurveGeometry::Composite { .. })
-}
-
 fn transform_surface(
     geometry: &mut SurfaceGeometry,
     transform: Transform,
@@ -263,7 +255,10 @@ fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result
         // The segments are curves of the body, which move themselves.
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => {}
         CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed))
-            if !is_composite(placed.basis()) =>
+            if !matches!(
+                placed.basis().unplaced(),
+                SolvedCurveGeometry::Composite { .. }
+            ) =>
         {
             placed.set_transform(composed(transform, placed.transform())?);
         }

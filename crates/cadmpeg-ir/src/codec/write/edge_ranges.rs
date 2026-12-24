@@ -336,13 +336,10 @@ pub fn unstated_edge_ranges(
             let gap = |point: Point3, parameter| -> Result<Option<f64>, CodecError> {
                 Ok(point_at(parameter)?.map(|foot| foot.distance(point)))
             };
-            let mut solved = carrier.geometry.solved();
+            let solved = carrier.geometry.solved().map(SolvedCurveGeometry::unplaced);
             let period = model_curve_period(index, curve);
             // A curve with neither a solved form nor a domain can repeat unseen.
             let one_way = period.is_none() && (solved.is_some() || domain.is_some());
-            while let Some(SolvedCurveGeometry::Transformed(placed)) = solved {
-                solved = Some(placed.basis());
-            }
             let conic = matches!(
                 solved,
                 Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))
