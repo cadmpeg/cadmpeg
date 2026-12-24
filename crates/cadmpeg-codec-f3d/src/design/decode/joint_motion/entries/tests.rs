@@ -216,3 +216,73 @@ fn a_locked_joint_keeps_its_freedoms() {
             .value
     );
 }
+
+/// A version-3 record of a suppressed timeline item: no parent, one rotation,
+/// and the base level with `values` u32 values that names `joint`.
+fn unparented(values: u32, joint: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    ascii(&mut out, "300");
+    out.extend_from_slice(&20u64.to_le_bytes());
+    ascii(&mut out, "");
+    out.push(1);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    // No property, no child, four bytes.
+    out.extend_from_slice(&[0; 9]);
+    out.extend_from_slice(&[0; 8]);
+    entry(&mut out, "", std::f64::consts::PI, 3, 2, 0.0);
+    out.extend_from_slice(&[0; 12]);
+    out.extend_from_slice(&[1, 7, 0, 0, 0, 0]);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.push(3);
+    out.extend_from_slice(&values.to_le_bytes());
+    for _ in 0..values {
+        out.extend_from_slice(&1u32.to_le_bytes());
+    }
+    // A reference to record 2 of segment 1.
+    out.push(1);
+    out.extend_from_slice(&2u64.to_le_bytes());
+    out.extend_from_slice(&[0, 1]);
+    out.extend_from_slice(&1u32.to_le_bytes());
+    reference(&mut out, 3);
+    reference(&mut out, joint);
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+#[test]
+fn a_record_without_parents_takes_the_joint_of_its_base_level() {
+    for values in [0, 1, 2] {
+        let motion = read(&unparented(values, JOINT), 3).expect("a motion record");
+        assert!(motion.unparented);
+        assert_eq!(motion.joint, Some(JOINT));
+        assert_eq!(motion.entries.len(), 1);
+        let state = motion.activation.expect("a state");
+        assert!(state.suppressed.value && !state.light_bulb.value);
+        assert!(!state.locked.expect("a lock byte").value);
+    }
+    // A parent that is a joint is the joint.
+    let parented = read(&record(3, limited_and_driven), 3).unwrap();
+    assert!(!parented.unparented);
+}
+
+#[test]
+fn a_base_level_that_does_not_name_a_joint_gives_none() {
+    let joint = |bytes: &[u8]| {
+        let motion = read(bytes, 3).expect("a motion record");
+        assert!(motion.unparented);
+        motion.joint
+    };
+    assert_eq!(joint(&unparented(0, OCCURRENCE)), None);
+    let bytes = unparented(0, JOINT);
+    assert_eq!(joint(&bytes), Some(JOINT));
+    assert_eq!(joint(&bytes[..bytes.len() - 1]), None);
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert_eq!(joint(&longer), None);
+    // The base level is 48 bytes after the state; its fifth byte is `3`.
+    let mut other = bytes;
+    let at = other.len() - 48 + 4;
+    assert_eq!(other[at], 3);
+    other[at] = 2;
+    assert_eq!(joint(&other), None);
+}

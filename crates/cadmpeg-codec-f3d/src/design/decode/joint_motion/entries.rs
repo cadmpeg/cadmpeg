@@ -21,10 +21,17 @@ const REFERENCE_PROPERTY: &str = "StrongRefMetaType";
 /// and byte `0`.
 const CONTEXT_REFERENCE_LEN: usize = 60;
 
+/// The bytes of the base level before its counted u32 run: u32 `0` and `3`.
+const BASE_LEVEL_PREFIX: [u8; 5] = [0, 0, 0, 0, 3];
+
 /// A motion record's joint, freedom entries, and state.
 pub(super) struct RegisteredMotion {
-    /// The one parent of the joint type in the record's own segment.
+    /// The one parent of the joint type in the record's own segment, or the
+    /// joint of the base level where no parent is a joint.
     pub(super) joint: Option<u32>,
+    /// Whether no parent is a joint, as in the record of a suppressed timeline
+    /// item.
+    pub(super) unparented: bool,
     pub(super) entries: Vec<FreedomEntry>,
     /// The state of a version-3 record.
     pub(super) activation: Option<DesignJointActivation>,
@@ -84,6 +91,7 @@ pub(super) fn registered_motion<'t>(
     }
     let joint = match joints.as_slice() {
         [joint] => Some(*joint),
+        [] if version == 3 => base_level_joint(record, view, &types),
         _ => None,
     };
     let activation = (version == 3)
@@ -91,9 +99,38 @@ pub(super) fn registered_motion<'t>(
         .flatten();
     Some(RegisteredMotion {
         joint,
+        unparented: joints.is_empty(),
         entries,
         activation,
     })
+}
+
+/// The joint that the base level of a version-3 record names. `view` stands at
+/// the state after the slots, and the base level ends the record.
+fn base_level_joint<'t>(
+    record: &[u8],
+    mut view: View<'_>,
+    types: &impl Fn(u64) -> Option<&'t str>,
+) -> Option<u32> {
+    view.skip(suffix::LEN)?;
+    if view.take(BASE_LEVEL_PREFIX.len())? != BASE_LEVEL_PREFIX.as_slice() {
+        return None;
+    }
+    let values = usize::try_from(view.u32_le()?).ok()?;
+    view.skip(values.checked_mul(4)?)?;
+    // The references to the document's record and to the component.
+    skip_reference(record, &mut view)?;
+    skip_reference(record, &mut view)?;
+    let joint = skip_reference(record, &mut view)?.local.filter(|target| {
+        types(*target).is_some_and(|guid| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
+    })?;
+    if view.u8()? != 0 {
+        return None;
+    }
+    skip_reference(record, &mut view)?;
+    (view.position() == record.len())
+        .then(|| u32::try_from(joint).ok())
+        .flatten()
 }
 
 /// The state after the slots, where `view` stands: the suppression byte, the

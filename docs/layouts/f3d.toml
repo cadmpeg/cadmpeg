@@ -61946,8 +61946,59 @@ anchor = "An ownerless As-built scope"
 
 [[record.gap]]
 offset = 167
-size = 167
-note = "Reference members, family name and scope tail."
+size = 79
+note = "Reference members and family name."
+
+[[record.field]]
+name = "feature_ordinal"
+offset = 246
+type = "u32"
+source = "spec"
+anchor = "The feature ordinal starts at offset 246"
+
+[[record.gap]]
+offset = 250
+size = 12
+note = "Zero word, empty custom label, and zero word."
+
+[[record.field]]
+name = "state_bytes"
+offset = 262
+type = "bytes[3]"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+
+[[record.gap]]
+offset = 265
+size = 53
+note = "Tail references, history-state identity, and evaluation fields."
+
+[[record.field]]
+name = "tail_marker"
+offset = 318
+type = "u8"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+value = 1
+
+[[record.field]]
+name = "no_result"
+offset = 319
+type = "u8"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+
+[[record.field]]
+name = "rolled_back"
+offset = 320
+type = "u8"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+
+[[record.gap]]
+offset = 321
+size = 13
+note = "Record-timestamp table reference and two zero bytes."
 
 [[record]]
 name = "joint_origin_direct_carrier_v16"

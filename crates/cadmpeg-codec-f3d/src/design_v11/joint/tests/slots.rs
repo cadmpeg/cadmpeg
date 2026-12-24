@@ -432,11 +432,14 @@ fn an_as_built_joint_and_a_rigid_group_state_the_state_of_their_motion_record() 
             (!light_bulb).then(|| literal(false)).as_ref(),
             "{group}"
         );
-        let charged = if locked.is_some() || !light_bulb {
-            vec![F3dLossCode::AssemblyJointStateNative.kind()]
-        } else {
-            Vec::new()
-        };
+        let mut charged = Vec::new();
+        if locked.is_some() || !light_bulb {
+            charged.push(F3dLossCode::AssemblyJointStateNative.kind());
+        }
+        // The light-bulb byte is that of a joint.
+        if group && !light_bulb {
+            charged.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.kind());
+        }
         assert_eq!(crate::test_support::loss_codes(&losses), charged);
     }
 }

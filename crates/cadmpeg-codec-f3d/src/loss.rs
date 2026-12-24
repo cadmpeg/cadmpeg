@@ -349,6 +349,9 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
+    /// Rigid groups whose motion record stores the light-bulb byte `0`, read as
+    /// the light bulb of the group by the rule of a joint.
+    AssemblyRigidGroupLightBulbAssumed,
     /// Occurrences without a stated grounding, because their document has a
     /// pin feature whose occurrence stays native.
     AssemblyOccurrencePinNative,
@@ -386,6 +389,10 @@ pub(crate) enum F3dLossCode {
     /// Joint motion records whose members do not follow the member grammar.
     /// Their freedom entries are found by their bytes.
     AssemblyJointMotionRecordAssumed,
+    /// Joint motion records without a joint among their parents whose base level
+    /// names no joint that is theirs alone. Their freedoms and state are not
+    /// read.
+    AssemblyJointMotionRecordUnbound,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -1898,6 +1905,7 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupOriginUnplaced => "assembly.rigid-group-origin-unplaced",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
+            Self::AssemblyRigidGroupLightBulbAssumed => "assembly.rigid-group-light-bulb-assumed",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointSuppressionAssumed => "assembly.joint-suppression-assumed",
@@ -1909,6 +1917,7 @@ impl F3dLossCode {
             Self::AssemblyJointLimitsAssumed => "assembly.joint-limits-assumed",
             Self::AssemblyJointDriveNative => "assembly.joint-drive-native",
             Self::AssemblyJointMotionRecordAssumed => "assembly.joint-motion-record-assumed",
+            Self::AssemblyJointMotionRecordUnbound => "assembly.joint-motion-record-unbound",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -3037,6 +3046,7 @@ impl F3dLossCode {
             | Self::AssemblyJointLimitsAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
+            | Self::AssemblyJointMotionRecordUnbound
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3047,6 +3057,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointSuppressionAssumed
@@ -4195,6 +4206,7 @@ impl F3dLossCode {
             | Self::AssemblyJointLimitsAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
+            | Self::AssemblyJointMotionRecordUnbound
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -4205,6 +4217,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointSuppressionAssumed
@@ -4614,6 +4627,7 @@ mod tests {
                 "assembly.rigid-group-component-omitted",
                 "assembly.rigid-group-origin-unplaced",
                 "assembly.joint-state-native",
+                "assembly.rigid-group-light-bulb-assumed",
                 "assembly.occurrence-pin-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-suppression-assumed",
@@ -4625,6 +4639,7 @@ mod tests {
                 "assembly.joint-limits-assumed",
                 "assembly.joint-drive-native",
                 "assembly.joint-motion-record-assumed",
+                "assembly.joint-motion-record-unbound",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",

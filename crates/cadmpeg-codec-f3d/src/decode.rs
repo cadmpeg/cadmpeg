@@ -2672,6 +2672,11 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(crate::design::decode::joint_motion::motion_record_loss(
                 &prereqs.design_ungrammatical_motions,
             ));
+        self.report
+            .losses
+            .extend(crate::design::decode::joint_motion::unnamed_motion_loss(
+                &prereqs.design_unnamed_motions,
+            ));
         let joint_placed = crate::design::assembly::joint_placed_identity_occurrences(
             &self.ir.model.occurrences,
             self.joints

@@ -149,10 +149,19 @@ fn a_joint_with_a_suppressed_timeline_item_projects_suppressed_without_an_assump
     assert!(flags.no_result);
     assert!(!flags.rolled_back);
 
+    // The motion record has no parent; its base level names the joint.
+    let [motion] = native.design_joint_motions.as_slice() else {
+        panic!("one joint motion: {:#?}", native.design_joint_motions)
+    };
+    let state = motion.activation.expect("the state of the joint");
+    assert!(state.locked.is_none());
+    assert!(!state.suppressed.value && state.light_bulb.value);
+
     for code in [
         crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed,
         crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed,
         crate::loss::F3dLossCode::AssemblyJointActivationAssumed,
+        crate::loss::F3dLossCode::AssemblyJointMotionRecordUnbound,
     ] {
         assert!(
             result

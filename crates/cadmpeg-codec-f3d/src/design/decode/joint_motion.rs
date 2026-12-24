@@ -76,9 +76,11 @@ struct EntryRecord {
 #[derive(Clone, Copy, PartialEq)]
 enum EntrySource {
     /// By the grammar of a registered motion record, which names `joint` and
-    /// states `activation`.
+    /// states `activation`. `unparented` marks a record without a joint among
+    /// its parents, whose base level names `joint`.
     Grammar {
         joint: Option<u32>,
+        unparented: bool,
         activation: Option<DesignJointActivation>,
     },
     /// By a search for the bytes of an entry.
@@ -131,6 +133,8 @@ pub(crate) struct JointMotions {
     pub(crate) unbound: Vec<SkippedMotion>,
     /// The registered motion records that do not follow the member grammar.
     pub(crate) ungrammatical: Vec<SkippedMotion>,
+    /// The registered motion records that name no joint of their own.
+    pub(crate) unnamed: Vec<SkippedMotion>,
 }
 
 /// A motion record that is not read whole.
@@ -207,6 +211,7 @@ pub(crate) fn decode_joint_motions(
         };
         out.unbound.extend(skipped(decoded.unbound));
         out.ungrammatical.extend(skipped(decoded.ungrammatical));
+        out.unnamed.extend(skipped(decoded.unnamed));
         out.motions.extend(decoded.motions);
     }
     out.motions.sort_by(|a, b| a.id.cmp(&b.id));
@@ -221,6 +226,22 @@ pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<Loss
             "{} joint motion record(s) do not follow the member grammar; the freedoms, and the joint kind, are those of the entries found by their bytes, and a freedom that is driven or limited can be missing: {}",
             ungrammatical.len(),
             ungrammatical
+                .iter()
+                .map(|record| format!("{}#{}", record.stream, record.record_index))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })
+}
+
+/// The loss of the registered motion records without a joint among their
+/// parents whose base level names no joint that is theirs alone.
+pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote> {
+    (!unnamed.is_empty()).then(|| {
+        F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
+            "{} joint motion record(s) have no joint among their parents, and their base level names no joint or one that another motion record names; their freedoms, suppression, lock, and light bulb are not read: {}",
+            unnamed.len(),
+            unnamed
                 .iter()
                 .map(|record| format!("{}#{}", record.stream, record.record_index))
                 .collect::<Vec<_>>()
@@ -301,6 +322,9 @@ struct StreamMotions {
     unbound: Vec<u32>,
     /// The index of each registered motion record outside the member grammar.
     ungrammatical: Vec<u32>,
+    /// The index of each registered motion record that names no joint of its
+    /// own.
+    unnamed: Vec<u32>,
 }
 
 /// The motions of one stream. `assemble_scopes` names the decoded
@@ -315,6 +339,7 @@ fn decode_stream(
     // A record ends at the next indexed header of any record.
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
+    let unnamed = take_unnamed(&mut by_record);
     // A registered record is read by its grammar and is not searched.
     let registered: HashSet<usize> = by_record.iter().map(|record| record.start).collect();
     // Freedom entries of the other records, grouped by the record that holds
@@ -420,13 +445,17 @@ fn decode_stream(
             continue;
         }
         let joint = as_built_motion_joint(bytes, &motion, &entries, as_built).or_else(|| {
-            match source {
-                EntrySource::Grammar { joint, .. } => joint,
-                EntrySource::Search => {
-                    motion_joint(bytes, records, &record_end, assemble_scopes, &motion)
-                }
-            }
-            .filter(|joint| !as_built.joints.contains(joint))
+            let (joint, unparented) = match source {
+                EntrySource::Grammar {
+                    joint, unparented, ..
+                } => (joint, unparented),
+                EntrySource::Search => (
+                    motion_joint(bytes, records, &record_end, assemble_scopes, &motion),
+                    false,
+                ),
+            };
+            // The base level names the joint of a compact `As-built` scope too.
+            joint.filter(|joint| unparented || !as_built.joints.contains(joint))
         });
         // The state of the record belongs to the joint of an `Assemble` or
         // `As-built` scope.
@@ -555,7 +584,38 @@ fn decode_stream(
         motions: out,
         unbound,
         ungrammatical,
+        unnamed,
     }
+}
+
+/// Take the joint from each registered record that finds it in its base level
+/// alone where another registered record names the same joint. Give the index of
+/// each record without a joint among its parents that is left without one.
+fn take_unnamed(records: &mut [EntryRecord]) -> Vec<u32> {
+    let mut named: HashMap<u32, usize> = HashMap::new();
+    for record in records.iter() {
+        if let EntrySource::Grammar {
+            joint: Some(joint), ..
+        } = record.source
+        {
+            *named.entry(joint).or_default() += 1;
+        }
+    }
+    let mut unnamed = Vec::new();
+    for record in records {
+        if let EntrySource::Grammar {
+            joint,
+            unparented: true,
+            ..
+        } = &mut record.source
+        {
+            *joint = joint.filter(|joint| named.get(joint) == Some(&1));
+            if joint.is_none() {
+                unnamed.push(record.index);
+            }
+        }
+    }
+    unnamed
 }
 
 /// Keep the first of several motion records that name one joint and store the
@@ -659,6 +719,7 @@ fn registered_records(
                 entries: motion.entries,
                 source: EntrySource::Grammar {
                     joint: motion.joint,
+                    unparented: motion.unparented,
                     activation: motion.activation,
                 },
             }),

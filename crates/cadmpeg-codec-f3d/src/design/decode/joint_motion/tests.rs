@@ -873,6 +873,94 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     assert_eq!(read(&as_built, HashMap::from([(11, true)])), motion);
 }
 
+/// Registered motion record `index` of a suppressed timeline item: no parent,
+/// a rotation about z, a set lock, a light bulb that is off, and the base level
+/// that names `joint`.
+fn unparented(out: &mut Vec<u8>, index: u32, joint: u32) {
+    header(out, *b"368", index);
+    out.extend_from_slice(&[0; 8]);
+    out.push(1);
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&[0; 9]);
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&[1, 0, 0, 0, 0]);
+    out.extend_from_slice(&std::f64::consts::PI.to_le_bytes());
+    out.extend_from_slice(&3_u32.to_le_bytes());
+    out.extend_from_slice(&2_u32.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&[0; 12]);
+    out.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+    out.extend_from_slice(&[0, 0, 0, 0, 3, 0, 0, 0, 0]);
+    out.extend_from_slice(&[1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0]);
+    reference(out, 3);
+    reference(out, joint);
+    out.extend_from_slice(&[0, 0]);
+}
+
+#[test]
+fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_level() {
+    let decode = |copies: &[u32], named: u32, compact: bool| {
+        let mut bytes = Vec::new();
+        joint(&mut bytes, 10, None);
+        scope(&mut bytes, 11, 10);
+        for index in copies {
+            unparented(&mut bytes, *index, named);
+        }
+        header(&mut bytes, *b"350", 40);
+        let mut types = HashMap::from([(10, (JOINT_TYPE_GUID, 5))]);
+        for index in copies {
+            types.insert(u64::from(*index), (MOTION_TYPE_GUID, 3));
+        }
+        let as_built = AsBuiltJoints {
+            types,
+            joints: compact.then_some(10).into_iter().collect(),
+            ..AsBuiltJoints::default()
+        };
+        super::decode_stream(
+            &bytes,
+            "Design/BulkStream.dat",
+            &crate::metastream::IndexedRecordOffsets::build(&bytes),
+            &HashMap::from([(11, true)]),
+            &as_built,
+        )
+    };
+    for compact in [false, true] {
+        let decoded = decode(&[20], 10, compact);
+        assert!(decoded.unnamed.is_empty() && decoded.unbound.is_empty());
+        let [motion] = decoded.motions.as_slice() else {
+            panic!("one motion: {:?}", decoded.motions)
+        };
+        assert_eq!(
+            (motion.joint_record_index, motion.motion_record_index),
+            (10, 20)
+        );
+        assert_eq!(motion.freedoms.len(), 1);
+        assert_eq!(motion.freedoms[0].value, 2);
+        let state = motion.activation.expect("a state");
+        assert!(state.locked.expect("a lock byte").value);
+        assert!(!state.suppressed.value && !state.light_bulb.value);
+    }
+    // Two records name one joint, and a base level names no joint.
+    for (copies, named) in [(&[20, 21][..], 10), (&[20][..], 11)] {
+        let decoded = decode(copies, named, false);
+        assert!(decoded.motions.is_empty());
+        assert_eq!(decoded.unnamed, copies);
+    }
+
+    let skipped = [super::SkippedMotion {
+        stream: "f3d:Design/BulkStream.dat".to_owned(),
+        record_index: 20,
+    }];
+    let loss = super::unnamed_motion_loss(&skipped).expect("the record is named");
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::AssemblyJointMotionRecordUnbound.kind()
+    );
+    assert!(loss.message.ends_with(": f3d:Design/BulkStream.dat#20"));
+    assert!(super::unnamed_motion_loss(&[]).is_none());
+}
+
 /// A locked entry is read only in a registered motion record.
 #[test]
 fn a_locked_entry_found_by_its_bytes_is_not_a_freedom() {

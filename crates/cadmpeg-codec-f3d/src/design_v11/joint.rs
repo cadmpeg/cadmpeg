@@ -448,6 +448,7 @@ pub(super) fn project(
     let mut assumed_ranges = Vec::new();
     let mut driven = Vec::new();
     let mut native_states = Vec::new();
+    let mut assumed_bulbs = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -553,8 +554,12 @@ pub(super) fn project(
         if source.motion.is_some_and(is_driven) {
             driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
-        if source.locked_and_unlit() != (false, false) {
+        let (locked, unlit) = source.locked_and_unlit();
+        if locked || unlit {
             native_states.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        if unlit && matches!(&operation, FeatureOperation::RigidGroup(_)) {
+            assumed_bulbs.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if rigid && source.ambiguous {
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
@@ -649,6 +654,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) are locked or have their light bulb off; both states are native options: {}",
             native_states.len(),
             native_states.join(", ")
+        )));
+    }
+    if !assumed_bulbs.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.note(format!(
+            "{} Fusion rigid group feature(s) store the light-bulb byte 0 in their motion record; it is assumed to be the light bulb of the group, as in the motion record of a joint: {}",
+            assumed_bulbs.len(),
+            assumed_bulbs.join(", ")
         )));
     }
     if !assumed.is_empty() {
