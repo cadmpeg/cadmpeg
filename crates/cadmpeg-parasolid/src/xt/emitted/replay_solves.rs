@@ -796,7 +796,7 @@ impl ReplaySolves {
     #[must_use]
     pub fn support_curve_stamp(&self, curve: &CurveGeometry) -> Option<SupportStamp> {
         let mut mix = HashMix::new();
-        mix.curve(curve)?;
+        mix.solved_curve(curve.solved()?)?;
         Some(mix.stamp())
     }
 
@@ -804,7 +804,7 @@ impl ReplaySolves {
     #[must_use]
     pub fn support_surface_stamp(&self, surface: &SurfaceGeometry) -> Option<SupportStamp> {
         let mut mix = HashMix::new();
-        mix.surface_geometry(surface)?;
+        mix.surface(surface.solved()?)?;
         Some(mix.stamp())
     }
 

@@ -391,42 +391,6 @@ pub(crate) mod parasolid_chain_frame_header {
     pub(crate) const ZLIB_MEMBER_SIZE: usize = 4;
 }
 
-/// Byte offsets for the `entity_common_header` record.
-///
-/// Spec §5. Record length 12 B.
-///
-/// ```text
-/// Body-relative, after the two-byte family tag. An optional `ff` byte can occur between the `00 51` tag and `flags`; it shifts every following field by one byte. `disc` points to the ATTRIB_DEF node. Bare ATTRIBUTE slots follow at +12 and total `5 + flo`.
-/// ```
-pub(crate) mod entity_common_header {
-    /// Record length in bytes. Spec §5.
-    pub(crate) const LEN: usize = 12;
-    /// Offset of `flags` (`u32`, big-endian). Spec §5.
-    pub(crate) const FLAGS: usize = 0;
-    /// Offset of `attr` (`u16`, big-endian). Spec §5.
-    pub(crate) const ATTR: usize = 4;
-    /// Offset of `seq` (`u32`, big-endian). Spec §5.
-    pub(crate) const SEQ: usize = 6;
-    /// Offset of `disc` (`u16`, big-endian). Spec §5.
-    pub(crate) const DISC: usize = 10;
-}
-
-/// Byte offsets for the `attribute_instance_00_51` record.
-///
-/// Spec §5. Record length 14 B.
-///
-/// ```text
-/// Body-relative prefix. `definition_node_id` selects the same-stream ATTRIB_DEF; ATTRIBUTE slots begin at body +14. Bare framing uses `5 + flo` u16 slots; prefixed framing uses terminated `[01][hi][lo]` triples. The +0..+6 region is the common-header `flags` and `attr` of the same record. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
-/// ```
-pub(crate) mod attribute_instance_00_51 {
-    /// Offset of `zero_selector` (`u16`, big-endian). Spec §5.
-    pub(crate) const ZERO_SELECTOR: usize = 6;
-    /// Offset of `definition_node_id` (`u16`, big-endian). Spec §5.
-    pub(crate) const DEFINITION_NODE_ID: usize = 10;
-    /// Offset of `owner_attribute_id` (`u16`, big-endian). Spec §5.
-    pub(crate) const OWNER_ATTRIBUTE_ID: usize = 12;
-}
-
 /// Byte offsets for the `current_extended_zero_tail_92_profile_curve` record.
 ///
 /// Spec §2. Record length 92 B.
@@ -3764,52 +3728,6 @@ pub(crate) mod sketch_arc_record_legacy {
     pub(crate) const START: usize = 56;
 }
 
-/// Byte offsets for the `attribute_definition_short_refs` record.
-///
-/// Spec §5. Record length 38 B.
-///
-/// ```text
-/// Body-relative after the type tag and optional first-of-type ff. Short pointer indexes occupy two bytes. Field types follow the fixed prefix; their count is field_count.
-/// ```
-pub(crate) mod attribute_definition_short_refs {
-    /// Record length in bytes. Spec §5.
-    pub(crate) const LEN: usize = 38;
-    /// Offset of `field_count` (`u32`, big-endian). Spec §5.
-    pub(crate) const FIELD_COUNT: usize = 0;
-    /// Offset of `node_index` (`u16`, big-endian). Spec §5.
-    pub(crate) const NODE_INDEX: usize = 4;
-    /// Offset of `next_definition` (`u16`, big-endian). Spec §5.
-    pub(crate) const NEXT_DEFINITION: usize = 6;
-    /// Offset of `identifier` (`u16`, big-endian). Spec §5.
-    pub(crate) const IDENTIFIER: usize = 8;
-    /// Offset of `actions` (`bytes[8]`). Spec §5.
-    pub(crate) const ACTIONS: usize = 14;
-    /// Offset of `field_names` (`u16`, big-endian). Spec §5.
-    pub(crate) const FIELD_NAMES: usize = 22;
-    /// Offset of `legal_owners` (`bytes[14]`). Spec §5.
-    pub(crate) const LEGAL_OWNERS: usize = 24;
-}
-
-/// Byte offsets for the `attribute_short_references` record.
-///
-/// Spec §5. Record length 22 B.
-///
-/// ```text
-/// Body-relative prefix after the tag and optional unchanged-schema marker. Schema-ordered value references follow this prefix.
-/// ```
-pub(crate) mod attribute_short_references {
-    /// Record length in bytes. Spec §5.
-    pub(crate) const LEN: usize = 22;
-    /// Offset of `value_count` (`u32`, big-endian). Spec §5.
-    pub(crate) const VALUE_COUNT: usize = 0;
-    /// Offset of `node_index` (`u16`, big-endian). Spec §5.
-    pub(crate) const NODE_INDEX: usize = 4;
-    /// Offset of `sequence` (`u32`, big-endian). Spec §5.
-    pub(crate) const SEQUENCE: usize = 6;
-    /// Offset of `owner` (`u16`, big-endian). Spec §5.
-    pub(crate) const OWNER: usize = 12;
-}
-
 /// Byte offsets for the `display_lists_extended_metadata` record.
 ///
 /// Spec §8. Record length 128 B.
@@ -3944,22 +3862,6 @@ pub(crate) mod zip_eocd_header {
     pub(crate) const CENTRAL_OFFSET: usize = 16;
     /// Offset of `comment_len` (`u16`, little-endian). Spec §1.4.
     pub(crate) const COMMENT_LEN: usize = 20;
-}
-
-/// Byte offsets for the `integer_values_header` record.
-///
-/// Spec §5. Record length 6 B.
-///
-/// ```text
-/// Body-relative prefix after the type tag and optional unchanged-schema marker. Exactly count u32 values follow the prefix.
-/// ```
-pub(crate) mod integer_values_header {
-    /// Record length in bytes. Spec §5.
-    pub(crate) const LEN: usize = 6;
-    /// Offset of `count` (`u32`, big-endian). Spec §5.
-    pub(crate) const COUNT: usize = 0;
-    /// Offset of `node_index` (`u16`, big-endian). Spec §5.
-    pub(crate) const NODE_INDEX: usize = 4;
 }
 
 /// Byte offsets for the `mfc_new_class_header` record.

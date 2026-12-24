@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Host entity metadata tests: face-colour binding, body membership, and Facts semantics.
 
-use super::{scan_metadata, FACE_COLOR_FAMILY};
-use cadmpeg_parasolid::test_support::emitted_records::assert_bare_attribute_slot_counts_use_flo_only;
+use super::{Facts, FACE_COLOR_FAMILY};
+use cadmpeg_parasolid::xt::attribute::{attribute_facts, entity_51_records};
+
+fn metadata(bytes: &[u8]) -> Facts {
+    let attributes = attribute_facts(bytes).expect("the attribute records read");
+    super::metadata(bytes, &entity_51_records(bytes), &attributes)
+}
 
 fn bare_entity(attr: u16, seq: u32, disc: u16, refs: &[u16]) -> Vec<u8> {
     let mut bytes = vec![0, 0x51];
@@ -75,7 +80,7 @@ fn face_color_requires_the_adjacent_record_boundary() {
     bytes.extend_from_slice(&[0xaa, 0xbb]);
     bytes.extend(color(900, [0.25, 0.5, 0.75], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert!(facts.face_colors.is_empty());
     assert_eq!(facts.unresolved_face_colors, 0);
@@ -87,7 +92,7 @@ fn prefixed_face_color_uses_the_terminated_face_boundary() {
     bytes.extend(prefixed_entity(700, 4, 16, &[0, 0, 0, 0, 0, 900]));
     bytes.extend(color(900, [0.25, 0.5, 0.75], true));
 
-    let facts = scan_metadata(&bytes, true);
+    let facts = metadata(&bytes);
 
     assert_eq!(facts.face_colors.len(), 1);
     assert_eq!(facts.face_colors[0].face_attr, 700);
@@ -101,7 +106,7 @@ fn named_face_color_uses_inline_record_when_link_is_null_like() {
     bytes.extend(bare_entity(700, 1, 16, &[0, 0, 0, 0, 0, 1]));
     bytes.extend(color(900, [0.25, 0.5, 0.75], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert_eq!(facts.face_colors.len(), 1);
     assert_eq!(facts.face_colors[0].color_attr, 900);
@@ -113,7 +118,7 @@ fn named_non_face_definition_does_not_select_a_face_color_family() {
     bytes.extend(bare_entity(700, 1, 0x15, &[0, 0, 0, 0, 0, 900]));
     bytes.extend(color(900, [0.25, 0.5, 0.75], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert!(facts.face_colors.is_empty());
     assert!(facts.face_color_versions.is_empty());
@@ -122,13 +127,12 @@ fn named_non_face_definition_does_not_select_a_face_color_family() {
 #[test]
 fn unsupported_definition_framing_does_not_use_structural_color_fallback() {
     let mut bytes = face_color_definition(16);
-    let field_names = 8 + FACE_COLOR_FAMILY.len() + 24;
-    // Remainder word -32768 has no int16 magnitude (`parasolid.md` §1).
-    bytes.splice(field_names..field_names + 2, [0x80, 0x00, 0, 1]);
+    let legal_owners = 8 + FACE_COLOR_FAMILY.len() + 26;
+    bytes[legal_owners] = 2;
     bytes.extend(bare_entity(700, 1, 16, &[0, 0, 0, 0, 0, 1]));
     bytes.extend(color(900, [0.25, 0.5, 0.75], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert!(facts.face_colors.is_empty());
     assert!(facts.face_color_versions.is_empty());
@@ -141,7 +145,7 @@ fn conflicting_definition_does_not_use_structural_color_fallback() {
     bytes.extend(bare_entity(700, 1, 16, &[0, 0, 0, 0, 0, 900]));
     bytes.extend(color(900, [0.25, 0.5, 0.75], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert!(facts.face_colors.is_empty());
     assert!(facts.face_color_versions.is_empty());
@@ -153,7 +157,7 @@ fn unrelated_adjacent_color_does_not_replace_the_referenced_color() {
     bytes.extend(bare_entity(700, 1, 16, &[0, 0, 0, 0, 0, 900]));
     bytes.extend(color(901, [0.25, 0.5, 0.75], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert!(facts.face_colors.is_empty());
     assert_eq!(facts.unresolved_face_colors, 0);
@@ -166,7 +170,7 @@ fn referenced_color_uses_a_framed_inline_face_link() {
     bytes.extend(bare_entity(701, 2, 16, &[0, 0, 0, 0, 700, 901]));
     bytes.extend(color(900, [0.25, 0.5, 0.75], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert_eq!(facts.face_colors.len(), 1);
     assert_eq!(facts.face_colors[0].face_attr, 700);
@@ -181,7 +185,7 @@ fn inline_face_link_frames_a_contiguous_color_run() {
     bytes.extend(color(900, [0.25, 0.5, 0.75], false));
     bytes.extend(color(901, [0.75, 0.5, 0.25], false));
 
-    let facts = scan_metadata(&bytes, false);
+    let facts = metadata(&bytes);
 
     assert_eq!(facts.face_colors.len(), 2);
     assert!(facts
@@ -192,9 +196,4 @@ fn inline_face_link_frames_a_contiguous_color_run() {
         .face_colors
         .iter()
         .any(|color| color.face_attr == 701 && color.color_attr == 901));
-}
-
-#[test]
-fn bare_attribute_slot_counts_use_flo_only() {
-    assert_bare_attribute_slot_counts_use_flo_only();
 }

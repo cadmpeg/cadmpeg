@@ -1776,6 +1776,10 @@ A type-81 `definition` reference selects a class when exactly one type-80
 declaration in the stream has that XMT. A missing or repeated declaration
 identity leaves the class unassigned.
 
+When a byte scan finds several records of one type with the same XMT and the same
+fields, they are copies of one record. The records of an XMT that states
+different fields assign nothing.
+
 The host rules for attribute-list ownership, class-qualified field names, and
 the named system attribute families are in [`siemens_nx.md`](siemens_nx.md)
 §9.4.

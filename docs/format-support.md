@@ -795,9 +795,9 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
-| `xt:kernel.schema-base-unestablished` | Text stream stops at a schema base with no established field lists. |
+| `xt:kernel.schema-base-unestablished` | Text or bare-binary stream stops at a schema base with no established field lists. |
 | `xt:kernel.text-reading-assumed` | Text stream token read with an assumed encoding. |
-| `xt:source.bare-stream-unframed` | `FORMAT=binary` bare-binary node sequence stops converting to neutral-binary at the failing byte; nodes not transferred. |
+| `xt:source.bare-stream-unframed` | Bare-binary stream stops before its terminator; nodes from the failing byte on not transferred. |
 | `xt:source.text-stream-stopped` | Text stream stops before its terminator. |
 
 ### Write and round trip

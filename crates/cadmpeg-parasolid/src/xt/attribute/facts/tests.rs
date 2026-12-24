@@ -400,7 +400,7 @@ fn a_zero_field_instance_is_refused_with_a_fact() {
         facts.unresolved,
         [AttributeUnresolved::InstanceRefused {
             offset: fixture.offsets[2],
-            xmt: Some(40),
+            xmt: 40,
         }]
     );
 }
@@ -448,6 +448,7 @@ fn a_definition_without_a_unique_identifier_is_refused_with_a_fact() {
         facts.unresolved,
         [AttributeUnresolved::DefinitionRefused {
             offset: fixture.offsets[0],
+            xmt: 50,
         }]
     );
 }
@@ -507,7 +508,50 @@ fn a_scanned_declaration_with_contradicting_extents_is_recorded() {
         .unresolved
         .contains(&AttributeUnresolved::OwnerFlagExtentUnresolved {
             offset: definition_offset,
+            xmt: 50,
         }));
+}
+
+#[test]
+fn scanned_copies_of_one_record_are_one_record() {
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        bytes.extend(key(60, "CLASS"));
+        bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[1]));
+        bytes.extend(instance(40, 7, 50, 100, &[101]));
+        bytes.extend(integers(101, &[5]));
+    }
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
+    assert_eq!(facts.classes.len(), 1);
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Integer(vec![5])]
+    );
+    assert!(facts.unresolved.is_empty());
+}
+
+#[test]
+fn a_scanned_value_identity_that_states_two_values_is_unresolved() {
+    let mut bytes = key(60, "CLASS");
+    bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[1]));
+    let instance_offset = bytes.len();
+    bytes.extend(instance(40, 7, 50, 100, &[101]));
+    bytes.extend(integers(101, &[5]));
+    bytes.extend(integers(101, &[6]));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.instances[0].fields, [AttributeFieldValue::Unresolved]);
+    assert_eq!(
+        facts.unresolved,
+        [AttributeUnresolved::ValueUnresolved {
+            instance_offset,
+            field_ordinal: 0,
+            reference: 101,
+        }]
+    );
 }
 
 #[test]
@@ -531,6 +575,7 @@ fn a_scanned_declaration_without_an_extent_is_recorded() {
         facts.unresolved,
         [AttributeUnresolved::OwnerFlagExtentUnresolved {
             offset: definition_offset,
+            xmt: 50,
         }]
     );
 }
