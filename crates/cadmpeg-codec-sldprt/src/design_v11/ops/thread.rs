@@ -91,7 +91,7 @@ fn standard(walked: &WalkedThread) -> Option<StandardSize> {
     })
 }
 
-/// The stated length, or the face that the thread ends at.
+/// The stated length, or the face or the edge that the thread ends at.
 fn thread_length(reader: &mut Reader<'_>, walked: &WalkedThread) -> Option<ThreadLength> {
     match &walked.end {
         WalkedThreadEnd::Stated => reader
@@ -101,7 +101,10 @@ fn thread_length(reader: &mut Reader<'_>, walked: &WalkedThread) -> Option<Threa
             element: reader.listed_face(list.as_deref()?)?,
             offset: None,
         }),
-        WalkedThreadEnd::Edge => None,
+        WalkedThreadEnd::Edge(lists) => Some(ThreadLength::ToElement {
+            element: reader.listed_edge(lists.as_deref()?)?,
+            offset: None,
+        }),
     }
 }
 

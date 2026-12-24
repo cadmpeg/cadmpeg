@@ -345,7 +345,7 @@ fn equal_target(
     closest: &[i64],
     retained: &BTreeSet<i64>,
     before: &AsmHistoricalTopology,
-    (linear, angular): (f64, f64),
+    tolerances: (f64, f64),
 ) -> Option<i64> {
     let (&first, others) = closest.split_first()?;
     if others.is_empty() {
@@ -354,17 +354,25 @@ fn equal_target(
     if let Some(slot) = sole(retained.iter()).filter(|slot| closest.contains(slot)) {
         return Some(*slot);
     }
-    let plane = exact_plane(before, first)?;
-    others
-        .iter()
-        .all(|slot| {
-            exact_plane(before, *slot).is_some_and(|other| {
-                let offset = other.origin.vector_from(plane.origin).dot(plane.normal);
-                (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular
-                    && offset.abs() <= linear
-            })
+    share_plane(closest, before, tolerances).then_some(first)
+}
+
+/// Whether `faces` lie on one plane of `topology`.
+pub(super) fn share_plane(
+    faces: &[i64],
+    topology: &AsmHistoricalTopology,
+    (linear, angular): (f64, f64),
+) -> bool {
+    let mut planes = faces.iter().map(|slot| exact_plane(topology, *slot));
+    let Some(Some(plane)) = planes.next() else {
+        return false;
+    };
+    planes.all(|other| {
+        other.is_some_and(|other| {
+            let offset = other.origin.vector_from(plane.origin).dot(plane.normal);
+            (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular && offset.abs() <= linear
         })
-        .then_some(first)
+    })
 }
 
 /// The frame of the sketch that `profile` lies in.
@@ -391,6 +399,35 @@ fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
     rows.next().is_none().then_some(row)
 }
 
+/// The transitions from the preceding state to the result state, in order: the
+/// result transition alone when it follows the preceding state, otherwise every
+/// transition of the complete chain.
+pub(super) fn transitions_between<'a>(
+    histories: &[AsmHistory],
+    history: &'a AsmHistory,
+    current: &'a AsmDeltaState,
+    previous: &AsmDeltaState,
+) -> Option<Vec<&'a AsmHistoricalTransition>> {
+    let transition = current.transition.as_ref()?;
+    if transition.previous_state_id == Some(previous.state_id) {
+        Some(vec![transition])
+    } else {
+        let chain = OutputChain::resolve(
+            histories,
+            current.state_id,
+            previous.state_id,
+            Some(&history.id),
+        )?;
+        let states = crate::history_records::states::history_state_index(history);
+        chain
+            .states
+            .iter()
+            .rev()
+            .map(|id| states.get(id).copied().flatten()?.transition.as_ref())
+            .collect()
+    }
+}
+
 /// The faces inserted or updated from the preceding state to the result
 /// state, in transition order.
 fn changed_faces(
@@ -399,9 +436,10 @@ fn changed_faces(
     current: &AsmDeltaState,
     previous: &AsmDeltaState,
 ) -> Option<Vec<i64>> {
+    let transitions = transitions_between(histories, history, current, previous)?;
     let mut changed = Vec::new();
     let mut seen = HashSet::new();
-    for transition in transitions(histories, history, current, previous)? {
+    for transition in transitions {
         let faces = &transition.topology.faces;
         for slot in faces.inserted.iter().chain(&faces.updated) {
             if seen.insert(*slot) {
@@ -410,34 +448,6 @@ fn changed_faces(
         }
     }
     Some(changed)
-}
-
-/// The transitions from the preceding state to the result state: the result
-/// transition alone when it follows the preceding state, otherwise every
-/// transition of the complete chain.
-fn transitions<'a>(
-    histories: &[AsmHistory],
-    history: &'a AsmHistory,
-    current: &'a AsmDeltaState,
-    previous: &AsmDeltaState,
-) -> Option<Vec<&'a AsmHistoricalTransition>> {
-    let transition = current.transition.as_ref()?;
-    if transition.previous_state_id == Some(previous.state_id) {
-        return Some(vec![transition]);
-    }
-    let chain = OutputChain::resolve(
-        histories,
-        current.state_id,
-        previous.state_id,
-        Some(&history.id),
-    )?;
-    let states = crate::history_records::states::history_state_index(history);
-    chain
-        .states
-        .iter()
-        .rev()
-        .map(|id| states.get(id).copied().flatten()?.transition.as_ref())
-        .collect()
 }
 
 fn selection_slots(face: &FaceSelection) -> Option<Vec<i64>> {
