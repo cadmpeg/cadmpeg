@@ -5,8 +5,9 @@ use super::super::ResolvedProfileSelection;
 use super::{
     changed_planes, changed_planes_with_gaps, covered_regions, distance, face_cap_indexed,
     intervals_cover, oriented_loops_indexed, outlines_agree, parallel_plane,
-    parallel_plane_indexed, sample_regions, unique_state, Agreement, Cap, HistoricalTopologyIndex,
-    ParallelPlane, Piece, PlaneFrame, PlaneSides, PARALLEL_CAP, SIDE_OFFSET, STRAIGHT_CARRIER,
+    parallel_plane_indexed, sample_regions, unique_state, Agreement, Cap, CapPlane,
+    HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PlaneSides, PARALLEL_CAP,
+    SIDE_OFFSET, STRAIGHT_CARRIER,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -693,7 +694,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         &frame,
         after,
         &transition.topology.faces.inserted,
-        Some(far),
+        CapPlane::At(far),
         resolution.linear_tolerance,
     ) else {
         return Ok(None);
@@ -706,8 +707,14 @@ pub(in crate::design::profile_select) fn added_candidate(
         profile_work: &work,
         ..resolution
     };
-    let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids.0, state_ids.1, None, Some(far))?
+    let Some(ResolvedProfileSelection::Regions(regions)) = super::cap_profile_selection(
+        sketch,
+        scoped,
+        state_ids.0,
+        state_ids.1,
+        None,
+        CapPlane::At(far),
+    )?
     else {
         return Ok(None);
     };

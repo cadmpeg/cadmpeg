@@ -736,6 +736,16 @@ struct Sampled<'a> {
     nested: Vec<usize>,
 }
 
+/// The plane parallel to the sketch that holds the far caps of a transition.
+#[derive(Clone, Copy)]
+pub(super) enum CapPlane {
+    /// The plane at this height.
+    At(f64),
+    /// The plane of the inserted faces that lie farthest from the sketch, and
+    /// no farther than `reach`.
+    Farthest { reach: Option<f64> },
+}
+
 /// The regions the cap of the transition from `previous_state_id` to
 /// `state_id` proves, when `current` covers other regions or is unknown.
 /// `None` when the cap proves nothing, or proves `current`.
@@ -745,7 +755,7 @@ pub(super) fn cap_profile_selection(
     state_id: i64,
     previous_state_id: i64,
     current: Option<&ResolvedProfileSelection>,
-    end: Option<f64>,
+    plane: CapPlane,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     let entities = resolution.entities;
     let histories = resolution.histories;
@@ -767,7 +777,7 @@ pub(super) fn cap_profile_selection(
         &frame,
         topology,
         &transition.topology.faces.inserted,
-        end,
+        plane,
         tolerance,
     ) else {
         return Ok(None);
@@ -2110,15 +2120,14 @@ impl<'a> HistoricalTopologyIndex<'a> {
     }
 }
 
-/// The inserted planar faces parallel to the frame at the height `end`, or at
-/// the offset farthest from its plane when `end` is `None`, each with every
-/// loop resolved. `None` when an inserted
-/// face has no surface binding or several, or its surface several plane rows.
+/// The inserted planar faces parallel to the frame on `plane`, each with every
+/// loop resolved, and their height. `None` when an inserted face has no surface
+/// binding or several, or its surface several plane rows.
 fn far_caps(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
     inserted: &[i64],
-    end: Option<f64>,
+    plane: CapPlane,
     tolerance: f64,
 ) -> Option<(f64, Vec<Cap>)> {
     let index = HistoricalTopologyIndex::new(topology);
@@ -2133,11 +2142,12 @@ fn far_caps(
         let cap = face_cap_reading_indexed(frame, &index, *face, tolerance)?;
         caps.push((height, cap));
     }
-    let far = match end {
-        Some(end) => end,
-        None => caps
+    let far = match plane {
+        CapPlane::At(height) => height,
+        CapPlane::Farthest { reach } => caps
             .iter()
             .map(|(height, _)| *height)
+            .filter(|height| reach.is_none_or(|reach| height.abs() <= reach + tolerance))
             .max_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)))?,
     };
     let caps: Vec<Cap> = caps

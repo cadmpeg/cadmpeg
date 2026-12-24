@@ -73,6 +73,22 @@ impl ExtrudeTravel {
         self.reversed
             .map(|reversed| if reversed { -1.0 } else { 1.0 })
     }
+
+    /// A distance from the plane of the profile that no side passes. `None`
+    /// when the start or an end is no distance.
+    pub(crate) fn reach(&self) -> Option<f64> {
+        let start = match self.start {
+            TravelStart::ProfilePlane => 0.0,
+            TravelStart::Offset(offset) => offset.abs(),
+            TravelStart::Faces { .. } | TravelStart::Unread => return None,
+        };
+        let length = match &self.sides {
+            TravelSides::One(end) | TravelSides::Symmetric(end) => end.length()?,
+            TravelSides::Two(first, second) => first.length()?.max(second.length()?),
+            TravelSides::Unread => return None,
+        };
+        Some(start + length)
+    }
 }
 
 impl TravelEnd {
@@ -83,6 +99,13 @@ impl TravelEnd {
                 length,
                 drafted: false,
             } => Some(*length),
+            _ => None,
+        }
+    }
+
+    fn length(&self) -> Option<f64> {
+        match self {
+            Self::Distance { length, .. } => Some(length.abs()),
             _ => None,
         }
     }

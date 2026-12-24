@@ -16,8 +16,8 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::math::{Point2, Vector3};
 
 use super::{
-    face_outlines_cover_caps, far_caps, polygon_area, unique_state, Cap, Piece, PlaneFrame,
-    PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, polygon_area, unique_state, Cap, CapPlane, Piece,
+    PlaneFrame, PARALLEL_CAP,
 };
 use crate::history_records::AsmHistory;
 
@@ -72,7 +72,7 @@ pub(in crate::design::profile_select) fn profiles_agree(
         &frame,
         after,
         &transition.topology.faces.inserted,
-        None,
+        CapPlane::Farthest { reach: None },
         tolerance,
     ) else {
         return false;
