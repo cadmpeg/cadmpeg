@@ -17,7 +17,6 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
 use super::sketches::{stored_bool, Attached, Scope};
-use crate::design::placed;
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
@@ -182,7 +181,7 @@ impl<'a> AttachedGeometry<'a> {
         let curve = edge
             .curve()
             .and_then(|id| self.curves.get(id.as_str()))
-            .and_then(|curve| placed::curve(curve))
+            .and_then(|curve| curve.geometry.solved()?.flattened())
             .ok_or("the picked edge has no curve that the decoder reads")?;
         let [start, end] = edge
             .param_range()
@@ -261,7 +260,7 @@ impl<'a> AttachedGeometry<'a> {
         let surface = self
             .surfaces
             .get(face.surface.as_str())
-            .and_then(|surface| placed::surface(surface))
+            .and_then(|surface| surface.geometry.solved()?.flattened())
             .ok_or("the picked face has no surface that the decoder reads")?;
         let SolvedSurfaceGeometry::Cylinder(cylinder) = surface.as_ref() else {
             return Err("the picked face is not a cylinder");
