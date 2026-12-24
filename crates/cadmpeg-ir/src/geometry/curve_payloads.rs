@@ -544,6 +544,13 @@ pub struct SpatialOffsetCurveConstruction {
     /// Whether the source classifies the result as self-intersecting.
     #[serde(skip_serializing_if = "Option::is_none")]
     self_intersect: Option<bool>,
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cache"
+    )]
+    cache: Option<LegacyCache>,
 }
 
 #[derive(Deserialize)]
@@ -559,10 +566,14 @@ struct SpatialOffsetCurveConstructionWire {
     /// Whether the source classifies the result as self-intersecting.
     #[serde(default, deserialize_with = "deserialize_self_intersect")]
     self_intersect: Option<bool>,
+    /// Solved-cache fit contract this construction states itself.
+    #[serde(default, deserialize_with = "deserialize_cache")]
+    cache: Option<LegacyCache>,
 }
 
 impl SpatialOffsetCurveConstruction {
-    /// Admit an offset distance with an admitted reference direction.
+    /// Admit an offset distance with an admitted reference direction. The
+    /// construction states no solved cache.
     pub fn try_from_parts(
         source: CurveId,
         distance: f64,
@@ -576,9 +587,11 @@ impl SpatialOffsetCurveConstruction {
             ))?,
             reference_direction,
             self_intersect,
+            cache: None,
         })
     }
-    /// Admit the construction parameters.
+    /// Admit the construction parameters. The construction states no solved
+    /// cache.
     pub fn try_new(
         source: CurveId,
         distance: f64,
@@ -612,12 +625,15 @@ impl SpatialOffsetCurveConstruction {
 impl TryFrom<SpatialOffsetCurveConstructionWire> for SpatialOffsetCurveConstruction {
     type Error = ProceduralGeometryError;
     fn try_from(wire: SpatialOffsetCurveConstructionWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.source,
-            wire.distance,
-            wire.reference_direction,
-            wire.self_intersect,
-        )
+        Ok(Self {
+            cache: wire.cache,
+            ..Self::try_new(
+                wire.source,
+                wire.distance,
+                wire.reference_direction,
+                wire.self_intersect,
+            )?
+        })
     }
 }
 
@@ -1280,6 +1296,19 @@ impl SubsetCurveConstruction {
 }
 
 impl VectorOffsetCurveConstruction {
+    /// Solved-cache fit contract this construction states.
+    #[must_use]
+    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache
+    }
+
+    /// Mutable legacy solved-cache slot this construction states.
+    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
+        &mut self.cache
+    }
+}
+
+impl SpatialOffsetCurveConstruction {
     /// Solved-cache fit contract this construction states.
     #[must_use]
     pub const fn legacy_cache(&self) -> Option<LegacyCache> {
