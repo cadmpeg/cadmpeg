@@ -3,13 +3,13 @@
 //! fields select, and the values that those records store.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, Cone, DepthTo, HoleBottom, HoleHead, StandardSize, ThreadLength, ThreadSpec,
 };
@@ -148,13 +148,15 @@ pub(super) struct Open {
     /// Feature records whose stored `Profile` or `ExtendedProfile` field gives
     /// no profile.
     unread_profiles: Vec<String>,
+    /// Features whose profile member and body disagree on the sketch.
+    profile_identities: Vec<String>,
     sheet_readings: Vec<String>,
     /// Selected records that stand for an element of another document.
     external: BTreeSet<String>,
 }
 
 impl Open {
-    fn marks(&self) -> [usize; 17] {
+    fn marks(&self) -> [usize; 18] {
         let Self {
             unread,
             limits,
@@ -173,6 +175,7 @@ impl Open {
             profiles,
             unread_profiles,
             sheet_readings,
+            profile_identities,
             external: _,
         } = self;
         [
@@ -193,10 +196,11 @@ impl Open {
             profiles.len(),
             unread_profiles.len(),
             sheet_readings.len(),
+            profile_identities.len(),
         ]
     }
 
-    fn truncate(&mut self, marks: [usize; 17]) {
+    fn truncate(&mut self, marks: [usize; 18]) {
         let Self {
             unread,
             limits,
@@ -215,6 +219,7 @@ impl Open {
             profiles,
             unread_profiles,
             sheet_readings,
+            profile_identities,
             external: _,
         } = self;
         unread.truncate(marks[0]);
@@ -234,6 +239,7 @@ impl Open {
         profiles.truncate(marks[14]);
         unread_profiles.truncate(marks[15]);
         sheet_readings.truncate(marks[16]);
+        profile_identities.truncate(marks[17]);
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
@@ -319,6 +325,11 @@ impl Open {
                 "feature(s) state a Profile or ExtendedProfile field that gives no profile",
             ),
             (
+                self.profile_identities,
+                CatiaLossCode::DesignProfileIdentityMismatch,
+                "feature(s) name their Profile record and take no sketch: the persistent identity of the ProfileList member differs from the one the body lists for that sketch",
+            ),
+            (
                 self.sheet_readings,
                 CatiaLossCode::DesignSheetMetalReadingAssumed,
                 "sheet-metal feature(s) are stated under an assumed reading of a stored mode number, of a bend angle, or of a value's role",
@@ -384,6 +395,51 @@ fn lacks(record: &NamedRecord<'_>, names: &[&str]) -> bool {
     fields.is_complete() && !names.iter().any(|name| fields.contains(name))
 }
 
+/// The persistent identities that the bodies state for their members.
+#[derive(Default)]
+pub(super) struct BodyIdentities {
+    /// The body that lists each feature, by entity.
+    bodies: HashMap<u32, u32>,
+    /// The nonzero identity of each member, by body and member entity.
+    members: HashMap<(u32, u32), u32>,
+}
+
+impl BodyIdentities {
+    /// Add the body `body`, which lists `features` and whose list stores
+    /// `members` as entities with their identities.
+    pub(super) fn add(
+        &mut self,
+        body: u32,
+        features: impl Iterator<Item = u32>,
+        members: impl Iterator<Item = (u32, u32)>,
+    ) {
+        self.bodies.extend(features.map(|feature| (feature, body)));
+        let stated = members.filter(|&(_, identity)| identity != 0);
+        self.members
+            .extend(stated.map(|(member, identity)| ((body, member), identity)));
+    }
+
+    /// The identity that the body of `feature` states for `member`.
+    fn of(&self, feature: u32, member: u32) -> Option<u32> {
+        let body = *self.bodies.get(&feature)?;
+        self.members.get(&(body, member)).copied()
+    }
+}
+
+/// What the profile record of a feature lists.
+enum Listed<'r, 'a> {
+    /// The one element.
+    Element(&'r NamedRecord<'a>),
+    /// A sketch for which the `Profile` record and the body state different
+    /// persistent identities.
+    Mismatch {
+        profile: &'r NamedRecord<'a>,
+        sketch: &'r SketchId,
+        member: u32,
+        body: u32,
+    },
+}
+
 /// Reads the operands of the features of one object graph.
 pub(super) struct Reader<'r, 'a> {
     pub(super) ctx: &'r DecodeContext<'r>,
@@ -394,6 +450,7 @@ pub(super) struct Reader<'r, 'a> {
     pub(super) scope: &'r ProductDefinitionId,
     /// The sketches of the graph, by the feature that owns them.
     pub(super) sketches: &'r BTreeMap<&'r FeatureId, &'r SketchRecord>,
+    pub(super) identities: BodyIdentities,
     pub(super) curves: SketchCurves<'r>,
     /// The reads of listed operand records that are left.
     pub(super) reads: WorkBudget,
@@ -498,10 +555,58 @@ impl<'r, 'a> Reader<'r, 'a> {
                 target.selected = Some(Box::new(selected));
             }
         }
+        if let Some(sketch) = self.withheld(record, class)? {
+            self.withhold(record, &sketch, &mut operands)?;
+        }
         if operands.offset.is_some() {
             self.open.sides.push(record.object.id.clone());
         }
         Ok((operands, values))
+    }
+
+    /// The sketch of the profile of `record`, a feature of class `class`, for
+    /// which the profile record and the body state different persistent
+    /// identities.
+    fn withheld(
+        &self,
+        record: &NamedRecord<'a>,
+        class: &str,
+    ) -> Result<Option<SketchId>, CodecError> {
+        let name = match class {
+            "Pad" | "Pocket" | "Shaft" | "Groove" => "Profile",
+            "Rib" | "Slot" | "Stiffener" => "ExtendedProfile",
+            _ => return Ok(None),
+        };
+        Ok(match self.listed(record, name)? {
+            Some(Listed::Mismatch { sketch, .. }) => Some(sketch.clone()),
+            Some(Listed::Element(_)) | None => None,
+        })
+    }
+
+    /// Leave each pick of `sketch`, or of a part of it, that the feature
+    /// `record` makes with the record that it selects.
+    fn withhold(
+        &self,
+        record: &NamedRecord<'a>,
+        sketch: &SketchId,
+        operands: &mut Operands,
+    ) -> Result<(), CodecError> {
+        if operands.path.as_ref().and_then(Drawn::sketch) == Some(sketch) {
+            operands.path = match self.path_item(record) {
+                Some(item) => self.target(item.entity.entity_id)?,
+                None => None,
+            }
+            .map(|mut target| {
+                target.withhold();
+                Drawn::Record(target)
+            });
+        }
+        for target in operands.targets_mut() {
+            if target.sketch() == Some(sketch) {
+                target.withhold();
+            }
+        }
+        Ok(())
     }
 
     /// The operands that `record` stores for a feature of class `class`.
@@ -720,6 +825,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 selected: None,
                 principal: None,
                 external: true,
+                withheld: false,
             }));
         }
         let operation = classes::operation(record.class());
@@ -745,6 +851,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(|pick| Box::new(Selected::Sketch(pick))),
             principal: explicit_axis(record),
             external: false,
+            withheld: false,
         }))
     }
 
@@ -861,15 +968,35 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     /// The one record that the profile record of field `name` lists.
-    fn listed(&self, record: &NamedRecord<'a>, name: &str) -> Option<&'r NamedRecord<'a>> {
-        let profile = self.select(record, name)?;
+    fn listed(
+        &self,
+        record: &NamedRecord<'a>,
+        name: &str,
+    ) -> Result<Option<Listed<'r, 'a>>, CodecError> {
+        let Some(profile) = self.select(record, name) else {
+            return Ok(None);
+        };
         if profile.class() != "Profile" {
-            return None;
+            return Ok(None);
         }
-        match profile.fields().list("ProfileList") {
-            Some([one]) if *one != 0 => self.named.record(self.graph, *one),
-            _ => None,
-        }
+        let one = match profile.fields().list("ProfileList") {
+            Some([one]) if *one != 0 => *one,
+            _ => return Ok(None),
+        };
+        let Some(element) = self.named.record(self.graph, one) else {
+            return Ok(None);
+        };
+        let member = profile.fields().persistent_identity("ProfileList");
+        let body = self.identities.of(record.entity.entity_id, one);
+        Ok(Some(match (member.zip(body), self.sketch(element)?) {
+            (Some((member, body)), Some(sketch)) if member != body => Listed::Mismatch {
+                profile,
+                sketch: &sketch.id,
+                member,
+                body,
+            },
+            _ => Listed::Element(element),
+        }))
     }
 
     /// `record` as a sketch, a curve of a sketch, or another element.
@@ -900,8 +1027,20 @@ impl<'r, 'a> Reader<'r, 'a> {
         record: &NamedRecord<'a>,
         name: &str,
     ) -> Result<Option<Drawn>, CodecError> {
-        let drawn = match self.listed(record, name) {
-            Some(listed) => self.drawn(listed)?,
+        let drawn = match self.listed(record, name)? {
+            Some(Listed::Element(listed)) => self.drawn(listed)?,
+            Some(Listed::Mismatch {
+                profile,
+                member,
+                body,
+                ..
+            }) => {
+                self.open.profile_identities.push(format!(
+                    "{} ({}: member {member}, body {body})",
+                    record.object.id, profile.object.id
+                ));
+                self.target(profile.entity.entity_id)?.map(Drawn::Record)
+            }
             None => None,
         };
         if drawn.is_none() && record.fields().contains(name) {
@@ -1081,12 +1220,12 @@ impl<'r, 'a> Reader<'r, 'a> {
         let start = self.angle_end(record, "StartAngle", "StartLimit")?;
         let end = self.angle_end(record, "EndAngle", "EndLimit")?;
         let turn = self.turn(record, start, end);
-        let axis = match self.listed(record, "Profile") {
-            Some(listed) => match self.sketch(listed)? {
+        let axis = match self.listed(record, "Profile")? {
+            Some(Listed::Element(listed)) => match self.sketch(listed)? {
                 Some(sketch) => self.axis(record, listed, sketch)?,
                 None => None,
             },
-            None => None,
+            Some(Listed::Mismatch { .. }) | None => None,
         };
         let axis = match axis {
             Some(axis) => Some(Drawn::Sketch(axis)),
@@ -1247,11 +1386,14 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    fn sweep(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
-        let path = match self
-            .select(record, "ExtendedCenterCurve")
+    /// The record that the path of the sweep `record` selects.
+    fn path_item(&self, record: &NamedRecord<'a>) -> Option<&'r NamedRecord<'a>> {
+        self.select(record, "ExtendedCenterCurve")
             .and_then(|center| self.select(center, "Item"))
-        {
+    }
+
+    fn sweep(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
+        let path = match self.path_item(record) {
             Some(item) => self.drawn(item)?,
             None => None,
         };
