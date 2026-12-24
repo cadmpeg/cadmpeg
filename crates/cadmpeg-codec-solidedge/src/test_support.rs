@@ -663,7 +663,7 @@ pub(crate) fn profile_group(
             id: set,
             form: 5,
             flags: 0,
-            body: vec![0; 8],
+            body: profile_set_body(&[set + 1], &[], true),
         },
         Object {
             id: set + 1,
@@ -1685,7 +1685,8 @@ pub(crate) use navigator::{
 
 mod profiles;
 pub(crate) use profiles::{
-    part_body_with_profile, profile_2d_body, profile_body, second_member_table, ProfileFrame,
+    part_body_with_profile, profile_2d_body, profile_body, profile_set_body, second_member_table,
+    ProfileFrame,
 };
 use profiles::{put_reals, put_words};
 
