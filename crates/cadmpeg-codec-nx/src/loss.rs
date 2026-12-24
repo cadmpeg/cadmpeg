@@ -818,13 +818,15 @@ mod tests {
         }
     }
 
-    /// `body.resolution-invalid` is the one NX code that pins a strict floor,
+    /// The NX codes of a reading that departs from the file pin a strict floor,
     /// Warning (`siemens_nx.md` §10).
     #[test]
-    fn only_an_invalid_resolution_pins_a_strict_floor() {
+    fn only_an_invalid_resolution_and_a_noncanonical_container_pin_a_strict_floor() {
         for code in NxLossCode::ALL {
             let floor = match code {
-                NxLossCode::BodyResolutionInvalid => Some(cadmpeg_ir::report::Severity::Warning),
+                NxLossCode::BodyResolutionInvalid | NxLossCode::ContainerNoncanonical => {
+                    Some(cadmpeg_ir::report::Severity::Warning)
+                }
                 _ => None,
             };
             assert_eq!(code.kind().strict_floor(), floor, "{}", code.code());

@@ -243,3 +243,17 @@ fn scan_zip_reports_a_directory_larger_than_the_archive_as_damage_and_not_as_a_l
         Err(StopReason::Malformed(_))
     ));
 }
+
+#[test]
+fn scan_zip_lists_a_directory_whose_size_leaves_out_its_signature() {
+    use crate::layout::end_record;
+    let mut source = fixture();
+    let end = source.len() - end_record::LEN;
+    source.splice(end..end, *b"PK\x05\x05\x03\x00abc");
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    let mut zip =
+        ScanZip::new(View::over_retained(&source), &budget, true).expect("signed directory");
+    assert_eq!(zip.open(1).expect("listing"), b"feature rows");
+    assert!(budget.bytes_read() < 1024);
+}

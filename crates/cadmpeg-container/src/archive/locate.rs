@@ -68,8 +68,7 @@ impl Candidate {
     /// Offset of the ZIP64 locator before the end record.
     pub(crate) fn locator(&self) -> Option<u64> {
         self.locator
-            .is_some()
-            .then_some(self.end - u64_from_index(zip64_locator::LEN))
+            .map(|_| self.end - u64_from_index(zip64_locator::LEN))
     }
 
     /// The stated directory: that of the ZIP64 record where a locator stands

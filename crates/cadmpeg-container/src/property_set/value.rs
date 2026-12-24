@@ -281,8 +281,7 @@ impl<'a> Value<'a> {
                 );
             // The section can end without the padding of its last value.
             if padded
-                && cursor.remaining() >= 4
-                && take_padding(cursor)?.iter().any(|byte| *byte != 0)
+                && take_padding(cursor).is_ok_and(|padding| padding.iter().any(|byte| *byte != 0))
             {
                 return Err(Fault::Padding);
             }

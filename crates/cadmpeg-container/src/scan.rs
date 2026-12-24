@@ -7,11 +7,9 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::scan::{InflateFraming, ScanBudget, ScanReader, StopReason};
 
 use crate::archive::local::decode_name;
-use crate::archive::locate::{
-    before_signature, candidates, sole, DirectoryClaim, Sole, ZipBytes, FOOTER_WINDOW,
-};
-use crate::archive::records::{CentralHeader, LocalHeader, MemberExtent};
-use crate::layout::{central_header, end_record, local_header, zip64_locator};
+use crate::archive::locate::{candidates, sole, DirectoryClaim, Sole, ZipBytes, FOOTER_WINDOW};
+use crate::archive::records::{directory_signature_len, CentralHeader, LocalHeader, MemberExtent};
+use crate::layout::{central_header, digital_signature, end_record, local_header, zip64_locator};
 use crate::ZipCompression;
 
 /// ZIP directory entry available to a feature-list selector.
@@ -303,15 +301,16 @@ impl Directory {
         claim: &DirectoryClaim,
         start: u64,
     ) -> Result<(u64, u64), StopReason> {
-        let starts_entry = |bytes: &mut ScanBytes<'_, '_>, start: u64| {
-            Ok::<_, StopReason>(claim.entries == 0 || bytes.take(start, 4)? == b"PK\x01\x02")
-        };
-        if starts_entry(bytes, start)? {
+        if claim.entries == 0 || bytes.take(start, 4)? == b"PK\x01\x02" {
             return Ok((start, claim.end));
         }
-        for (start, end) in before_signature(bytes, claim.size, claim.end)? {
-            if starts_entry(bytes, start)? {
-                return Ok((start, end));
+        // The signature has a length of its own, so a search for it reads 64 KiB.
+        // A scan reads it only where the stated position puts it.
+        let signature = claim.position.checked_add(claim.size);
+        if let Some(at) = signature.filter(|at| *at < claim.end) {
+            let length = directory_signature_len(bytes.take(at, digital_signature::LEN)?);
+            if length.and_then(|length| at.checked_add(u64_from_index(length))) == Some(claim.end) {
+                return Ok((claim.position, at));
             }
         }
         Err(malformed("ZIP central header"))

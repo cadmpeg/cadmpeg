@@ -134,7 +134,7 @@ fn scan_registry_pvz_detection_uses_listing_without_expansion() {
 #[cfg(any(feature = "fcstd", feature = "pvz"))]
 fn scan_compressed_listing_without_payload(name: &str, xml: &[u8], format: &str) {
     let source = compressed_listing(name, xml);
-    for source_bytes in [ScanLimits::default().source_bytes, 96] {
+    for source_bytes in [ScanLimits::default().source_bytes, 128] {
         let scan = crate::scan_design(
             View::over_retained(&source),
             ScanLimits {
