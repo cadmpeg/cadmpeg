@@ -601,22 +601,6 @@ impl Partitions {
         let mut cause = Cause::Unreadable;
         let result = ctx.run_part(|| {
             let payload = partition::payload(source).map_err(CodecError::from)?;
-            let origin = brep::Origin::new(
-                stream_name.clone(),
-                cadmpeg_core::decode::u64_from_index(
-                    payload.start().checked_sub(source.start()).ok_or_else(|| {
-                        CodecError::Malformed(
-                            "Parasolid payload lies before its partition stream".into(),
-                        )
-                    })?,
-                ),
-            );
-            let Some(records) = PrimaryRecords::read(payload.window())? else {
-                cause = Cause::Undecoded;
-                return Err(CodecError::Malformed(
-                    "unsupported Parasolid partition header".into(),
-                ));
-            };
             if primary {
                 let label = match kind {
                     partition::Kind::Partition => "partition",
@@ -655,6 +639,22 @@ impl Partitions {
                     partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(reason));
                 }
             }
+            let origin = brep::Origin::new(
+                stream_name.clone(),
+                cadmpeg_core::decode::u64_from_index(
+                    payload.start().checked_sub(source.start()).ok_or_else(|| {
+                        CodecError::Malformed(
+                            "Parasolid payload lies before its partition stream".into(),
+                        )
+                    })?,
+                ),
+            );
+            let Some(records) = PrimaryRecords::read(payload.window())? else {
+                cause = Cause::Undecoded;
+                return Err(CodecError::Malformed(
+                    "unsupported Parasolid partition header".into(),
+                ));
+            };
             self.kernels.push((
                 partition::schema(payload).map_err(CodecError::from)?,
                 cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
