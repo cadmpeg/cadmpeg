@@ -16,9 +16,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 
-use crate::extents::{DOUBLE_CLASS, MM_PER_M};
+use crate::extents::{
+    scalar_object, typed_list1_slot, typed_one_slot, DOUBLE_CLASS, MARK_ALT, MARK_REF, MM_PER_M,
+    TAG_LIST, TAG_ONE,
+};
 use crate::features::{feature_id, part_functions, Listed};
-use crate::layout::{double_value, hole_prop_data};
+use crate::layout::hole_prop_data;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -35,11 +38,6 @@ const THREAD_MARKER: &[u8] = b"JMThreadParamsToHoleDataUpdateFunc\0";
 const MARKER_SLOTS: u32 = 5;
 /// Bytes between the end of the five marker slots and the three thread diameters.
 const DIAMETERS_GAP: usize = 4;
-/// Slot tag values for single and list references.
-const TAG_ONE: u32 = 0x10;
-const TAG_LIST: u32 = 0x8000_0010;
-const MARK_REF: u32 = 0x8000_0000;
-const MARK_ALT: u32 = 0x4000_0000;
 /// Byte offsets after the end of `JMThreadFunction\0` (§7.2).
 const PROP_SLOT: usize = 60;
 const FACE_SLOT: usize = 88;
@@ -62,27 +60,6 @@ struct ParsedProp {
     depth_mode: Option<u32>,
 }
 
-fn read_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    if View::u32_le_at(bytes, at)? != TAG_ONE {
-        return None;
-    }
-    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
-    if mark != MARK_REF && mark != MARK_ALT {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(8)?)
-}
-
-fn read_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    if View::u32_le_at(bytes, at)? != TAG_LIST
-        || View::u32_le_at(bytes, at.checked_add(4)?)? != 1
-        || View::u32_le_at(bytes, at.checked_add(8)?)? != MARK_REF
-    {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(12)?)
-}
-
 fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     let tag = View::u32_le_at(bytes, at)?;
     let second = View::u32_le_at(bytes, at.checked_add(4)?)?;
@@ -95,10 +72,13 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
             let next = at.checked_add(8)?;
             return (next <= bytes.len()).then_some(next);
         }
-        if second <= 200 && View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF {
+        if View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF {
             let count = usize::try_from(second).ok()?;
-            let next = at.checked_add(12)?.checked_add(count.checked_mul(20)?)?;
-            return (next <= bytes.len()).then_some(next);
+            let head = at.checked_add(12)?;
+            if count > bytes.len().checked_sub(head)? / 20 {
+                return None;
+            }
+            return head.checked_add(count.checked_mul(20)?);
         }
     }
     None
@@ -196,11 +176,10 @@ fn parse_hole_prop_thread(bytes: &[u8]) -> Option<ParsedProp> {
 }
 
 fn double_value(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    let object = cluster.object(id)?;
-    if types.class_name(object.form, object.flags) != Some(DOUBLE_CLASS) {
-        return None;
-    }
-    View::f64_le_at(object.bytes, double_value::VALUE).filter(|value| value.is_finite())
+    cluster
+        .object(id)
+        .filter(|object| types.class_name(object.form, object.flags) == Some(DOUBLE_CLASS))
+        .and_then(|_| scalar_object(cluster, types, id))
 }
 
 fn read_thread(
@@ -209,7 +188,7 @@ fn read_thread(
     object: &Object<'_>,
     end: usize,
 ) -> Result<(Thread, bool), String> {
-    let prop_id = read_one_slot(object.bytes, end.checked_add(PROP_SLOT).ok_or("overflow")?)
+    let prop_id = typed_one_slot(object.bytes, end.checked_add(PROP_SLOT).ok_or("overflow")?)
         .ok_or("missing properties slot")?;
     let prop = cluster
         .object(prop_id)
@@ -218,7 +197,7 @@ fn read_thread(
     let parsed = parse_hole_prop_thread(prop.bytes)
         .ok_or("thread properties object does not match the thread layout")?;
 
-    let face_id = read_list1_slot(object.bytes, end.checked_add(FACE_SLOT).ok_or("overflow")?)
+    let face_id = typed_list1_slot(object.bytes, end.checked_add(FACE_SLOT).ok_or("overflow")?)
         .ok_or("missing face slot")?;
     let face_obj = cluster
         .object(face_id)
@@ -236,7 +215,7 @@ fn read_thread(
     }
     if let Some(dir_id) = end
         .checked_add(DIRECTION_SLOT)
-        .and_then(|at| read_list1_slot(object.bytes, at))
+        .and_then(|at| typed_list1_slot(object.bytes, at))
     {
         if let Some(dir_val) = double_value(cluster, types, dir_id).and_then(FiniteReal::new) {
             if let Some(name) = key("thread-direction") {
@@ -249,7 +228,7 @@ fn read_thread(
     let selection_incomplete = !face_complete;
     if let Some(start_id) = end
         .checked_add(START_SLOT)
-        .and_then(|at| read_list1_slot(object.bytes, at))
+        .and_then(|at| typed_list1_slot(object.bytes, at))
     {
         if start_id != 0 {
             if let Some(start_obj) = cluster
@@ -269,7 +248,7 @@ fn read_thread(
         }
     }
 
-    let depth_id = read_one_slot(object.bytes, end.checked_add(DEPTH_SLOT).ok_or("overflow")?)
+    let depth_id = typed_one_slot(object.bytes, end.checked_add(DEPTH_SLOT).ok_or("overflow")?)
         .ok_or("missing depth slot")?;
     let length = if depth_id == 0 {
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)

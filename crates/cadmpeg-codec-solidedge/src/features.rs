@@ -1121,9 +1121,7 @@ fn timeline(
                 entry.object
             )));
         }
-        if entry.suppressed.is_none()
-            && !matches!(&entry.kind, Kind::Other(class) if class == "CLSID_JProfile")
-        {
+        if entry.suppressed.is_none() {
             unread_state += 1;
         }
         objects.push(entry.object);

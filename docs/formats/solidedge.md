@@ -518,11 +518,14 @@ A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6
 geometry (`StoredOrigin::Base`). The decoder links each feature to the body
 identifier whose `CLSID_JMPartOwner` `0x84` body record (§12.3) names the
 feature object as creator. It retains the record kind and body key in
-`solidedge:body-kind` and `solidedge:body-key`. When no owner record matches or
-the body key is not decoded in the primary partition, `bodies` stays absent,
-the feature members are marked unstated, and `feature.stored-body-unread` is
-charged. A `CLSID_JMConstruction` object with function `JMBodyFeatureAssocFunc`
-reads as a stored base body with `feature.stored-body-assumed`.
+`solidedge:body-kind` and `solidedge:body-key`. When no owner record matches,
+when the owner record lists additional features besides the creator (so the
+stored body holds the state after those features rather than after this
+feature), or when the body key is not decoded in the primary partition,
+`bodies` stays absent, the feature members are marked unstated, and
+`feature.stored-body-unread` is charged. A `CLSID_JMConstruction` object with
+function `JMBodyFeatureAssocFunc` reads as a stored base body with
+`feature.stored-body-assumed`.
 
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
 Bit `0x10` set states that the feature is suppressed.
@@ -562,12 +565,11 @@ A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
 The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
 state. The value `1` states that the feature is suppressed and the value `0`
-states that it is not. Standalone `CLSID_JProfile` sketches hold `0` at offset
-8 across observed files and carry no suppression state, so the decoder leaves
-`suppressed` absent without charging `feature.suppression-unread`. The
-suppression bit for `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and
-`ReferencePlaneObject` has no confirmed positive case on listed features and
-continues to charge `feature.suppression-unread` (DR-9983).
+states that it is not. `CLSID_JProfile` does not share the `CLSID_JMPart`
+offset-8 state-word layout, and the suppression bit for `CLSID_JProfile`,
+`CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `ReferencePlaneObject`
+is unconfirmed; those classes leave `suppressed` absent and charge
+`feature.suppression-unread` (DR-9983).
 
 The last-feature identifier of the navigator (§4.1) is the rollback
 position. The features up to and including that feature are built. The
@@ -1657,10 +1659,10 @@ references after the end of its function name:
 | 200, 228, 256, 340, 368, 396 | single | `Double Value Object` mode codes |
 
 The decoder emits `FeatureOperation::MoveFaces` and retains the distance,
-optional reference identifiers, and mode codes in native options. For a nonzero
-distance on a single planar face witness, it emits `TransformStep::Translate`
-along that plane normal; otherwise it emits `TransformStep::Native` with
-unstated members. It charges `feature.move-face-assumed` (DR-9982).
+optional reference identifiers, and mode codes in native options. Because the
+translation sign along the face normal is not determined by the distance slot
+alone, it emits `TransformStep::Native` with unstated members and charges
+`feature.move-face-assumed` (DR-9982).
 
 ## 8. Patterns and mirrors
 
@@ -1791,9 +1793,11 @@ The parameter, side, and mode scalars stay in `solidedge:plane-construction-valu
 
 A listed `CLSID_JMCoordinateSystem` object stores the counted ASCII name
 `JMCoordinateSystemAssocFunction\0` at offset 204 (ending at 236). Relative to
-that name end, reference target identifiers at +68, +96, and +124 name the
-relative rotation scalars, +152, +180, and +208 name the relative translation
-scalars, +236 names the mode scalar, and +516 names the parent object. At
+that name end, typed single-object slots (header `(0x10, 0x80000000)` at
+offset `-8`) place target identifiers at +68, +96, and +124 for the world
+Euler rotation angles (`Rz(az) * Ry(ay) * Rx(ax)`), at +152, +180, and +208
+for the world origin coordinates in metres, at +236 for the mode scalar, and at
++516 for the parent object. At
 offset 1727 the object stores a 13-`f64` world transform: nine row-major
 direction cosines (rows for the X, Y, and Z axes), three origin coordinates in
 metres at offset 1799, and `1.0` at offset 1823. The decoder emits
@@ -1805,14 +1809,17 @@ keeps the feature native with `feature.csys-unread`.
 
 A navigator entry of this class reads as a CADIR v11 datum plane at the
 stored placement when the point is finite and the normal has unit length
-within `1e-6`. The construction selector and parent identifiers stay in native
-options. `feature.plane-construction-assumed` states that the plane does not
-follow its parents. A missing point or normal, a non-finite point, or a normal
+within `1e-6`. The construction method, parent identifiers, parameter value,
+side, and option stay in native options.
+`feature.plane-construction-assumed` states that the plane is frozen at its
+stored position and orientation and does not follow its parents or construction
+parameters. A missing point or normal, a non-finite point, or a normal
 outside this tolerance leaves the entry native with `feature.plane-unread`;
-the diagnostic names the unread slot. A selector or parent slot that lies
-outside the object, or a selector object with no finite value, keeps the
-datum and adds `feature.plane-unread` that names each unread slot. Mirrors use
-the same placement reader.
+the diagnostic names the unread slot. A missing construction slot header at
+offset 433 or 430, a selector or parent slot that lies outside the object, or
+a selector object with no finite value keeps the datum and adds
+`feature.plane-unread` that names each unread slot. Mirrors use the same
+placement reader.
 
 ### 8.3 Results of a group
 
@@ -3025,7 +3032,9 @@ record starts at offset `E + 16N + 403`. The records follow one another; the
 `u32` value 15 follows the last record. Synchronous owner objects can also end
 with the `u32` value 31, and can follow the design body record with
 construction records (`kind` = 2) whose tail byte 8 is 2, followed by a `u32`
-byte count and that many ASCII bytes in place of the creator identifier.
+byte count and that many ASCII bytes in place of the creator identifier. The
+creator-lookup reader rejects the owner record set when any record header,
+flag, or terminator is unrecognized.
 
 A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.

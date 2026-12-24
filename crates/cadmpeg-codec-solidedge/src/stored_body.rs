@@ -69,19 +69,23 @@ pub(crate) fn project(
         let is_construction = matches!(&entry.kind, Kind::Construction(_));
         let owner_record = creators.get(&entry.object).copied();
         let mut native_options = NativeOptions::new();
-        if let Some((kind, body_key)) = owner_record {
+        if let Some(record) = owner_record {
             if let Some(name) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-kind") {
-                native_options.insert(name, NativeOption::Integer(Dimension::Literal(kind.into())));
+                native_options.insert(
+                    name,
+                    NativeOption::Integer(Dimension::Literal(record.kind.into())),
+                );
             }
             if let Some(name) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-key") {
                 native_options.insert(
                     name,
-                    NativeOption::Integer(Dimension::Literal(body_key.into())),
+                    NativeOption::Integer(Dimension::Literal(record.body_id.into())),
                 );
             }
         }
         let bodies = owner_record
-            .and_then(|(_, body_key)| keys.get(&body_key))
+            .filter(|record| !record.has_other_features)
+            .and_then(|record| keys.get(&record.body_id))
             .map(|body| vec![body.clone()]);
         feature.definition.operation = FeatureOperation::Stored {
             bodies: bodies.clone(),
@@ -94,8 +98,16 @@ pub(crate) fn project(
             feature.unstated = Some(Unstated::Members);
             let reason = match owner_record {
                 None => "no CLSID_JMPartOwner body record names the feature as creator".to_owned(),
-                Some((_, body_key)) => {
-                    format!("body key {body_key} is not decoded in the primary partition")
+                Some(record) if record.has_other_features => format!(
+                    "body key {} lists later features in CLSID_JMPartOwner, so the stored body \
+                     is not the state after this feature",
+                    record.body_id
+                ),
+                Some(record) => {
+                    format!(
+                        "body key {} is not decoded in the primary partition",
+                        record.body_id
+                    )
                 }
             };
             losses.push(SolidEdgeLossCode::FeatureStoredBodyUnread.note(format!(
@@ -268,6 +280,38 @@ mod tests {
         assert!(losses
             .iter()
             .any(|loss| loss.code.local_code() == "feature.stored-body-assumed"));
+    }
+
+    #[test]
+    fn direct_edit_with_later_feature_in_owner_record_omits_bodies_and_charges_unread() {
+        let owner = part_owner_bodies(1, &[body_record(1, 0x0c, 12, &[12, 19], "")]);
+        let body = test_body(1);
+        let keys = BTreeMap::from([(1_u32, body)]);
+        let listed = [Listed {
+            object: 12,
+            kind: Kind::Function(Some(DIRECT_EDIT_FUNCTION.to_owned())),
+            suppressed: Some(false),
+        }];
+        let mut ir = base_ir(12, DIRECT_EDIT_FUNCTION);
+        let mut losses = Vec::new();
+        with_owner(&owner, |cluster, types| {
+            project(cluster, types, &listed, &keys, &mut ir, &mut losses);
+        });
+        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
+        assert!(matches!(
+            &ir.design.features[0].definition.operation,
+            FeatureOperation::Stored {
+                bodies: None,
+                origin: StoredOrigin::Base {},
+                native_options,
+                ..
+            } if native_options.contains_key(
+                &CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-key").unwrap()
+            )
+        ));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "feature.stored-body-unread"));
     }
 
     #[test]

@@ -995,5 +995,39 @@ mod tests {
                 .local_code(),
             "parameters.expression-unread"
         );
+        for (code, expected) in [
+            (
+                SolidEdgeLossCode::FeatureStoredBodyUnread,
+                "feature.stored-body-unread",
+            ),
+            (
+                SolidEdgeLossCode::FeatureStoredBodyAssumed,
+                "feature.stored-body-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureCsysConstructionAssumed,
+                "feature.csys-construction-assumed",
+            ),
+            (SolidEdgeLossCode::FeatureCsysUnread, "feature.csys-unread"),
+            (
+                SolidEdgeLossCode::FeatureDraftAssumed,
+                "feature.draft-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureMoveFaceAssumed,
+                "feature.move-face-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureThreadUnread,
+                "feature.thread-unread",
+            ),
+            (
+                SolidEdgeLossCode::FeatureThreadAssumed,
+                "feature.thread-assumed",
+            ),
+        ] {
+            assert_eq!(code.note("").code.local_code(), expected);
+            assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
+        }
     }
 }

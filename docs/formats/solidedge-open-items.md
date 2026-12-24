@@ -659,9 +659,9 @@ object`, `CLSID_JDim` header and tail bytes, and relation texts.
 
 ### DR-9981. User coordinate system construction constraints
 
-**Question.** Which rules apply the relative rotation, translation, mode, and parent slots of a listed `CLSID_JMCoordinateSystem`?
+**Question.** Which rules apply the world rotation, translation, mode, and parent slots of a listed `CLSID_JMCoordinateSystem`?
 
-**Known.** Section 8.2 states the stored right-handed orthonormal world transform at offset 1727 and the scalar and parent target slots after `JMCoordinateSystemAssocFunction\0`. Only two design groups in the observed documents contain listed user coordinate systems. The decoder states `DatumElement::Frame` at the stored world frame, retains the parent, angles, offsets, and mode as native options, and charges `feature.csys-construction-assumed`.
+**Known.** Section 8.2 states the stored right-handed orthonormal world transform at offset 1727 and the typed scalar and parent target slots after `JMCoordinateSystemAssocFunction\0`. The Euler angles (`Rz(az) * Ry(ay) * Rx(ax)`) and origin coordinates match the stored world transform even when the parent is a rotated or translated coordinate system. The decoder states `DatumElement::Frame` at the stored world frame, retains the parent, angles, offsets, and mode as native options, and charges `feature.csys-construction-assumed`.
 
 **Need.** Save user coordinate systems parented to a base plane, a rotated coordinate system, and a model feature, changing one angle, translation, or mode value per copy. Compare the transform and scalar slots against the parent placement.
 
@@ -669,14 +669,14 @@ object`, `CLSID_JDim` header and tail bytes, and relation texts.
 
 **Question.** Which fields select the pull direction and angle sign of `JMAddDraftAssocFuntionEx`, and the translation sign, reference role, and mode codes of `SEMoveFaceAssocFunction`?
 
-**Known.** Section 7.8 states the face, angle, mode, and neutral-plane slots of `JMAddDraftAssocFuntionEx` and the face, reference, distance, and mode slots of `SEMoveFaceAssocFunction`. Each function appears in only two design groups across the observed documents. The decoder emits `Draft` and `MoveFaces` with `feature.draft-assumed` and `feature.move-face-assumed`.
+**Known.** Section 7.8 states the face, angle, mode, and neutral-plane slots of `JMAddDraftAssocFuntionEx` and the face, reference, distance, and mode slots of `SEMoveFaceAssocFunction`. Nonzero move-face distances agree with both `+normal` and `-normal` depending on the feature (`mode-4` differs between the two signs, but too few designs exist to settle the rule). The decoder emits `Draft` with `feature.draft-assumed` and `MoveFaces` with `TransformStep::Native`, unstated members, and `feature.move-face-assumed`.
 
 **Need.** Save paired parts changing only draft pull direction, draft angle sign, draft mode, move-face distance sign, move-face pivot/target reference, and live-rule/mode options. Compare the function slots and resulting face geometry.
 
-### DR-9983. Suppression bit for construction, coordinate-system, and plane objects
+### DR-9983. Suppression bit for sketch, construction, coordinate-system, and plane objects
 
-**Question.** Which state-word bit marks a listed `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
+**Question.** Which state-word bit marks a listed `CLSID_JProfile`, `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
 
-**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no observed object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. `CLSID_JProfile` holds `0` at offset 8 in every observed object and no longer charges `feature.suppression-unread`.
+**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no observed object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. `CLSID_JProfile` does not share the `CLSID_JMPart` state-word header layout at offset 8 or 12, so zero at offset 8 does not settle its suppression state; it keeps `feature.suppression-unread`.
 
-**Need.** Save paired documents toggling suppression on a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.
+**Need.** Save paired documents toggling suppression on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.

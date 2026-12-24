@@ -4,25 +4,21 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{Draft, DraftAngle, DraftSet};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Picks, SetSelection};
+use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, SlopeAngle};
+use cadmpeg_ir::scalar::{FiniteReal, SlopeAngle};
 use cadmpeg_ir::topology::Unstated;
 
-use crate::extents::{DOUBLE_CLASS, MM_PER_M};
+use crate::extents::{scalar_object, typed_list1_slot, typed_one_slot};
 use crate::features::{feature_id, part_functions, Listed};
-use crate::layout::double_value;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -32,11 +28,6 @@ use crate::reference_planes;
 pub(crate) const DRAFT_FUNCTION: &str = "JMAddDraftAssocFuntionEx";
 /// Function name of a synchronous move-face feature.
 pub(crate) const MOVE_FACE_FUNCTION: &str = "SEMoveFaceAssocFunction";
-
-const TAG_ONE: u32 = 0x10;
-const TAG_LIST: u32 = 0x8000_0010;
-const MARK_REF: u32 = 0x8000_0000;
-const MARK_ALT: u32 = 0x4000_0000;
 
 /// Slot offsets relative to the end of `JMAddDraftAssocFuntionEx\0` (§7.8).
 const DRAFT_ANGLE_SLOT: usize = 60;
@@ -61,59 +52,24 @@ const MOVE_MODE_SLOTS: [(usize, &str); 6] = [
     (396, "move-face-mode-6"),
 ];
 
-fn read_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    if View::u32_le_at(bytes, at)? != TAG_ONE {
-        return None;
-    }
-    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
-    if mark != MARK_REF && mark != MARK_ALT {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(8)?)
-}
-
-fn read_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    if View::u32_le_at(bytes, at)? != TAG_LIST
-        || View::u32_le_at(bytes, at.checked_add(4)?)? != 1
-        || View::u32_le_at(bytes, at.checked_add(8)?)? != MARK_REF
-    {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(12)?)
-}
-
-fn scalar_at(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    if id == 0 {
-        return None;
-    }
-    let target = cluster.object(id)?;
-    match types.class_name(target.form, target.flags) {
-        Some(DOUBLE_CLASS) => {
-            View::f64_le_at(target.bytes, double_value::VALUE).filter(|value| value.is_finite())
-        }
-        Some("CLSID_JDim") => crate::dimension::value(target.bytes),
-        _ => None,
-    }
-}
-
 fn read_draft(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
 ) -> Result<(Draft, bool), String> {
-    let angle_id = read_list1_slot(
+    let angle_id = typed_list1_slot(
         object.bytes,
         end.checked_add(DRAFT_ANGLE_SLOT).ok_or("overflow")?,
     )
     .ok_or("missing draft angle slot")?;
-    let angle_rad = scalar_at(cluster, types, angle_id);
+    let angle_rad = scalar_object(cluster, types, angle_id);
     let angle = angle_rad
         .and_then(SlopeAngle::new)
         .map(Dimension::Literal)
         .map(DraftAngle::One);
 
-    let faces_id = read_list1_slot(
+    let faces_id = typed_list1_slot(
         object.bytes,
         end.checked_add(DRAFT_FACES_SLOT).ok_or("overflow")?,
     )
@@ -124,7 +80,7 @@ fn read_draft(
         .ok_or("draft face proxy is absent or has another class")?;
     let (faces, faces_complete): (SetSelection, bool) = face_selection(&faces_obj);
 
-    let neutral_id = read_one_slot(
+    let neutral_id = typed_one_slot(
         object.bytes,
         end.checked_add(DRAFT_NEUTRAL_SLOT).ok_or("overflow")?,
     )
@@ -138,8 +94,8 @@ fn read_draft(
     let mut native_options = NativeOptions::new();
     if let Some(mode) = end
         .checked_add(DRAFT_MODE_SLOT)
-        .and_then(|at| read_one_slot(object.bytes, at))
-        .and_then(|id| scalar_at(cluster, types, id))
+        .and_then(|at| typed_one_slot(object.bytes, at))
+        .and_then(|id| scalar_object(cluster, types, id))
         .and_then(FiniteReal::new)
     {
         if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "draft-mode") {
@@ -164,27 +120,13 @@ fn read_draft(
     ))
 }
 
-fn single_plane_normal(faces: &SetSelection) -> Option<cadmpeg_ir::units::UnitVector3> {
-    let Picks::Named(members) = &faces.picks else {
-        return None;
-    };
-    let [only] = members.as_slice() else {
-        return None;
-    };
-    let witness = only.witness.as_ref()?;
-    match witness.surface.as_ref()? {
-        InlineSurface::Plane(surface) => Some(*surface.frame().axis()),
-        _ => None,
-    }
-}
-
 fn read_move_faces(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
 ) -> Result<(MoveFaces, bool), String> {
-    let faces_id = read_one_slot(
+    let faces_id = typed_one_slot(
         object.bytes,
         end.checked_add(MOVE_FACES_SLOT).ok_or("overflow")?,
     )
@@ -200,7 +142,7 @@ fn read_move_faces(
     for (rel, name) in MOVE_REF_SLOTS {
         if let Some(ref_id) = end
             .checked_add(rel)
-            .and_then(|at| read_one_slot(object.bytes, at))
+            .and_then(|at| typed_one_slot(object.bytes, at))
             .filter(|&id| id != 0)
         {
             if let Some(key) = key(name) {
@@ -214,8 +156,8 @@ fn read_move_faces(
     for (rel, name) in MOVE_MODE_SLOTS {
         if let Some(mode) = end
             .checked_add(rel)
-            .and_then(|at| read_one_slot(object.bytes, at))
-            .and_then(|id| scalar_at(cluster, types, id))
+            .and_then(|at| typed_one_slot(object.bytes, at))
+            .and_then(|id| scalar_object(cluster, types, id))
             .and_then(FiniteReal::new)
         {
             if let Some(key) = key(name) {
@@ -226,8 +168,8 @@ fn read_move_faces(
 
     let distance_m = end
         .checked_add(MOVE_VALUE_SLOT)
-        .and_then(|at| read_one_slot(object.bytes, at))
-        .and_then(|id| scalar_at(cluster, types, id));
+        .and_then(|at| typed_one_slot(object.bytes, at))
+        .and_then(|id| scalar_object(cluster, types, id));
     if let (Some(value), Some(key)) = (
         distance_m.and_then(FiniteReal::new),
         key("move-face-distance"),
@@ -235,22 +177,9 @@ fn read_move_faces(
         native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
     }
 
-    let step = match (
-        distance_m.filter(|&d| d != 0.0),
-        single_plane_normal(&faces),
-    ) {
-        (Some(dist_m), Some(normal)) => TransformStep::Translate {
-            direction: Construction {
-                resolved: Some(normal),
-                ..Construction::default()
-            },
-            distance: Length::new(dist_m * MM_PER_M).map(Dimension::Literal),
-        },
-        _ => TransformStep::Native(
-            NonBlankString::new("solidedge:move-face-transform")
-                .ok_or("native step name is blank")?,
-        ),
-    };
+    let step = TransformStep::Native(
+        NonBlankString::new("solidedge:move-face-transform").ok_or("native step name is blank")?,
+    );
     Ok((
         MoveFaces {
             faces,
@@ -352,6 +281,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_LIST, TAG_ONE};
     use crate::layout::reference_plane;
     use crate::psm::SpaceMap;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
@@ -497,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn move_face_translates_along_planar_normal_or_stays_native_when_zero() {
+    fn move_face_keeps_transform_native_and_retains_distance_and_references() {
         let make_part = |dist_id: u32, ref_id: u32| {
             let mut body = part_body(MOVE_FACE_FUNCTION);
             body.extend(vec![0_u8; 60]);
@@ -561,11 +491,17 @@ mod tests {
         };
         assert!(matches!(
             &mf10.transformation.steps[0],
-            TransformStep::Translate {
-                distance: Some(Dimension::Literal(len)),
-                ..
-            } if (len.get() - 4.0).abs() < 1e-9
+            TransformStep::Native(_)
         ));
+        assert_eq!(ir10.design.features[0].unstated, Some(Unstated::Members));
+        let dist_key =
+            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "move-face-distance").unwrap();
+        assert_eq!(
+            mf10.native_options.get(&dist_key),
+            Some(&NativeOption::Real(Dimension::Literal(
+                FiniteReal::new(0.004).unwrap()
+            )))
+        );
         assert!(losses10
             .iter()
             .any(|loss| loss.code.local_code() == "feature.move-face-assumed"));
@@ -587,5 +523,11 @@ mod tests {
             TransformStep::Native(_)
         ));
         assert_eq!(ir11.design.features[0].unstated, Some(Unstated::Members));
+        let ref2_key =
+            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "move-face-ref-2").unwrap();
+        assert_eq!(
+            mf11.native_options.get(&ref2_key),
+            Some(&NativeOption::Integer(Dimension::Literal(99)))
+        );
     }
 }

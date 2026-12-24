@@ -11,15 +11,14 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::extents::{DOUBLE_CLASS, MM_PER_M};
+use crate::extents::{scalar_object, typed_one_slot, vec3_at, MM_PER_M};
 use crate::features::{feature_id, Kind, Listed};
-use crate::layout::double_value;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -45,28 +44,9 @@ const OFFSET_OFFSETS: [(usize, &str); 3] = [
 ];
 const MODE_OFFSET: usize = 236;
 const PARENT_OFFSET: usize = 516;
+/// Bytes from a slot header `(TAG_ONE, MARK_REF)` to its target identifier.
+const SLOT_HEADER_BYTES: usize = 8;
 const EPS_UNIT: f64 = 1e-6;
-
-fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
-    let x = View::f64_le_at(bytes, at)?;
-    let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
-    let z = View::f64_le_at(bytes, at.checked_add(16)?)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
-}
-
-fn scalar_at(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    if id == 0 {
-        return None;
-    }
-    let object = cluster.object(id)?;
-    match types.class_name(object.form, object.flags) {
-        Some(DOUBLE_CLASS) => {
-            View::f64_le_at(object.bytes, double_value::VALUE).filter(|value| value.is_finite())
-        }
-        Some("CLSID_JDim") => crate::dimension::value(object.bytes),
-        _ => None,
-    }
-}
 
 /// Read the right-handed orthonormal world frame at offset 1727, in millimetres.
 pub(crate) fn frame(object: &Object<'_>) -> Result<Construction<kinds::Frame>, String> {
@@ -109,6 +89,11 @@ pub(crate) fn frame(object: &Object<'_>) -> Result<Construction<kinds::Frame>, S
     })
 }
 
+fn slot_target_after(bytes: &[u8], end: usize, rel: usize) -> Option<u32> {
+    let header_at = end.checked_add(rel)?.checked_sub(SLOT_HEADER_BYTES)?;
+    typed_one_slot(bytes, header_at)
+}
+
 fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, object: &Object<'_>) -> NativeOptions {
     let mut options = NativeOptions::new();
     let Some(end) = counted_name_end(object.bytes, CSYS_FUNCTION) else {
@@ -116,10 +101,8 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, object: &Object<'_>)
     };
     let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name);
     for (rel, name) in ANGLE_OFFSETS.into_iter().chain(OFFSET_OFFSETS) {
-        if let Some(value) = end
-            .checked_add(rel)
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-            .and_then(|id| scalar_at(cluster, types, id))
+        if let Some(value) = slot_target_after(object.bytes, end, rel)
+            .and_then(|id| scalar_object(cluster, types, id))
             .and_then(FiniteReal::new)
         {
             if let Some(key) = key(name) {
@@ -127,20 +110,15 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, object: &Object<'_>)
             }
         }
     }
-    if let Some(mode) = end
-        .checked_add(MODE_OFFSET)
-        .and_then(|at| View::u32_le_at(object.bytes, at))
-        .and_then(|id| scalar_at(cluster, types, id))
+    if let Some(mode) = slot_target_after(object.bytes, end, MODE_OFFSET)
+        .and_then(|id| scalar_object(cluster, types, id))
         .and_then(FiniteReal::new)
     {
         if let Some(key) = key("csys-mode") {
             options.insert(key, NativeOption::Real(Dimension::Literal(mode)));
         }
     }
-    if let Some(parent) = end
-        .checked_add(PARENT_OFFSET)
-        .and_then(|at| View::u32_le_at(object.bytes, at))
-        .filter(|&id| id != 0)
+    if let Some(parent) = slot_target_after(object.bytes, end, PARENT_OFFSET).filter(|&id| id != 0)
     {
         if let Some(key) = key("csys-parent-object") {
             options.insert(
@@ -227,11 +205,19 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_ONE};
     use crate::psm::SpaceMap;
     use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
+    use cadmpeg_ir::math::Vector3;
 
     fn write_f64(bytes: &mut [u8], at: usize, value: f64) {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn write_slot(bytes: &mut [u8], target_at: usize, target: u32) {
+        bytes[target_at - 8..target_at - 4].copy_from_slice(&TAG_ONE.to_le_bytes());
+        bytes[target_at - 4..target_at].copy_from_slice(&MARK_REF.to_le_bytes());
+        bytes[target_at..target_at + 4].copy_from_slice(&target.to_le_bytes());
     }
 
     fn csys_bytes(axes: [[f64; 3]; 3], origin_m: [f64; 3], one: f64) -> Vec<u8> {
@@ -241,10 +227,10 @@ mod tests {
             .copy_from_slice(&u32::try_from(CSYS_FUNCTION.len()).unwrap().to_le_bytes());
         bytes[name_at + 4..name_at + 4 + CSYS_FUNCTION.len()].copy_from_slice(CSYS_FUNCTION);
         let end = name_at + 4 + CSYS_FUNCTION.len();
-        bytes[end + 68..end + 72].copy_from_slice(&20_u32.to_le_bytes());
-        bytes[end + 152..end + 156].copy_from_slice(&21_u32.to_le_bytes());
-        bytes[end + 236..end + 240].copy_from_slice(&22_u32.to_le_bytes());
-        bytes[end + 516..end + 520].copy_from_slice(&30_u32.to_le_bytes());
+        write_slot(&mut bytes, end + 68, 20);
+        write_slot(&mut bytes, end + 152, 21);
+        write_slot(&mut bytes, end + 236, 22);
+        write_slot(&mut bytes, end + 516, 30);
         for (row, axis) in axes.into_iter().enumerate() {
             for (col, val) in axis.into_iter().enumerate() {
                 write_f64(&mut bytes, TRANSFORM_OFFSET + row * 24 + col * 8, val);

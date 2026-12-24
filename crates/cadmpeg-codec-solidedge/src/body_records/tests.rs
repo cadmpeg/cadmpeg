@@ -66,27 +66,23 @@ fn creator_records_skip_live_section_records_and_accept_extended_end() {
         super::creator_records(&bytes),
         vec![super::CreatorEntry {
             creator: 10,
-            kind: 1,
-            body_id: 1,
+            body: super::CreatorBody {
+                kind: 1,
+                body_id: 1,
+                has_other_features: false,
+            },
         }]
     );
 }
 
 #[test]
-fn creator_records_stop_before_unknown_record_header() {
+fn creator_records_reject_unknown_record_header() {
     let mut bytes = part_owner_bodies(1, &[body_record(1, 0x0c, 10, &[10], "")]);
     let at = bytes.len() - 4;
     bytes.splice(at..at, [0_u8; 16]);
     let count_at = 59 + 1 + 16 + 399;
     bytes[count_at..count_at + 4].copy_from_slice(&2_u32.to_le_bytes());
-    assert_eq!(
-        super::creator_records(&bytes),
-        vec![super::CreatorEntry {
-            creator: 10,
-            kind: 1,
-            body_id: 1,
-        }]
-    );
+    assert!(super::creator_records(&bytes).is_empty());
 }
 
 #[test]

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::extents::{real_at, MM_PER_M};
+use crate::extents::{
+    has_slot_header, real_at, scalar_object, typed_one_slot, vec3_at, DOUBLE_CLASS, MM_PER_M,
+};
 use crate::features::{feature_id, Kind, Listed};
 use crate::layout::double_value;
 use crate::layout::{reference_plane, reference_plane_construction};
@@ -34,9 +36,9 @@ const RECT_POINTS: usize = 5;
 const RECT_POINT_BYTES: usize = 24;
 /// Slot header `(0x10, 0x8000_0000)` offsets for current (441) and older (438)
 /// construction slots (§8.2).
-const SLOT_TAG: u32 = 0x10;
-const SLOT_MARK: u32 = 0x8000_0000;
 const CURRENT_SLOT_HEADER: usize = 433;
+const OLDER_SLOT_HEADER: usize = 430;
+const SLOT_HEADER_BYTES: usize = 8;
 const CURRENT_KIND: usize = 441;
 const CURRENT_FIRST_PARENT: usize = 469;
 const CURRENT_SECOND_PARENT: usize = 497;
@@ -58,17 +60,9 @@ struct ConstructionOffsets {
     option: Option<usize>,
 }
 
-fn has_slot_header(bytes: &[u8], at: usize) -> bool {
-    View::u32_le_at(bytes, at) == Some(SLOT_TAG)
-        && at
-            .checked_add(4)
-            .and_then(|next| View::u32_le_at(bytes, next))
-            == Some(SLOT_MARK)
-}
-
-fn construction_offsets(bytes: &[u8]) -> ConstructionOffsets {
+fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
     if has_slot_header(bytes, CURRENT_SLOT_HEADER) {
-        ConstructionOffsets {
+        Some(ConstructionOffsets {
             kind: CURRENT_KIND,
             first_parent: CURRENT_FIRST_PARENT,
             second_parent: CURRENT_SECOND_PARENT,
@@ -76,9 +70,9 @@ fn construction_offsets(bytes: &[u8]) -> ConstructionOffsets {
             value: Some(CURRENT_VALUE),
             side: Some(CURRENT_SIDE),
             option: Some(CURRENT_OPTION),
-        }
-    } else {
-        ConstructionOffsets {
+        })
+    } else if has_slot_header(bytes, OLDER_SLOT_HEADER) {
+        Some(ConstructionOffsets {
             kind: reference_plane_construction::KIND,
             first_parent: reference_plane_construction::FIRST_PARENT,
             second_parent: reference_plane_construction::SECOND_PARENT,
@@ -86,15 +80,10 @@ fn construction_offsets(bytes: &[u8]) -> ConstructionOffsets {
             value: None,
             side: None,
             option: None,
-        }
+        })
+    } else {
+        None
     }
-}
-
-fn vec3_at(bytes: &[u8], offset: usize) -> Option<Vector3> {
-    let x = View::f64_le_at(bytes, offset)?;
-    let y = View::f64_le_at(bytes, offset.checked_add(REAL)?)?;
-    let z = View::f64_le_at(bytes, offset.checked_add(2 * REAL)?)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
 }
 
 /// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
@@ -244,7 +233,12 @@ pub(crate) fn project(
                             unread.join(", ")
                         )));
                     }
-                    losses.push(SolidEdgeLossCode::FeaturePlaneConstructionAssumed.note("the reference plane is stated at its stored position and does not follow its parents; the construction selector and parent identifiers remain native"));
+                    losses.push(SolidEdgeLossCode::FeaturePlaneConstructionAssumed.note(
+                        "the reference plane is stated at its stored position and orientation and \
+                         does not follow its parents or construction parameters; the construction \
+                         method, parent identifiers, parameter value, side, and option remain \
+                         native",
+                    ));
                 }
             }
             Err(reason) => {
@@ -272,18 +266,23 @@ pub(crate) fn project(
     }
 }
 
-fn scalar_object_value(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    if id == 0 {
-        return None;
-    }
-    let target = cluster.object(id)?;
-    match types.class_name(target.form, target.flags) {
-        Some("Double Value Object") => {
-            View::f64_le_at(target.bytes, double_value::VALUE).filter(|value| value.is_finite())
-        }
-        Some("CLSID_JDim") => crate::dimension::value(target.bytes),
-        _ => None,
-    }
+fn double_selector_value(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
+    cluster
+        .object(id)
+        .filter(|target| types.class_name(target.form, target.flags) == Some(DOUBLE_CLASS))
+        .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
+        .filter(|value| value.is_finite())
+}
+
+fn slot_scalar_at(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    bytes: &[u8],
+    offset: usize,
+) -> Option<f64> {
+    let header_at = offset.checked_sub(SLOT_HEADER_BYTES)?;
+    let target_id = typed_one_slot(bytes, header_at)?;
+    scalar_object(cluster, types, target_id)
 }
 
 fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOptions {
@@ -291,7 +290,9 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     let Some(object) = cluster.object(id) else {
         return options;
     };
-    let offsets = construction_offsets(object.bytes);
+    let Some(offsets) = construction_offsets(object.bytes) else {
+        return options;
+    };
     let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name);
     let selector_id = View::u32_le_at(object.bytes, offsets.kind);
     if let (Some(id), Some(key)) = (selector_id, key("plane-construction-selector-object")) {
@@ -300,15 +301,7 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
             NativeOption::Integer(Dimension::Literal(i64::from(id))),
         );
     }
-    let selector = selector_id.and_then(|id| {
-        cluster
-            .object(id)
-            .filter(|target| {
-                types.class_name(target.form, target.flags) == Some("Double Value Object")
-            })
-            .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
-            .filter(|value| value.is_finite())
-    });
+    let selector = selector_id.and_then(|id| double_selector_value(cluster, types, id));
     if let (Some(value), Some(key)) = (
         selector.and_then(FiniteReal::new),
         key("plane-construction-kind"),
@@ -332,8 +325,7 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     }
     let param_value = offsets
         .value
-        .and_then(|offset| View::u32_le_at(object.bytes, offset))
-        .and_then(|target_id| scalar_object_value(cluster, types, target_id));
+        .and_then(|offset| slot_scalar_at(cluster, types, object.bytes, offset));
     if let (Some(value), Some(key)) = (
         param_value.and_then(FiniteReal::new),
         key("plane-construction-value"),
@@ -342,8 +334,7 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     }
     if let Some(side_value) = offsets
         .side
-        .and_then(|offset| View::u32_le_at(object.bytes, offset))
-        .and_then(|target_id| scalar_object_value(cluster, types, target_id))
+        .and_then(|offset| slot_scalar_at(cluster, types, object.bytes, offset))
         .and_then(FiniteReal::new)
     {
         if let Some(key) = key("plane-construction-side") {
@@ -352,8 +343,7 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     }
     if let Some(option_value) = offsets
         .option
-        .and_then(|offset| View::u32_le_at(object.bytes, offset))
-        .and_then(|target_id| scalar_object_value(cluster, types, target_id))
+        .and_then(|offset| slot_scalar_at(cluster, types, object.bytes, offset))
         .and_then(FiniteReal::new)
     {
         if let Some(key) = key("plane-construction-option") {
@@ -392,20 +382,15 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
     let Some(object) = cluster.object(id) else {
         return Vec::new();
     };
-    let offsets = construction_offsets(object.bytes);
+    let Some(offsets) = construction_offsets(object.bytes) else {
+        return vec!["construction slot header"];
+    };
     let mut unread = Vec::new();
     match View::u32_le_at(object.bytes, offsets.kind) {
         None => unread.push("construction selector slot"),
         Some(0) => {}
         Some(selector) => {
-            let value = cluster
-                .object(selector)
-                .filter(|target| {
-                    types.class_name(target.form, target.flags) == Some("Double Value Object")
-                })
-                .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
-                .filter(|value| value.is_finite());
-            if value.is_none() {
+            if double_selector_value(cluster, types, selector).is_none() {
                 unread.push("construction selector value");
             }
         }
@@ -489,8 +474,9 @@ mod tests {
     }
 
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
-        bytes[header_at..header_at + 4].copy_from_slice(&SLOT_TAG.to_le_bytes());
-        bytes[header_at + 4..header_at + 8].copy_from_slice(&SLOT_MARK.to_le_bytes());
+        bytes[header_at..header_at + 4].copy_from_slice(&crate::extents::TAG_ONE.to_le_bytes());
+        bytes[header_at + 4..header_at + 8]
+            .copy_from_slice(&crate::extents::MARK_REF.to_le_bytes());
         bytes[header_at + 8..header_at + 12].copy_from_slice(&target.to_le_bytes());
     }
 
@@ -669,6 +655,30 @@ mod tests {
             Some(&NativeOption::Text(Dimension::Literal(
                 NonBlankString::new("angle").unwrap()
             )))
+        );
+    }
+
+    #[test]
+    fn plane_without_construction_header_reports_unread() {
+        use crate::psm::SpaceMap;
+        use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
+
+        let body = vec![0_u8; 640];
+        let objects = [TestObject {
+            id: 10,
+            form: 0,
+            flags: 0,
+            body: body[8..].to_vec(),
+        }];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(&["ReferencePlaneObject"], &[])).unwrap();
+        assert!(stored_options(&cluster, &types, 10).is_empty());
+        assert_eq!(
+            unread_construction(&cluster, &types, 10),
+            vec!["construction slot header"]
         );
     }
 }
