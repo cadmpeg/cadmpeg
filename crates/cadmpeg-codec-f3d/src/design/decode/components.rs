@@ -1747,7 +1747,7 @@ pub(crate) fn unbound_naming_spaces_loss(
     count: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note(format!(
-        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, the root definition is assumed to stand for that component."
+        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, and whose root instance names no other component, the root definition is assumed to stand for that component."
     )))
 }
 
@@ -2187,6 +2187,30 @@ mod tests {
         let placed = exact_component_occurrence(&placed, 0, "f3d:Design/BulkStream.dat")
             .expect("placed occurrence");
         assert_eq!(placed.owner_entity, 277);
+    }
+
+    /// The only bound component is the root unless the root instance names the
+    /// definition record of another one.
+    #[test]
+    fn a_root_instance_of_an_unbound_component_leaves_no_bound_root() {
+        let mut components = super::StreamComponents::default();
+        let part = super::ComponentDefinition {
+            root_entity: 10,
+            context_uuid: "11111111-1111-1111-1111-111111111111"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            name: None,
+        };
+        components.roots.insert(11, part.clone());
+        for (named, root) in [
+            (None, Some(&part)),
+            (Some(11), Some(&part)),
+            (Some(31), None),
+        ] {
+            components.root_component = named;
+            assert_eq!(components.root(), root, "{named:?}");
+        }
     }
 
     #[test]

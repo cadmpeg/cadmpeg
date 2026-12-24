@@ -591,15 +591,14 @@ fn sketch_of_an_unbound_component() -> (Document, SketchId, ProductDefinitionId)
 }
 
 /// The sketch of an extrusion that takes the stored-frame group of its bodies
-/// takes the group too, where both name one component definition record and no
-/// other feature consumes the sketch.
+/// takes the group too, where both name one component definition record.
 #[test]
-fn a_sketch_follows_its_extrusion_into_the_stored_frame_group() {
+fn a_sketch_takes_the_stored_frame_group_of_its_extrusion() {
     let unbound = StoredOwner::Unbound(31);
     for (sketch_owner, other, follows) in [
         (unbound, None, true),
         (unbound, Some(unbound), true),
-        (unbound, Some(StoredOwner::Component(10)), false),
+        (unbound, Some(StoredOwner::Component(10)), true),
         (StoredOwner::Unbound(32), None, false),
     ] {
         let (mut document, sketch, group) = sketch_of_an_unbound_component();
@@ -624,6 +623,48 @@ fn a_sketch_follows_its_extrusion_into_the_stored_frame_group() {
         assert_eq!(
             document.feature(&owned, 15).owner.as_ref(),
             follows.then_some(&group),
+            "{case}"
+        );
+    }
+}
+
+/// A feature that names the component definition record of a stored-frame group
+/// takes the group without an output body, and not with one outside the group.
+/// The sketch that it shares with a feature of the group takes the group in both
+/// cases, and keeps the owner of a collection that lists it.
+#[test]
+fn the_features_of_one_unbound_component_share_its_stored_frame_group() {
+    for (foreign, listed) in [(false, false), (true, false), (false, true)] {
+        let (mut document, sketch, group) = sketch_of_an_unbound_component();
+        document.extrude(25, &sketch);
+        document.scope(25).output_bodies.clear();
+        if foreign {
+            let body = body("foreign");
+            document.definitions[0].bodies.push(body.clone());
+            document.scope(25).output_bodies.push(body);
+        }
+        let part = document.definitions[0].id.clone();
+        if listed {
+            document.listed.insert(sketch, part.clone());
+        }
+        for record in [15, 20, 25] {
+            let id = document.scope(record).id.clone();
+            document.components.insert(id, StoredOwner::Unbound(31));
+        }
+        let (owned, losses) = document.read();
+        let case = format!("{foreign} {listed}");
+        let owner = |record: u32| document.feature(&owned, record).owner.as_ref();
+        assert_eq!(owner(20), Some(&group), "{case}");
+        assert_eq!(owner(25), (!foreign).then_some(&group), "{case}");
+        assert_eq!(
+            owner(15),
+            Some(if listed { &part } else { &group }),
+            "{case}"
+        );
+        let unresolved = F3dLossCode::ScopeOwnerUnresolved.kind();
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            [unresolved.clone(), unresolved.clone(), unresolved],
             "{case}"
         );
     }
