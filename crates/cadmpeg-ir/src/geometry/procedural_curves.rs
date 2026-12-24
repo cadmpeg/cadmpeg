@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural curve carriers, compound curves, and curve definitions.
 
+use super::curve_offsets::{CurveOffsetRange, OffsetSide, PlaneOffset};
 use super::helix::HelixCurveConstruction;
 use super::intersection_curves::{
     IntcurveSupportContext, IntcurveSupportSide, LawCurveVersionForm,
@@ -117,6 +118,29 @@ impl CompoundCurveConstruction {
 }
 
 impl ProceduralCurveDefinition {
+    /// The offset to the side of a normal by a constant distance that this
+    /// construction states, if it states one.
+    #[must_use]
+    pub fn plane_offset(&self) -> Option<PlaneOffset<'_>> {
+        match self {
+            Self::Offset(payload) => match (payload.side(), payload.range()) {
+                (_, Some(CurveOffsetRange::Variable { .. }))
+                | (OffsetSide::Direction { .. }, _) => None,
+                (OffsetSide::PlaneNormal { normal }, _) => Some(PlaneOffset {
+                    source: payload.source(),
+                    normal: normal.get(),
+                    distance: payload.distance().get(),
+                }),
+            },
+            Self::SpatialOffset(payload) => Some(PlaneOffset {
+                source: payload.source(),
+                normal: *payload.reference_direction().as_raw(),
+                distance: payload.distance().get(),
+            }),
+            _ => None,
+        }
+    }
+
     /// Solved-cache fit contract this construction states outside a
     /// revision-gated cache form.
     #[must_use]

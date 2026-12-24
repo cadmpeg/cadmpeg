@@ -1602,7 +1602,9 @@ fn sample_curve_with_limit(
     }
     if matches!(
         procedural.definition(),
-        ProceduralCurveDefinition::Projection(_) | ProceduralCurveDefinition::Offset(_)
+        ProceduralCurveDefinition::Projection(_)
+            | ProceduralCurveDefinition::Offset(_)
+            | ProceduralCurveDefinition::SpatialOffset(_)
     ) {
         return certified::fit(
             index,
@@ -2367,7 +2369,8 @@ fn spine_blend_face_domain(
 }
 
 /// The parameter domain of a rail curve: its stated range, its solved
-/// B-spline domain, or the hull of its edge ranges.
+/// B-spline domain, the hull of its edge ranges, or the domain of the B-spline
+/// that it is offset from.
 fn curve_domain(
     index: &ModelIndex<'_>,
     edges: &CurveEdges<'_>,
@@ -2391,11 +2394,11 @@ fn curve_domain(
     {
         return Some(context.parameter_range().endpoints());
     }
-    if let Some(definition) = index
+    let definition = index
         .procedural_curves_for_curve(curve.as_str(), StandardIndex)
         .and_then(|curves| curves.first())
-        .map(|curve| curve.definition())
-    {
+        .map(|curve| curve.definition());
+    if let Some(definition) = definition {
         match definition {
             ProceduralCurveDefinition::Projection(payload) => {
                 return Some(payload.context().parameter_range().endpoints());
@@ -2414,6 +2417,15 @@ fn curve_domain(
         .iter()
         .filter_map(|edge| edge.param_range().map(crate::units::FiniteVector::get))
         .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+        .or_else(|| {
+            let source =
+                index.curves(definition?.plane_offset()?.source.as_str(), StandardIndex)?;
+            let SolvedCurveGeometry::Nurbs(nurbs) = source.geometry.solved()? else {
+                return None;
+            };
+            nurbs_curve_parameter_domain(nurbs)
+                .map(crate::topology::IncreasingParameterInterval::endpoints)
+        })
 }
 
 fn exact_projection_or_offset(
@@ -2421,9 +2433,8 @@ fn exact_projection_or_offset(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
 ) -> Option<SolvedCurveGeometry> {
-    use crate::eval::projected_curve::{offset, project};
-    use crate::geometry::analytic::{CircleCurve, LineCurve};
-    use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
+    use crate::eval::projected_curve::project;
+    use crate::geometry::analytic::LineCurve;
     match definition {
         ProceduralCurveDefinition::Projection(payload) => {
             let mut supports = payload
@@ -2508,50 +2519,15 @@ fn exact_projection_or_offset(
                 _ => None,
             }
         }
-        ProceduralCurveDefinition::Offset(payload) => {
-            if matches!(payload.range(), Some(CurveOffsetRange::Variable { .. })) {
-                return None;
-            }
-            let OffsetSide::PlaneNormal { normal } = payload.side() else {
-                return None;
-            };
-            let source = index
-                .curves(payload.source().as_str(), StandardIndex)?
-                .geometry
-                .solved()?;
-            match source {
-                SolvedCurveGeometry::Line(line) => {
-                    let origin = offset(
-                        line.origin().get(),
-                        *line.direction().as_raw(),
-                        normal.get(),
-                        payload.distance().get(),
-                    )?;
-                    Some(SolvedCurveGeometry::Line(LineCurve::new(
-                        origin,
-                        line.direction(),
-                    )))
-                }
-                SolvedCurveGeometry::Circle(circle) => {
-                    let polarity = normal.get().dot(*circle.frame().axis().as_raw());
-                    if polarity.abs() != 1.0 {
-                        return None;
-                    }
-                    let radius = circle.radius().get() - polarity * payload.distance().get();
-                    Some(SolvedCurveGeometry::Circle(
-                        CircleCurve::try_new(
-                            circle.center().get(),
-                            *circle.frame().axis().as_raw(),
-                            *circle.frame().reference().as_raw(),
-                            radius,
-                        )
-                        .ok()?,
-                    ))
-                }
-                _ => None,
-            }
+        _ => {
+            let offset = definition.plane_offset()?;
+            offset.solve(
+                index
+                    .curves(offset.source.as_str(), StandardIndex)?
+                    .geometry
+                    .solved()?,
+            )
         }
-        _ => None,
     }
 }
 

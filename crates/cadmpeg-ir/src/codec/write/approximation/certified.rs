@@ -2,7 +2,6 @@
 use super::{keep_refusal, FitBudget, FitEvaluation, MAX_PATCHES};
 use crate::eval::model_curve_point_by_id;
 use crate::geometry::analytic::{EllipseCurve, LineCurve};
-use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -23,9 +22,10 @@ pub(super) fn fit(
     budget: &mut FitBudget,
     owner: &CurveId,
 ) -> Option<SolvedCurveGeometry> {
-    let source = match definition {
-        ProceduralCurveDefinition::Projection(p) => p.source(),
-        ProceduralCurveDefinition::Offset(p) => p.source(),
+    let offset = definition.plane_offset();
+    let source = match (definition, offset) {
+        (_, Some(offset)) => offset.source,
+        (ProceduralCurveDefinition::Projection(p), None) => p.source(),
         _ => return None,
     };
     let source_geometry = index
@@ -68,7 +68,7 @@ pub(super) fn fit(
         if range[0] < domain[0] || range[1] > domain[1] {
             return None;
         }
-        if matches!(definition, ProceduralCurveDefinition::Offset(_)) {
+        if offset.is_some() {
             let degree = usize::try_from(curve.degree()).ok()?;
             if degree == 0
                 || curve.knots().as_slice().windows(degree).any(|knots| {
@@ -120,21 +120,13 @@ pub(super) fn fit(
         if h <= 0.0 || middle == a || middle == b {
             return None;
         }
-        let bound = match definition {
-            ProceduralCurveDefinition::Offset(p) => {
-                if matches!(p.range(), Some(CurveOffsetRange::Variable { .. })) {
-                    return None;
-                }
-                let OffsetSide::PlaneNormal { normal } = p.side() else {
-                    return None;
-                };
+        let bound = match (definition, offset) {
+            (_, Some(offset)) => {
+                let normal = offset.normal;
                 let lower = if let SolvedCurveGeometry::Nurbs(_) = source_geometry {
                     let first = evaluate(source, a)?;
                     let last = evaluate(source, b)?;
-                    normal
-                        .get()
-                        .cross(last.vector_from(first).scale(1.0 / h))
-                        .norm()
+                    normal.cross(last.vector_from(first).scale(1.0 / h)).norm()
                         - acceleration * h * 0.5
                 } else {
                     let axis = match source_geometry {
@@ -142,7 +134,7 @@ pub(super) fn fit(
                         SolvedCurveGeometry::Circle(c) => *c.frame().axis().as_raw(),
                         _ => return None,
                     };
-                    if normal.get().cross(axis).norm() > f64::EPSILON {
+                    if normal.cross(axis).norm() > f64::EPSILON {
                         return None;
                     }
                     minimum_speed
@@ -151,11 +143,11 @@ pub(super) fn fit(
                     f64::INFINITY
                 } else {
                     acceleration
-                        + p.distance().get().abs()
+                        + offset.distance.abs()
                             * (jerk / lower + 3.0 * acceleration * acceleration / (lower * lower))
                 }
             }
-            ProceduralCurveDefinition::Projection(p) => {
+            (ProceduralCurveDefinition::Projection(p), None) => {
                 let mut supports = p
                     .context()
                     .sides()

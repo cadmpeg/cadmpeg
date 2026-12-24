@@ -6,7 +6,7 @@ Owned by [`crates/cadmpeg-ir/src/eval/projected_curve.rs`](../../crates/cadmpeg-
 
 `projection_point` computes closest points on planes, cylinders, spheres, and the positive radial sheet of circular cones when the projection context provides exactly one support surface. It returns `EvaluationFailure::NoValue` for elliptical cones, points on a cylinder axis, sphere centers, cone points outside the positive radial sheet, or contexts with zero or multiple support surfaces.
 
-`offset_point` evaluates constant planar offsets using the unit vector in the direction of `plane_normal × source_tangent`. Variable distance laws, non-planar offset sides, zero tangents, and tangents parallel to the plane normal return `EvaluationFailure::NoValue`.
+`offset_point` evaluates the constant offsets that `ProceduralCurveDefinition::plane_offset` returns: `Offset` with a `PlaneNormal` side and `SpatialOffset`, whose normal is its reference direction. It uses the unit vector in the direction of `plane_normal × source_tangent`. Variable distance laws, non-planar offset sides, zero tangents, and tangents parallel to the plane normal return `EvaluationFailure::NoValue`. `PlaneOffset::solve` gives the exact line or circle where the offset has one.
 
 ## Shared writer approximation
 
@@ -25,6 +25,8 @@ When lowering projection and planar offset curves for export, the shared writer 
 | `Projection` / `Offset` | Curved support or non-exact planar offset | Discontinuous spline, nonpositive weights, or an offset source with a tangent discontinuity | Omitted (unapproximated) |
 
 Each span of a certified degree-1 B-spline fit satisfies a second-derivative chord bound of `|f''| · h² / 8 <= 0.25 * linear_tolerance` (`TOLERANCE_FRACTION = 0.25`). Fits that reach `MAX_PATCHES` (`1024`) are omitted. Spline sources are certified as described under [Spline source bounds](#spline-source-bounds).
+
+The rows for a constant `Offset` with a `PlaneNormal` side also hold for `SpatialOffset`. An offset curve that states no range and bounds no edge is fitted over the domain of its spline source.
 
 On STEP export, an omitted procedural curve is not written, charging `geometry.carrier-not-written` (or `geometry.construction-carrier-not-written` when construction-only), `geometry.procedural-definition-not-written`, and `topology.edge-curve-unsupported` (with `geometry.curveless-edge-omitted`) on affected edges.
 

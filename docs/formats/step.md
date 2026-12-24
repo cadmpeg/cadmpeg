@@ -1554,6 +1554,19 @@ therefore apply no phase. Curve replicas and spatial offsets inherit the
 phase; the source STEP record is unchanged. A trimmed ellipse runs on its local
 parameter, so a trim nested on it applies no phase.
 
+ISO 10303-42 defines the point of an `OFFSET_CURVE_3D` as
+`C(t) + d (V × T) / |V × T|`, where `C(t)` is the basis curve, `T` its tangent,
+`V` the `ref_direction` and `d` the signed `distance`. The offset curve has the
+parameter of its basis curve.
+
+CADIR decision: the offset of a line is a line, and the offset of a circle about
+`V` is a circle about the same axis whose radius is smaller by `d` where `V`
+points along the axis and larger by `d` where it points against it. The IR
+stores that carrier. The offset of any other basis has no solved carrier: it is
+evaluated through its basis curve, and a `CURVE_REPLICA` or a `TRIMMED_CURVE` of
+it is too. A Cartesian select needs a solved carrier, so a trim of such an
+offset takes its parameter selects.
+
 ISO 10303-42 defines `TRIMMED_CURVE` as a selected portion of an unchanged
 basis curve. Trim selects are parameter values, Cartesian points, or both.
 Cartesian selects on lines, circles, and ellipses resolve through the basis

@@ -4878,8 +4878,14 @@ fn model_curve_point_by_id_inner(
         {
             projected_curve::projection_point(admission, index, payload, parameter)
         }
-        ProceduralCurveDefinition::Offset(payload) if curve.geometry.solved_cache().is_none() => {
-            projected_curve::offset_point(admission, index, payload, parameter)
+        definition @ (ProceduralCurveDefinition::Offset(_)
+        | ProceduralCurveDefinition::SpatialOffset(_))
+            if curve.geometry.solved_cache().is_none() =>
+        {
+            let offset = definition
+                .plane_offset()
+                .ok_or(EvaluationFailure::NoValue)?;
+            projected_curve::offset_point(admission, index, offset, parameter)
         }
         ProceduralCurveDefinition::Replica { source, transform } => placed_point(
             *transform,

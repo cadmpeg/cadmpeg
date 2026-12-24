@@ -76,3 +76,31 @@ fn planar_line_and_circle_offsets() {
     }
     assert!(offset(Point3::new(0.0, 0.0, 0.0), normal, normal, 1.0).is_none());
 }
+
+#[test]
+fn a_circle_offsets_to_a_circle_only_about_its_own_axis() {
+    let source = crate::ids::CurveId::mint("test:offset:curve#circle").unwrap();
+    let circle = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            3.0,
+        )
+        .unwrap(),
+    );
+    let radius = |normal: Vector3| {
+        let offset = PlaneOffset {
+            source: &source,
+            normal,
+            distance: 1.0,
+        };
+        match offset.solve(&circle)? {
+            SolvedCurveGeometry::Circle(circle) => Some(circle.radius().get()),
+            _ => None,
+        }
+    };
+    assert_eq!(radius(Vector3::new(0.0, 0.0, 1.0)), Some(2.0));
+    assert_eq!(radius(Vector3::new(0.0, 0.0, -1.0)), Some(4.0));
+    assert_eq!(radius(Vector3::new(0.6, 0.0, 0.8)), None);
+}
