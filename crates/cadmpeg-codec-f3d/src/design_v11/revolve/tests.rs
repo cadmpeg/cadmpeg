@@ -4,16 +4,19 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, picks, reference, scope, work_plane, Document, Stated,
+    datum, edge_at, entity, group, names, picks, reference, scope, state, work_plane, Document,
+    Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::feature::swept_selection::DesignSweptSelection;
+use crate::test_support::origin_types::{component_row, origin_design_types};
 
 fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
     let stored = json::from_value(stored.clone()).unwrap();
@@ -180,6 +183,68 @@ fn a_work_plane_target_is_a_plane() {
         panic!("expected a plane")
     };
     assert_eq!(picks(reference(&at.inputs[0]))[0].target, datum(&plane));
+}
+
+/// A partial revolution about an axis along `direction`, whose axis group
+/// selects the origin Y axis, or a body edge that runs along +y.
+fn turned_about(direction: UnitVector3, edge: bool) -> Stated {
+    let mut scope = revolution(&turn());
+    let mut selected = scope.swept_selection.take().unwrap();
+    selected.axis = Some(AxisValue {
+        origin: FinitePoint3::ZERO,
+        direction,
+    });
+    if edge {
+        scope
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(4);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let mut side = edge_at(7, FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap());
+        side.witness.endpoints = Some([
+            FinitePoint3::ZERO,
+            FinitePoint3::new(Point3::new(0.0, 10.0, 0.0)).unwrap(),
+        ]);
+        scope.input_states = vec![state(4, vec![side])];
+    }
+    scope.swept_selection = Some(selected);
+    let (identity, slot) = if edge { (900, Some(7)) } else { (41, None) };
+    let mut document = Document::new([scope])
+        .groups(groups())
+        .entities([entity(111, identity, slot)]);
+    if !edge {
+        document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+        document
+            .records
+            .design_types
+            .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    }
+    document.stated()
+}
+
+#[test]
+fn an_axis_against_its_selected_line_reverses_the_input() {
+    let against = UnitVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap();
+    for edge in [false, true] {
+        let along = turned_about(UnitVector3::Y_AXIS, edge);
+        let line = revolve(&along).axis.as_ref().unwrap();
+        assert_eq!(line.inputs[0].reversed, None);
+        let stated = turned_about(against, edge);
+        let line = revolve(&stated).axis.as_ref().unwrap();
+        assert_eq!(line.inputs[0].reversed, Some(true));
+        assert_eq!(line.resolved.as_ref().unwrap().direction, against);
+        assert_eq!(
+            stated.inexact(),
+            [
+                (json::to_value(against).unwrap(), Exactness::Derived),
+                (true.into(), Exactness::Derived),
+            ]
+        );
+    }
+    let across = turned_about(UnitVector3::X_AXIS, false);
+    let line = revolve(&across).axis.as_ref().unwrap();
+    assert_eq!(line.inputs[0].reversed, None);
 }
 
 /// The records state no side for either of two targets.
