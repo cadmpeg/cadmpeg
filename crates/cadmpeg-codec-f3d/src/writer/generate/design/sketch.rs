@@ -40,7 +40,7 @@ use super::parameters::{OwnedParameter, ParameterPlan};
 use cadmpeg_ir::design::units::UnitSymbol;
 
 /// The largest departure of a sketch normal from its origin plane's axis.
-const NORMAL_TOLERANCE: f64 = 1e-9;
+pub(super) const NORMAL_TOLERANCE: f64 = 1e-9;
 /// The largest component of a mapped source sketch axis across the Fusion
 /// sketch axis it lies along.
 const AXIS_TOLERANCE: f64 = 1e-9;
@@ -720,7 +720,8 @@ fn placement<'a>(
     }
     let base = OriginPlane::along(normal).ok_or(TILTED)?;
     let offset = dot(origin, base.axes()[2]);
-    if matches!(picked, Some(Pick::Unread)) && offset.abs() <= tolerance {
+    let free = construction.inputs.is_empty() && construction.after.is_empty();
+    if (free || matches!(picked, Some(Pick::Unread))) && offset.abs() <= tolerance {
         return Ok((
             Placement::Origin(base),
             Frame::new(base.axes(), frame, origin),

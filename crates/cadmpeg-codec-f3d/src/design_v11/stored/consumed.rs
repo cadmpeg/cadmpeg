@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Base Features whose bodies a later timeline item consumes (§5.10).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::edit::state_view::StateBodies;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::super::state_picks::refresh_native_loss;
 use super::super::states::Scope;
 use super::UNREAD_BODIES;
-use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
 use crate::loss::F3dLossCode;
 
 /// The body that the body-map pairs of each `(stream, entity suffix)` select,
@@ -167,7 +167,7 @@ fn consumed_results(
         else {
             continue;
         };
-        let states = states.get_or_insert_with(|| BodyStates::new(ctx, ir, scope));
+        let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
         let selected = suffixes
             .iter()
             .map(|suffix| pairs.get(&(stream.clone(), *suffix)))
@@ -226,8 +226,8 @@ fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
 /// Whether the state directly after the member at `at`, in each configuration
 /// that stores one, holds every one of `bodies`,
 /// and the latest stated state before it holds none.
-fn contributes(states: &mut BodyStates<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
-    let held = |state: &FastSet<&str>| {
+fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
+    let held = |state: &HashSet<&str, FastBuildHasher>| {
         bodies
             .iter()
             .filter(|body| state.contains(body.as_str()))
@@ -266,7 +266,7 @@ fn contributes(states: &mut BodyStates<'_, '_>, at: usize, bodies: &BTreeSet<&Bo
 /// The one body that the state directly after the member at `at` holds and
 /// the latest stated state before it does not: the result of a Base Feature
 /// with one body entity suffix that no body-map pair names.
-fn inserted_body(states: &mut BodyStates<'_, '_>, at: usize) -> Option<BodyId> {
+fn inserted_body(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BodyId> {
     let after = states.after_indices(at);
     let [after_idx] = after.as_slice() else {
         return None;
@@ -290,61 +290,19 @@ fn inserted_body(states: &mut BodyStates<'_, '_>, at: usize) -> Option<BodyId> {
     BodyId::mint(only.to_owned()).ok()
 }
 
-const BODY_STATE_CACHE_LIMIT: usize = 64;
-
-#[derive(Clone, Copy)]
-enum ChainRoot {
-    Empty,
-    Current {
-        scope_idx: usize,
-        current_idx: usize,
-    },
-}
-
-#[derive(Clone, Copy)]
-enum ChainOutcome {
-    Ready {
-        depth: Option<u64>,
-        root: ChainRoot,
-        parent: Option<usize>,
-    },
-    Error,
-}
-
-#[derive(Clone, Copy)]
-enum MetaSlot {
-    Unvisited,
-    Visiting(usize),
-    Done(ChainOutcome),
-}
-
-/// Body-only resolver for a scope's stored states.
-///
-/// Mirrors `EvaluationResolver`'s chain, cycle, missing-target, and depth
-/// checks while tracking only live body identities across `StateDelta`s.
-struct BodyStates<'a, 'c> {
+/// The bodies of the stored states of a scope.
+struct ScopeBodies<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
-    ir: &'a CadIr,
     scope: &'a Scope,
-    /// Evaluation indices with content of the state after each feature.
+    /// The evaluations with content of the state after each feature.
     evaluations: BTreeMap<&'a FeatureId, Vec<usize>>,
-    eval_by_id: FastMap<&'a str, usize>,
-    scope_by_id: FastMap<&'a str, usize>,
-    meta: Vec<MetaSlot>,
-    geom_bodies: FastSet<&'a str>,
-    cached: FastMap<usize, FastSet<&'a str>>,
-    cache_order: VecDeque<usize>,
+    bodies: StateBodies<'a>,
 }
 
-impl<'a, 'c> BodyStates<'a, 'c> {
+impl<'a, 'c> ScopeBodies<'a, 'c> {
     fn new(ctx: &'a DecodeContext<'c>, ir: &'a CadIr, scope: &'a Scope) -> Self {
         let mut evaluations = BTreeMap::<_, Vec<_>>::new();
-        let mut eval_by_id = FastMap::with_capacity_and_hasher(
-            ir.design.evaluations.len(),
-            FastBuildHasher::default(),
-        );
         for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
-            eval_by_id.entry(evaluation.id.as_str()).or_insert(index);
             if evaluation.scope != scope.definition || evaluation.content.is_none() {
                 continue;
             }
@@ -352,32 +310,15 @@ impl<'a, 'c> BodyStates<'a, 'c> {
                 evaluations.entry(feature).or_default().push(index);
             }
         }
-        let mut scope_by_id =
-            FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        for (index, s) in ir.design.scopes.iter().enumerate() {
-            scope_by_id.entry(s.definition.as_str()).or_insert(index);
-        }
-        let mut geom_bodies =
-            FastSet::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
-        for body in &ir.geometry.bodies {
-            geom_bodies.insert(body.id.as_str());
-        }
-        let meta = vec![MetaSlot::Unvisited; ir.design.evaluations.len()];
         Self {
             ctx,
-            ir,
             scope,
             evaluations,
-            eval_by_id,
-            scope_by_id,
-            meta,
-            geom_bodies,
-            cached: FastMap::with_hasher(FastBuildHasher::default()),
-            cache_order: VecDeque::new(),
+            bodies: ir.state_bodies(),
         }
     }
 
-    /// Indices of stored-state evaluations after the member at `at`.
+    /// The stored states after the member at `at`.
     fn after_indices(&self, at: usize) -> Vec<usize> {
         let Member::Feature(feature) = &self.scope.members[at] else {
             return Vec::new();
@@ -385,183 +326,8 @@ impl<'a, 'c> BodyStates<'a, 'c> {
         self.evaluations.get(feature).cloned().unwrap_or_default()
     }
 
-    fn ensure_meta(&mut self, start_idx: usize) {
-        enum Propagate {
-            Root(ChainRoot),
-            TailError,
-            Cycle(usize),
-            FromDone(ChainOutcome),
-        }
-        if matches!(self.meta[start_idx], MetaSlot::Done(_)) {
-            return;
-        }
-        let mut path = Vec::new();
-        let mut cur = start_idx;
-        let outcome = loop {
-            match self.meta[cur] {
-                MetaSlot::Done(done) => break Propagate::FromDone(done),
-                MetaSlot::Visiting(cycle_pos) => break Propagate::Cycle(cycle_pos),
-                MetaSlot::Unvisited => {}
-            }
-            let evaluation = &self.ir.design.evaluations[cur];
-            let Some(content) = &evaluation.content else {
-                self.meta[cur] = MetaSlot::Done(ChainOutcome::Error);
-                break Propagate::TailError;
-            };
-            let pos = path.len();
-            self.meta[cur] = MetaSlot::Visiting(pos);
-            path.push(cur);
-            match &content.base {
-                StateBase::Empty => break Propagate::Root(ChainRoot::Empty),
-                StateBase::Current(at) => {
-                    if let Some((scope_idx, current_idx)) =
-                        self.find_current_state(&evaluation.scope, at)
-                    {
-                        break Propagate::Root(ChainRoot::Current {
-                            scope_idx,
-                            current_idx,
-                        });
-                    }
-                    break Propagate::TailError;
-                }
-                StateBase::Evaluation(base) => {
-                    if let Some(&base_idx) = self.eval_by_id.get(base.as_str()) {
-                        cur = base_idx;
-                    } else {
-                        break Propagate::TailError;
-                    }
-                }
-            }
-        };
-
-        let n = path.len();
-        match outcome {
-            Propagate::Root(root) => {
-                for (i, &idx) in path.iter().enumerate() {
-                    let depth = u64::try_from(n - i).ok();
-                    let parent = path.get(i + 1).copied();
-                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Ready {
-                        depth,
-                        root,
-                        parent,
-                    });
-                }
-            }
-            Propagate::TailError => {
-                for &idx in &path {
-                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Error);
-                }
-            }
-            Propagate::Cycle(cycle_pos) => {
-                for &idx in &path[cycle_pos..n] {
-                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Error);
-                }
-                for &idx in &path[..cycle_pos] {
-                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Error);
-                }
-            }
-            Propagate::FromDone(done) => {
-                for (i, &idx) in path.iter().enumerate() {
-                    let dist = u64::try_from(n - i).ok();
-                    self.meta[idx] = MetaSlot::Done(match done {
-                        ChainOutcome::Ready { depth, root, .. } => ChainOutcome::Ready {
-                            depth: dist.zip(depth).and_then(|(a, b)| a.checked_add(b)),
-                            root,
-                            parent: Some(path.get(i + 1).copied().unwrap_or(cur)),
-                        },
-                        ChainOutcome::Error => ChainOutcome::Error,
-                    });
-                }
-            }
-        }
-    }
-
-    fn find_current_state(
-        &self,
-        scope: &cadmpeg_ir::ids::ProductDefinitionId,
-        at: &Position,
-    ) -> Option<(usize, usize)> {
-        let &scope_idx = self.scope_by_id.get(scope.as_str())?;
-        let current_idx = self.ir.design.scopes[scope_idx]
-            .current
-            .iter()
-            .position(|entry| &entry.at == at)?;
-        Some((scope_idx, current_idx))
-    }
-
-    fn load_root(&self, root: ChainRoot) -> FastSet<&'a str> {
-        match root {
-            ChainRoot::Empty => FastSet::with_hasher(FastBuildHasher::default()),
-            ChainRoot::Current {
-                scope_idx,
-                current_idx,
-            } => {
-                let current = &self.ir.design.scopes[scope_idx].current[current_idx];
-                let mut bodies = FastSet::with_capacity_and_hasher(
-                    current.bodies.len(),
-                    FastBuildHasher::default(),
-                );
-                for id in &current.bodies {
-                    let key = id.as_str();
-                    if self.geom_bodies.contains(key) {
-                        bodies.insert(key);
-                    }
-                }
-                bodies
-            }
-        }
-    }
-
-    fn resolve(&mut self, target_idx: usize) -> Option<&FastSet<&'a str>> {
-        self.ensure_meta(target_idx);
-        let limit = self.ctx.policy().limits.max_state_chain_depth;
-        let root = match self.meta[target_idx] {
-            MetaSlot::Done(ChainOutcome::Ready {
-                depth: Some(depth),
-                root,
-                ..
-            }) if depth <= limit => root,
-            _ => return None,
-        };
-        if self.cached.contains_key(&target_idx) {
-            return self.cached.get(&target_idx);
-        }
-
-        let mut suffix = Vec::new();
-        let mut cur = Some(target_idx);
-        let mut bodies = loop {
-            let Some(idx) = cur else {
-                break self.load_root(root);
-            };
-            if let Some(hit) = self.cached.get(&idx) {
-                break hit.clone();
-            }
-            let MetaSlot::Done(ChainOutcome::Ready { parent, .. }) = self.meta[idx] else {
-                return None;
-            };
-            suffix.push(idx);
-            cur = parent;
-        };
-
-        for eval_idx in suffix.into_iter().rev() {
-            let content = self.ir.design.evaluations[eval_idx].content.as_ref()?;
-            if !bodies.is_empty() {
-                for removed in &content.delta.removed {
-                    bodies.remove(removed.id());
-                }
-            }
-            for body in &content.delta.records.bodies {
-                bodies.insert(body.id.as_str());
-            }
-        }
-
-        if self.cached.len() >= BODY_STATE_CACHE_LIMIT {
-            if let Some(oldest) = self.cache_order.pop_front() {
-                self.cached.remove(&oldest);
-            }
-        }
-        self.cache_order.push_back(target_idx);
-        Some(self.cached.entry(target_idx).or_insert(bodies))
+    fn resolve(&mut self, index: usize) -> Option<&HashSet<&'a str, FastBuildHasher>> {
+        self.bodies.at(index, &self.ctx.policy().limits).ok()
     }
 }
 

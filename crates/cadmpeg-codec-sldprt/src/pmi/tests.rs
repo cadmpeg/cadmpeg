@@ -283,6 +283,37 @@ fn a_bare_display_already_typed_as_a_length_takes_the_length_of_its_record() {
     assert_eq!(parameter.value, Some(stated));
 }
 
+/// Zero shows a zero record in any unit of length. Beside another number the record is contradicted.
+#[test]
+fn a_zero_display_takes_the_zero_length_of_its_record() {
+    let read = |text: &str, metres: f64, unit| {
+        bare_keywords_length_in(text, None, "Linear", metres, unit, Some(2)).0
+    };
+    let zero = read("0", 0.0, Some(UnitSymbol::In));
+    assert_eq!(length_of(&zero), Some(0.0));
+    assert_eq!(length_of(&read("0", 0.0, None)), None);
+    assert_eq!(length_of(&read("0", 0.0254, Some(UnitSymbol::In))), None);
+    assert_eq!(length_of(&read("0.35", 0.0, Some(UnitSymbol::In))), None);
+}
+
+/// The number of a diameter or a radius stands between its modifier and its comment.
+#[test]
+fn a_noted_diameter_or_radius_takes_the_length_of_its_record() {
+    let read = |text: &str, subtype: &str, metres: f64| {
+        bare_keywords_length_in(text, None, subtype, metres, Some(UnitSymbol::In), Some(2)).0
+    };
+    let pinion = read("<MOD-DIAM>0.69(10t)", "Diameter", 0.017_449_8);
+    assert!((length_of(&pinion).unwrap() - 17.4498).abs() < 1e-9);
+    assert!(pinion.expression.starts_with("<MOD-DIAM>17.4498"));
+    let radius = read("R0.5", "Radial", 0.0127);
+    assert!((length_of(&radius).unwrap() - 12.7).abs() < 1e-9);
+    assert!(radius.expression.starts_with("R12.7"));
+    assert_eq!(
+        length_of(&read("<MOD-DIAM>0.7", "Diameter", 0.017_449_8)),
+        None
+    );
+}
+
 #[test]
 fn a_bare_millimetre_display_takes_the_length_of_its_record() {
     let parameter = bare_keywords_length("2", Some(ParameterValue::Integer(2)), "Linear", 0.002);
