@@ -6,8 +6,8 @@ use cadmpeg_core::CodecError;
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, Extract, Flex, Graft, InstanceChange,
     InstanceOverride, Kept, MoveFaces, Pattern, PatternInstances, PatternSeeds, ReplaceFaces,
-    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TemplateInput, TemplateInstance,
-    TransformBodies, TransformStep, Transformation,
+    ReverseBodies, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TemplateInput,
+    TemplateInstance, TransformBodies, TransformStep, Transformation,
 };
 
 use super::{Visit, Walk};
@@ -36,6 +36,7 @@ normalize_fields! {
     enum PatternInstances { Implicit(f0), Members(_) }
     enum PatternSeeds { Features { features, method: _ }, Faces(f0), Bodies { bodies, join: _ } }
     struct ReplaceFaces { faces, replacement, native_options, source_settings }
+    struct ReverseBodies { bodies, native_options, source_settings }
     enum ScaleFactors { PerAxis { factors: _, frame }, Uniform(_) }
     struct Split { mode, native_options, source_settings }
     enum SplitMethod {

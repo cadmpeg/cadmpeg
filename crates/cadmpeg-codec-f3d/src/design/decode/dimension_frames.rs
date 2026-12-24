@@ -619,6 +619,13 @@ pub(crate) fn is_grouped_recipe_reference_frame(prefix: &[u8]) -> bool {
     prefix.get(at..) == Some(&[0, 0, 0, 0])
 }
 
+/// Whether `prefix` is a standard recipe prefix, whose operands each open with
+/// the count of their persistent names.
+pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
+    recipe_reference_header(prefix)
+        && View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT) == Some(3)
+}
+
 fn recipe_reference_header(prefix: &[u8]) -> bool {
     prefix
         .get(..10)
