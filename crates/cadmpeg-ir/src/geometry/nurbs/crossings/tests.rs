@@ -171,13 +171,11 @@ fn a_curve_leaves_either_end_along_its_tangent() {
 fn a_curve_meets_a_line_and_an_arc_where_their_equations_agree() {
     let parabola = parabola();
     let level = line((-1.0, 0.25), (1.0, 0.25));
-    assert_points(meet(&parabola, &level), &[(0.5, 0.25)]);
-    // Outside the parameter interval, and beyond the end of the line.
     let mut work = WORK;
-    assert_points(
-        parabola.crossings(Some([0.6, 1.0]), &level, None, EPS_FOUND, &mut work),
-        &[],
-    );
+    let mut met = |range| parabola.crossings(range, &level, None, EPS_FOUND, &mut work);
+    assert_points(met(None), &[(0.5, 0.25)]);
+    // Outside the parameter interval, and beyond the end of the line.
+    assert_points(met(Some([0.6, 1.0])), &[]);
     assert!(work < WORK);
     assert_points(meet(&parabola, &line((-1.0, 0.25), (0.4, 0.25))), &[]);
     // On the unit circle u * u + v * v = 1, so v * v + v = 1.
