@@ -418,8 +418,8 @@ reversed uses, and at least one of each. The closed flag (the fifth of the `free
 modified, checked, orientable, closed, infinite, convex` flags) does not determine closure. A
 `Solid` whose children are all closed shells is a solid body. A `Solid` whose children are all
 shells, with at least one open shell, is a sheet body. A `Solid` with no child or with a child
-that is not a shell is a general body. A `Shell` or `Face` is a sheet and a `Wire` or `Edge` a
-wire. A `Compound` or `CompSolid` has the kind its member shapes share, so a compound that holds
+that is not a shell is a general body. A `Shell` or `Face` is a sheet and a `Wire`, `Edge`, or
+`Vertex` a wire. A `Compound` or `CompSolid` has the kind its member shapes share, so a compound that holds
 one closed solid is a solid body; members of different kinds make it a general body.
 
 `Forward` and `Reversed` wire and edge uses supply the face boundary incidence.
@@ -491,11 +491,11 @@ parameter. A rectangular-trimmed surface retains its basis parameterization. Its
 the declared rectangle; point and derivative evaluation delegate to the basis, including outside
 that rectangle. Face pcurves on a rectangular-trimmed surface use the basis coordinates.
 
-The serialized edge child uses provide endpoint incidence but no radial-neighbor relation. One
-coedge is self-radial. Two coedges reference each other. Three or more coedges remain self-radial;
-their shared edge identity carries unordered non-manifold incidence without asserting a
-serialization-dependent radial cycle. Each wire serializes its ordered edge uses independently;
-the format has no field that joins three or more uses into a radial cycle.
+The serialized edge child uses provide endpoint incidence but no radial-neighbor relation. The
+coedges of one edge form one `radial_next` ring in the order in which the shape set lists the faces,
+their wires, and the edge uses of each wire. The only coedge of an edge is self-radial. The ring
+of an edge with three or more uses holds every use of that edge and states no angular order: the
+format has no field that states one, and each wire serializes its ordered edge uses independently.
 
 The serialized order of the edge uses in a face wire is not a traversal order. The composed
 orientation of an edge use is the face use, wire use, and edge use orientations composed. An edge
@@ -506,7 +506,7 @@ starts. The neutral loop lists its coedges in this traversal. The traversal star
 serialized edge use, or at the last one when the face use and wire use orientations compose to
 `Reversed`. A serialized order that is already continuous is the traversal.
 CADIR decision: a face wire whose oriented edge uses form no closed chain, or more than one, or
-whose traversal search examines more than `MAX_WIRE_TRAVERSAL_STEPS` candidate edge uses, keeps its
+whose traversal search examines more than `MAX_LOOP_ORDER_STEPS` candidate edge uses, keeps its
 serialized order, reversed when the face use and wire use orientations compose to `Reversed`.
 
 ## 8. Design-history transfer

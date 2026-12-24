@@ -71,7 +71,6 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
 
     let shell = polyhedron_id!(ShellId, "shell", 0_usize);
     let mut edges = BTreeMap::<(usize, usize), usize>::new();
-    let mut edge_uses = Vec::<Vec<usize>>::new();
     for (face_index, ring) in faces.iter().enumerate() {
         let loop_id = polyhedron_id!(LoopId, "loop", face_index);
         let mut coedges = Vec::with_capacity(ring.len());
@@ -85,10 +84,9 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
             let edge_index = match edges.get(&key) {
                 Some(edge_index) => *edge_index,
                 None => {
-                    let edge_index = edge_uses.len();
+                    let edge_index = edges.len();
                     push_edge(&mut ir, edge_index, key, corner(key.0)?, corner(key.1)?)?;
                     edges.insert(key, edge_index);
-                    edge_uses.push(Vec::new());
                     edge_index
                 }
             };
@@ -107,9 +105,6 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
                 pcurves: Vec::new(),
                 use_curve: None,
             });
-            if let Some(uses) = edge_uses.get_mut(edge_index) {
-                uses.push(coedge_index);
-            }
             coedges.push(id);
         }
         let length = normal.iter().map(|lane| lane * lane).sum::<f64>().sqrt();
@@ -144,14 +139,7 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
             tolerance: None,
         });
     }
-    for uses in &edge_uses {
-        for (this, next) in uses.iter().zip(uses.iter().cycle().skip(1)) {
-            let next = polyhedron_id!(CoedgeId, "coedge", *next);
-            if let Some(coedge) = ir.geometry.coedges.get_mut(*this) {
-                coedge.radial_next = next;
-            }
-        }
-    }
+    cadmpeg_ir::topology::radial_rings::link(&mut ir.geometry.coedges);
 
     let region = polyhedron_id!(RegionId, "region", 0_usize);
     let body = polyhedron_id!(BodyId, "body", 0_usize);
