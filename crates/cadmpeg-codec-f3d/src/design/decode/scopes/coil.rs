@@ -48,8 +48,6 @@ const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 /// Ordered reference counts of the compact `CoilPrimitive` form.
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
-const EPS_SCOPES_VALID_RIGHT_HANDED_COIL_TRANSFORM_E10: f64 = 1.0e-10;
-
 /// Decode the fixed discriminator block of the closed Coil scope forms.
 ///
 /// A scope whose envelope is valid but whose Coil dialect is not recognized
@@ -226,7 +224,7 @@ pub(super) fn exact_coil_placement(
         };
         if explicit_transform
             .as_ref()
-            .is_some_and(|matrix| !valid_right_handed_coil_transform(&matrix.value))
+            .is_some_and(|matrix| !matrix.value.is_right_handed())
         {
             return None;
         }
@@ -495,25 +493,6 @@ fn exact_coil_face_selection(
         }))
     })()
     .transpose()
-}
-
-fn valid_right_handed_coil_transform(
-    transform: &crate::records::sketch_placement::SketchPlacementMatrix,
-) -> bool {
-    let radial = [transform[0][0], transform[1][0], transform[2][0]];
-    let tangent = [transform[0][1], transform[1][1], transform[2][1]];
-    let axis = [transform[0][2], transform[1][2], transform[2][2]];
-    let cross = [
-        radial[1] * tangent[2] - radial[2] * tangent[1],
-        radial[2] * tangent[0] - radial[0] * tangent[2],
-        radial[0] * tangent[1] - radial[1] * tangent[0],
-    ];
-    cross
-        .into_iter()
-        .zip(axis)
-        .map(|(left, right)| left * right)
-        .sum::<f64>()
-        > 1.0 - EPS_SCOPES_VALID_RIGHT_HANDED_COIL_TRANSFORM_E10
 }
 
 pub(super) fn exact_coil_discriminators(
@@ -884,8 +863,7 @@ fn exact_long_coil_transform_values(
     start: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
     let transform = rigid_transform_at(bytes, start.checked_add(77)?)?;
-    (exact_long_coil_matrix(bytes, start) && valid_right_handed_coil_transform(&transform))
-        .then_some(transform)
+    (exact_long_coil_matrix(bytes, start) && transform.is_right_handed()).then_some(transform)
 }
 
 pub(super) fn bind_coil_extent_from_parameters(

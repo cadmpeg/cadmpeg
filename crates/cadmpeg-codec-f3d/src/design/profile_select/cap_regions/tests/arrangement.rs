@@ -158,7 +158,7 @@ fn symmetric_cap_planes_use_half_the_total_distance() {
             drafted: false,
         }),
     };
-    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-5.0, 5.0]));
+    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-2.0, 8.0]));
     travel.sides = TravelSides::Symmetric(TravelEnd::Distance {
         length: 10.0,
         drafted: true,

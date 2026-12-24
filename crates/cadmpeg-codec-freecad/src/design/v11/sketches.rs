@@ -1650,9 +1650,9 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
 /// The links of the support of `object`, one per subelement, as
 /// `FreeCAD` reads each subelement of a link as one reference.
 fn support_links(scope: &Scope<'_>, object: &str) -> Vec<(String, Vec<String>)> {
-    let property = |name| scope.source.property(object, name);
-    property("AttachmentSupport")
-        .or_else(|| property("Support"))
+    crate::attachment::SUPPORT_NAMES
+        .iter()
+        .find_map(|name| scope.source.property(object, name))
         .map(|support| {
             support
                 .links()

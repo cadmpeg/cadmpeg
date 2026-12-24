@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Signed start offsets of selected-face Extrude starts.
+//! Signed offsets from the start face and the target face of an Extrude.
 //!
-//! The stored offset of a selected-face start runs along the outward normal
-//! of the start face. The neutral offset runs along the travel direction.
+//! The stored offset runs along the outward normal of the face. The neutral
+//! offset runs along the travel direction.
 
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 
 use crate::history_records::AsmHistoricalTopology;
 
-/// The offset along `travel` that moves a planar start face onto its plane
-/// offset by `stored` along `outward`, when `outward` is not perpendicular to
+/// The offset along `travel` that moves a planar face onto its plane offset
+/// by `stored` along `outward`, when `outward` is not perpendicular to
 /// `travel`.
 pub(crate) fn along_travel(
     stored: Length,
@@ -25,8 +25,8 @@ pub(crate) fn along_travel(
     Length::new(stored.get() / cosine)
 }
 
-/// The distance along `travel` at which a start at `stored` from the face
-/// `slot` lies.
+/// The distance along `travel` at which an end at `stored` from the face
+/// `slot` lies. A face without a sense keeps the stored sign.
 pub(super) fn along_face(
     topology: &AsmHistoricalTopology,
     slot: i64,
