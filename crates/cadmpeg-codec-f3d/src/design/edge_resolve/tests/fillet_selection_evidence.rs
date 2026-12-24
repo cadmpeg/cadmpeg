@@ -80,7 +80,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         (&histories, &HashMap::new()),
         &mut Vec::new(),
     )
-    .map(group_edges::Resolved::into_groups);
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
@@ -127,7 +127,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         (&histories, &HashMap::new()),
         &mut Vec::new(),
     )
-    .map(group_edges::Resolved::into_groups);
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
@@ -181,7 +181,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         (&histories, &HashMap::new()),
         &mut Vec::new(),
     )
-    .map(group_edges::Resolved::into_groups);
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
@@ -238,7 +238,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         (&histories, &HashMap::new()),
         &mut Vec::new(),
     )
-    .map(group_edges::Resolved::into_groups);
+    .into_groups();
     group_edges::bind(
         &mut bound,
         &group_edges::BindInputs {
