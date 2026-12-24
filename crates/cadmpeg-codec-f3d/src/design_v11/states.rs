@@ -1417,56 +1417,69 @@ fn selected_bodies(
 /// histories of its bodies, whose heads are `heads`, and where each body that
 /// it selects leaves the states at it. `others` holds the positions of the
 /// members that have no entry and can change a state. `selected` gives the
-/// number of bodies that an item selects, where it is known.
+/// number of bodies that an item selects, where it is known. `keeps` says
+/// whether each state of a history after one of its states holds the records
+/// of that state.
 fn mark_removals(
     entries: &mut [Entry<'_>],
     heads: &[Option<i64>],
     others: &[usize],
     consumed: &[Consumed],
     selected: impl Fn(&FeatureId) -> Option<usize>,
-) {
-    let removals = entries
-        .iter()
-        .enumerate()
-        .filter(|(index, entry)| {
-            if !entry.deletes() || entry.stateless {
-                return false;
-            }
-            let leaving = consumed
-                .iter()
-                .map(|consumed| consumed.leaving(entry.position))
-                .collect::<Vec<_>>();
-            let nodes = leaving.iter().flatten().collect::<BTreeSet<_>>().len();
-            selected(entry.feature).is_some_and(|selected| selected > 0 && selected <= nodes)
-                && leaving
-                    .iter()
-                    .zip(heads)
-                    .enumerate()
-                    .all(|(history, (nodes, head))| {
-                        nodes.is_empty() || meet_at(entries, *index, history, *head, others)
-                    })
-        })
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
+    keeps: impl Fn(usize, i64) -> Result<bool, CodecError>,
+) -> Result<(), CodecError> {
+    // Each history is compared from its last item alone.
+    let mut compared = BTreeMap::<usize, bool>::new();
+    let mut keeps = |history: usize, state: i64| match compared.get(&history) {
+        Some(&kept) => Ok(kept),
+        None => keeps(history, state).inspect(|&kept| {
+            compared.insert(history, kept);
+        }),
+    };
+    let mut removals = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if !entry.deletes() || entry.stateless {
+            continue;
+        }
+        let leaving = consumed
+            .iter()
+            .map(|consumed| consumed.leaving(entry.position))
+            .collect::<Vec<_>>();
+        let nodes = leaving.iter().flatten().collect::<BTreeSet<_>>().len();
+        let mut removes =
+            selected(entry.feature).is_some_and(|selected| selected > 0 && selected <= nodes);
+        for (history, (nodes, head)) in leaving.iter().zip(heads).enumerate() {
+            removes = removes
+                && (nodes.is_empty()
+                    || meet_at(entries, index, history, *head, others, &mut keeps)?);
+        }
+        if removes {
+            removals.push(index);
+        }
+    }
     for index in removals {
         entries[index].moves = Moves::Removes;
     }
+    Ok(())
 }
 
 /// Whether the stored states show that the item `at` of `entries` leaves the
 /// history `history` with the head `head` at the state before the next item of
 /// that history, or at the head where none is after it. The state after the
-/// last item of the history before `at` is then that state. Where no item of
-/// the history is before `at`, no item before the next one can be the unread
-/// maker of a state: none has an unplaced state, none is at a position of
-/// `others`, and no further such removal is after `at`.
+/// last item of the history before `at` is then that state, or, where none is
+/// after `at`, one whose records each later state holds, as `keeps` says of a
+/// history and one of its states. Where no item of the history is before `at`,
+/// no item before the next one can be the unread maker of a state: none has an
+/// unplaced state, none is at a position of `others`, and no further such
+/// removal is after `at`.
 fn meet_at(
     entries: &[Entry<'_>],
     at: usize,
     history: usize,
     head: Option<i64>,
     others: &[usize],
-) -> bool {
+    keeps: &mut impl FnMut(usize, i64) -> Result<bool, CodecError>,
+) -> Result<bool, CodecError> {
     let bound = |entry: &Entry<'_>| match entry.kind {
         Kind::Bound {
             history: found,
@@ -1477,10 +1490,10 @@ fn meet_at(
     };
     let next = (at + 1..entries.len()).find(|&index| bound(&entries[index]).is_some());
     if let Some((state, _)) = entries[..at].iter().rev().find_map(bound) {
-        let reached = next
-            .and_then(|next| bound(&entries[next]))
-            .map_or(head, |(_, previous)| previous);
-        return reached == Some(state);
+        return match next.and_then(|next| bound(&entries[next])) {
+            Some((_, previous)) => Ok(previous == Some(state)),
+            None => Ok(head == Some(state) || keeps(history, state)?),
+        };
     }
     let end = next.unwrap_or(entries.len());
     let unplaced = entries[..end].iter().any(|entry| {
@@ -1497,7 +1510,7 @@ fn meet_at(
     let other = others
         .iter()
         .any(|&other| next.is_none_or(|next| other < entries[next].position));
-    !unplaced && !removal && !other
+    Ok(!unplaced && !removal && !other)
 }
 
 /// Marks the items of `entries` whose state is the current state: the item
@@ -2587,9 +2600,18 @@ impl<'r> Reader<'r, '_> {
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
-        mark_removals(&mut entries, &heads, &others, &consumed, |feature| {
-            selected_bodies(ir, feature, configuration)
-        });
+        mark_removals(
+            &mut entries,
+            &heads,
+            &others,
+            &consumed,
+            |feature| selected_bodies(ir, feature, configuration),
+            |index, state| {
+                histories[index]
+                    .blob
+                    .with_blob(|blob| stored_states::same_records_since(self.ctx, blob, state))
+            },
+        )?;
         let blobs = histories
             .iter()
             .map(|history| history.name)

@@ -36,8 +36,9 @@ use cadmpeg_asm::brep::AsmBrep;
 use crate::brep::Brep;
 use crate::geometry_admission::{self, Note};
 use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::tail::same_content;
+use crate::history_records::tail::{payload, same_content};
 use cadmpeg_asm::history::{DeltaStateView, EntityChange, EntityVersionWalker, SlotVersions};
+use cadmpeg_asm::sab::Record;
 
 pub(crate) mod patch;
 mod table;
@@ -210,6 +211,54 @@ pub(crate) fn same_geometry_since(
     blob: &Blob<'_>,
     state: i64,
 ) -> Result<bool, CodecError> {
+    let attribute = super::binding::transition_geometry::attribute;
+    compared_since(ctx, blob, state, false, |before, after| {
+        match (before.1, after.1) {
+            (Some(before), Some(after)) if same_content(before, after) => true,
+            (left, right) => {
+                left.is_some() == before.0.is_some()
+                    && right.is_some() == after.0.is_some()
+                    && left.is_none_or(attribute)
+                    && right.is_none_or(attribute)
+            }
+        }
+    })
+}
+
+/// Whether each state of the history of `blob` after its state `state` holds
+/// the records of that state: each entity slot that a later state changes
+/// holds a record of the same name and the same fields in all of them, the
+/// pointer to the attribute chain and the attribute records included. `false`
+/// also where [`compared_since`] compares nothing.
+pub(crate) fn same_records_since(
+    ctx: &DecodeContext<'_>,
+    blob: &Blob<'_>,
+    state: i64,
+) -> Result<bool, CodecError> {
+    compared_since(ctx, blob, state, true, |before, after| {
+        matches!(
+            (before.1, after.1),
+            (Some(before), Some(after))
+                if before.name == after.name && payload(before) == payload(after)
+        )
+    })
+}
+
+/// The revision of a slot at one state, if any, and its archived record.
+type Held<'r> = (Option<i64>, Option<&'r Record>);
+
+/// Whether `same` holds for each entity slot that a state after `state`
+/// changes, between the state `state` and the head, and with `each` also
+/// between each state after `state` and the head. `false` where the history or
+/// its record archive does not decode, where it stores no state `state`, or
+/// where one of the later states changes a slot twice.
+fn compared_since(
+    ctx: &DecodeContext<'_>,
+    blob: &Blob<'_>,
+    state: i64,
+    each: bool,
+    same: impl Fn(Held<'_>, Held<'_>) -> bool,
+) -> Result<bool, CodecError> {
     let unbound = task(ctx, "the history and its record archive", |ctx| {
         Ok(super::decode_unbound(
             ctx,
@@ -233,20 +282,16 @@ pub(crate) fn same_geometry_since(
     let mut head = FastMap::<i64, Option<i64>>::default();
     while let Some(index) = walker.next_step() {
         let versions = walker.versions();
-        if states[index].state_id == state {
-            let record = |revision: Option<i64>| revision.and_then(|found| archive.get(found));
-            return Ok(head.iter().all(|(slot, head)| {
-                let (before, after) = (versions.get(*slot), *head);
-                match (record(before), record(after)) {
-                    (Some(before), Some(after)) if same_content(before, after) => true,
-                    (left, right) => {
-                        left.is_some() == before.is_some()
-                            && right.is_some() == after.is_some()
-                            && left.is_none_or(super::binding::transition_geometry::attribute)
-                            && right.is_none_or(super::binding::transition_geometry::attribute)
-                    }
-                }
-            }));
+        let reached = states[index].state_id == state;
+        if reached || each {
+            let held =
+                |revision: Option<i64>| (revision, revision.and_then(|found| archive.get(found)));
+            let equal = head
+                .iter()
+                .all(|(slot, head)| same(held(versions.get(*slot)), held(*head)));
+            if reached || !equal {
+                return Ok(equal);
+            }
         }
         let mut changed = FastSet::default();
         for change in &states[index].changes {

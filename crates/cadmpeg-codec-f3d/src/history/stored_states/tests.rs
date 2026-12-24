@@ -88,6 +88,39 @@ fn a_head_keeps_the_geometry_of_a_state_whose_records_differ_from_it_in_attribut
     assert!(!same(b"no history", 3));
 }
 
+#[test]
+fn the_states_after_a_state_keep_its_records_only_where_each_holds_equal_ones() {
+    use crate::test_support::history_stream::{edge_revisions_smbh, OneEdge};
+
+    let kept = |archived: &[OneEdge], state| {
+        let bytes = edge_revisions_smbh(0, archived);
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            let blob = blob(&bytes);
+            let geometry = super::same_geometry_since(ctx, &blob, state).expect("no ceiling");
+            let records = super::same_records_since(ctx, &blob, state).expect("no ceiling");
+            (geometry, records)
+        })
+    };
+    let equal = OneEdge::default;
+    let moved = || OneEdge {
+        parameter_end: 0.5,
+        ..equal()
+    };
+    let pointer = || OneEdge {
+        attribute: 0,
+        ..equal()
+    };
+    // The archived edges are those of the states 3 and 2, and 4 is the head.
+    assert_eq!(kept(&[equal(), equal()], 2), (true, true));
+    assert_eq!(kept(&[equal(), equal()], 4), (true, true));
+    assert_eq!(kept(&[equal(), pointer()], 2), (true, false));
+    assert_eq!(kept(&[equal(), pointer()], 3), (true, true));
+    assert_eq!(kept(&[equal(), moved()], 2), (false, false));
+    // The head returns to the edge that the state between the two changes.
+    assert_eq!(kept(&[moved(), equal()], 2), (true, false));
+    assert_eq!(kept(&[equal(), equal()], 9), (false, false));
+}
+
 /// The read of the head of the history `bytes`, charged to `budget`.
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,

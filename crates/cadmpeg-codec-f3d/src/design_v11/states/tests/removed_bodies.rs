@@ -173,7 +173,15 @@ fn a_body_removal_is_marked_only_where_each_body_that_it_selects_leaves_the_stat
     ] {
         let kinds = vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))];
         let (mut entries, _) = walk(&design, kinds, &stored);
-        mark_removals(&mut entries, &[Some(2)], &[], &consumed, |_| selected);
+        mark_removals(
+            &mut entries,
+            &[Some(2)],
+            &[],
+            &consumed,
+            |_| selected,
+            never_kept,
+        )
+        .expect("no ceiling");
         assert_eq!(entries[1].moves == Moves::Removes, marked, "{selected:?}");
     }
 }
@@ -221,9 +229,15 @@ fn a_body_in_two_histories_counts_as_one_selected_body() {
             bound(1, 2, Some(1)),
         ];
         let (mut entries, _) = walk(&design, kinds, &stored);
-        mark_removals(&mut entries, &[Some(2), Some(2)], &[], &consumed, |_| {
-            Some(selected)
-        });
+        mark_removals(
+            &mut entries,
+            &[Some(2), Some(2)],
+            &[],
+            &consumed,
+            |_| Some(selected),
+            never_kept,
+        )
+        .expect("no ceiling");
         assert_eq!(entries[2].moves == Moves::Removes, marked, "{selected}");
     }
 }
@@ -258,7 +272,9 @@ fn removals_before_the_first_item(
         others,
         &[leaving_at(removers), Consumed::default()],
         |_| Some(1),
-    );
+        never_kept,
+    )
+    .expect("no ceiling");
     entries
         .iter()
         .filter(|entry| entry.moves == Moves::Removes)
@@ -302,31 +318,87 @@ fn a_body_removal_before_the_first_item_of_a_history_needs_each_state_before_tha
     assert_eq!(run(bound(0, 3, None), &[], &[0]), [1, 2]);
 }
 
+/// A history of a removal whose later states are not compared: the stored
+/// state ids settle the place of the removal, or leave it open.
+fn never_kept(history: usize, state: i64) -> Result<bool, cadmpeg_core::CodecError> {
+    panic!("the states after state {state} of history {history} are compared");
+}
+
+/// The states of the history `BREP.x`, which stores `states`, at each of the
+/// body removals `remove1` and `remove2` after its last item, whose state is
+/// 1, and the state from which each comparison starts. A comparison gives
+/// `kept`.
+fn after_the_last_item(states: &'static [i64], kept: bool) -> (Vec<Option<i64>>, Vec<i64>) {
+    let design = design(&["a", "remove1", "remove2", "place1"], "place1", Vec::new());
+    let stored = [Stored {
+        name: "BREP.x",
+        states,
+    }];
+    let kinds = vec![
+        bound(0, 1, None),
+        Kind::NoState,
+        Kind::NoState,
+        Kind::NoState,
+    ];
+    let (mut entries, _) = walk(&design, kinds, &stored);
+    let compared = std::cell::RefCell::new(Vec::new());
+    mark_removals(
+        &mut entries,
+        &heads(&histories(&stored)),
+        &[],
+        &[leaving_at(&[1, 2])],
+        |_| Some(1),
+        |history, state| {
+            assert_eq!(history, 0);
+            compared.borrow_mut().push(state);
+            Ok(kept)
+        },
+    )
+    .expect("no ceiling");
+    let plan = plan_of(&entries, &stored);
+    let targets = [1, 2]
+        .into_iter()
+        .filter_map(|entry| plan.planned.iter().find(|planned| planned.entry == entry))
+        .map(|planned| planned.targets[0])
+        .collect();
+    (targets, compared.into_inner())
+}
+
 #[test]
 fn a_body_removal_after_the_last_item_of_a_history_holds_its_head() {
+    let state = vec![Some(1), Some(1)];
+    assert_eq!(after_the_last_item(&[1], false), (state, Vec::new()));
+}
+
+#[test]
+fn a_body_removal_below_the_head_has_a_state_only_where_the_later_states_keep_its_records() {
+    let state = vec![Some(1), Some(1)];
+    assert_eq!(after_the_last_item(&[1, 2, 3], true), (state, vec![1]));
+    assert_eq!(
+        after_the_last_item(&[1, 2, 3], false),
+        (Vec::new(), vec![1])
+    );
+}
+
+#[test]
+fn a_comparison_that_fails_ends_the_walk() {
     let design = design(&["a", "remove", "place1"], "place1", Vec::new());
-    let cases: [(&'static [i64], Option<i64>); 2] = [(&[1], Some(1)), (&[1, 2], None)];
-    for (states, expected) in cases {
-        let stored = [Stored {
-            name: "BREP.x",
-            states,
-        }];
-        let kinds = vec![bound(0, 1, None), Kind::NoState, Kind::NoState];
-        let (mut entries, _) = walk(&design, kinds, &stored);
-        let heads = heads(&histories(&stored));
-        mark_removals(&mut entries, &heads, &[], &[leaving_at(&[1])], |_| Some(1));
-        let plan = plan_of(&entries, &stored);
-        let target = plan
-            .planned
-            .iter()
-            .find(|planned| planned.entry == 1)
-            .map(|planned| planned.targets.clone());
-        assert_eq!(
-            target,
-            expected.map(|state| vec![Some(state)]),
-            "{states:?}"
-        );
-    }
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[1, 2],
+    }];
+    let kinds = vec![bound(0, 1, None), Kind::NoState, Kind::NoState];
+    let (mut entries, _) = walk(&design, kinds, &stored);
+    let marked = mark_removals(
+        &mut entries,
+        &[Some(2)],
+        &[],
+        &[leaving_at(&[1])],
+        |_| Some(1),
+        |_, _| Err(cadmpeg_core::CodecError::malformed("unread")),
+    );
+    assert!(marked.is_err());
+    assert_eq!(entries[1].moves, Moves::No);
 }
 
 /// The plan of a removal of a body of the history `BREP.x`, whose stored
@@ -354,9 +426,15 @@ fn plan_beside_another_history(earlier: i64, previous: i64) -> Plan {
     ];
     let (mut entries, _) = walk(&design, kinds, &stored);
     let consumed = [leaving_at(&[2]), Consumed::default()];
-    mark_removals(&mut entries, &[Some(2), Some(4)], &[], &consumed, |_| {
-        Some(1)
-    });
+    mark_removals(
+        &mut entries,
+        &[Some(2), Some(4)],
+        &[],
+        &consumed,
+        |_| Some(1),
+        never_kept,
+    )
+    .expect("no ceiling");
     assert_eq!(entries[2].moves, Moves::Removes);
     plan_of(&entries, &stored)
 }
@@ -395,9 +473,15 @@ fn a_suppressed_body_removal_has_no_state_of_its_own() {
     let kinds = vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))];
     let (mut entries, _) = walk(&design, kinds, &stored);
     entries[1].stateless = true;
-    mark_removals(&mut entries, &[Some(2)], &[], &[leaving_at(&[1])], |_| {
-        Some(1)
-    });
+    mark_removals(
+        &mut entries,
+        &[Some(2)],
+        &[],
+        &[leaving_at(&[1])],
+        |_| Some(1),
+        never_kept,
+    )
+    .expect("no ceiling");
     assert_eq!(entries[1].moves, Moves::No);
     let plan = plan_of(&entries, &stored);
     assert_eq!(
