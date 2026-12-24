@@ -638,26 +638,29 @@ fn polyline(key: &str, poles: &[(f64, f64)]) -> SketchEntity<Planar> {
 }
 
 #[test]
-fn only_an_open_curve_apart_may_be_unread() {
+fn a_line_no_longer_than_the_tolerance_bounds_no_face() {
     let with = |extra: Vec<SketchEntity<Planar>>| {
         let mut drawn = square_and_cut();
         drawn.extend(extra);
         taken(&arrange(&drawn), &whole()).map(|regions| regions.len())
     };
-    // A line shorter than the tolerance is not read.
     let dot = |key: &str, at: (f64, f64)| line(key, at, (at.0 + 5.0e-6, at.1));
     assert_eq!(with(vec![dot("apart", (20.0, 0.0))]), Ok(2));
-    // Two unread curves may bound a face together.
     assert_eq!(
         with(vec![dot("one", (20.0, 0.0)), dot("two", (20.0, 0.0))]),
-        Err(UNREAD_CURVE)
+        Ok(2)
     );
-    // A closed one bounds a face, and one over a read curve may.
+    assert_eq!(with(vec![dot("over", (5.0, 2.0))]), Ok(2));
+    // Such a line closes no loop.
+    let mut drawn = rectangle("", (0.0, 0.0), (10.0, 10.0));
+    assert!(arrange(&drawn).whole_loops().is_some());
+    drawn.push(dot("apart", (20.0, 0.0)));
+    assert_eq!(arrange(&drawn).whole_loops(), None);
+    // A curve that is not read may bound a face.
     assert_eq!(
         with(vec![unread_segment("closed", (20.0, 0.0), (25.0, 5.0))]),
         Err(UNREAD_CURVE)
     );
-    assert_eq!(with(vec![dot("over", (5.0, 2.0))]), Err(UNREAD_CURVE));
     assert_eq!(
         with(vec![entity(
             "endless",
