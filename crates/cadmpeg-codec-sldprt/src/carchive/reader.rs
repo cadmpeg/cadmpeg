@@ -863,7 +863,7 @@ pub(crate) struct WalkedRadius {
     pub(crate) edge: Option<WalkedEntity>,
 }
 
-const FILLET_CLASSES: &[&str] = &["Fillet_c", "VarFillet_c"];
+const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedChamfer {
@@ -2437,14 +2437,15 @@ impl<'b> Reader<'b> {
         self.entities.get(&at).cloned().flatten()
     }
 
+    /// Whether the object list being read belongs to a fillet, a chamfer or a shell. Its members are
+    /// then kept.
     pub(crate) fn starts_fillet_list(&mut self) -> bool {
         let [owners @ .., (_, at)] = &self.open[..] else {
             return false;
         };
         let mut owners = owners.iter().rev().map(|(class, _)| &**class);
         let owner = owners.find(|class| *class != "moPMarkRecord_c");
-        let fillet =
-            owner.is_some_and(|class| FILLET_CLASSES.contains(&class) || class == CHAMFER_CLASS);
+        let fillet = owner.is_some_and(|class| LIST_OWNERS.contains(&class));
         if fillet {
             self.fillet_lists.push(WalkedList {
                 at: *at,

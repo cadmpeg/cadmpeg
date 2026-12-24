@@ -6058,6 +6058,10 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     let mut out = r.object_list_storage(n)?;
     let fillet = r.starts_fillet_list();
     for item in &mut out {
+        if fillet && r.zeros(r.p, 2) && isclass(r, r.p + 2, &["moCompFace_c"])? {
+            // u16 `0` between two faces, not a null member.
+            r.skip(2);
+        }
         let at = r.p;
         let member = r.ptr(None)?;
         if fillet {
