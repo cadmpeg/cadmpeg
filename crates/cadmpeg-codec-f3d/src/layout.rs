@@ -356,6 +356,20 @@ pub(crate) mod design_decal_placement_prefix {
     pub(crate) const VERTEX_COUNT: usize = 32;
 }
 
+/// Byte offsets for the `design_decal_placement_typed_prefix` record.
+///
+/// Spec §3.1. Record length 76 B.
+///
+/// ```text
+/// Assumed prefix through the vertex count of a record with typed references (DR-484). The counted f32 pairs start at byte 76.
+/// ```
+pub(crate) mod design_decal_placement_typed_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 76;
+    /// Offset of `vertex_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const VERTEX_COUNT: usize = 72;
+}
+
 /// Byte offsets for the `design_decal_image_asset_record` record.
 ///
 /// Spec §3.1. Record length 30 B.

@@ -359,6 +359,22 @@ Parsed by:
 | 21 | 11 | `leading_reference` | `bytes[11]` | little | spec | a marked record reference occurs at offset 21 |
 | 32 | 4 | `vertex_count` | `u32` | little | spec | A u32 vertex count at offset 32 |
 
+## `design_decal_placement_typed_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 76 B
+
+Assumed prefix through the vertex count of a record with typed references (DR-484). The counted f32 pairs start at byte 76.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/decal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for a record with typed references (DR-484). |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | derived | Assumed for a record with typed references (DR-484). |
+| 21 | 51 | `leading_reference` | `bytes[51]` | little | derived | A typed local reference has 51 bytes in place of eleven (DR-484). |
+| 72 | 4 | `vertex_count` | `u32` | little | derived | The count follows the 51-byte leading reference at offset 21 (DR-484). |
+
 ## `design_decal_image_asset_record`
 
 Spec §3.1 · layout: byte offsets · size: 30 B
