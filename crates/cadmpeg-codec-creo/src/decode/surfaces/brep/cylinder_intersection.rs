@@ -5,7 +5,7 @@ pub(super) mod bounded;
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::geometry::{
-    analytic::CylinderSurface,
+    analytic::{ConeSurface, CylinderSurface},
     nurbs::{arc::RationalArc, NurbsCurve},
     pcurve::PcurveGeometry,
     revolved::{RevolvedForm, RevolvedProfile},
@@ -16,12 +16,19 @@ use cadmpeg_ir::math::Point3;
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::stored_samples::{paired_points, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
-use crate::vecmath::{add, cross, dot, normalize, points_agree_within, scale};
+use crate::decode::uniqueness::exactly_one;
+use crate::vecmath::{add, dot, normalize, points_agree_within, scale};
+
+use super::fitted_curve::fitted_spline;
 
 const EPS_AXIS: f64 = 1.0e-9;
 const EPS_POSITION: f64 = 1.0e-9;
 const EPS_PARAMETER: f64 = 1.0e-10;
 const EPS_CYLINDER_AXIS_PARALLEL_SQUARED: f64 = 1.0e-12;
+/// Largest distance of a fitted spline from a surface, as a part of the size
+/// of the model.
+const EPS_FITTED_POINT: f64 = 1.0e-10;
+const FIT_INTERVALS: [u32; 3] = [128, 256, 512];
 
 type Homogeneous = [f64; 4];
 
@@ -77,6 +84,22 @@ fn branch_sign(values: impl Iterator<Item = f64>, tolerance: f64) -> Option<f64>
         sign = Some(candidate);
     }
     sign
+}
+
+/// The angles, each moved by whole turns to within half a turn of the one
+/// before. `None` where they do not all turn the same way.
+fn one_way_angles(mut angles: Vec<f64>) -> Option<Vec<f64>> {
+    let mut direction = None;
+    for index in 1..angles.len() {
+        let mut step = (angles[index] - angles[index - 1]).rem_euclid(std::f64::consts::TAU);
+        if step > std::f64::consts::PI {
+            step -= std::f64::consts::TAU;
+        }
+        (step.abs() > EPS_PARAMETER).then_some(())?;
+        (*direction.get_or_insert(step.signum()) == step.signum()).then_some(())?;
+        angles[index] = angles[index - 1] + step;
+    }
+    Some(angles)
 }
 
 fn bounded_curve(
@@ -265,29 +288,16 @@ fn equal_cylinder_curve(
         tolerance * tolerance,
     )?;
     let radial_scale = (1.0 + branch * axis_dot) / denominator.sqrt();
-    let mut angles = samples.iter().map(|point| {
+    let raw = samples.iter().map(|point| {
         let [first, second, normal] = local(*point);
         let radial = first / radial_scale;
         ((second - branch * first).abs() <= tolerance
             && (radial.hypot(normal) - radius).abs() <= tolerance)
             .then_some(normal.atan2(radial))
     });
-    let start = angles.next()??;
-    let mut previous = start;
-    let mut sweep = 0.0;
-    let mut direction = None;
-    for angle in angles {
-        let angle = angle?;
-        let step = (angle - previous + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-            - std::f64::consts::PI;
-        (step.abs() > EPS_PARAMETER).then_some(())?;
-        if direction.is_some_and(|sign| sign != step.signum()) {
-            return None;
-        }
-        direction = Some(step.signum());
-        sweep += step;
-        previous = angle;
-    }
+    let angles = one_way_angles(raw.collect::<Option<Vec<_>>>()?)?;
+    let start = *angles.first()?;
+    let sweep = angles.last()? - start;
     (sweep.abs() < std::f64::consts::PI - EPS_PARAMETER).then_some(())?;
     let sample_endpoints = [*samples.first()?, *samples.last()?];
     let (start, sweep) = match [
@@ -417,12 +427,114 @@ impl IntersectionBranch {
     }
 }
 
-/// Sample carrier for a general non-tangent cylinder-cylinder intersection.
+/// The stored samples of an edge as angles about a cylinder, from the start of
+/// the edge to its end.
+struct AngularPath {
+    angles: Vec<f64>,
+    points: Vec<[f64; 3]>,
+}
+
+impl AngularPath {
+    fn about(
+        cylinder: &CylinderFrame,
+        samples: &[[f64; 3]],
+        endpoints: [[f64; 3]; 2],
+    ) -> Option<Self> {
+        let [first, .., last] = *samples else {
+            return None;
+        };
+        let runs = |start, end| agrees(first, start) && agrees(last, end);
+        let mut points = samples.to_vec();
+        match (
+            runs(endpoints[0], endpoints[1]),
+            runs(endpoints[1], endpoints[0]),
+        ) {
+            (true, false) => {}
+            (false, true) => points.reverse(),
+            _ => return None,
+        }
+        let angles = points
+            .iter()
+            .map(|point| {
+                let relative = subtract(*point, cylinder.origin);
+                dot(relative, cylinder.transverse).atan2(dot(relative, cylinder.reference))
+            })
+            .collect();
+        let angles = one_way_angles(angles)?;
+        Some(Self { angles, points })
+    }
+
+    fn all(&self, mut holds: impl FnMut(f64, [f64; 3]) -> bool) -> bool {
+        self.angles
+            .iter()
+            .zip(&self.points)
+            .all(|(angle, point)| holds(*angle, *point))
+    }
+
+    /// A spline through the branch of an intersection that `point_and_tangent`
+    /// gives for each angle, when it stays on both surfaces.
+    fn fitted(
+        &self,
+        ctx: &DecodeContext<'_>,
+        surfaces: [RevolvedForm; 2],
+        model_scale: f64,
+        point_and_tangent: impl Fn(f64) -> Option<([f64; 3], [f64; 3])>,
+    ) -> Result<Option<NurbsCurve>, CodecError> {
+        let (Some(&start), Some(&end)) = (self.angles.first(), self.angles.last()) else {
+            return Ok(None);
+        };
+        let span = end - start;
+        let samples: Vec<_> = self
+            .angles
+            .iter()
+            .map(|angle| (angle - start) / span)
+            .zip(self.points.iter().copied())
+            .collect();
+        fitted_spline(
+            ctx,
+            &FIT_INTERVALS,
+            &samples,
+            EPS_STORED_SAMPLE,
+            |parameters, points| {
+                let mut tangents = [[0.0; 3]; 2];
+                for (parameter, point) in parameters.iter().zip(points) {
+                    let Some((exact, tangent)) = point_and_tangent(start + span * parameter) else {
+                        return Ok(None);
+                    };
+                    *point = exact;
+                    if *parameter == 0.0 {
+                        tangents[0] = tangent;
+                    }
+                    tangents[1] = tangent;
+                }
+                Ok(Some(tangents.map(|tangent| scale(tangent, span))))
+            },
+            |_, point| {
+                let scale = point.into_iter().map(f64::abs).fold(model_scale, f64::max);
+                Ok(surfaces.iter().all(|surface| {
+                    surface
+                        .signed_distance(point.into())
+                        .is_some_and(|distance| distance.abs() <= EPS_FITTED_POINT * scale)
+                }))
+            },
+        )
+    }
+}
+
+/// The largest absolute value of the coordinates and radii of a model, and at
+/// least one.
+fn model_scale(points: &[[f64; 3]], origins: [[f64; 3]; 2], radii: [f64; 2]) -> f64 {
+    points
+        .iter()
+        .chain(&origins)
+        .flatten()
+        .chain(&radii)
+        .fold(1.0, |scale: f64, value| scale.max(value.abs()))
+}
+
+/// The curve in which two cylinders cross without contact along a line.
 ///
-/// The intersection is parameterized by the smaller cylinder's angle. Its
-/// exact implicit points generate a dense clamped cubic B-spline which is
-/// accepted only when every stored sample lies on it and its dense midpoints
-/// stay on both cylinders within the projection tolerance.
+/// Its parameter is the angle about the smaller cylinder.
 fn general_cylinder_curve(
     ctx: &DecodeContext<'_>,
     first: &CylinderSurface,
@@ -430,22 +542,16 @@ fn general_cylinder_curve(
     samples: &[[f64; 3]],
     endpoints: [[f64; 3]; 2],
 ) -> Result<Option<NurbsCurve>, CodecError> {
-    if samples.len() < 2 {
-        return Ok(None);
-    }
-    let first_frame = CylinderFrame::of(first);
-    let second_frame = CylinderFrame::of(second);
-    let (parameter, other) = if first_frame.radius <= second_frame.radius {
-        (first_frame, second_frame)
+    let (parameter, other) = if first.radius().get() <= second.radius().get() {
+        (first, second)
     } else {
-        (second_frame, first_frame)
+        (second, first)
     };
-    let equal_radius = (parameter.radius - other.radius).abs()
-        <= EPS_POSITION * parameter.radius.max(other.radius).max(1.0);
     if let Some(curve) = general_cylinder_curve_on(ctx, parameter, other, samples, endpoints)? {
         return Ok(Some(curve));
     }
-    if equal_radius {
+    let [small, large] = [parameter, other].map(|cylinder| cylinder.radius().get());
+    if large - small <= EPS_POSITION * large.max(1.0) {
         return general_cylinder_curve_on(ctx, other, parameter, samples, endpoints);
     }
     Ok(None)
@@ -453,11 +559,13 @@ fn general_cylinder_curve(
 
 fn general_cylinder_curve_on(
     ctx: &DecodeContext<'_>,
-    parameter: CylinderFrame,
-    other: CylinderFrame,
+    parameter: &CylinderSurface,
+    other: &CylinderSurface,
     samples: &[[f64; 3]],
     endpoints: [[f64; 3]; 2],
 ) -> Result<Option<NurbsCurve>, CodecError> {
+    let surfaces = [parameter.into(), other.into()];
+    let [parameter, other] = [parameter, other].map(CylinderFrame::of);
     let axis_dot = dot(parameter.axis, other.axis);
     let a: [f64; 3] =
         std::array::from_fn(|index| parameter.axis[index] - axis_dot * other.axis[index]);
@@ -465,601 +573,228 @@ fn general_cylinder_curve_on(
     if a_norm_squared <= EPS_CYLINDER_AXIS_PARALLEL_SQUARED || !a_norm_squared.is_finite() {
         return Ok(None);
     }
-    let model_scale = samples
-        .iter()
-        .flatten()
-        .chain(parameter.origin.iter())
-        .chain(other.origin.iter())
-        .chain([parameter.radius, other.radius].iter())
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
+    let Some(path) = AngularPath::about(&parameter, samples, endpoints) else {
+        return Ok(None);
+    };
+    let model_scale = model_scale(
+        samples,
+        [parameter.origin, other.origin],
+        [parameter.radius, other.radius],
+    );
     let root_tolerance = 4.0 * EPS_POSITION * model_scale;
-    let mut angles = Vec::with_capacity(samples.len());
-    let mut previous: Option<f64> = None;
-    for point in samples {
-        if !point.iter().all(|value| value.is_finite()) {
-            return Ok(None);
-        }
-        let relative = subtract(*point, parameter.origin);
-        let raw = dot(relative, parameter.transverse).atan2(dot(relative, parameter.reference));
-        let angle = match previous {
-            None => raw,
-            Some(previous) => {
-                let mut step = (raw - previous).rem_euclid(std::f64::consts::TAU);
-                if step > std::f64::consts::PI {
-                    step -= std::f64::consts::TAU;
-                }
-                previous + step
-            }
-        };
-        if !angle.is_finite() {
-            return Ok(None);
-        }
-        angles.push(angle);
-        previous = Some(angle);
-    }
-    let mut direction = 0.0;
-    for pair in angles.windows(2) {
-        let delta = pair[1] - pair[0];
-        if delta.abs() <= EPS_PARAMETER {
-            return Ok(None);
-        }
-        let sign = delta.signum();
-        if direction != 0.0 && sign != direction {
-            return Ok(None);
-        }
-        direction = sign;
-    }
-    let mut selected = None;
-    for sign in [1.0, -1.0] {
-        let branch = IntersectionBranch {
-            parameter,
-            other,
-            a,
-            a_norm_squared,
-            sign,
-        };
-        let matches = angles.iter().zip(samples).all(|(angle, sample)| {
-            let Some((point, _)) = branch.point_and_tangent(*angle) else {
-                return false;
-            };
-            let axial_difference = dot(subtract(point, *sample), parameter.axis).abs();
-            axial_difference.is_finite() && axial_difference <= root_tolerance
-        });
-        if matches {
-            if selected.is_some() {
-                return Ok(None);
-            }
-            selected = Some(branch);
-        }
-    }
-    let Some(branch) = selected else {
+    let branches = [1.0, -1.0].into_iter().map(|sign| IntersectionBranch {
+        parameter,
+        other,
+        a,
+        a_norm_squared,
+        sign,
+    });
+    let Some(branch) = exactly_one(branches.filter(|branch| {
+        path.all(|angle, sample| {
+            branch.point_and_tangent(angle).is_some_and(|(point, _)| {
+                dot(subtract(point, sample), parameter.axis).abs() <= root_tolerance
+            })
+        })
+    })) else {
         return Ok(None);
     };
-    let Some(&last_sample) = samples.last() else {
-        return Ok(None);
-    };
-    let forward = agrees(samples[0], endpoints[0]) && agrees(last_sample, endpoints[1]);
-    let reversed = agrees(samples[0], endpoints[1]) && agrees(last_sample, endpoints[0]);
-    let ordered_angles: Vec<f64> = match (forward, reversed) {
-        (true, false) => angles.clone(),
-        (false, true) => angles.iter().rev().copied().collect(),
-        _ => return Ok(None),
-    };
-    let ordered_samples: Vec<[f64; 3]> = match (forward, reversed) {
-        (true, false) => samples.to_vec(),
-        (false, true) => samples.iter().rev().copied().collect(),
-        _ => return Ok(None),
-    };
-    let start_angle = ordered_angles[0];
-    let Some(&end_angle) = ordered_angles.last() else {
-        return Ok(None);
-    };
-    let span = end_angle - start_angle;
-    if !span.is_finite() || span.abs() <= EPS_PARAMETER {
-        return Ok(None);
-    }
-    for intervals in [128usize, 256, 512] {
-        let count = intervals + 1;
-        let Ok(intervals_f64) = u32::try_from(intervals).map(f64::from) else {
-            return Ok(None);
-        };
-        let mut points = ctx.alloc_filled(count, [0.0; 3], "Creo cylinder intersection points")?;
-        let mut parameters =
-            ctx.alloc_filled(count, 0.0, "Creo cylinder intersection parameters")?;
-        let mut first_tangent = [0.0; 3];
-        let mut last_tangent = [0.0; 3];
-        let mut valid = true;
-        for index in 0..count {
-            let Some(index_f64) = u32::try_from(index).ok().map(f64::from) else {
-                return Ok(None);
-            };
-            let t = index_f64 / intervals_f64;
-            let theta = start_angle + span * t;
-            let Some((point, tangent)) = branch.point_and_tangent(theta) else {
-                valid = false;
-                break;
-            };
-            if !point
-                .iter()
-                .chain(tangent.iter())
-                .all(|value| value.is_finite())
-            {
-                valid = false;
-                break;
-            }
-            points[index] = point;
-            parameters[index] = t;
-            if index == 0 {
-                first_tangent = tangent;
-            }
-            if index == intervals {
-                last_tangent = tangent;
-            }
-        }
-        if !valid {
-            return Ok(None);
-        }
-        let endpoint_derivatives = [scale(first_tangent, span), scale(last_tangent, span)];
-        let Some(curve) = crate::decode::sweep::nurbs::interpolation_nurbs_curve(
-            ctx,
-            &points,
-            &parameters,
-            endpoint_derivatives,
-        )?
-        else {
-            return Ok(None);
-        };
-        let solved = SolvedCurveGeometry::Nurbs(curve);
-        let mut accepted = true;
-        for (angle, sample) in ordered_angles.iter().zip(&ordered_samples) {
-            let t = (angle - start_angle) / span;
-            let Some(point) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, t),
-                )?)?
-            else {
-                accepted = false;
-                break;
-            };
-            let point = point.get();
-            if !points_agree_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
-                accepted = false;
-                break;
-            }
-        }
-        if accepted {
-            for index in 0..intervals {
-                let Some(index_f64) = u32::try_from(index).ok().map(f64::from) else {
-                    return Ok(None);
-                };
-                let t = (index_f64 + 0.5) / intervals_f64;
-                let Some(point) =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, t),
-                    )?)?
-                else {
-                    accepted = false;
-                    break;
-                };
-                let point = point.get();
-                let point: [f64; 3] = [point.x, point.y, point.z];
-                let local_scale = point.into_iter().map(f64::abs).fold(model_scale, f64::max);
-                let tolerance = 0.1 * EPS_POSITION * local_scale;
-                let on_cylinders = [&parameter, &other].into_iter().all(|cylinder| {
-                    let relative = subtract(point, cylinder.origin);
-                    let axial = dot(relative, cylinder.axis);
-                    let radial = subtract(relative, scale(cylinder.axis, axial));
-                    let distance = dot(radial, radial).sqrt();
-                    distance.is_finite() && (distance - cylinder.radius).abs() <= tolerance
-                });
-                if !on_cylinders {
-                    accepted = false;
-                    break;
-                }
-            }
-        }
-        if accepted {
-            let SolvedCurveGeometry::Nurbs(curve) = solved else {
-                return Ok(None);
-            };
-            return Ok(Some(curve));
-        }
-    }
-    Ok(None)
+    path.fitted(ctx, surfaces, model_scale, |angle| {
+        branch.point_and_tangent(angle)
+    })
 }
 
-fn parallel_axis_cone_carrier(
+/// One of the curves in which a cylinder meets a cone with a parallel axis.
+struct ConeBranch {
+    cylinder: CylinderFrame,
+    /// The displacement from the origin of the cone to the origin of the
+    /// cylinder, across the axis and along the axis of the cylinder.
+    radial_offset: [f64; 3],
+    axial_offset: f64,
+    /// Whether the axes run the same way.
+    axis_sign: f64,
+    radius: f64,
+    slope: f64,
+    /// Smallest distance from the axis of the cone with a direction there.
+    least_distance: f64,
+    sign: f64,
+}
+
+impl ConeBranch {
+    fn point_and_tangent(&self, angle: f64) -> Option<([f64; 3], [f64; 3])> {
+        let CylinderFrame {
+            origin,
+            axis,
+            reference,
+            transverse,
+            radius,
+        } = self.cylinder;
+        let (sine, cosine) = angle.sin_cos();
+        let radial = scale(
+            add(scale(reference, cosine), scale(transverse, sine)),
+            radius,
+        );
+        let radial_derivative = scale(
+            add(scale(reference, -sine), scale(transverse, cosine)),
+            radius,
+        );
+        let from_cone_axis = add(self.radial_offset, radial);
+        let distance = dot(from_cone_axis, from_cone_axis).sqrt();
+        (distance.is_finite() && distance > self.least_distance).then_some(())?;
+        let axial = (self.sign * distance - self.radius) / self.slope;
+        (self.radius + axial * self.slope > 0.0).then_some(())?;
+        let axial_derivative =
+            self.sign * dot(from_cone_axis, radial_derivative) / distance / self.slope;
+        let height = self.axis_sign * axial - self.axial_offset;
+        Some((
+            add(add(origin, radial), scale(axis, height)),
+            add(
+                radial_derivative,
+                scale(axis, self.axis_sign * axial_derivative),
+            ),
+        ))
+    }
+}
+
+/// The curve in which a cylinder meets a circular cone with a parallel axis.
+/// Its parameter is the angle about the cylinder.
+fn parallel_axis_cone_curve(
     ctx: &DecodeContext<'_>,
-    record: &TwoChartPcurveSamples,
-    surfaces: [&SurfaceGeometry; 2],
+    cylinder: &CylinderSurface,
+    cone: &ConeSurface,
+    samples: &[[f64; 3]],
     endpoints: [[f64; 3]; 2],
-) -> Result<Option<CurveGeometry>, CodecError> {
-    let (cylinder, cone, cylinder_index) = match surfaces {
-        [SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)), SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone))] => {
-            (cylinder, cone, 0)
-        }
-        [SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)), SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder))] => {
-            (cylinder, cone, 1)
-        }
-        _ => return Ok(None),
-    };
-    let ratio = cone.ratio().get();
-    if !ratio.is_finite() || (ratio - 1.0).abs() > EPS_POSITION {
-        return Ok(None);
-    }
+) -> Result<Option<NurbsCurve>, CodecError> {
+    let surfaces = [cylinder.into(), cone.into()];
     let slope = cone.half_angle().get().tan();
-    if !slope.is_finite() || slope.abs() <= EPS_PARAMETER {
+    let circular = (cone.ratio().get() - 1.0).abs() <= EPS_POSITION;
+    if !(circular && slope.is_finite() && slope.abs() > EPS_PARAMETER) {
         return Ok(None);
     }
-    let Some(axis_c) = normalize((*cylinder.frame().axis().as_raw()).into()) else {
-        return Ok(None);
-    };
-    let Some(axis_k) = normalize((*cone.frame().axis().as_raw()).into()) else {
-        return Ok(None);
-    };
-    let alignment = dot(axis_c, axis_k);
+    let cylinder = CylinderFrame::of(cylinder);
+    let alignment = dot(cylinder.axis, (*cone.frame().axis().as_raw()).into());
     if (alignment.abs() - 1.0).abs() > EPS_AXIS {
         return Ok(None);
     }
-    let axis_sign = alignment.signum();
-    let reference_c: [f64; 3] = (*cylinder.frame().reference().as_raw()).into();
-    let transverse_c = cross(axis_c, reference_c);
-    let radius_c = cylinder.radius().get();
-    let origin_c: [f64; 3] = cylinder.origin().get().into();
-    let origin_k: [f64; 3] = cone.origin().get().into();
-    let radius_k = cone.radius().get();
-    let displacement = subtract(origin_c, origin_k);
-    let axial_offset = dot(displacement, axis_c);
-    let radial_offset =
-        std::array::from_fn::<_, 3, _>(|index| displacement[index] - axial_offset * axis_c[index]);
-    if record.samples.len() < 2 {
+    let Some(path) = AngularPath::about(&cylinder, samples, endpoints) else {
         return Ok(None);
-    }
+    };
+    let cone_origin: [f64; 3] = cone.origin().get().into();
+    let displacement = subtract(cylinder.origin, cone_origin);
+    let axial_offset = dot(displacement, cylinder.axis);
+    let radius = cone.radius().get();
+    let model_scale = model_scale(
+        samples,
+        [cylinder.origin, cone_origin],
+        [cylinder.radius, radius],
+    );
+    let branches = [1.0, -1.0].into_iter().map(|sign| ConeBranch {
+        cylinder,
+        radial_offset: subtract(displacement, scale(cylinder.axis, axial_offset)),
+        axial_offset,
+        axis_sign: alignment.signum(),
+        radius,
+        slope,
+        least_distance: EPS_PARAMETER * model_scale,
+        sign,
+    });
+    let Some(branch) = exactly_one(branches.filter(|branch| {
+        path.all(|angle, sample| {
+            branch
+                .point_and_tangent(angle)
+                .is_some_and(|(point, _)| points_agree_within(point, sample, EPS_STORED_SAMPLE))
+        })
+    })) else {
+        return Ok(None);
+    };
+    path.fitted(ctx, surfaces, model_scale, |angle| {
+        branch.point_and_tangent(angle)
+    })
+}
+
+/// The model points of the stored samples. `reconciled` gives the one point
+/// for the points that the two charts give to the sample with this index.
+fn mapped_samples(
+    ctx: &DecodeContext<'_>,
+    record: &TwoChartPcurveSamples,
+    surfaces: [&SurfaceGeometry; 2],
+    reconciled: impl Fn(usize, [[f64; 3]; 2]) -> Option<[f64; 3]>,
+) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
     let mut mapped = ctx.alloc_filled(
         record.samples.len(),
         [0.0; 3],
-        "Creo paired cylinder-cone samples",
+        "Creo paired cylinder samples",
     )?;
-    for (sample, point) in record.samples.iter().zip(&mut mapped) {
-        let Some(values) = paired_points(ctx, surfaces, *sample)? else {
-            return Ok(None);
-        };
-        if !points_agree_within(
-            values[cylinder_index],
-            values[1 - cylinder_index],
-            EPS_STORED_SAMPLE,
-        ) {
-            return Ok(None);
-        }
-        *point = values[cylinder_index];
-    }
-    let model_scale = mapped
-        .iter()
-        .chain([origin_c, origin_k].iter())
-        .map(|point| point.iter().map(|value| value.abs()).fold(0.0, f64::max))
-        .chain([radius_c, radius_k, cone.radius().get()].map(f64::abs))
-        .fold(1.0, f64::max);
-    let mut angles = Vec::with_capacity(mapped.len());
-    let mut previous: Option<f64> = None;
-    for point in &mapped {
-        if !point.iter().all(|value| value.is_finite()) {
-            return Ok(None);
-        }
-        let relative = subtract(*point, origin_c);
-        let raw = dot(relative, transverse_c).atan2(dot(relative, reference_c));
-        let angle = match previous {
-            None => raw,
-            Some(previous) => {
-                let mut step = (raw - previous).rem_euclid(std::f64::consts::TAU);
-                if step > std::f64::consts::PI {
-                    step -= std::f64::consts::TAU;
-                }
-                previous + step
-            }
-        };
-        if !angle.is_finite() {
-            return Ok(None);
-        }
-        angles.push(angle);
-        previous = Some(angle);
-    }
-    let mut direction = 0.0;
-    for pair in angles.windows(2) {
-        let delta = pair[1] - pair[0];
-        if delta.abs() <= EPS_PARAMETER {
-            return Ok(None);
-        }
-        let sign = delta.signum();
-        if direction != 0.0 && sign != direction {
-            return Ok(None);
-        }
-        direction = sign;
-    }
-    let branch_point = |angle: f64, sigma: f64| -> Option<[f64; 3]> {
-        let cosine = angle.cos();
-        let sine = angle.sin();
-        let radial_direction = std::array::from_fn::<_, 3, _>(|index| {
-            cosine * reference_c[index] + sine * transverse_c[index]
-        });
-        let radial_perp = std::array::from_fn::<_, 3, _>(|index| {
-            radial_offset[index] + radius_c * radial_direction[index]
-        });
-        let distance = dot(radial_perp, radial_perp).sqrt();
-        if !distance.is_finite() || distance <= EPS_PARAMETER * model_scale {
-            return None;
-        }
-        let axial = (sigma * distance - radius_k) / slope;
-        (radius_k + axial * slope > 0.0).then_some(())?;
-        let height = axis_sign * axial - axial_offset;
-        if !height.is_finite() {
-            return None;
-        }
-        Some(add(
-            add(origin_c, scale(radial_direction, radius_c)),
-            scale(axis_c, height),
-        ))
-    };
-    let mut selected = None;
-    for sigma in [1.0, -1.0] {
-        let matches = angles.iter().zip(&mapped).all(|(angle, sample)| {
-            branch_point(*angle, sigma)
-                .is_some_and(|point| points_agree_within(point, *sample, EPS_STORED_SAMPLE))
-        });
-        if matches {
-            if selected.is_some() {
-                return Ok(None);
-            }
-            selected = Some(sigma);
-        }
-    }
-    let Some(sigma) = selected else {
-        return Ok(None);
-    };
-    let first_sample = mapped[0];
-    let Some(&last_sample) = mapped.last() else {
-        return Ok(None);
-    };
-    let forward = agrees(first_sample, endpoints[0]) && agrees(last_sample, endpoints[1]);
-    let reversed = agrees(first_sample, endpoints[1]) && agrees(last_sample, endpoints[0]);
-    let (ordered_angles, ordered_samples): (Vec<f64>, Vec<[f64; 3]>) = match (forward, reversed) {
-        (true, false) => (angles.clone(), mapped.clone()),
-        (false, true) => (
-            angles.iter().rev().copied().collect(),
-            mapped.iter().rev().copied().collect(),
-        ),
-        _ => return Ok(None),
-    };
-    let start_angle = ordered_angles[0];
-    let Some(&end_angle) = ordered_angles.last() else {
-        return Ok(None);
-    };
-    let span = end_angle - start_angle;
-    if !span.is_finite() || span.abs() <= EPS_PARAMETER {
-        return Ok(None);
-    }
-    let point_and_tangent = |angle: f64| -> Option<([f64; 3], [f64; 3])> {
-        let cosine = angle.cos();
-        let sine = angle.sin();
-        let radial_direction = std::array::from_fn::<_, 3, _>(|index| {
-            cosine * reference_c[index] + sine * transverse_c[index]
-        });
-        let radial_derivative = std::array::from_fn::<_, 3, _>(|index| {
-            -sine * reference_c[index] + cosine * transverse_c[index]
-        });
-        let radial_perp = std::array::from_fn::<_, 3, _>(|index| {
-            radial_offset[index] + radius_c * radial_direction[index]
-        });
-        let distance = dot(radial_perp, radial_perp).sqrt();
-        if !distance.is_finite() || distance <= EPS_PARAMETER * model_scale {
-            return None;
-        }
-        let distance_derivative = dot(radial_perp, scale(radial_derivative, radius_c)) / distance;
-        let axial = (sigma * distance - radius_k) / slope;
-        (radius_k + axial * slope > 0.0).then_some(())?;
-        let axial_derivative = sigma * distance_derivative / slope;
-        let height = axis_sign * axial - axial_offset;
-        let height_derivative = axis_sign * axial_derivative;
-        let point = add(
-            add(origin_c, scale(radial_direction, radius_c)),
-            scale(axis_c, height),
-        );
-        let tangent = add(
-            scale(radial_derivative, radius_c),
-            scale(axis_c, height_derivative),
-        );
-        point
-            .iter()
-            .chain(tangent.iter())
-            .all(|value| value.is_finite())
-            .then_some((point, tangent))
-    };
-    for intervals in [128usize, 256, 512] {
-        let count = intervals + 1;
-        let Ok(intervals_f64) = u32::try_from(intervals).map(f64::from) else {
-            return Ok(None);
-        };
-        let mut points =
-            ctx.alloc_filled(count, [0.0; 3], "Creo cylinder-cone intersection points")?;
-        let mut parameters =
-            ctx.alloc_filled(count, 0.0, "Creo cylinder-cone intersection parameters")?;
-        let mut first_tangent = [0.0; 3];
-        let mut last_tangent = [0.0; 3];
-        let mut valid = true;
-        for index in 0..count {
-            let Some(index_f64) = u32::try_from(index).ok().map(f64::from) else {
-                return Ok(None);
-            };
-            let t = index_f64 / intervals_f64;
-            let angle = start_angle + span * t;
-            let Some((point, tangent)) = point_and_tangent(angle) else {
-                valid = false;
-                break;
-            };
-            points[index] = point;
-            parameters[index] = t;
-            if index == 0 {
-                first_tangent = tangent;
-            }
-            if index == intervals {
-                last_tangent = tangent;
-            }
-        }
-        if !valid {
-            return Ok(None);
-        }
-        let endpoint_derivatives = [scale(first_tangent, span), scale(last_tangent, span)];
-        let Some(curve) = crate::decode::sweep::nurbs::interpolation_nurbs_curve(
-            ctx,
-            &points,
-            &parameters,
-            endpoint_derivatives,
-        )?
+    for (index, (sample, target)) in record.samples.iter().zip(&mut mapped).enumerate() {
+        let Some(point) =
+            paired_points(ctx, surfaces, *sample)?.and_then(|pair| reconciled(index, pair))
         else {
             return Ok(None);
         };
-        let solved = SolvedCurveGeometry::Nurbs(curve);
-        let mut accepted = true;
-        for (angle, sample) in ordered_angles.iter().zip(&ordered_samples) {
-            let t = (angle - start_angle) / span;
-            let Some(point) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, t),
-                )?)?
-            else {
-                accepted = false;
-                break;
-            };
-            let point = point.get();
-            if !points_agree_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
-                accepted = false;
-                break;
-            }
-        }
-        if accepted {
-            for index in 0..intervals {
-                let Some(index_f64) = u32::try_from(index).ok().map(f64::from) else {
-                    return Ok(None);
-                };
-                let t = (index_f64 + 0.5) / intervals_f64;
-                let Some(point) =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, t),
-                    )?)?
-                else {
-                    accepted = false;
-                    break;
-                };
-                let point = point.get();
-                let point: [f64; 3] = [point.x, point.y, point.z];
-                let local_scale = point.into_iter().map(f64::abs).fold(model_scale, f64::max);
-                let tolerance = 0.1 * EPS_POSITION * local_scale;
-                let relative_c = subtract(point, origin_c);
-                let axial_c = dot(relative_c, axis_c);
-                let radial_c = std::array::from_fn::<_, 3, _>(|index| {
-                    relative_c[index] - axial_c * axis_c[index]
-                });
-                let on_cylinder = (dot(radial_c, radial_c).sqrt() - radius_c).abs() <= tolerance;
-                let relative_k = subtract(point, origin_k);
-                let axial_k = dot(relative_k, axis_k);
-                let radial_k = std::array::from_fn::<_, 3, _>(|index| {
-                    relative_k[index] - axial_k * axis_k[index]
-                });
-                let on_cone = (dot(radial_k, radial_k).sqrt() - (radius_k + axial_k * slope)).abs()
-                    <= tolerance;
-                if !on_cylinder || !on_cone {
-                    accepted = false;
-                    break;
-                }
-            }
-        }
-        if accepted {
-            let SolvedCurveGeometry::Nurbs(curve) = solved else {
-                return Ok(None);
-            };
-            let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
-            if surfaces
-                .iter()
-                .any(|surface| projected_pcurve(surface, &geometry).is_none())
-            {
-                return Ok(None);
-            }
-            return Ok(Some(geometry));
-        }
+        *target = point;
     }
-    Ok(None)
+    Ok(Some(mapped))
 }
 
+/// The curve in which two cylinders meet, or a cylinder and a cone with a
+/// parallel axis, when it projects back onto both surfaces.
 pub(super) fn carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     surfaces: [&SurfaceGeometry; 2],
     endpoints: [[f64; 3]; 2],
 ) -> Result<Option<CurveGeometry>, CodecError> {
-    if !matches!(
-        surfaces,
-        [
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
-        ]
-    ) {
-        return parallel_axis_cone_carrier(ctx, record, surfaces, endpoints);
-    }
-    let [SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(first)), SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(second))] =
-        surfaces
-    else {
+    let [SurfaceGeometry::Solved(first), SurfaceGeometry::Solved(second)] = surfaces else {
         return Ok(None);
     };
-    let mut mapped = ctx.alloc_filled(
-        record.samples.len(),
-        [0.0; 3],
-        "Creo paired cylinder samples",
-    )?;
-    for (sample_index, (sample, point)) in record.samples.iter().zip(&mut mapped).enumerate() {
-        let Some(values) = paired_points(ctx, surfaces, *sample)? else {
-            return Ok(None);
-        };
-        if !agrees(values[0], values[1]) {
-            let at_endpoint = sample_index == 0 || sample_index + 1 == record.samples.len();
-            let endpoint = at_endpoint.then(|| {
-                endpoints
+    let curve = match (first, second) {
+        (SolvedSurfaceGeometry::Cylinder(first), SolvedSurfaceGeometry::Cylinder(second)) => {
+            let Some(samples) = mapped_samples(ctx, record, surfaces, |index, [first, second]| {
+                if agrees(first, second) {
+                    return Some(first);
+                }
+                // The solved vertex replaces a stored end on which the charts differ.
+                let solved = endpoints
                     .into_iter()
-                    .find(|endpoint| agrees(values[0], *endpoint) || agrees(values[1], *endpoint))
-            });
-            let Some(Some(endpoint)) = endpoint else {
-                return Ok(None);
-            };
-            *point = endpoint;
-            continue;
-        }
-        *point = values[0];
-    }
-    let curve = match bounded_curve(first, second, &mapped, endpoints)
-        .or_else(|| equal_cylinder_curve(first, second, &mapped, endpoints))
-    {
-        Some(curve) => curve,
-        None => {
-            let Some(curve) = general_cylinder_curve(ctx, first, second, &mapped, endpoints)?
+                    .find(|end| agrees(first, *end) || agrees(second, *end));
+                solved.filter(|_| index == 0 || index + 1 == record.samples.len())
+            })?
             else {
                 return Ok(None);
             };
-            curve
+            match bounded_curve(first, second, &samples, endpoints)
+                .or_else(|| equal_cylinder_curve(first, second, &samples, endpoints))
+            {
+                Some(curve) => Some(curve),
+                None => general_cylinder_curve(ctx, first, second, &samples, endpoints)?,
+            }
         }
+        (SolvedSurfaceGeometry::Cylinder(cylinder), SolvedSurfaceGeometry::Cone(cone))
+        | (SolvedSurfaceGeometry::Cone(cone), SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+            let on_cylinder = usize::from(matches!(second, SolvedSurfaceGeometry::Cylinder(_)));
+            let Some(samples) = mapped_samples(ctx, record, surfaces, |_, pair| {
+                points_agree_within(pair[0], pair[1], EPS_STORED_SAMPLE)
+                    .then_some(pair[on_cylinder])
+            })?
+            else {
+                return Ok(None);
+            };
+            parallel_axis_cone_curve(ctx, cylinder, cone, &samples, endpoints)?
+        }
+        _ => None,
+    };
+    let Some(curve) = curve else {
+        return Ok(None);
     };
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
-    if surfaces
+    let on_both = surfaces
         .iter()
-        .any(|surface| projected_pcurve(surface, &geometry).is_none())
-    {
-        return Ok(None);
-    }
-    Ok(Some(geometry))
+        .all(|surface| projected_pcurve(surface, &geometry).is_some());
+    Ok(on_both.then_some(geometry))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::geometry::analytic::ConeSurface;
     use cadmpeg_ir::math::Vector3;
 
     fn curve_at(geometry: &CurveGeometry, parameter: f64) -> Point3 {

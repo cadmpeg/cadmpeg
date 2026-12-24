@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::design::{external_definition_id, Sources};
 use super::expression::{self, Definition, Dimension, Evaluated};
+use super::external::Reference;
 use super::history::History;
 use super::parameter::{self, Kind, Parameter, ReferenceProvenance, Row, VariableReferenceScope};
 use super::parameter_usage::ParameterUsage;
@@ -463,14 +464,15 @@ fn find_table<'a>(
             format!("{ref_folder}/variablestudios/{elem}/variables.json"),
             format!("{ref_folder}/variables.json"),
         ];
+        let wanted = Reference {
+            document: Some(doc),
+            element: Some(elem),
+            version: Some(ver),
+            microversion: None,
+        };
         for (entry, ext_prefix) in super::external::entries(manifest) {
-            if entry.get("documentId").and_then(Value::as_str) == Some(doc)
-                && entry.get("elementId").and_then(Value::as_str) == Some(elem)
-                && entry
-                    .get("versionId")
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| v == ver)
-            {
+            let entry = Reference::of(entry);
+            if wanted.same_element(&entry) && wanted.version == entry.version {
                 candidates.push(format!(
                     "{ext_prefix}/variablestudios/{elem}/variables.json"
                 ));

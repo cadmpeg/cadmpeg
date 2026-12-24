@@ -35,10 +35,6 @@ pub(crate) fn u64(view: &mut View<'_>, field: &'static str) -> Result<u64, Codec
     Ok(view.req_u64_le().map_err(|error| error.during(field))?)
 }
 
-pub(crate) fn i64(view: &mut View<'_>, field: &'static str) -> Result<i64, CodecError> {
-    Ok(view.req_i64_le().map_err(|error| error.during(field))?)
-}
-
 /// Reads `N` bytes as one read, so a short window names the array's start.
 pub(crate) fn array<const N: usize>(
     view: &mut View<'_>,

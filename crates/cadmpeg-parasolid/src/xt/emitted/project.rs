@@ -12,6 +12,7 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuil
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -30,13 +31,14 @@ use cadmpeg_ir::topology::{Loop as IrLoop, LoopBoundary as IrLoopBoundary, Pcurv
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::Exactness;
 
+use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::evaluate;
 use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
-use cadmpeg_ir::eval::edge_range::{conic_angle_within, is_full_turn};
+use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::pcurve::{image::CurveImage, PcurveGeometry};
@@ -283,7 +285,6 @@ pub(crate) fn conic_edge_range(
     allowances: [f64; 2],
     closed: bool,
 ) -> Option<([f64; 2], bool)> {
-    let tau = std::f64::consts::TAU;
     let CurveGeometry::Solved(conic) = geometry else {
         return None;
     };
@@ -291,29 +292,17 @@ pub(crate) fn conic_edge_range(
         conic_angle_within(conic, start, allowances[0])?,
         conic_angle_within(conic, end, allowances[1])?,
     );
-    if closed {
-        return Some(([start_angle, start_angle + tau], marker_reversed));
-    }
-    if start.distance(end) <= LINEAR_RESOLUTION_MM {
+    if !closed && (start.distance(end) <= LINEAR_RESOLUTION_MM || start_angle == end_angle) {
         return None;
     }
-    Some(if marker_reversed {
-        (
-            [
-                end_angle,
-                end_angle + (start_angle - end_angle).rem_euclid(tau),
-            ],
-            true,
-        )
+    let ends = if closed {
+        [start_angle; 2]
+    } else if marker_reversed {
+        [end_angle, start_angle]
     } else {
-        (
-            [
-                start_angle,
-                start_angle + (end_angle - start_angle).rem_euclid(tau),
-            ],
-            false,
-        )
-    })
+        [start_angle, end_angle]
+    };
+    Some((forward_arc(ends)?, marker_reversed))
 }
 
 /// The range of an edge on a polynomial NURBS carrier from the nearest curve
@@ -829,9 +818,8 @@ fn ordered_derive<I: Sync, T: Send>(
 }
 
 /// The results of `evaluate` over `inputs` in input order, on at most
-/// `max_workers` threads. Commits the longest accepted prefix of the forked
-/// evaluations, then repeats the first refused one and its suffix in serial
-/// order.
+/// `max_workers` threads that `solves` leases, with the projections of the
+/// calling thread.
 fn ordered_on_workers<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -842,25 +830,14 @@ fn ordered_on_workers<I: Sync, T: Send>(
     let workers = cadmpeg_core::parallelism()
         .min(max_workers)
         .min(inputs.len());
-    let mut results = Vec::new();
-    if workers > 1 {
-        let permit = solves.map(|shared| shared.blend_workers(workers));
-        let workers = permit.as_ref().map_or(workers, |lease| lease.count);
-        if workers > 1 {
-            let shared = crate::xt::carrier::geometry_work::projections::Projections::current();
-            results = ctx.fork_prefix(workers, inputs, |ctx, input| {
-                crate::xt::carrier::geometry_work::projections::Projections::scoped(
-                    shared.as_ref(),
-                    || evaluate(ctx, input),
-                )
-                .ok()
-            });
-        }
-    }
-    for input in inputs.iter().skip(results.len()) {
-        results.push(evaluate(ctx, input)?);
-    }
-    Ok(results)
+    let permit = solves
+        .filter(|_| workers > 1)
+        .map(|shared| shared.blend_workers(workers));
+    let workers = permit.as_ref().map_or(workers, |lease| lease.count);
+    let shared = Projections::current();
+    ctx.try_map_ordered_with(Schedule::at_once(workers), inputs, |ctx, input| {
+        Projections::scoped(shared.as_ref(), || evaluate(ctx, input))
+    })
 }
 
 /// Angle in radians within which a full-turn range starts at its vertex.
@@ -885,7 +862,6 @@ pub(crate) fn phase_full_turn_edge_ranges(
     curves: &[Curve],
     edges: &[Edge],
 ) -> FullTurnRanges {
-    let tau = std::f64::consts::TAU;
     let vertex_points = vertices
         .iter()
         .map(|vertex| {
@@ -921,21 +897,21 @@ pub(crate) fn phase_full_turn_edge_ranges(
         ) else {
             continue;
         };
-        let Some(phase) = points
+        let Some(range) = points
             .get(point)
             .and_then(|point| conic_angle_within(geometry, *point, bound))
+            .and_then(|phase| forward_arc([phase; 2]))
         else {
             continue;
         };
         if stated.is_some_and(|[start, end]| {
-            (phase - start.min(end)).abs() <= PERIODIC_FULL_TURN_TOLERANCE
+            (range[0] - start.min(end)).abs() <= PERIODIC_FULL_TURN_TOLERANCE
         }) {
             continue;
         }
-        if let Ok(carrier) = cadmpeg_ir::topology::EdgeCarrier::new(
-            Some(curve_id.clone()),
-            Some([phase, phase + tau]),
-        ) {
+        if let Ok(carrier) =
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some(range))
+        {
             ranges.moved.push((edge.id.clone(), carrier));
             ranges.derived.push(edge.id.clone());
         }
@@ -1431,16 +1407,9 @@ pub(crate) fn quadratic_nurbs_has_constant_radius(
 
 /// The image of a circle about the axis of a circular cone or a torus.
 fn coaxial_circle_image(
-    surface: &SurfaceGeometry,
-    curve: &CurveGeometry,
+    surface: &SolvedSurfaceGeometry,
+    circle: &SolvedCurveGeometry,
 ) -> Option<PcurveGeometry> {
-    let (
-        SurfaceGeometry::Solved(surface),
-        CurveGeometry::Solved(curve @ SolvedCurveGeometry::Circle(_)),
-    ) = (surface, curve)
-    else {
-        return None;
-    };
     let tolerance = match surface {
         SolvedSurfaceGeometry::Cone(cone)
             if (cone.ratio().get() - 1.0).abs() < EPS_NORMAL_NONZERO =>
@@ -1452,7 +1421,7 @@ fn coaxial_circle_image(
         }
         _ => return None,
     };
-    let CurveImage { pcurve, departure } = RevolvedForm::of(surface)?.image(curve, 0.0)?;
+    let CurveImage { pcurve, departure } = RevolvedForm::of(surface)?.image(circle, 0.0)?;
     (runs_along_parallel(&pcurve)
         && departure.offset <= EPS_PLANAR_DISTANCE
         && departure.radius <= tolerance
@@ -1460,54 +1429,61 @@ fn coaxial_circle_image(
     .then_some(pcurve)
 }
 
+/// The image of a generator of a cone, which has one angle on both nappes. The
+/// angle comes from the point at the parameter `at` of the line.
+fn cone_generator_image(
+    cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
+    line: &SolvedCurveGeometry,
+    at: f64,
+) -> Option<PcurveGeometry> {
+    let CurveImage { pcurve, departure } = RevolvedForm::from(cone).image(line, at)?;
+    let tolerance = EPS_RADIUS_ABSOLUTE.max(cone.radius().get().abs() * EPS_RADIUS_RELATIVE);
+    (departure.offset <= tolerance && axes_align(departure.tilt)).then_some(pcurve)
+}
+
 /// Whether a pcurve on a surface of revolution keeps its latitude.
 fn runs_along_parallel(pcurve: &PcurveGeometry) -> bool {
     matches!(pcurve, PcurveGeometry::Line(line) if line.direction().as_raw().v == 0.0)
 }
 
-/// The revolved-circle pcurves one derived pass attaches to coedges.
+/// The pcurves on cones and tori one derived pass attaches to coedges.
 #[derive(Debug, Default)]
-pub(crate) struct RevolvedCirclePcurves {
+pub(crate) struct RevolvedPcurves {
     /// The derived pcurve of each coedge, with the coedge's arena ordinal.
     pub(crate) derived: Vec<(usize, Pcurve)>,
 }
 
-/// Derive the revolved-circle pcurve of each coedge whose face lies on a cone
-/// or torus.
+/// Derive the pcurve of each coedge on a coaxial circle of a cone or a torus and
+/// on a generator of a cone.
 ///
-/// A circle coaxial with the surface becomes a line in the surface's `uv`
-/// parameters, at the azimuth of its frame and at its axial station. A
-/// self-intersecting torus has two sheets, and the station is the latitude of
-/// the sheet the circle lies on.
+/// A circle becomes a line in the surface's `uv` parameters, at the azimuth of
+/// its frame and at its axial station. A self-intersecting torus has two sheets,
+/// and the station is the latitude of the sheet the circle lies on. A generator
+/// becomes a line at its azimuth. `key_prefixes` holds the identity prefix of
+/// each of the two.
 ///
 /// # Errors
 ///
 /// Returns [`CodecError::Malformed`] when a minted pcurve identity does not
 /// admit.
 #[cfg(test)]
-pub(crate) fn derive_revolved_circle_pcurves(
+pub(crate) fn derive_revolved_pcurves(
     arenas: BrepArenas<'_>,
     policy: &dyn EmittedProjectionHost,
     scope_role: XtScopeRole,
-    key_prefix: &'static str,
-) -> Result<RevolvedCirclePcurves, CodecError> {
+    key_prefixes: [&'static str; 2],
+) -> Result<RevolvedPcurves, CodecError> {
     let lookup = BrepLookup::new(arenas);
-    derive_revolved_circle_pcurves_with_lookup(
-        &lookup,
-        arenas.coedges,
-        policy,
-        scope_role,
-        key_prefix,
-    )
+    derive_revolved_pcurves_with_lookup(&lookup, arenas.coedges, policy, scope_role, key_prefixes)
 }
 
-pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
+pub(crate) fn derive_revolved_pcurves_with_lookup(
     lookup: &BrepLookup<'_>,
     coedges: &[IrCoedge],
     policy: &dyn EmittedProjectionHost,
     scope_role: XtScopeRole,
-    key_prefix: &'static str,
-) -> Result<RevolvedCirclePcurves, CodecError> {
+    [circle_prefix, generator_prefix]: [&'static str; 2],
+) -> Result<RevolvedPcurves, CodecError> {
     let BrepLookup {
         loop_faces,
         faces,
@@ -1528,14 +1504,31 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
         else {
             continue;
         };
-        let Some(curve) = edges
-            .get(&coedge.edge)
-            .and_then(|edge| edge.curve())
-            .and_then(|curve_id| curves.get(curve_id))
+        let Some(edge) = edges.get(&coedge.edge) else {
+            continue;
+        };
+        let Some(curve) = edge.curve().and_then(|curve_id| curves.get(curve_id)) else {
+            continue;
+        };
+        let (SurfaceGeometry::Solved(surface), CurveGeometry::Solved(curve)) =
+            (&surface.geometry, &curve.geometry)
         else {
             continue;
         };
-        let Some(geometry) = coaxial_circle_image(&surface.geometry, &curve.geometry) else {
+        let (image, key_prefix) = match (surface, curve) {
+            (_, SolvedCurveGeometry::Circle(_)) => {
+                (coaxial_circle_image(surface, curve), circle_prefix)
+            }
+            (SolvedSurfaceGeometry::Cone(cone), SolvedCurveGeometry::Line(_)) => {
+                let middle = edge.param_range().map_or(0.0, |range| {
+                    let [start, end] = range.get();
+                    start.midpoint(end)
+                });
+                (cone_generator_image(cone, curve, middle), generator_prefix)
+            }
+            _ => continue,
+        };
+        let Some(geometry) = image else {
             continue;
         };
         let key = format!("{key_prefix}{}", coedge.id.key());
@@ -1558,7 +1551,7 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
             },
         ));
     }
-    Ok(RevolvedCirclePcurves { derived })
+    Ok(RevolvedPcurves { derived })
 }
 
 /// The admitted poles of one B-spline surface, in row-major order.
@@ -1608,12 +1601,12 @@ pub(crate) fn meridian_interval(
     vertex_angles: Option<[f64; 2]>,
     closed: bool,
 ) -> Option<[f64; 2]> {
-    let tau = std::f64::consts::TAU;
     range.or_else(|| {
         let [start, end] = vertex_angles?;
-        let sweep = (end - start).rem_euclid(tau);
-        let sweep = if sweep == 0.0 && closed { tau } else { sweep };
-        Some([start, start + sweep])
+        if start == end && !closed {
+            return vertex_angles;
+        }
+        forward_arc([start, end])
     })
 }
 

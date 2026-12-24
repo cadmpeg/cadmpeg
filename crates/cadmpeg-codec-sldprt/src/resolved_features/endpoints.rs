@@ -5,7 +5,6 @@ use coordinate_rosters::CoordinateRosterSource;
 
 use super::curves::compact_bounded_curve_tangent;
 use super::dimensions::compact_legacy_radial_circle_index;
-use super::grid::quantize;
 use super::markers::{
     alternate_current_curve_body, compact_legacy_code_two_profile_point_coordinates,
     compact_legacy_coordinate_roster_coordinates, compact_legacy_embedded_geometry_coordinates,
@@ -27,6 +26,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
 };
+use crate::sole::unanimous_by;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -2205,6 +2205,40 @@ pub(super) fn extended_identity_inline_line_record(payload: &[u8], offset: usize
     View::u32_le_at(payload, offset + 130).is_some_and(|identity| !matches!(identity, 0 | u32::MAX))
 }
 
+/// Whether `center` is equally far from both `ends` and at neither.
+fn equidistant(ends: [[f64; 2]; 2], center: [f64; 2]) -> bool {
+    let [first, second] = ends.map(|[u, v]| (u - center[0]).hypot(v - center[1]));
+    first > 0.0 && same_dimension_length(first, second)
+}
+
+/// Whether two coordinate pairs are one point.
+fn same_marker_point(left: &[f64; 2], right: &[f64; 2]) -> bool {
+    same_dimension_length(left[0], right[0]) && same_dimension_length(left[1], right[1])
+}
+
+/// The one centre of a curve among the point markers of its feature that are
+/// not its `endpoints` and that pass `centered`.
+fn point_marker_center(
+    curve: &SketchInputEntity,
+    markers: &[&SketchInputEntity],
+    endpoints: [&SketchInputEntity; 2],
+    centered: impl Fn([f64; 2]) -> bool,
+) -> Option<[f64; 2]> {
+    let centers = markers
+        .iter()
+        .filter(|marker| {
+            marker.feature_ref == curve.feature_ref
+                && endpoints.iter().all(|end| end.id() != marker.id())
+                && matches!(
+                    marker.kind(),
+                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                )
+        })
+        .filter_map(|marker| Some(marker.coordinates_m?.get()))
+        .filter(|center| centered(*center));
+    unanimous_by(centers, same_marker_point)
+}
+
 pub(super) fn coordinate_roster_arc_center(
     payload: &[u8],
     curve: &SketchInputEntity,
@@ -2286,72 +2320,36 @@ pub(super) fn coordinate_roster_arc_center(
         sort_endpoint_markers(&mut coordinates);
         coordinates
     };
-    let equidistant = |center: [f64; 2]| {
-        let first_radius = (first[0] - center[0]).hypot(first[1] - center[1]);
-        let second_radius = (second[0] - center[0]).hypot(second[1] - center[1]);
-        first_radius > 0.0 && same_dimension_length(first_radius, second_radius)
-    };
     let endpoint_pair_matches = |roster_endpoints: [&SketchInputEntity; 2]| {
         (resolved_endpoints[0].id() == roster_endpoints[0].id()
             && resolved_endpoints[1].id() == roster_endpoints[1].id())
             || (resolved_endpoints[0].id() == roster_endpoints[1].id()
                 && resolved_endpoints[1].id() == roster_endpoints[0].id())
     };
-    let same_center = |left: [f64; 2], right: [f64; 2]| {
-        same_dimension_length(left[0], right[0]) && same_dimension_length(left[1], right[1])
-    };
-    let mut roster_center = None;
-    let mut ambiguous_center = false;
-    for coordinates in [roster(false), roster(true)] {
-        let (Some(first_marker), Some(second_marker)) =
-            (coordinates.get(first_index), coordinates.get(second_index))
-        else {
-            continue;
-        };
-        if endpoint_pair_matches([*first_marker, *second_marker]) {
-            if let Some(center) = coordinates
-                .get(center_index)
-                .and_then(|marker| {
-                    marker
-                        .coordinates_m
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                })
-                .filter(|center| equidistant(*center))
-            {
-                match roster_center {
-                    Some(candidate) if !same_center(candidate, center) => ambiguous_center = true,
-                    Some(_) => {}
-                    None => roster_center = Some(center),
-                }
-            }
-        }
+    let mut rostered = [roster(false), roster(true)]
+        .into_iter()
+        .filter_map(|coordinates| {
+            endpoint_pair_matches([
+                *coordinates.get(first_index)?,
+                *coordinates.get(second_index)?,
+            ])
+            .then_some(())?;
+            Some(coordinates.get(center_index)?.coordinates_m?.get())
+        })
+        .filter(|center| equidistant([first, second], *center))
+        .peekable();
+    if rostered.peek().is_some() {
+        return unanimous_by(rostered, same_marker_point);
     }
-    if ambiguous_center {
-        return None;
-    }
-    if let Some(center) = roster_center {
-        return Some(center);
-    }
-    let mut centers = markers
+    let indexed = markers
         .iter()
-        .copied()
         .filter(|marker| {
             marker.feature_ref == curve.feature_ref
                 && marker.object_index() == u32::try_from(center_index).ok()
         })
-        .filter_map(|marker| {
-            marker
-                .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)
-        })
-        .filter(|center| equidistant(*center))
-        .collect::<Vec<_>>();
-    sort_endpoint_points(&mut centers);
-    centers.dedup();
-    let [center] = centers.as_slice() else {
-        return None;
-    };
-    Some(*center)
+        .filter_map(|marker| Some(marker.coordinates_m?.get()))
+        .filter(|center| equidistant([first, second], *center));
+    unanimous_by(indexed, same_marker_point)
 }
 
 pub(super) fn legacy_marker104_arc_center(
@@ -2361,43 +2359,13 @@ pub(super) fn legacy_marker104_arc_center(
     endpoints: [&SketchInputEntity; 2],
 ) -> Option<[f64; 2]> {
     legacy_marker104_arc_endpoints(payload, curve, markers)?;
-    let eligibility = (|| {
-        let [first_u, first_v] = endpoints[0].coordinates_m?.get();
-        let [second_u, second_v] = endpoints[1].coordinates_m?.get();
-        Some((first_u, first_v, second_u, second_v))
-    })();
-    let (first_u, first_v, second_u, second_v) = eligibility?;
-    let eligible = markers
-        .iter()
-        .copied()
-        .filter(|marker| {
-            marker.feature_ref == curve.feature_ref
-                && marker.id() != endpoints[0].id()
-                && marker.id() != endpoints[1].id()
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-        })
-        .filter_map(|marker| {
-            marker
-                .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)
-        })
-        .filter(|center| {
-            let first_radius = (first_u - center[0]).hypot(first_v - center[1]);
-            let second_radius = (second_u - center[0]).hypot(second_v - center[1]);
-            first_radius > 0.0 && same_dimension_length(first_radius, second_radius)
-        });
-    let mut centers = eligible.collect::<Vec<_>>();
-    sort_endpoint_points(&mut centers);
-    centers.dedup_by(|left, right| {
-        same_dimension_length(left[0], right[0]) && same_dimension_length(left[1], right[1])
-    });
-    let [center] = centers.as_slice() else {
-        return None;
-    };
-    Some(*center)
+    let ends = [
+        endpoints[0].coordinates_m?.get(),
+        endpoints[1].coordinates_m?.get(),
+    ];
+    point_marker_center(curve, markers, endpoints, |center| {
+        equidistant(ends, center)
+    })
 }
 
 pub(super) fn legacy_compact_diameter_arc_center(
@@ -2406,53 +2374,24 @@ pub(super) fn legacy_compact_diameter_arc_center(
     markers: &[&SketchInputEntity],
     endpoints: [&SketchInputEntity; 2],
 ) -> Option<[f64; 2]> {
-    let eligibility = (|| {
-        let offset = usize::try_from(curve.offset()).ok()?;
-        if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-            || marker_native_code(payload, offset) != Some(2)
-            || payload.get(offset + 23..offset + 27) != Some(&[0x05, 0x00, 0x01, 0x00])
-            || marker_profile_curve_role(payload, offset) != Some(1)
-            || compact_indexed_curve_endpoint_indices(payload, offset).is_none()
-        {
-            return None;
-        }
-        let [first_u, first_v] = endpoints[0].coordinates_m?.get();
-        let [second_u, second_v] = endpoints[1].coordinates_m?.get();
-        if first_u == second_u && first_v == second_v {
-            return None;
-        }
-        let midpoint = [(first_u + second_u) * 0.5, (first_v + second_v) * 0.5];
-        Some(midpoint)
-    })();
-    let midpoint = eligibility?;
-    let eligible = markers
-        .iter()
-        .copied()
-        .filter(|marker| {
-            marker.feature_ref == curve.feature_ref
-                && marker.id() != endpoints[0].id()
-                && marker.id() != endpoints[1].id()
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-        })
-        .filter_map(|marker| {
-            marker
-                .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)
-        })
-        .filter(|center| {
-            same_dimension_length(center[0], midpoint[0])
-                && same_dimension_length(center[1], midpoint[1])
-        });
-    let mut centers = eligible.collect::<Vec<_>>();
-    sort_endpoint_points(&mut centers);
-    centers.dedup();
-    let [center] = centers.as_slice() else {
+    let offset = usize::try_from(curve.offset()).ok()?;
+    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
+        || marker_native_code(payload, offset) != Some(2)
+        || payload.get(offset + 23..offset + 27) != Some(&[0x05, 0x00, 0x01, 0x00])
+        || marker_profile_curve_role(payload, offset) != Some(1)
+        || compact_indexed_curve_endpoint_indices(payload, offset).is_none()
+    {
         return None;
-    };
-    Some(*center)
+    }
+    let [first_u, first_v] = endpoints[0].coordinates_m?.get();
+    let [second_u, second_v] = endpoints[1].coordinates_m?.get();
+    if first_u == second_u && first_v == second_v {
+        return None;
+    }
+    let midpoint = [(first_u + second_u) * 0.5, (first_v + second_v) * 0.5];
+    point_marker_center(curve, markers, endpoints, |center| {
+        same_marker_point(&center, &midpoint)
+    })
 }
 
 pub(super) fn coordinate_circle_radius(
@@ -3508,14 +3447,6 @@ fn extended_terminal_wide_repeated_circle_record(payload: &[u8], offset: usize) 
             && offset
                 .checked_add(128)
                 .is_some_and(|at| class_declaration_at(payload, at)))
-}
-
-fn sort_endpoint_points(points: &mut [[f64; 2]]) {
-    points.sort_unstable_by(|left, right| {
-        left[0]
-            .total_cmp(&right[0])
-            .then_with(|| left[1].total_cmp(&right[1]))
-    });
 }
 
 pub(super) fn collect_endpoint_markers<'a>(
@@ -4833,31 +4764,21 @@ pub(super) fn unique_arc_center_marker(
     if start == end {
         return None;
     }
-    let eligible = candidates.iter().copied().filter_map(|center| {
+    let eligible = candidates.iter().copied().filter(|center| {
         let radius = (start.u - center.u).hypot(start.v - center.v);
         let end_radius = (end.u - center.u).hypot(end.v - center.v);
-        if radius <= tolerance
-            || (radius - end_radius).abs() > tolerance * radius.abs().max(end_radius.abs()).max(1.0)
-        {
-            return None;
+        let largest = radius.abs().max(end_radius.abs()).max(1.0);
+        if radius <= tolerance || (radius - end_radius).abs() > tolerance * largest {
+            return false;
         }
         let start_angle = (start.v - center.v).atan2(start.u - center.u);
         let end_angle = (end.v - center.v).atan2(end.u - center.u);
         let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
-        if sweep <= SKETCH_ANGLE_TOLERANCE
-            || (std::f64::consts::TAU - sweep) <= SKETCH_ANGLE_TOLERANCE
-        {
-            return None;
-        }
-        Some((quantize(center, tolerance), center))
+        sweep > SKETCH_ANGLE_TOLERANCE && std::f64::consts::TAU - sweep > SKETCH_ANGLE_TOLERANCE
     });
-    let mut centers = eligible.collect::<Vec<_>>();
-    centers.sort_unstable_by_key(|(left, _)| *left);
-    centers.dedup_by_key(|(center, _)| *center);
-    let [(_, center)] = centers.as_slice() else {
-        return None;
-    };
-    Some(*center)
+    unanimous_by(eligible, |left, right| {
+        (left.u - right.u).abs() <= tolerance && (left.v - right.v).abs() <= tolerance
+    })
 }
 
 pub(super) fn minor_arc_angles(start_angle: f64, end_angle: f64) -> (f64, f64, bool) {

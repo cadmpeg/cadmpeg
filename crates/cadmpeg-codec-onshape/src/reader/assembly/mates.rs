@@ -11,7 +11,7 @@ use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, JointMotion};
+use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, DriveAxis, JointMotion};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -463,8 +463,8 @@ fn quantities(
         .and_then(|row| row.get("value"))
         .and_then(Value::as_bool)
         == Some(true);
-    let mut rotations = BTreeMap::<u8, Bounds<Angle>>::new();
-    let mut translations = BTreeMap::<u8, Bounds<Length>>::new();
+    let mut rotations = BTreeMap::<FrameAxis, Bounds<Angle>>::new();
+    let mut translations = BTreeMap::<FrameAxis, Bounds<Length>>::new();
     for (name, value) in parameters {
         if matches!(
             name.as_str(),
@@ -485,24 +485,26 @@ fn quantities(
         if name == "mateLimits" && value.as_object().is_some_and(serde_json::Map::is_empty) {
             continue;
         }
-        if let Some((angle, axis, minimum)) = limit_axis(&name) {
-            if !enabled || !visible_limit(&mate.motion, angle, axis) {
+        if let Some((freedom, minimum)) = limit_axis(&name) {
+            if !enabled || !limits_freedom(&mate.motion, freedom) {
                 continue;
             }
             if let Some(row) = stored.get(&name) {
                 if row.get("isNull").and_then(Value::as_bool) == Some(true) {
                     continue;
                 }
-                let dimension = if angle {
-                    expression::Dimension::Angle
-                } else {
-                    expression::Dimension::Length
+                let dimension = match freedom {
+                    DriveAxis::Rotation { .. } => expression::Dimension::Angle,
+                    DriveAxis::Translation { .. } => expression::Dimension::Length,
                 };
                 if let Some(parameter) = limit_parameter(row, dimension, mate) {
-                    if angle {
-                        bind(rotations.entry(axis), minimum, &parameter.id);
-                    } else {
-                        bind(translations.entry(axis), minimum, &parameter.id);
+                    match freedom {
+                        DriveAxis::Rotation { axis } => {
+                            bind(rotations.entry(axis), minimum, &parameter.id);
+                        }
+                        DriveAxis::Translation { axis } => {
+                            bind(translations.entry(axis), minimum, &parameter.id);
+                        }
                     }
                     mate.parameters.push(parameter);
                     continue;
@@ -561,7 +563,7 @@ fn quantities(
         translations
             .into_iter()
             .map(|(axis, bounds)| AxisLimits::Translation {
-                axis: frame_axis(axis),
+                axis,
                 limits: Some(bounds),
                 rest: None,
             }),
@@ -570,7 +572,7 @@ fn quantities(
         rotations
             .into_iter()
             .map(|(axis, bounds)| AxisLimits::Rotation {
-                axis: frame_axis(axis),
+                axis,
                 limits: Some(bounds),
                 rest: None,
             }),
@@ -589,17 +591,9 @@ fn quantities(
     })
 }
 
-fn frame_axis(axis: u8) -> FrameAxis {
-    match axis {
-        0 => FrameAxis::X,
-        1 => FrameAxis::Y,
-        _ => FrameAxis::Z,
-    }
-}
-
 /// Binds the lower or upper bound of one axis to `parameter`.
 fn bind<Q>(
-    entry: std::collections::btree_map::Entry<'_, u8, Bounds<Q>>,
+    entry: std::collections::btree_map::Entry<'_, FrameAxis, Bounds<Q>>,
     minimum: bool,
     parameter: &ParameterId,
 ) {
@@ -717,31 +711,34 @@ fn limit_parameter(
     })
 }
 
-fn limit_axis(name: &str) -> Option<(bool, u8, bool)> {
-    Some(match name {
-        "limitXMin" => (false, 0, true),
-        "limitXMax" => (false, 0, false),
-        "limitYMin" => (false, 1, true),
-        "limitYMax" => (false, 1, false),
-        "limitZMin" => (false, 2, true),
-        "limitZMax" => (false, 2, false),
-        "limitAxialXMin" => (true, 0, true),
-        "limitAxialXMax" => (true, 0, false),
-        "limitAxialYMin" => (true, 1, true),
-        "limitAxialYMax" => (true, 1, false),
-        "limitAxialZMin" => (true, 2, true),
-        "limitAxialZMax" => (true, 2, false),
+/// The freedom that the parameter `name` bounds, and whether it is the lower
+/// bound.
+fn limit_axis(name: &str) -> Option<(DriveAxis, bool)> {
+    let name = name.strip_prefix("limit")?;
+    let (name, minimum) = match name.strip_suffix("Min") {
+        Some(name) => (name, true),
+        None => (name.strip_suffix("Max")?, false),
+    };
+    let (name, turns) = match name.strip_prefix("Axial") {
+        Some(name) => (name, true),
+        None => (name, false),
+    };
+    let axis = match name {
+        "X" => FrameAxis::X,
+        "Y" => FrameAxis::Y,
+        "Z" => FrameAxis::Z,
         _ => return None,
-    })
+    };
+    let freedom = if turns {
+        DriveAxis::Rotation { axis }
+    } else {
+        DriveAxis::Translation { axis }
+    };
+    Some((freedom, minimum))
 }
 
-fn visible_limit(motion: &JointMotion, angle: bool, axis: u8) -> bool {
-    match motion {
-        JointMotion::Revolute { .. } => angle && axis == 2,
-        JointMotion::Slider { .. } => !angle && axis == 2,
-        JointMotion::Cylindrical { .. } => axis == 2,
-        JointMotion::Planar { .. } => (angle && axis == 2) || (!angle && axis < 2),
-        JointMotion::PinSlot { .. } => (angle && axis == 2) || (!angle && axis == 0),
-        _ => false,
-    }
+/// Whether a mate with `motion` limits `freedom`. A ball mate limits its cone
+/// angle in place of its rotations.
+fn limits_freedom(motion: &JointMotion, freedom: DriveAxis) -> bool {
+    !matches!(motion, JointMotion::Ball) && motion.leaves(freedom) == Some(true)
 }

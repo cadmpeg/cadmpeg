@@ -779,22 +779,18 @@ fn a_token_scope_decodes_the_curve_cache_it_owns_through_the_scope_type() {
     }
 }
 
-/// The byte-space owned-cache decoder reads the scope, not a raw stream.
+/// A `par_int_cur` whose cache slot is `nullbs` owns no curve, although the
+/// construction it nests stores one.
 #[test]
-fn a_byte_scope_decodes_the_curve_cache_it_owns_through_the_scope_type() {
+fn a_nested_construction_cache_is_not_the_enclosing_scope_cache() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let bytes = scope_with_nested_support(
-            "exact_int_cur",
-            &curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]),
-            &curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]),
-        );
-
-        let scope =
-            crate::nurbs::subtypes::subtype_span(&bytes, 0, int_width).expect("balanced scope");
-        let curve = crate::nurbs::core::decode_owned_curve_cache_at(scope, int_width)
-            .unwrap_or_else(|| panic!("owned curve cache at width {int_width}"));
-
-        assert!((curve.control_points()[1].x - 70.0).abs() < f64::EPSILON);
+        let mut absent = Vec::new();
+        push_ident(&mut absent, "nullbs");
+        let bytes = scope_with_nested_support("par_int_cur", &curve_block(int_width), &absent);
+        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
+        let scope = crate::nurbs::toks::subtype_span(&tokens, 0).expect("balanced scope");
+        assert!(decode_curve_cache(&bytes).is_some());
+        assert!(crate::nurbs::core::owned_curve_cache(scope).is_none());
     }
 }
 

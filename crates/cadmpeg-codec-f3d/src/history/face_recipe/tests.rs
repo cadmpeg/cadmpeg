@@ -911,32 +911,6 @@ fn counted_shell_program_reports_work_exhaustion() {
 }
 
 #[test]
-fn complete_assignment_reassigns_an_earlier_node() {
-    assert!(super::complete_assignment(
-        &[vec![10, 11], vec![10]],
-        &cadmpeg_core::decode::WorkBudget::new(100),
-    )
-    .unwrap());
-}
-
-#[test]
-fn complete_assignment_rejects_a_shared_single_edge() {
-    assert!(!super::complete_assignment(
-        &[vec![10], vec![10]],
-        &cadmpeg_core::decode::WorkBudget::new(100),
-    )
-    .unwrap());
-}
-
-#[test]
-fn complete_assignment_reports_work_exhaustion() {
-    assert!(
-        super::complete_assignment(&[vec![10]], &cadmpeg_core::decode::WorkBudget::new(0),)
-            .is_err()
-    );
-}
-
-#[test]
 fn a_complete_profile_boundary_can_name_one_prior_feature() {
     let topology = tetrahedron_topology();
     let mut operand = four_face_bounded_operand();
@@ -1263,6 +1237,29 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
     );
 }
 
+#[test]
+fn zero_delimits_the_fields_of_a_node_with_an_edge_reference() {
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    // The words after the two faces and the clause count of the first node.
+    for delimiters in [&[7][..], &[9], &[11], &[7, 9, 11]] {
+        let mut operand = mixed_edge_pair_operand(10, 12);
+        for &at in delimiters {
+            assert_eq!(operand.recipe_program[at], -1);
+            operand.recipe_program[at] = 0;
+        }
+        assert_eq!(
+            index
+                .resolve_boundary_program(
+                    &operand,
+                    &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+                )
+                .unwrap(),
+            Some(100),
+            "{delimiters:?}"
+        );
+    }
+}
+
 fn open_two_face_sheet() -> AsmHistoricalTopology {
     crate::test_support::history::triangle_face_topology(
         &[(10, 1, 2), (11, 2, 3), (12, 3, 1), (13, 1, 4), (14, 4, 2)],
@@ -1336,6 +1333,22 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
         index
             .resolve_boundary_program(
                 &valid,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        Some(100)
+    );
+
+    // Zero delimits the face and the clause count of the EdgeFace node.
+    let mut zero = build(11, 12);
+    for at in [7, 9] {
+        assert_eq!(zero.recipe_program[at], -1);
+        zero.recipe_program[at] = 0;
+    }
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &zero,
                 &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
             )
             .unwrap(),

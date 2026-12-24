@@ -6,6 +6,7 @@
 //! selection record (`native`).
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use cadmpeg_core::text::NonBlankString;
@@ -18,6 +19,7 @@ use super::construction::FrameValue;
 use super::dimension::Dimension;
 use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
+use super::ops::sketch::{Planar, SketchEntity};
 use super::refs::{ConfigurationRef, EntityRef, Position};
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
@@ -29,6 +31,8 @@ use crate::scalar::{Angle, FiniteReal, Length};
 use crate::structural_order::StructuralOrd;
 use crate::units::UnitVector3;
 use crate::units::{FinitePoint2, FinitePoint3};
+
+mod edge_witness;
 
 mod sealed {
     pub trait Order {}
@@ -132,6 +136,15 @@ impl<T: Keyed, O: MemberOrder> Members<T, O> {
 }
 
 impl<T, O> Members<T, O> {
+    /// The list of one member.
+    #[must_use]
+    pub fn one(item: T) -> Self {
+        Self {
+            items: vec![item],
+            order: PhantomData,
+        }
+    }
+
     /// The members, in list order.
     #[must_use]
     pub fn as_slice(&self) -> &[T] {
@@ -211,6 +224,16 @@ pub struct Selection<O: MemberOrder> {
 }
 
 impl<O: MemberOrder> Selection<O> {
+    /// A selection of `pick` alone in the state `at`, with no group record.
+    #[must_use]
+    pub fn one(at: Anchor, pick: Picked) -> Self {
+        Self {
+            at,
+            picks: Picks::Named(Members::one(pick)),
+            native: None,
+        }
+    }
+
     /// A selection of the listed `picks` in the state `at`, with no group
     /// record.
     ///
@@ -223,6 +246,42 @@ impl<O: MemberOrder> Selection<O> {
             picks: Picks::Named(Members::new(picks)?),
             native: None,
         })
+    }
+
+    /// The one sketch that every pick lies on: a pick of the sketch, of a
+    /// region of it, or of one of its `entities`. `None` where the picks lie
+    /// on several sketches, and where one is of another kind or names no
+    /// record of `entities`.
+    pub fn sketch<'a>(&'a self, entities: &'a [SketchEntity<Planar>]) -> Option<&'a SketchId> {
+        let Picks::Named(picks) = &self.picks else {
+            return None;
+        };
+        let mut sketches = BTreeSet::new();
+        let mut picked = BTreeSet::new();
+        for pick in picks.as_slice() {
+            match &pick.target {
+                PickTarget::Sketch(sketch)
+                | PickTarget::SketchRegion { sketch, .. }
+                | PickTarget::SketchLoopRegion { sketch, .. } => {
+                    sketches.insert(sketch);
+                }
+                PickTarget::SketchEntity(entity) => {
+                    picked.insert(entity);
+                }
+                _ => return None,
+            }
+        }
+        if !picked.is_empty() {
+            for entity in entities {
+                if picked.remove(&entity.id) {
+                    sketches.insert(&entity.sketch);
+                }
+            }
+        }
+        match sketches.pop_first() {
+            Some(sketch) if picked.is_empty() && sketches.is_empty() => Some(sketch),
+            _ => None,
+        }
     }
 }
 
@@ -458,6 +517,32 @@ struct PickedWire {
     resolution: Option<PickResolution>,
 }
 
+impl Picked {
+    /// A pick of `target` in the definition of the selection's owner, with no
+    /// native name, domain, or cached geometry.
+    #[must_use]
+    pub const fn new(target: PickTarget) -> Self {
+        Self {
+            target,
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        }
+    }
+
+    /// The whole occurrence that `path` reaches from the owner's definition.
+    #[must_use]
+    pub fn component(path: OccurrencePath) -> Self {
+        Self {
+            context: Some(PickContext::Occurrence(path)),
+            ..Self::new(PickTarget::Component)
+        }
+    }
+}
+
 impl From<PickedWire> for Picked {
     fn from(wire: PickedWire) -> Self {
         let PickedWire {
@@ -662,6 +747,46 @@ pub struct DefinitionRef {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct OccurrencePath(pub Vec<PathStep>);
+
+impl OccurrencePath {
+    /// The steps below the instance that `occurrences` reaches, outermost
+    /// first, where this path leads through that instance: none where it
+    /// names the instance itself. The configuration of a step is not read.
+    pub fn past<'a>(
+        &self,
+        occurrences: impl IntoIterator<Item = &'a OccurrenceId>,
+    ) -> Option<&[PathStep]> {
+        let mut steps = self.0.iter();
+        for occurrence in occurrences {
+            match &steps.next()?.occurrence {
+                StepRef::Occurrence(step) if step == occurrence => {}
+                _ => return None,
+            }
+        }
+        Some(steps.as_slice())
+    }
+
+    /// Whether this path names the instance that `occurrences` reaches,
+    /// outermost first.
+    pub fn names<'a>(&self, occurrences: impl IntoIterator<Item = &'a OccurrenceId>) -> bool {
+        self.past(occurrences).is_some_and(<[PathStep]>::is_empty)
+    }
+}
+
+/// The path through occurrences of this document, outermost first, each read
+/// in the configuration it uses.
+impl FromIterator<OccurrenceId> for OccurrencePath {
+    fn from_iter<I: IntoIterator<Item = OccurrenceId>>(path: I) -> Self {
+        Self(
+            path.into_iter()
+                .map(|occurrence| PathStep {
+                    occurrence: StepRef::Occurrence(occurrence),
+                    configuration: None,
+                })
+                .collect(),
+        )
+    }
+}
 
 /// One step of an occurrence path.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

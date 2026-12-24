@@ -1,8 +1,6 @@
 //! Direct face and body edit inputs.
 
-use super::axes::{
-    compact_line_reference_directions, declared_line_reference_directions, without_rounding,
-};
+use super::axes::{line_blocks, without_rounding};
 use super::scalars::{FeatureObjects, LaneObjects};
 use crate::classification::{classify, FeatureClass};
 use crate::records::{indexed_features, FeatureInputLane};
@@ -149,8 +147,9 @@ pub(super) fn move_body_selection_at(payload: &[u8], offset: usize) -> Option<Ve
 pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) {
-    let directions = move_face_directions(histories, lanes);
+    let directions = move_face_directions(histories, lanes, part_version);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -173,10 +172,12 @@ pub(crate) fn enrich_history_move_face_translations(
 }
 
 /// The direction of each Move Face whose direction spec is one line
-/// reference, by its history record.
+/// reference, by its history record. `part_version` selects the line-block
+/// form ([`line_blocks`]).
 pub(crate) fn move_face_directions(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) -> BTreeMap<String, UnitVector3> {
     let mut candidates = BTreeMap::<(usize, usize), Vec<Option<UnitVector3>>>::new();
     for lane in lanes {
@@ -196,33 +197,18 @@ pub(crate) fn move_face_directions(
                         && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
                 })
                 .count();
-            let mut line_refs = lane.classes.iter().filter(|class| {
+            let line_refs = lane.classes.iter().filter(|class| {
                 class.name == "moLineRef_w"
                     && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
             });
-            let line_ref = line_refs.next();
-            if direction_specs != 1 || line_ref.is_none() || line_refs.next().is_some() {
+            if direction_specs != 1 || sole(line_refs).is_none() {
                 candidates.entry(key).or_default().push(None);
                 continue;
             }
-            let Some(line_ref) = line_ref else {
-                continue;
-            };
-            let mut directions =
-                declared_line_reference_directions(&lane.native_payload, line_ref.offset, end);
-            let excluded_handles = std::iter::once(line_ref)
-                .filter_map(|class| usize::try_from(class.offset).ok())
-                .flat_map(|offset| [offset + 136, offset + 144])
-                .collect::<Vec<_>>();
-            let compact = compact_line_reference_directions(
-                &lane.native_payload,
-                start,
-                end,
-                &excluded_handles,
-            );
-            directions.extend(compact);
+            let blocks = line_blocks(&lane.native_payload, start, end, part_version);
             let mut unique = Vec::new();
-            for direction in directions.into_iter().map(without_rounding) {
+            for block in blocks {
+                let direction = without_rounding(block.line.direction);
                 if !unique.contains(&direction) {
                     unique.push(direction);
                 }
@@ -343,7 +329,7 @@ mod tests {
         histories: &mut [FeatureHistory],
         lanes: &[FeatureInputLane],
     ) {
-        enrich_history_move_face_translations(histories, lanes);
+        enrich_history_move_face_translations(histories, lanes, None);
     }
 
     fn move_face_history() -> FeatureHistory {
@@ -411,7 +397,7 @@ mod tests {
             let handle = 160 + index * 160;
             native_payload[handle..handle + 8]
                 .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-            native_payload[handle + 104..handle + 112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+            native_payload[handle + 32..handle + 40].copy_from_slice(&0.01_f64.to_le_bytes());
             for (component, value) in [direction.x, direction.y, direction.z]
                 .into_iter()
                 .enumerate()

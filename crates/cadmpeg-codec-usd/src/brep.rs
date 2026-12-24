@@ -10,6 +10,9 @@ pub(crate) mod primitive;
 mod scale;
 pub(crate) mod solid;
 
+use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
+use cadmpeg_ir::math::Point3;
+
 /// The catalog that a two-part reference selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Catalog {
@@ -212,6 +215,26 @@ pub(crate) struct NurbsCurveRecord<const N: usize> {
     pub(crate) weights: Vec<f64>,
     pub(crate) knots: Vec<f64>,
     pub(crate) form: Form,
+}
+
+impl NurbsCurveRecord<3> {
+    /// Whether every control point lies within `tolerance` of the first.
+    pub(crate) fn collapsed(&self, tolerance: f64) -> bool {
+        side_extent(self.points.iter().copied().map(Point3::from))
+            .is_some_and(|extent| extent <= tolerance)
+    }
+
+    /// Whether this side of a patch and its side `other`, on the same knots,
+    /// are one curve within `tolerance`.
+    pub(crate) fn same_side(&self, other: &Self, tolerance: f64) -> bool {
+        side_gap(self.weighted_points(), other.weighted_points())
+            .is_some_and(|gap| gap <= tolerance)
+    }
+
+    fn weighted_points(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        let points = self.points.iter().copied().map(Point3::from);
+        points.zip(self.weights.iter().copied())
+    }
 }
 
 /// The records of one B-rep.

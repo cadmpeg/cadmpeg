@@ -289,13 +289,16 @@ fn unmappable_negative_cone_pcurve_loss_names_its_face() {
         )
         .expect("negative cone"),
     ));
-    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Harmonic(
-        cadmpeg_ir::geometry::pcurve::HarmonicPcurve::try_new(
+    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
+        cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             cadmpeg_ir::math::Point2::new(0.0, 0.0),
             cadmpeg_ir::math::Point2::new(1.0, 0.0),
             cadmpeg_ir::math::Point2::new(0.0, 1.0),
+            0.0,
+            0.0,
+            0.0,
         )
-        .expect("harmonic pcurve"),
+        .expect("polar harmonic pcurve"),
     );
 
     let (output, report) = written_step(&ir, StepSchema::Ap214);

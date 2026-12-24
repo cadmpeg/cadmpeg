@@ -901,6 +901,57 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (0, 0));
 }
 
+/// A FIN runs along its pcurve from the start of the FIN to its end, whether or
+/// not the use states its interval.
+#[test]
+fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
+
+    for stated in [false, true] {
+        let ir = edge_line_pcurves_cube(stated).expect("the pcurve fixture");
+        let (bytes, _) = write(&ir).unwrap();
+        let decoded = read(&bytes);
+        let model = &decoded.ir().geometry;
+        assert_eq!(
+            pcurve_uses_and_rejections(&decoded),
+            (ir.geometry.coedges.len(), 0)
+        );
+        for (index, coedge) in model.coedges.iter().enumerate() {
+            let use_ = &coedge.pcurves[0];
+            let pcurve = model
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == use_.pcurve)
+                .expect("the read-back pcurve");
+            let [first, last] = use_
+                .parameter_range
+                .map_or([0.0, 1.0], DirectedParameterRange::endpoints);
+            let [start, end] = coedge_ends(decoded.ir(), index).expect("the coedge ends");
+            let expected = match coedge.sense {
+                Sense::Forward => [start, end],
+                Sense::Reversed => [end, start],
+            };
+            for (parameter, expected) in [first, last].into_iter().zip(expected) {
+                let actual = cadmpeg_ir::eval::decode::pcurve_uv(
+                    EvaluationAdmission::Standard,
+                    &pcurve.geometry,
+                    parameter,
+                )
+                .expect("the pcurve has a value")
+                .get();
+                assert!(
+                    (expected.u - actual.u).hypot(expected.v - actual.v) <= POSITION_TOLERANCE,
+                    "stated {stated}, {:?}: {expected:?} {actual:?}",
+                    coedge.id
+                );
+            }
+        }
+    }
+}
+
 /// Whether `report` holds a loss with `code`.
 fn charged(report: &ExportReport, code: XtLossCode) -> bool {
     report.losses.iter().any(|loss| loss.code == code.kind())
@@ -960,6 +1011,35 @@ fn an_edge_on_an_opaque_curve_states_no_curve_and_reads_back() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_face_on_a_cacheless_extrusion_is_omitted_and_the_rest_reads_back() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
+    let omitted = charged_messages(&ir, XtLossCode::WriterFaceOmitted);
+    assert_eq!(omitted.len(), 1);
+    assert!(omitted[0].contains("Extrusion"), "{omitted:?}");
+    let (bytes, _) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.faces.len(), ir.geometry.faces.len() - 1);
+    assert_eq!(model.edges.len(), ir.geometry.edges.len());
+}
+
+#[test]
+fn an_edge_on_a_cacheless_intersection_states_no_curve() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
+    let omitted = charged_messages(&ir, XtLossCode::WriterEdgeCurveOmitted);
+    assert_eq!(omitted.len(), 1);
+    assert!(omitted[0].contains(edge.as_str()), "{omitted:?}");
+    let (bytes, _) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.faces.len(), ir.geometry.faces.len());
+    let curveless = model.edges.iter().filter(|edge| edge.curve().is_none());
+    assert_eq!(curveless.count(), 1);
 }
 
 #[test]

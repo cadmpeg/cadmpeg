@@ -4,10 +4,12 @@
 use super::*;
 use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrusions::AbsentProfileCurves;
+use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
@@ -16,6 +18,7 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use std::collections::BTreeSet;
 
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
@@ -99,9 +102,16 @@ struct Case<'a> {
     second: &'a [Stored],
     /// Whether the region has itself as its one further region.
     further: bool,
+    /// The curves of the exterior loop of each further region.
+    parts: &'a [&'a [Stored]],
     tracked: Vec<TrackedCurve>,
-    /// The curves of the one Sketch loop.
+    /// The curves of the one Sketch loop. Empty when no loop is found.
     profile: &'a [u64],
+    /// The curves that are construction geometry.
+    construction: &'a [u64],
+    /// The ends along the X axis of a cap, 3 high, of the state after the
+    /// Extrude. The state before the Extrude is absent.
+    cap: Option<(f64, f64)>,
     /// Whether the scope has a selection group whose members name no curve.
     group: bool,
     /// Whether another curve of the Sketch has the primary identity of `LEFT`.
@@ -116,8 +126,11 @@ impl Default for Case<'_> {
             loops: &LEFT_REGION,
             second: &[],
             further: false,
+            parts: &[],
             tracked: grown(),
             profile: &[BOTTOM, RIGHT, TOP, LEFT],
+            construction: &[],
+            cap: None,
             group: false,
             twin: false,
         }
@@ -196,6 +209,25 @@ impl Bound {
         assert!(message.contains(lost), "{message}");
     }
 
+    /// The profile is the outline of its picked parts. A second loss names the
+    /// curve `lost`.
+    fn assert_outline(&self, lost: Option<&str>) {
+        assert_eq!(self.outline(), self.curves(&WHOLE));
+        assert!(self.inferred);
+        let codes = self
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        let mut expected = vec![F3dLossCode::FeatureProfilePartsOutlineAssumed.kind()];
+        if let Some(lost) = lost {
+            expected.push(F3dLossCode::FeatureProfileRegionIdentitiesStale.kind());
+            let message = &self.losses.last().unwrap().message;
+            assert!(message.contains(lost), "{message}");
+        }
+        assert_eq!(codes, expected, "{:?}", self.losses);
+    }
+
     /// The region of the one loop of the Sketch.
     fn assert_whole_loop(&self) {
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &self.profile
@@ -238,12 +270,14 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .segments
         .iter()
         .map(|(id, start, end)| {
-            SketchEntity::new(
+            let mut entity = SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
                 sketch_id.clone(),
                 SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
                     .unwrap(),
-            )
+            );
+            entity.construction = case.construction.contains(id);
+            entity
         })
         .collect::<Vec<_>>();
     if case.twin {
@@ -261,22 +295,22 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         native_ref: None,
         frame: crate::design::test_support::sketch_frame(),
         origin: None,
-        profiles: vec![case
-            .profile
-            .iter()
-            .map(|id| SketchEntityUse {
-                entity: neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
-                reversed: false,
+        profiles: Some(case.profile)
+            .filter(|profile| !profile.is_empty())
+            .map(|profile| {
+                profile
+                    .iter()
+                    .map(|id| SketchEntityUse {
+                        entity: neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                        reversed: false,
+                    })
+                    .collect()
             })
-            .collect()],
+            .into_iter()
+            .collect(),
     }];
-    let regions = case
-        .loops
-        .iter()
-        .map(|(outer, entries)| (0, *outer, *entries))
-        .chain((!case.second.is_empty()).then_some((1, true, case.second)))
-        .map(|(region, outer, entries)| {
-            let members = entries
+    let region_loop = |region: u32, outer: bool, entries: &[Stored]| {
+        let members = entries
                 .iter()
                 .map(|(id, reversed, [piece, pieces])| {
                     json!({
@@ -287,16 +321,30 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                     })
                 })
                 .collect::<Vec<_>>();
-            json!({
-                "region_ordinal": region, "member_count_offset": 340, "members": members,
-                "hole": !outer,
-            })
+        json!({
+            "region_ordinal": region, "member_count_offset": 340, "members": members,
+            "hole": !outer,
         })
+    };
+    let regions = case
+        .loops
+        .iter()
+        .map(|(outer, entries)| (0, *outer, *entries))
+        .chain((!case.second.is_empty()).then_some((1, true, case.second)))
+        .map(|(region, outer, entries)| region_loop(region, outer, entries))
         .collect::<Vec<_>>();
     let atomic_regions = if case.further {
         json!([{"region_ordinal": 0, "loop_count_offset": 500, "loops": regions}])
     } else {
-        json!([])
+        let parts = case
+            .parts
+            .iter()
+            .map(|part| {
+                let loops = [region_loop(0, true, part)];
+                json!({"region_ordinal": 0, "loop_count_offset": 500, "loops": loops.to_vec()})
+            })
+            .collect::<Vec<_>>();
+        json!(parts)
     };
     let operand: DesignSketchProfileOperand = json::from_value(json!({
         "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
@@ -310,7 +358,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         }
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: (case.form == Form::Nested).then_some(operand),
@@ -318,6 +366,29 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         })),
         7,
     );
+    let mut histories = Vec::new();
+    if let Some((left, right)) = case.cap {
+        scope
+            .try_edit(|draft| {
+                draft.frame_length = 124;
+                draft.paired_byte_offset = 124;
+                draft.history_state_id = Some(2);
+                draft.previous_history_state_id = Some(1);
+                draft.previous_history_state_id_offset = Some(78);
+            })
+            .unwrap();
+        let mut topology = AsmHistoricalTopology::default();
+        rectangle_cap(&mut topology, 100, left, right);
+        let mut state = crate::test_support::history::linked_state(2, None);
+        state.1 = Some(topology);
+        histories.push(crate::test_support::history::history(
+            "stream:history".into(),
+            0,
+            None,
+            false,
+            vec![state],
+        ));
+    }
     let mut group = group();
     group
         .try_set_members(group.members()[..1].to_vec())
@@ -325,30 +396,36 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     let mut selection = loop_selection(10, 0, &[0], true);
     let mut offset = 588;
+    // `counts` bytes of region counts precede the loop.
+    let mut profile_loop = |counts: u64, outer: bool, entries: &[Stored]| {
+        offset += counts;
+        let entries = entries
+            .iter()
+            .map(|(id, reversed, [piece, pieces])| {
+                let entry = DesignProfileCurveEntry {
+                    primary_id: *id,
+                    primary_id_offset: offset,
+                    secondary_id: secondary(*id),
+                    entry_fields: [u32::from(*reversed), *piece, *pieces],
+                    assumed_kind: None,
+                };
+                offset += 40;
+                entry
+            })
+            .collect();
+        offset += 5;
+        DesignProfileCurveLoop { entries, outer }
+    };
     selection.groups[0].region = case
         .loops
         .iter()
-        .map(|(outer, entries)| {
-            let entries = entries
-                .iter()
-                .map(|(id, reversed, [piece, pieces])| {
-                    let entry = DesignProfileCurveEntry {
-                        primary_id: *id,
-                        primary_id_offset: offset,
-                        secondary_id: secondary(*id),
-                        entry_fields: [u32::from(*reversed), *piece, *pieces],
-                        assumed_kind: None,
-                    };
-                    offset += 40;
-                    entry
-                })
-                .collect();
-            offset += 5;
-            DesignProfileCurveLoop {
-                entries,
-                outer: *outer,
-            }
-        })
+        .map(|(outer, entries)| profile_loop(0, *outer, entries))
+        .collect();
+    selection.groups[0].further = case
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| vec![profile_loop(if index == 0 { 8 } else { 4 }, true, part)])
         .collect();
     selection.identity_end_offset = selection.lists_end().unwrap();
     let selections = [selection];
@@ -367,16 +444,20 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     };
     let mut extrusion =
         crate::test_support::extrusion::new_body(&scope, ProfileRef::Planar(profile));
-    extrusion.absent_curves = Some(AbsentProfileCurves {
-        identities: case
-            .loops
-            .iter()
-            .flat_map(|(_, entries)| entries.iter())
-            .map(|(id, ..)| *id)
-            .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
-            .collect(),
-        tracked: case.tracked,
-    });
+    let identities = case
+        .loops
+        .iter()
+        .flat_map(|(_, entries)| entries.iter())
+        .chain(case.parts.iter().copied().flatten())
+        .map(|(id, ..)| *id)
+        .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
+        .collect::<BTreeSet<_>>();
+    if !identities.is_empty() {
+        extrusion.absent_curves = Some(AbsentProfileCurves {
+            identities,
+            tracked: case.tracked,
+        });
+    }
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
@@ -403,7 +484,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                     entities: &entities,
                     spatial_sketches: &[],
                     spatial_entities: &[],
-                    histories: &[],
+                    histories: &histories,
                     scope_histories: &HashMap::new(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
@@ -942,4 +1023,146 @@ fn a_profile_of_the_whole_sketch_names_the_lost_curve() {
     assert_eq!(bound.codes(), [true]);
     assert!(bound.inferred);
     assert!(bound.losses[0].message.contains("{115}"));
+}
+
+const OUTLINE: [Stored; 4] = [
+    (BOTTOM, false, [1, 1]),
+    (RIGHT, false, [1, 1]),
+    (TOP, false, [1, 1]),
+    (LEFT, false, [1, 1]),
+];
+
+/// The part right of the lost divider, which takes `divider` of it.
+fn right_part(divider: Stored) -> [Stored; 4] {
+    [
+        (BOTTOM, false, [2, 2]),
+        (RIGHT, false, [1, 1]),
+        (TOP, false, [1, 2]),
+        divider,
+    ]
+}
+
+/// The lost divider lies between the two picked parts, so the outline of both
+/// states the area.
+#[test]
+fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind(Case {
+            form,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        });
+        bound.assert_outline(Some("{115}"));
+    }
+}
+
+/// The cap of the state after the Extrude shows the area of the two picked
+/// parts, so the outline adds no assumption.
+#[test]
+fn a_cap_of_the_picked_parts_comes_before_their_outline() {
+    let segments = [
+        (BOTTOM, (0.0, 0.0), (4.0, 0.0)),
+        (RIGHT, (4.0, 0.0), (4.0, 3.0)),
+        (TOP, (4.0, 3.0), (0.0, 3.0)),
+        (LEFT, (0.0, 3.0), (0.0, 0.0)),
+    ];
+    let right = right_part((DIVIDER, true, [1, 1]));
+    for (cap, by_cap) in [(Some((0.0, 4.0)), true), (None, false)] {
+        let bound = bind(Case {
+            segments: &segments,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            cap,
+            ..Case::default()
+        });
+        let holds = |code: F3dLossCode| bound.losses.iter().any(|loss| loss.code == code.kind());
+        assert_eq!(bound.outline(), bound.curves(&WHOLE));
+        assert_eq!(
+            holds(F3dLossCode::FeatureProfileAfterStateCapAssumed),
+            by_cap,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            holds(F3dLossCode::FeatureProfilePartsOutlineAssumed),
+            !by_cap,
+            "{:?}",
+            bound.losses
+        );
+    }
+}
+
+/// The line between the two picked parts was moved, so their stored pieces do
+/// not close. Every curve is held, and the outline states the area.
+#[test]
+fn a_moved_curve_between_two_picked_parts_leaves_their_outline() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((DIVIDER, (30.0, 0.0), (30.0, 10.0)));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind(Case {
+            form,
+            segments: &segments,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        });
+        bound.assert_outline(None);
+    }
+}
+
+/// The line between the two picked parts is construction geometry now.
+#[test]
+fn a_construction_curve_between_two_picked_parts_leaves_their_outline() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((DIVIDER, (8.0, 0.0), (8.0, 10.0)));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind(Case {
+            form,
+            segments: &segments,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            construction: &[DIVIDER],
+            ..Case::default()
+        });
+        bound.assert_outline(None);
+    }
+}
+
+/// A lost curve that only one part lists, or lists with another piece or in the
+/// same direction, can bound the area.
+#[test]
+fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
+    let same_way = right_part((DIVIDER, false, [1, 1]));
+    let other_piece = right_part((DIVIDER, true, [1, 2]));
+    let other_curve = right_part((SECOND, true, [1, 1]));
+    for parts in [
+        &[&LEFT_PART[..]][..],
+        &[&LEFT_PART[..], &same_way[..]][..],
+        &[&LEFT_PART[..], &other_piece[..]][..],
+        &[&LEFT_PART[..], &other_curve[..]][..],
+    ] {
+        for form in [Form::Nested, Form::CurveSelection] {
+            bind(Case {
+                form,
+                loops: &[(true, &OUTLINE)],
+                parts,
+                tracked: Vec::new(),
+                profile: &[],
+                ..Case::default()
+            })
+            .assert_native();
+        }
+    }
 }

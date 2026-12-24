@@ -4,10 +4,9 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use cadmpeg_core::decode::Forked;
-use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
@@ -115,19 +114,10 @@ pub(crate) fn run<T: Sync, R: Send>(
             .into_iter()
             .map(Pending::Forked)
             .collect(),
-        EvaluationAdmission::Standard => {
-            let standard = |at: usize| run(EvaluationAdmission::Standard, &items[at]);
-            let Ordered {
-                mut serial,
-                parallel,
-            } = Schedule {
-                serial_span: Duration::ZERO,
-                ..schedule
-            }
-            .ordered(items.len(), standard, || Some(()), |(), at| standard(at));
-            serial.extend(parallel);
-            serial.into_iter().map(Pending::Free).collect()
-        }
+        EvaluationAdmission::Standard => Schedule::at_once(schedule.workers)
+            .map(items.len(), |at| {
+                Pending::Free(run(EvaluationAdmission::Standard, &items[at]))
+            }),
         _ => Vec::new(),
     }
 }

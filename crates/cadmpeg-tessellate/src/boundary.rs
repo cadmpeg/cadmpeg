@@ -10,11 +10,14 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::edge_range::{conic_angle, forward_range, model_curve_period, whole_range};
+use cadmpeg_ir::eval::edge_range::{
+    conic_angle, forward_range, model_curve_period, seam_allowance, whole_range,
+};
 use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
@@ -298,7 +301,7 @@ impl Sampler<'_, '_> {
             parameter(end, "end")?
         };
         Ok(period
-            .and_then(|period| forward_range([first, last], period, 0.0))
+            .and_then(|period| forward_range([first, last], period, seam_allowance(period)))
             .unwrap_or([first, last]))
     }
 
@@ -685,6 +688,8 @@ pub(crate) fn trace<'ir>(
             closure = snapped;
         }
     }
+    // A move by whole periods parts the coedges that meet at a pole.
+    span_degenerate(carrier, &mut traced)?;
     Ok(TracedLoop {
         coedges: traced,
         closure,
@@ -755,7 +760,7 @@ fn junction_closure(
     let mut snapped = [0.0; 2];
     for axis in 0..2 {
         if let Some(period) = periods[axis] {
-            snapped[axis] = (closure[axis] / period).round() * period;
+            snapped[axis] = whole_periods(closure[axis], period);
         }
         let gap = closure[axis] - snapped[axis];
         if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[1 - axis]) {
@@ -892,14 +897,20 @@ fn open_at_pole(
         .iter()
         .flat_map(|coedge| coedge.uv.iter().copied())
         .collect();
+    if bounded_area(&polygon).is_some() {
+        return Ok(());
+    }
+    shift_at_pole(carrier, traced, left)
+}
+
+/// The signed area of `polygon`, `None` where it is zero to within rounding.
+fn bounded_area(polygon: &[Uv]) -> Option<f64> {
     let extent = polygon
         .iter()
         .flat_map(|uv| uv.iter().map(|value| value.abs()))
         .fold(1.0, f64::max);
-    if crate::plane::signed_area(&polygon).abs() > ZERO_AREA_RATIO * extent * extent {
-        return Ok(());
-    }
-    shift_at_pole(carrier, traced, left)
+    let area = crate::plane::signed_area(polygon);
+    (area.abs() > ZERO_AREA_RATIO * extent * extent).then_some(area)
 }
 
 /// Moves the coedges after the first pole junction of a periodic parameter
@@ -934,8 +945,7 @@ fn shift_at_pole(
                         })
                     })
                     .collect();
-                let area = crate::plane::signed_area(&shifted);
-                if (area > 0.0) == left && area != 0.0 {
+                if bounded_area(&shifted).is_some_and(|area| (area > 0.0) == left) {
                     for coedge in &mut traced[at..] {
                         for uv in &mut coedge.uv {
                             uv[axis] += sign * period;
@@ -1079,7 +1089,12 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             }
         }
     }
-    // A degenerate coedge runs between the ends of its neighbours.
+    span_degenerate(carrier, traced)
+}
+
+/// Runs each degenerate coedge between the ends of its neighbours, along the
+/// side of the domain that is one point of the surface.
+fn span_degenerate(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Refusal> {
     let count = traced.len();
     for at in 0..count {
         if !traced[at].degenerate {
@@ -1089,11 +1104,15 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
         let after = traced[(at + 1) % count].uv.first().copied();
         let coedge = &mut traced[at];
         if let (Some(before), Some(after)) = (before, after) {
-            let start = coedge.uv.first().copied().unwrap_or(before);
-            coedge.uv = vec![
-                [before[0], carrier.nearest_branch(1, start[1], before[1])],
-                [after[0], carrier.nearest_branch(1, start[1], after[1])],
-            ];
+            let place = coedge.uv.first().copied().unwrap_or(before);
+            let along_v = carrier.singular(place, 1)? && !carrier.singular(place, 0)?;
+            let across = usize::from(!along_v);
+            coedge.uv = [before, after]
+                .map(|mut end| {
+                    end[across] = carrier.nearest_branch(across, place[across], end[across]);
+                    end
+                })
+                .to_vec();
             let point = coedge.points.first().copied();
             if let Some(point) = point {
                 coedge.points = vec![point, point];
