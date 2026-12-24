@@ -599,11 +599,15 @@ impl Curve {
 
 impl<'a> Graph<'a> {
     /// The graph of the pieces of `arrangement`, the edge of each piece of
-    /// each curve, and the joints of the ends of each curve.
+    /// each curve, and the joints of the ends of each curve. A curve with a
+    /// crossing that is not found has no piece.
     fn new(arrangement: &'a Arrangement) -> Projected<(Self, Pieces)> {
         let mut found = Vec::new();
         let near = arrangement.near;
         for (at, curve) in arrangement.curves.iter().enumerate() {
+            if arrangement.known_cuts(at).lost {
+                continue;
+            }
             for piece in arrangement.pieces(at)? {
                 if found.len() >= MAX_SKETCH_PIECES {
                     return Err("the sketch holds more pieces of curves than faces are made from");
@@ -866,7 +870,8 @@ impl Sketch {
 
 impl Arrangement {
     /// The faces that the curves that are read bound, and their pieces
-    /// among those curves. A curve that is not read may divide a face.
+    /// among those curves. A curve that is not read, or that has a crossing
+    /// that is not found, may divide a face.
     ///
     /// # Errors
     ///
@@ -898,7 +903,7 @@ impl Arrangement {
     /// all others.
     pub fn whole_loops(&self) -> Option<Vec<WholeLoop<'_>>> {
         let faces = self.faces().ok()?.faces();
-        if !self.unread.is_empty() || (0..self.curves.len()).any(|at| self.known_cuts(at).lost) {
+        if !self.unread.is_empty() {
             return None;
         }
         let mut loop_of = BTreeMap::new();

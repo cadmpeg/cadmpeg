@@ -6,9 +6,7 @@ use super::{
     ProfileGeometryWork,
 };
 use crate::design::sketches::SketchEntity;
-
-/// The least distance in millimetres at which two curves meet.
-const EPS_CUT_MM: f64 = 1.0e-5;
+use cadmpeg_ir::design::regions::EPS_CUT_MM;
 
 /// Whether each of `curves`, which are not construction geometry, meets none
 /// of the others. A curve on the same line or circle does not count as met.

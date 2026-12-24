@@ -829,6 +829,63 @@ fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     }
 }
 
+/// The curve v = u * u / 10 from u = -50 to u = 50, `apart` too low at its
+/// start and too high at its end, and by u * u * u between them.
+fn bend(key: &str, apart: f64) -> SketchEntity<Planar> {
+    let poles = [
+        (-50.0, 250.0 - apart),
+        (-50.0 / 3.0, -250.0 / 3.0 + apart),
+        (50.0 / 3.0, -250.0 / 3.0 - apart),
+        (50.0, 250.0 + apart),
+    ];
+    entity(
+        key,
+        PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                poles.map(|at| point(at).get()).to_vec(),
+                None,
+                false,
+            )
+            .expect("curve"),
+        ),
+    )
+}
+
+#[test]
+fn a_curve_with_a_crossing_that_is_not_found_is_picked_in_no_way() {
+    let square = ["s", "e", "n", "w"];
+    let mut drawn = rectangle("", (100.0, 0.0), (110.0, 10.0));
+    drawn.extend([
+        bend("bend", 0.0),
+        line("lid", (50.0, 250.0), (-50.0, 250.0)),
+    ]);
+    let cap = [("bend", None), ("lid", None)];
+    let picks = [
+        entities(&["bend", "lid"]),
+        profile(vec![region(&cap, &[])]),
+        whole(),
+    ];
+    let found = arrange(&drawn);
+    for pick in &picks {
+        assert!(taken(&found, pick).is_ok_and(|regions| !regions.is_empty()));
+    }
+    assert!(found.whole_loops().is_some());
+    // The other curve runs within the tolerance for the 20 mm about u = 0.
+    drawn.push(bend("beside", 1.0e-3));
+    let lost = arrange(&drawn);
+    for pick in &picks {
+        assert_eq!(taken(&lost, pick), Err(UNREAD_CURVE));
+    }
+    assert_eq!(lost.borders(&entity_id("bend")), Err(UNREAD_CURVE));
+    assert_eq!(lost.whole_loops(), None);
+    assert_eq!(
+        taken(&lost, &entities(&square)),
+        Ok(vec![vec![row(&["e", "n", "w", "s"], &[])]])
+    );
+}
+
 #[test]
 fn an_unread_curve_refuses_the_pieces_it_may_cut() {
     let left = [

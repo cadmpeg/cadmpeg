@@ -2,6 +2,8 @@
 //! The closed loops of curves that share end records.
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::UnitVector2;
 
@@ -62,12 +64,28 @@ fn test_ellipse_arc() -> PlanarCurve {
     }
 }
 
+fn test_open_spline() -> PlanarCurve {
+    let poles = [(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)];
+    PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            poles.map(|(u, v)| Point2::new(u, v)).to_vec(),
+            None,
+            false,
+        )
+        .expect("spline"),
+    )
+}
+
 #[test]
-fn an_ellipse_piece_and_its_chord_form_a_profile_loop() {
-    assert_eq!(
-        loops_of(&[(test_line(), ["a", "b"]), (test_ellipse_arc(), ["a", "b"])]),
-        [[(0, false), (1, true)]]
-    );
+fn an_ellipse_piece_or_a_spline_and_its_chord_form_a_profile_loop() {
+    for bent in [test_ellipse_arc(), test_open_spline()] {
+        assert_eq!(
+            loops_of(&[(test_line(), ["a", "b"]), (bent, ["a", "b"])]),
+            [[(0, false), (1, true)]]
+        );
+    }
     assert!(loops_of(&[(test_line(), ["a", "b"]), (test_line(), ["b", "a"])]).is_empty());
 }
 

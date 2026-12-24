@@ -942,21 +942,21 @@ fn nearest_fractions(left: (Point2, Point2), right: (Point2, Point2)) -> ([f64; 
     let (along, across) = (to(left.0, left.1), to(right.0, right.1));
     let between = to(left.0, right.0);
     let turn = cross(along, across);
+    // Rounding alone can cross two chords of one line, but not at one point.
     let met = [across, along].map(|chord| cross(between, chord) / turn);
-    if met.iter().all(|fraction| (0.0..=1.0).contains(fraction)) {
-        return (met, 0.0);
-    }
+    let crossed = met.iter().all(|at| (0.0..=1.0).contains(at));
     [
         [0.0, nearest_fraction(left.0, right)],
         [1.0, nearest_fraction(left.1, right)],
         [nearest_fraction(right.0, left), 0.0],
         [nearest_fraction(right.1, left), 1.0],
     ]
+    .into_iter()
+    .chain(crossed.then_some(met))
     .map(|at| {
         let gap = distance(on_chord(left, at[0]), on_chord(right, at[1]));
         (at, gap)
     })
-    .into_iter()
     .fold(([0.0; 2], f64::INFINITY), |found, next| {
         if next.1 < found.1 {
             next

@@ -32,8 +32,9 @@ pub use faces::{Face, FaceUse, Faces, WholeLoop};
 /// A mapping, or the reason it is refused.
 type Projected<T> = Result<T, &'static str>;
 
-/// The least [`Nearness::cut`], in millimetres: one kernel linear tolerance.
-const EPS_CUT_MM: f64 = 1.0e-5;
+/// The least distance in millimetres at which a point is off a curve: one
+/// kernel linear tolerance.
+pub const EPS_CUT_MM: f64 = 1.0e-5;
 /// Sine of the angle between two lines below which they have no single
 /// crossing. Their overlap is found by the ends of the lines.
 const EPS_PARALLEL_SINE: f64 = 1.0e-12;
@@ -1329,13 +1330,15 @@ impl Arrangement {
         Ok(pieces[start..end].to_vec())
     }
 
-    /// The curve of a boundary entity, by position in the curve list.
+    /// The curve of a boundary entity, by position in the curve list. A curve
+    /// with a crossing that is not found has no known pieces, as one that is
+    /// not read.
     fn slot(&self, entity: &SketchEntityId) -> Projected<usize> {
         match self.slots.get(entity) {
-            Some(Slot::Curve(index)) => Ok(*index),
+            Some(Slot::Curve(index)) if !self.known_cuts(*index).lost => Ok(*index),
             Some(Slot::Construction) => Err("a boundary use names a construction entity"),
             Some(Slot::Point) => Err("a boundary use names a point"),
-            Some(Slot::Unread) => Err(UNREAD_CURVE),
+            Some(Slot::Curve(_) | Slot::Unread) => Err(UNREAD_CURVE),
             None => Err("a boundary use names an entity outside its sketch"),
         }
     }

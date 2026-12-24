@@ -1240,6 +1240,12 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
 /// curves up.
 fn first_free_loops(ends: &[[&str; 2]], part: Vec<usize>) -> Vec<Vec<Link>> {
     let mut left = part.into_iter().collect::<BTreeSet<_>>();
+    let mut beside = HashMap::<&str, Vec<usize>>::new();
+    for curve in &left {
+        for end in ends[*curve] {
+            beside.entry(end).or_default().push(*curve);
+        }
+    }
     let mut loops = Vec::new();
     while let Some(first) = left.pop_first() {
         let [start, mut at] = ends[first];
@@ -1248,10 +1254,10 @@ fn first_free_loops(ends: &[[&str; 2]], part: Vec<usize>) -> Vec<Vec<Link>> {
             reversed: false,
         }];
         while at != start {
-            let Some(curve) = left
+            let Some(curve) = beside[at]
                 .iter()
                 .copied()
-                .find(|curve| ends[*curve].contains(&at))
+                .find(|curve| left.contains(curve))
             else {
                 break;
             };

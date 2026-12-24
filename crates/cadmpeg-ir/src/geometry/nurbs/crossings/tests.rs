@@ -214,6 +214,39 @@ fn curves_that_cross_at_a_small_angle_meet_once() {
 }
 
 #[test]
+fn a_line_that_goes_on_from_a_straight_curve_meets_it_at_the_joint() {
+    let straight = |ends: [(f64, f64); 2]| curve(1, &[0.0, 0.0, 1.0, 1.0], &ends, None);
+    let both_ways = |[from, to]: [(f64, f64); 2]| [[from, to], [to, from]];
+    let steps = (1..=10_i32).flat_map(|joint| (joint + 1..=11).map(move |end| (joint, end)));
+    let steps = steps.collect::<Vec<_>>();
+    for (u, v) in (1..=5_i32).flat_map(|u| (1..=11_i32).map(move |v| (u, v))) {
+        // The same point by two roundings.
+        let by_tenth = |step: i32| (f64::from(step * u) / 10.0, f64::from(step * v) / 10.0);
+        let by_step = |step: i32| {
+            (
+                f64::from(step) * by_tenth(1).0,
+                f64::from(step) * by_tenth(1).1,
+            )
+        };
+        for &(joint, end) in &steps {
+            for before in both_ways([(0.0, 0.0), by_tenth(joint)]).map(straight) {
+                for after in [
+                    [by_tenth(joint), by_tenth(end)],
+                    [by_step(joint), by_step(end)],
+                ]
+                .into_iter()
+                .flat_map(both_ways)
+                {
+                    let after = line(after[0], after[1]);
+                    assert_points(meet(&before, &after), &[by_tenth(joint)]);
+                    assert_points(meet(&after, &before), &[by_tenth(joint)]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn curves_that_touch_meet_once() {
     let large = arc((0.0, 0.0), 5.0, [0.0, TAU]);
     for (center, radius) in [((0.0, 1.0), 4.0), ((0.0, 9.0), 4.0)] {
