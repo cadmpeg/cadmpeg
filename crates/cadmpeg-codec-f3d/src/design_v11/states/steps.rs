@@ -461,6 +461,10 @@ impl Sink for Stepper<'_, '_> {
         }
     }
 
+    fn supports_compaction(&self) -> bool {
+        !self.stopped() && !self.targets.is_empty()
+    }
+
     fn step_compactor<'a>(
         &'a self,
         walk_wants: &[&'a Want],

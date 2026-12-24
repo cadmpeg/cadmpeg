@@ -3679,7 +3679,6 @@ impl<'r> Reader<'r, '_> {
                 max_inflight_weight: Some(NORMAL_WINDOW),
             }
             .with_heavy_weight(u64_from_index(HEAVY_BYTES));
-            options.max_heavy_concurrent = 1;
 
             let mut heavy_indices = Vec::new();
             let mut normal_indices = Vec::new();
@@ -3690,6 +3689,15 @@ impl<'r> Reader<'r, '_> {
                     normal_indices.push(i);
                 }
             }
+            let heavy_total_bytes: usize =
+                heavy_indices.iter().map(|&i| histories[i].blob.len()).sum();
+            let heavy_concurrent = if heavy_indices.len() >= 2 && heavy_total_bytes <= (64 << 20) {
+                2
+            } else {
+                1
+            };
+            options.max_heavy_concurrent = heavy_concurrent;
+            let heavy_inner_workers = (outer_workers / heavy_concurrent).max(1);
             let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
 
             if use_heavy_first {
@@ -3725,7 +3733,7 @@ impl<'r> Reader<'r, '_> {
                             index,
                             Reach(heavy_shared.load(Relaxed)),
                             Some(&heavy_shared),
-                            outer_workers,
+                            heavy_inner_workers,
                         )
                         .ok()?;
                         if reader.work.exhausted() || revision.exhausted() {
@@ -3900,7 +3908,7 @@ impl<'r> Reader<'r, '_> {
                                 Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
                             let active = active_outer.load(Relaxed).max(1);
                             let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
-                                outer_workers
+                                heavy_inner_workers
                             } else if active < outer_workers && end - start < outer_workers {
                                 (outer_workers / active).clamp(1, 4)
                             } else {
