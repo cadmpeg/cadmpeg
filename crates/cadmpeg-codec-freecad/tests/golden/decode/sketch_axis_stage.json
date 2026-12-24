@@ -2084,12 +2084,12 @@
                           "kind": "span",
                           "value": {
                             "count": {
-                              "kind": "literal",
-                              "value": 2
+                              "kind": "parameter",
+                              "value": "fcstd:design:parameter#MultiStage:Occurrences"
                             },
                             "span": {
-                              "kind": "literal",
-                              "value": 6.0
+                              "kind": "parameter",
+                              "value": "fcstd:design:parameter#MultiStage:Length"
                             }
                           }
                         }
@@ -3106,6 +3106,216 @@
           "value": {
             "kind": "number",
             "value": 15.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "6[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#MultiStage:Length",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "MultiStage.Length",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#MultiStage:Length",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Multi"
+          },
+          "position": 7,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 6.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "100[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#MultiStage:Length2",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "MultiStage.Length2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#MultiStage:Length2",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Multi"
+          },
+          "position": 8,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 100.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "2"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#MultiStage:Occurrences",
+          "kind": {
+            "kind": "integer"
+          },
+          "name": "MultiStage.Occurrences",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#MultiStage:Occurrences",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Multi"
+          },
+          "position": 11,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "integer",
+            "value": 2
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "1"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#MultiStage:Occurrences2",
+          "kind": {
+            "kind": "integer"
+          },
+          "name": "MultiStage.Occurrences2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#MultiStage:Occurrences2",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Multi"
+          },
+          "position": 12,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "integer",
+            "value": 1
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "6[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#MultiStage:Offset",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "MultiStage.Offset",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#MultiStage:Offset",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Multi"
+          },
+          "position": 13,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 6.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#MultiStage:Offset2",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "MultiStage.Offset2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#MultiStage:Offset2",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Multi"
+          },
+          "position": 14,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
           }
         }
       ],
@@ -7354,92 +7564,7 @@
       },
       "kind": "classified"
     },
-    "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "parameter.stage-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:parameter#MultiStage:Length: composite pattern stage parameter is not stated in design",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "parameter.stage-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:parameter#MultiStage:Length2: composite pattern stage parameter is not stated in design",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "parameter.stage-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:parameter#MultiStage:Occurrences: composite pattern stage parameter is not stated in design",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "parameter.stage-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:parameter#MultiStage:Occurrences2: composite pattern stage parameter is not stated in design",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "parameter.stage-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:parameter#MultiStage:Offset: composite pattern stage parameter is not stated in design",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "parameter.stage-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:parameter#MultiStage:Offset2: composite pattern stage parameter is not stated in design",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.operand-not-transferred",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:design:feature#Multi: composite stage parameter relationships has no complete design projection",
-        "severity": "warning"
-      }
-    ],
+    "losses": [],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",
