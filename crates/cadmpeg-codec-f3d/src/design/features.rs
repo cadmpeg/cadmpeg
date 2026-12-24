@@ -227,7 +227,10 @@ pub(crate) fn composed_name_loss(scope: &DesignParameterScope, name: &str) -> Lo
 /// Whether the feature of `scope` is suppressed.
 pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
-        losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
+        losses.extend(flags.assumption_notes(
+            &format!("scope {}", scope.id),
+            scope.commits_no_history_state(),
+        ));
     }
     scope
         .stated_suppression()

@@ -238,6 +238,29 @@ fn face_id_list_builds_persistent_words_and_checks_own_width() {
     assert_eq!(super::face_id_list("moUnknown_c", 20, 1, &[]), None);
 }
 
+/// The code and the count of own words of the classes of bent, drafted, blended and side faces.
+#[test]
+fn an_identity_class_gives_its_code_and_takes_its_own_words() {
+    for (class, code, words) in [
+        ("moBendEndSurfIdRep_c", 39, 2),
+        ("moRadiateSurfIdRep_c", 44, 2),
+        ("moThinClosingSurfIdRep_c", 47, 2),
+        ("moUnBendSurfIdRep_c", 48, 2),
+        ("moDraftSurfIdRep_c", 70, 1),
+        ("moFaceBlendSurfIdRep_c", 71, 1),
+        ("moSideFace3IntSurfIdRep_c", 82, 3),
+        ("moMoldPartingGeomSurfIdRep_c", 86, 2),
+        ("moNetSideSurfIdRep_c", 100, 2),
+        ("moPenetratedFace3IntSurfIdRep_c", 101, 3),
+    ] {
+        let own = [3, 0, 0, 0].repeat(words);
+        let mut list = vec![code, 20, 7, 0];
+        list.resize(4 + words, 3);
+        assert_eq!(super::face_id_list(class, 20, 7, &own), Some(list));
+        assert_eq!(super::face_id_list(class, 20, 7, &own[1..]), None);
+    }
+}
+
 #[test]
 fn a_wrapper_list_holds_its_own_words_before_the_wrapped_list() {
     let inner = [36, 47, 5, 0];

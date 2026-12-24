@@ -8,8 +8,8 @@ use super::point_direction::{
 use crate::bytes::finite_reals_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
+use crate::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
-use crate::design::decode::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::hole;
 use crate::records::feature::hole::DesignHoleConstruction;

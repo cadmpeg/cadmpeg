@@ -227,6 +227,36 @@ fn assumed_helix_axes_are_charged() {
 }
 
 #[test]
+fn curves_that_the_document_lacks_are_charged() {
+    let body = face_body("mystery");
+    let payload = part(&body, &body);
+    let (mut bodies, losses) = classified(&payload);
+    let brep = bodies.brep.as_mut().unwrap();
+    brep.approximated_procedural_curve_edges.push(
+        cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+            edge: cadmpeg_ir::ids::EdgeId::try_from("ironcad:brep:edge#7").unwrap(),
+            record_index: 7,
+            max_residual: 2.5e-4,
+        },
+    );
+    let stats = &mut brep.stats;
+    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
+    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
+    stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+    let decoded = transferred(&payload, bodies, losses);
+    for code in [
+        IronCadLossCode::CurveUndecoded,
+        IronCadLossCode::CurveApproximated,
+        IronCadLossCode::PcurveUndecoded,
+        IronCadLossCode::UseCurveIntervalInvalid,
+    ] {
+        assert_eq!(count(&decoded.body.losses, code), 1);
+    }
+}
+
+#[test]
 fn part_records_that_do_not_match_the_part_results_are_unbound() {
     let payload = plane_face_body();
     let arena = DecodeArena::new();

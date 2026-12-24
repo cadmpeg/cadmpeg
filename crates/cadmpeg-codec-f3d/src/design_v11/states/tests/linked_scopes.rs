@@ -134,7 +134,7 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
         ]);
         let mut entry = entry(bound(0, 1, None));
         entry.kind = own;
-        linked(&tails, &entry, &items, &HashMap::new(), &histories)
+        linked(&tails, &entry, &items, &HashMap::new(), &histories).unwrap_or_default()
     };
     let states = |changed| states_of(Kind::NoState, changed);
     let first = (100, bound(0, 3, Some(2)));
@@ -198,7 +198,7 @@ fn a_part_belongs_to_the_linked_item_that_changes_its_history() {
         &STATES,
     );
     let histories = histories(&STATES);
-    let parts_of = |at: usize| linked(&tails, &entries[at], &items, &linking, &histories);
+    let parts_of = |at: usize| linked(&tails, &entries[at], &items, &linking, &histories).unwrap();
     assert_eq!(parts_of(1), [(100, bound(0, 3, Some(2)))]);
     assert_eq!(parts_of(2), [(101, bound(1, 8, Some(7)))]);
 }

@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{evaluate, Value};
+use cadmpeg_ir::design::edit::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::expr::{
     self as expr, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
@@ -67,9 +67,6 @@ const REPEAT: u16 = 0x8000;
 /// A later relation's side token is the relation token plus this.
 const SIDE_AFTER_RELATION: u16 = 2;
 
-/// The relative tolerance of a cache that is neither a length nor an angle
-/// (part 10, Caches).
-const RELATIVE: f64 = 1e-9;
 /// Millimetres in a metre: the manager stores a length in metres.
 const MM_PER_M: f64 = 1000.0;
 /// The relative difference within which a cache is the value the manager
@@ -419,13 +416,12 @@ pub(super) fn results(
                 }) =>
                 {
                     let (number, _) = value(&number)?;
-                    let (_, scale) = super::parameters::canonical(linking.length_unit?)?;
+                    let (scale, _) = linking.length_unit?.canonical();
                     number * scale / MM_PER_M
                 }
                 _ => return None,
             };
-            ((gives - metres).abs() <= STORED_RELATIVE * gives.abs().max(metres.abs()))
-                .then(|| target.id.clone())
+            same_number(gives, metres).then(|| target.id.clone())
         })
         .collect()
 }
@@ -584,7 +580,7 @@ pub(super) fn link(parameters: &mut Vec<DesignParameter>, linking: &Linking<'_>)
 /// tree the unit-blind rule of §5.13 gives the text, where that tree types
 /// and is one reference, which translates exactly, or the document's caches
 /// agree with its evaluation (Rule H1). Each other parameter keeps its text
-/// as one `Text` token; the returned notes name it by reason.
+/// and its unplaced reference; the returned notes name it by reason.
 pub(super) fn bare_references(
     parameters: &mut [DesignParameter],
     bare: &[ParameterId],
@@ -620,8 +616,8 @@ pub(super) fn bare_references(
         .map(|(why, named)| {
             SldprtLossCode::DesignParameterReferenceAsText.note(format!(
                 "{} parameters whose text is one reference to a parameter whose kind differs or \
-                 is not read hold the text as one `Text` token and state no dependency on the \
-                 parameter it names, because {}: {named}",
+                 is not read hold the text as one `Text` token and the reference as unplaced, \
+                 because {}: {named}",
                 named.count(),
                 why.reason()
             ))
@@ -825,10 +821,13 @@ fn mint(
                 (
                     ValueKind::Quantity(Quantity::REAL),
                     tree.map_or_else(
-                        || Expression::Source {
-                            dialect: ExpressionDialect::SolidWorks,
-                            tokens: vec![ExpressionToken::Text(line.expression.clone())],
-                            unplaced: Vec::new(),
+                        || {
+                            Expression::source(
+                                ExpressionDialect::SolidWorks,
+                                &line.expression,
+                                [],
+                                [],
+                            )
                         },
                         |tree| Expression::Neutral(Neutral(tree)),
                     ),
@@ -1007,41 +1006,24 @@ fn expression(
     }
 }
 
-/// The line's expression as `Source` tokens, each name that resolves a
-/// reference. A token list with no text, a bare reference, is the whole text
-/// as one `Text` token: a `Source` expression holds a `Text` token (part 10).
+/// The line's expression as source text, each name that resolves a
+/// reference.
 fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Expression {
-    let mut tokens = Vec::new();
+    let mut text = String::new();
+    let mut placed = Vec::new();
     for segment in &line.segments {
         match segment {
-            Segment::Name(name) => match names.resolve(name) {
-                Some(index) => {
-                    tokens.push(ExpressionToken::Reference(reference(&parameters[index])));
+            Segment::Name(name) => {
+                let start = text.len();
+                text.push_str(&line::quoted(name));
+                if let Some(index) = names.resolve(name) {
+                    placed.push((start..text.len(), reference(&parameters[index])));
                 }
-                None => push_text(&mut tokens, &line::quoted(name)),
-            },
-            Segment::Text(text) => push_text(&mut tokens, text),
+            }
+            Segment::Text(part) => text.push_str(part),
         }
     }
-    if !tokens
-        .iter()
-        .any(|token| matches!(token, ExpressionToken::Text(_)))
-    {
-        tokens = vec![ExpressionToken::Text(line.expression.clone())];
-    }
-    Expression::Source {
-        dialect: ExpressionDialect::SolidWorks,
-        tokens,
-        unplaced: Vec::new(),
-    }
-}
-
-fn push_text(tokens: &mut Vec<ExpressionToken<ParameterRef>>, text: &str) {
-    if let Some(ExpressionToken::Text(last)) = tokens.last_mut() {
-        last.push_str(text);
-    } else {
-        tokens.push(ExpressionToken::Text(text.to_owned()));
-    }
+    Expression::source(ExpressionDialect::SolidWorks, &text, placed, [])
 }
 
 fn reference(parameter: &DesignParameter) -> ParameterRef {
@@ -1093,7 +1075,7 @@ fn test(
         return Test::Unconfirmed;
     }
     match evaluated(parameters, tree, reads) {
-        Some(evaluated) if agree(&evaluated, &target_cache, tolerances) => Test::Agrees,
+        Some(evaluated) if evaluated.agrees(&target_cache, tolerances, false) => Test::Agrees,
         Some(_) | None => Test::Disagrees,
     }
 }
@@ -1133,50 +1115,12 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
         Quantity::ANGLE | Quantity::REAL => cache,
         _ => return false,
     };
-    (cache - value).abs() <= STORED_RELATIVE * cache.abs().max(value.abs())
+    same_number(cache, value)
 }
 
 /// A parameter's cache as an expression value of its kind.
 fn cached(parameter: &DesignParameter) -> Option<Value> {
-    match (parameter.kind.as_ref()?, parameter.value.as_ref()?) {
-        (ValueKind::Quantity(quantity), ParameterValue::Number(value)) => Some(Value::Number {
-            value: *value,
-            quantity: *quantity,
-        }),
-        (ValueKind::Integer, ParameterValue::Integer(value)) => Some(Value::Number {
-            value: FiniteReal::new(cadmpeg_core::convert::f64_from_i64(*value)?)?,
-            quantity: Quantity::REAL,
-        }),
-        _ => None,
-    }
-}
-
-/// Whether two values agree: a length within the linear tolerance, an angle
-/// within the angular tolerance, another number within a relative 1e-9.
-fn agree(left: &Value, right: &Value, tolerances: &Tolerances) -> bool {
-    let (
-        Value::Number {
-            value: a,
-            quantity: q,
-        },
-        Value::Number {
-            value: b,
-            quantity: r,
-        },
-    ) = (left, right)
-    else {
-        return false;
-    };
-    if q != r {
-        return false;
-    }
-    let (a, b) = (a.get(), b.get());
-    let allowed = match *q {
-        Quantity::LENGTH => tolerances.linear.get(),
-        Quantity::ANGLE => tolerances.angular.get(),
-        _ => RELATIVE * a.abs().max(b.abs()),
-    };
-    (a - b).abs() <= allowed
+    cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
 }
 
 /// The parameters an equation name reaches: `name@feature` names the

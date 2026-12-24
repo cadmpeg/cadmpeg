@@ -8,7 +8,7 @@ use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
 use crate::records::xref::XrefCurrentPose;
-use crate::xref::operation_pose::OperationPose;
+use crate::xref::operation_pose::{OperationPose, PathRecord};
 use crate::xref_compose::operation_pose::project;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::transform::Transform;
@@ -51,6 +51,8 @@ struct Link {
     table: Option<Transform>,
     /// The placements that the path of the table names in front of `chain`.
     former: &'static [u64],
+    /// The record of any length at which the occurrence stands.
+    record_pose: Option<PathRecord>,
 }
 
 fn link(record: u32, stored: Rows, table: Option<Transform>) -> Link {
@@ -60,6 +62,7 @@ fn link(record: u32, stored: Rows, table: Option<Transform>) -> Link {
         stored,
         table,
         former: &[],
+        record_pose: None,
     }
 }
 
@@ -72,7 +75,8 @@ fn container(captured: Option<Rows>) -> Link {
 }
 
 /// Project the tables of `chain`, outermost first. The first occurrence has the
-/// record `RECORD`, which takes precedence over its table where `overruled`.
+/// record `RECORD`, which takes precedence over its table where `overruled` and
+/// is superseded otherwise.
 fn projected(chain: &[Link], overruled: bool) -> (Vec<Transform>, usize) {
     projected_at(RECORD, chain, overruled)
 }
@@ -114,7 +118,7 @@ fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform
                 carrier_record_index: 900,
                 frame_bytes: Vec::new().into(),
                 transform: Some(centimetres(affine(record)).try_into().unwrap()),
-                superseded: false,
+                superseded: !overruled,
             });
         }
         carriers.push(carrier);
@@ -133,7 +137,9 @@ fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform
                     path_record_indices: named,
                     path_ordinal: None,
                     table_version: Some(1),
+                    record: link.record_pose,
                     overruled: at == 0 && overruled,
+                    container_unconfirmed: false,
                 },
             );
         }
@@ -339,4 +345,67 @@ fn a_container_that_moves_to_the_captured_pose_of_a_contained_occurrence_carries
     let world = placed[0].compose(placed[1]).unwrap();
     assert_rows(world, shifted(150.0, 60.0, 0.0));
     assert_eq!(frames, 1);
+}
+
+#[test]
+fn a_container_whose_superseded_record_equals_its_placement_charges_no_captured_position() {
+    let (placed, frames) = projected(
+        &[
+            container(None),
+            link(10, STORED, Some(product(&[RECORD, MOVED]))),
+        ],
+        false,
+    );
+    assert_rows(placed[0], RECORD);
+    assert_rows(placed[1], MOVED);
+    assert_eq!(frames, 0);
+}
+
+/// `link` at a record of any length with the world pose `world`.
+fn at_record(link: &Link, world: Transform, overrules: bool) -> Link {
+    Link {
+        record_pose: Some(PathRecord {
+            pose: world,
+            overrules,
+        }),
+        ..*link
+    }
+}
+
+#[test]
+fn a_container_at_a_longer_record_carries_the_contained_occurrence() {
+    // The occurrence between the moved container and the last one moved again. A
+    // path with three references has an unsettled frame, which is a second note.
+    const AGAIN: Rows = shifted(0.0, 7.0, 0.0);
+    for (local, assumed) in [(STORED, 0), (MOVED, 2)] {
+        let mut middle = link(11, STORED, Some(product(&[TURNED, STORED])));
+        middle.placed = AGAIN;
+        let middle = at_record(&middle, product(&[RECORD, AGAIN]), true);
+        let inner = link(10, STORED, Some(product(&[TURNED, STORED, local])));
+        let (placed, frames) = projected(&[container(Some(TURNED)), middle, inner], true);
+        assert_rows(placed[0], RECORD);
+        assert_rows(placed[1], AGAIN);
+        assert_rows(placed[2], local);
+        assert_eq!(frames, assumed);
+    }
+}
+
+#[test]
+fn a_record_that_agrees_with_the_table_keeps_the_occurrence_and_what_it_contains() {
+    // The occurrence went back to its captured world pose after the container moved.
+    let back = affine(RECORD)
+        .try_inverse_affine()
+        .unwrap()
+        .compose(product(&[TURNED, STORED]))
+        .unwrap();
+    let rows = back.rows();
+    let mut middle = link(11, STORED, Some(product(&[TURNED, STORED])));
+    middle.placed = [rows[0], rows[1], rows[2]];
+    let placement = middle.placed;
+    let middle = at_record(&middle, product(&[TURNED, STORED]), false);
+    let inner = link(10, STORED, Some(product(&[TURNED, STORED, MOVED])));
+    let (placed, _) = projected(&[container(Some(TURNED)), middle, inner], true);
+    assert_rows(placed[0], RECORD);
+    assert_rows(placed[1], placement);
+    assert_rows(placed[2], MOVED);
 }

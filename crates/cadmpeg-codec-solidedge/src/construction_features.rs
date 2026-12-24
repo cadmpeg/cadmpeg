@@ -2,8 +2,8 @@
 //! Construction surface operations.
 
 use crate::extents::{
-    double_slot, is, measure_slot, named, slot, KIND_FINITE, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
-    SIDE_BOTH,
+    double_slot, extrusion, finite_span, is, measure_slot, named, slot, KIND_FINITE, MM_PER_M,
+    SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{construction_function, feature_id, Kind, Listed};
 use crate::layout::{
@@ -19,10 +19,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, SheetOutput, SolidOutput, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SheetOutput, SolidOutput};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeSelections, PickTarget, Picked, Picks, Selection, SetSelection,
 };
@@ -111,32 +109,8 @@ fn read_extrude(
     if !against && !both && !is(side, SIDE_ALONG) {
         return Err(format!("the side value {side} is not 1, 2 or 3"));
     }
-    let depth = measure_slot(
-        cluster,
-        types,
-        object,
-        end,
-        construction_extrude_slots::DEPTH,
-        "depth",
-    )?;
-    if depth <= 0.0 {
-        return Err(format!("the depth {depth} is not positive"));
-    }
-    let amount =
-        Dimension::Literal(Length::new(depth * MM_PER_M).ok_or("the depth is out of range")?);
-    let span = if both {
-        // The stored depth is the total extent of both sides.
-        Span::Symmetric {
-            amount: Some(amount),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        }
-    } else {
-        Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(amount)),
-        }
-    };
+    let depth = construction_extrude_slots::DEPTH;
+    let span = finite_span(cluster, types, object, end, depth, both)?;
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
     let selection = profiles_selection(
         ir,
@@ -147,25 +121,11 @@ fn read_extrude(
         false,
         "surface",
     )?;
-    Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: selection,
-        loops: None,
-        direction: Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(against)),
-        }),
-        origin: Some(ExtrudeOrigin::ProfilePlane),
-        span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: Some(BodyForm::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
+    let output = SolidOutput {
+        body: Some(BodyForm::Sheet),
+        boolean: Some(Boolean::NewBody),
+    };
+    Ok(extrusion(selection, span, against, output))
 }
 
 /// The selection of the result of the feature whose faces the proxy named at

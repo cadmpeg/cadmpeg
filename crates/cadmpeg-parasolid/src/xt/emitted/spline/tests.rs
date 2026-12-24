@@ -2,11 +2,12 @@
 //! Emitted NURBS reader tests.
 
 use super::{
-    array_spans, curve_descriptor, curve_descriptor_link, f64_values, scan_arrays,
-    scan_curve_descriptors, u16_values, unique_knots, unique_surface_knot_span, Arrays,
+    array_spans, curve_descriptor, curve_descriptor_link, curve_patch_plan, f64_values,
+    scan_arrays, scan_curve_descriptors, u16_values, unique_knot_span, unique_knots, Arrays,
     CurveDescriptor,
 };
-use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 /// A `00 86` record with attribute 10, node identifier 90 and `fields`
@@ -161,9 +162,62 @@ fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
 #[test]
 fn missing_surface_knot_arrays_decline_the_patch() {
     assert_eq!(
-        unique_surface_knot_span(&[], &Arrays::default(), (2, 3), 1, &[0.0], &[1]),
+        unique_knot_span(&[], &Arrays::default(), (2, 3), 1, &[0.0], &[1]),
         None
     );
+}
+
+/// A second array with the pole attribute of the curve comes first and holds
+/// the poles of another curve.
+#[test]
+fn a_curve_patch_goes_into_the_pole_array_that_holds_the_curve() {
+    let curve = |height: f64, end: f64| {
+        NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, end, end, end],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(500.0, height, 0.0),
+                Point3::new(1000.0, 0.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    let carrier = crate::test_support::parasolid::nurbs_curve_carrier(10, 40);
+    let descriptors = scan_curve_descriptors(&carrier, CurveDescriptor::spatial);
+    let control_attr = u16::try_from(descriptors[&40].control_attr).unwrap();
+    let mut bytes = crate::test_support::parasolid::f64_array(0x2d, control_attr, &[7.0; 9]);
+    let wrapper = bytes.len();
+    bytes.extend(carrier);
+    let writes = curve_patch_plan(
+        &bytes,
+        wrapper,
+        &curve(1000.0, 1.0),
+        &curve(2000.0, 3.0),
+        0.001,
+    )
+    .expect("the arrays that hold the curve");
+    let stored = |write: &super::ArrayWrite| {
+        f64_values(
+            &bytes,
+            super::ArraySpan {
+                start: write.start,
+                count: write.values.len(),
+            },
+        )
+    };
+    let [poles, knots] = writes.as_slice() else {
+        panic!("one pole write and one knot write: {writes:?}")
+    };
+    assert_eq!(
+        stored(poles),
+        Some(vec![0.0, 0.0, 0.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.0])
+    );
+    assert_eq!(poles.values, [0.0, 0.0, 0.0, 0.5, 2.0, 0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(stored(knots), Some(vec![0.0, 1.0]));
+    assert_eq!(knots.values, [0.0, 3.0]);
 }
 
 fn pointer(out: &mut Vec<u8>, value: u32) {

@@ -17,7 +17,6 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Face, FaceLoops, IncreasingParameterInterval, Loop, LoopBoundary, LoopBoundaryRole,
     LoopRing, Region, Sense, Shell,
@@ -25,8 +24,6 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measured;
-
-use crate::entities::curve_conversion::elliptical_arc_nurbs;
 
 use super::{
     assert_boundary_in_domain, azimuth, boundary, charged, face_boundary, id, largest_gap, origin,
@@ -847,17 +844,17 @@ fn with_lower_curve(mut band: CadIr, geometry: SolvedCurveGeometry) -> CadIr {
 /// The lower circle of the cylinder band as a rational B-spline over the
 /// azimuths `[0, 2π]`.
 fn lower_b_spline() -> SolvedCurveGeometry {
-    let radius = PositiveLength::new(CYLINDER_RADIUS).expect("a radius");
     SolvedCurveGeometry::Nurbs(
-        elliptical_arc_nurbs(
-            origin(),
-            z_axis(),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-            radius,
-            [0.0, TAU],
+        SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                origin(),
+                z_axis(),
+                Vector3::new(1.0, 0.0, 0.0),
+                CYLINDER_RADIUS,
+            )
+            .expect("a circle"),
         )
-        .expect("a rational circle")
+        .to_nurbs([0.0, TAU], 4)
         .expect("a rational circle over one turn"),
     )
 }
