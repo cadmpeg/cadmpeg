@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter-curve collections of Type 141 items used with sense 2.
 
+use crate::test_support::coedges_of;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
@@ -35,17 +36,7 @@ fn loop_coedges(ir: &CadIr) -> Vec<&Coedge> {
     let [loop_] = ir.geometry.loops.as_slice() else {
         panic!("the model has one loop");
     };
-    loop_
-        .coedges()
-        .iter()
-        .map(|id| {
-            ir.geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *id)
-                .expect("the loop coedge")
-        })
-        .collect()
+    coedges_of(ir, loop_)
 }
 
 /// The parameter-space points of the uses of `coedge`, in use order, each use

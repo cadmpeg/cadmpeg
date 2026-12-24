@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
+use cadmpeg_core::text::{maybe_halfway_tie_f32, maybe_halfway_tie_f64};
+
 use crate::text::grammar::STORED;
 use crate::text::syntax::{Numbers, Packed, Value};
 
@@ -78,6 +80,10 @@ pub(super) struct Finished {
 pub(super) struct Emitter {
     chunks: Vec<String>,
     past_len: usize,
+    /// Total bytes already drained into a live [`StreamState`].
+    drained_len: usize,
+    /// Set if a rollback attempted to truncate past [`Self::drained_len`].
+    stream_rollback: bool,
     text: String,
     depth: usize,
     /// Each open block, innermost last.
@@ -185,7 +191,7 @@ impl Emitter {
     }
 
     pub(super) fn begin_layer(&mut self, header: &str) {
-        debug_assert!(self.chunks.is_empty() && self.text.is_empty());
+        debug_assert!(self.chunks.is_empty() && self.text.is_empty() && self.drained_len == 0);
         self.text.push_str(header);
     }
 }
@@ -194,9 +200,106 @@ impl Emitter {
 pub(super) struct ChunkedLayer {
     pub(super) chunks: Vec<String>,
     pub(super) meta: Finished,
+    pub(super) stream_rollback: bool,
+}
+
+/// Live streaming destination for flushed USDA chunks.
+///
+/// Tracks leading header bytes so `holds_prims` matches the contiguous check
+/// byte-for-byte, and latches `aborted` if any rewrite condition invalidates
+/// already-flushed output.
+pub(super) struct StreamState<'a> {
+    sink: cadmpeg_ir::codec::write::SpoolSink<'a>,
+    skip_header: usize,
+    holds_prims: bool,
+    aborted: bool,
+}
+
+impl<'a> StreamState<'a> {
+    pub(super) fn new(spool: &'a dyn cadmpeg_core::decode::Spool, header_len: usize) -> Self {
+        Self {
+            sink: cadmpeg_ir::codec::write::SpoolSink::new(spool),
+            skip_header: header_len,
+            holds_prims: false,
+            aborted: false,
+        }
+    }
+
+    fn note_chunk(&mut self, chunk: &str) {
+        if self.holds_prims {
+            return;
+        }
+        if self.skip_header >= chunk.len() {
+            self.skip_header -= chunk.len();
+            return;
+        }
+        if !chunk[self.skip_header..].trim().is_empty() {
+            self.holds_prims = true;
+        }
+        self.skip_header = 0;
+    }
+
+    pub(super) fn flush_chunk(&mut self, chunk: String) {
+        if self.aborted || chunk.is_empty() {
+            return;
+        }
+        self.note_chunk(&chunk);
+        self.sink
+            .write_shared(std::sync::Arc::new(chunk.into_bytes()));
+    }
+
+    pub(super) fn is_aborted(&self) -> bool {
+        self.aborted
+    }
+
+    pub(super) fn abort(&mut self) {
+        self.aborted = true;
+    }
+
+    pub(super) fn finish(self) -> (cadmpeg_ir::hash::digest::Sha256Digest, bool) {
+        (self.sink.finish(), self.holds_prims)
+    }
 }
 
 impl Emitter {
+    /// Drains completed chunks into `stream` without waiting for `layer()` to
+    /// finish. Leaves any block already marked past-range in memory so it can
+    /// roll back cleanly; latches `stream.aborted` if a rollback or rewrite
+    /// condition has already occurred.
+    pub(super) fn drain_to_stream(
+        &mut self,
+        stream: &mut StreamState<'_>,
+        flush_text_if_large: bool,
+    ) {
+        if stream.aborted {
+            return;
+        }
+        if self.stream_rollback
+            || self.left_out.has_physx_placeholders
+            || !self.left_out.prims.is_empty()
+        {
+            stream.abort();
+            return;
+        }
+        if self.blocks.iter().any(|block| block.past_range)
+            || self.pending.as_ref().is_some_and(|(_, _, head)| *head)
+        {
+            return;
+        }
+        if flush_text_if_large && self.text.len() >= CHUNK_LIMIT {
+            self.flush_chunk();
+        }
+        if self.chunks.is_empty() {
+            return;
+        }
+        for chunk in self.chunks.drain(..) {
+            self.past_len -= chunk.len();
+            self.drained_len += chunk.len();
+            stream.flush_chunk(chunk);
+        }
+        debug_assert_eq!(self.past_len, 0);
+    }
+
     /// Consumes the emitter without concatenating its chunks into one `String`.
     pub(super) fn into_chunks(mut self) -> ChunkedLayer {
         if !self.text.is_empty() {
@@ -210,6 +313,7 @@ impl Emitter {
                 stored: self.stored.unwrap_or_default(),
                 ..self.left_out
             },
+            stream_rollback: self.stream_rollback,
         }
     }
 }
@@ -217,6 +321,7 @@ impl Emitter {
 impl Emitter {
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
+        debug_assert_eq!(self.drained_len, 0, "cannot finish a drained Emitter");
         let text = if self.chunks.is_empty() {
             self.text
         } else {
@@ -237,7 +342,7 @@ impl Emitter {
     }
 
     fn total_len(&self) -> usize {
-        self.past_len + self.text.len()
+        self.drained_len + self.past_len + self.text.len()
     }
 
     fn flush_chunk(&mut self) {
@@ -267,7 +372,12 @@ impl Emitter {
     }
 
     fn truncate(&mut self, len: usize) {
-        while len < self.past_len {
+        if len < self.drained_len {
+            self.stream_rollback = true;
+            return;
+        }
+        let local = len - self.drained_len;
+        while local < self.past_len {
             if let Some(last) = self.chunks.pop() {
                 self.past_len -= last.len();
                 self.text = last;
@@ -275,7 +385,7 @@ impl Emitter {
                 break;
             }
         }
-        self.text.truncate(len - self.past_len);
+        self.text.truncate(local - self.past_len);
     }
 
     /// Writes one indented line.
@@ -1201,48 +1311,6 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
 /// `zmij` uses plain fixed decimal across `dec_exp` -6..=12 for f32; cap below
 /// `2^23` so integer halfway ties never enter the fast path.
 const LARGEST_ZMIJ_F32: f64 = 8_388_608.0;
-
-/// Returns true when `value` could be an exact decimal halfway midpoint at
-/// `text`'s final digit, where `zmij` (round-half-to-even) and Rust's
-/// `std::fmt` (round-half-away-from-zero) disagree.
-#[inline]
-fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let Some(&last) = bytes.last() else {
-        return false;
-    };
-    if (last & 1) != 0 {
-        return false;
-    }
-    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
-        return false;
-    };
-    let bits = value.to_bits();
-    let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
-    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
-    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
-    exp - 52 + tz == -frac - 1
-}
-
-/// Binary32 counterpart to [`maybe_halfway_tie_f64`].
-#[inline]
-fn maybe_halfway_tie_f32(value: f32, text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let Some(&last) = bytes.last() else {
-        return false;
-    };
-    if (last & 1) != 0 {
-        return false;
-    }
-    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
-        return false;
-    };
-    let bits = value.to_bits();
-    let exp = i32::from(u16::try_from((bits >> 23) & 0xff).unwrap_or(0)) - 127;
-    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
-    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
-    exp - 23 + tz == -frac - 1
-}
 
 /// Appends [`real`] of `value` to `out`.
 pub(super) fn push_real(out: &mut String, value: f64) {

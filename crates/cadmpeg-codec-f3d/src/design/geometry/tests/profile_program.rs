@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::test_support::empty_sketch;
+use crate::design::test_support::sketch_with_loops;
 
 const PROFILE_PROGRAM_TOLERANCE: f64 = 1.0e-7;
 
@@ -153,35 +155,6 @@ fn rectangle(
             )
         })
         .collect()
-}
-
-fn sketch_with_loops(id: SketchId, loops: &[&[SketchEntity]]) -> Sketch {
-    let profiles = loops
-        .iter()
-        .map(|entities| {
-            entities
-                .iter()
-                .map(|entity| SketchEntityUse {
-                    entity: entity.id().clone(),
-                    reversed: false,
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    Sketch {
-        id,
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles,
-        native_ref: None,
-    }
 }
 
 /// The member ring that names every curve of `entities` in one direction.
@@ -1181,42 +1154,17 @@ fn a_single_curve_fragment_keeps_the_member_that_only_it_can_take() {
     assert_eq!(member_regions(&sketch, &entities, &[ring(false)]), None);
 }
 
-fn plain_sketch(id: SketchId) -> Sketch {
-    Sketch {
-        id,
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    }
-}
-
-fn test_line(sketch: &SketchId, name: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
-        sketch.clone(),
-        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-    )
-}
-
 fn x_braced_window() -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#x-window").unwrap();
     let entities = vec![
-        test_line(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
-        test_line(&id, "right", (10.0, 0.0), (10.0, 10.0)),
-        test_line(&id, "top", (10.0, 10.0), (0.0, 10.0)),
-        test_line(&id, "left", (0.0, 10.0), (0.0, 0.0)),
-        test_line(&id, "rise", (0.0, 0.0), (10.0, 10.0)),
-        test_line(&id, "fall", (10.0, 0.0), (0.0, 10.0)),
+        line_entity(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
+        line_entity(&id, "right", (10.0, 0.0), (10.0, 10.0)),
+        line_entity(&id, "top", (10.0, 10.0), (0.0, 10.0)),
+        line_entity(&id, "left", (0.0, 10.0), (0.0, 0.0)),
+        line_entity(&id, "rise", (0.0, 0.0), (10.0, 10.0)),
+        line_entity(&id, "fall", (10.0, 0.0), (0.0, 10.0)),
     ];
-    (plain_sketch(id), entities)
+    (empty_sketch(id), entities)
 }
 
 fn curve_ids(entities: &[SketchEntity], names: &[&str]) -> Vec<SketchEntityId> {
@@ -1335,18 +1283,18 @@ fn self_crossing_loop_skips_an_island_face_and_keeps_the_candidates_it_weighed()
     // the upper-left and lower-right quarters would tie with the selection.
     let id = SketchId::mint("synthetic:test:id#grid-island").unwrap();
     let entities = vec![
-        test_line(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
-        test_line(&id, "right", (10.0, 0.0), (10.0, 10.0)),
-        test_line(&id, "top", (10.0, 10.0), (0.0, 10.0)),
-        test_line(&id, "left", (0.0, 10.0), (0.0, 0.0)),
-        test_line(&id, "mid", (0.0, 5.0), (10.0, 5.0)),
-        test_line(&id, "split", (5.0, 0.0), (5.0, 10.0)),
-        test_line(&id, "island-bottom", (1.0, 6.0), (2.0, 6.0)),
-        test_line(&id, "island-right", (2.0, 6.0), (2.0, 7.0)),
-        test_line(&id, "island-top", (2.0, 7.0), (1.0, 7.0)),
-        test_line(&id, "island-left", (1.0, 7.0), (1.0, 6.0)),
+        line_entity(&id, "bottom", (0.0, 0.0), (10.0, 0.0)),
+        line_entity(&id, "right", (10.0, 0.0), (10.0, 10.0)),
+        line_entity(&id, "top", (10.0, 10.0), (0.0, 10.0)),
+        line_entity(&id, "left", (0.0, 10.0), (0.0, 0.0)),
+        line_entity(&id, "mid", (0.0, 5.0), (10.0, 5.0)),
+        line_entity(&id, "split", (5.0, 0.0), (5.0, 10.0)),
+        line_entity(&id, "island-bottom", (1.0, 6.0), (2.0, 6.0)),
+        line_entity(&id, "island-right", (2.0, 6.0), (2.0, 7.0)),
+        line_entity(&id, "island-top", (2.0, 7.0), (1.0, 7.0)),
+        line_entity(&id, "island-left", (1.0, 7.0), (1.0, 6.0)),
     ];
-    let sketch = plain_sketch(id);
+    let sketch = empty_sketch(id);
     let program = curve_ids(
         &entities,
         &[
@@ -1429,10 +1377,10 @@ fn self_crossing_loop_refuses_two_sets_with_the_same_counts() {
     let entities = vec![
         arc("upper", 0.0, std::f64::consts::PI),
         arc("lower", std::f64::consts::PI, std::f64::consts::TAU),
-        test_line(&id, "across", (-5.0, 0.0), (5.0, 0.0)),
-        test_line(&id, "down", (0.0, -5.0), (0.0, 5.0)),
+        line_entity(&id, "across", (-5.0, 0.0), (5.0, 0.0)),
+        line_entity(&id, "down", (0.0, -5.0), (0.0, 5.0)),
     ];
-    let sketch = plain_sketch(id);
+    let sketch = empty_sketch(id);
     let program = curve_ids(&entities, &["across", "upper", "down"]);
     assert_eq!(crossing_split(&sketch, &entities, &program), None);
 }
@@ -1456,20 +1404,20 @@ fn self_crossing_loop_over_the_candidate_limit_reports_the_cap() {
     // A rectangle cut by 16 verticals has 17 atomic regions, all in the loop.
     let id = SketchId::mint("synthetic:test:id#comb").unwrap();
     let mut entities = vec![
-        test_line(&id, "bottom", (0.0, 0.0), (17.0, 0.0)),
-        test_line(&id, "right", (17.0, 0.0), (17.0, 1.0)),
-        test_line(&id, "top", (17.0, 1.0), (0.0, 1.0)),
-        test_line(&id, "left", (0.0, 1.0), (0.0, 0.0)),
+        line_entity(&id, "bottom", (0.0, 0.0), (17.0, 0.0)),
+        line_entity(&id, "right", (17.0, 0.0), (17.0, 1.0)),
+        line_entity(&id, "top", (17.0, 1.0), (0.0, 1.0)),
+        line_entity(&id, "left", (0.0, 1.0), (0.0, 0.0)),
     ];
     for x in 1..=16 {
-        entities.push(test_line(
+        entities.push(line_entity(
             &id,
             &format!("cut{x}"),
             (f64::from(x), 0.0),
             (f64::from(x), 1.0),
         ));
     }
-    let sketch = plain_sketch(id);
+    let sketch = empty_sketch(id);
     let mut names = vec!["bottom".to_owned(), "right".to_owned(), "top".to_owned()];
     names.push("left".to_owned());
     names.extend((1..=16).map(|x| format!("cut{x}")));
@@ -1750,6 +1698,7 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
             super::super::MemberRings {
                 uses: &rings,
                 counted: None,
+                every_ring_counted: false,
                 later: &std::collections::HashSet::new(),
             },
             &std::collections::HashSet::new(),

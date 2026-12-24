@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
+use crate::design::test_support::{
+    component_naming_space, placed_sketch, synthetic_feature_timelines,
+};
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
 
 mod inputs;
-
-fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
-    DesignComponentNamingSpace {
-        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
-        byte_offset: 0,
-        component_record_index: record,
-        context_uuid: uuid.to_owned().try_into().unwrap(),
-        context_uuid_offset: 0,
-        name: None,
-        name_offset: None,
-    }
-}
 
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
     let id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}");
@@ -37,6 +27,7 @@ struct Document {
     sketches: Sketches,
     listed: BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: BTreeSet<ProductDefinitionId>,
+    changed: BTreeMap<String, HistoryOwner>,
 }
 
 impl Document {
@@ -47,8 +38,8 @@ impl Document {
             .collect::<Vec<_>>();
         let native = F3dNative {
             design_component_naming_spaces: vec![
-                space(10, "11111111-1111-1111-1111-111111111111"),
-                space(30, "22222222-2222-2222-2222-222222222222"),
+                component_naming_space(10, "11111111-1111-1111-1111-111111111111"),
+                component_naming_space(30, "22222222-2222-2222-2222-222222222222"),
             ],
             design_feature_timelines: synthetic_feature_timelines(&scopes),
             design_parameter_scopes: scopes,
@@ -65,6 +56,7 @@ impl Document {
             sketches: Sketches::default(),
             listed: BTreeMap::new(),
             implicit_roots: BTreeSet::new(),
+            changed: BTreeMap::new(),
         }
     }
 
@@ -164,6 +156,7 @@ impl Document {
             bodies: &[],
             listed: &self.listed,
             implicit_roots: &self.implicit_roots,
+            changed: &self.changed,
         };
         let native = &self.native;
         let parameters = crate::design::parameters::read(
@@ -181,7 +174,21 @@ impl Document {
             &mut Vec::new(),
         )
         .unwrap();
-        let owned = super::read(native, &sources, &parameters, &mut losses).unwrap();
+        let scope_histories = crate::history::scope_histories::bind_scope_histories(
+            &native.design_parameter_scopes,
+            &native.design_body_bindings,
+            &native.design_body_recipe_operands,
+            crate::history::edge_recipe_scope::Sources {
+                operands: &native.design_edge_operands,
+                recipes: &native.construction_recipes,
+                tags: &native.persistent_subentity_tags,
+            },
+            &native.asm_histories,
+            &native.design_feature_timelines,
+            &mut Vec::new(),
+        );
+        let owned =
+            super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
     }
 
@@ -228,7 +235,7 @@ fn a_naming_space_without_one_definition_is_reported() {
     assert_eq!(losses[0].code, F3dLossCode::ScopeOwnerUnresolved.kind());
     assert!(losses[0].message.contains("missing-definition"));
     assert!(document.feature(&owned, 20).owner.is_none());
-    let second = space(30, "33333333-3333-3333-3333-333333333333");
+    let second = component_naming_space(30, "33333333-3333-3333-3333-333333333333");
     document.definitions.push(definition(&second));
     document.native.design_component_naming_spaces.push(second);
     let (owned, losses) = document.read();
@@ -325,6 +332,87 @@ fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
         losses[0].code,
         F3dLossCode::ScopeOutputOwnerUnresolved.kind()
     );
+    assert!(!losses[0].message.contains("assumed"));
+}
+
+/// A membership that a roster joins to component definition 40.
+fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
+    use crate::records::body_ownership::{roster::OwnerRoster, BodyOwnership};
+    let reference = |target: u8| {
+        cadmpeg_ir::native::bytes::NativeBytes::new([1, target, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    };
+    BodyOwnership {
+        container_record_index: 60,
+        byte_offset: 0,
+        byte_end: 26,
+        body_count: 1,
+        body_ordinal: 0,
+        references: crate::records::body_ownership::BodyOwnershipReferences::LocalSingle {
+            body: reference(200),
+            owner: reference(70),
+        },
+        roster: Some(OwnerRoster {
+            record_index: 80,
+            owner: reference(70),
+            component: reference(40),
+        }),
+    }
+}
+
+/// A design body binding of `body`, which [`roster_owner`] owns.
+fn assumed_binding(body: &BodyId) -> crate::records::bodies::DesignBodyBinding {
+    json::from_value(cadmpeg_core::json!({
+        "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 1, "pair_ordinal": 0,
+        "asm_body_key": 11, "asm_body_key_offset": 1000,
+        "entity_suffix": 200, "entity_suffix_offset": 1008,
+        "blob_name": "BREP.", "blob_name_offset": 1032,
+        "body": body,
+        "component_owner": roster_owner(),
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_feature_belongs_to_the_one_definition_that_holds_its_assumed_output() {
+    let mut document = Document::extrusions();
+    let assumed: BodyId = "f3d:brep/assumed.smbh/brep:entity#1".try_into().unwrap();
+    document.definitions[1].bodies = vec![assumed.clone()];
+    document
+        .native
+        .design_body_bindings
+        .push(assumed_binding(&assumed));
+    document.scope(20).output_bodies = vec![assumed.clone()];
+    assert_eq!(document.owner(20), Some(1));
+    let (rows, losses) = document.read();
+    assert_eq!(document.feature(&rows, 20).outputs, [assumed]);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn assumed_output_membership_retains_every_output_and_releases_the_owner() {
+    let mut document = Document::extrusions();
+    let owned: BodyId = "f3d:brep/owned.smbh/brep:entity#1".try_into().unwrap();
+    let assumed: BodyId = "f3d:brep/assumed.smbh/brep:entity#1".try_into().unwrap();
+    document.definitions[0].bodies = vec![owned.clone()];
+    document.definitions[1].bodies = vec![assumed.clone()];
+    document
+        .native
+        .design_body_bindings
+        .push(assumed_binding(&assumed));
+    let outputs = vec![owned, assumed];
+    document.scope(20).output_bodies.clone_from(&outputs);
+    let (rows, losses) = document.read();
+    let row = document.feature(&rows, 20);
+    assert_eq!(row.outputs, outputs);
+    assert!(row.owner.is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::ScopeOutputOwnerUnresolved.kind()
+    );
+    assert!(losses[0].message.contains("unadmitted or assumed"));
 }
 
 /// A design body binding at `offset` of `body`, which no component owns.
@@ -370,10 +458,7 @@ fn tabulate(document: &mut Document, table: Vec<u32>) {
         .scope(20)
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(table);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 }
@@ -676,6 +761,211 @@ fn the_feature_before_a_moved_one_moves_unless_it_holds_captured_bodies() {
     }
 }
 
+/// As [`pair_of`], in `BREP.a.smbh`.
+fn blob_pair(body: Option<&BodyId>, offset: u64) -> crate::records::bodies::DesignBodyBinding {
+    pair_of("BREP.a.smbh", body, offset)
+}
+
+/// A body-map pair of `blob` at `offset`: a current `body`, or a body outside
+/// the current model.
+fn pair_of(
+    blob: &str,
+    body: Option<&BodyId>,
+    offset: u64,
+) -> crate::records::bodies::DesignBodyBinding {
+    let mut pair = cadmpeg_core::json!({
+        "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 9, "pair_ordinal": 0,
+        "asm_body_key": offset, "asm_body_key_offset": offset,
+        "entity_suffix": offset, "entity_suffix_offset": offset + 8,
+        "blob_name": blob, "blob_name_offset": offset + 200,
+    });
+    match body {
+        Some(body) => pair["body"] = cadmpeg_core::json!(body),
+        None => pair["history_only"] = cadmpeg_core::json!(true),
+    }
+    json::from_value(pair).unwrap()
+}
+
+/// The container owner, or the entity-cluster owner, of the history-only pair
+/// at an offset.
+#[derive(Clone, Copy)]
+enum PairOwner {
+    Container(u64, usize),
+    Cluster(u64, usize),
+}
+
+/// The owners of the changed histories of `document`, whose scopes `inactive`
+/// change no active body.
+fn changed(
+    document: &Document,
+    bound: &[u32],
+    inactive: &[u32],
+    owners: &[PairOwner],
+) -> BTreeMap<String, HistoryOwner> {
+    let scope_histories = document
+        .native
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| bound.contains(&scope.record_index))
+        .map(|scope| {
+            (
+                scope.id.clone(),
+                "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
+            )
+        })
+        .collect();
+    let history_owners = owners
+        .iter()
+        .map(|owner| {
+            let definition = |at: usize| Some(document.definitions[at].id.clone());
+            let (offset, owner) = match *owner {
+                PairOwner::Container(offset, at) => (
+                    offset,
+                    HistoryPairOwner {
+                        container_owner: definition(at),
+                        ..HistoryPairOwner::default()
+                    },
+                ),
+                PairOwner::Cluster(offset, at) => (
+                    offset,
+                    HistoryPairOwner {
+                        definition: definition(at),
+                        ..HistoryPairOwner::default()
+                    },
+                ),
+            };
+            (
+                format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
+                owner,
+            )
+        })
+        .collect();
+    let inactive_outputs = document
+        .native
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| inactive.contains(&scope.record_index))
+        .map(|scope| scope.id.clone())
+        .collect();
+    changed_histories(
+        &document.native,
+        &document.definitions,
+        &AttachInputs {
+            sketches: &document.sketches,
+            parameters: &[],
+            scope_histories: &scope_histories,
+            inactive_outputs: &inactive_outputs,
+            history_owners: &history_owners,
+        },
+    )
+}
+
+#[test]
+fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_history() {
+    const HOLDER: &[PairOwner] = &[PairOwner::Container(1000, 1)];
+    let mut document = Document::extrusions();
+    history(&mut document, 20, 9, 8);
+    document.native.design_body_bindings = vec![blob_pair(None, 1000)];
+    let id = document.scope(20).id.clone();
+    let owned = BTreeMap::from([(
+        id,
+        HistoryOwner {
+            definition: document.definitions[1].id.clone(),
+            clustered: false,
+        },
+    )]);
+    assert_eq!(document.owner(20), Some(0));
+    document.changed = changed(&document, &[20], &[20], HOLDER);
+    assert_eq!(document.changed, owned);
+    assert_eq!(document.owner(20), Some(1));
+    assert!(document.read().1.is_empty());
+
+    // A pair without an owner, a history that no scope binds, a scope that
+    // the body history gives no inactive body, and a body of another
+    // definition leave the naming space in force.
+    assert!(changed(&document, &[20], &[20], &[]).is_empty());
+    assert!(changed(&document, &[], &[20], HOLDER).is_empty());
+    assert!(changed(&document, &[20], &[], HOLDER).is_empty());
+    let current = body("current");
+    document
+        .native
+        .design_body_bindings
+        .push(blob_pair(Some(&current), 2000));
+    assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
+    document.definitions[1].bodies.push(current.clone());
+    assert_eq!(changed(&document, &[20], &[20], HOLDER), owned);
+
+    // The blob of the feature has no history-only pair, and another blob has.
+    let elsewhere = pair_of("BREP.b.smbh", None, 1000);
+    let same = std::mem::replace(&mut document.native.design_body_bindings[0], elsewhere);
+    assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
+    document.native.design_body_bindings[0] = same;
+
+    document.definitions[1].bodies.clear();
+    document.definitions[0].bodies.push(current);
+    assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
+
+    // The outputs of a feature decide where it has some.
+    document.definitions[0].bodies.clear();
+    document.result(20, 0);
+    assert_eq!(document.owner(20), Some(0));
+
+    // A feature that keeps the state changes no body.
+    let mut document = Document::extrusions();
+    history(&mut document, 20, 8, 8);
+    document.native.design_body_bindings = vec![blob_pair(None, 1000)];
+    assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
+}
+
+#[test]
+fn an_entity_cluster_that_gives_a_consumed_body_its_owner_is_charged() {
+    let mut document = Document::extrusions();
+    history(&mut document, 20, 9, 8);
+    document.native.design_body_bindings = vec![blob_pair(None, 1000), blob_pair(None, 2000)];
+    for (definition, clustered) in [(0, true), (1, true), (1, false)] {
+        let second = if clustered {
+            PairOwner::Cluster(2000, definition)
+        } else {
+            PairOwner::Container(2000, definition)
+        };
+        document.changed = changed(
+            &document,
+            &[20],
+            &[20],
+            &[PairOwner::Container(1000, definition), second],
+        );
+        assert_eq!(document.owner(20), Some(definition));
+        let losses = document.read().1;
+        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+        let expected = clustered.then(|| F3dLossCode::ComponentBodyOwnerFallback.kind());
+        assert_eq!(codes, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn a_feature_that_changes_a_consumed_body_does_not_follow_its_consumer() {
+    for (known, owner) in [(false, 1), (true, 0)] {
+        let mut document = Document::new([
+            (15, DesignFeatureKind::Chamfer),
+            (20, DesignFeatureKind::Extrude),
+        ]);
+        history(&mut document, 15, 8, 7);
+        history(&mut document, 20, 9, 8);
+        document.result(20, 1);
+        if known {
+            let id = document.scope(15).id.clone();
+            let holder = HistoryOwner {
+                definition: document.definitions[0].id.clone(),
+                clustered: false,
+            };
+            document.changed.insert(id, holder);
+        }
+        assert_eq!(document.owner(15), Some(owner));
+    }
+}
+
 /// The selection operand of the feature 20 that names `identity`, or the
 /// entity `part` of it.
 fn selection(
@@ -802,4 +1092,124 @@ fn a_scope_states_the_component_or_the_document_that_owns_its_feature() {
         document.scope(40).product_owner,
         Some(DesignScopeOwner::Document)
     );
+}
+
+/// A history state of `id` with no link metadata; the fixture links its
+/// states from newest to oldest.
+fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support::history::State {
+    (
+        crate::history_records::AsmDeltaState {
+            id: format!("{history}:state-{state_id}"),
+            parent: history.into(),
+            byte_offset: 0,
+            state_id,
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: None,
+            next_ref: None,
+            node_index: node,
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: None,
+        },
+        None,
+        Vec::new(),
+    )
+}
+
+#[test]
+fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
+    // Component 0's naming space precedes record 20, which creates its body
+    // in history "a" (state 2). Component 1's naming space follows at 30, and
+    // record 40 edits the body of component 0 again (state 2 to 3) after it;
+    // record 50 creates component 1's own body in history "b". The
+    // naming-space position puts record 40 in component 1; the body history
+    // it continues puts it in component 0.
+    let mut document =
+        Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
+    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 1, 5)] {
+        document
+            .scope(record)
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    document.native.asm_histories = vec![
+        crate::test_support::history::history(
+            "a".into(),
+            0,
+            None,
+            false,
+            vec![
+                history_state("a", 3, 0),
+                history_state("a", 2, 1),
+                history_state("a", 1, 2),
+            ],
+        ),
+        crate::test_support::history::history(
+            "b".into(),
+            0,
+            None,
+            false,
+            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
+        ),
+    ];
+    assert_eq!(document.owner(20), Some(0));
+    assert_eq!(document.owner(40), Some(0));
+    assert_eq!(document.owner(50), Some(1));
+}
+
+#[test]
+fn an_input_follows_a_feature_its_body_history_moves() {
+    // As above, with component 1's body created at record 32 and record 40 an
+    // extrusion of the sketch of record 35, which follows component 1's
+    // naming space. The body history moves record 40 into component 0, and
+    // the sketch it alone consumes moves with it.
+    let mut document = Document::new([
+        (20, DesignFeatureKind::Extrude),
+        (32, DesignFeatureKind::Extrude),
+        (35, DesignFeatureKind::Sketch),
+        (40, DesignFeatureKind::Extrude),
+    ]);
+    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (32, 1, 5)] {
+        document
+            .scope(record)
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    // The state edit rebuilds the scope, so the profile is set after it.
+    let sketch = document.place(35, 1);
+    document.extrude(40, &sketch);
+    document.native.asm_histories = vec![
+        crate::test_support::history::history(
+            "a".into(),
+            0,
+            None,
+            false,
+            vec![
+                history_state("a", 3, 0),
+                history_state("a", 2, 1),
+                history_state("a", 1, 2),
+            ],
+        ),
+        crate::test_support::history::history(
+            "b".into(),
+            0,
+            None,
+            false,
+            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
+        ),
+    ];
+    assert_eq!(document.owner(40), Some(0));
+    assert_eq!(document.owner(35), Some(0));
+    assert_eq!(document.owner(32), Some(1));
 }

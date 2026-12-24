@@ -13,14 +13,16 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::sheet_metal::{NormalSide, SheetMetal, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{NormalSide, SheetMetalKind};
 
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::sheet_metal::Inputs;
+use super::sheet_metal::{native_position, restate_native};
 use super::swept::{self, Context};
-use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use super::typed::counted_note;
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::{BaseFlange, Side};
 
 /// What typing the base flanges states.
@@ -42,39 +44,14 @@ pub(super) fn project(
 ) -> BaseFlanges {
     let mut out = BaseFlanges::default();
     for flange in inputs.base_flanges {
-        let Some(at) = features.iter().position(|feature| {
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(flange.feature.as_str())
-        }) else {
+        let Some(at) = native_position(features, &flange.feature) else {
             continue;
         };
-        if !matches!(
-            features[at].definition.operation,
-            FeatureOperation::Native { .. }
-        ) {
-            continue;
-        }
         match wall(features, at, context, flange, inputs) {
             Ok((kind, parameter)) => {
-                let FeatureOperation::Native {
-                    native_options,
-                    source_settings,
-                    ..
-                } = &mut features[at].definition.operation
-                else {
+                if !restate_native(&mut features[at].definition.operation, kind) {
                     continue;
-                };
-                let native_options = std::mem::take(native_options);
-                let source_settings = std::mem::take(source_settings);
-                features[at].definition.operation =
-                    FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                        kind,
-                        native_options,
-                        source_settings,
-                    }));
+                }
                 if let Some(parameter) = parameter {
                     out.bound.insert(parameter, Quantity::LENGTH);
                 }
@@ -177,46 +154,26 @@ fn wall(
 
 /// The note naming the base flanges that stay native, with why.
 pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    if unprojected.is_empty() {
-        return None;
-    }
-    let shown = unprojected
-        .iter()
-        .take(NAMED_INSTANCES_PER_NOTE)
-        .map(|(feature, why)| format!("{} ({why})", feature.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match unprojected.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
-        Some(rest) if rest > 0 => format!(", and {rest} more"),
-        _ => String::new(),
-    };
-    Some(SldprtLossCode::DesignSheetWallUnread.note(format!(
-        "{} sheet-metal base flanges stay native: {shown}{more}",
-        unprojected.len()
-    )))
+    counted_note(
+        SldprtLossCode::DesignSheetWallUnread,
+        unprojected,
+        format_args!("sheet-metal base flanges stay native"),
+        |(feature, why)| format!("{} ({why})", feature.as_str()),
+    )
 }
 
 /// The note naming the typed base flanges whose first tail flag word is
 /// unread.
 pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
-    if unread.is_empty() {
-        return None;
-    }
-    let shown = unread
-        .iter()
-        .take(NAMED_INSTANCES_PER_NOTE)
-        .map(FeatureId::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match unread.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
-        Some(rest) if rest > 0 => format!(", and {rest} more"),
-        _ => String::new(),
-    };
-    Some(SldprtLossCode::DesignSheetWallFirstFlagUnread.note(format!(
-        "{} sheet-metal base flanges are typed from their side word alone; the first tail flag \
-         word is unread (EV-23): {shown}{more}",
-        unread.len()
-    )))
+    counted_note(
+        SldprtLossCode::DesignSheetWallFirstFlagUnread,
+        unread,
+        format_args!(
+            "sheet-metal base flanges are typed from their side word alone; the first tail flag \
+             word is unread (EV-23)"
+        ),
+        |feature| feature.as_str().to_owned(),
+    )
 }
 
 #[cfg(test)]

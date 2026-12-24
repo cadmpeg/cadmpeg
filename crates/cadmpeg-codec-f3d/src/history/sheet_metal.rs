@@ -48,6 +48,22 @@ fn edge_operand<'a>(
     }))
 }
 
+/// The rule thickness in millimetres of a scope whose settings set no mask bit
+/// and do not override the bend radius.
+fn inherited_thickness(
+    scope: &DesignParameterScope,
+    record: u32,
+    settings: &[DesignSheetMetalSettings],
+) -> Option<f64> {
+    let settings = unique(settings.iter().filter(|settings| {
+        native_stream(settings.id()) == native_stream(&scope.id)
+            && settings.record_index == u64::from(record)
+            && settings.owner_record_index == u64::from(scope.record_index)
+    }))
+    .filter(|settings| settings.mask == 0 && !settings.overrides_bend_radius())?;
+    Some(settings.rule_thickness?.get() * 10.0)
+}
+
 fn radius(
     scope: &DesignParameterScope,
     operation: &DesignEdgeFlangeOperation,
@@ -58,13 +74,7 @@ fn radius(
     if !matches!(scope.class_tag.as_str(), "361" | "362") {
         return None;
     }
-    let settings = unique(settings.iter().filter(|settings| {
-        native_stream(settings.id()) == native_stream(&scope.id)
-            && settings.record_index == u64::from(operation.settings_record_index)
-            && settings.owner_record_index == u64::from(scope.record_index)
-    }))
-    .filter(|settings| settings.mask == Some(0))?;
-    let thickness = settings.rule_thickness?.get() * 10.0;
+    let thickness = inherited_thickness(scope, operation.settings_record_index, settings)?;
     let mut selected = operation.selection.shape().edges();
     let slots = [selected.next()?, selected.next()?]
         .map(|edge| edge_operand(scope, edge.operand_record_index(), edges)?.resolved_edge_slot);
@@ -92,3 +102,6 @@ fn unique<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
+
+#[cfg(test)]
+mod tests;

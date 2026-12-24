@@ -7,12 +7,29 @@ use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
-use crate::formula::record::Value;
 use crate::test_support::test_formula::standard_catpart_with_typed_formula_inputs;
-use crate::test_support::test_parameters::{inputs, name, stored};
+use crate::test_support::test_parameters::{inputs, name, stored, Value};
 use crate::CatiaCodec;
+
+/// The formula does not transfer: after `inputs` inputs, its output has its
+/// stored value and no formula.
+fn assert_formula_withheld(decoded: &DecodeResult, inputs: usize) {
+    let (output, rest) = decoded
+        .ir()
+        .design
+        .parameters
+        .split_last()
+        .expect("the output parameter");
+    assert_eq!(rest.len(), inputs);
+    assert_eq!(name(output), "Result");
+    assert!(stored(output).is_some());
+    assert!(self::inputs(output).is_empty());
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::CatiaLossCode::HistoryFormulasUntransferred.kind()
+    }));
+}
 
 #[test]
 fn decode_evaluates_formula_precedence_and_parentheses() {
@@ -21,10 +38,10 @@ fn decode_evaluates_formula_precedence_and_parentheses() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
+                &[("#1_", "LENGTH", "Width", 12.0)],
                 "LENGTH",
                 Some(30.0),
-                "(#1_ /2+3mm)*2",
+                "(#1_+3mm)*2",
             )),
             &DecodeOptions::default(),
         )
@@ -58,13 +75,13 @@ fn decode_rejects_a_constant_formula_that_disagrees_with_its_stored_result() {
         )
         .expect("decode mismatched constant formula");
 
-    assert!(decoded.ir().design.parameters.is_empty());
+    assert_formula_withheld(&decoded, 0);
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
             crate::coverage::TRANSFERRED_FORMULA_DESIGN_RECORD_COUNT.as_str()
         ),
-        0
+        1
     );
 }
 
@@ -75,10 +92,10 @@ fn decode_converts_degree_literals_to_radians() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "Integer", "Count", "#1_ /2", 4.0)],
+                &[("#1_", "Integer", "Count", 4.0)],
                 "ANGLE",
-                Some(std::f64::consts::FRAC_PI_2),
-                "360.0*1 deg/#1_ /2",
+                Some(90.0),
+                "360.0*1 deg/#1_",
             )),
             &DecodeOptions::default(),
         )
@@ -98,16 +115,16 @@ fn decode_converts_degree_literals_to_radians() {
 
 #[test]
 fn decode_evaluates_the_dimensionless_pi_constant_in_an_angle_expression() {
-    let output_value = std::f64::consts::PI - 1.0;
+    let output_degrees = 180.0 - 45.0;
     let decoded = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "ANGLE", "Angle", "#1_ /2", 1.0)],
+                &[("#1_", "ANGLE", "Angle", 45.0)],
                 "ANGLE",
-                Some(output_value),
-                "PI*1rad-#1_ /2",
+                Some(output_degrees),
+                "PI*1rad-#1_",
             )),
             &DecodeOptions::default(),
         )
@@ -120,7 +137,7 @@ fn decode_evaluates_the_dimensionless_pi_constant_in_an_angle_expression() {
     assert_eq!(
         stored(output),
         Some(Value::Angle(
-            cadmpeg_ir::scalar::Angle::new(output_value).unwrap()
+            cadmpeg_ir::scalar::Angle::new(output_degrees.to_radians()).unwrap()
         ))
     );
 }
@@ -159,16 +176,10 @@ fn decode_evaluates_dimension_checked_trigonometric_calls() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[(
-                    "#1_",
-                    "ANGLE",
-                    "Sweep",
-                    "#1_ /2",
-                    std::f64::consts::FRAC_PI_2,
-                )],
+                &[("#1_", "ANGLE", "Sweep", 90.0)],
                 "Real",
                 Some(1.0),
-                "sin(#1_ /2)",
+                "sin(#1_)",
             )),
             &DecodeOptions::default(),
         )
@@ -195,12 +206,12 @@ fn decode_evaluates_nested_logarithm_and_extrema_calls() {
                 5,
                 false,
                 &[
-                    ("#1_", "Real", "Gain", "#1_ /2", 2.0),
-                    ("#2_", "Real", "Reference", "#2_ /3", 10.0),
+                    ("#1_", "Real", "Gain", 2.0),
+                    ("#2_", "Real", "Reference", 10.0),
                 ],
                 "Real",
                 Some(output_value),
-                "-log(min(100,max(20*#1_ /2,#2_ /3)/#2_ /3))/log(100)/2",
+                "-log(min(100,max(20*#1_,#2_)/#2_))/log(100)/2",
             )),
             &DecodeOptions::default(),
         )
@@ -278,7 +289,7 @@ fn decode_normalizes_every_admitted_formula_length_unit_to_millimetres() {
 
 #[test]
 fn decode_normalizes_every_admitted_formula_angle_unit_to_radians() {
-    let expected = 1.0 + std::f64::consts::PI / 200.0 + std::f64::consts::PI / 180.0;
+    let expected = 1.0_f64.to_degrees() + 0.9 + 1.0;
     let decoded = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
@@ -299,7 +310,7 @@ fn decode_normalizes_every_admitted_formula_angle_unit_to_radians() {
     assert_eq!(
         stored(output),
         Some(Value::Angle(
-            cadmpeg_ir::scalar::Angle::new(expected).unwrap()
+            cadmpeg_ir::scalar::Angle::new(expected.to_radians()).unwrap()
         ))
     );
 }
@@ -469,12 +480,12 @@ fn decode_evaluates_a_square_root_of_a_dimensioned_product() {
                 5,
                 false,
                 &[
-                    ("#1_", "LENGTH", "Width", "#1_ /2", 3.0),
-                    ("#2_", "LENGTH", "Height", "#2_ /3", 4.0),
+                    ("#1_", "LENGTH", "Width", 3.0),
+                    ("#2_", "LENGTH", "Height", 4.0),
                 ],
                 "LENGTH",
                 Some(5.0),
-                "sqrt(#1_ /2*#1_ /2+#2_ /3*#2_ /3)",
+                "sqrt(#1_*#1_+#2_*#2_)",
             )),
             &DecodeOptions::default(),
         )
@@ -527,10 +538,10 @@ fn decode_evaluates_an_integral_power_of_a_dimensioned_value() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 3.0)],
+                &[("#1_", "LENGTH", "Width", 3.0)],
                 "LENGTH",
                 Some(3.0),
-                "sqrt((#1_ /2)**2)",
+                "sqrt((#1_)**2)",
             )),
             &DecodeOptions::default(),
         )
@@ -548,7 +559,7 @@ fn decode_evaluates_an_integral_power_of_a_dimensioned_value() {
 
 #[test]
 fn decode_evaluates_inverse_trigonometric_calls_as_angles() {
-    let output_value = 0.5_f64.asin() + 0.5_f64.acos() + 1.0_f64.atan();
+    let output_degrees = 30.0 + 60.0 + 45.0_f64;
     let decoded = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
@@ -556,7 +567,7 @@ fn decode_evaluates_inverse_trigonometric_calls_as_angles() {
                 false,
                 &[],
                 "ANGLE",
-                Some(output_value),
+                Some(output_degrees),
                 "asin(0.5)+acos(0.5)+atan(1)",
             )),
             &DecodeOptions::default(),
@@ -569,7 +580,7 @@ fn decode_evaluates_inverse_trigonometric_calls_as_angles() {
     assert_eq!(
         stored(output),
         Some(Value::Angle(
-            cadmpeg_ir::scalar::Angle::new(output_value).unwrap()
+            cadmpeg_ir::scalar::Angle::new(output_degrees.to_radians()).unwrap()
         ))
     );
 }
@@ -582,12 +593,12 @@ fn decode_evaluates_dimension_safe_absolute_and_tangent_calls() {
                 5,
                 false,
                 &[
-                    ("#1_", "LENGTH", "Offset", "#1_ /2", -2.0),
-                    ("#2_", "ANGLE", "Slope", "#2_ /3", 0.0),
+                    ("#1_", "LENGTH", "Offset", -2.0),
+                    ("#2_", "ANGLE", "Slope", 0.0),
                 ],
                 "LENGTH",
                 Some(2.0),
-                "abs(#1_ /2)*(1+tan(#2_ /3))",
+                "abs(#1_)*(1+tan(#2_))",
             )),
             &DecodeOptions::default(),
         )
@@ -613,17 +624,18 @@ fn decode_rejects_a_square_root_with_an_odd_dimension_exponent() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "AreaLike", "#1_ /2", 4.0)],
+                &[("#1_", "LENGTH", "AreaLike", 4.0)],
                 "LENGTH",
                 Some(2.0),
-                "sqrt(#1_ /2)",
+                "sqrt(#1_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid square root");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "AreaLike");
 }
@@ -635,17 +647,18 @@ fn decode_rejects_a_fractional_power_of_a_dimensioned_value() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 4.0)],
+                &[("#1_", "LENGTH", "Width", 4.0)],
                 "LENGTH",
                 Some(2.0),
-                "(#1_ /2)**0.5",
+                "(#1_)**0.5",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid exponent formula");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "Width");
 }
@@ -657,17 +670,18 @@ fn decode_rejects_dimension_exponent_overflow() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 1.0)],
+                &[("#1_", "LENGTH", "Width", 1.0)],
                 "LENGTH",
                 Some(1.0),
-                "((#1_ /2)**2147483647)**2",
+                "((#1_)**2147483647)**2",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode exponent-overflow formula");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "Width");
 }
@@ -679,17 +693,18 @@ fn decode_rejects_inverse_trigonometry_outside_its_scalar_domain() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 1.0)],
+                &[("#1_", "LENGTH", "Width", 1.0)],
                 "ANGLE",
-                Some(std::f64::consts::FRAC_PI_4),
-                "atan(#1_ /2)",
+                Some(45.0),
+                "atan(#1_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid inverse trigonometric formula");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "Width");
 }
@@ -710,7 +725,7 @@ fn decode_rejects_inverse_trigonometry_outside_its_numeric_domain() {
         )
         .expect("decode out-of-domain inverse trigonometric formula");
 
-    assert!(decoded.ir().design.parameters.is_empty());
+    assert_formula_withheld(&decoded, 0);
 }
 
 #[test]
@@ -720,17 +735,18 @@ fn decode_rejects_scalar_functions_with_dimensioned_arguments() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 1.0)],
+                &[("#1_", "LENGTH", "Width", 1.0)],
                 "Real",
                 Some(1.0),
-                "exp(#1_ /2)",
+                "exp(#1_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid exponential formula");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "Width");
 }
@@ -752,7 +768,7 @@ fn decode_rejects_invalid_inverse_hyperbolic_domains() {
             )
             .expect("decode out-of-domain inverse hyperbolic formula");
 
-        assert!(decoded.ir().design.parameters.is_empty(), "{expression}");
+        assert_formula_withheld(&decoded, 0);
     }
 }
 
@@ -772,7 +788,7 @@ fn decode_rejects_nonfinite_exponential_results() {
         )
         .expect("decode overflowing exponential formula");
 
-    assert!(decoded.ir().design.parameters.is_empty());
+    assert_formula_withheld(&decoded, 0);
 }
 
 #[test]
@@ -792,7 +808,7 @@ fn decode_rejects_invalid_remainder_divisors() {
             )
             .expect("decode invalid remainder formula");
 
-        assert!(decoded.ir().design.parameters.is_empty(), "{expression}");
+        assert_formula_withheld(&decoded, 0);
     }
 }
 
@@ -803,17 +819,18 @@ fn decode_rejects_a_logarithm_outside_its_dimensionless_positive_domain() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "Real", "Ratio", "#1_ /2", 0.0)],
+                &[("#1_", "Real", "Ratio", 0.0)],
                 "Real",
                 Some(0.0),
-                "log(#1_ /2)",
+                "log(#1_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode out-of-domain logarithm");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "Ratio");
 }
@@ -826,19 +843,19 @@ fn decode_rejects_a_dimensioned_cubic_interpolation_fraction() {
                 6,
                 false,
                 &[
-                    ("#1_", "Real", "Start", "#1_ /2", 2.0),
-                    ("#2_", "Real", "End", "#2_ /3", 10.0),
-                    ("#3_", "LENGTH", "Fraction", "#3_ /4", 0.25),
+                    ("#1_", "Real", "Start", 2.0),
+                    ("#2_", "Real", "End", 10.0),
+                    ("#3_", "LENGTH", "Fraction", 0.25),
                 ],
                 "Real",
                 Some(3.25),
-                "CubicInterpolation(#1_ /2,#2_ /3,#3_ /4)",
+                "CubicInterpolation(#1_,#2_,#3_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid cubic interpolation");
 
-    assert_eq!(decoded.ir().design.parameters.len(), 3);
+    assert_formula_withheld(&decoded, 3);
 }
 
 #[test]
@@ -876,19 +893,19 @@ fn decode_rejects_mixed_dimension_linear_interpolation_endpoints() {
                 6,
                 false,
                 &[
-                    ("#1_", "LENGTH", "Start", "#1_ /2", 2.0),
-                    ("#2_", "Real", "End", "#2_ /3", 10.0),
-                    ("#3_", "Real", "Fraction", "#3_ /4", 0.25),
+                    ("#1_", "LENGTH", "Start", 2.0),
+                    ("#2_", "Real", "End", 10.0),
+                    ("#3_", "Real", "Fraction", 0.25),
                 ],
                 "Real",
                 Some(4.0),
-                "LinearInterpolation(#1_ /2,#2_ /3,#3_ /4)",
+                "LinearInterpolation(#1_,#2_,#3_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid linear interpolation");
 
-    assert_eq!(decoded.ir().design.parameters.len(), 3);
+    assert_formula_withheld(&decoded, 3);
 }
 
 #[test]
@@ -899,19 +916,20 @@ fn decode_rejects_extrema_between_different_dimensions() {
                 5,
                 false,
                 &[
-                    ("#1_", "LENGTH", "Length", "#1_ /2", 2.0),
-                    ("#2_", "ANGLE", "Angle", "#2_ /3", 1.0),
+                    ("#1_", "LENGTH", "Length", 2.0),
+                    ("#2_", "ANGLE", "Angle", 1.0),
                 ],
                 "LENGTH",
                 Some(2.0),
-                "max(#1_ /2,#2_ /3)",
+                "max(#1_,#2_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid maximum");
 
-    let [first, second] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed inputs")
+    assert_formula_withheld(&decoded, 2);
+    let [first, second, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("two inputs and the output")
     };
     assert_eq!(name(first), "Length");
     assert_eq!(name(second), "Angle");
@@ -924,17 +942,18 @@ fn decode_rejects_trigonometric_calls_with_length_arguments() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Offset", "#1_ /2", 0.0)],
+                &[("#1_", "LENGTH", "Offset", 0.0)],
                 "Real",
                 Some(0.0),
-                "sin(#1_ /2)",
+                "sin(#1_)",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid trigonometric formula");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "Offset");
     assert!(inputs(input).is_empty());
@@ -947,17 +966,18 @@ fn decode_rejects_dimensionally_invalid_formula_output() {
             &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
                 4,
                 false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
+                &[("#1_", "LENGTH", "Width", 12.0)],
                 "LENGTH",
                 Some(12.0),
-                "#1_ /2+1rad",
+                "#1_+1rad",
             )),
             &DecodeOptions::default(),
         )
         .expect("decode dimensionally invalid formula");
 
-    let [input] = decoded.ir().design.parameters.as_slice() else {
-        panic!("only the independently typed input")
+    assert_formula_withheld(&decoded, 1);
+    let [input, _] = decoded.ir().design.parameters.as_slice() else {
+        panic!("an input and the output")
     };
     assert_eq!(name(input), "Width");
     assert!(inputs(input).is_empty());
@@ -979,5 +999,5 @@ fn decode_rejects_a_conditional_with_different_branch_dimensions() {
         )
         .expect("decode dimensionally invalid conditional formula");
 
-    assert!(decoded.ir().design.parameters.is_empty());
+    assert_formula_withheld(&decoded, 0);
 }

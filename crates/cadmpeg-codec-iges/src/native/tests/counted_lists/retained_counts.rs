@@ -5,15 +5,15 @@ use crate::test_support::test_owned::{
     append_tetrahedral_shell, explicit_void_solid_file, owned_test_file,
     owned_test_file_with_structures, OwnedTestEntity,
 };
-use crate::IgesCodec;
-use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::Codec;
-use std::io::Cursor;
+use crate::test_support::{decode, iges_arena};
 
-fn salvage(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
-    IgesCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-        .unwrap()
+/// The fields of the first record of the native `arena`.
+#[track_caller]
+fn first_fields(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    arena: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    iges_arena(result, arena)[0].fields().unwrap()
 }
 
 fn overdeclared_site(
@@ -27,7 +27,7 @@ fn overdeclared_site(
     let bytes = owned_test_file(entities);
     assert_overdeclared_contract(&bytes, sequence);
 
-    let result = salvage(&bytes);
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let record = native.arenas()[arena]
         .iter()
@@ -44,33 +44,21 @@ fn overdeclared_site(
 }
 
 fn only(entity_type: i64, form: i64, label: &str, parameters: &str) -> Vec<OwnedTestEntity> {
-    vec![OwnedTestEntity {
+    vec![OwnedTestEntity::new(
         entity_type,
         form,
-        label: label.into(),
-        status: "00000200",
-        parameters: parameters.into(),
-    }]
+        label,
+        "00000200",
+        parameters,
+    )]
 }
 
 fn point(label: &str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: label.into(),
-        status: "00010100",
-        parameters: "116,1,2,3;".into(),
-    }
+    OwnedTestEntity::new(116, 0, label, "00010100", "116,1,2,3;")
 }
 
 fn entity(entity_type: i64, form: i64, label: &str, parameters: &str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form,
-        label: label.into(),
-        status: "00000200",
-        parameters: parameters.into(),
-    }
+    OwnedTestEntity::new(entity_type, form, label, "00000200", parameters)
 }
 
 #[test]
@@ -153,13 +141,7 @@ fn manifold_solid_entities(
     let void = append_tetrahedral_shell(&mut entities, "VOID", [0.5, 0.5, 0.5], 0.5);
     let solid = u32::try_from(entities.len() * 2 + 1).unwrap();
     let parameters = parameters(outer, void);
-    entities.push(OwnedTestEntity {
-        entity_type: 186,
-        form: 0,
-        label: "MSBO".into(),
-        status: "00000000",
-        parameters,
-    });
+    entities.push(OwnedTestEntity::new(186, 0, "MSBO", "00000000", parameters));
     (entities, solid, outer, void)
 }
 
@@ -201,50 +183,39 @@ fn decode_overdeclared_leader_charges_the_loss_and_reads_no_segment() {
     );
 }
 
-#[test]
-fn decode_overdeclared_line_font_pattern_reserves_the_hexadecimal_suffix() {
-    let bytes = owned_test_file(&only(304, 2, "PATTERN", "304,3,1.0,2.0,2H0F;"));
+/// The record holds fewer than the `segment_count` segments that it declares,
+/// so the pattern keeps the count and reads nothing else.
+#[track_caller]
+fn assert_unread_line_font(parameters: &str, segment_count: i64) {
+    let bytes = owned_test_file(&only(304, 2, "PATTERN", parameters));
     assert_overdeclared_contract(&bytes, 1);
 
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let font = &native.arenas()["line_fonts"][0];
+    let fields = first_fields(&decode(bytes), "line_fonts");
+    assert_eq!(fields["segment_count"], segment_count);
+    assert!(fields["lengths"].as_array().unwrap().is_empty());
+    assert!(fields["hexadecimal_pattern"].is_null());
+}
 
-    assert_eq!(font.fields().unwrap()["segment_count"], 3);
-    assert!(font.fields().unwrap()["lengths"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    assert!(font.fields().unwrap()["hexadecimal_pattern"].is_null());
+#[test]
+fn decode_overdeclared_line_font_pattern_reserves_the_hexadecimal_suffix() {
+    assert_unread_line_font("304,3,1.0,2.0,2H0F;", 3);
 }
 
 #[test]
 fn decode_overdeclared_line_font_pattern_claims_no_length_as_its_suffix() {
-    let bytes = owned_test_file(&only(304, 2, "PATTERN", "304,5,2HAB;"));
-    assert_overdeclared_contract(&bytes, 1);
-
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let font = &native.arenas()["line_fonts"][0];
-
-    assert_eq!(font.fields().unwrap()["segment_count"], 5);
-    assert!(font.fields().unwrap()["lengths"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    assert!(font.fields().unwrap()["hexadecimal_pattern"].is_null());
+    assert_unread_line_font("304,5,2HAB;", 5);
 }
 
 #[test]
 fn decode_overdeclared_copious_data_charges_the_loss_and_reads_no_tuple() {
     overdeclared_site(
-        &[OwnedTestEntity {
-            entity_type: 106,
-            form: 1,
-            label: "COPIOUS".into(),
-            status: "00000000",
-            parameters: "106,1,3,0.5,1,2,3;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            106,
+            1,
+            "COPIOUS",
+            "00000000",
+            "106,1,3,0.5,1,2,3;",
+        )],
         1,
         "copious_data",
         "declared_tuple_count",
@@ -382,14 +353,10 @@ fn decode_overdeclared_property_lists_charge_the_loss_and_read_no_value() {
         let bytes = owned_test_file(&only(406, form, "PROP", parameters));
         assert_overdeclared_contract(&bytes, 1);
 
-        let result = salvage(&bytes);
-        let native = result.ir().native.namespace_any("iges").unwrap();
-        let property = &native.arenas()["properties"][0];
+        let result = decode(bytes);
+        let fields = first_fields(&result, "properties");
         assert!(
-            property.fields().unwrap()[list]
-                .as_array()
-                .unwrap()
-                .is_empty(),
+            fields[list].as_array().unwrap().is_empty(),
             "form {form} {list} must not be read"
         );
     }
@@ -430,7 +397,7 @@ fn decode_overdeclared_flag_note_and_general_label_charge_the_loss_and_read_no_l
         ]);
         assert_overdeclared_contract(&bytes, sequence);
 
-        let result = salvage(&bytes);
+        let result = decode(bytes);
         let native = result.ir().native.namespace_any("iges").unwrap();
         let annotation = native.arenas()["annotations"]
             .iter()
@@ -470,10 +437,8 @@ fn decode_sectioned_area_retains_a_negative_declared_island_count() {
         entity(100, 0, "BOUND", "100,0.0,0.0,0.0,1.0,0.0,1.0,0.0;"),
         entity(230, 0, "SECTION", "230,1,0,0.0,0.0,0.0,0.0,0.0,-1,1;"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let section = &native.arenas()["annotations"][0];
-    let fields = section.fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "annotations");
 
     assert_eq!(fields["declared_island_count"], -1);
     assert!(fields["islands"].as_array().unwrap().is_empty());
@@ -492,10 +457,8 @@ fn assert_no_count_loss(result: &cadmpeg_ir::codec::DecodeResult) {
 #[test]
 fn decode_units_data_reads_a_final_unit_present_in_part() {
     let bytes = owned_test_file(&only(316, 0, "UNITS", "316,2,2HIN,4HINCH,25.4,2HFT;"));
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let units = &native.arenas()["units_data"][0];
-    let fields = units.fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "units_data");
     let list = fields["units"].as_array().unwrap();
 
     assert_eq!(fields["declared_count"], 2);
@@ -512,10 +475,8 @@ fn decode_external_reference_index_reads_a_final_pair_present_in_part() {
             point("TARGET"),
             entity(402, form, "INDEX", "402,2,1HA,1,1HB;"),
         ]);
-        let result = salvage(&bytes);
-        let native = result.ir().native.namespace_any("iges").unwrap();
-        let associativity = &native.arenas()["associativities"][0];
-        let fields = associativity.fields().unwrap();
+        let result = decode(bytes);
+        let fields = first_fields(&result, "associativities");
         let entries = fields["entries"].as_array().unwrap();
 
         assert_eq!(fields["declared_count"], 2);
@@ -531,10 +492,8 @@ fn decode_segmented_visibility_reads_a_final_block_present_in_part() {
         entity(410, 0, "VIEW", "410,1;"),
         entity(402, 19, "SEGVIS", "402,2,1,0.5,1,0,0,0,1,0.75;"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let visibility = &native.arenas()["segmented_visibility"][0];
-    let fields = visibility.fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "segmented_visibility");
     let blocks = fields["blocks"].as_array().unwrap();
 
     assert_eq!(fields["declared_block_count"], 2);
@@ -554,10 +513,8 @@ fn decode_segmented_visibility_retains_a_negative_declared_block_count() {
         entity(410, 0, "VIEW", "410,1;"),
         entity(402, 19, "SEGVIS", "402,-1,1,0.5,1,0,0,0;"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let visibility = &native.arenas()["segmented_visibility"][0];
-    let fields = visibility.fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "segmented_visibility");
 
     assert_eq!(fields["declared_block_count"], -1);
     assert!(fields["blocks"].as_array().unwrap().is_empty());
@@ -571,9 +528,8 @@ fn decode_view_visibility_reads_both_lists_and_retains_both_declared_counts() {
         entity(402, 3, "VISIBLE", "402,1,1,1,5,0,0;"),
         point("SHOWN"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["view_visibility"][0].fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "view_visibility");
     let displays = fields["displays"].as_array().unwrap();
     let entities = fields["entities"].as_array().unwrap();
 
@@ -598,9 +554,8 @@ fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_over
         entity(402, 3, "VISIBLE", "402,1,2,1,5;"),
         point("SHOWN"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["view_visibility"][0].fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "view_visibility");
 
     assert_eq!(fields["declared_view_count"], 1);
     assert_eq!(fields["declared_entity_count"], 2);
@@ -612,9 +567,8 @@ fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_over
 #[test]
 fn decode_view_visibility_retains_a_negative_declared_view_count() {
     let bytes = owned_test_file(&[entity(402, 4, "DISPLAY", "402,-1,0,0,0;")]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["view_visibility"][0].fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "view_visibility");
 
     assert_eq!(fields["declared_view_count"], -1);
     assert_eq!(fields["declared_entity_count"], 0);
@@ -630,9 +584,8 @@ fn decode_drawing_reads_both_lists_and_retains_both_declared_counts() {
         entity(404, 1, "DRAWING", "404,1,1,10,20,0.5,1,5,0,0;"),
         point("ANNOT"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["drawings"][0].fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "drawings");
     let views = fields["views"].as_array().unwrap();
     let annotations = fields["annotations"].as_array().unwrap();
 
@@ -653,9 +606,8 @@ fn decode_drawing_retains_both_declared_counts_when_the_annotation_list_overruns
         entity(404, 0, "DRAWING", "404,1,1,10,20,3,5;"),
         point("ANNOT"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["drawings"][0].fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "drawings");
 
     assert_eq!(fields["declared_view_count"], 1);
     assert_eq!(fields["declared_annotation_count"], 3);
@@ -671,9 +623,8 @@ fn decode_drawing_with_a_negative_declared_view_count_locates_no_annotation_coun
         entity(404, 0, "DRAWING", "404,-1,1,10,20,1,5,0,0;"),
         point("ANNOT"),
     ]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["drawings"][0].fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "drawings");
 
     assert_eq!(fields["declared_view_count"], -1);
     assert!(fields["declared_annotation_count"].is_null());
@@ -694,7 +645,7 @@ fn decode_general_symbol_retains_both_declared_counts_when_the_leader_list_overr
         entity(100, 0, "GEOMETRY", "100,0,0,0,1,0,1,0;"),
         entity(228, 0, "SYMBOL", "228,1,1,3,2,5;"),
     ]);
-    let result = salvage(&bytes);
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let symbol = native.arenas()["annotations"]
         .iter()
@@ -712,7 +663,7 @@ fn decode_general_symbol_retains_both_declared_counts_when_the_leader_list_overr
 #[test]
 fn decode_manifold_solid_reads_its_shell_uses_and_resolves_both_closed_shells() {
     let (bytes, solid, outer, void) = explicit_void_solid_file();
-    let result = salvage(&bytes);
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let solids = &native.arenas()["manifold_solids"];
     assert_eq!(solids.len(), 1);
@@ -743,9 +694,8 @@ fn decode_manifold_solid_reads_its_shell_uses_and_resolves_both_closed_shells() 
 fn decode_manifold_solid_reads_a_final_void_shell_use_present_in_part() {
     let (entities, solid, _, void) =
         manifold_solid_entities(|outer, void| format!("186,{outer},1,1,{void};"));
-    let result = salvage(&owned_test_file(&entities));
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["manifold_solids"][0].fields().unwrap();
+    let result = decode(owned_test_file(&entities));
+    let fields = first_fields(&result, "manifold_solids");
     let voids = fields["voids"].as_array().unwrap();
 
     assert_eq!(
@@ -762,9 +712,8 @@ fn decode_manifold_solid_reads_a_final_void_shell_use_present_in_part() {
 #[test]
 fn decode_manifold_solid_retains_a_negative_declared_void_count() {
     let (entities, _, outer, _) = manifold_solid_entities(|outer, _| format!("186,{outer},1,-1;"));
-    let result = salvage(&owned_test_file(&entities));
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fields = native.arenas()["manifold_solids"][0].fields().unwrap();
+    let result = decode(owned_test_file(&entities));
+    let fields = first_fields(&result, "manifold_solids");
 
     assert_eq!(fields["declared_void_count"], -1);
     assert!(fields["voids"].as_array().unwrap().is_empty());
@@ -781,7 +730,7 @@ fn decode_manifold_solid_leaves_an_open_shell_pointer_unresolved() {
     let open_shell = u32::try_from(entities.len() * 2 - 1).unwrap();
     let open_solid = u32::try_from(entities.len() * 2 + 1).unwrap();
     entities.push(entity(186, 0, "OPENSLD", &format!("186,{open_shell},1,0;")));
-    let result = salvage(&owned_test_file(&entities));
+    let result = decode(owned_test_file(&entities));
     let native = result.ir().native.namespace_any("iges").unwrap();
     let solids = &native.arenas()["manifold_solids"];
     assert_eq!(solids.len(), 2);
@@ -810,10 +759,8 @@ fn decode_manifold_solid_leaves_an_open_shell_pointer_unresolved() {
 #[test]
 fn decode_text_score_reads_a_final_range_present_in_part() {
     let bytes = owned_test_file(&only(406, 34, "UNDER", "406,7,2,1,1,2,1,1;"));
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let property = &native.arenas()["properties"][0];
-    let fields = property.fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "properties");
     let ranges = fields["ranges"].as_array().unwrap();
 
     assert_eq!(ranges.len(), 2);
@@ -829,10 +776,8 @@ fn decode_leader_reads_a_final_segment_present_in_part() {
         "LEADER",
         "214,2,1.0,1.0,0.0,0.0,0.0,5.0,5.0,7.0;",
     ));
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let leader = &native.arenas()["annotations"][0];
-    let fields = leader.fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "annotations");
     let tails = fields["segment_tails"].as_array().unwrap();
 
     assert_eq!(fields["declared_segment_count"], 2);
@@ -844,17 +789,15 @@ fn decode_leader_reads_a_final_segment_present_in_part() {
 
 #[test]
 fn decode_copious_data_reads_a_final_tuple_present_in_part() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 106,
-        form: 1,
-        label: "COPIOUS".into(),
-        status: "00000000",
-        parameters: "106,1,2,0.5,1,2,3;".into(),
-    }]);
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let copious = &native.arenas()["copious_data"][0];
-    let fields = copious.fields().unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        106,
+        1,
+        "COPIOUS",
+        "00000000",
+        "106,1,2,0.5,1,2,3;",
+    )]);
+    let result = decode(bytes);
+    let fields = first_fields(&result, "copious_data");
     let tuples = fields["tuples"].as_array().unwrap();
 
     assert_eq!(fields["declared_tuple_count"], 2);
@@ -867,10 +810,8 @@ fn decode_copious_data_reads_a_final_tuple_present_in_part() {
 #[test]
 fn decode_line_font_pattern_holds_only_complete_lengths_before_its_suffix() {
     let bytes = owned_test_file(&only(304, 2, "PATTERN", "304,2,1.0,2.0,2H0F;"));
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let font = &native.arenas()["line_fonts"][0];
-    let fields = font.fields().unwrap();
+    let result = decode(bytes);
+    let fields = first_fields(&result, "line_fonts");
 
     assert_eq!(fields["segment_count"], 2);
     assert_eq!(fields["lengths"].as_array().unwrap().len(), 2);
@@ -890,7 +831,7 @@ fn decode_charges_one_count_loss_per_entry_in_directory_sequence_order() {
             "212,2,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
         ),
     ]);
-    let result = salvage(&bytes);
+    let result = decode(bytes);
     let charged = result
         .report()
         .losses
@@ -917,15 +858,11 @@ fn decode_charges_one_count_loss_per_entry_in_directory_sequence_order() {
 #[test]
 fn decode_attribute_definition_holds_its_count_while_the_nested_triple_stays_empty() {
     let bytes = owned_test_file(&only(322, 0, "ATTRDEF", "322,4HATTR,0,1,1,1;"));
-    let result = salvage(&bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let definition = &native.arenas()["attribute_table_definitions"][0];
+    let result = decode(bytes);
+    let fields = first_fields(&result, "attribute_table_definitions");
 
-    assert_eq!(definition.fields().unwrap()["declared_attribute_count"], 1);
-    assert!(definition.fields().unwrap()["attributes"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert_eq!(fields["declared_attribute_count"], 1);
+    assert!(fields["attributes"].as_array().unwrap().is_empty());
     assert_no_count_loss(&result);
 }
 
@@ -942,26 +879,18 @@ fn decode_attribute_instance_rows_clamp_to_the_values_the_record_holds() {
         ("422,9223372036854775807,8,4HIRON;", 0),
     ] {
         let entities = [
-            OwnedTestEntity {
-                entity_type: 322,
-                form: 0,
-                label: "ATTRDEF".into(),
-                status: "00000000",
-                parameters: "322,4HMETA,1,2,10,1,1,11,3,1;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 422,
-                form: 1,
-                label: "ATTRTAB".into(),
-                status: "00000000",
-                parameters: parameters.into(),
-            },
+            OwnedTestEntity::new(
+                322,
+                0,
+                "ATTRDEF",
+                "00000000",
+                "322,4HMETA,1,2,10,1,1,11,3,1;",
+            ),
+            OwnedTestEntity::new(422, 1, "ATTRTAB", "00000000", parameters),
         ];
         let bytes = owned_test_file_with_structures(&entities, &[(3, -1)]);
-        let result = salvage(&bytes);
-        let native = result.ir().native.namespace_any("iges").unwrap();
-        let instance = &native.arenas()["attribute_table_instances"][0];
-        let fields = instance.fields().unwrap();
+        let result = decode(bytes);
+        let fields = first_fields(&result, "attribute_table_instances");
 
         assert_eq!(
             fields["definition"], "iges:product:attribute-definition#D1",
@@ -977,7 +906,7 @@ fn decode_attribute_instance_rows_clamp_to_the_values_the_record_holds() {
 }
 
 fn attribute_table_refusals(bytes: &[u8]) -> Vec<String> {
-    salvage(bytes)
+    decode(bytes.to_vec())
         .report()
         .losses
         .iter()
@@ -989,20 +918,8 @@ fn attribute_table_refusals(bytes: &[u8]) -> Vec<String> {
 fn attribute_table(definition: &str, instance: &str) -> Vec<u8> {
     owned_test_file_with_structures(
         &[
-            OwnedTestEntity {
-                entity_type: 322,
-                form: 0,
-                label: "ATTRDEF".into(),
-                status: "00000000",
-                parameters: definition.into(),
-            },
-            OwnedTestEntity {
-                entity_type: 422,
-                form: 1,
-                label: "ATTRTAB".into(),
-                status: "00000000",
-                parameters: instance.into(),
-            },
+            OwnedTestEntity::new(322, 0, "ATTRDEF", "00000000", definition),
+            OwnedTestEntity::new(422, 1, "ATTRTAB", "00000000", instance),
         ],
         &[(3, -1)],
     )
@@ -1019,7 +936,7 @@ fn decode_refuses_an_attribute_table_whose_definition_states_a_negative_value_co
                 .to_owned()
         ]
     );
-    let result = salvage(&bytes);
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     assert!(native.arenas()["attribute_table_instances"][0]
         .fields()

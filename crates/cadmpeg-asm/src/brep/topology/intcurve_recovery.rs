@@ -3,10 +3,11 @@
 //! inline B-spline cache.
 
 use super::super::emit::{edge_tolerance, evaluated_vertex_tolerance};
-use super::super::geometry::{collect_carrier, scale_point};
+use super::super::geometry::collect_carrier;
 use crate::nurbs::proc_curve::{
     analytic_surface_isoline_along, exact_conic_arc_nurbs, exact_line_nurbs, CachelessCurveSupports,
 };
+use crate::nurbs::reader::millimetres;
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
 use cadmpeg_core::decode::DecodeContext;
@@ -87,7 +88,7 @@ pub(super) fn edge_endpoints_and_tolerance<'r>(
         let pi = super::super::geometry::vertex_point_ref(v)?;
         let p = lookup(pi)?;
         let c = collect_carrier(p);
-        c.first_position().map(scale_point)
+        c.first_position().map(millimetres)
     };
     let start = vertex_point(3, &mut tol);
     let end = vertex_point(5, &mut tol);

@@ -3,28 +3,41 @@
 
 use super::*;
 
+/// A through-all surface extrusion without an earlier solid input.
+const SURFACE_CASE: ExtentCase = ExtentCase {
+    output: Output::Surface,
+    operation: 5,
+    extent: 5,
+    symmetric: false,
+    solid_input: SolidInput::None,
+    plane_side_assumed: false,
+    slot_count: 30,
+    closed_spline: false,
+};
+
+/// The operation that the surface fixture `case` projects.
+fn surface_case(
+    case: ExtentCase,
+    slots: &[(usize, u32)],
+    extra: Vec<PmDcFeatureProperty>,
+) -> Option<Operation> {
+    build_extent_extrusion(case, slots, extra, IDENTITY_MATRIX, |_| {}, |_, _, _, _| {})
+}
+
 fn surface_extrusion(
     operation: u16,
     extent: u16,
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
             operation,
             extent,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -44,22 +57,14 @@ fn surface_extrusion_with_input(
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
-            operation: 5,
             extent,
-            symmetric: false,
             solid_input,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -103,16 +108,7 @@ fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
 #[test]
 fn surface_extrusion_without_a_neutral_sketch_keeps_its_profile_native() {
     let feature = build_extent_extrusion(
-        ExtentCase {
-            output: Output::Surface,
-            operation: 5,
-            extent: 5,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
-        },
+        SURFACE_CASE,
         &[],
         Vec::new(),
         IDENTITY_MATRIX,
@@ -156,6 +152,22 @@ fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     assert!(matches!(profile, ProfileRead::Selection { .. }));
 }
 
+/// The one side of `feature` ends on the plane of the face that property 21
+/// stores.
+#[track_caller]
+fn assert_ends_at_stored_face(feature: &Operation) {
+    let Extent::One(side) = extrude_definition(feature).0 else {
+        panic!("to-face surface extrusion is one-sided");
+    };
+    assert_to_plane(
+        &side.termination,
+        [0.0, 0.0, 40.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        &plane_surface(21).id(),
+    );
+}
+
 #[test]
 fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
     let feature = surface_extrusion(
@@ -168,16 +180,7 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
         ],
     )
     .expect("to-face surface");
-    let Extent::One(side) = extrude_definition(&feature).0 else {
-        panic!("to-face surface extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
+    assert_ends_at_stored_face(&feature);
 }
 
 /// A surface extrusion fixture whose feature record stores `slot_count`
@@ -188,22 +191,14 @@ fn surface_extrusion_slots(
     extra: Vec<PmDcFeatureProperty>,
     slot_count: usize,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
-            operation: 5,
             extent,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
             slot_count,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -263,16 +258,7 @@ fn to_face_surface_extrusion_projects_in_the_31_slot_form() {
         31,
     )
     .expect("to-face surface extrusion in the 31-slot form");
-    let Extent::One(side) = extrude_definition(&feature).0 else {
-        panic!("to-face surface extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
+    assert_ends_at_stored_face(&feature);
 }
 
 #[test]
@@ -302,21 +288,7 @@ fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
 
 /// A plane face perpendicular to the +z travel direction at `z` centimetres.
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
-    let mut surface = test_property(
-        ordinal,
-        PmDcFeaturePropertyKind::PlaneSurface {
-            references: [reference(0); 3],
-            extension: None,
-            state: 1,
-            surface_form: PLANE_SURFACE_FORM,
-            value: 0,
-            origin: reals([0.0, 0.0, z]),
-            u_axis: reals([1.0, 0.0, 0.0]),
-            v_axis: reals([0.0, 1.0, 0.0]),
-        },
-    );
-    surface.edit(|payload| payload.save_version_major = 19);
-    surface
+    plane_surface_with(ordinal, None, z)
 }
 
 /// A plane face tilted about the x axis, with unit normal (0, -0.8, 0.6),
@@ -1080,13 +1052,7 @@ fn the_solid_decoder_refuses_the_surface_operation() {
     let solid = build_extent_extrusion(
         ExtentCase {
             output: Output::Solid,
-            operation: 5,
-            extent: 5,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         &[],
         Vec::new(),
@@ -1186,4 +1152,134 @@ fn symmetric_distance_surface_extrusion_preserves_extent_and_sheet_output() {
     };
     assert!(!solid);
     assert!(matches!(extent.as_ref(), Extent::Symmetric(_)));
+}
+
+/// Projects a surface extrusion whose profile selection names a kernel wire of
+/// straight `edges` in the plane of a sketch that holds the `lines`.
+fn surface_extrusion_over_wire(
+    lines: &[[(f64, f64); 2]],
+    edges: &[[(f64, f64); 2]],
+) -> ProfileRead {
+    use crate::feature::profile::{EdgeName, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
+    use crate::feature::{
+        PmDcKernelEntityLink, PmDcKernelEntityLinkPayload, KERNEL_ENTITY_LINK_TYPE,
+    };
+    use crate::record_identity::{Located, RecordTypeId};
+    use crate::sketch::read::{ReadCurve, ReadEntity};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::units::FinitePoint2;
+
+    const BODY_ORDINAL: u32 = 200;
+    const WIRE_KEY: u32 = 7;
+    const NAMING_TYPE: u32 = 44;
+    let edges: Vec<ProfileEdge> = edges
+        .iter()
+        .zip(1..)
+        .map(|([start, end], associative_id)| ProfileEdge {
+            name: Some(EdgeName {
+                naming_type: i64::from(NAMING_TYPE),
+                associative_id,
+            }),
+            start: Point3::new(start.0, start.1, 0.0),
+            end: Point3::new(end.0, end.1, 0.0),
+            middle: None,
+            spline: None,
+        })
+        .collect();
+    let mut profile = None;
+    build_extent_extrusion(
+        SURFACE_CASE,
+        &[],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |index| {
+            let sketch = index
+                .sketches_by_id
+                .values()
+                .next()
+                .expect("neutral sketch")
+                .id
+                .clone();
+            let point = |(u, v)| FinitePoint2::new(Point2::new(u, v)).expect("point");
+            let entities: Vec<_> = lines
+                .iter()
+                .enumerate()
+                .map(|(ordinal, [start, end])| ReadEntity {
+                    id: SketchEntityId::mint(format!("test:design:sketch-entity#{ordinal}"))
+                        .expect("id"),
+                    sketch: sketch.clone(),
+                    curve: ReadCurve::geometric(PlanarCurve::Line {
+                        start: point(*start),
+                        end: point(*end),
+                    }),
+                    construction: false,
+                    native_ref: None,
+                    endpoint_refs: Vec::new(),
+                })
+                .collect();
+            let bodies = vec![ProfileBody {
+                segment_token: cadmpeg_ir::identity_key!("generated"),
+                record_ordinal: BODY_ORDINAL,
+                wires: vec![ProfileWire {
+                    key: u64::from(WIRE_KEY),
+                    edges,
+                }],
+            }];
+            // The fixture's profile selection names record 51.
+            let links: Vec<PmDcKernelEntityLink> = vec![Located::new(
+                PmDcKernelEntityLinkPayload {
+                    save_version_major: 22,
+                    header_value: 0,
+                    header_id: 0,
+                    selection_source: 0,
+                    state: 4,
+                    body: reference(BODY_ORDINAL + 1),
+                    entity_id: WIRE_KEY,
+                    entity_type: NAMING_TYPE,
+                },
+                RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
+                cadmpeg_ir::identity_key!("generated"),
+                51,
+            )];
+            index.profiles =
+                ProfileIndex::new(bodies.leak(), links.leak(), &[], &[], entities.leak());
+        },
+        |_, _, _, operation| {
+            let Some(Operation::Extrude {
+                profile: read,
+                solid: false,
+                ..
+            }) = operation
+            else {
+                panic!("sheet extrusion");
+            };
+            profile = Some(read.clone());
+        },
+    );
+    profile.expect("projected profile")
+}
+
+#[test]
+fn surface_extrusion_takes_the_curves_of_a_selected_open_wire() {
+    let line = [(0.0, 0.0), (30.0, 0.0)];
+    let ProfileRead::Entities { entities, .. } = surface_extrusion_over_wire(&[line], &[line])
+    else {
+        panic!("sketch curves");
+    };
+    let [entity] = entities.as_slice() else {
+        panic!("one curve");
+    };
+    assert_eq!(entity.as_str(), "test:design:sketch-entity#0");
+}
+
+#[test]
+fn surface_extrusion_keeps_a_trimmed_or_closed_wire_native() {
+    let line = [(0.0, 0.0), (30.0, 0.0)];
+    let trimmed = surface_extrusion_over_wire(&[line], &[[(0.0, 0.0), (20.0, 0.0)]]);
+    assert!(matches!(trimmed, ProfileRead::Selection { .. }));
+    let triangle = [line, [(30.0, 0.0), (0.0, 20.0)], [(0.0, 20.0), (0.0, 0.0)]];
+    let closed = surface_extrusion_over_wire(&triangle, &triangle);
+    assert!(matches!(closed, ProfileRead::Selection { .. }));
 }

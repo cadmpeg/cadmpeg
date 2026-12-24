@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::design::line;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
@@ -23,13 +24,6 @@ fn id(key: &str) -> SketchEntityId {
 
 fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).unwrap()
-}
-
-fn line(from: [f64; 2], to: [f64; 2]) -> PlanarCurve {
-    PlanarCurve::Line {
-        start: at(from[0], from[1]),
-        end: at(to[0], to[1]),
-    }
 }
 
 fn circle(center: [f64; 2], radius: f64) -> PlanarCurve {

@@ -435,6 +435,7 @@ pub(crate) fn bind_current_poses(
             carrier_record_index: pose.carrier_record_index,
             frame_bytes: pose.frame_bytes.clone().into(),
             transform,
+            superseded: false,
         });
     }
     ambiguous
@@ -453,35 +454,13 @@ fn occurrence_frames(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<crate::metastream::PrimaryRecordFrame>, CodecError> {
-    let mut placement_entities = std::collections::BTreeMap::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate().filter(|(_, row)| {
-        row.module == "Component"
-            && row
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
-    }) {
-        for &entity in design_type.entities.values() {
-            placement_entities.insert(entity, ordinal);
-        }
-    }
-    let mut frames = Vec::new();
-    for frame in crate::metastream::primary_record_frames(meta, bytes.len())? {
-        let Some(&ordinal) = placement_entities.get(&frame.entity_id) else {
-            continue;
-        };
-        if !crate::metastream::indexed_header_selects(
-            &bytes[frame.start..frame.member_end],
-            ordinal,
-            frame.entity_id,
-        ) {
-            return Err(CodecError::malformed(
-                "F3D local occurrence header disagrees with its registered primary index",
-            ));
-        }
-        frames.push(frame);
-    }
-    Ok(frames)
+    crate::metastream::typed_record_frames(
+        bytes,
+        meta,
+        "Component",
+        OCCURRENCE_PLACEMENT_TYPE_GUID,
+        format_args!("local occurrence"),
+    )
 }
 
 /// The primary-index key of an occurrence frame.
@@ -1947,7 +1926,7 @@ mod tests {
     mod unmarked;
 
     use super::{attributed_component_occurrence, root_instance_component};
-    use crate::test_support::indexed_header;
+    use crate::test_support::{indexed_header, lp_utf16};
     use cadmpeg_core::serde_erase::json;
 
     const COMPONENT: &str = "a989beb9-467b-4afa-9e90-a9329a2ca258";
@@ -2238,17 +2217,6 @@ mod tests {
         bytes.extend_from_slice(value.as_bytes());
     }
 
-    fn push_utf16(bytes: &mut Vec<u8>, value: &str) {
-        bytes.extend_from_slice(
-            &u32::try_from(value.encode_utf16().count())
-                .unwrap()
-                .to_le_bytes(),
-        );
-        for unit in value.encode_utf16() {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-    }
-
     /// An attributed occurrence frame with a decimal occurrence key, its
     /// second occurrence (index 1), and a matrix.
     fn attributed(key: &str, index: u32, ordinal: u32) -> Vec<u8> {
@@ -2268,11 +2236,11 @@ mod tests {
         bytes.push(0);
         push_ascii(&mut bytes, "ResolutionTime");
         push_ascii(&mut bytes, "IntrinsicMetaTypeHString");
-        push_utf16(&mut bytes, "");
+        lp_utf16(&mut bytes, "");
         bytes.extend_from_slice(&[0; 2]);
         bytes.extend_from_slice(&ordinal.to_le_bytes());
-        push_utf16(&mut bytes, COMPONENT);
-        push_utf16(&mut bytes, key);
+        lp_utf16(&mut bytes, COMPONENT);
+        lp_utf16(&mut bytes, key);
         bytes.push(1);
         bytes.extend_from_slice(&139_u64.to_le_bytes());
         bytes.extend_from_slice(&[0, 1, 1, 0, 0, 0, 0]);
@@ -2557,6 +2525,7 @@ mod tests {
                 context_uuid_offset: byte_offset + 12,
                 name: Some("Feet".to_owned()),
                 name_offset: Some(byte_offset + 88),
+                body_context: None,
             }
         };
         let later = space(400, OCCURRENCE);
@@ -2650,8 +2619,8 @@ mod tests {
         typed_reference(&mut bytes, 10, kind);
         bytes.extend_from_slice(&[0; 5]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        push_utf16(&mut bytes, COMPONENT);
-        push_utf16(&mut bytes, OCCURRENCE);
+        lp_utf16(&mut bytes, COMPONENT);
+        lp_utf16(&mut bytes, OCCURRENCE);
         if separated {
             bytes.push(0);
         }
@@ -2665,7 +2634,7 @@ mod tests {
             }
         }
         bytes.extend_from_slice(&[0; 4]);
-        push_utf16(&mut bytes, role);
+        lp_utf16(&mut bytes, role);
         bytes.push(0);
         typed_reference(&mut bytes, 277, super::OWNER_TYPE_GUID);
         indexed_header(&mut bytes, *b"333", 21);
@@ -2886,8 +2855,8 @@ mod tests {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
         bytes.push(0);
         bytes.extend_from_slice(&2_u32.to_le_bytes());
-        push_utf16(&mut bytes, COMPONENT);
-        push_utf16(&mut bytes, OCCURRENCE);
+        lp_utf16(&mut bytes, COMPONENT);
+        lp_utf16(&mut bytes, OCCURRENCE);
         typed_reference(
             &mut bytes,
             10,

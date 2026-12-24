@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{assert_wire_preserved, assert_wire_refused};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -318,9 +319,8 @@ fn assembly_forms_preserve_partial_and_mixed_qualifier_wire() {
         .unwrap();
         let wire = json::to_string(&alignment).unwrap();
         let decoded: crate::records::feature::assembly::DesignAssemblyAlignment =
-            serde_json::from_str(&wire).unwrap();
+            assert_wire_preserved(&wire);
         assert_eq!(decoded, alignment);
-        assert_eq!(json::to_string(&decoded).unwrap(), wire);
         if alignment.operand_paths().is_some() {
             let mut unframed = serde_json::from_str::<serde_json::Value>(&wire).unwrap();
             unframed.as_object_mut().unwrap().remove("operand_frames");
@@ -466,9 +466,8 @@ fn legacy_assembly_wire_derives_carrier_frames_and_checks_repeated_fields() {
         assert_eq!(frames[1].transform[2][3], 6.0);
         let wire = json::to_string(&alignment).unwrap();
         let decoded: crate::records::feature::assembly::DesignAssemblyAlignment =
-            serde_json::from_str(&wire).unwrap();
+            assert_wire_preserved(&wire);
         assert_eq!(decoded, alignment);
-        assert_eq!(json::to_string(&decoded).unwrap(), wire);
         let value: serde_json::Value = serde_json::from_str(&wire).unwrap();
         assert_eq!(value.get("operand_frames").is_some(), frames_field_present);
         for (field, replacement) in [
@@ -611,8 +610,7 @@ fn assembly_operand_path_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_parameter_scopes",
-        || super::ASSEMBLY_OPERAND_PATH_CLONE_COUNT.with(|count| count.set(0)),
-        || super::ASSEMBLY_OPERAND_PATH_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::ASSEMBLY_OPERAND_PATH_CLONE_COUNT,
     );
 }
 
@@ -631,12 +629,7 @@ fn component_insert_pairs_explicit_matrix_with_scope_and_carrier_locations() {
         ),
     ] {
         let wire = format!("{prefix}{matrix}{offsets}}}");
-        let construction: crate::records::feature::assembly_features::DesignComponentInsertConstruction =
-            serde_json::from_str(&wire).expect("component placement");
-        assert_eq!(
-            json::to_string(&construction).expect("component placement wire"),
-            wire
-        );
+        let construction: crate::records::feature::assembly_features::DesignComponentInsertConstruction = assert_wire_preserved(&wire);
         assert_eq!(construction.placement.is_some(), !offsets.is_empty());
     }
     for (matrix, offsets) in [
@@ -644,11 +637,9 @@ fn component_insert_pairs_explicit_matrix_with_scope_and_carrier_locations() {
         (identity, ",\"carrier_transform_offset\":40"),
     ] {
         let wire = format!("{prefix}{matrix}{offsets}}}");
-        let error = serde_json::from_str::<
+        assert_wire_refused::<
             crate::records::feature::assembly_features::DesignComponentInsertConstruction,
-        >(&wire)
-        .expect_err("missing scope matrix location");
-        assert!(error.to_string().contains("transform_offset"));
+        >(&wire, &["transform_offset"]);
     }
 }
 
@@ -673,21 +664,16 @@ fn component_occurrence_keeps_a_later_identity_ordinal_and_requires_a_nonzero_on
         let suffix = if placed { matrix } else { "" };
         let wire = format!("{prefix}{ordinal}{suffix}{}}}", owner(placed));
         let occurrence: crate::records::feature::assembly_features::DesignComponentOccurrence =
-            serde_json::from_str(&wire).expect("component occurrence");
-        assert_eq!(
-            json::to_string(&occurrence).expect("component occurrence wire"),
-            wire
-        );
+            assert_wire_preserved(&wire);
         assert_eq!(occurrence.occurrence_ordinal(), ordinal);
     }
     for (ordinal, placed) in [(0, false), (0, true)] {
         let suffix = if placed { matrix } else { "" };
         let wire = format!("{prefix}{ordinal}{suffix}{}}}", owner(placed));
-        let error = serde_json::from_str::<
-            crate::records::feature::assembly_features::DesignComponentOccurrence,
-        >(&wire)
-        .expect_err("invalid occurrence ordinal");
-        assert!(error.to_string().contains("occurrence_ordinal"));
+        assert_wire_refused::<crate::records::feature::assembly_features::DesignComponentOccurrence>(
+            &wire,
+            &["occurrence_ordinal"],
+        );
     }
 }
 
@@ -1000,21 +986,12 @@ fn assembly_axial_selector_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn assembly_axial_selector_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignAssemblyAxialSelectorIdentity,
-    }
     let selector = axial_selector_for_serialization(true);
-    let record = NestedRecord {
-        id: "f3d:native:assembly-axial-selector#0",
-        value: &selector,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:assembly-axial-selector#0",
+        &selector,
         "design_parameter_scopes",
-        || super::ASSEMBLY_AXIAL_SELECTOR_CLONE_COUNT.with(|count| count.set(0)),
-        || super::ASSEMBLY_AXIAL_SELECTOR_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::ASSEMBLY_AXIAL_SELECTOR_CLONE_COUNT,
     );
 }
 

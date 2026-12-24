@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{core_for_decode, inherited, result, wire, OperationCore, OperationPayload};
+use crate::om::tests::assert_classes_required;
+use crate::test_support::test_bytes::with_byte;
+use crate::test_support::type_definitions;
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 
 fn prefix() -> Vec<u8> {
@@ -86,31 +90,22 @@ fn primitive_cores_require_complete_wire_and_owning_classes() {
             );
         }
         for (offset, replacement) in [(0, 0), (bytes.len() - 3, 7), (bytes.len() - 2, 255)] {
-            let mut malformed = bytes.clone();
-            malformed[offset] = replacement;
-            assert!(json::from_value::<OperationCore>(wire(kind, malformed)).is_err());
+            assert!(json::from_value::<OperationCore>(wire(
+                kind,
+                with_byte(&bytes, offset, replacement)
+            ))
+            .is_err());
         }
         let mut extra = bytes.clone();
         extra.push(0);
         assert!(json::from_value::<OperationCore>(wire(kind, extra)).is_err());
-        let mut classes: Vec<_> = [owner, "UGS::OM::MethodicObject", "UGS::CM_BREF_DATA"]
-            .into_iter()
-            .enumerate()
-            .map(|(offset, name)| crate::om::TypeDefinition {
-                offset,
-                name,
-                registry_tail: &[],
-            })
-            .collect();
+        let mut classes = type_definitions([owner, "UGS::OM::MethodicObject", "UGS::CM_BREF_DATA"]);
         crate::test_support::with_decode_context(|_ctx| {
             let record = OperationPayload::new(&bytes, 0, label).unwrap();
             assert!(core_for_decode(record, &classes).is_some());
-            for index in [0, 2] {
-                let name = classes[index].name;
-                classes[index].name = "UGS::OTHER";
-                assert!(core_for_decode(record, &classes).is_none());
-                classes[index].name = name;
-            }
+            assert_classes_required(&mut classes, [0, 2], |classes| {
+                core_for_decode(record, classes).is_some()
+            });
         });
     }
 }
@@ -119,13 +114,11 @@ fn primitive_cores_require_complete_wire_and_owning_classes() {
 fn sphere_inherited_states_require_nonempty_endpoints_and_duplicate_agreement() {
     for newer in [false, true] {
         let bytes = sphere(newer);
-        let at = bytes
-            .windows(5)
-            .position(|w| w == [1, 1, 1, 1, if newer { 3 } else { 2 }])
-            .unwrap();
-        let mut short = bytes.clone();
-        short[at + 4] = 1;
-        assert!(json::from_value::<OperationCore>(wire("sphere", short)).is_err());
+        let at = find(&bytes, &[1, 1, 1, 1, if newer { 3 } else { 2 }]).unwrap();
+        assert!(
+            json::from_value::<OperationCore>(wire("sphere", with_byte(&bytes, at + 4, 1)))
+                .is_err()
+        );
         let mut disagreement = bytes;
         disagreement[at + 5] = 9;
         assert!(json::from_value::<OperationCore>(wire("sphere", disagreement)).is_err());

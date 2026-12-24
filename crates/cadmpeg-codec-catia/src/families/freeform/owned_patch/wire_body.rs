@@ -209,7 +209,10 @@ pub(super) fn decode_spline_curve(bytes: &[u8], frame: &ConsolidatedRecord) -> O
     }
     let tag = *data.get(at)?;
     at += 1;
-    let mut distinct_knots = Vec::new();
+    if at.checked_add(knot_count.checked_mul(8)?)? > data.len() {
+        return None;
+    }
+    let mut distinct_knots = Vec::with_capacity(knot_count);
     for _ in 0..knot_count {
         let k = f64_le(data, at)?.get();
         at += 8;
@@ -221,6 +224,9 @@ pub(super) fn decode_spline_curve(bytes: &[u8], frame: &ConsolidatedRecord) -> O
     let mut multiplicities = Vec::new();
     match tag {
         0x04 => {
+            if at.checked_add(knot_count)? > data.len() {
+                return None;
+            }
             for _ in 0..knot_count {
                 let m = usize::try_from(compact_int(data, &mut at)?).ok()?;
                 if m == 0 || m > usize::try_from(degree).ok()? + 1 {
@@ -249,7 +255,11 @@ pub(super) fn decode_spline_curve(bytes: &[u8], frame: &ConsolidatedRecord) -> O
     if !matches!(rational, 0 | 1) {
         return None;
     }
-    let mut control_points = Vec::new();
+    let bytes_per_pole = if rational == 1 { 32 } else { 24 };
+    if at.checked_add(control_count.checked_mul(bytes_per_pole)?)? > data.len() {
+        return None;
+    }
+    let mut control_points = Vec::with_capacity(control_count);
     for _ in 0..control_count {
         control_points.push(f64_point(data, at)?.get());
         at += 24;
@@ -351,6 +361,12 @@ mod tests {
         assert_eq!(curve.degree(), 2);
         assert_eq!(curve.full_knot_endpoints().endpoints(), [1.0, 4.0]);
         assert_eq!(curve.control_points().len(), 3);
+
+        let mut hostile = vec![0xb2, 0x03, 0x16, 12, 0x05];
+        hostile.extend([0x05, 0x08, 0x00, 0x00, 0x00, 0x40, 0x04, 0, 0, 0, 0, 0]);
+        let hostile_frame =
+            parse_consolidated_allocation_record(&hostile, 0, hostile.len()).expect("hostile");
+        assert!(decode_spline_curve(&hostile, &hostile_frame).is_none());
 
         let multi = build_spline_payload(
             2,

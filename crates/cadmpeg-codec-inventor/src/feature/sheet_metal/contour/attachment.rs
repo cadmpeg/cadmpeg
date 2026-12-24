@@ -28,11 +28,7 @@ pub(super) fn read(
         .features
         .iter()
         .filter(|plate| {
-            plate
-                .properties
-                .references()
-                .get(12)
-                .is_some_and(|reference| reference.index() != 0)
+            plate.slot_is_set(12)
                 && inventory.sheet_metal_flanges.iter().any(|flange| {
                     FlangeKind::of(flange) == Some(FlangeKind::Contour)
                         && flange.identity.segment_token == plate.identity.segment_token
@@ -112,10 +108,10 @@ pub(super) fn read(
         let Some(ordinal) = ordinal else {
             return;
         };
-        if failure.is_some() {
+        if failure.is_some() || bounded {
             return;
         }
-        if !work.charge_by(work_units(versions.len())) {
+        if !work.charge_by(work_units(plates.len())) {
             bounded = true;
             return;
         }
@@ -129,6 +125,10 @@ pub(super) fn read(
             })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
+            return;
+        }
+        if !work.charge_by(work_units(versions.len())) {
+            bounded = true;
             return;
         }
         let Some(table) = materialize_record_table(versions, |revision| archive.get(&revision))

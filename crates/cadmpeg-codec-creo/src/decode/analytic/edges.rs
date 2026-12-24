@@ -150,6 +150,24 @@ pub(in crate::decode) fn nurbs_intrinsic_parameter_range(
     (range[0] < range[1]).then_some(range)
 }
 
+/// Evaluate a curve at two parameters; a point outside the finite range is
+/// absent.
+fn curve_end_points(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &CurveGeometry,
+    parameters: [f64; 2],
+) -> Result<[Option<FinitePoint3>; 2], cadmpeg_core::CodecError> {
+    let [first, second] = parameters.map(|parameter| {
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
+            ctx, geometry, parameter,
+        ))
+    });
+    Ok([
+        cadmpeg_ir::eval::finite_or_refusal(first?)?,
+        cadmpeg_ir::eval::finite_or_refusal(second?)?,
+    ])
+}
+
 pub(super) fn nonperiodic_nurbs_endpoint_points(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -160,19 +178,8 @@ pub(super) fn nonperiodic_nurbs_endpoint_points(
     require_some!((!nurbs.periodic()).then_some(()));
     require_some!(valid_positive_nurbs_curve(nurbs));
     let range = require_some!(nurbs_intrinsic_parameter_range(nurbs));
-    let [first, second] =
-        range.map(|parameter| {
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-                ctx,
-                geometry,
-                parameter.get(),
-            ))
-            .and_then(|value| {
-                Ok(cadmpeg_ir::eval::finite_or_refusal(value)?
-                    .map(|point| [point.x, point.y, point.z]))
-            })
-        });
-    let points = [first?, second?];
+    let points = curve_end_points(ctx, geometry, range.map(FiniteReal::get))?
+        .map(|point| point.map(|point| [point.x, point.y, point.z]));
     let [Some(first), Some(second)] = points else {
         return Ok(None);
     };
@@ -220,15 +227,7 @@ fn nonperiodic_nurbs_edge_parameter_range(
         );
     }
 
-    let [first, second] = range.map(|parameter| {
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-            ctx, geometry, parameter,
-        ))
-    });
-    let mapped = [
-        cadmpeg_ir::eval::finite_or_refusal(first?)?,
-        cadmpeg_ir::eval::finite_or_refusal(second?)?,
-    ];
+    let mapped = curve_end_points(ctx, geometry, range)?;
     // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
@@ -302,17 +301,7 @@ pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
         ]));
     }
 
-    let [first, second] = intrinsic_range.map(|parameter| {
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-            ctx,
-            &*geometry,
-            parameter.get(),
-        ))
-    });
-    let mapped = [
-        cadmpeg_ir::eval::finite_or_refusal(first?)?,
-        cadmpeg_ir::eval::finite_or_refusal(second?)?,
-    ];
+    let mapped = curve_end_points(ctx, &*geometry, intrinsic_range.map(FiniteReal::get))?;
     // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
@@ -345,17 +334,8 @@ pub(in crate::decode) fn full_periodic_nurbs_edge_parameter_range(
     require_some!(nurbs.periodic().then_some(()));
     require_some!(nurbs_weights_positive(nurbs).then_some(()));
     let range = FiniteReal::raw_array(require_some!(nurbs_intrinsic_parameter_range(nurbs)));
-    let [first, second] =
-        range.map(|parameter| {
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-                ctx, geometry, parameter,
-            ))
-            .and_then(|value| {
-                Ok(cadmpeg_ir::eval::finite_or_refusal(value)?
-                    .map(|point| [point.x, point.y, point.z]))
-            })
-        });
-    let mapped = [first?, second?];
+    let mapped = curve_end_points(ctx, geometry, range)?
+        .map(|point| point.map(|point| [point.x, point.y, point.z]));
     let [Some(first), Some(second)] = mapped else {
         return Ok(None);
     };
@@ -546,6 +526,14 @@ pub(super) fn planar_conic_equation(geometry: &CurveGeometry) -> Option<PlanarCo
     })
 }
 
+/// The minor-axis direction of a conic whose stored reference lies in its plane.
+fn conic_y_axis(normal: [f64; 3], x_axis: [f64; 3]) -> Option<[f64; 3]> {
+    (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
+    normalize(<[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
+    ))
+}
+
 fn nonperiodic_conic_frame(geometry: &CurveGeometry) -> Option<NonperiodicConicFrame> {
     let (origin, normal, x_axis, x_scale, y_scale, family) = match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola_curve)) => {
@@ -575,10 +563,7 @@ fn nonperiodic_conic_frame(geometry: &CurveGeometry) -> Option<NonperiodicConicF
         }
         _ => return None,
     };
-    (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
-    let y_axis = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-    ))?;
+    let y_axis = conic_y_axis(normal, x_axis)?;
     (y_scale > 0.0 && y_scale.is_finite()).then_some(())?;
     Some(NonperiodicConicFrame {
         origin,
@@ -618,10 +603,7 @@ pub(in crate::decode) fn periodic_conic_frame(
         }
         _ => return None,
     };
-    (dot(axis, x_axis).abs() <= EPS_AGREE).then_some(())?;
-    let y_axis = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-    ))?;
+    let y_axis = conic_y_axis(axis, x_axis)?;
     Some(PeriodicConicFrame {
         center,
         normal: axis,

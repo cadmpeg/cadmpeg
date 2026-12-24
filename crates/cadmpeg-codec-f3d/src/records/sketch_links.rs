@@ -158,7 +158,6 @@ struct PersistentDesignLinkWire {
     target: AttributeTarget,
     /// Fusion persistent design-entity id string, stable across regeneration.
     design_id: String,
-    entity_kind: i64,
     /// Design-stream reference paired with this persistent identifier.
     design_reference: i64,
     /// Position of this id in the entity's persistent-id history, in assignment order.
@@ -172,7 +171,6 @@ impl Serialize for PersistentDesignLink {
             id: &'a str,
             target: &'a AttributeTarget,
             design_id: &'a str,
-            entity_kind: i64,
             design_reference: i64,
             ordinal: u32,
         }
@@ -180,7 +178,6 @@ impl Serialize for PersistentDesignLink {
             id: &self.id,
             target: &self.target,
             design_id: self.design_id.as_str(),
-            entity_kind: 3,
             design_reference: self.design_reference,
             ordinal: self.ordinal,
         }
@@ -192,9 +189,6 @@ impl TryFrom<PersistentDesignLinkWire> for PersistentDesignLink {
     type Error = String;
 
     fn try_from(wire: PersistentDesignLinkWire) -> Result<Self, Self::Error> {
-        if wire.entity_kind != 3 {
-            return Err("entity_kind must be 3".into());
-        }
         Ok(Self {
             id: wire.id,
             target: wire.target,
@@ -212,7 +206,6 @@ impl From<PersistentDesignLink> for PersistentDesignLinkWire {
             id: record.id,
             target: record.target,
             design_id: record.design_id.into(),
-            entity_kind: 3,
             design_reference: record.design_reference,
             ordinal: record.ordinal,
         }

@@ -18,6 +18,13 @@ pub(super) struct DocumentHistories<'a> {
 }
 
 impl<'a> DocumentHistories<'a> {
+    pub(super) fn empty() -> Self {
+        Self {
+            runs: BTreeMap::new(),
+            finalized: BTreeSet::new(),
+        }
+    }
+
     pub(super) fn new(histories: &'a [AsmHistory]) -> Self {
         let mut runs = BTreeMap::<_, Vec<_>>::new();
         for run in histories
@@ -89,6 +96,7 @@ impl<'a> DocumentHistories<'a> {
                 &native.design_body_recipe_operands,
                 native_edge_recipe_faces(native),
                 histories,
+                &native.design_feature_timelines,
                 &mut Vec::new(),
             )
         };

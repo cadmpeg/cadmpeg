@@ -21,6 +21,7 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
@@ -92,12 +93,24 @@ impl Hops {
                 )));
             }
             for vector in &lane.edge_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops
+                    .remove(&vector.offset)
+                    .or_else(|| exact_profiles.edge_ref(&lane.id, vector.offset).cloned());
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
+            let faces = exact_profiles
+                .face_refs(&lane.id)
+                .iter()
+                .map(|face| (u64_from_index(face.marker), face))
+                .collect::<HashMap<_, _>>();
             for vector in &lane.surface_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops.remove(&vector.offset).or_else(|| {
+                    let face = faces.get(&vector.offset)?;
+                    Some(vec![face.hops.first()?.list()?])
+                });
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
@@ -229,6 +242,34 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let lane = self.lane(|lane| exact.thread(&lane.id, &record.name).is_some())?;
         exact.thread(&lane.id, &record.name)
+    }
+
+    /// The wall type that the object of the thin feature `record` states.
+    pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.thin_wall(&lane.id, &(start..end))
+    }
+
+    /// The chamfer `record` that the archive walk read.
+    pub(in crate::design_v11) fn walked_chamfer(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedChamfer> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.chamfer(&lane.id, &record.name).is_some())?;
+        exact.chamfer(&lane.id, &record.name)
+    }
+
+    /// The bodies that the object of `record` selects, each by the
+    /// `FACE_ID_2001` list of a face of it.
+    pub(in crate::design_v11) fn walked_bodies(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&Vec<u32>>> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.bodies(&lane.id, &(start..end))
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object

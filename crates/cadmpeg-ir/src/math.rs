@@ -11,6 +11,7 @@ use crate::scalar::FiniteReal;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod array;
 /// Scaled planar intersections and exact orientation signs.
 #[doc(hidden)]
 pub mod planar;
@@ -240,6 +241,17 @@ fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
         let rounded = (abs_l < f64::MIN_POSITIVE && a != 0.0 && c != 0.0)
             || (abs_r < f64::MIN_POSITIVE && b != 0.0 && d != 0.0);
         (!rounded && sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+    }
+}
+
+impl std::ops::Add<Vector3> for Point3 {
+    type Output = Point3;
+
+    /// The point translated by `offset`. The product in `point +
+    /// vector.scale(s)` is rounded before the sum, unlike
+    /// [`Point3::translated`].
+    fn add(self, offset: Vector3) -> Point3 {
+        Point3::new(self.x + offset.x, self.y + offset.y, self.z + offset.z)
     }
 }
 

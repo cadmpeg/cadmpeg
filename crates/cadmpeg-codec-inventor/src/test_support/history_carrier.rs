@@ -2,6 +2,9 @@
 //! Byte builders of a synthetic ASM carrier with a `delta_state` chain.
 
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::test_support::carrier::{
+    put_fields, put_header, put_int, put_name, put_plain, put_sphere_solid, put_state, INT, REF,
+};
 
 pub(crate) const SPHERE_BODY_KEY: i64 = 9;
 pub(crate) const CURRENT_BODY_KEY: i64 = 7;
@@ -24,188 +27,6 @@ pub(crate) fn state_evidence(
     })
 }
 
-pub(crate) fn put_ref(out: &mut Vec<u8>, width: RefWidth, tag: u8, value: i64) {
-    out.push(tag);
-    match width {
-        RefWidth::Four => out.extend_from_slice(
-            &i32::try_from(value)
-                .expect("fixture value fits i32")
-                .to_le_bytes(),
-        ),
-        RefWidth::Eight => out.extend_from_slice(&value.to_le_bytes()),
-    }
-}
-
-pub(crate) fn put_name(out: &mut Vec<u8>, name: &str) {
-    let parts: Vec<&str> = name.split('-').collect();
-    for (index, part) in parts.iter().enumerate() {
-        out.push(if index + 1 == parts.len() { 0x0d } else { 0x0e });
-        out.push(u8::try_from(part.len()).expect("fixture name fits a byte"));
-        out.extend_from_slice(part.as_bytes());
-    }
-}
-
-/// A record whose payload is references and integers: `(tag, value)` pairs.
-pub(crate) fn put_plain(out: &mut Vec<u8>, width: RefWidth, name: &str, fields: &[(u8, i64)]) {
-    put_fields(out, width, name, fields);
-    out.push(0x11);
-}
-
-/// The name and fields of a record, before its terminator.
-pub(crate) fn put_fields(out: &mut Vec<u8>, width: RefWidth, name: &str, fields: &[(u8, i64)]) {
-    put_name(out, name);
-    for &(tag, value) in fields {
-        put_ref(out, width, tag, value);
-    }
-}
-
-pub(crate) const REF: u8 = 0x0c;
-pub(crate) const INT: u8 = 0x04;
-
-pub(crate) fn put_header(out: &mut Vec<u8>, width: RefWidth) {
-    let (magic, len): (&[u8], usize) = match width {
-        RefWidth::Four => (b"ASM BinaryFile4", 31),
-        RefWidth::Eight => (b"ASM BinaryFile8", 47),
-    };
-    out.extend_from_slice(magic);
-    out.extend_from_slice(&23_200_u32.to_le_bytes());
-    out.resize(len, 0);
-    for _ in 0..3 {
-        out.extend_from_slice(&[0x07, 0]);
-    }
-    for _ in 0..3 {
-        out.push(0x06);
-        out.extend_from_slice(&1.0f64.to_le_bytes());
-    }
-}
-
-/// The records of a sphere solid below a body, from slot `body + 1` on:
-/// lump, shell, face, sphere surface. `body` is the slot of the body record.
-pub(crate) fn put_sphere_solid(
-    out: &mut Vec<u8>,
-    width: RefWidth,
-    body: i64,
-    key: i64,
-    refer: i64,
-) {
-    put_sphere_with_attribute(out, width, body, key, refer, -1);
-}
-
-fn put_sphere_with_attribute(
-    out: &mut Vec<u8>,
-    width: RefWidth,
-    body: i64,
-    key: i64,
-    refer: i64,
-    attribute: i64,
-) {
-    let (lump, shell, face, surface) = (body + 1, body + 2, body + 3, body + 4);
-    put_plain(
-        out,
-        width,
-        "body",
-        &[
-            (REF, attribute),
-            (INT, key),
-            (REF, refer),
-            (REF, lump),
-            (REF, -1),
-            (REF, -1),
-        ],
-    );
-    put_plain(
-        out,
-        width,
-        "lump",
-        &[
-            (REF, -1),
-            (INT, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, shell),
-            (REF, body),
-        ],
-    );
-    put_plain(
-        out,
-        width,
-        "shell",
-        &[
-            (REF, -1),
-            (INT, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, face),
-            (REF, -1),
-            (REF, lump),
-        ],
-    );
-    put_fields(
-        out,
-        width,
-        "face",
-        &[
-            (REF, -1),
-            (INT, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, -1),
-            (REF, shell),
-            (REF, -1),
-            (REF, surface),
-        ],
-    );
-    out.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    put_name(out, "sphere-surface");
-    put_ref(out, width, REF, -1);
-    put_ref(out, width, INT, -1);
-    put_ref(out, width, REF, -1);
-    out.push(0x13);
-    for value in [0.0f64, 0.0, 0.0] {
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-    out.push(0x06);
-    out.extend_from_slice(&2.5f64.to_le_bytes());
-    for triple in [[1.0f64, 0.0, 0.0], [0.0, 0.0, 1.0]] {
-        out.push(0x14);
-        for value in triple {
-            out.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    out.extend_from_slice(&[0x0b; 5]);
-    out.push(0x11);
-}
-
-/// A `delta_state` record with one board of `(old, new)` changes.
-pub(crate) fn put_state(
-    out: &mut Vec<u8>,
-    width: RefWidth,
-    ids: (i64, i64, i64, i64),
-    changes: &[(i64, i64)],
-) {
-    let (id, previous, next, node) = ids;
-    put_name(out, "delta_state");
-    for value in [id, 1, 0] {
-        put_ref(out, width, INT, value);
-    }
-    for value in [previous, next, node, -1, -1] {
-        put_ref(out, width, REF, value);
-    }
-    out.push(0x0b);
-    put_ref(out, width, INT, 1);
-    put_ref(out, width, REF, node);
-    put_ref(out, width, INT, 1);
-    for &(old, new) in changes {
-        put_ref(out, width, INT, 1);
-        put_ref(out, width, REF, old);
-        put_ref(out, width, REF, new);
-    }
-    put_ref(out, width, INT, 0);
-    put_ref(out, width, INT, 0);
-    out.push(0x11);
-}
-
 /// A carrier whose current body has key 7 and whose older state holds the same
 /// sphere solid under key 9. `dangling` makes the archived body refer to a slot
 /// that no state holds.
@@ -222,7 +43,13 @@ pub(crate) fn carrier_bytes_with_name(
     put_header(&mut out, width);
     put_plain(&mut out, width, "asmheader", &[]);
     let attribute = if name.is_some() { 6 } else { -1 };
-    put_sphere_with_attribute(&mut out, width, 1, CURRENT_BODY_KEY, -1, attribute);
+    put_sphere_solid(
+        &mut out,
+        width,
+        1,
+        [attribute, CURRENT_BODY_KEY, -1],
+        [0.0; 3],
+    );
     if let Some(name) = name {
         put_body_name(&mut out, width, name);
     }
@@ -372,9 +199,9 @@ pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
         out.extend_from_slice(&[0x0b, 0x0b, 0x11]);
     }
     put_name(&mut out, "plane-surface");
-    put_ref(&mut out, width, REF, -1);
-    put_ref(&mut out, width, INT, -1);
-    put_ref(&mut out, width, REF, -1);
+    put_int(&mut out, width, REF, -1);
+    put_int(&mut out, width, INT, -1);
+    put_int(&mut out, width, REF, -1);
     out.push(0x13);
     for value in [0.0f64, 0.0, 0.0] {
         out.extend_from_slice(&value.to_le_bytes());
@@ -486,7 +313,7 @@ pub(crate) fn introducing_carrier_bytes(
     put_naming_tag(&mut out, width, schema, source);
     let deletes: Vec<(i64, i64)> = (solid..solid + 5).map(|slot| (slot, -1)).collect();
     put_state(&mut out, width, (13, -1, 1, 0), &deletes);
-    put_sphere_solid(&mut out, width, solid, key, -1);
+    put_sphere_solid(&mut out, width, solid, [-1, key, -1], [0.0; 3]);
     let inserts: Vec<(i64, i64)> = std::iter::once(1)
         .chain(solid..solid + 5)
         .map(|slot| (-1, slot))

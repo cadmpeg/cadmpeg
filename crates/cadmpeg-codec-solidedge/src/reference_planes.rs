@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::construction;
 use crate::extents::{real_at, MM_PER_M};
 use crate::features::{feature_id, Kind, Listed};
 use crate::layout::double_value;
@@ -63,7 +62,7 @@ pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, S
             x_axis: UnitVector3::normalized(normal.cross(basis))
                 .ok_or_else(|| "the reference plane frame is degenerate".to_owned())?,
         }),
-        ..construction::empty()
+        ..Construction::default()
     })
 }
 

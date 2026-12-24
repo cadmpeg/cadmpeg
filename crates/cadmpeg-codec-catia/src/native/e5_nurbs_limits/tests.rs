@@ -1,23 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{derive, records, CatiaE5NurbsLimitRecord, LimitProgram};
+use crate::test_support::test_e5::append_nurbs_axis;
 use crate::test_support::{test_e5::append_e5_record, with_entity_limit, with_service_context};
 use cadmpeg_core::serde_erase::json;
 
-fn axis(bytes: &mut Vec<u8>) {
-    for word in [1_u32, 0, 0, 2, 0] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    for knot in [0.0_f64, 1.0] {
-        bytes.extend_from_slice(&knot.to_le_bytes());
-    }
-    for multiplicity in [2_u32, 2] {
-        bytes.extend_from_slice(&multiplicity.to_le_bytes());
-    }
-}
-
 fn curve() -> Vec<u8> {
     let mut payload = vec![0x81, 0x87, 0, 0];
-    axis(&mut payload);
+    append_nurbs_axis(&mut payload, 1);
     for coordinate in [0.0_f64, 0.0, 1.0, 1.0] {
         payload.extend_from_slice(&coordinate.to_le_bytes());
     }
@@ -38,8 +27,8 @@ fn curve() -> Vec<u8> {
 
 fn surface(mode: u16) -> Vec<u8> {
     let mut payload = vec![0x80];
-    axis(&mut payload);
-    axis(&mut payload);
+    append_nurbs_axis(&mut payload, 1);
+    append_nurbs_axis(&mut payload, 1);
     payload.extend_from_slice(&mode.to_le_bytes());
     for coordinate in [
         0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0,
@@ -118,8 +107,8 @@ fn complete_surface_cores_cover_polynomial_and_rational_weights() {
         assert_eq!(program.extrapolation_flags, [5, 6, 7]);
         assert_eq!(program.continuation_bits, [9, 10, 11, 12, 13, 14, 15, 16]);
         assert_eq!(
-            program.suffix_controls.map(|control| control.0),
-            [8, 9, 10, 11, 12, 13]
+            program.suffix_controls,
+            [8, 9, 10, 11, 12, 13].map(crate::families::e5::limit_program::SuffixControl)
         );
         assert!(!program.is_disabled_identity());
     }
@@ -178,7 +167,12 @@ fn native_projection_refuses_class_aliases_wrong_families_and_malformed_cores() 
     for class in [0xaa, 0xe7] {
         let payload = if class == 0xaa { curve() } else { surface(1) };
         for length in 0..payload.len() {
-            assert_eq!(records(&frame(class, 1, &payload[..length])).count(), 0);
+            // A surface program can end before its extrapolation suffix.
+            let complete = class == 0xe7 && length + 6 == payload.len();
+            assert_eq!(
+                records(&frame(class, 1, &payload[..length])).count(),
+                usize::from(complete)
+            );
         }
         let mut extra = payload;
         extra.push(0);

@@ -122,27 +122,22 @@ impl TryFrom<FeatureOperationBodyScalarTripleWire> for FeatureOperationBodyScala
 #[cfg(test)]
 mod tests {
     use super::{FeatureOperationBodyScalarTriple, FeatureOperationBodyScalarTripleWire};
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
 
     const WIRE: &str = r#"{"id":"nx:feature:body-scalar#0","operation_label":"operation","body_reference_ordinal":0,"body_object_index":10,"branch":28,"values":[0.0,3.0,1.0],"encodings":["zero","binary32","binary64"],"raw_values":["00","50400000","2ff0000000000000"],"source_offsets":[100,101,105]}"#;
 
     #[test]
     fn body_scalar_triple_borrowed_wire_preserves_bytes() {
-        let record: FeatureOperationBodyScalarTriple = serde_json::from_str(WIRE).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), WIRE.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&FeatureOperationBodyScalarTripleWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_wire::<
+            FeatureOperationBodyScalarTriple,
+            FeatureOperationBodyScalarTripleWire,
+        >(WIRE);
     }
 
     #[test]
     fn body_scalar_triple_native_limit_refuses_before_clone() {
-        let record: FeatureOperationBodyScalarTriple = serde_json::from_str(WIRE).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(WIRE).unwrap(),
-        );
+        assert_wire_native_limit::<FeatureOperationBodyScalarTriple>(WIRE);
     }
 
     #[test]

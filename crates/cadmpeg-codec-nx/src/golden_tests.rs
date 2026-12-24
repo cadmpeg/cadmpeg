@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Golden serialized decode/inspect snapshots. NX snapshots are code-built and
-//! regenerated with `UPDATE_GOLDEN=1 cargo test-fast golden` (workspace build).
-//! A package-only build can select a different flate2 backend and change the zlib bytes.
+//! Golden serialized decode/inspect snapshots of code-built NX files.
 
 #![allow(clippy::default_trait_access)]
 
@@ -11,7 +9,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_cfb::legacy_cfb_with_ug_part;
 use crate::test_support::test_deltas::bspline_curve_replacement_partition_stream;
-use crate::test_support::test_deltas::bspline_partition_stream;
 use crate::test_support::test_deltas::bspline_surface_replacement_partition_stream;
 use crate::test_support::test_deltas::circle_topology_partition_stream;
 use crate::test_support::test_deltas::cone_topology_partition_stream;
@@ -37,7 +34,6 @@ use crate::test_support::test_deltas::deltas_surface_curve_partition_stream;
 use crate::test_support::test_deltas::deltas_torus_partition_stream;
 use crate::test_support::test_deltas::deltas_trimmed_curve_partition_stream;
 use crate::test_support::test_deltas::ellipse_topology_partition_stream;
-use crate::test_support::test_deltas::extended_bspline_surface_stream;
 use crate::test_support::test_deltas::forward_trimmed_curve_chain_stream;
 use crate::test_support::test_deltas::mismatched_trimmed_topology_partition_stream;
 use crate::test_support::test_deltas::offset_surface_with_fully_extended_common_header;
@@ -52,8 +48,6 @@ use crate::test_support::test_deltas::topology_with_extended_face_attribute_refe
 use crate::test_support::test_deltas::topology_with_extended_internal_topology_references;
 use crate::test_support::test_deltas::topology_with_fully_extended_geometry_headers;
 use crate::test_support::test_deltas::torus_topology_partition_stream;
-use crate::test_support::test_deltas::trimmed_topology_partition_stream;
-use crate::test_support::test_deltas::variable_status_framed_deltas_stream;
 use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_om::multi_section_feature_history_payload;
 use crate::test_support::test_om::offset_only_indexed_om_section;
@@ -86,25 +80,18 @@ use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::topology_part_prt;
 use crate::test_support::test_prt::topology_with_missing_tolerances;
-use crate::test_support::test_streams::blend_bound_charted_intersection_curve_stream;
-use crate::test_support::test_streams::blend_surface_topology_partition_stream;
 use crate::test_support::test_streams::blend_surface_with_extended_support_reference;
 use crate::test_support::test_streams::blend_surface_with_forward_blend_support;
 use crate::test_support::test_streams::blend_surface_with_intersection_spine;
-use crate::test_support::test_streams::charted_intersection_curve_topology_partition_stream;
 use crate::test_support::test_streams::charted_intersection_with_approximated_term_stream;
-use crate::test_support::test_streams::charted_intersection_with_edge_endpoint_witnesses_stream;
 use crate::test_support::test_streams::charted_intersection_without_uv_stream;
-use crate::test_support::test_streams::deltas_intersection_curve_stream;
 use crate::test_support::test_streams::display_jt_basic_stream;
 use crate::test_support::test_streams::display_jt_scene_graph_stream;
 use crate::test_support::test_streams::display_jt_shape_lod_stream;
 use crate::test_support::test_streams::display_jt_string_property_stream;
-use crate::test_support::test_streams::ext11_charted_intersection_curve_stream;
 use crate::test_support::test_streams::external_reference_stream;
 use crate::test_support::test_streams::inline_descriptor_intersection_curve_stream;
 use crate::test_support::test_streams::intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::offset_surface_topology_partition_stream;
 use crate::test_support::test_streams::parasolid_entity_records_stream;
 use crate::test_support::test_streams::parasolid_group_partition_stream;
 use crate::test_support::test_streams::partial_ext11_charted_intersection_curve_stream;
@@ -113,10 +100,21 @@ use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::shared_region_shells_partition_stream;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_bound_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_curve_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_with_edge_endpoint_witnesses_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::deltas_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::extended_bspline_surface_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::trimmed_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
+use cadmpeg_parasolid::test_support::fixed_streams::variable_status_framed_deltas_stream;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::sync::LazyLock;
@@ -387,7 +385,7 @@ const KNOWN_ARENAS: &[&str] = &[
 /// Minimum distinct arenas the golden fixtures must collectively populate.
 const ARENA_COVERAGE_FLOOR: usize = 126;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-nx golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "prt", REGENERATE)

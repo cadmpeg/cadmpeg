@@ -126,8 +126,10 @@ impl DesignSketchProfileOperand {
             u8::from(second),
         )))
     }
-    /// The nested region selection when it names planar Sketch curves:
-    /// every member stores a zero secondary identity.
+    /// The nested region selection of a planar Sketch frame. A member that
+    /// stores a nonzero secondary identity names the curve of the Sketch with
+    /// that primary and secondary identity pair, as in a spatial frame; one
+    /// that stores zero names the curve by its primary identity.
     pub(crate) fn planar_region_selection(&self) -> Option<&DesignSketchProfileRegionSelection> {
         self.region_selection.as_ref()
     }
@@ -426,7 +428,7 @@ pub(crate) struct DesignSelectedRegion<'a> {
     /// The region's own loops.
     pub(crate) own: Vec<&'a DesignSketchProfileRegion>,
     /// The loops of each of its atomic regions.
-    atomic: Vec<Vec<&'a DesignSketchProfileRegion>>,
+    pub(crate) atomic: Vec<Vec<&'a DesignSketchProfileRegion>>,
 }
 
 impl<'a> DesignSelectedRegion<'a> {

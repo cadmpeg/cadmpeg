@@ -59,6 +59,7 @@ use crate::decode::sketch_transfer::recipe::{
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
@@ -346,8 +347,10 @@ pub(in super::super) fn schema_operation(
             crate::feature::dimensions::shell_thickness(&scan.features.dimensions, feature_id)
                 .and_then(|value| PositiveLength::new(value.get()));
         let side = super::shell::wall_side(scan, feature_id, ir, source_carriers, thickness);
+        let (removed, removed_from_reference) = super::shell::removed_faces(scan, feature_id)?;
         return Ok(Operation::Shell {
-            removed: super::selections::feature_face_selection(scan, feature_id)?,
+            removed,
+            removed_from_reference,
             thickness,
             side,
         });
@@ -971,9 +974,7 @@ pub(in super::super) fn unbounded_feature_plane_operation(
 pub(in super::super) fn numbered_feature_name_has_family(name: &str, family: &str) -> bool {
     name.strip_prefix(family)
         .and_then(|suffix| suffix.strip_prefix(' '))
-        .is_some_and(|ordinal| {
-            !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        .is_some_and(is_decimal_digits)
 }
 
 pub(in super::super) fn section_sweep_allows_linear_extrusion(

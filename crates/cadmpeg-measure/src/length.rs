@@ -71,9 +71,7 @@ fn linear_polynomial_nurbs_length(
         if !(width.is_finite() && width > 0.0) {
             return Ok(None);
         }
-        // Preserve the exact work charge of the 15-node degree-1 NURBS span
-        // quadrature this closed form replaces: 15 * (1 + (1 + 1) * (1 + 2)).
-        eval.charge(NODES * (1 + 2 * 3))?;
+        eval.charge(1)?;
         let p0 = points[i - 1].get();
         let p1 = points[i].get();
         let seg = ((b - a) / width) * chart.placement.vector(p1.vector_from(p0)).norm();
