@@ -631,7 +631,7 @@ pub(crate) struct DesignRuledSurfaceDirection {
     pub(crate) carrier_record_index: u32,
     /// Selection record that the carrier names as its input.
     pub(crate) selector_record_index: u32,
-    /// Direction vector in model space.
+    /// Direction vector in the frame of the component that owns the scope.
     pub(crate) vector: [FiniteReal; 3],
     /// Selection record of the direction, when it stores one persistent identity
     /// alone.
