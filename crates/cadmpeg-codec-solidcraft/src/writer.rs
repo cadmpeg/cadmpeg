@@ -85,11 +85,8 @@ fn recorded_digest(input: EncodeInput<'_>) -> Result<Sha256Digest, CodecError> {
 }
 
 fn single_unit(unit: &Unit) -> Option<UnitSymbol> {
-    let [factor] = unit.0.as_slice() else {
-        return None;
-    };
-    (factor.power.get() == 1 && matches!(factor.symbol, Mm | Cm | M | In | Ft | Rad | Deg))
-        .then_some(factor.symbol)
+    unit.symbol()
+        .filter(|symbol| matches!(symbol, Mm | Cm | M | In | Ft | Rad | Deg))
 }
 
 /// The unit a document parameter declares.

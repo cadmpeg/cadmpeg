@@ -49,10 +49,9 @@ pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
 }
 
 /// A compact null-owner parameter frame decodes through the full decode as a
-/// parameter without an owner binding, and its set trailer byte 3 reports the
-/// uninterpreted-flag loss.
+/// parameter without an owner, which its trailer byte 3 states.
 #[test]
-fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
+fn a_compact_parameter_with_the_fourth_flag_has_no_owner() {
     let decoded = decode(parameter_design_archive(&compact_null_owner_frame(19), 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
@@ -60,13 +59,14 @@ fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
     };
     assert_eq!(parameter.name(), "d87");
     assert_eq!(parameter.owner_record_index(), None);
+    assert!(parameter.flags().detached);
     let losses = &decoded.report().losses;
-    assert!(losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::ParameterTrailerFlagUninterpreted.kind()
-    }));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::ParameterOwnerUnstored.kind()));
+    for code in [
+        crate::loss::F3dLossCode::ParameterTrailerFlagUninterpreted,
+        crate::loss::F3dLossCode::ParameterOwnerUnstored,
+    ] {
+        assert!(losses.iter().all(|loss| loss.code != code.kind()));
+    }
     assert!(!losses
         .iter()
         .any(crate::test_support::parameter_frame_given_up));
@@ -104,20 +104,17 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
         .any(crate::test_support::parameter_frame_given_up));
 }
 
-/// A wide parameter frame that sets the header flag, or the first or the
-/// fourth flag byte of its trailer, decodes through the full decode and reports
-/// the flag.
+/// A wide parameter frame that sets the header flag, or the first flag byte of
+/// its trailer, decodes through the full decode and reports the flag.
 #[test]
 fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     use crate::loss::F3dLossCode::{
         ParameterHeaderFlagUninterpreted as Header, ParameterTrailerFlagUninterpreted as Trailer,
     };
     let first = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
-    let fourth = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
     for (kind, owner, header_flag, trailer, code) in [
         ("Thickness", None, 1, [0; 11], Header),
         ("TangencyWeight", Some(0x5d), 0, first, Trailer),
-        ("Linear Dimension-2", None, 0, fourth, Trailer),
     ] {
         let mut frame =
             crate::design::test_support::parameter_record(owner, "1", kind, None, "d4", 1.0);

@@ -343,11 +343,8 @@ impl<'a> Records<'a> {
     }
 }
 
-fn is_line_geometry(mut geometry: &SolvedCurveGeometry) -> bool {
-    while let SolvedCurveGeometry::Transformed(placed) = geometry {
-        geometry = placed.basis();
-    }
-    matches!(geometry, SolvedCurveGeometry::Line(_))
+fn is_line_geometry(geometry: &SolvedCurveGeometry) -> bool {
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {

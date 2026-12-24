@@ -4222,20 +4222,10 @@ fn inserted_cylindrical_profile_selection(
     linear_tolerance: f64,
     angular_tolerance: f64,
 ) -> Option<ResolvedProfileSelection> {
-    let mut carriers = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face);
-    let carrier = carriers.next().map(|binding| binding.carrier)?;
-    if carriers.next().is_some() {
-        return None;
-    }
-    let mut cylinders = topology
-        .surface_cylinders
-        .iter()
-        .filter(|cylinder| cylinder.surface == carrier);
-    let cylinder = cylinders.next()?;
-    if cylinders.next().is_some() || !cylinder.radius.is_finite() || cylinder.radius <= 0.0 {
+    let carrier =
+        sole_by_primary_key(&topology.face_surfaces, face).map(|binding| binding.carrier)?;
+    let cylinder = sole_by_primary_key(&topology.surface_cylinders, carrier)?;
+    if !cylinder.radius.is_finite() || cylinder.radius <= 0.0 {
         return None;
     }
     let crate::design::sketches::SketchFrame {
@@ -4801,54 +4791,65 @@ impl<'a> FacePointsIndex<'a> {
     }
 }
 
+fn find_by_primary_key<T: crate::history_records::PrimaryKey>(
+    rows: &crate::history_records::SharedVec<T>,
+    key: i64,
+) -> Option<&T> {
+    if rows.is_sorted_by_primary_key() {
+        let index = rows.partition_point(|row| row.primary_key() < key);
+        rows.get(index).filter(|row| row.primary_key() == key)
+    } else {
+        rows.iter().find(|row| row.primary_key() == key)
+    }
+}
+
+fn sole_by_primary_key<T: crate::history_records::PrimaryKey>(
+    rows: &crate::history_records::SharedVec<T>,
+    key: i64,
+) -> Option<&T> {
+    if rows.is_sorted_by_primary_key() {
+        let index = rows.partition_point(|row| row.primary_key() < key);
+        let row = rows.get(index).filter(|row| row.primary_key() == key)?;
+        if rows
+            .get(index + 1)
+            .is_some_and(|next| next.primary_key() == key)
+        {
+            return None;
+        }
+        Some(row)
+    } else {
+        let mut iter = rows.iter().filter(|row| row.primary_key() == key);
+        let row = iter.next()?;
+        iter.next().is_none().then_some(row)
+    }
+}
+
 fn historical_face_all_points(
     face: i64,
     topology: &crate::history_records::AsmHistoricalTopology,
 ) -> Vec<Point3> {
-    let Some(loops) = topology
-        .face_loops
-        .iter()
-        .find(|relation| relation.owner_ref == face)
-    else {
+    let Some(loops) = find_by_primary_key(&topology.face_loops, face) else {
         return Vec::new();
     };
     let mut positions = Vec::new();
     for loop_ref in &loops.member_refs {
-        let Some(coedges) = topology
-            .loop_coedges
-            .iter()
-            .find(|relation| relation.owner_ref == *loop_ref)
-        else {
+        let Some(coedges) = find_by_primary_key(&topology.loop_coedges, *loop_ref) else {
             continue;
         };
         for coedge_ref in &coedges.member_refs {
-            let Some(coedge) = topology
-                .coedge_topology
-                .iter()
-                .find(|coedge| coedge.coedge == *coedge_ref)
-            else {
+            let Some(coedge) = find_by_primary_key(&topology.coedge_topology, *coedge_ref) else {
                 continue;
             };
-            let Some(edge) = topology
-                .edge_vertices
-                .iter()
-                .find(|edge| edge.edge == coedge.edge)
-            else {
+            let Some(edge) = find_by_primary_key(&topology.edge_vertices, coedge.edge) else {
                 continue;
             };
             for vertex_ref in [edge.start_vertex, edge.end_vertex] {
-                let Some(point_ref) = topology
-                    .vertex_points
-                    .iter()
-                    .find(|binding| binding.entity == vertex_ref)
+                let Some(point_ref) = find_by_primary_key(&topology.vertex_points, vertex_ref)
                     .map(|binding| binding.carrier)
                 else {
                     continue;
                 };
-                let Some(position) = topology
-                    .point_positions
-                    .iter()
-                    .find(|point| point.point == point_ref)
+                let Some(position) = find_by_primary_key(&topology.point_positions, point_ref)
                     .map(|point| point.position)
                 else {
                     continue;
@@ -4866,37 +4867,19 @@ pub(super) fn historical_face_points(
     face: i64,
     topology: &crate::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<Point3>> {
-    let loops = topology
-        .face_loops
-        .iter()
-        .find(|relation| relation.owner_ref == face)?;
+    let loops = find_by_primary_key(&topology.face_loops, face)?;
     let mut positions = Vec::new();
     let mut closed_edges_only = true;
     for loop_ref in &loops.member_refs {
-        let coedges = topology
-            .loop_coedges
-            .iter()
-            .find(|relation| relation.owner_ref == *loop_ref)?;
+        let coedges = find_by_primary_key(&topology.loop_coedges, *loop_ref)?;
         for coedge_ref in &coedges.member_refs {
-            let coedge = topology
-                .coedge_topology
-                .iter()
-                .find(|coedge| coedge.coedge == *coedge_ref)?;
-            let edge = topology
-                .edge_vertices
-                .iter()
-                .find(|edge| edge.edge == coedge.edge)?;
+            let coedge = find_by_primary_key(&topology.coedge_topology, *coedge_ref)?;
+            let edge = find_by_primary_key(&topology.edge_vertices, coedge.edge)?;
             closed_edges_only &= edge.start_vertex == edge.end_vertex;
             for vertex_ref in [edge.start_vertex, edge.end_vertex] {
-                let point_ref = topology
-                    .vertex_points
-                    .iter()
-                    .find(|binding| binding.entity == vertex_ref)
+                let point_ref = find_by_primary_key(&topology.vertex_points, vertex_ref)
                     .map(|binding| binding.carrier)?;
-                let position = topology
-                    .point_positions
-                    .iter()
-                    .find(|point| point.point == point_ref)
+                let position = find_by_primary_key(&topology.point_positions, point_ref)
                     .map(|point| point.position)?;
                 if !positions.contains(&position) {
                     positions.push(position);

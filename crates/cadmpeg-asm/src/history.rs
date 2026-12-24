@@ -744,8 +744,7 @@ pub fn decode_record_archive(
     )
 }
 
-/// The records that [`crate::sab::frame`] framed from `bytes[start..limit]`
-/// with `width` and no declared entity count.
+/// The records that framing read from `bytes[start..limit]` with `width`.
 #[derive(Debug)]
 pub struct FramedSpan {
     /// Byte offset of the first record.

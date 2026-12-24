@@ -567,14 +567,11 @@ pub(crate) fn surface_partials(
 }
 
 fn wrap_periodic_surface_uv(
-    mut surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     mut u: f64,
     mut v: f64,
 ) -> (f64, f64) {
-    while let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Transformed(placed) = surface {
-        surface = placed.basis();
-    }
-    if let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs) = surface {
+    if let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs) = surface.unplaced() {
         let wrap = |periodic: bool, knots: &[f64], degree: u32, count: usize, value: f64| {
             if !periodic {
                 return value;

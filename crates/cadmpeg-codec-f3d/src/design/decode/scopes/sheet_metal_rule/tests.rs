@@ -17,11 +17,11 @@ const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 fn inline_reference_type_must_agree_with_registered_target() {
     let mut bytes = Vec::new();
     reference(&mut bytes, 10, Some(SELECTION_GUID));
-    let types = HashMap::from([(10, (SETTINGS_GUID, 1))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(10, (SETTINGS_GUID, 1))]);
     assert!(local(&mut View::over_retained(&bytes), &types, None).is_none());
     assert!(local(
         &mut View::over_retained(&bytes),
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         Some(SETTINGS_GUID)
     )
     .is_none());
@@ -32,7 +32,10 @@ fn rule_values_read_the_record_and_its_allowance() {
     for version in [0, 1] {
         let mut bytes = Vec::new();
         Rule::new(version).write(&mut bytes);
-        let types = HashMap::from([(60, (RULE_GUID, version)), (61, (ALLOWANCE_GUID, 0))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([
+            (60, (RULE_GUID, version)),
+            (61, (ALLOWANCE_GUID, 0)),
+        ]);
         let read = |bytes: &[u8], types: &Types<'_>| {
             rule_values(bytes, &IndexedRecordOffsets::build(bytes), types, 60)
         };
@@ -40,7 +43,11 @@ fn rule_values_read_the_record_and_its_allowance() {
         assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
         assert_eq!(values.thickness.unwrap().value.get(), 0.125);
         assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
-        assert!(read(&bytes, &HashMap::from([(60, (SETTINGS_GUID, version))])).is_none());
+        assert!(read(
+            &bytes,
+            &crate::design::decode::meta::StreamTypes::from_iter([(60, (SETTINGS_GUID, version))])
+        )
+        .is_none());
         if version == 0 {
             bytes[21..25].copy_from_slice(&u32::MAX.to_le_bytes());
             assert!(read(&bytes, &types).is_none());
@@ -67,7 +74,10 @@ fn the_settings_scan_checks_the_versioned_prefix_and_the_owner_boundary() {
             bytes.push(0);
             reference(&mut bytes, 80, typed_references.then_some(UNFOLD_GUID));
             indexed_header(&mut bytes, *b"001", 30);
-            let types = HashMap::from([(30, (SETTINGS_GUID, version)), (60, (RULE_GUID, 1))]);
+            let types = crate::design::decode::meta::StreamTypes::from_iter([
+                (30, (SETTINGS_GUID, version)),
+                (60, (RULE_GUID, 1)),
+            ]);
             let records = IndexedRecordOffsets::build(&bytes);
             assert_eq!(
                 scanned_settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
@@ -121,7 +131,7 @@ fn the_settings_scan_takes_the_one_rule_that_a_frame_names() {
             bytes.push(0);
             reference(&mut bytes, 80, typed_references.then_some(UNFOLD_GUID));
             indexed_header(&mut bytes, *b"001", 30);
-            let types = HashMap::from([
+            let types = crate::design::decode::meta::StreamTypes::from_iter([
                 (30, (SETTINGS_GUID, 3)),
                 (60, (RULE_GUID, 1)),
                 (61, (RULE_GUID, 0)),
@@ -178,7 +188,7 @@ fn linked_settings_rule_takes_the_decoded_record_for_the_owning_scope() {
         linked_settings_rule(
             &[],
             &IndexedRecordOffsets::build(&[]),
-            &Types::new(),
+            &Types::default(),
             30,
             &scope,
             UNFOLD_GUID,
