@@ -3468,7 +3468,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         if !mesh_sources.is_empty()
-            && ((admitted.kind_name() != "Convert Mesh" && mesh_operation.is_none())
+            && ((!matches!(admitted.kind_name(), "Convert Mesh" | "GenerateFaceGroups")
+                && mesh_operation.is_none())
                 || mesh_sources.iter().any(|source| {
                     source.members.len() != source.bodies.len()
                         || source.members.len() != source.selections.len()
@@ -5167,6 +5168,11 @@ impl DesignParameterScope {
             && self.reference_members().len() == 10
             && (self.coil_operation_at(crate::layout::coil_long_scope_fixed_prologue::OPERATION)
                 || self.coil_has_ten_reference_compact_prologue())
+    }
+
+    /// Whether the feature starts from a state with no body.
+    pub(crate) fn enters_empty_state(&self) -> bool {
+        self.input_states.iter().any(|state| state.empty)
     }
 
     /// Whether `role` at `scope_reference_ordinal` is the Boolean target group

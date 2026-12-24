@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `native_ref` values of a record, read from its serialization: each
-//! names the native record that the neutral record projects (§2).
+//! The `native_ref` values of one record of any type, read from its
+//! serialization.
 
 use serde::de::value::Error;
 use serde::ser::{self, Serialize};
@@ -14,7 +14,7 @@ const NATIVE_REF: &str = "native_ref";
 /// # Errors
 ///
 /// An error that the serialization of `value` raises.
-pub(super) fn visit<T: Serialize + ?Sized>(
+pub(crate) fn of_record<T: Serialize + ?Sized>(
     value: &T,
     found: &mut dyn FnMut(&str),
 ) -> Result<(), Error> {

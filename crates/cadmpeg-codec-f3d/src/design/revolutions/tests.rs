@@ -10,9 +10,13 @@ use super::*;
 use crate::design::sketches::Sketch;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignRevolveTravel;
+use crate::records::identity::{DesignSecondaryIdentity, Located};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
+use crate::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
+};
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::extrusion::{group, profile_group};
 use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
@@ -85,6 +89,16 @@ fn directed(
     drawn: Drawn,
     profile: Option<PlanarProfileRef>,
 ) -> (Option<AxisValue>, Option<DesignAxisSense>) {
+    directed_by(scope, drawn, profile, &[])
+}
+
+/// As `directed`, where the profile group holds the entity selections `picked`.
+fn directed_by(
+    scope: &DesignParameterScope,
+    drawn: Drawn,
+    profile: Option<PlanarProfileRef>,
+    picked: &[DesignEntitySelectionOperand],
+) -> (Option<AxisValue>, Option<DesignAxisSense>) {
     let axis = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X21);
     let mut groups = [profile_group(12, 100), group(12, 105, &[106], axis)];
     groups[0].sketch_profile = drawn.operand;
@@ -112,7 +126,7 @@ fn directed(
     let resolution = SketchProfileResolution {
         profile_curves: &[],
         entities: &[],
-        entity_selection_operands: &[],
+        entity_selection_operands: picked,
         placements: &[sketch_placement()],
         curve_identities: &drawn.curves,
         sketches: &[drawn.sketch],
@@ -201,6 +215,107 @@ fn an_axis_whose_profile_shows_no_side_has_an_assumed_direction() {
     let mut construction = drawn(&[2.0], &[]);
     construction.entities[0].construction = true;
     assert_eq!(directed(&quarter(), construction, None), selected);
+}
+
+/// The nested entity selection of the profile group that names the curve
+/// `curve` of the Sketch `sketch`.
+fn picked(sketch: u64, curve: u64) -> DesignEntitySelectionOperand {
+    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
+        id: format!("f3d:Design/BulkStream.dat:entity-selection#{curve}"),
+        scope_record_index: 12,
+        group_record_index: 100,
+        group_member_ordinal: 0,
+        record_index: 101,
+        byte_offset: 0,
+        class_tag: "277".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 0,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 0,
+        serialization_form: SelectionSerializationForm::Zero,
+        identity_record_index: 104,
+        identity_record_offset: 0,
+        primary_identity: sketch,
+        primary_identity_offset: 29,
+        secondary: Some(DesignSecondaryIdentity {
+            identity: Located {
+                value: curve,
+                offset: 37,
+            },
+            curve_identity: None,
+        }),
+        historical_edge_candidates: Vec::new(),
+        historical_face_candidates: Vec::new(),
+        resolved_edge_slot: None,
+        next_record_index: 105,
+        next_byte_offset: 45,
+    })
+    .unwrap()
+}
+
+/// f3d.md: the primary identity of a nested entity selection names the Sketch
+/// and the secondary identity names one curve. A curve in two profile loops
+/// leaves the profile unresolved, and the axis follows the named curve.
+#[test]
+fn an_entity_selection_of_a_curve_in_two_loops_directs_the_axis() {
+    let shared = |places: &[f64]| {
+        let mut selection = drawn(places, &[]);
+        selection.operand = None;
+        let first = selection.sketch.profiles[0].clone();
+        selection.sketch.profiles.push(first);
+        selection
+    };
+    let cases: [(&[f64], &[u64], f64, DesignAxisSense); 5] = [
+        (&[2.0, 3.0], &[1], -1.0, DesignAxisSense::NamedCurves),
+        (&[2.0, -2.0, -3.0], &[1], -1.0, DesignAxisSense::NamedCurves),
+        (&[-2.0, 2.0, 3.0], &[1], 1.0, DesignAxisSense::NamedCurves),
+        (
+            &[2.0, -2.0, -3.0],
+            &[1, 9],
+            -1.0,
+            DesignAxisSense::NamedCurves,
+        ),
+        (&[2.0, 3.0, -2.0], &[9], -1.0, DesignAxisSense::SketchCurves),
+    ];
+    for (places, names, y, sense) in cases {
+        let picks: Vec<_> = names.iter().map(|name| picked(42, *name)).collect();
+        let read = directed_by(&quarter(), shared(places), None, &picks);
+        assert_eq!(read, (Some(axis_value(y)), Some(sense)), "{places:?}");
+    }
+    // The selections name no Sketch, or two.
+    let selected = (Some(axis_value(1.0)), Some(DesignAxisSense::SelectedLine));
+    for picks in [vec![picked(43, 1)], vec![picked(42, 1), picked(43, 1)]] {
+        let read = directed_by(&quarter(), shared(&[2.0, 3.0]), None, &picks);
+        assert_eq!(read, selected);
+    }
+}
+
+/// The pieces of one source curve share its identity pair, and an entity
+/// selection of that curve names each piece.
+#[test]
+fn an_entity_selection_names_every_piece_of_a_split_curve() {
+    let mut split = drawn(&[2.0, 3.0, -2.0, -3.0, -4.0], &[]);
+    split.operand = None;
+    split.curves[1].primary_id = split.curves[0].primary_id;
+    for index in [0, 1] {
+        split.entities[index] = SketchEntity::new(
+            crate::ids::neutral_sketch_record_id(
+                &split.sketch.id,
+                split.curves[index].record_index,
+            ),
+            split.sketch.id.clone(),
+            split.entities[index].geometry.clone(),
+        );
+    }
+    let expected = (Some(axis_value(-1.0)), Some(DesignAxisSense::NamedCurves));
+    let read = directed_by(&quarter(), split, None, &[picked(42, 1)]);
+    assert_eq!(read, expected);
 }
 
 /// f3d.md: a negative angle turns the profile toward the negative normal.

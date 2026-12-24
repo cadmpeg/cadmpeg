@@ -146,7 +146,7 @@ pub(super) fn process_states() -> Vec<ProcessState> {
 }
 
 /// An empty process root, and one with a populated record in every arena.
-pub(super) fn processes() -> Vec<Process> {
+pub(crate) fn processes() -> Vec<Process> {
     vec![
         Process::default(),
         Process {

@@ -10,7 +10,6 @@
 //! expose unique or legacy carrier sets for metadata reporting; model decode
 //! uses the typed Design body-map catalog.
 
-use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -35,6 +34,7 @@ use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
 use cadmpeg_asm::{acis_header, asm_header};
 
 use crate::dialect::F3dDialect;
+use crate::history_records::framing::HistoryHeaderIndex;
 use crate::manifest;
 
 // resource-cap: MAX_ARCHIVE_BYTES = N
@@ -240,73 +240,9 @@ impl KernelFraming {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct CachedHistoryHeaderIndex {
-    pub(crate) preamble_offset: Option<usize>,
-    pub(crate) preamble: Option<(i64, i64)>,
-    pub(crate) states: Vec<cadmpeg_asm::history::DeltaStateHeader>,
-}
-
-#[derive(Debug, Clone)]
 pub(crate) enum CachedHistoryHeader {
     Absent,
-    Decoded(Arc<CachedHistoryHeaderIndex>),
-}
-
-const HISTORY_PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
-const DELTA_STATE_MARKER_LEN: usize = b"\x11\x0d\x0bdelta_state".len();
-
-fn scan_history_header_index_from(
-    bytes: &[u8],
-    width: cadmpeg_asm::kernel_header::RefWidth,
-    history_boundary: usize,
-) -> Option<CachedHistoryHeaderIndex> {
-    let start = if history_boundary > 0 {
-        history_boundary - 1
-    } else {
-        0
-    }
-    .min(bytes.len());
-    let tail = &bytes[start..];
-    let preamble_offset =
-        cadmpeg_core::bytes::find(tail, HISTORY_PREAMBLE).map(|offset| start + offset);
-    let delta_offsets: Vec<usize> = cadmpeg_asm::history::delta_state_offsets(tail)
-        .into_iter()
-        .map(|offset| start + offset)
-        .collect();
-    let mut states = Vec::new();
-    for offset in delta_offsets {
-        let header = match cadmpeg_asm::history::read_delta_state_header(bytes, offset, width) {
-            cadmpeg_asm::history::DeltaStateHeaderRead::Framed(header) => header,
-            cadmpeg_asm::history::DeltaStateHeaderRead::Unframed => continue,
-            cadmpeg_asm::history::DeltaStateHeaderRead::Invalid
-                if bytes
-                    .len()
-                    .checked_sub(offset)
-                    .is_none_or(|rest| rest <= DELTA_STATE_MARKER_LEN) =>
-            {
-                continue;
-            }
-            cadmpeg_asm::history::DeltaStateHeaderRead::Invalid => return None,
-        };
-        cadmpeg_asm::history::walk_bulletin_boards(bytes, header.body_start, width, |_| {})?;
-        states.push(header);
-    }
-    if states.is_empty() {
-        return None;
-    }
-    let preamble = preamble_offset.and_then(|offset| {
-        let mut pos = offset + HISTORY_PREAMBLE.len();
-        let size = take_tagged_int(bytes, &mut pos, 0x04, width)?;
-        let duplicate = take_tagged_int(bytes, &mut pos, 0x04, width)?;
-        let zero = take_tagged_int(bytes, &mut pos, 0x04, width)?;
-        let entry_count = take_tagged_int(bytes, &mut pos, 0x04, width)?;
-        (size == duplicate && zero == 0).then_some((size, entry_count))
-    });
-    Some(CachedHistoryHeaderIndex {
-        preamble_offset,
-        preamble,
-        states,
-    })
+    Decoded(Arc<HistoryHeaderIndex>),
 }
 
 /// One decoded BREP stream's header facts, kept for the summary and decode
@@ -1254,7 +1190,7 @@ fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> Inspected
                 header.width
             });
         Some(
-            match scan_history_header_index_from(buf, width, history_boundary.unwrap_or(0)) {
+            match HistoryHeaderIndex::read(buf, width, history_boundary.unwrap_or(0)) {
                 Some(header) => CachedHistoryHeader::Decoded(Arc::new(header)),
                 None => CachedHistoryHeader::Absent,
             },
@@ -1281,6 +1217,19 @@ fn stored_payload<'a>(
         .zip(usize::try_from(range.end).ok())
         .and_then(|(start, end)| View::over_retained(source).child(start, end))
         .ok_or_else(|| CodecError::malformed("F3D ZIP payload escapes the archive"))
+}
+
+/// Open the BREP member `name` in `ctx` and keep its view only where the
+/// stream holds a history partition.
+fn open_history_brep<'a>(
+    ctx: &DecodeContext<'a>,
+    archive: &ArchiveSnapshot<'a>,
+    name: &str,
+) -> Result<(InspectedBrep, Option<View<'a>>), CodecError> {
+    let view = archive.open(ctx, name)?;
+    let facts = inspect_brep_history(view.window());
+    let view = facts.has_history().then_some(view);
+    Ok((facts, view))
 }
 
 enum Payload<'a> {
@@ -1484,79 +1433,37 @@ fn scan_in_with_arena<'a, 'h: 'a>(
             let mut solved = None;
             let mut lazy_brep = false;
             let mut dropped_brep = false;
-            let opened = if parallel_history {
-                if let (Some((payload, facts)), Some(target_arena)) = (staged, expand_arena) {
-                    framing = facts;
-                    let bytes = match payload {
-                        Payload::Discard => {
-                            if is_brep {
-                                dropped_brep = true;
-                            }
-                            None
-                        }
-                        Payload::Stored(bytes) => Some(bytes),
-                        Payload::Expanded(bytes) => Some(target_arena.alloc(bytes)),
-                        Payload::LazyBrep | Payload::DeferredHistory { .. } => None,
-                    };
-                    let view = bytes
-                        .map(|bytes| {
-                            checkpoint.resume(&temporary).register_slice(
-                                View::over_retained(bytes),
-                                cadmpeg_core::decode::ByteRange {
-                                    start: 0,
-                                    end: u64_from_index(bytes.len()),
-                                },
-                            )
-                        })
-                        .transpose()?;
-                    Ok(view)
-                } else {
-                    ctx.run_part(|| {
-                        if skip(role, &name) {
-                            stored_payload(source_image, file).map(|_| None)
-                        } else if is_brep {
-                            let target = expand_arena;
-                            if compression == cadmpeg_container::ZipCompression::Stored {
-                                let view = archive.open(ctx, &file.name)?;
-                                let facts = inspect_brep_history(view.window());
-                                let keep = facts.has_history();
-                                framing = Some(facts);
-                                if keep {
-                                    Ok(Some(view))
-                                } else {
-                                    dropped_brep = true;
-                                    Ok(None)
-                                }
-                            } else if let Some(target) = target {
-                                ctx.with_arena(target, |local| {
-                                    let view = archive.open(local, &file.name)?;
-                                    let facts = inspect_brep_history(view.window());
-                                    let keep = facts.has_history();
-                                    framing = Some(facts);
-                                    if keep {
-                                        Ok(Some(view))
-                                    } else {
-                                        dropped_brep = true;
-                                        Ok(None)
-                                    }
-                                })
-                            } else {
-                                let view = archive.open(ctx, &file.name)?;
-                                let facts = inspect_brep_history(view.window());
-                                let keep = facts.has_history();
-                                framing = Some(facts);
-                                if keep {
-                                    Ok(Some(view))
-                                } else {
-                                    dropped_brep = true;
-                                    Ok(None)
-                                }
-                            }
-                        } else {
-                            archive.open(ctx, &file.name).map(Some)
-                        }
-                    })?
-                }
+            let retained = |bytes: Option<&'a [u8]>| {
+                bytes
+                    .map(|bytes| {
+                        checkpoint.resume(&temporary).register_slice(
+                            View::over_retained(bytes),
+                            cadmpeg_core::decode::ByteRange {
+                                start: 0,
+                                end: u64_from_index(bytes.len()),
+                            },
+                        )
+                    })
+                    .transpose()
+            };
+            let (staged_history, staged) = if parallel_history {
+                (staged, None)
+            } else {
+                (None, staged)
+            };
+            let opened = if let Some((target_arena, (payload, facts))) =
+                expand_arena.zip(staged_history)
+            {
+                framing = facts;
+                Ok(retained(match payload {
+                    Payload::Discard => {
+                        dropped_brep = is_brep;
+                        None
+                    }
+                    Payload::Stored(bytes) => Some(bytes),
+                    Payload::Expanded(bytes) => Some(target_arena.alloc(bytes)),
+                    Payload::LazyBrep | Payload::DeferredHistory { .. } => None,
+                })?)
             } else if let (Some((payload, facts)), Some(buffers)) = (staged, buffers.as_deref_mut())
             {
                 framing = facts;
@@ -1612,18 +1519,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                     }
                     Payload::Expanded(bytes) => Some(buffers.design.alloc(bytes)),
                 };
-                let view = bytes
-                    .map(|bytes| {
-                        checkpoint.resume(&temporary).register_slice(
-                            View::over_retained(bytes),
-                            cadmpeg_core::decode::ByteRange {
-                                start: 0,
-                                end: u64_from_index(bytes.len()),
-                            },
-                        )
-                    })
-                    .transpose()?;
-                Ok(view)
+                Ok(retained(bytes)?)
             } else {
                 ctx.run_part(|| {
                     if skip(role, &name) {
@@ -1659,42 +1555,17 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                             })
                         }
                     } else if is_history_breps && is_brep {
-                        if compression == cadmpeg_container::ZipCompression::Stored {
-                            let view = archive.open(ctx, &file.name)?;
-                            let facts = inspect_brep_history(view.window());
-                            let keep = facts.has_history();
-                            framing = Some(facts);
-                            if keep {
-                                Ok(Some(view))
-                            } else {
-                                dropped_brep = true;
-                                Ok(None)
-                            }
-                        } else if let Some(target) = expand_arena {
-                            ctx.with_arena(target, |local| {
-                                let view = archive.open(local, &file.name)?;
-                                let facts = inspect_brep_history(view.window());
-                                let keep = facts.has_history();
-                                framing = Some(facts);
-                                if keep {
-                                    Ok(Some(view))
-                                } else {
-                                    dropped_brep = true;
-                                    Ok(None)
-                                }
-                            })
-                        } else {
-                            let view = archive.open(ctx, &file.name)?;
-                            let facts = inspect_brep_history(view.window());
-                            let keep = facts.has_history();
-                            framing = Some(facts);
-                            if keep {
-                                Ok(Some(view))
-                            } else {
-                                dropped_brep = true;
-                                Ok(None)
-                            }
-                        }
+                        let inflated = expand_arena
+                            .filter(|_| compression != cadmpeg_container::ZipCompression::Stored);
+                        let (facts, view) = match inflated {
+                            Some(target) => ctx.with_arena(target, |local| {
+                                open_history_brep(local, &archive, &name)
+                            })?,
+                            None => open_history_brep(ctx, &archive, &name)?,
+                        };
+                        framing = Some(facts);
+                        dropped_brep = view.is_none();
+                        Ok(view)
                     } else if deferred || discard {
                         ctx.with_arena(&temporary, |local| {
                             archive.open(local, &file.name).map(|_| None)
