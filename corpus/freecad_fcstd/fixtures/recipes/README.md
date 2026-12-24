@@ -9,6 +9,13 @@ F06b: rectangle x=20..30, z=0..40, revolved 270 degrees about Z.
 F15b: the same rectangle, 90 degrees on the first side and 45 on the second.
 F15c: the same rectangle, a symmetric total sweep of 180 degrees.
 
+Expressions:
+
+F13a: body with a right-handed additive helix of pitch 5 mm, mean radius 10 mm and 4 turns, whose sketch angle, height, pitch and hand are bound to a sheet.
+F13b: F13a with the left-handed cell set to 1.
+F16d: 20 mm by 30 mm block, 10 mm high, with a datum plane turned 30 degrees on its top face, whose offset along y is bound to half the sketch height.
+F16e: 20 mm by 30 mm block, 10 mm high, with a datum plane on its top face, whose offset along z is bound to minus half the pad length.
+
 Sheet metal base wall and fold, made with the SheetMetal add-on:
 
 S08a: sheet metal base wall, 2 mm thick and 40 mm long, from an open profile of 50 mm and 30 mm, bend radius 1 mm.
