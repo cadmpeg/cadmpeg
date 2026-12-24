@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Located parser failures shared by the Inventor record families.
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +70,28 @@ impl Serialize for RecordIssue {
 }
 
 impl RecordIssue {
+    /// Keeps the parse failure of one record. A resource refusal or an I/O
+    /// error says nothing about the record, so it goes to the caller.
+    pub(crate) fn admit(
+        ctx: &DecodeContext<'_>,
+        issues: &mut Vec<Self>,
+        family: RecordIssueFamily,
+        segment_token: &cadmpeg_ir::ids::IdentityKey,
+        record_ordinal: u32,
+        operation: &'static str,
+        error: CodecError,
+    ) -> Result<(), CodecError> {
+        let detail = crate::issue_detail(error)?;
+        ctx.charge_entities(1, operation)?;
+        issues.push(Self {
+            family,
+            segment_token: segment_token.clone(),
+            record_ordinal,
+            detail,
+        });
+        Ok(())
+    }
+
     pub(crate) fn id(&self) -> String {
         RecordIssueId(self).to_string()
     }

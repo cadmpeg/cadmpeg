@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Face};
@@ -70,6 +71,72 @@ struct NamedFace<'a> {
     values: Vec<i64>,
 }
 
+/// The fields of a schema-44 generated naming record: the family, the source
+/// index of its one source name, and the family tail.
+fn current_naming(attribute: &SourceAttribute) -> Option<(&str, i64, &[Option<AttributeValue>])> {
+    if attribute.name != "ATTRIB_CUSTOM-attrib" {
+        return None;
+    }
+    let [_, _, _, _, _, Some(AttributeValue::String(family)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(44)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(source)), Some(AttributeValue::Integer(-1)), rest @ ..] =
+        attribute.values.as_slice()
+    else {
+        return None;
+    };
+    matches!(
+        family.as_str(),
+        "INV_NMX_GEN_TAG" | "INV_NMX_SWEEPGENERATED_TAG" | "INV_NMX_ORDERED_GEN_TAG"
+    )
+    .then_some((family.as_str(), *source, rest))
+}
+
+/// Every value of `values`, when each one is an integer.
+fn integers(values: &[Option<AttributeValue>]) -> Option<Vec<i64>> {
+    values
+        .iter()
+        .map(|value| match value {
+            Some(AttributeValue::Integer(value)) => Some(*value),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The named faces in model order with their one body, when each name selects
+/// a face and all of the faces are in one solid body.
+fn faces_of_one_solid<'a, T>(
+    geometry: &'a Topology,
+    mut names: HashMap<&str, T>,
+) -> Option<(Vec<(&'a Face, T)>, &'a BodyId)> {
+    let mut shell_regions = HashMap::new();
+    for shell in &geometry.shells {
+        shell_regions.entry(&shell.id).or_insert(&shell.region);
+    }
+    let mut regions = HashMap::new();
+    for region in &geometry.regions {
+        regions.entry(&region.id).or_insert(region);
+    }
+    let mut selected = Vec::with_capacity(names.len());
+    let mut body = None;
+    for face in &geometry.faces {
+        let Some(named) = names.remove(face.id.as_str()) else {
+            continue;
+        };
+        let region = *regions.get(*shell_regions.get(&face.shell)?)?;
+        if body.is_some_and(|body| body != &region.body) {
+            return None;
+        }
+        body = Some(&region.body);
+        selected.push((face, named));
+    }
+    let body = body?;
+    let solid = geometry
+        .bodies
+        .iter()
+        .find(|candidate| &candidate.id == body)?
+        .kind
+        == BodyKind::Solid;
+    (names.is_empty() && solid).then_some((selected, body))
+}
+
 /// Faces of the carrier with the schema-44 naming attributes of `generator`,
 /// all in one solid body. Without `joined`, they are every face of that body.
 /// A joined result body also holds faces of the body it merged with, so
@@ -103,71 +170,28 @@ fn owned_faces_in(
             }
             continue;
         }
-        let [_, _, _, _, _, Some(AttributeValue::String(family)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(44)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(source)), Some(AttributeValue::Integer(-1)), rest @ ..] =
-            attribute.values.as_slice()
-        else {
+        let Some((family, source, rest)) = current_naming(attribute) else {
             continue;
         };
-        if attribute.name != "ATTRIB_CUSTOM-attrib"
-            || *source != i64::from(generator)
-            || !matches!(
-                family.as_str(),
-                "INV_NMX_GEN_TAG" | "INV_NMX_SWEEPGENERATED_TAG" | "INV_NMX_ORDERED_GEN_TAG"
-            )
-        {
+        if source != i64::from(generator) {
             continue;
         }
-        let values = rest
-            .iter()
-            .map(|value| match value {
-                Some(AttributeValue::Integer(value)) => Some(*value),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
         if names
-            .insert(face.as_str(), (family.as_str(), values))
+            .insert(face.as_str(), (family, integers(rest)?))
             .is_some()
         {
             return None;
         }
     }
-    let mut shell_regions = std::collections::HashMap::new();
-    for shell in &ir.geometry.shells {
-        shell_regions.entry(&shell.id).or_insert(&shell.region);
-    }
-    let mut regions = std::collections::HashMap::new();
-    for region in &ir.geometry.regions {
-        regions.entry(&region.id).or_insert(region);
-    }
-    let mut selected = Vec::with_capacity(names.len());
-    let mut body = None;
-    for face in &ir.geometry.faces {
-        let Some((family, values)) = names.remove(face.id.as_str()) else {
-            continue;
-        };
-        let region = *regions.get(*shell_regions.get(&face.shell)?)?;
-        if body.is_some_and(|body| body != &region.body) {
-            return None;
-        }
-        body = Some(&region.body);
-        selected.push(NamedFace {
+    let (faces, body) = faces_of_one_solid(ir.geometry, names)?;
+    let selected = faces
+        .into_iter()
+        .map(|(face, (family, values))| NamedFace {
             face,
             family,
             values,
-        });
-    }
-    let body = body?;
-    if !names.is_empty()
-        || ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|candidate| &candidate.id == body)?
-            .kind
-            != BodyKind::Solid
-    {
-        return None;
-    }
+        })
+        .collect::<Vec<_>>();
     let body_regions = ir
         .geometry
         .regions
@@ -196,6 +220,49 @@ fn owned_faces_in(
     Some(selected)
 }
 
+/// A generated face of a sweep: its tag and its solved surface.
+struct SweepFace<'a> {
+    face: &'a Face,
+    section: i64,
+    span: i64,
+    role: i64,
+    surface: &'a SolvedSurfaceGeometry,
+}
+
+/// The faces that `generator` owns as a sweep. `None` when one of them has
+/// another family or tag form, or no solved surface.
+fn sweep_faces(ir: &CadIr, generator: u32, joined: bool) -> Option<Vec<SweepFace<'_>>> {
+    owned_faces_in(ir.into(), generator, joined)?
+        .into_iter()
+        .map(|named| {
+            if named.family != "INV_NMX_SWEEPGENERATED_TAG" {
+                return None;
+            }
+            let [section, span, role, tail @ ..] = named.values.as_slice() else {
+                return None;
+            };
+            if tail != [0; 7] {
+                return None;
+            }
+            let surface = ir
+                .geometry
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == named.face.surface)?;
+            let SurfaceGeometry::Solved(surface) = &surface.geometry else {
+                return None;
+            };
+            Some(SweepFace {
+                face: named.face,
+                section: *section,
+                span: *span,
+                role: *role,
+                surface,
+            })
+        })
+        .collect()
+}
+
 pub(in crate::feature::loft_sweep) fn sweep(
     ir: &CadIr,
     generator: u32,
@@ -205,52 +272,42 @@ pub(in crate::feature::loft_sweep) fn sweep(
     path: &[(i64, Option<PathCurve>)],
     endpoints: [Point3; 2],
 ) -> Option<()> {
-    let geometry = &ir.geometry;
-    let faces = owned_faces_in(ir.into(), generator, joined_body)?;
+    let faces = sweep_faces(ir, generator, joined_body)?;
     let joined = |span: i64| path.iter().find(|(name, _)| *name == span)?.1;
     let mut caps = HashMap::new();
     let mut spans = HashSet::new();
-    for named in &faces {
-        if named.family != "INV_NMX_SWEEPGENERATED_TAG" {
-            return None;
-        }
-        let [section, span, role, tail @ ..] = named.values.as_slice() else {
-            return None;
-        };
-        if tail != [0; 7] {
-            return None;
-        }
-        let surface = geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == named.face.surface)?;
-        let SurfaceGeometry::Solved(geometry) = &surface.geometry else {
-            return None;
-        };
-        match (section, span, role, geometry) {
+    for &SweepFace {
+        face,
+        section,
+        span,
+        role,
+        surface,
+    } in &faces
+    {
+        match (section, span, role, surface) {
             (0, 0, 4 | 12, SolvedSurfaceGeometry::Plane(_)) => {
                 if caps
-                    .insert(*role, cap_center(&ir.geometry, named.face, radius)?)
+                    .insert(role, cap_center(&ir.geometry, face, radius)?)
                     .is_some()
                 {
                     return None;
                 }
             }
             (section, span, 20, SolvedSurfaceGeometry::Cylinder(cylinder))
-                if *section == profile
+                if section == profile
                     && (cylinder.radius().get() - radius).abs() <= EPS_SWEEP_RADIUS_MM
-                    && joined(*span).is_none_or(|curve| along_line(cylinder, curve)) =>
+                    && joined(span).is_none_or(|curve| along_line(cylinder, curve)) =>
             {
-                if !spans.insert(*span) {
+                if !spans.insert(span) {
                     return None;
                 }
             }
             (section, span, 20, SolvedSurfaceGeometry::Torus(torus))
-                if *section == profile
+                if section == profile
                     && (torus.minor_radius().get().abs() - radius).abs() <= EPS_SWEEP_RADIUS_MM
-                    && joined(*span).is_none_or(|curve| about_arc(torus, curve)) =>
+                    && joined(span).is_none_or(|curve| about_arc(torus, curve)) =>
             {
-                if !spans.insert(*span) {
+                if !spans.insert(span) {
                     return None;
                 }
             }
@@ -427,43 +484,33 @@ fn partition_from(
         .collect::<HashSet<_>>()
         .len();
     // A cut or join leaves faces of the bodies it works on in the result.
-    let faces = owned_faces_in(ir.into(), generator, !new_body)?;
+    let faces = sweep_faces(ir, generator, !new_body)?;
     let mut caps: Vec<(i64, &PlaneSurface)> = Vec::new();
     let mut pairs = HashSet::new();
     let mut repeated = false;
-    for named in &faces {
-        if named.family != "INV_NMX_SWEEPGENERATED_TAG" {
-            return None;
-        }
-        let [name, span, role, tail @ ..] = named.values.as_slice() else {
-            return None;
-        };
-        if tail != [0; 7] {
-            return None;
-        }
-        let surface = ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == named.face.surface)?;
-        let SurfaceGeometry::Solved(geometry) = &surface.geometry else {
-            return None;
-        };
+    for &SweepFace {
+        section: name,
+        span,
+        role,
+        surface,
+        ..
+    } in &faces
+    {
         match (name, span, role) {
             (0, 0, 4 | 12) => {
-                let SolvedSurfaceGeometry::Plane(plane) = geometry else {
+                let SolvedSurfaceGeometry::Plane(plane) = surface else {
                     return None;
                 };
-                repeated |= caps.iter().any(|(seen, _)| seen == role);
-                caps.push((*role, plane));
+                repeated |= caps.iter().any(|(seen, _)| *seen == role);
+                caps.push((role, plane));
             }
             (name, span, 20) => {
-                let curve = section.iter().find(|(key, _)| key == name)?.1;
-                let (joined, pose) = motions.iter().find(|(joined, _)| joined.name == *span)?;
-                if !surface_of_pair(moved(*pose, curve)?, joined.curve, geometry) {
+                let curve = section.iter().find(|(key, _)| *key == name)?.1;
+                let (joined, pose) = motions.iter().find(|(joined, _)| joined.name == span)?;
+                if !surface_of_pair(moved(*pose, curve)?, joined.curve, surface) {
                     return None;
                 }
-                repeated |= !pairs.insert((*name, *span));
+                repeated |= !pairs.insert((name, span));
             }
             _ => return None,
         }
@@ -978,33 +1025,17 @@ fn loft_owned_consistent(
             continue;
         };
         let name = attribute.name.as_str();
-        let integers = |values: &[Option<AttributeValue>]| {
-            values
-                .iter()
-                .map(|value| match value {
-                    Some(AttributeValue::Integer(value)) => Some(*value),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()
-        };
         let consistent = if name == "ATTRIB_CUSTOM-attrib" {
-            let [_, _, _, _, _, Some(AttributeValue::String(family)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(44)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(source)), Some(AttributeValue::Integer(-1)), rest @ ..] =
-                attribute.values.as_slice()
-            else {
+            let Some((family, source, rest)) = current_naming(attribute) else {
                 continue;
             };
-            if *source != i64::from(generator)
-                || !matches!(
-                    family.as_str(),
-                    "INV_NMX_GEN_TAG" | "INV_NMX_SWEEPGENERATED_TAG" | "INV_NMX_ORDERED_GEN_TAG"
-                )
-            {
+            if source != i64::from(generator) {
                 continue;
             }
             if !faces.contains(id.as_str()) {
                 return false;
             }
-            match (family.as_str(), integers(rest)) {
+            match (family, integers(rest)) {
                 ("INV_NMX_GEN_TAG", Some(values)) => {
                     matches!(values[..], [0, section, 260] if uses(section))
                 }
@@ -1020,37 +1051,21 @@ fn loft_owned_consistent(
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
             // `legacy_owned_faces` refuses the whole loft for a legacy
             // attribute of another form, so the screen does too.
-            let [_, _, _, _, _, Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(count)), rest @ ..] =
-                attribute.values.as_slice()
-            else {
+            let Some(record) = legacy_record(&attribute.values) else {
                 return false;
             };
-            let Some(integers) = integers(rest) else {
-                return false;
-            };
-            let Some(pairs) = usize::try_from(*count)
-                .ok()
-                .and_then(|count| count.checked_mul(2))
-                .filter(|pairs| *count >= 1 && *pairs <= integers.len())
-            else {
-                return false;
-            };
-            let (names, tail) = integers.split_at(pairs);
-            if !names
-                .chunks_exact(2)
-                .any(|pair| pair[0] == i64::from(generator))
-            {
+            if !record.names_source(generator) {
                 continue;
             }
             if !faces.contains(id.as_str()) {
                 return false;
             }
-            *count == 1
-                && names[1] == -1
+            record.count == 1
+                && record.names()[1] == -1
                 && if name == LEGACY_CAP_CLASS {
-                    matches!(tail[..], [0, section, 260] if uses(section))
+                    matches!(record.tail()[..], [0, section, 260] if uses(section))
                 } else {
-                    legacy_side_groups(tail, sections).is_some_and(|(first, last)| {
+                    legacy_side_groups(record.tail(), sections).is_some_and(|(first, last)| {
                         first.iter().all(|curve| first_curves.contains(curve))
                             && last.iter().all(|curve| last_curves.contains(curve))
                     })
@@ -1300,38 +1315,77 @@ enum LegacyOwner {
     Refused,
 }
 
-/// The owner of a legacy naming attribute: five common fields, the carrier
-/// schema, a source-name count, and that many `(source, name)` pairs, then the
-/// ten-integer sweep tail. The tail belongs to the first source name, so a
-/// record that lists the generator after another feature's name is not the
-/// sweep's. A record whose first name is the sweep owns the face only with
-/// name value -1 and the tail `section`, `span`, `role`, and seven zeros.
-fn legacy_name_tail(values: &[Option<AttributeValue>], generator: u32) -> LegacyOwner {
+/// The source-name count of a legacy naming attribute and the values that
+/// follow it, after five common fields and the carrier schema.
+fn legacy_prefix(values: &[Option<AttributeValue>]) -> Option<(i64, &[Option<AttributeValue>])> {
     let [_, _, _, _, _, Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(count)), rest @ ..] =
         values
     else {
-        return LegacyOwner::Other;
+        return None;
     };
-    let Some(Some(AttributeValue::Integer(first))) = rest.first() else {
-        return LegacyOwner::Other;
-    };
-    if *count < 1 || *first != i64::from(generator) {
+    Some((*count, rest))
+}
+
+/// The source index of the first source name of a legacy naming attribute.
+fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
+    match legacy_prefix(values)? {
+        (1.., [Some(AttributeValue::Integer(first)), ..]) => Some(*first),
+        _ => None,
+    }
+}
+
+/// A legacy naming attribute of integers: `count` `(source, name)` pairs and
+/// then the tail.
+struct LegacyRecord {
+    count: i64,
+    pairs: usize,
+    integers: Vec<i64>,
+}
+
+impl LegacyRecord {
+    fn names(&self) -> &[i64] {
+        &self.integers[..self.pairs]
+    }
+
+    fn tail(&self) -> &[i64] {
+        &self.integers[self.pairs..]
+    }
+
+    fn names_source(&self, generator: u32) -> bool {
+        self.names()
+            .chunks_exact(2)
+            .any(|pair| pair[0] == i64::from(generator))
+    }
+}
+
+/// The attribute as a legacy record with a positive count that its pairs fill.
+fn legacy_record(values: &[Option<AttributeValue>]) -> Option<LegacyRecord> {
+    let (count, rest) = legacy_prefix(values)?;
+    let integers = integers(rest)?;
+    let pairs = usize::try_from(count)
+        .ok()
+        .filter(|count| *count >= 1)?
+        .checked_mul(2)?;
+    (pairs <= integers.len()).then_some(LegacyRecord {
+        count,
+        pairs,
+        integers,
+    })
+}
+
+/// The owner of a legacy naming attribute with the ten-integer sweep tail. The
+/// tail belongs to the first source name, so a record that lists the generator
+/// after another feature's name is not the sweep's. A record whose first name
+/// is the sweep owns the face only with name value -1 and the tail `section`,
+/// `span`, `role`, and seven zeros.
+fn legacy_name_tail(values: &[Option<AttributeValue>], generator: u32) -> LegacyOwner {
+    if first_source(values) != Some(i64::from(generator)) {
         return LegacyOwner::Other;
     }
     let owned = || {
-        let pairs = usize::try_from(*count).ok()?.checked_mul(2)?;
-        let integers = rest
-            .iter()
-            .map(|value| match value {
-                Some(AttributeValue::Integer(value)) => Some(*value),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        if pairs > integers.len() {
-            return None;
-        }
-        let (names, tail) = integers.split_at(pairs);
-        (names[1] == -1 && tail.len() == LEGACY_SWEEP_TAIL && tail[3..] == [0; 7])
+        let record = legacy_record(values)?;
+        let tail = record.tail();
+        (record.names()[1] == -1 && tail.len() == LEGACY_SWEEP_TAIL && tail[3..] == [0; 7])
             .then(|| tail.to_vec())
     };
     owned().map_or(LegacyOwner::Refused, LegacyOwner::Generator)
@@ -1360,68 +1414,27 @@ fn legacy_owned_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<Vec<Lega
             LEGACY_SIDE_CLASS => false,
             _ => continue,
         };
-        let [_, _, _, _, _, Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(count)), rest @ ..] =
-            attribute.values.as_slice()
-        else {
-            return None;
-        };
-        let pairs = usize::try_from(*count).ok()?.checked_mul(2)?;
-        let integers = rest
-            .iter()
-            .map(|value| match value {
-                Some(AttributeValue::Integer(value)) => Some(*value),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        if *count < 1 || pairs > integers.len() {
-            return None;
-        }
-        let (names_part, tail) = integers.split_at(pairs);
-        let named = names_part
-            .chunks_exact(2)
-            .any(|pair| pair[0] == i64::from(generator));
-        if !named {
+        let record = legacy_record(&attribute.values)?;
+        if !record.names_source(generator) {
             continue;
         }
-        if *count != 1 || names_part[1] != -1 {
+        if record.count != 1 || record.names()[1] != -1 {
             return None;
         }
-        if names.insert(face.as_str(), (cap, tail.to_vec())).is_some() {
+        if names
+            .insert(face.as_str(), (cap, record.tail().to_vec()))
+            .is_some()
+        {
             return None;
         }
     }
-    let mut selected = Vec::new();
-    let mut body = None;
-    for face in &ir.geometry.faces {
-        let Some((cap, tail)) = names.remove(face.id.as_str()) else {
-            continue;
-        };
-        let shell = ir
-            .geometry
-            .shells
-            .iter()
-            .find(|shell| shell.id == face.shell)?;
-        let region = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|region| region.id == shell.region)?;
-        if body.is_some_and(|body| body != &region.body) {
-            return None;
-        }
-        body = Some(&region.body);
-        selected.push(LegacyFace { face, cap, tail });
-    }
-    let body = body?;
-    (names.is_empty()
-        && ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|candidate| &candidate.id == body)?
-            .kind
-            == BodyKind::Solid)
-        .then_some(selected)
+    let (faces, _) = faces_of_one_solid(ir.geometry, names)?;
+    Some(
+        faces
+            .into_iter()
+            .map(|(face, (cap, tail))| LegacyFace { face, cap, tail })
+            .collect(),
+    )
 }
 
 /// Loft result check for a legacy carrier. The generator names both caps and
