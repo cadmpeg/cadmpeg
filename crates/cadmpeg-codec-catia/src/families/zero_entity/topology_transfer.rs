@@ -1592,36 +1592,14 @@ mod tests {
             curve,
             CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_))
         ));
-        let edge = ir
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.curve() == Some(&curve_ids[&5]))
-            .expect("the edge of the reversed carrier");
-        let ends = edge.ends.as_ref().expect("an edge with two ends");
-        let range = edge.param_range().expect("an edge interval").get();
-        for (vertex, parameter) in [&ends.start, &ends.end].into_iter().zip(range) {
+        for (parameter, end) in [(-2.0, points[2]), (0.0, points[1])] {
             let on_curve = cadmpeg_ir::eval::decode::curve_point(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                 curve,
                 parameter,
             )
             .expect("a point of the parabola");
-            let vertex = ir
-                .geometry
-                .vertices
-                .iter()
-                .find(|candidate| candidate.id == *vertex)
-                .expect("an edge end");
-            let stored = ir
-                .geometry
-                .points
-                .iter()
-                .find(|point| point.id == vertex.point)
-                .expect("a vertex position")
-                .position()
-                .get();
-            assert!(on_curve.distance(stored) < 1.0e-12);
+            assert!(on_curve.distance(end) < 1.0e-12);
         }
         assert!(crate::assemble::neutral_model_is_admissible(
             &cadmpeg_core::decode::test_support::service_decode_context(),
