@@ -809,112 +809,44 @@ fn finalize_result(
         }
         // Build shared base geometry only after all member projection forks have
         // been committed and freed so peak memory does not overlap Wave 1.
-        let shared_picks_base = (!pending_picks.is_empty())
+        let requests: Vec<_> = pending_picks
+            .iter()
+            .filter(|member| member.ok)
+            .map(|member| {
+                let job = &jobs[member.job_index];
+                let (_, scope) = &projected.member_scopes[job.scope_index];
+                crate::design_v11::state_picks::ScopePickRequest {
+                    scope_definition: &scope.definition,
+                    inputs: crate::design_v11::state_picks::Inputs {
+                        scope_histories: &job.scopes,
+                        body_tails: &job.body_tails,
+                        bound_move_faces: &projected.bound_move_faces,
+                    },
+                    head_consumed: &member.head_consumed,
+                }
+            })
+            .collect();
+        let shared_picks_base = (!requests.is_empty())
             .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
+        let mut resolved = crate::design_v11::state_picks::resolve_scopes(
+            &mut ir,
+            shared_picks_base.as_ref(),
+            &records,
+            &requests,
+        )?
+        .into_iter();
         let mut cleared = std::collections::BTreeSet::new();
-        if let Some(base) = shared_picks_base.as_ref() {
-            let active_indices: Vec<usize> = pending_picks
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, member)| member.ok.then_some(idx))
-                .collect();
-            let requests: Vec<_> = active_indices
-                .iter()
-                .map(|&idx| {
-                    let member = &pending_picks[idx];
-                    let job = &jobs[member.job_index];
-                    let (_, scope) = &projected.member_scopes[job.scope_index];
-                    crate::design_v11::state_picks::ScopePickRequest {
-                        scope_definition: &scope.definition,
-                        inputs: crate::design_v11::state_picks::Inputs {
-                            scope_histories: &job.scopes,
-                            body_tails: &job.body_tails,
-                            bound_move_faces: &projected.bound_move_faces,
-                        },
-                        head_consumed: &member.head_consumed,
-                    }
-                })
-                .collect();
-            let walked = crate::design_v11::state_picks::walk_batch_with_base(
-                &mut ir, base, &records, &requests,
-            )?;
-            let mut outcomes: std::collections::HashMap<usize, _> = walked
-                .map(|list| active_indices.into_iter().zip(list).collect())
-                .unwrap_or_default();
-            for (idx, mut member) in pending_picks.into_iter().enumerate() {
-                let job = &jobs[member.job_index];
-                let (_, scope) = &projected.member_scopes[job.scope_index];
-                body.losses.extend(member.losses);
-                projected.marks.extend(member.marks);
-                if !member.ok {
-                    continue;
-                }
-                let pick_inputs = crate::design_v11::state_picks::Inputs {
-                    scope_histories: &job.scopes,
-                    body_tails: &job.body_tails,
-                    bound_move_faces: &projected.bound_move_faces,
-                };
-                let resolved = if let Some(outcome) = outcomes.remove(&idx) {
-                    let request = crate::design_v11::state_picks::ScopePickRequest {
-                        scope_definition: &scope.definition,
-                        inputs: pick_inputs,
-                        head_consumed: &member.head_consumed,
-                    };
-                    crate::design_v11::state_picks::apply_scope_outcome(
-                        &mut ir,
-                        base,
-                        &records,
-                        &request,
-                        outcome,
-                        &mut projected.marks,
-                        &mut body.losses,
-                    )
-                } else {
-                    crate::design_v11::state_picks::resolve_with_base_and_head_consumed(
-                        &mut ir,
-                        base,
-                        &records,
-                        &scope.definition,
-                        (&pick_inputs, &member.head_consumed),
-                        &mut projected.marks,
-                        &mut body.losses,
-                    )?
-                };
-                member
-                    .restated
-                    .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
-                member.head_consumed.clear();
-                cleared.extend(resolved);
-            }
-        } else {
-            for mut member in pending_picks {
-                let job = &jobs[member.job_index];
-                let (_, scope) = &projected.member_scopes[job.scope_index];
-                body.losses.extend(member.losses);
-                projected.marks.extend(member.marks);
-                if !member.ok {
-                    continue;
-                }
-                let pick_inputs = crate::design_v11::state_picks::Inputs {
-                    scope_histories: &job.scopes,
-                    body_tails: &job.body_tails,
-                    bound_move_faces: &projected.bound_move_faces,
-                };
-                let resolved = crate::design_v11::state_picks::resolve_with_head_consumed(
-                    &mut ir,
-                    &records,
-                    &scope.definition,
-                    &pick_inputs,
-                    &member.head_consumed,
-                    &mut projected.marks,
-                    &mut body.losses,
-                )?;
-                member
-                    .restated
-                    .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
-                member.head_consumed.clear();
-                cleared.extend(resolved);
-            }
+        for member in pending_picks {
+            body.losses.extend(member.losses);
+            projected.marks.extend(member.marks);
+            let Some(picks) = member.ok.then(|| resolved.next()).flatten() else {
+                continue;
+            };
+            let resolved = picks.settle(&mut projected.marks, &mut body.losses);
+            member
+                .restated
+                .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
+            cleared.extend(resolved);
         }
         crate::design_v11::restate_incomplete(
             &records,

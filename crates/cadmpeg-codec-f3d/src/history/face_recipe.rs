@@ -479,12 +479,7 @@ impl FaceRecipeIndex {
         if closed != (node.sides.len() == 1) || node.sides.is_empty() {
             return false;
         }
-        let ordinals = |side: usize| {
-            let side = &node.sides[side];
-            std::iter::once(side.header_value)
-                .chain(side.scalars.iter().copied())
-                .collect::<Vec<_>>()
-        };
+        let ordinals = |side: usize| node.sides[side].values().collect::<Vec<_>>();
         if closed {
             return self
                 .closed_edge_fan(edge, vertices[0])

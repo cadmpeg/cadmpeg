@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve edge-selection operands to stable edge identities.
 
+use crate::history::reference_edge::common_edges;
 use crate::ids::{self, native_stream};
 use crate::records::{
     feature::{scope::DesignParameterScope, work_geometry::DesignEdgeTreatmentVertexOperand},
     topology::{
         construction::DesignConstructionOperandGroup, edge_identity::DesignEdgeIdentityOperand,
-        edge_identity::DesignEdgeOperand,
+        edge_identity::DesignEdgeOperand, historical_context::DesignEdgeRecipeReferenceContext,
     },
 };
 use cadmpeg_core::decode::DecodeContext;
@@ -2146,11 +2147,10 @@ fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i6
     }
     let mut contexts = Vec::with_capacity(ordinals.len());
     for ordinal in ordinals {
-        let context = operand.recipe_reference_contexts.get(ordinal)?;
-        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
-            return None;
-        }
-        contexts.push(context);
+        contexts.push(DesignEdgeRecipeReferenceContext::at(
+            &operand.recipe_reference_contexts,
+            ordinal,
+        )?);
     }
     let live_contexts = if contexts.len() == 3 {
         let non_absent = contexts
@@ -2293,15 +2293,8 @@ fn first_side_pair_changed_candidates(
 }
 
 fn primary_side_reference_ordinals(operand: &DesignEdgeOperand) -> Option<Vec<usize>> {
-    let structure = operand.recipe_structure.as_ref()?;
-    if structure.root != 2 || structure.sides.len() != 2 {
-        return None;
-    }
-    let side = structure.sides.first()?;
-    let mut ordinals = side.reference_ordinals().collect::<Option<Vec<_>>>()?;
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    Some(ordinals)
+    let [side, _] = operand.recipe_structure.as_ref()?.two_sides()?;
+    side.reference_ordinals()
 }
 
 fn primary_side_changed_group_candidate_sets(
@@ -2870,12 +2863,11 @@ fn result_boundary_reference_edge_group_candidates(
     let [operand] = operands else {
         return None;
     };
-    let structure = operand.recipe_structure.as_ref()?;
-    if structure.root != 2
-        || structure.sides.len() != 2
-        || structure.sides.iter().any(|side| {
-            side.scalars.len() != 2 || side.payload_prefix != [0] || !side.entries.is_empty()
-        })
+    if operand
+        .recipe_structure
+        .as_ref()?
+        .two_bare_sides()
+        .is_none()
         || operand.recipe_references.is_empty()
         || crate::records::dimensions::reference_lanes(&operand.recipe_references).len()
             != operand.recipe_reference_contexts.len()
@@ -2999,14 +2991,7 @@ fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
         return None;
     }
     let primary = primary_side_reference_ordinals(operand)?;
-    let secondary = &structure.sides[1];
-    let mut refs = std::iter::once(secondary.header_value)
-        .chain(secondary.scalars.iter().copied())
-        .filter(|value| *value != 0)
-        .map(|value| usize::try_from(value).ok()?.checked_sub(1))
-        .collect::<Option<Vec<_>>>()?;
-    refs.sort_unstable();
-    refs.dedup();
+    let refs = structure.sides[1].reference_ordinals()?;
     let [a, b] = refs.as_slice() else {
         return None;
     };
@@ -3017,26 +3002,13 @@ fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
     let [common] = common.as_slice() else {
         return None;
     };
-    let context = |ordinal: usize| {
-        operand
-            .recipe_reference_contexts
-            .get(ordinal)
-            .filter(|context| usize::try_from(context.reference_ordinal).ok() == Some(ordinal))
-    };
-    let first = context(*a)?;
-    let second = context(*b)?;
-    let mut neighbors = first
-        .changed_reference_edge_slots
-        .iter()
-        .copied()
-        .filter(|edge| second.changed_reference_edge_slots.contains(edge))
-        .collect::<Vec<_>>();
-    neighbors.sort_unstable();
-    neighbors.dedup();
+    let neighbors = common_edges([a, b].map(|ordinal| changed_reference_edges(operand, *ordinal)))?;
     let [neighbor] = neighbors.as_slice() else {
         return None;
     };
-    let [face] = context(**common)?.preceding_faces.as_slice() else {
+    let common =
+        DesignEdgeRecipeReferenceContext::at(&operand.recipe_reference_contexts, **common)?;
+    let [face] = common.preceding_faces.as_slice() else {
         return None;
     };
     let face = face
@@ -3077,27 +3049,19 @@ fn primary_side_changed_reference_evidence(operand: &DesignEdgeOperand) -> Optio
     let [first_ordinal, second_ordinal] = ordinals.as_slice() else {
         return None;
     };
-    let first = operand.recipe_reference_contexts.get(*first_ordinal)?;
-    let second = operand.recipe_reference_contexts.get(*second_ordinal)?;
-    if usize::try_from(first.reference_ordinal).ok()? != *first_ordinal
-        || usize::try_from(second.reference_ordinal).ok()? != *second_ordinal
-        || first.changed_reference_edge_slots.is_empty()
-        || second.changed_reference_edge_slots.is_empty()
-    {
-        return None;
+    let mut shared = common_edges(
+        [first_ordinal, second_ordinal].map(|ordinal| changed_reference_edges(operand, *ordinal)),
+    )?;
+    if !operand.transition_deleted_edge_slots.is_empty() {
+        shared.retain(|edge| operand.transition_deleted_edge_slots.contains(edge));
     }
-    let mut shared = Vec::new();
-    for &edge in &first.changed_reference_edge_slots {
-        if second.changed_reference_edge_slots.contains(&edge)
-            && (operand.transition_deleted_edge_slots.is_empty()
-                || operand.transition_deleted_edge_slots.contains(&edge))
-            && !shared.contains(&edge)
-        {
-            shared.push(edge);
-        }
-    }
-    shared.sort_unstable_by(Ord::cmp);
     (!shared.is_empty()).then_some(shared)
+}
+
+/// The changed edges of the prefix reference `ordinal`.
+fn changed_reference_edges(operand: &DesignEdgeOperand, ordinal: usize) -> Option<&[i64]> {
+    DesignEdgeRecipeReferenceContext::at(&operand.recipe_reference_contexts, ordinal)
+        .map(|context| context.changed_reference_edge_slots.as_slice())
 }
 
 /// Edges that at least two primary-side face references of a two-sided recipe
@@ -3110,14 +3074,10 @@ pub(crate) fn primary_side_changed_reference_pair_evidence(
     if ordinals.len() < 2 {
         return None;
     }
-    let mut lanes = Vec::with_capacity(ordinals.len());
-    for &ordinal in &ordinals {
-        let context = operand.recipe_reference_contexts.get(ordinal)?;
-        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
-            return None;
-        }
-        lanes.push(&context.changed_reference_edge_slots);
-    }
+    let lanes = ordinals
+        .into_iter()
+        .map(|ordinal| changed_reference_edges(operand, ordinal))
+        .collect::<Option<Vec<_>>>()?;
     let mut shared = Vec::new();
     for (index, first) in lanes.iter().enumerate() {
         for second in &lanes[index + 1..] {
@@ -3197,46 +3157,11 @@ fn primary_terminal_reference_shared_edge(operand: &DesignEdgeOperand) -> Option
     if !operand.recipe_reference_contexts.is_empty() {
         return None;
     }
-    let structure = operand.recipe_structure.as_ref()?;
-    if structure.root != 2
-        || structure.sides.len() != 2
-        || structure.sides.iter().any(|side| {
-            side.scalars.len() != 2 || side.payload_prefix != [0] || !side.entries.is_empty()
-        })
-    {
-        return None;
-    }
-
-    let primary = &structure.sides[0];
-    let mut reference_ordinals = std::iter::once(primary.header_value)
-        .chain(primary.scalars.iter().copied())
-        .filter(|value| *value != 0)
-        .map(|value| usize::try_from(value).ok()?.checked_sub(1));
-    let (Some(first_ordinal), Some(second_ordinal)) =
-        (reference_ordinals.next()?, reference_ordinals.next()?)
-    else {
-        return None;
-    };
-    if reference_ordinals.next().is_some() {
-        return None;
-    }
-    if first_ordinal == second_ordinal {
-        return None;
-    }
-    let first = operand.terminal_reference_edge_slots.get(first_ordinal)?;
-    let second = operand.terminal_reference_edge_slots.get(second_ordinal)?;
-    if first.is_empty() || second.is_empty() {
-        return None;
-    }
-
-    let mut candidate = None;
-    for edge in first.iter().copied().filter(|edge| second.contains(edge)) {
-        if candidate.is_some_and(|selected| selected != edge) {
-            return None;
-        }
-        candidate = Some(edge);
-    }
-    candidate.filter(|edge| operand.terminal_boundary_edge_slots.contains(edge))
+    crate::history::reference_edge::primary_side_shared_edge(
+        operand.recipe_structure.as_ref(),
+        |ordinal| operand.terminal_reference_edge_slots.get(ordinal),
+        &operand.terminal_boundary_edge_slots,
+    )
 }
 
 pub(super) fn edge_operand_reference_edge_sets(

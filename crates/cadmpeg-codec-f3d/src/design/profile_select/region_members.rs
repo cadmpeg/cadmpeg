@@ -436,33 +436,6 @@ pub(super) fn resolve_later_curve_boundary(
         }
         named.push(ring);
     }
-    let identities = curves
-        .iter()
-        .filter(|curve| {
-            crate::ids::native_stream(&curve.id) == Some(stream)
-                && curve.owner_reference == Some(owner)
-        })
-        .map(|curve| {
-            (
-                crate::ids::neutral_sketch_curve_id(
-                    &sketch.id,
-                    curve.primary_id.get(),
-                    curve.secondary_id,
-                ),
-                curve.primary_id.get(),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-    let identity = |entity: &SketchEntity| identities.get(entity.id()).copied();
-    let mut highest = 0;
-    for entity in entities.iter().filter(|entity| entity.sketch == sketch.id) {
-        if named.iter().any(|ring| ring.contains(entity.id())) {
-            let Some(id) = identity(entity) else {
-                return Ok(None);
-            };
-            highest = highest.max(id);
-        }
-    }
     let ignored = unnamed_curves(curves, sketch, entities);
     let mirror_axis = axis.and_then(|axis| {
         let crate::design::sketches::SketchFrame {
@@ -484,15 +457,10 @@ pub(super) fn resolve_later_curve_boundary(
             tolerance: resolution.linear_tolerance,
         })
     });
-    let later = entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && !entity.construction)
-        .filter(|entity| {
-            !ignored.contains(entity.id()) && !named.iter().any(|ring| ring.contains(entity.id()))
-        })
-        .filter(|entity| identity(entity).is_some_and(|id| id > highest))
-        .map(|entity| entity.id().clone())
-        .collect::<std::collections::HashSet<_>>();
+    let mut later = later_curves(stream, owner, profile, curves, sketch, entities);
+    for entity in entities.iter().filter(|entity| entity.construction) {
+        later.remove(entity.id());
+    }
     let Some(regions) = crate::design::geometry::arrangement_regions_holding_named_curves(
         sketch,
         entities,
