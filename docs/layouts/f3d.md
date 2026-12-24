@@ -6829,6 +6829,22 @@ Unstated regions:
 - `0..116` (116 B): The shifted prologue, profile-normal envelope, and unselected fields precede the widened extent lane.
 - `120..130` (10 B): The fixed widened-lane payload separates the side extent values.
 
+## `shifted_extrude_five_slot_extent_lane`
+
+Spec §3.1 · layout: byte offsets · size: 144 B
+
+Offsets are relative to the shifted Extrude primary indexed header. The lane follows seven nullable reference slots of which five are present, and ends before the remaining scope envelope.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 126 | 4 | `first_side_extent` | `u32` | little | spec | at offset 126 after five |
+| 140 | 4 | `second_side_extent` | `u32` | little | spec | The lane after five slots has its second-side extent at offset 140 |
+
+Unstated regions:
+
+- `0..126` (126 B): The shifted prologue, the profile normal, and the seven reference slots precede the extent lane.
+- `130..140` (10 B): The control fields of the first side separate the side extent values.
+
 ## `marked_shifted_extrude_symmetric_extent_lane`
 
 Spec §3.1 · layout: byte offsets · size: 135 B
@@ -17021,7 +17037,7 @@ Record 0 in the 515-byte form: the long run lies between the named-view slot and
 | 341 | 8 | `grid_scale` | `f64` | little | spec | `asset_settings_v18` · value `1.0` |
 | 349 | 1 | `null_slot` | `u8` | little | spec | `asset_settings_v18` · value `0` |
 | 350 | 11 | `named_views` | `bytes[11]` | little | spec | `asset_settings_v18` |
-| 361 | 1 | `zero_e` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 361 | 1 | `separator_flag` | `u8` | little | spec | `asset_settings_v18` |
 | 362 | 11 | `settings_reference` | `bytes[11]` | little | spec | `asset_settings_v18` |
 | 373 | 4 | `zero_f` | `u32` | little | spec | `asset_settings_v18` · value `0` |
 | 377 | 11 | `settings_reference_b` | `bytes[11]` | little | spec | `asset_settings_v18` |

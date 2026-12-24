@@ -26,7 +26,6 @@ pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
-mod cycles;
 pub(crate) mod design;
 mod drawings;
 pub(crate) mod evaluation_cycles;
@@ -642,8 +641,8 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["topology"], |findings| {
             check_procedural_owners(ir, findings);
         }),
-        Pass::new(&["evaluation_cycles"], |ctx, findings| {
-            check_evaluation_cycles(ctx, ir, ids, findings)
+        Pass::plain(&["evaluation_cycles"], |findings| {
+            check_evaluation_cycles(ir, ids, findings);
         })
         .first(),
         Pass::plain(&["pmi"], |findings| {
@@ -676,8 +675,8 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["geometry_payloads"], |findings| {
             geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
-        Pass::new(&["products"], |ctx, findings| {
-            products::check_products_with(ctx, ir, &design_records, findings)
+        Pass::plain(&["products"], |findings| {
+            products::check_products_with(ir, &design_records, findings);
         }),
         Pass::plain(&["physics"], |findings| {
             physics::check_physics(ir, findings);

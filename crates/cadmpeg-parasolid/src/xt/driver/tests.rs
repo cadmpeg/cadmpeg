@@ -629,6 +629,7 @@ fn blend_boundary_decode(
         given_up: Vec::new(),
         parts: None,
         chart_edges: BTreeMap::new(),
+        bounded_charts: BTreeMap::new(),
         completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
         blend_boundaries: super::BlendBoundaries(vec![super::PendingBlendBoundary {
             surface: Some(surface),
