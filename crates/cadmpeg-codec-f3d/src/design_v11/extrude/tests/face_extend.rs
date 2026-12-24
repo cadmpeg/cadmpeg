@@ -117,6 +117,28 @@ fn option_two_takes_the_faces_that_adjoin_the_selected_face() {
 }
 
 #[test]
+fn the_read_choice_is_marked_as_inferred() {
+    for (word, field) in [
+        (1, "value.span.end.value.extend"),
+        (2, "value.span.end.value.target.picks"),
+        (0, ""),
+    ] {
+        let marked = to_face(ONE_SIDED, word)
+            .stated()
+            .marks
+            .into_iter()
+            .filter(|mark| mark.exactness == Exactness::Inferred)
+            .map(|mark| mark.field)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            marked.iter().any(|mark| mark == field),
+            word != 0,
+            "{marked:?}"
+        );
+    }
+}
+
+#[test]
 fn the_offset_of_the_target_stays_beside_the_option() {
     for word in [1, 2] {
         let stated = length(to_face(ONE_SIDED, word), "Side1Offset", 3.0).stated();

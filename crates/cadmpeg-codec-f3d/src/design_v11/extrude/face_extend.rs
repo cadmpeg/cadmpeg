@@ -6,6 +6,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::selection::{Picks, Propagation, RuleTerm, SelectionRule};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::Exactness;
 
 use super::super::body::Source;
 use super::Group;
@@ -38,7 +39,7 @@ pub(super) fn state(
     word: u32,
     target: Option<&Group>,
     span: &mut Span<Length>,
-    source: &Source<'_>,
+    source: &mut Source<'_>,
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let (Some(DesignExtrudeExtent::OneSidedToFace), Some(option)) =
@@ -64,6 +65,7 @@ pub(super) fn state(
     let faces = match option {
         FaceExtend::SelectedFace => {
             *extend = Some(Dimension::Literal(true));
+            source.mark("value.span.end.value.extend", Exactness::Inferred);
             "the selected face alone, extended past its bounds"
         }
         FaceExtend::AdjoiningFaces => {
@@ -80,6 +82,7 @@ pub(super) fn state(
                 excluded: Vec::new(),
                 resolved: None,
             };
+            source.mark("value.span.end.value.target.picks", Exactness::Inferred);
             "the selected face and the faces that adjoin it"
         }
     };
