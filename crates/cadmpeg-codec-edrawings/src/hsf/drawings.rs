@@ -1406,7 +1406,7 @@ pub(super) fn emit(
     if collector.derivations_assumed > 0 {
         losses.push(EdrawingsLossCode::DrawingsDerivationAssumed.note(format!(
             "{} derived view kind(s) were inferred from hyperlink label text while the link \
-             itself is stated by the stream (EDR-5205)",
+             itself is stated by the stream (EDR-27)",
             collector.derivations_assumed
         )));
     }

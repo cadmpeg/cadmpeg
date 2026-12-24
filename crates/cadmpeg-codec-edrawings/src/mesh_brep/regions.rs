@@ -61,6 +61,10 @@ impl Grower<'_> {
         self.stamp += 1;
         let stamp = self.stamp;
         *self.mark.slot_mut(start)? = stamp;
+        let group = (!self.mesh.groups.is_empty())
+            .then(|| self.mesh.groups.slot(start))
+            .transpose()?
+            .copied();
         let mut stack = vec![to_u32(start)?];
         let mut members = Vec::new();
         while let Some(t_u32) = stack.pop() {
@@ -74,6 +78,11 @@ impl Grower<'_> {
                 let u = to_usize(neighbour)? / 3;
                 if *region_of.slot(u)? != NONE || *self.mark.slot(u)? == stamp {
                     continue;
+                }
+                if let Some(group) = group {
+                    if *self.mesh.groups.slot(u)? != group {
+                        continue;
+                    }
                 }
                 *self.mark.slot_mut(u)? = stamp;
                 if self.fits(u, origin, normal)? {

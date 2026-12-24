@@ -124,17 +124,6 @@ pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
     }
 }
 
-/// A single shell decoded with its raw attribute bytes intact.
-#[derive(Debug)]
-pub(super) struct ShellMesh<'a> {
-    /// Positions in millimetres.
-    pub(super) positions: Vec<[f64; 3]>,
-    /// Counter-clockwise triangles.
-    pub(super) triangles: Vec<[u32; 3]>,
-    /// Raw shell attribute bytes (excluding the trailing terminator byte).
-    pub(super) attributes: &'a [u8],
-}
-
 /// Source shell resolved through at most one repeat-object instance.
 struct ResolvedShell<'a> {
     shell: Shell<'a>,
@@ -170,34 +159,25 @@ fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, She
     Err(ShellError::NotShell)
 }
 
-/// Decodes one shell (resolving a single repeat-object instance) into
-/// millimetre positions, triangles, and its raw attribute bytes.
-pub(super) fn decode_shell_with_attrs<'a>(
+/// Resolves and appends the shell of object `id` to `mesh`, multiplying
+/// coordinates by `unit_scale` (millimetres per stored length unit), and
+/// returns its raw attribute bytes. `world` is applied after the instance
+/// affine. Triangles and normals flip when `world` mirrors.
+pub(super) fn append_shell_with_attrs<'a>(
     tree: &SegmentTree<'a>,
     id: u32,
     world: Option<&[f32; 12]>,
     unit_scale: f64,
     limits: (usize, usize),
-) -> Result<ShellMesh<'a>, ShellError> {
+    mesh: &mut MeshData,
+) -> Result<&'a [u8], ShellError> {
     let ResolvedShell {
         shell,
         attributes,
         affine,
     } = resolve(tree, id)?;
-    let mut mesh = MeshData::default();
-    append_shell_data(
-        &shell,
-        affine.as_ref(),
-        world,
-        unit_scale,
-        limits,
-        &mut mesh,
-    )?;
-    Ok(ShellMesh {
-        positions: mesh.positions,
-        triangles: mesh.triangles,
-        attributes,
-    })
+    append_shell_data(&shell, affine.as_ref(), world, unit_scale, limits, mesh)?;
+    Ok(attributes)
 }
 
 #[derive(Clone, Copy)]
@@ -325,6 +305,7 @@ pub(super) fn append_shell_data(
 /// Appends the shell of object `id` to `mesh`, multiplying coordinates by
 /// `unit_scale` (millimetres per stored length unit). `world` is applied after
 /// the instance affine. Triangles flip when `world` mirrors.
+#[cfg(test)]
 pub(super) fn append_shell(
     tree: &SegmentTree<'_>,
     id: u32,

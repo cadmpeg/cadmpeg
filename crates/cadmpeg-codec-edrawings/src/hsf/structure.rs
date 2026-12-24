@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::convert::truncate_f64_to_u8;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::shape::MILLIMETRES_PER_METRE;
@@ -44,7 +43,7 @@ const MODEL_3D_SEGMENT: &str = "3dmodel";
 /// Name of a virtual model root segment carrying document index metadata.
 const MODEL_ROOT_SEGMENT: &str = "model_root";
 /// Prefix of the exchange-based writer build identifier.
-const EXCHANGE_WRITER_PREFIX: &[u8] = b"HoopsExchange";
+const EXCHANGE_WRITER_PREFIX: &str = "HoopsExchange";
 /// Low 26 visibility bits whose clearing hides a whole segment subtree.
 const HIDE_ALL_MASK: u32 = 0x03ff_ffff;
 
@@ -76,16 +75,11 @@ pub(super) struct DisplayState {
     pub(super) has_untransferred_props: bool,
 }
 
-/// A library body: its canonical path, colour, and shell placeholder slots.
+/// A library body: its canonical path and shell placeholder slots.
 #[derive(Debug, Default)]
 pub(super) struct LibraryBody {
     /// The canonicalized segment path.
     pub(super) path: String,
-    /// The body colour.
-    pub(super) colour: Option<[u8; 3]>,
-    /// The materials of the sub-segments, in stream order: the colour of
-    /// each, `None` when the description holds no colour.
-    pub(super) sub_colours: Vec<Option<[u8; 3]>>,
     /// Object ids of the shell placeholders, in stream order.
     pub(super) slots: Vec<u32>,
 }
@@ -123,10 +117,6 @@ pub(super) struct Node {
     pub(super) mbd_name: Option<String>,
     /// The `display name=` of the node's user option.
     pub(super) display_name_option: Option<String>,
-    /// The colour of the material that the node itself carries.
-    pub(super) colour: Option<[u8; 3]>,
-    /// The `defaultcolor` of the node's user option.
-    pub(super) default_colour: Option<[u8; 3]>,
     /// Whether the node's user option sets `defaultvisibility=off`.
     pub(super) hidden_by_default: bool,
     /// Whether the node itself carries a visibility record hiding all geometry.
@@ -139,14 +129,12 @@ pub(super) struct Node {
 /// One component of a display state.
 #[derive(Debug)]
 pub(super) struct Component {
-    /// The display state segment name it belongs to.
-    pub(super) state: String,
+    /// Index into [`Structure::states`].
+    pub(super) state: usize,
     /// The tree path it names.
     pub(super) path: String,
     /// Whether the node is visible.
     pub(super) visible: bool,
-    /// Whether the component overrides the colour or the transmission.
-    pub(super) overrides_appearance: bool,
 }
 
 /// Structural view extracted from a [`SegmentTree`].
@@ -225,41 +213,6 @@ pub(super) fn is_numbered(name: &str, prefix: &str) -> bool {
 /// Returns whether a visibility record hides every geometry class.
 const fn hides_all(mask: u32, value: u32) -> bool {
     (mask & HIDE_ALL_MASK) == HIDE_ALL_MASK && value == 0
-}
-
-/// A channel in `0..=1` as a byte.
-fn channel_byte(value: f64) -> Option<u8> {
-    truncate_f64_to_u8((value * f64::from(u8::MAX)).round())
-}
-
-/// The colour of a material description: the numbers after `r=`, `g=`, and
-/// `b=` of its diffuse colour, in `0..=1`.
-pub(super) fn diffuse_colour(text: &str) -> Option<[u8; 3]> {
-    let (_, rest) = text.split_once("diffuse color=")?;
-    let mut channels = [None; 3];
-    for token in rest.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '`' | ',')) {
-        for (slot, key) in channels.iter_mut().zip(["r=", "g=", "b="]) {
-            if let Some(number) = token.strip_prefix(key) {
-                *slot = number.parse::<f64>().ok();
-            }
-        }
-        if token.starts_with("diffuse") && !token.starts_with("diffuse color") {
-            break;
-        }
-    }
-    let [Some(r), Some(g), Some(b)] = channels else {
-        return None;
-    };
-    Some([channel_byte(r)?, channel_byte(g)?, channel_byte(b)?])
-}
-
-/// The three channels of an `r g b` option value, bytes.
-fn option_colour(value: &str) -> Option<[u8; 3]> {
-    let mut channels = value
-        .split_whitespace()
-        .map(|part| part.parse::<f64>().ok());
-    let (r, g, b) = (channels.next()??, channels.next()??, channels.next()??);
-    Some([channel_byte(r)?, channel_byte(g)?, channel_byte(b)?])
 }
 
 /// Relative tolerance when matching `model_units` to a known length unit.
@@ -378,23 +331,24 @@ impl Structure {
     /// header configuration name.
     #[cfg(test)]
     pub(super) fn from_tree(tree: &SegmentTree<'_>) -> Self {
-        Self::from_tree_with_header_config(tree, None)
+        Self::from_tree_with_header(tree, None, None)
     }
 
     /// Extracts structural data from `tree`, using `header_configuration`
     /// only as a fallback when visibility records on `configN` segments do not
-    /// select a unique active configuration.
-    pub(super) fn from_tree_with_header_config(
+    /// select a unique active configuration, and `header_build` from
+    /// [`crate::header::parse`] to detect exchange-based writers.
+    pub(super) fn from_tree_with_header(
         tree: &SegmentTree<'_>,
         header_configuration: Option<&str>,
+        header_build: Option<&str>,
     ) -> Self {
         let header_include_path = tree
             .header
             .map(|h| latin1(h.include_path))
             .filter(|path| !path.is_empty());
-        let is_exchange_writer = tree
-            .header
-            .is_some_and(|h| h.writer.starts_with(EXCHANGE_WRITER_PREFIX));
+        let is_exchange_writer =
+            header_build.is_some_and(|build| build.starts_with(EXCHANGE_WRITER_PREFIX));
 
         let root = tree.root();
         let (configurations, active_config_seg, configuration_ambiguous) =
@@ -727,18 +681,11 @@ impl Extractor<'_, '_> {
             });
             Role::State(index)
         } else if let (Role::State(state), true) = (parent_role, name != NAME_SEGMENT) {
-            let state_name = self
-                .structure
-                .states
-                .get(state)
-                .map(|s| s.segment.clone())
-                .unwrap_or_default();
             let index = self.structure.components.len();
             self.structure.components.push(Component {
-                state: state_name,
+                state,
                 path: String::new(),
                 visible: true,
-                overrides_appearance: false,
             });
             Role::Component(index)
         } else if name == INCLUDES_SEGMENT {
@@ -825,18 +772,6 @@ impl Extractor<'_, '_> {
                                 }
                             }
                         }
-                    }
-                }
-                RecordKind::Colour { rgb, .. } => {
-                    if let Role::Body(index) = role {
-                        if let Some(library) = self.structure.bodies.get_mut(index) {
-                            library.colour = library.colour.or(Some(rgb));
-                        }
-                    }
-                }
-                RecordKind::Material(material) => {
-                    if let Some(text) = material.diffuse_text() {
-                        self.material(role, parent_role, diffuse_colour(&latin1(text)));
                     }
                 }
                 RecordKind::Visibility { mask, value } => {
@@ -958,9 +893,6 @@ impl Extractor<'_, '_> {
                             "defaultvisibility" => {
                                 node.hidden_by_default = value == "off";
                             }
-                            "defaultcolor" => {
-                                node.default_colour = option_colour(value);
-                            }
                             _ => {}
                         }
                     }
@@ -996,50 +928,29 @@ impl Extractor<'_, '_> {
                 }
                 Role::Component(index) => {
                     let mut untransferred = false;
+                    let mut state_index = None;
                     if let Some(component) = self.structure.components.get_mut(index) {
                         match key {
                             "path" => value.clone_into(&mut component.path),
                             "vis" => component.visible = value != "off",
-                            "color" | "transmission" => component.overrides_appearance = true,
-                            _ => untransferred = true,
-                        }
-                        if untransferred {
-                            let state_name = &component.state;
-                            if let Some(state) = self
-                                .structure
-                                .states
-                                .iter_mut()
-                                .find(|s| s.segment == *state_name)
-                            {
-                                state.has_untransferred_props = true;
+                            "color" | "transmission" => {}
+                            _ => {
+                                untransferred = true;
+                                state_index = Some(component.state);
                             }
+                        }
+                    }
+                    if untransferred {
+                        if let Some(state) =
+                            state_index.and_then(|s| self.structure.states.get_mut(s))
+                        {
+                            state.has_untransferred_props = true;
                         }
                     }
                 }
                 _ => {}
             }
         })
-    }
-
-    fn material(&mut self, role: Role, parent_role: Role, colour: Option<[u8; 3]>) {
-        match (role, parent_role) {
-            (Role::Body(index), _) => {
-                if let Some(body) = self.structure.bodies.get_mut(index) {
-                    body.colour = body.colour.or(colour);
-                }
-            }
-            (Role::Node(index), _) => {
-                if let Some(node) = self.structure.nodes.get_mut(index) {
-                    node.colour = node.colour.or(colour);
-                }
-            }
-            (Role::Other, Role::Body(index)) => {
-                if let Some(body) = self.structure.bodies.get_mut(index) {
-                    body.sub_colours.push(colour);
-                }
-            }
-            _ => {}
-        }
     }
 
     fn slot(

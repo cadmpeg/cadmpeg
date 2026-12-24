@@ -132,49 +132,49 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Save a part or assembly with a writer that emits one of those encodings, and inspect the shell header flags, point compression fields, face-list encoding, and normal attribute header.
 
-### EDR-5200. Drawing sheet `fit width`/`fit height` swap and sheet scale
+### EDR-22. Drawing sheet `fit width`/`fit height` swap and sheet scale
 **Question.** Do all writers store sheet X width in `fit height` and sheet Y height in `fit width`, and where is a sheet-level scale stored when present?
 
 **Known.** `edrawings.md` §3.12 swaps `fit height` (width) and `fit width` (height) and charges `edrawings/drawings.sheet-size-assumed` because fewer than three sample groups carry those options. No sheet-level scale option was observed; view scale comes from each view's `2dmodel` matrix.
 
 **Need.** Confirm the axis order on sheets from three or more independent sample groups and check whether any writer records a sheet-level scale option.
 
-### EDR-5201. Drawing text alignment byte `0xa5` and font `size_units = 6`
+### EDR-23. Drawing text alignment byte `0xa5` and font `size_units = 6`
 **Question.** Does alignment byte `0xa5` always mean left-baseline, and is font `size_units = 6` always sheet metres even when a view has a non-unit scale?
 
 **Known.** `edrawings.md` §3.12 maps `0xa5` to left-baseline and treats `size_units = 0` and `6` as object-space metres scaled to sheet millimetres.
 
 **Need.** Verify `0xa5`, `0xa9`, and `size_units = 6` on authored rotated and multi-scale drawing sheets across writers.
 
-### EDR-5202. Conjugate-axis ellipses and trimmed NURBS curves in drawings
+### EDR-24. Conjugate-axis ellipses and trimmed NURBS curves in drawings
 **Question.** Do drawing streams store non-orthogonal conjugate axes in `E`/`e` or parameter sub-ranges (`options & 0x0c`) in `N`?
 
 **Known.** `edrawings.md` §3.12 decodes orthogonal ellipses and untrimmed polynomial/rational `N` curves and drops conjugate-axis ellipses and trimmed NURBS curves with `edrawings/drawings.item-dropped`.
 
 **Need.** Save drawings with rotated/sheared ellipses and trimmed splines to verify the exact conversion rules.
 
-### EDR-5203. Per-view shaded texture pixel payload
+### EDR-25. Per-view shaded texture pixel payload
 **Question.** Where are the pixel bytes referenced by `textures/perview/view<M>` placeholder grids and `viewtexture*` names stored?
 
 **Known.** The placeholder segments hold a 2x2 raw `Grid` and a `Texture` referencing a `viewtexture*` name with no corresponding image record in the model stream or archive members; the decoder charges `edrawings/drawings.bitmap-missing`.
 
 **Need.** Determine whether a package variant embeds those bitmaps in another member or generates them only in the viewer.
 
-### EDR-5204. Drawing curve style fields and non-rectangular clips
+### EDR-26. Drawing curve style fields and non-rectangular clips
 **Question.** How should CADIR drawings carry curve colour, weight, pattern, layer, and non-rectangular clip contours without loss codes?
 
 **Known.** `edrawings.md` §3.12 stores curve styles in `edrawings.curve_style` source attributes (charging `edrawings/drawings.style-dropped`) and approximates non-rectangular `O` clips with bounding boxes (charging `edrawings/drawings.clip-approximated`).
 
 **Need.** Decide whether to add typed style fields and polygon clip contours to CADIR drawings.
 
-### EDR-5205. Derived view kind from hyperlink labels
+### EDR-27. Derived view kind from hyperlink labels
 **Question.** Does any stream field state whether a `viewlink=` target represents a section view or a detail view without reading English label text?
 
 **Known.** The `viewlink=` option states the target view link itself. The decoder infers `ViewDerivation::Section` or `ViewDerivation::Detail` from label text (`SECTION` or `DETAIL`) and charges `edrawings/drawings.derivation-assumed`.
 
 **Need.** Save drawings with section views and detail views in non-English locales and compare view options and hyperlink segments for a language-independent kind code.
 
-### EDR-5300. Annotation dimension categories and face bindings
+### EDR-28. Annotation dimension categories and face bindings
 
 **Question.** What exact annotation classes do the numeric `annotdimcategory` codes (`1`, `2`, `4`) represent, and how does `faceids` map to `swfaceid` shell attributes after coplanar face merging?
 
@@ -182,7 +182,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Save parts with one linear dimension, one reference dimension, one radial dimension, one angular dimension, one surface finish symbol, one datum, one geometric tolerance, and one note attached to a planar face, one change per save. Compare `annotdimcategory`, `entitytype`, `faceids`, and the matching `swfaceid` shell attributes.
 
-### EDR-5301. Narrow user-option code page
+### EDR-29. Narrow user-option code page
 
 **Question.** Which Windows code page encodes non-ASCII bytes in narrow `U` user-option records such as `massprops` `material=`?
 

@@ -1590,3 +1590,83 @@ fn an_unusual_trailer_still_decodes_the_body() {
         note.message
     );
 }
+
+#[test]
+fn display_state_lists_only_explicit_components_and_agrees_with_defaultvisibility() {
+    let mut s = Stream::new();
+    s.header(3).camera("default");
+    s.open("config0");
+    s.open("displaystates");
+    s.user_option("current=disp0");
+    s.open("disp0");
+    s.open("comp0")
+        .user_option("path=config0/sheet0/view0/3dmodel/includes/assempart0,vis=on")
+        .close();
+    s.close().close();
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("assempart0")
+        .user_option("name=ShownDefaultOff,defaultvisibility=off")
+        .open("part");
+    s.open("/include library/shared/body0");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close();
+    s.open("assempart1")
+        .user_option("name=UnlistedDefaultOff,defaultvisibility=off")
+        .open("part");
+    s.include("/include library/shared/body0");
+    s.close().close();
+    s.close().close().close().close().close();
+    s.separator();
+    for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+        let Item::Shell { points, strips } = item else {
+            continue;
+        };
+        s.shell(u32::try_from(idx).unwrap(), &points, &strips);
+    }
+    s.separator().trailer_and_end();
+
+    let result = decode(&part_package(&s.into_bytes()));
+    let ir = result.ir();
+    let occ0 = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("ShownDefaultOff"))
+        .unwrap();
+    let occ1 = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("UnlistedDefaultOff"))
+        .unwrap();
+    assert_eq!(occ0.visible, Some(true));
+    assert_eq!(occ1.visible, Some(false));
+    let disp0 = ir
+        .design
+        .arrangements
+        .iter()
+        .find(|a| {
+            a.name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("disp0")
+        })
+        .expect("disp0 arrangement");
+    assert_eq!(
+        disp0
+            .overrides
+            .occurrences
+            .get(&occ0.id)
+            .and_then(|o| o.visible),
+        Some(true)
+    );
+    assert!(!disp0.overrides.occurrences.contains_key(&occ1.id));
+    assert_valid(ir);
+}

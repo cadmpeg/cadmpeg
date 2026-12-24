@@ -56,6 +56,7 @@ pub(super) struct EmittedCounts {
     pub(super) edges: usize,
     pub(super) vertices: usize,
     pub(super) shells: usize,
+    pub(super) face_groups: Vec<u32>,
 }
 
 /// Arena lengths saved so a partial emit rolls back cleanly on error.
@@ -270,11 +271,19 @@ fn emit_inner(
 
     // Compute shell assignment ahead of emitting faces so every `Face.shell`
     // clones the single `ShellId` allocation for its shell.
+    let mut face_groups: Vec<u32> = if mesh.groups.is_empty() {
+        Vec::new()
+    } else {
+        Vec::with_capacity(face_regions.len())
+    };
     let mut face_component: Vec<usize> = Vec::with_capacity(face_regions.len());
     let mut shell_of_component: Vec<u32> = (0..shells.void_parent.len()).map(|_| NONE).collect();
     let mut shell_component: Vec<usize> = Vec::new();
     for &region_index in &face_regions {
         let first_t = to_usize(*first_triangle.slot(region_index)?)?;
+        if !mesh.groups.is_empty() {
+            face_groups.push(*mesh.groups.slot(first_t)?);
+        }
         let component = to_usize(*shells.component_of.slot(first_t)?)?;
         let shell_slot = shell_of_component.slot_mut(component)?;
         if *shell_slot == NONE {
@@ -454,5 +463,6 @@ fn emit_inner(
         edges: edge_count_est,
         vertices: used_count,
         shells: shell_count,
+        face_groups,
     })
 }

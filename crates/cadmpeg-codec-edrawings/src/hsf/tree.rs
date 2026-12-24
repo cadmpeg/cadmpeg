@@ -81,7 +81,6 @@ pub(super) enum SlotKind {
 pub(super) struct HeaderMeta<'a> {
     pub(super) revision: u32,
     pub(super) include_path: &'a [u8],
-    pub(super) writer: &'a [u8],
 }
 
 /// One segment in the model stream hierarchy.
@@ -273,13 +272,7 @@ pub(super) struct SegmentTree<'a> {
 
 impl std::fmt::Display for HeaderMeta<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "rev={} inc={}B writer={}B",
-            self.revision,
-            self.include_path.len(),
-            self.writer.len()
-        )
+        write!(f, "rev={} inc={}B", self.revision, self.include_path.len())
     }
 }
 
@@ -662,25 +655,6 @@ pub(super) fn user_index_name(count: u32, entries: &[u8]) -> Option<String> {
     None
 }
 
-/// Extracts the second leading `pstr` (the writer string) from a header block
-/// payload starting at the `0xbe` marker byte.
-fn header_writer(payload: &[u8]) -> &[u8] {
-    let mut view = View::over_retained(payload);
-    let Some(_marker) = view.u8() else {
-        return &[];
-    };
-    let Some(first_len) = view.u8() else {
-        return &[];
-    };
-    if view.take(usize::from(first_len)).is_none() {
-        return &[];
-    }
-    let Some(second_len) = view.u8() else {
-        return &[];
-    };
-    view.take(usize::from(second_len)).unwrap_or(&[])
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Frame {
     Segment(SegmentId),
@@ -1046,11 +1020,9 @@ impl<'a> TreeBuilder<'a> {
                 } = user_data.kind
                 {
                     if self.tree.header.is_none() {
-                        let writer = header_writer(user_data.payload);
                         self.tree.header = Some(HeaderMeta {
                             revision,
                             include_path,
-                            writer,
                         });
                     }
                 }

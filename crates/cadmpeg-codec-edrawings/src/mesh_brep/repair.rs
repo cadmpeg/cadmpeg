@@ -25,6 +25,7 @@ struct OnEdge {
 /// Triangles after an edit and the number of edits made.
 pub(super) struct Repaired {
     pub(super) tris: Vec<[u32; 3]>,
+    pub(super) groups: Vec<u32>,
     pub(super) splits: usize,
 }
 
@@ -49,31 +50,37 @@ pub(super) fn split_t_junctions(
     tolerance: f64,
 ) -> Result<Repaired, MeshBrepError> {
     let mut current = tris.to_vec();
+    let mut groups = Vec::new();
     let splits = split_with_adjacency(
         positions,
         &mut current,
+        &mut groups,
         tolerance,
         &mut adjacency::build(tris)?,
     )?;
     Ok(Repaired {
         tris: current,
+        groups,
         splits,
     })
 }
 
-/// Split unpaired edges of `tris` in place, returning the total split count.
+/// Split unpaired edges of `tris` in place, keeping optional `groups` aligned,
+/// returning the total split count.
 pub(super) fn split_with_adjacency(
     positions: &[V3],
     tris: &mut Vec<[u32; 3]>,
+    groups: &mut Vec<u32>,
     tolerance: f64,
     adj: &mut adjacency::Adjacency,
 ) -> Result<usize, MeshBrepError> {
     let mut splits = 0_usize;
     for _ in 0..MAX_REPAIR_ROUNDS {
-        let Some(next) = round(positions, tris, tolerance, &adj.open_he)? else {
+        let Some(next) = round(positions, tris, groups, tolerance, &adj.open_he)? else {
             break;
         };
         *tris = next.tris;
+        *groups = next.groups;
         *adj = adjacency::build(tris)?;
         splits += next.splits;
     }
@@ -84,6 +91,7 @@ pub(super) fn split_with_adjacency(
 fn round(
     positions: &[V3],
     tris: &[[u32; 3]],
+    groups: &[u32],
     tolerance: f64,
     open: &[u32],
 ) -> Result<Option<Repaired>, MeshBrepError> {
@@ -221,9 +229,15 @@ fn round(
     splits.sort_unstable_by_key(|(he, _)| *he);
 
     let mut next: Vec<[u32; 3]> = Vec::with_capacity(tris.len() + splits.len());
+    let mut next_groups: Vec<u32> = if groups.is_empty() {
+        Vec::new()
+    } else {
+        Vec::with_capacity(tris.len() + splits.len())
+    };
     let mut split_count = 0_usize;
     let mut cursor = 0_usize;
     for (t, tri) in tris.iter().enumerate() {
+        let group = (!groups.is_empty()).then(|| groups.slot(t)).transpose()?;
         let first_he = t * 3;
         while splits
             .get(cursor)
@@ -237,30 +251,41 @@ fn round(
         });
         let Some((k, points)) = hit else {
             next.push(*tri);
+            if let Some(&g) = group {
+                next_groups.push(g);
+            }
             continue;
         };
         let apex = corner(tri, (k + 2) % 3)?;
         let mut previous = corner(tri, k)?;
         for point in points {
             next.push([previous, point.vertex, apex]);
+            if let Some(&g) = group {
+                next_groups.push(g);
+            }
             previous = point.vertex;
         }
         next.push([previous, corner(tri, (k + 1) % 3)?, apex]);
+        if let Some(&g) = group {
+            next_groups.push(g);
+        }
         split_count += points.len();
     }
     Ok(Some(Repaired {
         tris: next,
+        groups: next_groups,
         splits: split_count,
     }))
 }
 
 /// Merge the end points of unpaired edges that lie within `tolerance` of each
 /// other, so that a crack narrower than the weld closes. Triangles that
-/// collapse are dropped. Returns the triangles and the number of points
-/// merged away, or `None` when nothing merges.
+/// collapse are dropped; optional `groups` stay aligned. Returns the triangles
+/// and the number of points merged away, or `None` when nothing merges.
 pub(super) fn close_cracks(
     positions: &[V3],
     tris: &[[u32; 3]],
+    groups: &[u32],
     tolerance: f64,
     open_he: &[u32],
 ) -> Result<Option<Repaired>, MeshBrepError> {
@@ -284,15 +309,24 @@ pub(super) fn close_cracks(
         }
     };
     let mut out: Vec<[u32; 3]> = Vec::with_capacity(tris.len());
-    for tri in tris {
+    let mut out_groups: Vec<u32> = if groups.is_empty() {
+        Vec::new()
+    } else {
+        Vec::with_capacity(tris.len())
+    };
+    for (t, tri) in tris.iter().enumerate() {
         let [a, b, c] = *tri;
         let moved = [remap(a)?, remap(b)?, remap(c)?];
         if moved[0] != moved[1] && moved[1] != moved[2] && moved[0] != moved[2] {
             out.push(moved);
+            if !groups.is_empty() {
+                out_groups.push(*groups.slot(t)?);
+            }
         }
     }
     Ok(Some(Repaired {
         tris: out,
+        groups: out_groups,
         splits: merged,
     }))
 }

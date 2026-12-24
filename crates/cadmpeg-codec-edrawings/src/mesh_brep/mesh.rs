@@ -14,6 +14,8 @@ use cadmpeg_ir::math::array::cross;
 pub(super) struct Mesh {
     pub(super) pos: Vec<V3>,
     pub(super) tris: Vec<[u32; 3]>,
+    /// Optional group number aligned with `tris`. Empty when ungrouped.
+    pub(super) groups: Vec<u32>,
     /// Unit normal per triangle (right-hand rule).
     pub(super) normal: Vec<V3>,
     pub(super) area: Vec<f64>,
@@ -26,23 +28,36 @@ pub(super) struct Mesh {
 }
 
 impl Mesh {
-    pub(super) fn build(welded: Welded, triangles: &[[u32; 3]]) -> Result<Self, MeshBrepError> {
+    pub(super) fn build(
+        welded: Welded,
+        triangles: &[[u32; 3]],
+        groups: Option<&[u32]>,
+    ) -> Result<Self, MeshBrepError> {
         let Welded { positions, map } = welded;
         let mut mesh = Self {
             pos: positions,
             tris: Vec::with_capacity(triangles.len()),
+            groups: if groups.is_some() {
+                Vec::with_capacity(triangles.len())
+            } else {
+                Vec::new()
+            },
             normal: Vec::with_capacity(triangles.len()),
             area: Vec::with_capacity(triangles.len()),
             min_cos: Vec::with_capacity(triangles.len()),
             dropped: 0,
             signed_volume: 0.0,
         };
-        for triangle in triangles {
+        for (tri_idx, triangle) in triangles.iter().enumerate() {
             let mut ids = [0_u32; 3];
             for (slot, &index) in ids.iter_mut().zip(triangle) {
                 *slot = *map.slot(to_usize(index)?)?;
             }
-            mesh.push(ids, MIN_TRIANGLE_AREA_MM2)?;
+            if mesh.push(ids, MIN_TRIANGLE_AREA_MM2)? {
+                if let Some(groups) = groups {
+                    mesh.groups.push(*groups.slot(tri_idx)?);
+                }
+            }
         }
         Ok(mesh)
     }
@@ -87,10 +102,20 @@ impl Mesh {
     }
 
     /// Replace the triangles in place while keeping `self.pos` without copying.
+    /// When `groups` is `Some`, keeps the group of each surviving triangle.
     /// Only triangles with a repeated vertex or zero area are dropped. Returns
     /// whether any triangle was dropped.
-    pub(super) fn replace_triangles(&mut self, tris: &[[u32; 3]]) -> Result<bool, MeshBrepError> {
+    pub(super) fn replace_triangles(
+        &mut self,
+        tris: &[[u32; 3]],
+        groups: Option<&[u32]>,
+    ) -> Result<bool, MeshBrepError> {
         self.tris = Vec::with_capacity(tris.len());
+        self.groups = if groups.is_some() {
+            Vec::with_capacity(tris.len())
+        } else {
+            Vec::new()
+        };
         self.normal.clear();
         self.area.clear();
         self.min_cos.clear();
@@ -99,8 +124,12 @@ impl Mesh {
         self.min_cos.reserve(tris.len());
         self.signed_volume = 0.0;
         let mut dropped_any = false;
-        for &ids in tris {
-            if !self.push(ids, 0.0)? {
+        for (tri_idx, &ids) in tris.iter().enumerate() {
+            if self.push(ids, 0.0)? {
+                if let Some(groups) = groups {
+                    self.groups.push(*groups.slot(tri_idx)?);
+                }
+            } else {
                 dropped_any = true;
             }
         }

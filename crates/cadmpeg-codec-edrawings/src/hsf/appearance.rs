@@ -37,22 +37,13 @@ use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, BodyId, FaceId, IdentityKey, OccurrenceId,
-    ProductDefinitionId,
+    AppearanceBindingId, AppearanceId, BodyId, FaceId, OccurrenceId, ProductDefinitionId,
 };
-use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, Length};
-use cadmpeg_ir::tessellation::{
-    ColorAddressing, MeshColors, Meshed, Tessellation, TessellationId, TessellationMesh,
-    TessellationTextureAssignment, TextureCoordinateAddressing, TextureCoordinates,
-};
-use cadmpeg_ir::topology::{Color, LoopBoundary};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::topology::Color;
 
-use super::shape::decode_shell_with_attrs;
 use super::structure::{canonical_include_path, Structure};
 use super::tree::{
     for_each_option, image_media_type, latin1, ClaimedSide, RecordKind, SegmentId, SegmentTree,
@@ -60,7 +51,6 @@ use super::tree::{
 };
 use super::walk::{Image, Material, MaterialValue, Record, RenderingOptions, Texture, Walker};
 use crate::loss::EdrawingsLossCode;
-use crate::mesh_brep::{MAX_POSITIONS, MAX_TRIANGLES};
 use materials_xml::{MaterialsXml, XmlMaterial};
 
 /// Operation name for charging emitted appearance records.
@@ -81,10 +71,6 @@ const NAME_SEGMENT: &str = "name";
 const FACE_MASK: u32 = 0x1;
 /// Colour-lock selector bit covering faces in `R` attribute locks.
 const FACE_LOCK_BIT: u32 = 0x1;
-/// Plane-distance tolerance when matching shell triangles to emitted faces (mm).
-const FACE_PLANE_TOL_MM: f64 = 0.01;
-/// Minimum absolute dot product between triangle normal and face normal.
-const FACE_NORMAL_COS: f64 = 0.995;
 /// Tolerance for treating a transmission RGB triple as greyscale.
 const GREY_EPS: f64 = 1.0e-6;
 /// Tolerance for orthogonality and 2D-only texture matrices.
@@ -93,14 +79,6 @@ const MATRIX_EPS: f64 = 1.0e-4;
 // resource-cap: MAX_ATTR_WIDTH = 2
 const MAX_ATTR_WIDTH: u8 = 128;
 
-/// One built body handed from the emitter.
-pub(super) struct BuiltBody {
-    pub(super) library_index: usize,
-    pub(super) body_id: BodyId,
-    pub(super) scope: String,
-    pub(super) world: Option<[f32; 12]>,
-}
-
 /// One emitted occurrence handed from the emitter.
 pub(super) struct EmittedOccurrence {
     pub(super) node_index: usize,
@@ -108,14 +86,38 @@ pub(super) struct EmittedOccurrence {
     pub(super) parent_node: Option<usize>,
 }
 
-/// Inputs for applying appearances after bodies and occurrences exist.
-pub(super) struct AppearanceInputs<'a, 't> {
-    pub(super) tree: &'t SegmentTree<'a>,
-    pub(super) structure: &'t Structure,
-    pub(super) materials_xml: Option<View<'a>>,
-    pub(super) builds: &'t [BuiltBody],
-    pub(super) occurrences: &'t [EmittedOccurrence],
-    pub(super) root_definition: Option<ProductDefinitionId>,
+/// Resolved per-body and per-sub-segment appearances prepared before decoding
+/// the body's shells, so one shell pass produces geometry, groups, colours,
+/// normals, and texture UVs together.
+pub(super) struct PreparedBody {
+    /// Resolved body-level appearance (diffuse colour, channels, XML, textures).
+    pub(super) body_app: ResolvedAppearance,
+    /// Mapping from shell placeholder slot id to group id (`1..`) for
+    /// sub-segments whose colour or texture differs from the body.
+    pub(super) slot_groups: BTreeMap<u32, u32>,
+    /// Per-group resolved appearance (index `0` is `body_app`).
+    pub(super) group_apps: Vec<ResolvedAppearance>,
+    /// Per-group texture asset id (index `0` is the body's first texture).
+    pub(super) group_textures: Vec<Option<AssetId>>,
+    /// True when at least one sub-segment group differs in `base_color`.
+    pub(super) has_diff_colours: bool,
+    /// True when the body or any sub-segment carries a texture.
+    pub(super) has_textures: bool,
+}
+
+/// Stateful appearance context shared across body emission and post-occurrence
+/// override/display-state emission.
+pub(super) struct AppearanceContext<'a> {
+    xml: MaterialsXml,
+    index: TreeIndex<'a>,
+    active_state_entries: BTreeMap<String, (Option<[f64; 3]>, Option<f64>)>,
+    body_by_path: BTreeMap<String, usize>,
+    body_resolved: BTreeMap<usize, ResolvedAppearance>,
+    body_has_diff_subs: BTreeMap<usize, bool>,
+    emitter: Emitter,
+    reduced_sub_faces: usize,
+    reduced_sub_bodies: usize,
+    dropped_overrides: usize,
 }
 
 /// Channel data gathered from a HSF `"` record.
@@ -163,9 +165,9 @@ struct LayerInputs<'a> {
 
 /// Resolved appearance produced by [`resolve_appearance`].
 #[derive(Debug, Clone)]
-struct ResolvedAppearance {
+pub(super) struct ResolvedAppearance {
     name: Option<String>,
-    base_color: Option<Color>,
+    pub(super) base_color: Option<Color>,
     properties: BTreeMap<NonBlankString, FiniteReal>,
     textures: Vec<TextureRef>,
     locked: bool,
@@ -223,181 +225,180 @@ struct Emitter {
     admitted: u64,
 }
 
-/// Decoded face plane, 3D bounding box, and boundary loops for matching shell triangles.
-struct FaceGeom {
-    ir_index: usize,
-    id: FaceId,
-    origin: [f64; 3],
-    normal: [f64; 3],
-    u_axis: [f64; 3],
-    v_axis: [f64; 3],
-    bbox_min: [f64; 3],
-    bbox_max: [f64; 3],
-    loops: Vec<Vec<[f64; 2]>>,
-}
-
-/// Precomputed topology index so multi-body face matching stays linear.
-struct GeometryIndex {
-    body_faces: BTreeMap<String, Vec<usize>>,
-    face_loops: BTreeMap<String, Vec<usize>>,
-    vertices: BTreeMap<String, [f64; 3]>,
-    edges: BTreeMap<String, (String, String)>,
-    coedges: BTreeMap<String, (String, cadmpeg_ir::topology::Sense)>,
-    surfaces: BTreeMap<String, ([f64; 3], [f64; 3])>,
-}
-
 /// One texture reference ready to attach to an appearance.
 struct ResolvedTexture {
     asset_id: AssetId,
     texture_ref: TextureRef,
 }
 
-/// Applies all appearance, material, texture, sub-segment, occurrence, and
-/// display-state data from `inputs` to `ir`.
-pub(super) fn apply(
-    ctx: &DecodeContext<'_>,
-    inputs: &AppearanceInputs<'_, '_>,
-    ir: &mut CadIr,
-    claimed: &mut ClaimedSide,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    let xml = match inputs.materials_xml {
-        Some(view) => {
-            let (table, warning) = materials_xml::parse(ctx, view)?;
-            if let Some(reason) = warning {
-                losses.push(
-                    EdrawingsLossCode::AppearanceMaterialsUnreadable.note(format!(
-                        "materials.xml could not be read and was ignored: {reason}"
-                    )),
-                );
-            }
-            table
-        }
-        None => MaterialsXml::default(),
-    };
-    let index = index_tree(inputs.tree, inputs.structure);
-    let mut emitter = Emitter {
-        appearance_cache: BTreeMap::new(),
-        asset_cache: BTreeMap::new(),
-        texture_notes: BTreeSet::new(),
-        next_binding: ir.model.appearance_bindings.len(),
-        next_arrangement: ir.design.arrangements.len(),
-        admitted: u64_from_index(ir.entity_count()),
-    };
+/// Target model references passed to [`AppearanceContext::finish`].
+#[derive(Clone, Copy)]
+pub(super) struct FinishInputs<'a> {
+    pub(super) structure: &'a Structure,
+    pub(super) occurrences: &'a [EmittedOccurrence],
+    pub(super) root_definition: Option<&'a ProductDefinitionId>,
+}
 
-    // Map active display-state entries by path suffix for fast occurrence lookup.
-    let active_state_entries = build_active_state_map(&index, inputs.structure);
-    let body_by_path: BTreeMap<&str, usize> = inputs
-        .structure
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.path.as_str(), i))
-        .collect();
+impl<'a> AppearanceContext<'a> {
+    /// Indexes `tree` and parses optional `materials.xml` once.
+    pub(super) fn new(
+        ctx: &DecodeContext<'_>,
+        tree: &'a SegmentTree<'a>,
+        structure: &Structure,
+        materials_xml: Option<View<'a>>,
+        ir: &CadIr,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<Self, CodecError> {
+        let xml =
+            match materials_xml {
+                Some(view) => {
+                    let (table, warning) = materials_xml::parse(ctx, view)?;
+                    if let Some(reason) = warning {
+                        losses.push(EdrawingsLossCode::AppearanceMaterialsUnreadable.note(
+                            format!("materials.xml could not be read and was ignored: {reason}"),
+                        ));
+                    }
+                    table
+                }
+                None => MaterialsXml::default(),
+            };
+        let index = index_tree(tree, structure);
+        let active_state_entries: BTreeMap<String, (Option<[f64; 3]>, Option<f64>)> =
+            build_active_state_map(&index, structure)
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect();
+        let body_by_path: BTreeMap<String, usize> = structure
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.path.clone(), i))
+            .collect();
+        let dropped_overrides = index.texscale_overrides;
+        Ok(Self {
+            xml,
+            index,
+            active_state_entries,
+            body_by_path,
+            body_resolved: BTreeMap::new(),
+            body_has_diff_subs: BTreeMap::new(),
+            emitter: Emitter {
+                appearance_cache: BTreeMap::new(),
+                asset_cache: BTreeMap::new(),
+                texture_notes: BTreeSet::new(),
+                next_binding: ir.model.appearance_bindings.len(),
+                next_arrangement: ir.design.arrangements.len(),
+                admitted: u64_from_index(ir.entity_count()),
+            },
+            reduced_sub_faces: 0,
+            reduced_sub_bodies: 0,
+            dropped_overrides,
+        })
+    }
 
-    // Track resolved body appearance per library body index so occurrence
-    // bindings know whether an override actually differs from the body.
-    let body_indices: BTreeMap<String, usize> = ir
-        .geometry
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.id.as_str().to_owned(), i))
-        .collect();
-    let mut geom_index: Option<GeometryIndex> = None;
-    let mut body_resolved: BTreeMap<usize, ResolvedAppearance> = BTreeMap::new();
-    let mut body_has_diff_subs: BTreeMap<usize, bool> = BTreeMap::new();
-    let mut reduced_sub_faces = 0_usize;
-    let mut reduced_sub_bodies = 0_usize;
-    let mut dropped_overrides = index.texscale_overrides;
-
-    for build in inputs.builds {
-        let Some(library) = inputs.structure.bodies.get(build.library_index) else {
-            continue;
+    /// Resolves body-level and sub-segment appearances and textures for library
+    /// body `library_index`, assigning a group id (`1..`) to each sub-segment
+    /// whose colour or texture differs from the body.
+    pub(super) fn prepare_body(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        structure: &Structure,
+        library_index: usize,
+        single_part: bool,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+    ) -> Result<PreparedBody, CodecError> {
+        let Some(library) = structure.bodies.get(library_index) else {
+            return Ok(PreparedBody {
+                body_app: ResolvedAppearance {
+                    name: None,
+                    base_color: None,
+                    properties: BTreeMap::new(),
+                    textures: Vec::new(),
+                    locked: false,
+                    has_override_colour: false,
+                    has_transmission: false,
+                },
+                slot_groups: BTreeMap::new(),
+                group_apps: Vec::new(),
+                group_textures: Vec::new(),
+                has_diff_colours: false,
+                has_textures: false,
+            });
         };
-        let body_seg = index
+        let body_seg = self
+            .index
             .body_segments
-            .get(build.library_index)
+            .get(library_index)
             .copied()
             .flatten();
-        let body_app = body_seg.and_then(|seg| index.seg_app.get(seg.0));
-        let body_xml = xml.body(&library.path);
-        let body_tex =
-            resolve_segment_textures(ctx, &index, body_seg, body_xml, ir, claimed, &mut emitter)?;
-        let body_layers = LayerInputs {
-            body: body_app,
+        let body_app_rec = body_seg.and_then(|seg| self.index.seg_app.get(seg.0));
+        let body_xml = self.xml.body(&library.path);
+        let body_tex = resolve_segment_textures(
+            ctx,
+            &self.index,
+            body_seg,
             body_xml,
-            // Single-part files have no occurrence record, so node overrides
-            // fold straight into the lone body.
-            display_state: if inputs.occurrences.is_empty() && inputs.builds.len() == 1 {
-                single_node_display_state(&index, inputs.structure, &active_state_entries)
+            ir,
+            claimed,
+            &mut self.emitter,
+        )?;
+        let body_layers = LayerInputs {
+            body: body_app_rec,
+            body_xml,
+            display_state: if single_part {
+                single_node_display_state(&self.index, structure, &self.active_state_entries)
             } else {
                 None
             },
-            node: if inputs.occurrences.is_empty() && inputs.builds.len() == 1 {
-                single_node_seg(&index, inputs.structure)
+            node: if single_part {
+                single_node_seg(&self.index, structure)
             } else {
                 None
             },
-            node_xml: if inputs.occurrences.is_empty() && inputs.builds.len() == 1 {
-                single_node_xml(&index, inputs.structure, &xml)
+            node_xml: if single_part {
+                single_node_xml(&self.index, structure, &self.xml)
             } else {
                 None
             },
             ..LayerInputs::default()
         };
-        let resolved_body = resolve_appearance(
+        let body_app = resolve_appearance(
             body_layers,
             body_tex.iter().map(|t| t.texture_ref.clone()).collect(),
         );
-        if let Some(&bi) = body_indices.get(build.body_id.as_str()) {
-            if let Some(body) = ir.geometry.bodies.get_mut(bi) {
-                body.color = resolved_body.base_color;
-            }
-        }
-        if resolved_body.base_color.is_some()
-            || resolved_body.name.is_some()
-            || !resolved_body.properties.is_empty()
-            || !resolved_body.textures.is_empty()
-        {
-            let app_id = emitter.intern_appearance(ctx, ir, &resolved_body)?;
-            emitter.bind(
-                ctx,
-                ir,
-                AppearanceTarget::Body(build.body_id.clone()),
-                app_id,
-                None,
-                None,
-            )?;
-        }
-
-        // Resolve sub-segment colours and textures for this body.
-        let subs = index
-            .body_subs
-            .get(build.library_index)
-            .map_or(&[][..], Vec::as_slice);
-        let mut sub_resolved: Vec<(&SubSegmentInfo, ResolvedAppearance, Vec<ResolvedTexture>)> =
-            Vec::new();
+        let default_texture = body_tex.first().map(|t| t.asset_id.clone());
+        let mut group_apps = vec![body_app.clone()];
+        let mut group_textures = vec![default_texture.clone()];
+        let mut slot_groups = BTreeMap::new();
+        let mut has_diff_colours = false;
+        let mut has_textures = !body_tex.is_empty();
         let mut any_diff_sub = false;
+
+        let subs = self
+            .index
+            .body_subs
+            .get(library_index)
+            .map_or(&[][..], Vec::as_slice);
         for sub in subs {
             if sub.slots.is_empty() {
                 continue;
             }
-            let sub_app = index.seg_app.get(sub.segment.0);
-            let sub_xml = xml.sub(&library.path, &sub.name);
+            let sub_app = self.index.seg_app.get(sub.segment.0);
+            let sub_xml = self.xml.sub(&library.path, &sub.name);
             let sub_tex = resolve_segment_textures(
                 ctx,
-                &index,
+                &self.index,
                 Some(sub.segment),
                 sub_xml,
                 ir,
                 claimed,
-                &mut emitter,
+                &mut self.emitter,
             )?;
             let layers = LayerInputs {
                 sub: sub_app,
                 sub_xml,
-                body: body_app,
+                body: body_app_rec,
                 body_xml,
                 ..LayerInputs::default()
             };
@@ -409,182 +410,259 @@ pub(super) fn apply(
                     sub_tex.iter().map(|t| t.texture_ref.clone()).collect()
                 },
             );
-            let differs_colour = resolved.base_color != resolved_body.base_color;
+            let differs_colour = resolved.base_color != body_app.base_color;
             let differs_tex = !sub_tex.is_empty() && body_tex.is_empty();
+            if differs_colour {
+                has_diff_colours = true;
+            }
+            if !sub_tex.is_empty() {
+                has_textures = true;
+            }
             if differs_colour || differs_tex {
                 any_diff_sub = true;
-            }
-            sub_resolved.push((sub, resolved, sub_tex));
-        }
-
-        body_has_diff_subs.insert(build.library_index, any_diff_sub);
-        body_resolved.insert(build.library_index, resolved_body.clone());
-
-        let needs_mesh_textures =
-            !body_tex.is_empty() || sub_resolved.iter().any(|(_, _, tex)| !tex.is_empty());
-        let needs_face_or_mesh_colours = sub_resolved
-            .iter()
-            .any(|(_, res, _)| res.base_color != resolved_body.base_color);
-
-        if needs_face_or_mesh_colours || needs_mesh_textures {
-            if needs_face_or_mesh_colours && geom_index.is_none() {
-                geom_index = Some(GeometryIndex::build(ir));
-            }
-            let details = BodyDetails {
-                tree: inputs.tree,
-                unit_scale: inputs.structure.unit_scale,
-                build,
-                body_app: &resolved_body,
-                body_tex: &body_tex,
-                subs: &sub_resolved,
-                assign_colours: needs_face_or_mesh_colours,
-                assign_textures: needs_mesh_textures,
-                geom_index: geom_index.as_ref(),
-            };
-            let (reduced, mesh) = apply_body_details(ctx, &details, ir, &mut emitter)?;
-            if reduced > 0 {
-                reduced_sub_bodies += 1;
-                reduced_sub_faces += reduced;
-            }
-            if let Some(tessellation) = mesh {
-                if let Some(existing) = ir
-                    .model
-                    .tessellations
-                    .iter_mut()
-                    .find(|t| t.id == tessellation.id)
-                {
-                    *existing = tessellation;
-                } else {
-                    ir.model.tessellations.push(tessellation);
-                    ctx.admit_entities(
-                        u64_from_index(ir.entity_count()),
-                        &mut emitter.admitted,
-                        ADMIT_APPEARANCE,
-                    )?;
+                let Ok(group_id) = u32::try_from(group_apps.len()) else {
+                    continue;
+                };
+                let tex_id = sub_tex
+                    .first()
+                    .map(|t| t.asset_id.clone())
+                    .or_else(|| default_texture.clone());
+                group_apps.push(resolved);
+                group_textures.push(tex_id);
+                for &slot in &sub.slots {
+                    slot_groups.insert(slot, group_id);
                 }
             }
         }
+        self.body_has_diff_subs.insert(library_index, any_diff_sub);
+        self.body_resolved.insert(library_index, body_app.clone());
+        Ok(PreparedBody {
+            body_app,
+            slot_groups,
+            group_apps,
+            group_textures,
+            has_diff_colours,
+            has_textures,
+        })
     }
 
-    if reduced_sub_faces > 0 {
-        losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
-            "{reduced_sub_faces} face group colours in {reduced_sub_bodies} bodies could not be \
-             mapped to faces or a display mesh"
-        )));
-    }
-
-    // Occurrence-level colour and transparency overrides without copying geometry.
-    let occ_by_node: BTreeMap<usize, &EmittedOccurrence> = inputs
-        .occurrences
-        .iter()
-        .map(|occ| (occ.node_index, occ))
-        .collect();
-    for occ in inputs.occurrences {
-        let Some(node) = inputs.structure.nodes.get(occ.node_index) else {
-            continue;
-        };
-        let node_seg = Some(node.seg_id);
-        let node_app = index.seg_app.get(node.seg_id.0);
-        let node_xml = index
-            .full_paths
-            .get(node.seg_id.0)
-            .and_then(|path| xml.node(path));
-        let display_state = active_state_entries
-            .get(node.includes_path.as_str())
-            .or_else(|| active_state_entries.get(node.segment.as_str()))
-            .copied()
-            .filter(|(rgb, tr)| rgb.is_some() || tr.is_some());
-        if display_state.is_none()
-            && node_app.is_none_or(|a| {
-                a.face_colour.is_none()
-                    && a.material.diffuse_rgb.is_none()
-                    && a.default_colour.is_none()
-                    && a.default_transmission.is_none()
-                    && a.material.transmission_rgb.is_none()
-                    && a.indexed_colour.is_none()
-            })
-            && node_xml.is_none_or(|x| x.colour().is_none() && x.transparency.is_none())
-        {
-            continue;
+    /// Records sub-segment slots whose shell failed to decode so their colour
+    /// loss is reported.
+    pub(super) fn record_failed_sub_slots(&mut self, count: usize) {
+        if count > 0 {
+            self.reduced_sub_bodies += 1;
+            self.reduced_sub_faces += count;
         }
-        let occ_body_indices: Vec<usize> = node
-            .body_paths
+    }
+
+    /// Binds `body_id`'s appearance and sets colours and face bindings on the
+    /// faces emitted at `face_start..face_start + face_groups.len()` directly
+    /// from the triangle group returned by `mesh_brep`.
+    pub(super) fn bind_body_and_faces(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        body_id: &BodyId,
+        prepared: &PreparedBody,
+        face_start: usize,
+        face_groups: &[u32],
+        ir: &mut CadIr,
+    ) -> Result<(), CodecError> {
+        let body_app = &prepared.body_app;
+        if body_app.base_color.is_some()
+            || body_app.name.is_some()
+            || !body_app.properties.is_empty()
+            || !body_app.textures.is_empty()
+        {
+            let app_id = self.emitter.intern_appearance(ctx, ir, body_app)?;
+            self.emitter.bind(
+                ctx,
+                ir,
+                AppearanceTarget::Body(body_id.clone()),
+                app_id,
+                None,
+                None,
+            )?;
+        }
+        if !prepared.has_diff_colours {
+            return Ok(());
+        }
+        let mut group_app_ids: Vec<Option<AppearanceId>> = vec![None; prepared.group_apps.len()];
+        for (offset, &group_id) in face_groups.iter().enumerate() {
+            if group_id == 0 {
+                continue;
+            }
+            let Ok(g_idx) = usize::try_from(group_id) else {
+                continue;
+            };
+            let Some(group_app) = prepared.group_apps.get(g_idx) else {
+                continue;
+            };
+            if group_app.base_color == body_app.base_color {
+                continue;
+            }
+            let face_id: FaceId = match ir.geometry.faces.get_mut(face_start + offset) {
+                Some(face) => {
+                    face.color = group_app.base_color;
+                    face.id.clone()
+                }
+                None => continue,
+            };
+            let app_id = match group_app_ids.get(g_idx).and_then(Option::as_ref) {
+                Some(id) => id.clone(),
+                None => {
+                    let id = self.emitter.intern_appearance(ctx, ir, group_app)?;
+                    if let Some(slot) = group_app_ids.get_mut(g_idx) {
+                        *slot = Some(id.clone());
+                    }
+                    id
+                }
+            };
+            self.emitter
+                .bind(ctx, ir, AppearanceTarget::Face(face_id), app_id, None, None)?;
+        }
+        Ok(())
+    }
+
+    /// Emits occurrence-level overrides, non-current display-state overrides,
+    /// and appearance loss notes.
+    pub(super) fn finish(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        targets: FinishInputs<'_>,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<(), CodecError> {
+        let FinishInputs {
+            structure,
+            occurrences,
+            root_definition,
+        } = targets;
+        if self.reduced_sub_faces > 0 {
+            losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
+                "{} face group colours in {} bodies could not be transferred because their \
+                 shell failed to decode",
+                self.reduced_sub_faces, self.reduced_sub_bodies
+            )));
+        }
+        let occ_by_node: BTreeMap<usize, &EmittedOccurrence> = occurrences
             .iter()
-            .filter_map(|path| body_by_path.get(path.as_str()).copied())
+            .map(|occ| (occ.node_index, occ))
             .collect();
-        let fallback_rgb = occ_body_indices
-            .iter()
-            .find_map(|&i| body_resolved.get(&i)?.base_color)
-            .map(|c| [c.r(), c.g(), c.b()]);
-        let node_tex =
-            resolve_segment_textures(ctx, &index, node_seg, node_xml, ir, claimed, &mut emitter)?;
-        let resolved = resolve_appearance(
-            LayerInputs {
-                display_state,
-                node: node_app,
-                node_xml,
-                fallback_rgb,
-                ..LayerInputs::default()
-            },
-            node_tex.iter().map(|t| t.texture_ref.clone()).collect(),
-        );
-        if !resolved.has_override_colour
-            && !resolved.has_transmission
-            && resolved.textures.is_empty()
-        {
-            continue;
-        }
-        let same_as_all_bodies = !occ_body_indices.is_empty()
-            && occ_body_indices.iter().all(|&i| {
-                let has_diff_subs = body_has_diff_subs.get(&i).copied().unwrap_or(false);
-                body_resolved.get(&i).is_some_and(|body| {
-                    body.base_color == resolved.base_color
-                        && body.properties == resolved.properties
-                        && resolved.textures.is_empty()
-                        && !(resolved.locked && has_diff_subs)
+        for occ in occurrences {
+            let Some(node) = structure.nodes.get(occ.node_index) else {
+                continue;
+            };
+            let node_seg = Some(node.seg_id);
+            let node_app = self.index.seg_app.get(node.seg_id.0);
+            let node_xml = self
+                .index
+                .full_paths
+                .get(node.seg_id.0)
+                .and_then(|path| self.xml.node(path));
+            let display_state = self
+                .active_state_entries
+                .get(node.includes_path.as_str())
+                .or_else(|| self.active_state_entries.get(node.segment.as_str()))
+                .copied()
+                .filter(|(rgb, tr)| rgb.is_some() || tr.is_some());
+            if display_state.is_none()
+                && node_app.is_none_or(|a| {
+                    a.face_colour.is_none()
+                        && a.material.diffuse_rgb.is_none()
+                        && a.default_colour.is_none()
+                        && a.default_transmission.is_none()
+                        && a.material.transmission_rgb.is_none()
+                        && a.indexed_colour.is_none()
                 })
-            });
-        if same_as_all_bodies {
-            continue;
+                && node_xml.is_none_or(|x| x.colour().is_none() && x.transparency.is_none())
+            {
+                continue;
+            }
+            let occ_body_indices: Vec<usize> = node
+                .body_paths
+                .iter()
+                .filter_map(|path| self.body_by_path.get(path.as_str()).copied())
+                .collect();
+            let fallback_rgb = occ_body_indices
+                .iter()
+                .find_map(|&i| self.body_resolved.get(&i)?.base_color)
+                .map(|c| [c.r(), c.g(), c.b()]);
+            let node_tex = resolve_segment_textures(
+                ctx,
+                &self.index,
+                node_seg,
+                node_xml,
+                ir,
+                claimed,
+                &mut self.emitter,
+            )?;
+            let resolved = resolve_appearance(
+                LayerInputs {
+                    display_state,
+                    node: node_app,
+                    node_xml,
+                    fallback_rgb,
+                    ..LayerInputs::default()
+                },
+                node_tex.iter().map(|t| t.texture_ref.clone()).collect(),
+            );
+            if !resolved.has_override_colour
+                && !resolved.has_transmission
+                && resolved.textures.is_empty()
+            {
+                continue;
+            }
+            let same_as_all_bodies = !occ_body_indices.is_empty()
+                && occ_body_indices.iter().all(|&i| {
+                    let has_diff_subs = self.body_has_diff_subs.get(&i).copied().unwrap_or(false);
+                    self.body_resolved.get(&i).is_some_and(|body| {
+                        body.base_color == resolved.base_color
+                            && body.properties == resolved.properties
+                            && resolved.textures.is_empty()
+                            && !(resolved.locked && has_diff_subs)
+                    })
+                });
+            if same_as_all_bodies {
+                continue;
+            }
+            let app_id = self.emitter.intern_appearance(ctx, ir, &resolved)?;
+            let precedence = if resolved.locked {
+                AppearancePrecedence::Outer
+            } else {
+                AppearancePrecedence::Nearest
+            };
+            self.emitter.bind(
+                ctx,
+                ir,
+                AppearanceTarget::Occurrence(occ.occurrence_id.clone()),
+                app_id,
+                Some(precedence),
+                Some(node.segment.clone()),
+            )?;
         }
-        let app_id = emitter.intern_appearance(ctx, ir, &resolved)?;
-        let precedence = if resolved.locked {
-            AppearancePrecedence::Outer
-        } else {
-            AppearancePrecedence::Nearest
-        };
-        emitter.bind(
-            ctx,
-            ir,
-            AppearanceTarget::Occurrence(occ.occurrence_id.clone()),
-            app_id,
-            Some(precedence),
-            Some(node.segment.clone()),
-        )?;
-    }
 
-    // Non-current display states: emit into `ir.design.arrangements` when they
-    // belong to the active configuration and have a valid occurrence path; count
-    // the rest in one loss note.
-    dropped_overrides += emit_non_current_states(
-        ctx,
-        inputs.structure,
-        &index,
-        &occ_by_node,
-        inputs.root_definition.as_ref(),
-        ir,
-        &mut emitter,
-    )?;
-    if dropped_overrides > 0 {
-        losses.push(EdrawingsLossCode::AppearanceOverrideDropped.note(format!(
-            "{dropped_overrides} display-state appearance overrides could not be transferred"
-        )));
+        self.dropped_overrides += emit_non_current_states(
+            ctx,
+            structure,
+            &self.index,
+            &occ_by_node,
+            root_definition,
+            ir,
+            &mut self.emitter,
+        )?;
+        if self.dropped_overrides > 0 {
+            losses.push(EdrawingsLossCode::AppearanceOverrideDropped.note(format!(
+                "{} display-state appearance overrides could not be transferred",
+                self.dropped_overrides
+            )));
+        }
+        if !self.emitter.texture_notes.is_empty() {
+            let reasons: Vec<String> = self.emitter.texture_notes.iter().cloned().collect();
+            losses.push(EdrawingsLossCode::AppearanceTextureReduced.note(reasons.join("; ")));
+        }
+        Ok(())
     }
-    if !emitter.texture_notes.is_empty() {
-        let reasons: Vec<String> = emitter.texture_notes.iter().cloned().collect();
-        losses.push(EdrawingsLossCode::AppearanceTextureReduced.note(reasons.join("; ")));
-    }
-    Ok(())
 }
 
 /// Single precedence rule resolving layers into a neutral appearance.
@@ -1272,7 +1350,7 @@ fn build_active_state_map<'a>(
 fn single_node_display_state(
     index: &TreeIndex<'_>,
     structure: &Structure,
-    active_state: &BTreeMap<&str, (Option<[f64; 3]>, Option<f64>)>,
+    active_state: &BTreeMap<String, (Option<[f64; 3]>, Option<f64>)>,
 ) -> Option<(Option<[f64; 3]>, Option<f64>)> {
     let node = structure.nodes.first()?;
     if let Some(&entry) = active_state.get(node.includes_path.as_str()) {
@@ -1565,527 +1643,6 @@ fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeSet<String>) -> Option
             .and_then(|m| Length::new(m * super::shape::MILLIMETRES_PER_METRE)),
         normal_scale: None,
     })
-}
-
-struct BodyDetails<'a, 't> {
-    tree: &'t SegmentTree<'a>,
-    unit_scale: f64,
-    build: &'t BuiltBody,
-    body_app: &'t ResolvedAppearance,
-    body_tex: &'t [ResolvedTexture],
-    subs: &'t [(&'t SubSegmentInfo, ResolvedAppearance, Vec<ResolvedTexture>)],
-    assign_colours: bool,
-    assign_textures: bool,
-    geom_index: Option<&'t GeometryIndex>,
-}
-
-/// Applies sub-segment colours (to faces when unambiguous, else to a display
-/// mesh) and texture UVs/assignments to one body.
-fn apply_body_details(
-    ctx: &DecodeContext<'_>,
-    details: &BodyDetails<'_, '_>,
-    ir: &mut CadIr,
-    emitter: &mut Emitter,
-) -> Result<(usize, Option<Tessellation>), CodecError> {
-    let BodyDetails {
-        tree,
-        unit_scale,
-        build,
-        body_app,
-        body_tex,
-        subs,
-        assign_colours,
-        assign_textures,
-        geom_index,
-    } = *details;
-    let default_tex = body_tex.first().map(|t| t.asset_id.clone());
-
-    let mut positions: Vec<Point3> = Vec::new();
-    let mut triangles: Vec<[u32; 3]> = Vec::new();
-    let mut tri_colours: Vec<Option<Color>> = Vec::new();
-    let mut tri_textures: Vec<Option<AssetId>> = Vec::new();
-    let mut uvs: Vec<FinitePoint2> = Vec::new();
-    let mut any_uv = false;
-    let mut failed_sub_slots = 0_usize;
-
-    for (sub, res, tex) in subs {
-        let tex_id = tex
-            .first()
-            .map(|t| t.asset_id.clone())
-            .or_else(|| default_tex.clone());
-        let differs = res.base_color != body_app.base_color;
-        for &slot in &sub.slots {
-            let Ok(decoded) = decode_shell_with_attrs(
-                tree,
-                slot,
-                build.world.as_ref(),
-                unit_scale,
-                (MAX_POSITIONS, MAX_TRIANGLES),
-            ) else {
-                if differs {
-                    failed_sub_slots += 1;
-                }
-                continue;
-            };
-            let Ok(base) = u32::try_from(positions.len()) else {
-                if differs {
-                    failed_sub_slots += 1;
-                }
-                continue;
-            };
-            let shell_uvs = parse_shell_uvs(
-                decoded.attributes,
-                u32::try_from(decoded.positions.len()).unwrap_or(0),
-                tree.grammar.version(),
-            );
-            if shell_uvs.is_some() {
-                any_uv = true;
-            }
-            for (vi, p) in decoded.positions.iter().enumerate() {
-                positions.push(Point3::new(p[0], p[1], p[2]));
-                let uv = shell_uvs
-                    .as_ref()
-                    .and_then(|v| v.get(vi).copied())
-                    .and_then(|[u, v]| FinitePoint2::new(Point2 { u, v }))
-                    .unwrap_or(FinitePoint2::ZERO);
-                uvs.push(uv);
-            }
-            for [a, b, c] in decoded.triangles {
-                triangles.push([base + a, base + b, base + c]);
-                tri_colours.push(res.base_color);
-                tri_textures.push(tex_id.clone());
-            }
-        }
-    }
-
-    let mut use_mesh_colours = false;
-    if assign_colours {
-        if triangles.is_empty() {
-            return Ok((failed_sub_slots.max(1), None));
-        }
-        let faces = match geom_index {
-            Some(gidx) => collect_body_faces(ir, gidx, &build.body_id),
-            None => Vec::new(),
-        };
-        match match_colours_to_faces(&faces, &positions, &triangles, &tri_colours) {
-            Some(face_colours) if failed_sub_slots == 0 => {
-                // Bind matched faces directly to their sub-segment appearance.
-                let mut by_sub_colour: BTreeMap<String, &ResolvedAppearance> = BTreeMap::new();
-                for (_, res, _) in subs {
-                    if let Some(c) = res.base_color {
-                        by_sub_colour.entry(colour_key(c)).or_insert(res);
-                    }
-                }
-                for (ir_index, face_id, colour) in face_colours {
-                    if Some(colour) == body_app.base_color {
-                        continue;
-                    }
-                    if let Some(face) = ir.geometry.faces.get_mut(ir_index) {
-                        face.color = Some(colour);
-                    }
-                    if let Some(resolved) = by_sub_colour.get(&colour_key(colour)) {
-                        let app_id = emitter.intern_appearance(ctx, ir, resolved)?;
-                        emitter.bind(
-                            ctx,
-                            ir,
-                            AppearanceTarget::Face(face_id),
-                            app_id,
-                            None,
-                            None,
-                        )?;
-                    }
-                }
-            }
-            _ => {
-                use_mesh_colours = failed_sub_slots == 0;
-            }
-        }
-    }
-
-    let need_tessellation = (use_mesh_colours && !triangles.is_empty())
-        || (assign_textures && any_uv && !triangles.is_empty());
-    if !need_tessellation {
-        let reduced = if assign_colours && failed_sub_slots > 0 {
-            failed_sub_slots
-        } else {
-            0
-        };
-        return Ok((reduced, None));
-    }
-
-    ctx.retain_bytes(
-        u64_from_index(positions.len()) * 40 + u64_from_index(triangles.len()) * 20,
-        RETAIN_APPEARANCE,
-    )?;
-    let tess_id = TessellationId::compose(
-        &cadmpeg_ir::identity_namespace!("edrawings", "model", "tessellation"),
-        IdentityKey::encode_segment(&build.scope),
-    );
-    let mut tess = Tessellation::new(
-        tess_id,
-        TessellationMesh::List {
-            vertices: positions,
-            triangles: triangles.clone(),
-        },
-        Vec::new(),
-    )
-    .map_err(|e| CodecError::malformed(e.to_string()))?
-    .with_of(Meshed::Body {
-        body: build.body_id.clone(),
-        faces: Vec::new(),
-    });
-    if use_mesh_colours {
-        let fallback = body_app
-            .base_color
-            .unwrap_or_else(|| Color::from_rgba8(200, 200, 200, u8::MAX));
-        let values: Vec<Color> = tri_colours
-            .into_iter()
-            .map(|c| c.unwrap_or(fallback))
-            .collect();
-        tess = tess
-            .with_colors(Some(MeshColors {
-                addressing: ColorAddressing::Triangle,
-                values,
-            }))
-            .map_err(|e| CodecError::malformed(e.to_string()))?;
-    }
-    if assign_textures && any_uv {
-        let uv_set = TextureCoordinates {
-            name: cadmpeg_core::nonblank_const!("uv"),
-            addressing: TextureCoordinateAddressing::Vertex,
-            values: uvs,
-        };
-        tess = tess
-            .with_texture_coordinates(vec![uv_set])
-            .map_err(|e| CodecError::malformed(e.to_string()))?;
-        let mut by_asset: BTreeMap<AssetId, Vec<u32>> = BTreeMap::new();
-        for (ti, asset) in tri_textures.into_iter().enumerate() {
-            if let (Some(asset), Ok(ord)) = (asset, u32::try_from(ti)) {
-                by_asset.entry(asset).or_default().push(ord);
-            }
-        }
-        let assignments: Vec<TessellationTextureAssignment> = by_asset
-            .into_iter()
-            .filter(|(_, tris)| !tris.is_empty())
-            .map(|(texture, tris)| TessellationTextureAssignment {
-                source_id: None,
-                texture,
-                triangles: tris,
-            })
-            .collect();
-        if !assignments.is_empty() {
-            tess = tess
-                .with_texture_assignments(assignments)
-                .map_err(|e| CodecError::malformed(e.to_string()))?;
-        }
-    }
-    let reduced = if assign_colours && !use_mesh_colours && failed_sub_slots > 0 {
-        failed_sub_slots
-    } else {
-        0
-    };
-    Ok((reduced, Some(tess)))
-}
-
-impl GeometryIndex {
-    fn build(ir: &CadIr) -> Self {
-        let region_to_body: BTreeMap<&str, &str> = ir
-            .geometry
-            .regions
-            .iter()
-            .map(|r| (r.id.as_str(), r.body.as_str()))
-            .collect();
-        let shell_to_body: BTreeMap<&str, &str> = ir
-            .geometry
-            .shells
-            .iter()
-            .filter_map(|s| Some((s.id.as_str(), *region_to_body.get(s.region.as_str())?)))
-            .collect();
-        let mut body_faces: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (fi, face) in ir.geometry.faces.iter().enumerate() {
-            if let Some(&body_id) = shell_to_body.get(face.shell.as_str()) {
-                body_faces.entry(body_id.to_owned()).or_default().push(fi);
-            }
-        }
-        let mut face_loops: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (li, loop_rec) in ir.geometry.loops.iter().enumerate() {
-            face_loops
-                .entry(loop_rec.face.as_str().to_owned())
-                .or_default()
-                .push(li);
-        }
-        let points: BTreeMap<String, [f64; 3]> = ir
-            .geometry
-            .points
-            .iter()
-            .map(|p| {
-                let v = p.position().get();
-                (p.id.as_str().to_owned(), [v.x, v.y, v.z])
-            })
-            .collect();
-        let vertices: BTreeMap<String, [f64; 3]> = ir
-            .geometry
-            .vertices
-            .iter()
-            .filter_map(|v| Some((v.id.as_str().to_owned(), *points.get(v.point.as_str())?)))
-            .collect();
-        let edges: BTreeMap<String, (String, String)> = ir
-            .geometry
-            .edges
-            .iter()
-            .filter_map(|e| {
-                let ends = e.ends.as_ref()?;
-                Some((
-                    e.id.as_str().to_owned(),
-                    (ends.start.as_str().to_owned(), ends.end.as_str().to_owned()),
-                ))
-            })
-            .collect();
-        let coedges: BTreeMap<String, (String, cadmpeg_ir::topology::Sense)> = ir
-            .geometry
-            .coedges
-            .iter()
-            .map(|c| {
-                (
-                    c.id.as_str().to_owned(),
-                    (c.edge.as_str().to_owned(), c.sense),
-                )
-            })
-            .collect();
-        let surfaces: BTreeMap<String, ([f64; 3], [f64; 3])> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .filter_map(|s| match &s.geometry {
-                SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    plane,
-                )) => {
-                    let o = plane.origin().get();
-                    let n = *plane.frame().axis().as_raw();
-                    Some((s.id.as_str().to_owned(), ([o.x, o.y, o.z], [n.x, n.y, n.z])))
-                }
-                _ => None,
-            })
-            .collect();
-        Self {
-            body_faces,
-            face_loops,
-            vertices,
-            edges,
-            coedges,
-            surfaces,
-        }
-    }
-}
-
-fn collect_body_faces(ir: &CadIr, gidx: &GeometryIndex, body_id: &BodyId) -> Vec<FaceGeom> {
-    let Some(indices) = gidx.body_faces.get(body_id.as_str()) else {
-        return Vec::new();
-    };
-    let mut out = Vec::with_capacity(indices.len());
-    for &ir_index in indices {
-        let Some(face) = ir.geometry.faces.get(ir_index) else {
-            continue;
-        };
-        let Some(&(origin, normal)) = gidx.surfaces.get(face.surface.as_str()) else {
-            continue;
-        };
-        let (u_axis, v_axis) = plane_basis(normal);
-        let mut bbox_min = [f64::INFINITY; 3];
-        let mut bbox_max = [f64::NEG_INFINITY; 3];
-        let mut loops = Vec::new();
-        if let Some(loop_indices) = gidx.face_loops.get(face.id.as_str()) {
-            for &li in loop_indices {
-                let Some(loop_rec) = ir.geometry.loops.get(li) else {
-                    continue;
-                };
-                let LoopBoundary::Ring(ring) = &loop_rec.boundary else {
-                    continue;
-                };
-                let mut poly = Vec::new();
-                for coedge_id in ring.coedges() {
-                    let Some((edge_id, sense)) = gidx.coedges.get(coedge_id.as_str()) else {
-                        continue;
-                    };
-                    let Some((start_v, end_v)) = gidx.edges.get(edge_id.as_str()) else {
-                        continue;
-                    };
-                    let vid = match sense {
-                        cadmpeg_ir::topology::Sense::Forward => start_v,
-                        cadmpeg_ir::topology::Sense::Reversed => end_v,
-                    };
-                    if let Some(&pt) = gidx.vertices.get(vid.as_str()) {
-                        for k in 0..3 {
-                            bbox_min[k] = bbox_min[k].min(pt[k]);
-                            bbox_max[k] = bbox_max[k].max(pt[k]);
-                        }
-                        let rel = [pt[0] - origin[0], pt[1] - origin[1], pt[2] - origin[2]];
-                        poly.push([dot(rel, u_axis), dot(rel, v_axis)]);
-                    }
-                }
-                if poly.len() >= 3 {
-                    loops.push(poly);
-                }
-            }
-        }
-        if loops.is_empty() {
-            continue;
-        }
-        out.push(FaceGeom {
-            ir_index,
-            id: face.id.clone(),
-            origin,
-            normal,
-            u_axis,
-            v_axis,
-            bbox_min: bbox_min.map(|v| v - FACE_PLANE_TOL_MM),
-            bbox_max: bbox_max.map(|v| v + FACE_PLANE_TOL_MM),
-            loops,
-        });
-    }
-    out.sort_by(|a, b| a.bbox_min[0].total_cmp(&b.bbox_min[0]));
-    out
-}
-
-/// Returns `Some(matches)` when every coloured triangle matches a face and no
-/// face receives conflicting colours; `None` when a display mesh is required.
-fn match_colours_to_faces(
-    faces: &[FaceGeom],
-    positions: &[Point3],
-    triangles: &[[u32; 3]],
-    tri_colours: &[Option<Color>],
-) -> Option<Vec<(usize, FaceId, Color)>> {
-    let mut prefix_max_x = Vec::with_capacity(faces.len());
-    let mut running = f64::NEG_INFINITY;
-    for face in faces {
-        running = running.max(face.bbox_max[0]);
-        prefix_max_x.push(running);
-    }
-    let mut assigned: Vec<Option<Color>> = vec![None; faces.len()];
-    for (tri, colour) in triangles.iter().zip(tri_colours) {
-        let Some(colour) = *colour else {
-            continue;
-        };
-        let (Some(p0), Some(p1), Some(p2)) = (
-            positions.get(usize::try_from(tri[0]).ok()?),
-            positions.get(usize::try_from(tri[1]).ok()?),
-            positions.get(usize::try_from(tri[2]).ok()?),
-        ) else {
-            return None;
-        };
-        let c = [
-            (p0.x + p1.x + p2.x) / 3.0,
-            (p0.y + p1.y + p2.y) / 3.0,
-            (p0.z + p1.z + p2.z) / 3.0,
-        ];
-        let e1 = [p1.x - p0.x, p1.y - p0.y, p1.z - p0.z];
-        let e2 = [p2.x - p0.x, p2.y - p0.y, p2.z - p0.z];
-        let n_raw = cross(e1, e2);
-        let n_len = dot(n_raw, n_raw).sqrt();
-        if n_len <= 0.0 {
-            continue;
-        }
-        let tri_n = [n_raw[0] / n_len, n_raw[1] / n_len, n_raw[2] / n_len];
-        let upper = faces.partition_point(|f| f.bbox_min[0] <= c[0]);
-        let mut matched = None;
-        for fi in (0..upper).rev() {
-            if prefix_max_x[fi] < c[0] {
-                break;
-            }
-            let face = &faces[fi];
-            if c[0] > face.bbox_max[0]
-                || c[1] < face.bbox_min[1]
-                || c[1] > face.bbox_max[1]
-                || c[2] < face.bbox_min[2]
-                || c[2] > face.bbox_max[2]
-            {
-                continue;
-            }
-            if dot(tri_n, face.normal).abs() < FACE_NORMAL_COS {
-                continue;
-            }
-            let rel = [
-                c[0] - face.origin[0],
-                c[1] - face.origin[1],
-                c[2] - face.origin[2],
-            ];
-            if dot(rel, face.normal).abs() > FACE_PLANE_TOL_MM {
-                continue;
-            }
-            let pt = [dot(rel, face.u_axis), dot(rel, face.v_axis)];
-            let inside = face
-                .loops
-                .iter()
-                .filter(|poly| point_in_polygon(pt, poly))
-                .count();
-            if inside % 2 == 1 {
-                matched = Some(fi);
-                break;
-            }
-        }
-        let fi = matched?;
-        match assigned[fi] {
-            None => assigned[fi] = Some(colour),
-            Some(existing) if existing == colour => {}
-            Some(_) => return None,
-        }
-    }
-    Some(
-        faces
-            .iter()
-            .zip(assigned)
-            .filter_map(|(f, c)| Some((f.ir_index, f.id.clone(), c?)))
-            .collect(),
-    )
-}
-
-fn plane_basis(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    let seed = if normal[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let u = normalize(cross(normal, seed));
-    let v = cross(normal, u);
-    (u, v)
-}
-
-fn point_in_polygon(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for (i, pi) in poly.iter().enumerate() {
-        let pj = poly[j];
-        let crosses = (pi[1] > pt[1]) != (pj[1] > pt[1]);
-        if crosses {
-            let x = (pj[0] - pi[0]) * (pt[1] - pi[1]) / (pj[1] - pi[1]) + pi[0];
-            if pt[0] < x {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn normalize(v: [f64; 3]) -> [f64; 3] {
-    let len = dot(v, v).sqrt();
-    if len > 0.0 {
-        [v[0] / len, v[1] / len, v[2] / len]
-    } else {
-        [1.0, 0.0, 0.0]
-    }
 }
 
 /// Decodes per-vertex `(u, v)` texture coordinates from shell attribute bytes.

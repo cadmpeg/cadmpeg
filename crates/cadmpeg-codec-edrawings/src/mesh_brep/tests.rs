@@ -28,6 +28,7 @@ fn convert(
         color: None,
         positions,
         triangles,
+        groups: None,
     };
     let summary = add_mesh_body(&mut ir, &input, MeshBrepOptions::default())?;
     ir.finalize();
@@ -384,6 +385,7 @@ fn hostile_inputs_are_refused_without_panic() {
             color: None,
             positions: &positions,
             triangles: &triangles,
+            groups: None,
         };
         let options = MeshBrepOptions {
             weld_tolerance_mm: tolerance,
@@ -448,12 +450,71 @@ fn several_bodies_share_one_model() {
             color: None,
             positions: &positions,
             triangles: &triangles,
+            groups: None,
         };
         add_mesh_body(&mut ir, &input, MeshBrepOptions::default()).unwrap();
     }
     ir.finalize();
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_valid(&ir);
+}
+
+#[test]
+fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
+    // Reversed cube: top face (+Z) is split into two coplanar triangles with
+    // distinct groups (1 and 2); all other faces are group 0.
+    let (positions, mut triangles) = cube();
+    for tri in &mut triangles {
+        tri.swap(1, 2);
+    }
+    let mut groups = vec![0_u32; triangles.len()];
+    groups[2] = 1;
+    groups[3] = 2;
+    let mut ir = CadIr::empty();
+    let input = MeshInput {
+        scope: "grouped",
+        name: Some("grouped"),
+        color: None,
+        positions: &positions,
+        triangles: &triangles,
+        groups: Some(&groups),
+    };
+    let summary = add_mesh_body(&mut ir, &input, MeshBrepOptions::default()).unwrap();
+    ir.finalize();
+    assert!(summary.reversed);
+    assert_eq!(summary.faces, 7);
+    assert_eq!(summary.face_groups.len(), 7);
+    assert_eq!(summary.face_groups.iter().filter(|&&g| g == 1).count(), 1);
+    assert_eq!(summary.face_groups.iter().filter(|&&g| g == 2).count(), 1);
+    assert_eq!(summary.face_groups.iter().filter(|&&g| g == 0).count(), 5);
+    assert_valid(&ir);
+
+    // Open two-triangle square where a T-junction vertex splits the shared
+    // edge of group 7; both split halves must keep group 7.
+    let split_pos = vec![
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [5.0, 0.0, 0.0],
+        [5.0, -5.0, 0.0],
+    ];
+    let split_tris = vec![[0, 1, 2], [0, 4, 3]];
+    let split_groups = vec![7_u32, 9_u32];
+    let mut ir2 = CadIr::empty();
+    let input2 = MeshInput {
+        scope: "split-grouped",
+        name: Some("split-grouped"),
+        color: None,
+        positions: &split_pos,
+        triangles: &split_tris,
+        groups: Some(&split_groups),
+    };
+    let s2 = add_mesh_body(&mut ir2, &input2, MeshBrepOptions::default()).unwrap();
+    ir2.finalize();
+    assert_eq!(s2.t_junction_splits, 1);
+    assert_eq!(s2.face_groups.iter().filter(|&&g| g == 7).count(), 1);
+    assert_eq!(s2.face_groups.iter().filter(|&&g| g == 9).count(), 1);
+    assert_valid(&ir2);
 }
 
 #[test]
@@ -913,7 +974,7 @@ fn double_sided_zero_volume_component_becomes_single_sided_sheet() {
 fn region_without_a_unique_outer_loop_splits_into_triangles() {
     let (positions, triangles) = box_mesh([10.0, 10.0, 10.0]);
     let welded = weld::weld(&positions, &triangles, 1.0e-3).unwrap();
-    let mesh = super::mesh::Mesh::build(welded, &triangles).unwrap();
+    let mesh = super::mesh::Mesh::build(welded, &triangles, None).unwrap();
     let adjacency = super::adjacency::build(&mesh.tris).unwrap();
     let mut regions = super::regions::build(&mesh, &adjacency.twin).unwrap();
     let mut loops = super::loops::trace(&mesh, &adjacency.twin, &regions).unwrap();
@@ -1073,7 +1134,7 @@ fn nesting_of(
     triangles: &[[u32; 3]],
 ) -> (super::mesh::Mesh, super::nesting::Nesting) {
     let welded = weld::weld(positions, triangles, 0.001).unwrap();
-    let mesh = super::mesh::Mesh::build(welded, triangles).unwrap();
+    let mesh = super::mesh::Mesh::build(welded, triangles, None).unwrap();
     let adjacency = super::adjacency::build(&mesh.tris).unwrap();
     let nesting = super::nesting::components(&mesh, &adjacency.twin).unwrap();
     (mesh, nesting)

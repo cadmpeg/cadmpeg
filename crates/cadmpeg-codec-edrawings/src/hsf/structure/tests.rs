@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural extraction contracts over [`SegmentTree`].
 
-use cadmpeg_core::convert::truncate_f64_to_u8;
-use cadmpeg_core::decode::View;
-
-use super::{diffuse_colour, Structure};
+use super::Structure;
 use crate::dialect::Grammar;
 use crate::hsf::tree::{Object, SegmentTree};
 use crate::test_support::hsf::{
     box_shells, translation, BodySpec, Item, ModelSpec, NodeSpec, Stream,
 };
 use crate::test_support::models::{
-    solidworks_assembly, SW_DEEP_SEGMENT, SW_DEFAULT_COLOUR, SW_DEFAULT_HIDDEN_SEGMENT,
-    SW_HIDDEN_SUB_SEGMENT,
+    solidworks_assembly, SW_DEEP_SEGMENT, SW_DEFAULT_HIDDEN_SEGMENT, SW_HIDDEN_SUB_SEGMENT,
 };
+
+use cadmpeg_core::decode::View;
 
 fn collect(bytes: &[u8], grammar: Grammar) -> (SegmentTree<'_>, Structure) {
     let tree = SegmentTree::collect(View::over_retained(bytes), grammar);
@@ -60,7 +58,6 @@ fn the_tree_bodies_names_and_slots_are_collected() {
     let bytes = spec().stream();
     let (tree, structure) = collect(&bytes, Grammar::new(19, 10));
     assert_eq!(structure.bodies.len(), 2);
-    assert_eq!(structure.bodies.first().unwrap().colour, Some([10, 20, 30]));
     assert_eq!(
         structure
             .bodies
@@ -163,34 +160,10 @@ fn an_unused_item_type_still_walks() {
 }
 
 #[test]
-fn material_colours_read_in_both_forms() {
-    assert_eq!(
-        diffuse_colour("diffuse color=(r=0.294118 g=0.294118 b=0.294118)"),
-        Some([75, 75, 75])
-    );
-    assert_eq!(
-        diffuse_colour(
-            "diffuse color=`r=0.866667 g=0.909804 b=1.000000`,diffuse texture=(thread-mod)"
-        ),
-        Some([221, 232, 255])
-    );
-    assert_eq!(diffuse_colour(""), None);
-    assert_eq!(diffuse_colour("diffuse color=(r=0.5 g=0.5)"), None);
-    assert_eq!(diffuse_colour("diffuse color=(r=2.0 g=0.5 b=0.5)"), None);
-    assert_eq!(diffuse_colour("diffuse color=(r=x g=0.5 b=0.5)"), None);
-}
-
-#[test]
-fn a_solidworks_scene_collects_materials_bodies_and_states() {
+fn a_solidworks_scene_collects_bodies_and_states() {
     let bytes = solidworks_assembly().stream();
     let (tree, structure) = collect(&bytes, Grammar::new(18, 0));
     assert_eq!(structure.bodies.len(), 3);
-    let [r, g, b] = SW_DEFAULT_COLOUR;
-    let byte = |v: f32| truncate_f64_to_u8((f64::from(v) * 255.0).round()).unwrap();
-    let first = structure.bodies.first().unwrap();
-    assert_eq!(first.colour, Some([byte(r), byte(g), byte(b)]));
-    assert_eq!(first.sub_colours, [Some([255, 0, 0])]);
-    assert!(structure.bodies.get(1).unwrap().sub_colours.is_empty());
     assert_eq!(structure.bodies.get(1).unwrap().slots.len(), 6);
 
     let node = |segment: &str| {
@@ -209,8 +182,6 @@ fn a_solidworks_scene_collects_materials_bodies_and_states() {
     );
     assert!(node(SW_DEFAULT_HIDDEN_SEGMENT).hidden_by_default);
     assert!(!node(SW_DEEP_SEGMENT).hidden_by_default);
-    assert_eq!(node("assempart1").colour, Some([255, 0, 0]));
-    assert_eq!(node("assempart1").default_colour, Some([255, 0, 0]));
     assert_eq!(
         structure
             .nodes
@@ -275,7 +246,7 @@ fn reads_materials_and_default_states_across_versions() {
         .close();
     s.raw(b"z");
     let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
-    assert_eq!(structure.bodies.first().unwrap().colour, Some([255, 0, 0]));
+    assert_eq!(structure.bodies.len(), 1);
     assert_eq!(structure.current_state.as_deref(), Some("disp0"));
 }
 
@@ -338,7 +309,6 @@ fn relative_library_paths_define_bodies_and_a_part_keeps_every_include() {
     assert!(structure.orphan_slots.is_empty());
     assert_eq!(structure.bodies.len(), 2);
     assert_eq!(structure.bodies.first().map(|b| b.slots.len()), Some(1));
-    assert_eq!(structure.bodies.first().unwrap().colour, Some([1, 2, 3]));
     assert_eq!(
         structure.nodes.first().unwrap().body_paths,
         [

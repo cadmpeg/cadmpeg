@@ -1652,7 +1652,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "2 text objects were not transferred (2 source paths omitted, 0 configuration names, 0 animation texts, 0 non-primary configuration annotations, 0 unlinked texts)",
+        "message": "3 text objects were not transferred (2 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 1 unlinked texts)",
         "severity": "warning"
       }
     ],

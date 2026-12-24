@@ -269,6 +269,10 @@ pub(crate) struct MeshInput<'a> {
     pub(crate) positions: &'a [[f64; 3]],
     /// Triangles, counter-clockwise seen from outside.
     pub(crate) triangles: &'a [[u32; 3]],
+    /// Optional group number per triangle. When present, planar regions never
+    /// grow across a group border, splits and rewrites keep the group, and
+    /// [`MeshBrepSummary::face_groups`] returns the group of each emitted face.
+    pub(crate) groups: Option<&'a [u32]>,
 }
 
 /// Conversion settings.
@@ -333,6 +337,9 @@ pub(crate) struct MeshBrepSummary {
     /// Whether the body was built at the fine weld tolerance because the
     /// requested one left it open.
     pub(crate) fine_weld: bool,
+    /// Group number of each emitted face when [`MeshInput::groups`] was set,
+    /// in emission order. Empty when no groups were supplied.
+    pub(crate) face_groups: Vec<u32>,
 }
 
 /// Validates input bounds and returns the largest referenced coordinate
@@ -343,6 +350,14 @@ fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<f64, M
     }
     if input.triangles.is_empty() {
         return Err(MeshBrepError::Empty);
+    }
+    if input
+        .groups
+        .is_some_and(|groups| groups.len() != input.triangles.len())
+    {
+        return Err(MeshBrepError::Internal(
+            "triangle group count does not match triangle count",
+        ));
     }
     if input.triangles.len() > MAX_TRIANGLES || input.positions.len() > MAX_POSITIONS {
         return Err(MeshBrepError::TooLarge);
@@ -452,7 +467,7 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
         let referenced = welded.map.iter().filter(|&&m| m != geom::NONE).count();
         referenced - welded.positions.len()
     };
-    let mut mesh = mesh::Mesh::build(welded, input.triangles)?;
+    let mut mesh = mesh::Mesh::build(welded, input.triangles, input.groups)?;
     if mesh.tris.is_empty() {
         return Err(
             if input
@@ -472,20 +487,32 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
     if adjacency.open_edges > 0 {
         let t_tolerance = T_JUNCTION_TOLERANCE_MM.max(tolerance);
         let mut tris = std::mem::take(&mut mesh.tris);
-        let first_splits =
-            repair::split_with_adjacency(&mesh.pos, &mut tris, t_tolerance, &mut adjacency)?;
+        let mut groups = std::mem::take(&mut mesh.groups);
+        let first_splits = repair::split_with_adjacency(
+            &mesh.pos,
+            &mut tris,
+            &mut groups,
+            t_tolerance,
+            &mut adjacency,
+        )?;
         t_junction_splits += first_splits;
         let mut changed = first_splits > 0;
         if adjacency.open_edges > 0 {
             let crack_tolerance = CRACK_TOLERANCE_MM.max(tolerance);
-            if let Some(merged) =
-                repair::close_cracks(&mesh.pos, &tris, crack_tolerance, &adjacency.open_he)?
-            {
+            if let Some(merged) = repair::close_cracks(
+                &mesh.pos,
+                &tris,
+                &groups,
+                crack_tolerance,
+                &adjacency.open_he,
+            )? {
                 tris = merged.tris;
+                groups = merged.groups;
                 adjacency = adjacency::build(&tris)?;
                 let second_splits = repair::split_with_adjacency(
                     &mesh.pos,
                     &mut tris,
+                    &mut groups,
                     t_tolerance,
                     &mut adjacency,
                 )?;
@@ -495,11 +522,13 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
             }
         }
         if changed {
-            if mesh.replace_triangles(&tris)? {
+            let group_slice = (!groups.is_empty()).then_some(groups.as_slice());
+            if mesh.replace_triangles(&tris, group_slice)? {
                 adjacency = adjacency::build(&mesh.tris)?;
             }
         } else {
             mesh.tris = tris;
+            mesh.groups = groups;
         }
     }
     if adjacency.non_manifold_edges > 0 {
@@ -578,7 +607,16 @@ fn finish_mesh(
     let mut deduped_double_sided = 0;
     let mut old_of_new = None;
     if let Some(rewrite) = before.rewrite(&mesh)? {
-        if mesh.replace_triangles(&rewrite.tris)? {
+        let remapped_groups: Option<Vec<u32>> = if mesh.groups.is_empty() {
+            None
+        } else {
+            let mut groups = Vec::with_capacity(rewrite.old_of_new.len());
+            for &old in &rewrite.old_of_new {
+                groups.push(*mesh.groups.slot(to_usize(old)?)?);
+            }
+            Some(groups)
+        };
+        if mesh.replace_triangles(&rewrite.tris, remapped_groups.as_deref())? {
             return Err(MeshBrepError::Internal("component rewrite lost triangles"));
         }
         if mesh.tris.is_empty() {
@@ -671,5 +709,6 @@ fn finish_mesh(
         closed,
         signed_volume_mm3: mesh.signed_volume,
         fine_weld: false,
+        face_groups: emitted.face_groups,
     })
 }

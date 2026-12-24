@@ -80,11 +80,16 @@ pub(crate) fn decode_body(
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Result<bool, (Cause, CodecError)>, CodecError> {
     let tree = SegmentTree::collect(body, grammar);
-    let header_configuration = crate::header::parse(body)
+    let parsed_header = crate::header::parse(body)
         .ok()
-        .and_then(|parsed| parsed.header)
-        .and_then(|header| header.configuration);
-    let structure = Structure::from_tree_with_header_config(&tree, header_configuration.as_deref());
+        .and_then(|parsed| parsed.header);
+    let header_configuration = parsed_header
+        .as_ref()
+        .and_then(|header| header.configuration.as_deref());
+    let header_build = parsed_header
+        .as_ref()
+        .and_then(|header| header.build.as_deref());
+    let structure = Structure::from_tree_with_header(&tree, header_configuration, header_build);
     let saved_losses = losses.len();
     let saved_given_up = given_up.len();
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();

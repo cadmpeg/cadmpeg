@@ -136,16 +136,6 @@ pub(super) struct Material<'a> {
     pub(super) index: Option<f32>,
 }
 
-impl<'a> Material<'a> {
-    /// Returns the diffuse channel text when stored as a string.
-    pub(super) fn diffuse_text(&self) -> Option<&'a [u8]> {
-        match self.diffuse {
-            Some(MaterialValue::Text(bytes)) => Some(bytes),
-            _ => None,
-        }
-    }
-}
-
 /// A line or edge pattern (`-`, `0x0d`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NamedStyle<'a> {
