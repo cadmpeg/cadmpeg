@@ -1706,7 +1706,7 @@ fn a_hole_at_an_entity_of_another_component_has_the_frame_of_its_own() {
         (assumed_direction(), turned, 2),
         (own_direction(), stored, 0),
         (unplaced, stored, 2),
-        (DesignDirectionFrame::Unstated, stored, 2),
+        (DesignDirectionFrame::Unstated, stored, 0),
         (DesignDirectionFrame::Unread, stored, 2),
     ] {
         let (at, along, losses) = framed(&mut document(extent()), &frame);

@@ -5026,6 +5026,18 @@ sha256 = "c33668e686fa05b177a16e7a98c92d09c6f59e419f8a5f2ddf70b6d2b72d92ff"
 notes = "CC0 Fusion API save. Component B, turned 90 degrees about X and moved to (50, 0, 0) mm, and component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in B a construction axis through the vertices (3, 5, 7) and (13, 17, 21) mm of C, which lie at (57, -3, -5) and (71, -13, -17) mm in B."
 
 [[file]]
+filename = "f3d/work_axis_root_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c2a3e5f6616d33985f0f92034acadcdb033b78591f89ad878af934cbf4897554"
+notes = "CC0 Fusion API save. Component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in the root component a construction axis along the edge of C from (3, 5, 7) to (3, 5, 21) mm, which lies at (107, 5, -3) to (121, 5, -3) mm in the root component."
+
+[[file]]
 filename = "f3d/ucs_face_center.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

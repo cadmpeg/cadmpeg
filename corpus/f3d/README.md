@@ -360,6 +360,7 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- |
 | `axis_two_vertices.f3d` | Block with a `10 mm` through hole; construction axis through the vertices `(0, 0, 0)` and `(40, 30, 10) mm` |
 | `work_axis_points_sibling_component.f3d` | In place of the block, component `B`, turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`, each with a box; in `B` a construction axis through the vertices `(3, 5, 7)` and `(13, 17, 21) mm` of `C`. Its origin is `(57, −3, −5) mm` in `B` and its direction there is `(0.667424, −0.476731, −0.572078)` |
+| `work_axis_root_component.f3d` | In place of the block, component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`, with a box; in the root component a construction axis along the edge from `(3, 5, 7)` to `(3, 5, 21) mm` of `C`. Its origin is `(107, 5, −3) mm` and its direction is `+X`, both in the root component |
 | `ucs_face_center.f3d` | User Coordinate System at the centre `(20, 15, 10) mm` of the top face, with zero offsets and angles |
 
 ### Combine tools

@@ -17482,8 +17482,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects. |
-| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1. |
+| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects, and it has this form at every pose of that occurrence. |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator that a constraint scope or its relation record names is a 97-byte version-5 wide operand-path locator with identity flag 1. |
 
 Unstated regions:
 

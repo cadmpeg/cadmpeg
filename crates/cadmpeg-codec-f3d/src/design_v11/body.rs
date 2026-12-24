@@ -131,8 +131,8 @@ impl<'a> Source<'a> {
                 }
             }
             DesignDirectionFrame::Unstated => {
-                let one_frame = self.read.has_one_component(self.scope);
-                (stored, (!one_frame).then_some(FRAME_UNSTATED))
+                let several = self.read.has_several_components(self.scope);
+                (stored, several.then_some(FRAME_UNSTATED))
             }
             DesignDirectionFrame::Unread => (stored, Some(FRAME_UNREAD)),
         };
@@ -162,9 +162,10 @@ impl<'a> Source<'a> {
                 (*assumed && frame.moves()).then_some(FRAME_TURNED)
             }
             DesignDirectionFrame::Unplaced { .. } => Some(FRAME_UNPLACED),
-            DesignDirectionFrame::Unstated => {
-                (!self.read.has_one_component(self.scope)).then_some(FRAME_UNSTATED)
-            }
+            DesignDirectionFrame::Unstated => self
+                .read
+                .has_several_components(self.scope)
+                .then_some(FRAME_UNSTATED),
             DesignDirectionFrame::Unread => Some(FRAME_UNREAD),
         });
         if let Some(reading) = reading {
