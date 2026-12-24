@@ -89,11 +89,10 @@ fn cylinder_helix(
     parameters: [f64; 2],
     edge_start: [f64; 3],
     edge_end: [f64; 3],
-    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<super::super::HelixPlan> {
     crate::test_support::with_service_context(|ctx| {
         super::super::pcurves::cylinder_helix(
-            ctx, pcurve, surface, parameters, edge_start, edge_end, refusal,
+            ctx, pcurve, surface, parameters, edge_start, edge_end,
         )
     })
     .expect("compute the cylinder helix")
@@ -1544,14 +1543,7 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
         chart_origin: crate::test_support::test_b5::finite(0.0),
     };
     let end = [2.0 * 2.0_f64.cos(), 2.0 * 2.0_f64.sin(), 7.0];
-    let Some(plan) = cylinder_helix(
-        &pcurve,
-        &cylinder,
-        [0.0, 1.0],
-        [2.0, 0.0, 3.0],
-        end,
-        &mut crate::nurbs::LaneRefusals::new(),
-    ) else {
+    let Some(plan) = cylinder_helix(&pcurve, &cylinder, [0.0, 1.0], [2.0, 0.0, 3.0], end) else {
         panic!("degree-one cylinder helix");
     };
     let ProceduralCurveDefinition::Helix(helix_payload) = &plan.definition else {
@@ -1567,6 +1559,7 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
     assert!((pitch.z - 4.0 * std::f64::consts::PI).abs() < 1.0e-12);
     assert_eq!(apex_factor.get(), 0.0);
     assert_eq!(plan.parameter_range, [0.0, 2.0]);
+    assert_eq!(plan.cache.degree(), 3);
     assert!(plan.fit_tolerance.get() <= 1e-4);
     assert_eq!(
         plan.cache.pole_rows().raw_points().first(),
@@ -1574,29 +1567,14 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
     );
 
     assert!(
-        cylinder_helix(
-            &pcurve,
-            &cylinder,
-            [0.0, 1.0],
-            end,
-            [2.0, 0.0, 3.0],
-            &mut crate::nurbs::LaneRefusals::new()
-        )
-        .is_none(),
+        cylinder_helix(&pcurve, &cylinder, [0.0, 1.0], end, [2.0, 0.0, 3.0]).is_none(),
         "the native edge endpoint order is authoritative"
     );
 
     let trimmed_start = [2.0 * 0.5_f64.cos(), 2.0 * 0.5_f64.sin(), 4.0];
     let trimmed_end = [2.0 * 1.5_f64.cos(), 2.0 * 1.5_f64.sin(), 6.0];
-    let trimmed = cylinder_helix(
-        &pcurve,
-        &cylinder,
-        [0.25, 0.75],
-        trimmed_start,
-        trimmed_end,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("trimmed physical edge helix");
+    let trimmed = cylinder_helix(&pcurve, &cylinder, [0.25, 0.75], trimmed_start, trimmed_end)
+        .expect("trimmed physical edge helix");
     let ProceduralCurveDefinition::Helix(helix_payload) = trimmed.definition else {
         panic!("unexpected branch");
     };
@@ -1623,7 +1601,6 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
         [0.0, 1.0],
         [2.0, 0.0, 0.0],
         tiny_end,
-        &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("tiny helix sweep");
     let ProceduralCurveDefinition::Helix(helix_payload) = tiny_plan.definition else {

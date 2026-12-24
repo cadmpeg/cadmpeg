@@ -552,6 +552,56 @@ fn pinned_container_reads_reach_the_rollback_state_and_its_delta_base() {
     }
 }
 
+/// A state read in the reader's own scope names no feature outside the
+/// frozen ones, and a state of another scope names each feature it holds.
+#[test]
+fn named_outside_holds_references_and_the_states_of_other_scopes() {
+    let mut document = timeline();
+    document.design.features.push(unresolved(4));
+    document
+        .design
+        .containers
+        .push(ordered(2, vec![member(4)], None));
+    let mut other = document.design.scopes[0].clone();
+    other.definition = id("product-definition", 2);
+    other.roots = vec![container(2)];
+    other.current.clear();
+    document.design.scopes.push(other);
+    document.design.features[2].driven_by =
+        Some(crate::design::feature::Driver::Feature(feature(2)));
+    let mut outside = |at| {
+        document.design.parameters[1] = length(
+            2,
+            neutral("$0 + @0", &[reference(1)], &[measure(at, 1.0)]),
+            None,
+        );
+        document.design_dependencies().unwrap()
+    };
+    let none = BTreeSet::new();
+    let index = outside(after(3));
+    assert_eq!(
+        index.named_outside(&[feature(3)], &none),
+        DependencyImpact {
+            features: BTreeSet::from([feature(2)]),
+            parameters: BTreeSet::from([parameter_id(1), parameter_id(2)]),
+            ..DependencyImpact::default()
+        }
+    );
+    assert_eq!(
+        index.named_outside(&[feature(3)], &BTreeSet::from([feature(2)])),
+        DependencyImpact {
+            features: BTreeSet::from([feature(2)]),
+            ..DependencyImpact::default()
+        }
+    );
+    assert_eq!(
+        outside(after(4))
+            .named_outside(&[feature(2)], &none)
+            .features,
+        BTreeSet::from([feature(4)])
+    );
+}
+
 #[test]
 fn nested_timelines_follow_scope_root_and_member_order_and_inherit_rollbacks() {
     let mut document = timeline();

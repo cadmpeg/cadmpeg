@@ -8,6 +8,7 @@
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::support::{tangent_components, Foot, Support};
@@ -419,7 +420,7 @@ pub(super) fn parameter_curve(
     let mut distance = 0.0_f64;
     for span in &fit.spans {
         let start = poles.last().copied().unwrap_or(span.from.at.feet[side].uv);
-        let end = unwrapped(span.to.at.feet[side].uv, start, periods);
+        let end = lifted(span.to.at.feet[side].uv, start, periods);
         let mut inner = [start, end];
         for ((node, pole), third) in [&span.from, &span.to]
             .into_iter()
@@ -460,16 +461,4 @@ pub(super) fn parameter_curve(
     Ok(PcurveNurbs::from_lanes(3, knots, poles, None, false)
         .ok()
         .map(|curve| (curve, distance)))
-}
-
-/// `value` moved by whole periods to the sheet of `near`.
-fn unwrapped(value: Point2, near: Point2, periods: [Option<f64>; 2]) -> Point2 {
-    let lane = |value: f64, near: f64, period: Option<f64>| match period {
-        Some(period) => value + ((near - value) / period).round() * period,
-        None => value,
-    };
-    Point2::new(
-        lane(value.u, near.u, periods[0]),
-        lane(value.v, near.v, periods[1]),
-    )
 }

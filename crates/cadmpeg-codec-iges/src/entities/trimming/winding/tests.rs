@@ -4,18 +4,18 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::test_support::with_service_context;
 
 use super::{
-    closed_parameter_area, pcurve_extremes, strip_windings, support_oriented_area,
-    support_parameter_periods, support_turn, turn_of, winding_from_area, BoundaryWinding, Extremes,
-    SignedArea, Turn, Turning, BOUNDARY_AREA_DEGENERATE_FRACTION, PARAMETER_RING_CLOSURE_FRACTION,
+    closed_parameter_area, pcurve_extremes, strip_windings, support_oriented_area, support_turn,
+    turn_of, winding_from_area, BoundaryWinding, Extremes, SignedArea, Turn, Turning,
+    BOUNDARY_AREA_DEGENERATE_FRACTION, PARAMETER_RING_CLOSURE_FRACTION,
 };
 
 /// The counterclockwise unit square, closed at `(0, 0)`.
@@ -49,29 +49,6 @@ fn square_with_gap(axis: usize, gap: f64) -> Vec<[f64; 2]> {
 
 fn area(twice: f64, extent: f64) -> SignedArea {
     SignedArea { twice, extent }
-}
-
-#[test]
-fn analytic_and_nurbs_supports_state_their_periodic_axes() {
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    let plane = SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(origin, axis, reference).expect("plane"),
-    );
-    let cylinder = SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(origin, axis, reference, 2.0).expect("cylinder"),
-    );
-    assert_eq!(support_parameter_periods(&plane), [None, None]);
-    assert_eq!(support_parameter_periods(&cylinder), [Some(TAU), None]);
-    assert_eq!(
-        support_parameter_periods(&bilinear_patch(true, false)),
-        [Some(3.0), None]
-    );
-    assert_eq!(
-        support_parameter_periods(&bilinear_patch(false, false)),
-        [None, None]
-    );
 }
 
 #[test]
@@ -249,6 +226,17 @@ fn a_support_turns_only_around_its_one_closed_axis() {
         };
         assert_eq!(turn(&cylinder, [None, None]), Some((0, TAU)));
         assert_eq!(turn(&torus, [None, None]), None);
+        let placement = cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 2.0],
+            [0.0, 0.0, 1.0, 3.0],
+        ])
+        .expect("translation");
+        let placed = PlacedSurface::try_new(Box::new(cylinder.clone()), placement).expect("placed");
+        assert_eq!(
+            turn(&SolvedSurfaceGeometry::Transformed(placed), [None, None]),
+            Some((0, TAU))
+        );
         assert_eq!(turn(&bilinear_patch(false, false), whole), None);
         assert_eq!(turn(&closed_ring_patch(), whole), Some((0, 3.0)));
         assert_eq!(

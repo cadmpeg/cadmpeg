@@ -3,13 +3,14 @@
 //! helix surfaces.
 
 use crate::math::portable::Portable;
-use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::ResourceLimit;
 
 use super::{finite_or_refusal, helix_differential, ModelCurveDifferential};
 use crate::geometry::helix::{
     HelixCurveConstruction, HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile,
 };
+use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::arc::{ArcPole, RationalArc};
 use crate::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
@@ -18,15 +19,19 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::PositiveLength;
 use crate::units::{FinitePoint3, FiniteVector3};
 
-/// Largest angle one cubic segment spans before its deviation is measured.
+/// Largest angle one cubic segment spans.
 // resource-cap: MAX_SEGMENT_ANGLE = N
 const MAX_SEGMENT_ANGLE: f64 = std::f64::consts::FRAC_PI_2;
 
-/// Number of times the segment count doubles before the fit is refused.
+/// Largest power of two of the segment count.
 // resource-cap: MAX_REFINEMENTS = 4
 const MAX_REFINEMENTS: u32 = 16;
 
-/// Segment fractions at which a cubic segment is compared with the helix.
+/// Divisor of the cubic Hermite interpolation error: `h⁴·max|f⁗|/384`.
+const HERMITE_ERROR_DIVISOR: f64 = 384.0;
+
+/// Segment fractions at which a cubic segment of a surface track is compared
+/// with the track.
 const DEVIATION_SAMPLES: [f64; 7] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
 
 /// Why a helix has no fitted B-spline.
@@ -50,40 +55,95 @@ struct TrackSample {
 /// A curve over the path angle that the fit follows.
 type Track<'a> = dyn Fn(f64) -> Result<TrackSample, HelixNurbsError> + 'a;
 
-/// A cubic B-spline that stays within `tolerance` of `helix` over its whole
-/// angle range.
+/// A B-spline that replaces a helix, with its proved error.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HelixFit {
+    /// The clamped cubic spline over the angle range of the helix.
+    pub curve: NurbsCurve,
+    /// A bound on the distance between the spline and the helix at the same
+    /// parameter.
+    pub error: FitTolerance,
+}
+
+/// The fewest equal cubic segments that stay within `tolerance` of `helix` over
+/// its whole angle range.
 ///
 /// Each segment is the cubic Hermite interpolant of the helix point and
 /// tangent at both segment ends, so the spline passes through the helix at
 /// every segment end and shares its parameter there. Interior knots carry
 /// multiplicity three: the poles of each segment are its Bézier poles.
 ///
-/// The deviation is measured between the spline and the helix at the same
-/// parameter. The segment count starts at one and doubles until no segment
-/// spans more than `MAX_SEGMENT_ANGLE` and every sampled deviation is within
-/// `tolerance`. The fit is refused when `2^MAX_REFINEMENTS` segments do not
-/// meet both conditions.
+/// A cubic Hermite interpolant over a step `h` of a path whose fourth
+/// derivative has at most the length `M` differs from the path by at most
+/// `h⁴M/384` at the same parameter. That bound states the segment count. No
+/// segment spans more than `MAX_SEGMENT_ANGLE`, and a fit of more than
+/// `2^MAX_REFINEMENTS` segments is refused.
 pub fn helix_nurbs(
     helix: &HelixCurveConstruction,
     tolerance: PositiveLength,
-) -> Result<NurbsCurve, HelixNurbsError> {
-    let [start, end] = helix.angle_range().finite_components();
-    let track = |parameter: f64| helix_sample(helix, parameter);
-    let (breaks, mut poles) = fit_tracks(&[&track], start.get(), end.get(), tolerance.get())?;
-    let poles = poles.pop().ok_or(HelixNurbsError::NotFinite)?;
-    let poles = poles
+) -> Result<HelixFit, HelixNurbsError> {
+    let [start, end] = helix.angle_range().get();
+    let span = end - start;
+    if span.is_nan() || span <= 0.0 {
+        return Err(HelixNurbsError::NotFinite);
+    }
+    let fourth_derivative = fourth_derivative_bound(helix);
+    if !fourth_derivative.is_finite() {
+        return Err(HelixNurbsError::NotFinite);
+    }
+    let widest = (HERMITE_ERROR_DIVISOR * (tolerance.get() / fourth_derivative))
+        .sqrt()
+        .sqrt()
+        .min(MAX_SEGMENT_ANGLE);
+    let segments = truncate_f64_to_usize((span / widest).ceil())
+        .filter(|segments| *segments <= 1 << MAX_REFINEMENTS)
+        .ok_or(HelixNurbsError::ToleranceNotMet)?;
+    let step = span / f64_from_index(segments).ok_or(HelixNurbsError::ToleranceNotMet)?;
+    let error = FitTolerance::try_new(step.powi(4) * fourth_derivative / HERMITE_ERROR_DIVISOR)
+        .map_err(|_| HelixNurbsError::NotFinite)?;
+
+    let breaks = segment_breaks(start, end, segments)?;
+    let ends = breaks
+        .iter()
+        .map(|&parameter| helix_sample(helix, parameter))
+        .collect::<Result<Vec<_>, _>>()?;
+    let poles = hermite_poles(&breaks, &ends)?
         .into_iter()
         .map(|pole| FinitePoint3::new(pole).ok_or(HelixNurbsError::NotFinite))
         .collect::<Result<Vec<_>, _>>()?;
-    NurbsCurve::from_lanes(3, hermite_knots(&breaks)?, poles, None, false)
-        .map_err(|_| HelixNurbsError::NotFinite)
+    let curve = NurbsCurve::from_lanes(3, hermite_knots(&breaks)?, poles, None, false)
+        .map_err(|_| HelixNurbsError::NotFinite)?;
+    Ok(HelixFit { curve, error })
+}
+
+/// The largest length of the fourth derivative of `helix` by its path angle.
+///
+/// The path is `center + s·ρ + q·pitch`, with the turn count `q = t/2π`, the
+/// scale `s = 1 + apex·q` and `ρ = major·cos t + minor·sin t`. Its fourth
+/// derivative is `s·ρ + 4s′·ρ‴`. `ρ` and `ρ‴` are images of unit vectors under
+/// `[major minor]`. The largest singular value of that matrix bounds both. For
+/// two axes of the length `r` at the angle `φ` it is `r·√(1 + |cos φ|)`.
+fn fourth_derivative_bound(helix: &HelixCurveConstruction) -> f64 {
+    let (major, minor) = (helix.major().get(), helix.minor().get());
+    let radius = major.norm().max(minor.norm());
+    let cosine = major.scale(1.0 / radius).dot(minor.scale(1.0 / radius));
+    let stretch = (1.0 + cosine.abs()).sqrt();
+    let scale_rate = helix.apex_factor().get() / std::f64::consts::TAU;
+    let scale = helix
+        .angle_range()
+        .get()
+        .map(|angle| (1.0 + scale_rate * angle).abs());
+    radius * stretch * (scale[0].max(scale[1]) + 4.0 * scale_rate.abs())
 }
 
 /// A B-spline surface that stays within `tolerance` of the swept surface of
 /// `surface` over its path angle interval.
 ///
 /// The surface parameter `v` is the path angle, fitted with the cubic Hermite
-/// segments of [`helix_nurbs`]. A line profile keeps its own parameter as a
+/// segments of [`helix_nurbs`]. The segment count starts at one and doubles
+/// until no segment spans more than `MAX_SEGMENT_ANGLE` and every sampled
+/// deviation is within `tolerance`. The fit is refused when `2^MAX_REFINEMENTS`
+/// segments do not meet both conditions. A line profile keeps its own parameter as a
 /// degree-one `u` over the stored profile interval. A circle profile becomes
 /// the whole circle as four rational quadratic arcs in `u`, so `u` is not the
 /// native profile angle. Every pole row follows one track over the path, and

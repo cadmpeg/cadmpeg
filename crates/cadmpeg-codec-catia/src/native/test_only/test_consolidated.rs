@@ -171,14 +171,20 @@ pub(super) fn validate_consolidated_cones(
             let direction_x = cone.direction_x.get();
             let direction_y = cone.direction_y.get();
             let axis = cone.axis.get();
-            cross_departs(direction_x, direction_y, axis, 1.0e-9)
-                || cone.half_angle.get() <= 0.0
-                || cone.half_angle.get() >= std::f64::consts::FRAC_PI_2
-                || !crate::analytic::periodic_angular_range_is_valid(
+            (cross_departs(direction_x, direction_y, axis, 1.0e-9)
+                && cross_departs(direction_y, direction_x, axis, 1.0e-9))
+                || cone.radial_angle.get() <= 0.0
+                || cone.radial_angle.get() >= std::f64::consts::FRAC_PI_2
+                || !crate::analytic::angular_range_is_in_turn(
                     cone.angular_range.endpoints(),
                     cone.angular_domain.endpoints(),
                 )
-                || cone.slant_range.lower() < 0.0
+                || crate::analytic::cone_radius_at(
+                    cone.reference_radius.get(),
+                    cone.radial_angle,
+                    cone.slant_range.lower(),
+                )
+                .is_none()
         },
         |id| format!("consolidated cone `{id}` is structurally invalid"),
     )

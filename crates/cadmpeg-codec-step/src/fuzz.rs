@@ -10,10 +10,10 @@ pub fn lex(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)?;
-    let mut lexer = crate::lex::Lexer::new(data, &ctx);
+    let mut lexer = crate::parse::exchange_lexer(data, &ctx);
     while lexer
         .next_token()
-        .map_err(crate::lex::LexError::into_codec_error)?
+        .map_err(cadmpeg_ir::part21::lex::LexError::into_codec_error)?
         .is_some()
     {}
     Ok(())

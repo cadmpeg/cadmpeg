@@ -271,12 +271,18 @@ pub(crate) enum Operation {
     },
     Loft {
         sections: Vec<usize>,
+        /// The attributes of the operation record.
+        attributes: Vec<Value>,
     },
     Sweep {
         /// The sketch that holds the profile.
         profile: usize,
         /// The sketches that hold the path, in list order.
         path: Vec<usize>,
+        /// The attributes of the operation record.
+        attributes: Vec<Value>,
+        /// The class of the path condition record.
+        condition: Option<String>,
     },
     /// An operation record the history does not map.
     Unmapped(String),
@@ -1721,10 +1727,10 @@ impl<'a> Reader<'a> {
                     .into_iter()
                     .map(|sketch| self.sketch_feature(sketch))
                     .collect::<Result<Vec<_>, _>>()?;
-                self.history.losses.push(AlibreLossCode::HistoryLoftSettingsUnmapped.note(
-                    format!("state {name} holds loft settings after the section list, which the history does not map"),
-                ));
-                Operation::Loft { sections }
+                Operation::Loft {
+                    sections,
+                    attributes: operation.args.clone(),
+                }
             }
             "SWEEPSKETCHOPERATION" => {
                 let profile =
@@ -1739,10 +1745,17 @@ impl<'a> Reader<'a> {
                 if path.is_empty() {
                     return Err(bad("a sweep names no path sketch"));
                 }
-                self.history.losses.push(AlibreLossCode::HistorySweepSettingsUnmapped.note(
-                    format!("state {name} holds sweep attributes, and a condition record, that the history does not map"),
-                ));
-                Operation::Sweep { profile, path }
+                Operation::Sweep {
+                    profile,
+                    path,
+                    attributes: operation.args.clone(),
+                    condition: operation
+                        .arg(9)
+                        .and_then(Value::as_ref)
+                        .and_then(|id| self.part.get(id))
+                        .map(|record| record.name.clone())
+                        .filter(|class| !class.is_empty()),
+                }
             }
             other => self.unmapped(other, &name),
         };

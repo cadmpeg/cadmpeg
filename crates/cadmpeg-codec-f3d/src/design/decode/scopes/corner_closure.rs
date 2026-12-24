@@ -4,7 +4,8 @@
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::rip::{closes, slot, word, REFERENCE_LEN};
 use super::shared_frames::zeros;
-use super::sheet_metal_rule::{local, typed, Types};
+use super::sheet_metal_rule::{local, typed};
+use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::geometric_relationship::OWNER_TYPE;
 use crate::records::feature::scope::{
@@ -36,7 +37,7 @@ fn relief(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     record: u32,
 ) -> Option<DesignCornerRelief> {
     let (start, end) = records.frames(record).next()?;
@@ -55,7 +56,7 @@ fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
 ) -> Option<DesignCornerClosureOperation> {
     let mut view = scope_prefix(bytes, scope, scope.reference_count_offset())?;
     let [alignment, bend_transition, closure_type] =
@@ -103,7 +104,7 @@ fn operation(
 pub(super) fn bind(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
     for scope in scopes.iter_mut().filter(|scope| {

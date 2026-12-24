@@ -2,8 +2,8 @@
 //! Synthetic helical protrusion documents (`docs/formats/solidedge.md` §6.5).
 
 use super::{
-    feature_with_groups, part_body_with_profile, profile_group, put_reals, slot_object, Member2d,
-    ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
+    feature_with_groups, number_profile_classes, part_body_with_profile, profile_group, put_reals,
+    slot_object, Member2d, ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
 };
 
 /// The first slot object of a helix document.
@@ -69,6 +69,8 @@ pub(crate) fn helix_document(
     let end = body.len() - 128 - 4;
     body.resize(end + 520 + 4, 0);
     let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    let mut classes = EXTENT_CLASSES.to_vec();
+    number_profile_classes(&mut extra, &mut classes);
     if spec.kind == 15.0 {
         for (after, id) in [(296, 900_u32), (324, 901_u32)] {
             body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
@@ -148,5 +150,5 @@ pub(crate) fn helix_document(
         }
         body[end + after..end + after + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     }
-    feature_with_groups(body, extra, &EXTENT_CLASSES)
+    feature_with_groups(body, extra, &classes)
 }

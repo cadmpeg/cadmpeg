@@ -1315,7 +1315,7 @@ id = "pvz:unknown"
 unknown_kind = "recovered-residual"
 title = "Creo View package with an unrecognized structure-member signature"
 discriminants = { pvs_signature = "any other leading ten bytes", pvs_xml_version = "absent or any other value" }
-witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:66"
+witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:49"
 
 # --------------------------------------------------------------------------
 # eDrawings .eprt and .easm packages
@@ -1509,14 +1509,14 @@ witness = "spec:docs/formats/usd.md section 1"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A text layer whose header names no declared
-# version is read on the residual path with the USDA 1.3 grammar, and decode
-# charges `usd/source.dialect-unverified`. A `PXR-USDC` header with an
+# version is read unverified with the USDA 1.3 grammar, and decode charges
+# `usd/source.dialect-unverified`. A `PXR-USDC` header with an
 # undeclared version is classified here and refused.
 id = "usd:unknown"
 unknown_kind = "recovered-residual"
 title = "OpenUSD layer with an undeclared header version"
 discriminants = { header = "#usda or #sdf with any other version", version = "any other PXR-USDC version" }
-witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:87"
+witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:72"
 
 # --------------------------------------------------------------------------
 # SolidCraft designs (.sc, .solidcraft)
@@ -1608,16 +1608,16 @@ discriminants = { encoding = "zip", container_format = "solidcraft-container/1",
 witness = "spec:docs/formats/solidcraft.md section 2"
 
 [[dialect]]
-# Mandatory `unknown` row (B4). A file with any other container marker, a
-# design format past 87, a nonempty `format_pending`, or no readable design
-# document is admitted on the residual path: decode charges
-# `solidcraft/source.dialect-unverified` and reads the document with the
-# format 87 grammar.
+# Mandatory `unknown` row (B4). A design format past 87 is read unverified
+# with the format 87 grammar, and a design with an unknown `format_pending`
+# change with the grammar of its format. A file with any other container
+# marker, or without a readable design document, is admitted on the residual
+# path. Decode charges `solidcraft/source.dialect-unverified` for each.
 id = "solidcraft:unknown"
 unknown_kind = "recovered-residual"
 title = "SolidCraft design with an undeclared container marker or design format"
 discriminants = { container_format = "any other marker", document_format = "past 87 or not a design tag", format_pending = "nonempty" }
-witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:72"
+witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:157"
 
 # --------------------------------------------------------------------------
 # ACIS / ASM kernel namespace (embedded layer)

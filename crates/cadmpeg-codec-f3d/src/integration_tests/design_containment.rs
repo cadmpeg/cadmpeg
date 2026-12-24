@@ -322,7 +322,7 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
     assert!(!full.ir().design.features.is_empty());
     assert!(!full.ir().design.sketches.is_empty());
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file("FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.unread.dsgcfg", stored).unwrap();
     zip.write_all(b"[").unwrap();
     let source = zip.finish().unwrap().into_inner();
@@ -375,7 +375,7 @@ fn with_unread_primary_header() -> Vec<u8> {
         ],
     );
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file(
         "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
         stored,
@@ -664,7 +664,7 @@ fn with_failing_body_reference_tail_record() -> Vec<u8> {
     let meta = crate::test_support::body_reference_tail_fixture::metadata(frame, 1);
 
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file(
         "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
         stored,
