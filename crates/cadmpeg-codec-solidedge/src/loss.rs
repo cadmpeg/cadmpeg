@@ -10,6 +10,7 @@ cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
+    ContainerClusterTableAssumed,
     DrawingSheetFramingAssumed,
     DrawingSheetReferenceUnresolved,
     DrawingSheetPrefixUnread,
@@ -376,6 +377,10 @@ impl SolidEdgeLossCode {
             Self::ContainerNoncanonical => (
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::ContainerClusterTableAssumed => (
+                "container.cluster-table-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FamilyReplacementAssumed => {
                 ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
@@ -1233,6 +1238,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeaturePickUnresolved,
                 "feature.pick-unresolved",
+            ),
+            (
+                SolidEdgeLossCode::ContainerClusterTableAssumed,
+                "container.cluster-table-assumed",
             ),
         ] {
             assert_eq!(code.note("").code.local_code(), expected);

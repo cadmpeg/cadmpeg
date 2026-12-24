@@ -176,6 +176,102 @@ fn an_assembly_with_an_occurrence_reports_no_missing_body() {
 }
 
 #[test]
+fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
+    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
+    let transmit = plain_transmit(&copied_body());
+    for partition_first in [true, false] {
+        let mut files =
+            test_support::assembly_with_embedded_files(&occurrence(), EMBEDDED_SITE, &copy(), None);
+        let pb = (
+            format!("JSite{EMBEDDED_SITE}/PARASOLID/STREAM0.P_B"),
+            copied_body(),
+        );
+        let xb = (
+            format!("JSite{EMBEDDED_SITE}/PARASOLID/STREAM0.X_B"),
+            transmit.clone(),
+        );
+        if partition_first {
+            files.push(pb);
+            files.push(xb);
+        } else {
+            files.push(xb);
+            files.push(pb);
+        }
+        let result = decode(test_support::document_of(&files));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        let unread: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
+            .collect();
+        assert_eq!(unread.len(), 1);
+        assert!(
+            unread[0].message.contains("STREAM0.X_B"),
+            "{}",
+            unread[0].message
+        );
+        assert!(
+            !unread[0].message.contains("STREAM0.P_B"),
+            "{}",
+            unread[0].message
+        );
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == PrimaryStateAssumed.note("").code
+                    && loss.message.contains("embedded kernel")
+                    && loss.message.contains("STREAM0.P_B")
+                    && loss.message.contains("STREAM0.X_B")
+                    && loss
+                        .message
+                        .contains("assumed to hold the current body state")
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn assembly_and_embedded_document_without_cluster_table_charge_once_per_document() {
+    let base = test_support::assembly_with_embedded_files(
+        &occurrence(),
+        EMBEDDED_SITE,
+        &copy(),
+        Some(copied_body()),
+    );
+    let embedded_table = format!("JSite{EMBEDDED_SITE}/PSMclustertable");
+    for (drop_root, drop_embedded, expected_losses) in
+        [(true, false, 1), (false, true, 1), (true, true, 2)]
+    {
+        let files: Vec<_> = base
+            .iter()
+            .filter(|(path, _)| {
+                let drop = (drop_root && path == "PSMclustertable")
+                    || (drop_embedded && path == &embedded_table);
+                !drop
+            })
+            .cloned()
+            .collect();
+        let result = decode(test_support::document_of(&files));
+        assert_eq!(root(&result).occurrences.len(), 1);
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert_eq!(root(&result).instance_bodies.len(), 1);
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == "container.cluster-table-assumed")
+                .count(),
+            expected_losses,
+            "drop_root={drop_root} drop_embedded={drop_embedded}"
+        );
+        assert_valid(&result);
+    }
+}
+
+#[test]
 fn a_part_without_a_primary_partition_names_what_it_stores() {
     let result = decode(test_support::document(&[(
         "PARASOLID/SKETCH.P_B",

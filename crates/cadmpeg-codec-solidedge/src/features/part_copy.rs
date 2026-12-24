@@ -86,14 +86,17 @@ pub(super) fn project(
             .and_then(|o| snapshot.stream(&crate::assembly::site_stream(o.id)))
             .and_then(|entry| snapshot.open(ctx, entry).ok())
             .and_then(|view| crate::assembly::link_path(view.window()));
-        let document = if let (Some(site), Some(path)) = (site, path) {
+        let document = if let (Some(site), Some(found)) = (site, path) {
             let definition = crate::assembly::site_definition(site.id);
             if known_definitions.insert(definition.clone()) {
+                if found.short_assumed {
+                    losses.push(crate::assembly::short_path_loss(site.id));
+                }
                 ctx.charge_entities(1, "project Solid Edge referenced document")?;
                 ir.model.product_definitions.push(ProductDefinition::new(
                     definition.clone(),
                     Storage::External(ExternalDocument {
-                        path: Some(path),
+                        path: Some(found.path),
                         ..ExternalDocument::default()
                     }),
                 ));

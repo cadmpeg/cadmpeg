@@ -78,7 +78,10 @@ pub(crate) fn project<'a>(
         losses.push(Loss::DrawingSheetPrefixUnread.note("PSM cluster is unread"));
         return Ok(());
     };
-    let models = model_references(ctx, snapshot, &cluster, &doc.types, ir)?;
+    if let Some(reason) = doc.cluster_table_assumed {
+        losses.push(Loss::ContainerClusterTableAssumed.note(reason));
+    }
+    let models = model_references(ctx, snapshot, &cluster, &doc.types, ir, losses)?;
     transfer(&cluster, &doc.types, &models, ir, losses);
     Ok(())
 }
@@ -194,6 +197,7 @@ fn model_references<'a>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<u32, (ProductDefinitionId, bool)>, CodecError> {
     let mut models = BTreeMap::new();
     let mut definitions = BTreeMap::<u32, (ProductDefinitionId, bool)>::new();
@@ -222,7 +226,12 @@ fn model_references<'a>(
         }
         let path = if let Some(entry) = snapshot.stream(&crate::assembly::site_stream(site.id)) {
             match snapshot.open(ctx, entry) {
-                Ok(bytes) => crate::assembly::link_path(bytes.window()),
+                Ok(bytes) => crate::assembly::link_path(bytes.window()).map(|found| {
+                    if found.short_assumed {
+                        losses.push(crate::assembly::short_path_loss(site.id));
+                    }
+                    found.path
+                }),
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => None,
             }

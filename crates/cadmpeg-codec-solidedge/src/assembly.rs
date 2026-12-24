@@ -255,13 +255,42 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     })
 }
 
+/// A parsed file-moniker path and the offset immediately after it (§9.3).
+pub(super) struct MonikerPath {
+    pub(super) path: NonBlankString,
+    pub(super) end: usize,
+    /// Whether the `0xDEAD` Unicode extension did not read and the ANSI path
+    /// was kept as a fallback that may be the short (8.3) form.
+    pub(super) short_assumed: bool,
+}
+
+/// A referenced document path read from a site's link stream (§9.3).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LinkPath {
+    pub(crate) path: NonBlankString,
+    /// Whether the `0xDEAD` Unicode extension did not read and the ANSI path
+    /// was kept as a fallback that may be the short (8.3) form.
+    pub(crate) short_assumed: bool,
+}
+
+/// Loss note charged when a site's link stream falls back to its ANSI path
+/// because its Unicode extension does not read (§9.3).
+pub(crate) fn short_path_loss(site: u32) -> LossNote {
+    SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
+        "the Unicode path extension of site object {site:#x} does not read; its ANSI path is \
+         kept and may be the short form"
+    ))
+}
+
 /// The path of the file moniker at `at` in `bytes`, and the offset after it.
 /// When `relative` is true, any up-level count at least `RELATIVE_UP_LEVEL`
 /// matches; otherwise it must be `ABSOLUTE_UP_LEVEL`. For UNC paths, the end
 /// word may be a byte offset strictly below the ANSI path byte count instead
-/// of `PATH_END`. Non-ASCII ANSI paths succeed when a valid UTF-16LE Unicode
-/// extension follows.
-pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<(NonBlankString, usize)> {
+/// of `PATH_END`. Non-ASCII ANSI paths succeed only when a valid UTF-16LE
+/// Unicode extension follows. When a `0xDEAD` extension does not read and the
+/// ANSI path is valid ASCII, the ANSI path is returned with `end` directly
+/// after the end word and `short_assumed` set.
+pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<MonikerPath> {
     let end_of_clsid = at.checked_add(file_moniker::CLSID_VALUE.len())?;
     if bytes.get(at..end_of_clsid)? != file_moniker::CLSID_VALUE {
         return None;
@@ -292,24 +321,48 @@ pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<(NonBla
         return None;
     }
     let after = end.checked_add(2)?;
+    let ascii_path = || {
+        text.is_ascii()
+            .then(|| String::from_utf8(text.to_vec()).ok())
+            .flatten()
+            .and_then(NonBlankString::new)
+    };
     if View::u16_le_at(bytes, after) == Some(MONIKER_VERSION) {
-        let base = after.checked_add(2)?;
-        let size = View::u32_le_at(bytes, base.checked_add(file_moniker_extension::SIZE)?)?;
-        if size == 0 {
-            let next = base.checked_add(file_moniker_extension::PATH_BYTES)?;
-            if next <= bytes.len() && text.is_ascii() {
-                let ansi = String::from_utf8(text.to_vec()).ok()?;
-                return Some((NonBlankString::new(ansi)?, next));
+        let extension = (|| {
+            let base = after.checked_add(2)?;
+            let size = View::u32_le_at(bytes, base.checked_add(file_moniker_extension::SIZE)?)?;
+            if size == 0 {
+                let next = base.checked_add(file_moniker_extension::PATH_BYTES)?;
+                if next <= bytes.len() {
+                    return Some(MonikerPath {
+                        path: ascii_path()?,
+                        end: next,
+                        short_assumed: false,
+                    });
+                }
+                return None;
             }
-            return None;
+            let (path, end) = unicode_path(bytes, after)?;
+            Some(MonikerPath {
+                path,
+                end,
+                short_assumed: false,
+            })
+        })();
+        if extension.is_some() {
+            return extension;
         }
-        return unicode_path(bytes, after);
+        return Some(MonikerPath {
+            path: ascii_path()?,
+            end: after,
+            short_assumed: true,
+        });
     }
-    if !text.is_ascii() {
-        return None;
-    }
-    let ansi = String::from_utf8(text.to_vec()).ok()?;
-    Some((NonBlankString::new(ansi)?, after))
+    Some(MonikerPath {
+        path: ascii_path()?,
+        end: after,
+        short_assumed: false,
+    })
 }
 
 /// The Unicode path of the extension that follows the word at `at`, and the
@@ -353,16 +406,25 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
 /// The document path of a site's link stream: the first moniker's path, or
 /// the second's where the first does not read. The second moniker is the next
 /// occurrence of the moniker CLSID after the first one's end.
-pub(crate) fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
+pub(crate) fn link_path(bytes: &[u8]) -> Option<LinkPath> {
     let from = match moniker(bytes, link_stream_header::LEN, false) {
-        Some((path, _)) => return Some(path),
+        Some(found) => {
+            return Some(LinkPath {
+                path: found.path,
+                short_assumed: found.short_assumed,
+            });
+        }
         None => link_stream_header::LEN.checked_add(file_moniker::CLSID_VALUE.len())?,
     };
     let found = bytes
         .get(from..)?
         .windows(file_moniker::CLSID_VALUE.len())
         .position(|window| window == file_moniker::CLSID_VALUE)?;
-    moniker(bytes, from.checked_add(found)?, true).map(|(path, _)| path)
+    let relative = moniker(bytes, from.checked_add(found)?, true)?;
+    Some(LinkPath {
+        path: relative.path,
+        short_assumed: relative.short_assumed,
+    })
 }
 
 /// A structure item that states one object: the flags of a leaf entry, or
@@ -692,7 +754,13 @@ pub(crate) fn project(
                 let mut link = snapshot
                     .stream(&site_stream(stored.site))
                     .and_then(|entry| snapshot.open(ctx, entry).ok())
-                    .and_then(|view| link_path(view.window()));
+                    .and_then(|view| link_path(view.window()))
+                    .map(|found| {
+                        if found.short_assumed {
+                            losses.push(short_path_loss(stored.site));
+                        }
+                        found.path
+                    });
                 if link.is_none() {
                     if !attachments_loaded {
                         attachments_loaded = true;

@@ -59,6 +59,7 @@ struct Store<'a> {
     cluster: View<'a>,
     maps: Vec<(u32, SpaceMap)>,
     types: TypeTable,
+    cluster_table_assumed: Option<String>,
 }
 
 impl<'a> Store<'a> {
@@ -68,7 +69,7 @@ impl<'a> Store<'a> {
         ctx: &DecodeContext<'a>,
         streams: &DocStreams<'_, 'a>,
     ) -> Result<Option<Self>, CodecError> {
-        let Ok(maps) = open_cluster_maps(
+        let Ok(cluster_maps) = open_cluster_maps(
             |path| streams.stream(path),
             |entry| streams.open(ctx, entry),
         )?
@@ -91,8 +92,9 @@ impl<'a> Store<'a> {
         };
         Ok(TypeTable::parse(types.window()).map(|types| Self {
             cluster,
-            maps,
+            maps: cluster_maps.maps,
             types,
+            cluster_table_assumed: cluster_maps.cluster_table_assumed,
         }))
     }
 
@@ -130,16 +132,20 @@ impl<'o> Objects<'o> {
 }
 
 /// The embedded documents that the reference engines of the assembly `member`
-/// name, each once.
+/// name, each once. Reuses the already parsed root store so the root cluster
+/// table is opened and charged at most once.
 pub(crate) fn documents<'s, 'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'s, 'a>,
+    root_psm: Option<(&Cluster<'_>, &TypeTable)>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Embedded<'s, 'a>>, CodecError> {
-    let Some(store) = Store::open(ctx, member)? else {
+    let Some((cluster, types)) = root_psm else {
         return Ok(Vec::new());
     };
-    let Some(assembly) = store.objects() else {
-        return Ok(Vec::new());
+    let assembly = Objects {
+        cluster: cluster.clone(),
+        types,
     };
     let sites: BTreeSet<u32> = assembly
         .all(ENGINE_CLASS)
@@ -154,8 +160,16 @@ pub(crate) fn documents<'s, 'a>(
         let embedded = Store::open(ctx, &streams)?;
         let links = embedded
             .as_ref()
-            .and_then(Store::objects)
-            .map(|objects| links(&assembly, &objects))
+            .and_then(|store| {
+                let objects = store.objects()?;
+                if let Some(reason) = &store.cluster_table_assumed {
+                    losses.push(
+                        SolidEdgeLossCode::ContainerClusterTableAssumed
+                            .note(format!("embedded document JSite{site}: {reason}")),
+                    );
+                }
+                Some(links(&assembly, &objects))
+            })
             .unwrap_or_default();
         found.push(Embedded {
             site,

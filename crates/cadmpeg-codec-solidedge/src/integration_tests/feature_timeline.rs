@@ -108,6 +108,138 @@ fn full_decode_reports_a_psm_stream_that_does_not_parse() {
 }
 
 #[test]
+fn full_decode_without_readable_cluster_table_assumes_space_map_zero() {
+    use test_support::{cluster_and_map, document, navigator_body, part_body, type_table, Object};
+    let objects = [
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 2,
+            form: 1,
+            flags: 0,
+            body: navigator_body([10, 11, 12], &[1]),
+        },
+    ];
+    let (cluster, map) = cluster_and_map(&objects);
+    let types = type_table(&["CLSID_JMPart", "FeatureNavigatorObject"], &[]);
+    let absent = document(&[
+        ("PSMcluster0", cluster.clone()),
+        ("PSMspacemap/0x00000000", map.clone()),
+        ("PSMtypetable", types.clone()),
+    ]);
+    let malformed = document(&[
+        ("PSMcluster0", cluster.clone()),
+        ("PSMspacemap/0x00000000", map.clone()),
+        ("PSMclustertable", b"bad".to_vec()),
+        ("PSMtypetable", types.clone()),
+    ]);
+    let unreadable = test_support::break_stream(
+        document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", test_support::cluster_table(&[0])),
+            ("PSMtypetable", types),
+        ]),
+        "PSMclustertable",
+    );
+    for (case, bytes) in [
+        ("absent", absent),
+        ("malformed", malformed),
+        ("unreadable", unreadable),
+    ] {
+        let result = decode(bytes);
+        assert_eq!(result.ir().design.features.len(), 1, "{case}");
+        let codes = loss_codes(&result);
+        let expected_note = crate::loss::SolidEdgeLossCode::ContainerClusterTableAssumed.note("");
+        let expected_code = expected_note.code.local_code();
+        assert_eq!(
+            codes
+                .iter()
+                .filter(|code| code.as_str() == expected_code)
+                .count(),
+            1,
+            "{case}: {codes:?}"
+        );
+        assert!(!codes.iter().any(|code| code == "feature.storage-unread"));
+    }
+}
+
+#[test]
+fn full_decode_with_absent_cluster_table_refuses_multi_map_cluster() {
+    use test_support::{document, part_body, type_table};
+    let id_c0 = 1_u32;
+    let id_c3 = (3_u32 << 13) | 1;
+    let mut cluster = 0x6c90_f544_u32.to_le_bytes().to_vec();
+    cluster.extend_from_slice(&2_u32.to_le_bytes());
+    let off0 = u32::try_from(cluster.len()).unwrap();
+    let part = part_body("JMProtrusionFunction");
+    cluster.extend_from_slice(&0x5151_u16.to_le_bytes());
+    cluster.extend_from_slice(&0_u16.to_le_bytes());
+    cluster.extend_from_slice(&id_c0.to_le_bytes());
+    cluster.extend_from_slice(&part);
+    cluster.extend_from_slice(&0x5151_u16.to_le_bytes());
+    cluster.extend_from_slice(&0_u16.to_le_bytes());
+    cluster.extend_from_slice(&id_c3.to_le_bytes());
+    cluster.extend_from_slice(&part);
+
+    let mut map = b"sseg".to_vec();
+    map.extend_from_slice(&1_u16.to_le_bytes());
+    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&16_u16.to_le_bytes());
+    map.extend_from_slice(&off0.to_le_bytes());
+    map.extend_from_slice(&id_c0.to_le_bytes());
+    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&0_u16.to_le_bytes());
+
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", type_table(&["CLSID_JMPart"], &[])),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "feature.storage-unread"
+            && loss.message.contains("does not match its space map")
+    }));
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "container.cluster-table-assumed"));
+}
+
+#[test]
+fn full_decode_with_valid_cluster_table_naming_missing_map_stays_error() {
+    use test_support::{cluster_and_map, document, part_body, type_table, Object};
+    let (cluster, map) = cluster_and_map(&[Object {
+        id: 1,
+        form: 0,
+        flags: 0,
+        body: part_body("JMProtrusionFunction"),
+    }]);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0, 3])),
+        ("PSMtypetable", type_table(&["CLSID_JMPart"], &[])),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "feature.storage-unread"
+            && loss.message.contains("PSMspacemap/0x00006000 is absent")
+    }));
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "container.cluster-table-assumed"));
+}
+
+#[test]
 fn full_decode_reports_the_opaque_navigator_tail() {
     let classes = [
         "ReferencePlaneObject",

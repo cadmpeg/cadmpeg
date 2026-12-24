@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-use super::{read_u32_list, WORD};
+use super::{read_u32_list, CONSTRUCTION_SENTINEL, NO_MEMBER, WORD};
 use crate::layout::{
     profile_2d, profile_2d_current_members as current, profile_2d_trailing_relations as trailing,
 };
@@ -21,14 +21,27 @@ pub(super) const TRAILING_LIST_MARKER: [u8; 20] = [
     0x36, 0x01, 0xb1, 0x4e,
 ];
 
+/// Whether `id` is a first-table role sentinel rather than a member
+/// identifier (§5.1).
+pub(super) fn is_sentinel(id: u32) -> bool {
+    matches!(
+        id,
+        CONSTRUCTION_SENTINEL | REFERENCE_LINE_MEMBER | NO_MEMBER
+    )
+}
+
 /// The resolved member tables of a profile-2d object (§5.1).
 pub(super) struct MemberTables {
-    /// Current members from table 2 (or inline members of a pattern profile).
+    /// Current members from table 2 (or table 1 on fallback, or inline members
+    /// of a pattern profile).
     pub(super) members: Vec<u32>,
-    /// First table paired by index with `members` (empty for pattern profiles).
+    /// First table paired by index with `members` (empty on fallback and for
+    /// pattern profiles).
     pub(super) first: Vec<u32>,
     /// Detached non-curve entries from the third counted list after table 2.
     pub(super) extra_relations: Vec<u32>,
+    /// Whether table 2 was absent or invalid and table 1 is used as fallback.
+    pub(super) fallback: bool,
 }
 
 const _: () = assert!(current::FIRST_MEMBER == current::COUNT + WORD);
@@ -75,15 +88,26 @@ fn trailing_relations(list: &Object<'_>, after_second: usize) -> Vec<u32> {
 }
 
 /// Read the active member list of `list` from table 2 and the trailing list
-/// after it. `None` when table 2 is absent or does not fit.
-pub(super) fn read_tables(list: &Object<'_>, first: Vec<u32>) -> Option<MemberTables> {
-    let (second, after_second) = second_table(list, first.len())?;
-    let extra_relations = trailing_relations(list, after_second);
-    Some(MemberTables {
-        members: second,
-        first,
-        extra_relations,
-    })
+/// after it. When table 2 is absent, its marker or class does not match, or its
+/// entries do not fit, fall back to `first` with no source-curve pairing.
+pub(super) fn read_tables(list: &Object<'_>, first: Vec<u32>) -> MemberTables {
+    match second_table(list, first.len()) {
+        Some((second, after_second)) => {
+            let extra_relations = trailing_relations(list, after_second);
+            MemberTables {
+                members: second,
+                first,
+                extra_relations,
+                fallback: false,
+            }
+        }
+        None => MemberTables {
+            members: first,
+            first: Vec::new(),
+            extra_relations: Vec::new(),
+            fallback: true,
+        },
+    }
 }
 
 /// The stored start and end of a curve that has them. `Ok(None)` is a curve

@@ -144,11 +144,17 @@ fn parse_site(
     at: usize,
     version: u32,
 ) -> Option<(u32, usize, NonBlankString, usize)> {
-    let (abs_path, after_abs) = super::moniker(bytes, at, false)?;
-    if View::u32_le_at(bytes, after_abs)? != MONIKER_SEPARATOR {
+    let abs = super::moniker(bytes, at, false)?;
+    // A fallback stops at 0xDEAD, so the fields that follow cannot align.
+    if abs.short_assumed || View::u32_le_at(bytes, abs.end)? != MONIKER_SEPARATOR {
         return None;
     }
-    let (_, after_rel) = super::moniker(bytes, after_abs.checked_add(4)?, true)?;
+    let rel = super::moniker(bytes, abs.end.checked_add(4)?, true)?;
+    if rel.short_assumed {
+        return None;
+    }
+    let after_rel = rel.end;
+    let abs_path = abs.path;
     let occ_count = usize::try_from(View::u32_le_at(bytes, after_rel)?).ok()?;
     if occ_count == 0 || View::u32_le_at(bytes, after_rel.checked_add(4)?)? != SITE_TAG {
         return None;
@@ -575,5 +581,64 @@ mod tests {
             },
         );
         assert!(read(&stream(5, 2, 0, &[dup_a, dup_b])).is_none());
+    }
+
+    #[test]
+    fn broken_extension_in_attachments_moniker_is_refused() {
+        let mut bad_abs = site_entry(
+            5,
+            &SiteSpec {
+                site: 42,
+                occ_count: 1,
+                ansi: b"C:\\a.par",
+                end_word: 0xFFFF,
+                uni: None,
+                up_level: 1,
+                rel_ansi: b"a.par",
+                rel_uni: None,
+                mat: IDENTITY,
+                bb: BOUNDS,
+                named_tail: None,
+            },
+        );
+        // Set the absolute moniker's extension size word to a disagreeing value.
+        let size_at = 16 + 2 + 4 + b"C:\\a.par\0".len() + 2 + 2 + file_moniker_extension::SIZE;
+        bad_abs[size_at..size_at + 4].copy_from_slice(&10_u32.to_le_bytes());
+        assert!(read(&stream(5, 1, 0, &[bad_abs])).is_none());
+
+        // Relative moniker with a broken 0xDEAD extension is also refused.
+        let mut bad_rel = site_entry(
+            5,
+            &SiteSpec {
+                site: 42,
+                occ_count: 1,
+                ansi: b"C:\\a.par",
+                end_word: 0xFFFF,
+                uni: None,
+                up_level: 1,
+                rel_ansi: b"a.par",
+                rel_uni: None,
+                mat: IDENTITY,
+                bb: BOUNDS,
+                named_tail: None,
+            },
+        );
+        let rel_size_at = 16
+            + 2
+            + 4
+            + b"C:\\a.par\0".len()
+            + 2
+            + 2
+            + file_moniker_extension::PATH_BYTES
+            + 4
+            + 16
+            + 2
+            + 4
+            + b"a.par\0".len()
+            + 2
+            + 2
+            + file_moniker_extension::SIZE;
+        bad_rel[rel_size_at..rel_size_at + 4].copy_from_slice(&10_u32.to_le_bytes());
+        assert!(read(&stream(5, 1, 0, &[bad_rel])).is_none());
     }
 }

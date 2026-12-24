@@ -16,7 +16,7 @@ use cadmpeg_ir::math::Vector3;
 use crate::sketches::sketch_id;
 use crate::test_support::messages;
 use crate::test_support::pattern_profile::{
-    document, document_with_replaced_member, Pattern, PATTERN,
+    document, document_with_replaced_member, document_with_single_table_source, Pattern, PATTERN,
 };
 use crate::test_support::{Dress, HoleProps, Member2d, ProfileFrame, Slot};
 use crate::SolidEdgeCodec;
@@ -323,4 +323,19 @@ fn a_pattern_profile_without_the_repeated_count_has_no_inline_members() {
     ));
     assert!(result.ir().design.sketches.is_empty());
     assert!(messages(&result, UNREAD)[0].contains("not a profile"));
+}
+
+#[test]
+fn a_single_table_source_profile_links_to_a_pattern_profile_and_skips_sentinels() {
+    let result = decode(document_with_single_table_source(
+        EXTRUDE,
+        &[(72, 101), (92, PATTERN)],
+        &[&corner()],
+        &[pattern(&[(200, b'g')])],
+        &[200, 0xFFFF_FFFD, 0xFFFF_FFFE, 0xFFFF_FFFF],
+    ));
+    assert_eq!(messages(&result, LINK).len(), 1);
+    assert!(messages(&result, LINK)[0].contains("0x65"));
+    assert_eq!(messages(&result, "sketch.current-member-assumed").len(), 1);
+    assert!(messages(&result, UNREAD).is_empty());
 }

@@ -589,8 +589,8 @@ style. Compare the property set with the style records.
 
 **Question.** What body states do `PARASOLID/STREAM<n>S<m>.P_B` (with role
 number `93`) and `PARASOLID/STREAM<n>FLAT<m>.P_B` (with role number `87`)
-store, and if conflicting duplicate body streams share one `(content, index)`
-(such as `.P_B` and `.X_B`), which holds the current body state?
+store, and when both `STREAM<n>.P_B` and `STREAM<n>.X_B` share one
+`(content, index)`, which holds the current body state?
 
 **Known.** A document with `PARASOLID/STREAM<n>.P_B` can also store
 `PARASOLID/STREAM<n>S<m>.P_B` (with a paired `.D_B`) carrying a body whose
@@ -599,9 +599,13 @@ store, and if conflicting duplicate body streams share one `(content, index)`
 role string ends with `Type87`. `PARASOLID/REFERENCE.P_B` (`Type96`) and
 `PARASOLID/SVSKETCH.P_B` (wire body) also remain unread under
 `partition.other-unread`. `PARASOLID/SKETCH.P_B` and
-`PARASOLID/DESIGNREGIONS.P_B` are handled as caches under §10. If conflicting
-duplicate body streams share one `(content, index)`, the decoder admits neither
-and reports both with `partition.other-unread`.
+`PARASOLID/DESIGNREGIONS.P_B` are handled as caches under §10. When both
+`STREAM<n>.P_B` and `STREAM<n>.X_B` share one `(content, index)`, the decoder
+admits `.P_B` regardless of directory order, reports only `.X_B` with
+`partition.other-unread`, and charges `partition.primary-state-assumed` stating
+that the partition is assumed to hold the current body state. Two streams of
+the same kind for one `(content, index)` are rejected as duplicate compound
+paths by the container layer.
 
 **Need.** Save a part with a simplified body state and a sheet-metal part with
 a flattened state, each with one geometry edit between saves, and export both
