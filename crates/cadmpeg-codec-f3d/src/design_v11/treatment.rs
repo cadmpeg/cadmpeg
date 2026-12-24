@@ -469,7 +469,12 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
                 .flat_map(|list| &list.sets)
                 .any(|set| set.face_group_record_index == Some(group.record_index))
     };
-    if stored.fixed.is_some() && shared.clone().any(unlisted_face) {
+    if sets
+        .iter()
+        .filter(|set| set.shared && set.bevel.is_fixed())
+        .filter_map(|set| set.group)
+        .any(unlisted_face)
+    {
         source.assume(
             F3dLossCode::ChamferFixedFaceGroupAssumed,
             "the fixed size applies to each face group beside the edge group (DR-891)",
@@ -478,7 +483,7 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
     if sets.iter().any(|set| set.unnamed_lane) {
         source.assume(
             F3dLossCode::FeatureChamferSetLayoutAssumed,
-            "the fixed size of the scope is the size of a set whose references name no fixed scalar (DR-460)",
+            "the fixed size of the scope is the size of a set whose references do not name its scalars, or of a group that no set names (DR-460)",
         );
     }
     if shared.any(|group| {

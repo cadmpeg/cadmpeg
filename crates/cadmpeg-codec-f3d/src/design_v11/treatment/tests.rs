@@ -989,6 +989,55 @@ fn a_set_list_does_not_hide_the_fixed_distance_of_its_scope() {
 }
 
 #[test]
+fn the_fixed_distance_of_a_scope_does_not_replace_another_stored_form() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 21
+    });
+    let angle = cadmpeg_core::json!({
+        "kind": "distance_angle",
+        "distance_owner_record_index": 21, "angle_owner_record_index": 24
+    });
+    let faces = DesignOperandRole::ROLE_0X10;
+    let edges = group(0, 100, &[101], EDGES);
+    let several = [
+        edges.clone(),
+        group(1, 110, &[111], faces),
+        group(2, 120, &[121], EDGES),
+    ];
+    for (spec, groups) in [(&angle, vec![edges]), (&equal, several.to_vec())] {
+        let mut scope = chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, spec)]));
+        let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+            panic!("chamfer scope")
+        };
+        slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
+            distance: DesignFixedChamferDistance {
+                value: PositiveReal::new(0.2).unwrap(),
+                record_index: 20,
+                value_offset: 0,
+            },
+        });
+        let stated = Document::new([scope]).groups(groups).stated();
+        assert!(stated.marked, "{spec:?}");
+        assert!(
+            chamfer(&stated).sets.iter().all(|set| matches!(
+                set.size,
+                None | Some(ChamferSize::DistanceAngle {
+                    distance: None,
+                    angle: None
+                })
+            )),
+            "{spec:?}"
+        );
+        for code in [
+            F3dLossCode::FeatureChamferSetLayoutAssumed,
+            F3dLossCode::ChamferFixedFaceGroupAssumed,
+        ] {
+            assert!(!stated.noted(code), "{spec:?}");
+        }
+    }
+}
+
+#[test]
 fn a_chamfer_group_that_no_set_names_is_a_set_of_unread_size() {
     let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
         200,

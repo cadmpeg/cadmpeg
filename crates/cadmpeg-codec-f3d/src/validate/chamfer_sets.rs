@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 /// Every chamfer set names reference-table members of its scope as its edge
 /// and face groups, the scope itself, and owners of its scope whose parameters belong to
-/// the namespace of its specification, or the fixed scalars of its scope. A set
+/// the namespace of its specification, or, in a scope with fixed scalars, records that are no owners. A set
 /// with both groups names a role-`0x08` edge group and a role-`0x10` face group;
 /// a set with two distances or an angle names them in either order.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
@@ -60,10 +60,11 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         };
         let mut groups = HashSet::new();
         let valid = list.sets.iter().all(|set| {
-            let named_lanes = spec_owners(set.spec)
-                .into_iter()
-                .flatten()
-                .all(|record| lanes.contains(&Some(record)));
+            let named_lanes = spec_owners(set.spec).into_iter().flatten().all(|record| {
+                lanes.contains(&Some(record))
+                    || lanes[0].is_some()
+                        && !ctx.owners_by_index.contains_key(&(native_stream, record))
+            });
             let spec = named_lanes
                 || match set.spec {
                     DesignChamferSetSpec::EqualDistance {

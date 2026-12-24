@@ -383,6 +383,25 @@ impl<'a> Bevel<'a> {
             Self::Unread => None,
         }
     }
+
+    /// Whether a size of the form of `other` can stand for this one.
+    fn admits(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Distance(_) | Self::Unread, Self::Distance(_))
+                | (Self::Distances(_) | Self::Unread, Self::Distances(_))
+        )
+    }
+
+    /// Whether the size is a fixed scalar.
+    pub(crate) fn is_fixed(&self) -> bool {
+        matches!(
+            self,
+            Self::Distance(Scalar::Lane { .. })
+                | Self::Distances([Scalar::Lane { .. }, _])
+                | Self::DistanceAngle([Scalar::Lane { .. }, _])
+        )
+    }
 }
 
 /// One set of a chamfer, as its records store it.
@@ -449,7 +468,8 @@ fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
 }
 
 /// The named `sets` of a scope with scalar lanes: a set takes the lanes that
-/// its records name, else the size that its group has without the list.
+/// its records name, else the size of its form that its group has without the
+/// list.
 fn in_fixed_lanes<'a>(
     mut sets: Vec<BevelSet<'a>>,
     fixed: &DesignFixedChamferParameters,
@@ -468,7 +488,7 @@ fn in_fixed_lanes<'a>(
             set.bevel = bevel;
         } else if let Some(other) = unlisted
             .iter()
-            .find(|other| record(other) == record(set) && !matches!(other.bevel, Bevel::Unread))
+            .find(|other| record(other) == record(set) && set.bevel.admits(&other.bevel))
         {
             set.bevel = other.bevel;
             set.shared |= other.shared;

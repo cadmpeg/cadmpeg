@@ -102,7 +102,8 @@ fn chamfer_sets_name_scope_members_and_owners_of_their_namespace() {
     assert_eq!(findings_of(equal(204), true, 1, 1, true), 0);
     assert_eq!(findings_of(equal(204), false, 1, 1, true), 1);
     assert_eq!(findings_with(equal(999), true, 1, 1, false, Some(999)), 0);
-    assert_eq!(findings_with(equal(999), true, 1, 1, false, Some(998)), 1);
+    assert_eq!(findings_with(equal(999), true, 1, 1, false, Some(998)), 0);
+    assert_eq!(findings_with(equal(200), true, 1, 1, false, Some(998)), 1);
 }
 
 #[test]
