@@ -109,10 +109,13 @@ impl Hash for SketchProfileBoundaryUse {
 
 impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
     fn from(usage: &'a SketchProfileBoundaryUse) -> Self {
+        let [start, end] = usage.parameter_range.endpoints();
         Self {
             entity: &usage.entity,
-            interval: usage.parameter_range.endpoints(),
-            reversed: usage.reversed,
+            interval: [start, end],
+            // The parameters descend along an arc that runs clockwise, and the
+            // neutral arc runs the other way.
+            reversed: usage.reversed != (end < start),
         }
     }
 }
