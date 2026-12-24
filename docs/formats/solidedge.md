@@ -1938,6 +1938,10 @@ An object of class `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 64 by
 | 40 | `f64` parallel-axis offset, in metres |
 | 52 | `u32` `1` |
 
+A compact form of `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 56 bytes long.
+It has the same fields through offset 52 and ends after the `u32` at offset 52.
+The word at offset 52 takes the values `0`, `1` and `3`.
+
 An object of class `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` is 60 bytes long and continues:
 
 | Offset | Field |

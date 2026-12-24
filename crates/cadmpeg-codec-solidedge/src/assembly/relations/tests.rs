@@ -1143,3 +1143,60 @@ fn point_relation_with_a_zero_reference_is_not_transferred() {
     assert!(records(&result).is_empty());
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
 }
+
+#[test]
+fn compact_axial_relation_reads_its_fields_and_tail_values() {
+    use crate::layout::assembly_axial_compact as axial;
+    for tail in [0_u32, 1, 3] {
+        let mut bytes = [0_u8; axial::LEN];
+        bytes[axial::OPERAND_FIRST..axial::OPERAND_FIRST + 4]
+            .copy_from_slice(&SECOND.to_le_bytes());
+        bytes[axial::OPERAND_SECOND..axial::OPERAND_SECOND + 4]
+            .copy_from_slice(&FIRST.to_le_bytes());
+        bytes[axial::PICK_FIRST..axial::PICK_FIRST + 4].copy_from_slice(&PICKS[0].to_le_bytes());
+        bytes[axial::PICK_SECOND..axial::PICK_SECOND + 4].copy_from_slice(&PICKS[1].to_le_bytes());
+        bytes[axial::ONE..axial::ONE + 4].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[axial::FLAGS..axial::FLAGS + 4].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+        bytes[axial::OFFSET..axial::OFFSET + 8].copy_from_slice(&0.012_f64.to_le_bytes());
+        bytes[axial::TAIL..axial::TAIL + 4].copy_from_slice(&tail.to_le_bytes());
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: bytes[8..].to_vec(),
+            },
+        ]);
+        let records = records(&result);
+        let axial_rec = records.iter().find(|r| r["kind"] == "axial").unwrap();
+        assert_eq!(axial_rec["flags"], 0x8000_3000_u32);
+        assert_eq!(axial_rec["suppressed"], false);
+        assert!((axial_rec["offset"].as_f64().unwrap() - 12.0).abs() <= EPS_VALUE);
+        assert_eq!(count(&result, "assembly.relation-unread"), 0);
+    }
+}
+
+#[test]
+fn compact_axial_relation_notes_an_unexpected_tail_value() {
+    use crate::layout::assembly_axial_compact as axial;
+    let mut bytes = [0_u8; axial::LEN];
+    bytes[axial::OPERAND_FIRST..axial::OPERAND_FIRST + 4].copy_from_slice(&SECOND.to_le_bytes());
+    bytes[axial::OPERAND_SECOND..axial::OPERAND_SECOND + 4].copy_from_slice(&FIRST.to_le_bytes());
+    bytes[axial::PICK_FIRST..axial::PICK_FIRST + 4].copy_from_slice(&PICKS[0].to_le_bytes());
+    bytes[axial::PICK_SECOND..axial::PICK_SECOND + 4].copy_from_slice(&PICKS[1].to_le_bytes());
+    bytes[axial::ONE..axial::ONE + 4].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[axial::FLAGS..axial::FLAGS + 4].copy_from_slice(&0x3000_u32.to_le_bytes());
+    bytes[axial::TAIL..axial::TAIL + 4].copy_from_slice(&2_u32.to_le_bytes());
+    let result = decode(&[
+        ground_first(),
+        RelationSpec::Raw {
+            id: 32,
+            form: 6,
+            bytes: bytes[8..].to_vec(),
+        },
+    ]);
+    assert!(records(&result).iter().any(|r| r["kind"] == "axial"));
+    let notes = messages(&result, "assembly.relation-unread");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("offset 52") && notes[0].contains("0x2"));
+}

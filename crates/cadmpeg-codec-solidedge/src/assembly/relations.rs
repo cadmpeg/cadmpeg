@@ -49,9 +49,9 @@ use serde::Serialize;
 
 use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_angular, assembly_angular_operand, assembly_axial, assembly_center_plane,
-    assembly_coordinate_system, assembly_gear, assembly_ground, assembly_planar,
-    assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_rigid_set,
+    assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
+    assembly_center_plane, assembly_coordinate_system, assembly_gear, assembly_ground,
+    assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_rigid_set,
     assembly_tangent, constraint_entry, constraints_collection, old_constraint_entry,
     old_constraints_collection,
 };
@@ -102,6 +102,8 @@ fn same_class(class: Option<&str>, canonical: &str) -> bool {
 
 /// The `u32` words of a relation object that the specification states as `1`.
 const ONE: u32 = 1;
+/// Allowed values of the trailing word of the 56-byte axial relation (§9.7).
+const AXIAL_COMPACT_TAILS: [u32; 3] = [0, 1, 3];
 /// The `u32` word at offset 52 of a tangent relation (§9.7).
 const TANGENT_TAIL: u32 = 4;
 /// The byte of a relation list entry after the object identifier (§9.5).
@@ -767,13 +769,40 @@ fn placement(
             record.dimension = Some(word(bytes, assembly_planar::DIMENSION)?);
         }
         AXIAL_CLASS => {
-            check_len(bytes, assembly_axial::LEN, "axial relation")?;
+            let compact = bytes.len() == assembly_axial_compact::LEN;
+            if !compact {
+                check_len(bytes, assembly_axial::LEN, "axial relation")?;
+            }
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "axial";
-            record.offset = Some(real(bytes, assembly_axial::OFFSET)? * MM_PER_M);
-            record.suppressed = relation_suppressed(bytes, assembly_axial::ONE, &mut notes)?;
-            record.flags = Some(word(bytes, assembly_axial::FLAGS)?);
-            expect_word(bytes, assembly_axial::TAIL, ONE, &mut notes)?;
+            let (offset_at, one_at, flags_at, tail_at) = if compact {
+                (
+                    assembly_axial_compact::OFFSET,
+                    assembly_axial_compact::ONE,
+                    assembly_axial_compact::FLAGS,
+                    assembly_axial_compact::TAIL,
+                )
+            } else {
+                (
+                    assembly_axial::OFFSET,
+                    assembly_axial::ONE,
+                    assembly_axial::FLAGS,
+                    assembly_axial::TAIL,
+                )
+            };
+            record.offset = Some(real(bytes, offset_at)? * MM_PER_M);
+            record.suppressed = relation_suppressed(bytes, one_at, &mut notes)?;
+            record.flags = Some(word(bytes, flags_at)?);
+            if compact {
+                let tail = word(bytes, tail_at)?;
+                if !AXIAL_COMPACT_TAILS.contains(&tail) {
+                    notes.push(format!(
+                        "the word at offset {tail_at} is {tail:#x}, not 0, 1 or 3"
+                    ));
+                }
+            } else {
+                expect_word(bytes, tail_at, ONE, &mut notes)?;
+            }
         }
         _ => {
             check_len(bytes, assembly_tangent::LEN, "tangent relation")?;
