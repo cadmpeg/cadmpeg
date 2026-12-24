@@ -24,6 +24,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 mod tests;
 
 pub(crate) mod declaration;
+pub(crate) mod face_moves;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;

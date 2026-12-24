@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ops::body::{
     ReplaceFaces, Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool,
     TransformBodies, TransformMode, TransformStep, Transformation,
 };
+use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, ProjectionDirection};
@@ -28,6 +29,7 @@ use super::super::operation::principal;
 use super::picks::{coincident, named, text, NATIVE_TO_IR};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
+use crate::carchive::face_moves::FaceMotion;
 use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
 use crate::carchive::surface_words::PieceBox;
@@ -598,6 +600,49 @@ pub(super) fn replace_faces(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The offset of faces in place that a face move of the kind states: along the
+/// normals of its faces, or against them where it is reversed.
+fn offset_faces(mut reader: Reader<'_>, faces: SetSelection, reversed: bool) -> FeatureOperation {
+    let distance = reader.size(&LENGTH, Length::new, "the distance of a face move");
+    reader.out.offset_sides.push(reader.feature.id.clone());
+    FeatureOperation::Offset(Box::new(Offset {
+        sets: vec![OffsetSet {
+            faces,
+            distance: distance.and_then(|distance| super::surface::against(distance, reversed)),
+        }],
+        result: OffsetResult::Move {},
+        join: None,
+        face_meeting: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// The translation `delta_m` along the axes of the model, in metres: its sole
+/// component holds the dimension of the move where that has the same length.
+fn translation(reader: &mut Reader<'_>, delta_m: [f64; 3]) -> TransformStep {
+    let delta = delta_m.map(|value| Length::new(value * NATIVE_TO_IR));
+    let along: Vec<_> = (0..3).filter(|axis| delta_m[*axis].abs() > 0.0).collect();
+    let mut delta = delta.map(|value| value.map(Dimension::Literal));
+    if let &[axis] = along.as_slice() {
+        let length = delta_m[axis].abs() * NATIVE_TO_IR;
+        let holds = reader.value("D1", &LENGTH, Length::new);
+        let held = holds.and_then(|value| value.0);
+        if held.is_some_and(|value| (value.get() - length).abs() <= EPS_MOVE_LENGTH) {
+            let bound = reader.bind("D1", &LENGTH, held);
+            delta[axis] =
+                bound.and_then(|bound| super::surface::against(bound, delta_m[axis] < 0.0));
+        }
+    }
+    TransformStep::Components { frame: None, delta }
+}
+
+/// How far the length of a translation can lie from its dimension, in
+/// millimetres.
+const EPS_MOVE_LENGTH: f64 = 1.0e-6;
+
+/// A move of faces: an offset along their normals, a translation, or a
+/// rotation where its dimension is an angle.
 pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
     let direction = reader
         .context
@@ -605,9 +650,22 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
         .objects
         .face_moves
         .get(&reader.record.id);
+    let walked = reader.context.read.face_move(reader.record);
     let dimensions = reader.dimensions();
     let holds = |kind| matches!(dimensions[..], [name] if reader.holds(name, kind));
     let (angle, distance) = (holds(&ANGLE), holds(&LENGTH));
+    let faces = walked.and_then(|walked| {
+        let picks = reader.listed(&walked.faces)?;
+        named(picks.into_iter().map(Some))
+    });
+    let faces = match faces {
+        Some(picks) => reader.selection(picks),
+        None => reader.stored_faces("the moved faces"),
+    };
+    let motion = walked.and_then(|walked| walked.motion);
+    if let (Some(FaceMotion::Offset { reversed }), true) = (motion, distance) {
+        return offset_faces(reader, faces, reversed);
+    }
     let step = match direction {
         _ if angle => TransformStep::Rotate {
             axis: reader.unread_construction("the axis of a face rotation"),
@@ -618,12 +676,16 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
             distance: reader.size(&LENGTH, Length::new, "the distance of a face move"),
         },
         _ => {
-            reader.unread("the motion of a face move");
-            TransformStep::Native(cadmpeg_core::nonblank_literal!("sldprt:move-face"))
+            if let Some(FaceMotion::Translation { delta_m }) = motion {
+                translation(&mut reader, delta_m)
+            } else {
+                reader.unread("the motion of a face move");
+                TransformStep::Native(cadmpeg_core::nonblank_literal!("sldprt:move-face"))
+            }
         }
     };
     FeatureOperation::MoveFaces(Box::new(MoveFaces {
-        faces: reader.stored_faces("the moved faces"),
+        faces,
         transformation: Transformation {
             steps: vec![step],
             resolved: None,

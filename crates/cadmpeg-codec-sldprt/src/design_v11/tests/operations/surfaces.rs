@@ -3,12 +3,14 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-use cadmpeg_ir::design::ops::body::{Heal, Kept, SplitMode, SplitTool};
+use cadmpeg_ir::design::ops::body::{Heal, Kept, SplitMode, SplitTool, TransformStep};
+use cadmpeg_ir::design::ops::dressup::OffsetResult;
 use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::options::Solidify;
 use cadmpeg_ir::design::selection::{Members, PickDomain, Picks};
 
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
+use crate::carchive::face_moves::{FaceMotion, FaceMove};
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::references::ReferenceList;
 use crate::carchive::surface_words::{PieceBox, SurfaceWords, WalkedSurfaces};
@@ -38,6 +40,18 @@ fn surface_of(
     lists: Vec<Vec<WalkedEntity>>,
     words: Option<SurfaceWords>,
     (boxes, pieces): (&[([f64; 3], u32)], u16),
+    check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
+) {
+    surface_with(class, lists, words, (boxes, pieces), None, check);
+}
+
+/// [`surface`] for an object that also moves faces by `motion`.
+fn surface_with(
+    class: &str,
+    lists: Vec<Vec<WalkedEntity>>,
+    words: Option<SurfaceWords>,
+    (boxes, pieces): (&[([f64; 3], u32)], u16),
+    motion: Option<FaceMotion>,
     check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
 ) {
     let ir = part_with_history(
@@ -76,9 +90,15 @@ fn surface_of(
         number: *body,
         count: (index == 0).then_some(pieces),
     });
+    let moves = motion.into_iter().map(|motion| FaceMove {
+        end,
+        motion: Some(motion),
+        faces: vec![Some(body(5))],
+    });
     let surfaces = WalkedSurfaces {
         words: words.into_iter().map(|words| (end, words)).collect(),
         boxes: boxes.collect(),
+        moves: moves.collect(),
     };
     exact.insert_surfaces(&lane.id, surfaces);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -292,6 +312,59 @@ fn a_face_deletion_closes_or_leaves_its_gap() {
                 ));
                 assert!(noted(SldprtLossCode::DesignSurfaceWordsAssumed));
                 assert!(!unread.contains("closes the gap"));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_face_move_offsets_or_translates_its_faces() {
+    for reversed in [false, true] {
+        let motion = Some(FaceMotion::Offset { reversed });
+        surface_with(
+            "moMoveFace_c",
+            Vec::new(),
+            None,
+            (&[], 0),
+            motion,
+            |operation, noted, unread| {
+                let Operation::Offset(offset) = operation else {
+                    panic!("expected offset")
+                };
+                assert!(matches!(offset.result, OffsetResult::Move {}));
+                assert_eq!(count(&offset.sets[0].faces.picks), 1);
+                let distance = offset.sets[0].distance.as_ref();
+                assert_eq!(matches!(distance, Some(Dimension::Negated(_))), reversed);
+                assert_eq!(matches!(distance, Some(Dimension::Parameter(_))), !reversed);
+                assert!(noted(SldprtLossCode::DesignOffsetSideAssumed));
+                assert!(!unread.contains("a face move") && !unread.contains("the moved faces"));
+            },
+        );
+    }
+    for (x, bound) in [(-0.004, true), (0.003, false)] {
+        let motion = Some(FaceMotion::Translation {
+            delta_m: [x, 0.0, 0.0],
+        });
+        surface_with(
+            "moMoveFace_c",
+            Vec::new(),
+            None,
+            (&[], 0),
+            motion,
+            |operation, _, unread| {
+                let Operation::MoveFaces(moved) = operation else {
+                    panic!("expected a face move")
+                };
+                let [TransformStep::Components {
+                    frame: None,
+                    delta: [along, ..],
+                }] = moved.transformation.steps.as_slice()
+                else {
+                    panic!("expected components")
+                };
+                assert_eq!(matches!(along, Some(Dimension::Negated(_))), bound);
+                assert_eq!(matches!(along, Some(Dimension::Literal(_))), !bound);
+                assert_eq!(unread.contains("a dimension that no operand holds"), !bound);
             },
         );
     }

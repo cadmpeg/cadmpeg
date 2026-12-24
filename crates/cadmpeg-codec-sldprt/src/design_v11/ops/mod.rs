@@ -68,7 +68,7 @@ pub(super) struct Out {
     sweep_walls: Vec<FeatureId>,
     /// The surface features whose closing words or boxes are read.
     surface_words: Vec<FeatureId>,
-    /// The surface offsets whose side rests on their reversal flag.
+    /// The offsets of faces whose side rests on their reversal flag.
     offset_sides: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
     /// The drafts whose pull runs along the normal of its reference.
@@ -401,8 +401,8 @@ impl Out {
         if !self.offset_sides.is_empty() {
             let features = self.offset_sides.iter();
             notes.push(SldprtLossCode::DesignOffsetSideAssumed.note(format!(
-                "{} surface offsets are taken along the normals of their faces, or against them \
-                 where the last word of the object is 1; the normal that this word refers to is \
+                "{} offsets of faces are taken along the normals of their faces, or against them \
+                 where the object states a reversal; the normal that this flag refers to is \
                  not established (DI-126): {}",
                 self.offset_sides.len(),
                 NamedCount::of(features)
