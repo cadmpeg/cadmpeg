@@ -44,7 +44,8 @@ fn decode(stored: &Stored<'_>) -> (CadIr, Vec<String>) {
     let links = objects
         .iter()
         .map(|object| format!(r#"<Link value="{object}"/>"#))
-        .collect::<String>();
+        .collect::<Vec<_>>()
+        .concat();
     let count = objects.len();
     let properties = 6 + usize::from(!more.is_empty());
     let document = format!(

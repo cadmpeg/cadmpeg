@@ -339,7 +339,6 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
         )
     }
 
-    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::dressup::FilletSet;
     use cadmpeg_ir::design::selection::Picks;
