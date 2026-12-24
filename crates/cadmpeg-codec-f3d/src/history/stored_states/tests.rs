@@ -1207,6 +1207,72 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
 }
 
 #[test]
+fn a_step_past_walked_states_restates_an_equal_record_with_another_revision() {
+    use crate::design_v11::states::steps::Change;
+
+    // The head and the states before it hold equal edges in two revisions.
+    let bytes =
+        crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // The steps go from the head to the oldest state, then to the others.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    targets[1..].rotate_right(1);
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    let Change::Stepped(delta, _) = &steps.changes[0] else {
+        panic!("the step into the oldest state fails");
+    };
+    assert_eq!(delta.records.edges.len(), 1);
+    assert!(delta.removed.is_empty());
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn a_timeline_that_returns_to_a_state_steps_alike_with_any_number_of_workers() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 40,
+        bodies: 40,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // The states A, C, B, C for the stored order A, B, C.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let again = targets[12].clone();
+    targets.insert(11, again);
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
 fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() {
     use crate::design_v11::states::steps::Change;
 
