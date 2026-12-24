@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deterministic spatial-grid vertex welding.
 
-use std::collections::BTreeMap;
-
-use super::geom::{cell_of, sub, Cell, Slot, NONE, V3};
+use super::geom::{cell_of, sub, Slot, SpatialGrid, NONE, V3};
 use super::MeshBrepError;
 
 /// Welded vertex table.
@@ -23,7 +21,7 @@ pub(super) fn weld(
     triangles: &[[u32; 3]],
     tolerance: f64,
 ) -> Result<Welded, MeshBrepError> {
-    let mut used = vec![false; positions.len()];
+    let mut used = (0..positions.len()).map(|_| false).collect::<Vec<_>>();
     for triangle in triangles {
         for &index in triangle {
             let slot = usize::try_from(index)
@@ -45,10 +43,11 @@ pub(super) fn weld_marked(
 ) -> Result<Welded, MeshBrepError> {
     let inverse = 1.0 / tolerance;
     let limit = tolerance * tolerance;
-    let mut grid: BTreeMap<Cell, Vec<usize>> = BTreeMap::new();
+    let used_count = used.iter().filter(|&&flag| flag).count();
+    let mut grid = SpatialGrid::with_capacity(used_count);
     let mut welded = Welded {
-        positions: Vec::new(),
-        map: vec![NONE; positions.len()],
+        positions: Vec::with_capacity(used_count),
+        map: (0..positions.len()).map(|_| NONE).collect(),
     };
     for (index, (&position, &is_used)) in positions.iter().zip(used).enumerate() {
         if !is_used {
@@ -66,14 +65,14 @@ pub(super) fn weld_marked(
                     ) else {
                         continue;
                     };
-                    let Some(members) = grid.get(&[x, y, z]) else {
-                        continue;
-                    };
-                    for &candidate in members {
+                    for candidate in grid.iter_cell([x, y, z]) {
+                        if candidate >= best {
+                            continue;
+                        }
                         let delta = sub(*welded.positions.slot(candidate)?, position);
                         let distance2 =
                             delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
-                        if distance2 <= limit && candidate < best {
+                        if distance2 <= limit {
                             best = candidate;
                         }
                     }
@@ -83,7 +82,7 @@ pub(super) fn weld_marked(
         let target = if best == NONE {
             let id = welded.positions.len();
             welded.positions.push(position);
-            grid.entry(cell).or_default().push(id);
+            grid.insert(cell, id);
             id
         } else {
             best

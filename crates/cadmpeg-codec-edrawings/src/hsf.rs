@@ -8,6 +8,8 @@
 //! meshes only, so every body is a faceted B-rep.
 
 mod emit;
+mod mesh_decode;
+mod mesh_types;
 mod scene;
 mod shape;
 mod walk;

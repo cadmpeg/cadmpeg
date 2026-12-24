@@ -1123,3 +1123,51 @@ fn nested_shells_in_a_row_take_the_innermost_shell_around_them() {
         );
     }
 }
+
+#[test]
+fn coincident_opposite_pair_on_solid_edge_closes() {
+    // Two cubes placed face-to-face share degree-4 edges with coincident
+    // opposite-direction triangles on the touching face; pairing closes both
+    // lobes into solids with combined volume 2000 mm^3.
+    let mut positions = cube_corners([0.0; 3], 10.0);
+    let mut triangles = quads_to_triangles(&CUBE_QUADS);
+    let offset = index(positions.len());
+    positions.extend(cube_corners([10.0, 0.0, 0.0], 10.0));
+    triangles.extend(
+        quads_to_triangles(&CUBE_QUADS)
+            .into_iter()
+            .map(|t| t.map(|i| i + offset)),
+    );
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert!(summary.closed, "{summary:?}");
+    assert_eq!(summary.non_manifold_edges, 0);
+    assert!((summary.signed_volume_mm3 - 2000.0).abs() < 1e-6);
+    assert_eq!(body_kind(&ir), BodyKind::Solid);
+    assert_valid(&ir);
+}
+
+#[test]
+fn double_sided_zero_volume_sheet_stays_a_sheet() {
+    // Two coincident open boxes facing opposite ways share degree-4 edges and
+    // enclose zero volume; pairing coincident faces must not collapse the body.
+    let positions = cube_corners([0.0; 3], 10.0);
+    let mut triangles = quads_to_triangles(&CUBE_QUADS[..5]);
+    let opposite: Vec<[u32; 3]> = triangles.iter().map(|&[a, b, c]| [a, c, b]).collect();
+    triangles.extend(opposite);
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert!(!summary.closed, "{summary:?}");
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
+}
+
+#[test]
+fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
+    // At extent 2000 mm, 8 * f32::EPSILON * extent (~1.9e-3 mm) exceeds the
+    // default 1e-3 mm weld tolerance, so coarse and fine tolerances are equal.
+    let positions = vec![[2000.0, 0.0, 0.0], [2010.0, 0.0, 0.0], [2000.0, 10.0, 0.0]];
+    let (ir, summary) = convert(&positions, &[[0, 1, 2]]).unwrap();
+    assert!(!summary.closed);
+    assert!(!summary.fine_weld);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
+}

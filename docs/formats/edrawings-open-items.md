@@ -122,12 +122,12 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must show the visibility of every part as the source application shows it.
 
-### EDR-15. Unexercised length forms
-**Question.** What index width does a shell with 255 to 260 vertices use? Does a text object with the length byte `0xfe` occur in a SolidWorks stream?
+### EDR-15. Text object long length in SolidWorks streams
+**Question.** Does a text object with the length byte `0xfe` occur in a SolidWorks stream?
 
-**Known.** `edrawings.md` §3.6 gives width 8 up to 254 vertices and width 16 from 261. The width of a shell with 255 to 260 vertices is not known. The reader takes the width from the face list and decodes both.
+**Known.** `edrawings.md` §3.9 gives the long text object layout (`0xfe` followed by a `u16` byte length). The face-list width rule for shells is settled in `edrawings.md` §3.6.
 
-**Need.** We must know whether the face list of such a shell is read correctly.
+**Need.** Save a file with a text object longer than 253 bytes in a SolidWorks stream, and inspect the length prefix bytes of the `x` side object record.
 
 ### EDR-16. Range block meaning
 **Question.** What do the fields of the range block of a shell mean: the byte `02`, the pairs `u0 v0 u1 v1`, and the K bytes?
@@ -164,3 +164,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `edrawings.md` §3.9.2 and §3.12 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
 
 **Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.
+
+### EDR-4901. Unobserved surface mesh encodings
+
+**Question.** Which eDrawings writers or versions emit quantized shell or grid points, connectivity-compressed shell streams, signed face lists (fans or holes), polygons with more than three corners, or vertex normal compression schemes other than raw `f32` triples (scheme 0) and quantized polar `(theta, phi)` pairs (scheme 7)?
+
+**Known.** `edrawings.md` §3.6 defines raw `f32` points, unsigned 8-, 16-, and 32-bit triangle-strip face lists, raw `f32` normals (scheme 0), quantized polar normals (scheme 7), and rectangular grids with raw `f32` points. The decoder refuses quantized points, connectivity streams, and other normal schemes with `record.undecoded` errors that name the form.
+
+**Need.** Save a part or assembly with a writer that emits one of those encodings, and inspect the shell or grid header flags, point compression fields, face-list encoding, and normal attribute header.

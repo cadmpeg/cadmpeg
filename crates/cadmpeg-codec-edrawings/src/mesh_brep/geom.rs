@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Small vector helpers and checked slot access.
 
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
+
 use cadmpeg_core::convert::truncate_f64_to_i64;
 
 use super::MeshBrepError;
@@ -13,6 +17,57 @@ pub(super) const NONE: usize = usize::MAX;
 
 /// One cell of a spatial hash grid.
 pub(super) type Cell = [i64; 3];
+
+/// Flat cell-to-items spatial grid without per-cell heap allocations.
+pub(super) struct SpatialGrid {
+    heads: HashMap<Cell, usize, BuildHasherDefault<DefaultHasher>>,
+    items: Vec<usize>,
+    next: Vec<usize>,
+}
+
+impl SpatialGrid {
+    pub(super) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            heads: HashMap::with_capacity_and_hasher(
+                capacity,
+                BuildHasherDefault::<DefaultHasher>::default(),
+            ),
+            items: Vec::with_capacity(capacity),
+            next: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub(super) fn insert(&mut self, cell: Cell, item: usize) {
+        let slot = self.items.len();
+        self.items.push(item);
+        let prev = self.heads.insert(cell, slot).unwrap_or(NONE);
+        self.next.push(prev);
+    }
+
+    pub(super) fn iter_cell(&self, cell: Cell) -> CellIter<'_> {
+        let cursor = self.heads.get(&cell).copied().unwrap_or(NONE);
+        CellIter { grid: self, cursor }
+    }
+}
+
+pub(super) struct CellIter<'a> {
+    grid: &'a SpatialGrid,
+    cursor: usize,
+}
+
+impl Iterator for CellIter<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.cursor == NONE {
+            return None;
+        }
+        let slot = self.cursor;
+        let item = self.grid.items.get(slot).copied()?;
+        self.cursor = self.grid.next.get(slot).copied().unwrap_or(NONE);
+        Some(item)
+    }
+}
 
 /// The cell of `p` in the grid of edge `1 / inverse`.
 pub(super) fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {

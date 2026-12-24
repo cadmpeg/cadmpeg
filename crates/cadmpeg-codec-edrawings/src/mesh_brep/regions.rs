@@ -73,7 +73,6 @@ impl Grower<'_> {
                 }
             }
         }
-        members.sort_unstable();
         Ok(members)
     }
 }
@@ -89,7 +88,7 @@ impl Regions {
         if split.is_empty() {
             return Ok(());
         }
-        let mut groups: std::collections::BTreeMap<_, Vec<usize>> =
+        let mut groups: std::collections::HashMap<usize, Vec<usize>> =
             split.iter().map(|&r| (r, Vec::new())).collect();
         for (t, r) in self.region_of.iter().enumerate() {
             if let Some(group) = groups.get_mut(r) {
@@ -166,9 +165,12 @@ fn grow_region(
     let seed_normal = *mesh.normal.slot(seed)?;
     let first = grower.grow(&regions.region_of, seed, centroid(mesh, seed)?, seed_normal)?;
     let mut largest = seed;
+    let mut best_area = *mesh.area.slot(seed)?;
     for &t in &first {
-        if *mesh.area.slot(t)? > *mesh.area.slot(largest)? {
+        let area = *mesh.area.slot(t)?;
+        if area > best_area || (area == best_area && t < largest) {
             largest = t;
+            best_area = area;
         }
     }
     let (members, reference) = if largest == seed {
