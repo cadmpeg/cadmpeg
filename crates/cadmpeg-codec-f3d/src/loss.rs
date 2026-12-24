@@ -597,7 +597,8 @@ pub(crate) enum F3dLossCode {
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
     /// A Mirror's origin plane, not found as an origin of the Mirror's own component,
-    /// is read in the frame of that component.
+    /// is read in the frame of that component, because the plane group gives no
+    /// placement of the component that holds it.
     FeatureMirrorOriginPlaneFrameAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that

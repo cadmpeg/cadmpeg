@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The plane of a Mirror in another component than the Mirror.
+
+use super::*;
+
+/// The plane group of a Mirror at record 30 whose sole member is 31. With
+/// `placed`, it names the locators of two components.
+fn plane_group(
+    placed: bool,
+    transform: Option<[[f64; 4]; 4]>,
+    identity: Option<bool>,
+) -> DesignConstructionOperandGroup {
+    use crate::records::topology::construction::{
+        DesignConstructionOperandFlag, DesignConstructionOperandTransform,
+        DesignConstructionOperandTransformDraft,
+    };
+    let mut group = group(1, 30, &[31], DesignOperandRole::ROLE_0X5);
+    if placed {
+        group.frame.auxiliary_records = [51, 52].map(|value| Located { value, offset: 0 }).to_vec();
+    }
+    let transforms = transform.map(|transform| {
+        DesignConstructionOperandTransform::try_new(DesignConstructionOperandTransformDraft {
+            record_index: 60,
+            byte_offset: 1000,
+            class_tag: "277".to_owned().try_into().unwrap(),
+            transform: transform.try_into().unwrap(),
+            transform_offset: 1022,
+            following_record_index: 61,
+            following_byte_offset: 1152,
+            following_class_tag: "278".to_owned().try_into().unwrap(),
+        })
+        .unwrap()
+    });
+    let flags = identity.map(|value| DesignConstructionOperandFlag {
+        record_index: 60,
+        byte_offset: 1000,
+        class_tag: "277".to_owned().try_into().unwrap(),
+        value,
+        value_offset: 1022,
+    });
+    group
+        .frame
+        .try_set_trailing_transforms(transforms.into_iter().collect())
+        .unwrap();
+    group
+        .frame
+        .try_set_trailing_flags(flags.into_iter().collect())
+        .unwrap();
+    group
+}
+
+/// The component of the plane, turned by a quarter about x and moved by
+/// (12, 0, 7) mm, in the component of the Mirror.
+const RELATIVE: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 1.2],
+    [0.0, 0.0, -1.0, 0.0],
+    [0.0, 1.0, 0.0, 0.7],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+fn near(actual: [f64; 3], expected: [f64; 3]) -> bool {
+    actual
+        .into_iter()
+        .zip(expected)
+        .all(|(actual, expected)| (actual - expected).abs() < 1.0e-9)
+}
+
+/// The origin and the normal of the mirror plane.
+fn mirror_plane(operation: FeatureOperation) -> ([f64; 3], [f64; 3]) {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        panic!("expected a pattern")
+    };
+    let PatternLayout::Mirror(mirror) = &pattern.layout else {
+        panic!("expected a mirror layout")
+    };
+    let plane = mirror.plane.resolved.as_ref().unwrap();
+    let (origin, normal) = (plane.origin.get(), Vector3::from(plane.normal));
+    (
+        [origin.x, origin.y, origin.z],
+        [normal.x, normal.y, normal.z],
+    )
+}
+
+/// The construction of a Mirror whose plane is the work plane scope
+/// `work_plane`, or else the origin plane normal to y that record 31 selects.
+fn construction(
+    work_plane: Option<u32>,
+) -> crate::records::feature::mirror::DesignMirrorConstruction {
+    crate::records::feature::mirror::DesignMirrorConstruction {
+        count_record_index: 11,
+        count_offset: 0,
+        stitch_tolerance: None,
+        seed_group_record_index: 20,
+        plane_group_record_index: 30,
+        seed_feature_scope_record_index: None,
+        plane_scope_record_index: work_plane.map(|value| Located { value, offset: 0 }),
+        plane_selection_record_index: work_plane.is_none().then_some(31),
+        plane: work_plane
+            .is_none()
+            .then(|| {
+                crate::records::feature::patterns::DesignPlane::from_parts(
+                    FinitePoint3::ZERO,
+                    cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+                )
+            })
+            .flatten(),
+        construction_plane_scope: None,
+        assumed_plane_scope: None,
+        combine: None,
+    }
+}
+
+fn mirror_scope(
+    construction: crate::records::feature::mirror::DesignMirrorConstruction,
+) -> DesignParameterScope {
+    let mut scope = scope(DesignFeatureKind::Mirror);
+    let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
+        panic!("mirror scope")
+    };
+    *slot = Some(construction);
+    scope
+}
+
+/// f3d.md: the relative placement takes the frame of a `WorkPlane` of another
+/// component into the component of the Mirror.
+#[test]
+fn a_mirror_work_plane_of_another_component_is_stated_in_the_mirror_s_component() {
+    let own = ([5.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let moved = ([17.0, 0.0, 7.0], [0.0, -1.0, 0.0]);
+    for (group, (origin, normal)) in [
+        (plane_group(false, None, Some(true)), own),
+        (plane_group(false, Some(RELATIVE), None), own),
+        (plane_group(true, None, Some(true)), own),
+        (plane_group(true, Some(RELATIVE), None), moved),
+    ] {
+        let stated = Document::new([mirror_scope(construction(Some(41))), work_plane(41)])
+            .groups([
+                super::group(0, 20, &[21], DesignOperandRole::BODIES_B),
+                group,
+            ])
+            .stated();
+        let (stated_origin, stated_normal) = mirror_plane(stated.operation);
+        assert!(near(stated_origin, origin), "{stated_origin:?}");
+        assert!(near(stated_normal, normal), "{stated_normal:?}");
+    }
+}
+
+/// f3d.md: the relative placement does the same for an origin plane, whose
+/// frame is an assumption without it.
+#[test]
+fn a_placed_origin_plane_of_another_component_is_no_assumption() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    let meta_stream = "f3d:Design/MetaStream.dat";
+    let own = ([0.0; 3], [0.0, 1.0, 0.0]);
+    let moved = ([12.0, 0.0, 7.0], [0.0, 0.0, 1.0]);
+    for (group, (origin, normal), assumed) in [
+        (plane_group(false, None, Some(true)), own, true),
+        (plane_group(true, None, Some(false)), own, true),
+        (plane_group(true, None, Some(true)), own, false),
+        (plane_group(true, Some(RELATIVE), None), moved, false),
+    ] {
+        let mut document = Document::new([mirror_scope(construction(None))])
+            .groups([
+                super::group(0, 20, &[21], DesignOperandRole::BODIES_B),
+                group,
+            ])
+            .entities([entity(31, 44, None)]);
+        document.records.design_types = origin_design_types(meta_stream, 40);
+        document
+            .records
+            .design_types
+            .push(component_row(meta_stream, [1, 2]));
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorOriginPlaneFrameAssumed),
+            assumed
+        );
+        let (stated_origin, stated_normal) = mirror_plane(stated.operation);
+        assert!(near(stated_origin, origin), "{stated_origin:?}");
+        assert!(near(stated_normal, normal), "{stated_normal:?}");
+    }
+}

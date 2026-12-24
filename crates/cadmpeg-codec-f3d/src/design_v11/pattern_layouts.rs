@@ -18,7 +18,8 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
@@ -538,9 +539,11 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         })
         .and_then(|record| source.read.scope(source.scope, record))
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
+    let placement = plane_placement(stored, source);
     let (pick, resolved) = match plane {
         Some(plane) => {
-            let resolved = super::datum::work_plane(plane, &source.read.tolerances);
+            let resolved = super::datum::work_plane(plane, &source.read.tolerances)
+                .and_then(|plane| placed(plane, placement));
             if resolved.is_some()
                 && stored.plane_scope_record_index.is_none()
                 && stored.construction_plane_scope.is_none()
@@ -558,20 +561,24 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                 .plane_selection_record_index
                 .unwrap_or(stored.plane_group_record_index);
             let mut pick = source.read.pick(source.scope, record);
-            if let Some(plane) = stored.plane {
-                pick.witness = Some(Witness {
-                    point: Some(plane.origin()),
-                    direction: Some(plane.normal()),
-                    ..Witness::default()
-                });
-                if source.read.is_foreign_origin_plane(source.scope, record) {
+            let mut resolved = stored.plane.and_then(solved_plane);
+            if resolved.is_some() && source.read.is_foreign_origin_plane(source.scope, record) {
+                resolved = resolved.and_then(|plane| placed(plane, placement));
+                if placement.is_none() {
                     source.assume(
                         F3dLossCode::FeatureMirrorOriginPlaneFrameAssumed,
                         "the mirror's origin plane is not found as an origin of the mirror's own component; its plane is read in the frame of that component",
                     );
                 }
             }
-            (Some(pick), stored.plane.and_then(solved_plane))
+            if let Some(plane) = &resolved {
+                pick.witness = Some(Witness {
+                    point: Some(plane.origin),
+                    direction: Some(plane.normal),
+                    ..Witness::default()
+                });
+            }
+            (Some(pick), resolved)
         }
     };
     let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
@@ -729,6 +736,38 @@ impl StartRun {
                 && last <= length + tolerance,
         }
     }
+}
+
+/// The placement, in millimetres, of the component that holds the mirror plane
+/// in the component of the mirror, where the plane group names both components.
+fn plane_placement(stored: &DesignMirrorConstruction, source: &Source<'_>) -> Option<Transform> {
+    let group = source
+        .read
+        .group_at(source.scope, stored.plane_group_record_index)?;
+    if group.frame.auxiliary_records.len() != 2 {
+        return None;
+    }
+    match (
+        group.frame.trailing_transforms(),
+        group.frame.trailing_flags(),
+    ) {
+        ([relative], []) => Transform::from_matrix(relative.transform.rows())?
+            .scaled_translation(PositiveReal::new(MM_PER_CM)?),
+        ([], [identity]) if identity.value => Some(Transform::identity()),
+        _ => None,
+    }
+}
+
+/// `plane` moved by `placement`.
+fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
+    let Some(placement) = placement.filter(|placement| *placement != Transform::identity()) else {
+        return Some(plane);
+    };
+    Some(PlaneValue {
+        origin: placement.apply_point(plane.origin.get())?,
+        normal: placement.apply_unit_normal(plane.normal)?,
+        x_axis: placement.apply_unit_normal(plane.x_axis)?,
+    })
 }
 
 /// The plane that history solved for a pick. A mirror does not use an x axis,
