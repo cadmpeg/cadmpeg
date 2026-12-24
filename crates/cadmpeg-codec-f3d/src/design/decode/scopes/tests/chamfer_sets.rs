@@ -881,6 +881,11 @@ fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
             panic!("one set");
         };
         assert_eq!(set.frame_length, length, "{versions:?}");
+        let layout = crate::records::feature::chamfer_set::ChamferSetLayout {
+            reversal_byte: versions.1 == 2,
+            item_byte: versions.2 == 2,
+        };
+        assert_eq!(layout.frame_length(set), length, "{versions:?}");
         assert!(list.flag && set.tangent_chain);
         assert_eq!(set.distance_reversed, (versions.1 == 2).then_some(false));
         assert_eq!(stored.read(ChamferVersions::default()), Some(list));
@@ -952,6 +957,8 @@ fn a_set_of_item_version_one_can_store_two_distances_or_an_angle() {
         };
         let list = stored.read(stored.versions()).unwrap();
         assert_eq!(list.sets[0].frame_length, 92);
+        let layout = crate::records::feature::chamfer_set::ChamferSetLayout::WITHOUT_ITEM_BYTE;
+        assert_eq!(layout.frame_length(&list.sets[0]), 92);
         assert_eq!(
             list.sets[0].spec,
             if kind == 2 {

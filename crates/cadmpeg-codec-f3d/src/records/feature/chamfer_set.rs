@@ -172,3 +172,68 @@ pub(crate) enum DesignChamferSetSpec {
 }
 
 mod identity_rewrite;
+
+/// The parts of a chamfer set frame that the versions of the set class and of
+/// the item base type select.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChamferSetLayout {
+    /// The reversal byte after the tangent-chain byte.
+    pub(crate) reversal_byte: bool,
+    /// The byte of value 1 after the set number.
+    pub(crate) item_byte: bool,
+}
+
+impl ChamferSetLayout {
+    /// The layout that `f3d.md` states.
+    pub(crate) const STATED: Self = Self {
+        reversal_byte: true,
+        item_byte: true,
+    };
+    pub(crate) const WITHOUT_ITEM_BYTE: Self = Self {
+        item_byte: false,
+        ..Self::STATED
+    };
+    pub(crate) const WITHOUT_BOTH_BYTES: Self = Self {
+        reversal_byte: false,
+        item_byte: false,
+    };
+    pub(crate) const ALL: [Self; 4] = [
+        Self::STATED,
+        Self::WITHOUT_ITEM_BYTE,
+        Self::WITHOUT_BOTH_BYTES,
+        Self {
+            reversal_byte: false,
+            ..Self::STATED
+        },
+    ];
+
+    /// The length of the frame of `set` in this layout.
+    pub(crate) fn frame_length(self, set: &DesignChamferSet) -> u64 {
+        const REFERENCE: u64 = 11;
+        // The first owner, the auxiliary record and the scope.
+        const REQUIRED: u64 = 3 * REFERENCE;
+        // The specification kind, a zero byte, the set number, the two flags
+        // and a zero byte.
+        const VALUES: u64 = 4 + 1 + 4 + 2 + 1;
+        let (angle, second) = match set.spec {
+            DesignChamferSetSpec::EqualDistance { .. } => (false, false),
+            DesignChamferSetSpec::TwoDistances { .. } => (false, true),
+            DesignChamferSetSpec::DistanceAngle { .. } => (true, false),
+        };
+        let nullable = [
+            angle,
+            second,
+            set.group_record_index.is_some(),
+            set.face_group_record_index.is_some(),
+        ]
+        .map(|present| if present { REFERENCE } else { 1 })
+        .into_iter()
+        .sum::<u64>();
+        cadmpeg_core::decode::u64_from_index(crate::layout::chamfer_set_head::LEN)
+            + REQUIRED
+            + VALUES
+            + nullable
+            + u64::from(self.reversal_byte)
+            + u64::from(self.item_byte)
+    }
+}
