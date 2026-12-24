@@ -233,6 +233,10 @@ fn a_paste_without_source_pairs_names_the_same_sources() {
             1,
         ),
         (
+            &include_bytes!("../../../../corpus/f3d/copy_paste_two_bodies.f3d")[..],
+            2,
+        ),
+        (
             &include_bytes!("../../../../corpus/f3d/copy_paste_two_components.f3d")[..],
             2,
         ),
