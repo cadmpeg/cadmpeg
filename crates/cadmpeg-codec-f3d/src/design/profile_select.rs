@@ -1145,9 +1145,10 @@ fn bind_one_extrude_profile_selection_indexed(
                     {
                         *profile = resolved;
                         if assumed && stated {
-                            scoped_resolution
-                                .profile_work
-                                .note_spatial_transition_assumed();
+                            *inferred = true;
+                            losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
+                                "Feature {feature_id} selects a profile of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
+                            )));
                         }
                     }
                     break 'feature_edit;

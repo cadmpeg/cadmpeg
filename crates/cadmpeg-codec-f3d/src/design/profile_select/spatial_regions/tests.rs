@@ -330,26 +330,6 @@ fn every_profile_of_a_sketch_without_a_transition_stays_native() {
 }
 
 #[test]
-fn assumed_spatial_transitions_report_one_loss_counting_selections() {
-    use crate::loss::F3dLossCode;
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    work.note_spatial_transition_assumed();
-    work.finish_selection();
-    work.finish_selection();
-    work.note_spatial_transition_assumed();
-    work.finish_selection();
-    let losses = work.losses();
-    let [loss] = losses.as_slice() else {
-        panic!("expected one loss, got {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()
-    );
-    assert!(loss.message.starts_with("2 extrude profile selection(s)"));
-}
-
-#[test]
 fn a_selected_region_with_more_than_one_loop_has_holes() {
     let one_loop = operand(&[
         vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]],
@@ -381,12 +361,16 @@ fn only_one_distinct_profile_leaves_a_single_candidate() {
 }
 
 /// The profile that an Extrude with the region selection `regions` binds in
-/// the fixture sketch, whose profiles have the normal `normal`, and the
-/// messages of its unresolved-region losses.
+/// the fixture sketch, whose profiles have the normal `normal`, whether it is
+/// inferred, and the losses, which all name the Extrude.
 fn bound(
     regions: &[Vec<Vec<(u32, u32)>>],
     normal: Vector3,
-) -> (crate::design::profiles::ProfileRef, bool, Vec<String>) {
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design::profile_select::{
         bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
         ProfileGeometryWork, SketchCurveSelectionResolution,
@@ -452,13 +436,10 @@ fn bound(
         )
         .unwrap()
     });
-    let code = crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.kind();
-    let reasons = losses
-        .into_iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message)
-        .collect();
-    (extrusion.profile, extrusion.inferred, reasons)
+    let named = format!("Feature {} ", extrusion.feature);
+    assert!(losses.iter().all(|loss| loss.message.starts_with(&named)));
+    assert!(work.losses().is_empty());
+    (extrusion.profile, extrusion.inferred, losses)
 }
 
 const UP: Vector3 = Vector3 {
@@ -470,27 +451,39 @@ const UP: Vector3 = Vector3 {
 #[test]
 fn an_extrude_binds_the_profile_of_the_spatial_sketch_that_its_operand_names() {
     use crate::design::profiles::ProfileRef;
+    use crate::loss::F3dLossCode;
     let square = || vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]];
     let sketch = fixture().0.id;
     let profiles = |indices| ProfileRef::spatial_sketch_profiles(sketch.clone(), indices).unwrap();
 
-    let (profile, inferred, reasons) = bound(&[square()], UP);
+    let (profile, inferred, losses) = bound(&[square()], UP);
     assert_eq!(profile, profiles(vec![0]));
     assert!(inferred, "no transition certifies the profile");
-    assert_eq!(reasons, Vec::<String>::new());
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()
+    );
 
-    let (profile, inferred, reasons) = bound(&[square(), vec![vec![(5, 0)]]], UP);
+    let (profile, inferred, losses) = bound(&[square(), vec![vec![(5, 0)]]], UP);
     assert_eq!(profile, profiles(vec![0, 1]));
     assert!(!inferred, "the pick stays native");
-    let [reason] = reasons.as_slice() else {
-        panic!("one reason: {reasons:?}")
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
     };
-    assert!(reason.contains("selects the profiles [0, 1]"));
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureProfileRegionUnresolved.kind()
+    );
+    assert!(loss.message.contains("selects the profiles [0, 1]"));
 }
 
 #[test]
 fn an_extrude_of_a_spatial_sketch_that_stays_native_names_its_reason() {
     use crate::design::profiles::ProfileRef;
+    use crate::loss::F3dLossCode;
     let square = || vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]];
     let across = Vector3::new(1.0, 0.0, 0.0);
     for (regions, normal, text) in [
@@ -501,12 +494,16 @@ fn an_extrude_of_a_spatial_sketch_that_stays_native_names_its_reason() {
         ),
         (vec![square()], across, "is not parallel to the plane"),
     ] {
-        let (profile, inferred, reasons) = bound(&regions, normal);
+        let (profile, inferred, losses) = bound(&regions, normal);
         assert!(matches!(profile, ProfileRef::SpatialSketchSelection { .. }));
         assert!(!inferred);
-        let [reason] = reasons.as_slice() else {
-            panic!("one reason: {reasons:?}")
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
         };
-        assert!(reason.contains(text), "{reason}");
+        assert_eq!(
+            loss.code,
+            F3dLossCode::FeatureProfileRegionUnresolved.kind()
+        );
+        assert!(loss.message.contains(text), "{}", loss.message);
     }
 }

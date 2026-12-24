@@ -1222,8 +1222,8 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
     FeatureProfileBodyCircleRingsAssumed,
-    /// Extrude profile selections stated the stored spatial profiles of a
-    /// spatial Sketch frame that the Extrude transition did not certify.
+    /// An Extrude states the stored profile of a spatial Sketch that its
+    /// transition does not certify.
     FeatureSpatialProfileTransitionAssumed,
     DeleteFaceFrameControlsAssumed,
     SurfaceDeleteFaceWidePrologueAssumed,
