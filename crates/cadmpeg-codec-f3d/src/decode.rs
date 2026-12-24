@@ -1265,21 +1265,19 @@ fn report_design_projection_gaps(
     };
     // A timeline position makes the scope a feature, which
     // `report_unstated_embosses` counts after the design projection.
-    let positioned = native
-        .design_parameter_scopes
-        .iter()
-        .any(is_emboss)
-        .then(|| {
-            crate::design::features::scope_ids(
-                &native.design_parameter_scopes,
-                &native.design_feature_timelines,
-            )
-        })
-        .unwrap_or_default();
+    let positioned = if native.design_parameter_scopes.iter().any(is_emboss) {
+        crate::design::features::scope_ids(
+            &native.design_parameter_scopes,
+            &native.design_feature_timelines,
+        )
+    } else {
+        std::collections::HashSet::new()
+    };
     let mut uninterpreted_scopes = 0;
     let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
     for scope in &native.design_parameter_scopes {
-        if !(is_emboss(scope) && positioned.contains(&scope.id))
+        let counted_as_feature = is_emboss(scope) && positioned.contains(&scope.id);
+        if !counted_as_feature
             && !is_stated_paste(&stated_pastes, scope)
             && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()
