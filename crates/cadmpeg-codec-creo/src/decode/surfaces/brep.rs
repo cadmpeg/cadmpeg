@@ -4750,6 +4750,20 @@ pub(in super::super) fn transfer_native_brep(
                 }
                 range
             };
+            if range
+                .is_some_and(|range| (range[1] - range[0]).abs() < std::f64::consts::TAU - 1.0e-10)
+                && matches!(
+                    geometry.solved(),
+                    Some(
+                        SolvedCurveGeometry::Circle(_)
+                            | SolvedCurveGeometry::Ellipse(_)
+                            | SolvedCurveGeometry::Parabola(_)
+                            | SolvedCurveGeometry::Hyperbola(_)
+                    )
+                )
+            {
+                bounded_circle_curves.insert(*curve_id);
+            }
             source_carriers.replace_curve_geometry(ctx, candidate, geometry)?;
             range
         } else {

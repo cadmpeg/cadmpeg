@@ -1407,6 +1407,21 @@ fn named_prototype_radius_decodes_positive_dict_form() {
 }
 
 #[test]
+fn named_prototype_radius_prefers_positive_dict_for_overlapping_generic_prefix() {
+    let mut payload = b"srf_prim_ptr(torus)\0\xe0\x01radius1\0".to_vec();
+    payload.extend_from_slice(&[0x87, 0xcc, 0xcc, 0xcc, 0xcc, 0xcb, 0xbd]);
+
+    let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
+
+    let Some(SurfaceNamedValue::ScalarSequence(values)) =
+        records[0].field("radius1").map(|field| &field.value)
+    else {
+        panic!("radius1 sequence");
+    };
+    assert!((values[0] - 1.8).abs() < 1.0e-12);
+}
+
+#[test]
 fn named_prototype_radius_decodes_unit_literal() {
     let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
     payload.push(0x0f);
