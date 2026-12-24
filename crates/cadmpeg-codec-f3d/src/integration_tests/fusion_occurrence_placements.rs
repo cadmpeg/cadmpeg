@@ -116,6 +116,21 @@ fn a_second_occurrence_takes_its_component_path_pose_over_its_closing_matrix() {
         &result,
         &[ORIGIN_A, MOVED_B, ("B", [-20.0, 0.0, 0.0], X, Y)],
     );
+    // The paste takes the browser name of the occurrence that it makes.
+    let pasted = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| feature.name.as_deref())
+        .filter(|name| name.starts_with("CopyPaste"))
+        .collect::<Vec<_>>();
+    assert_eq!(pasted, ["CopyPaste B:2"]);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureConstructionNameComposed.kind()));
     assert!(current_poses(&result));
 }
 
