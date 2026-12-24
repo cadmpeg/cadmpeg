@@ -114,6 +114,22 @@ fn a_rim_keeps_its_height_and_its_parameters() {
 }
 
 #[test]
+fn a_rim_whose_height_is_rounded_has_an_image() {
+    let chart = ArcChart::new(
+        CoordinateArcs::default(),
+        CoordinateArcs::Whole(full_turn()),
+    );
+    let source = line([[4.0, 0.25], [4.0 + 1.0e-11, 5.0]]);
+    let image = restated(&chart, &source, [0.0, 1.0]);
+    for step in 0..=1000_u32 {
+        let parameter = f64::from(step) / 1000.0;
+        assert!((point_at(&image, parameter).u - 4.0).abs() < 1.0e-10);
+        let expected = at_angle(0.25 + 4.75 * parameter, 4.0);
+        assert!(on_cylinder(&image, parameter).distance(expected) < 2.0e-6 * RADIUS);
+    }
+}
+
+#[test]
 fn a_helix_follows_its_edge_at_equal_parameters() {
     let chart = ArcChart::new(
         CoordinateArcs::default(),

@@ -33,6 +33,9 @@ const FIT: f64 = 1.0e-6;
 /// The largest difference between a knot or a weight of a spline and that of an
 /// arc that the spline states, relative to the knot domain and to the weight.
 const SAME_ARC: f64 = 1.0e-9;
+/// The extent below which the values of a curve along a coordinate are the same
+/// but for rounding, relative to the largest of them.
+const LEVEL: f64 = 1.0e-6;
 /// The steps at which the extent of a curve without poles is read.
 const OUTLINE_STEPS: u32 = 32;
 
@@ -189,7 +192,8 @@ impl SweptCoordinate {
 struct Lane {
     /// The smallest and the largest pole.
     ends: [f64; 2],
-    /// The length of one radian along an arc, and the extent otherwise.
+    /// The length of one radian along an arc. Otherwise the extent, or the
+    /// smallest one that is not rounding.
     scale: f64,
 }
 
@@ -470,7 +474,8 @@ impl ArcChart {
                 .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| {
                     [low.min(value), high.max(value)]
                 });
-            let extent = ends[1] - ends[0];
+            let [low, high] = ends;
+            let extent = (high - low).max(LEVEL * low.abs().max(high.abs()));
             let radian = self.arcs[axis]
                 .as_slice()
                 .iter()
