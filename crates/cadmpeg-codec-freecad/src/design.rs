@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::{closing_edges, cycles, dependency_order};
 use cadmpeg_core::text::NonBlankString;
@@ -14,6 +13,7 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::design::{
     ids::SpreadsheetId,
@@ -64,6 +64,7 @@ macro_rules! stated {
     };
 }
 
+mod axis_line;
 mod bend;
 mod bend_wall;
 mod binder;
@@ -90,6 +91,7 @@ mod pattern;
 mod pipe;
 mod primitive;
 pub(crate) mod primitive_placement;
+mod refold;
 pub(crate) mod resolve;
 mod revolve;
 mod shape_copy;
@@ -131,6 +133,7 @@ pub(crate) struct DesignObjects<'a> {
 struct DesignReferenceGraph<'a> {
     objects: &'a HashMap<&'a str, &'a ObjectRecord>,
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    shapes: &'a axis_line::Shapes<'a>,
 }
 
 /// What [`transfer`] read.
@@ -202,10 +205,6 @@ pub(crate) fn transfer(
         .rev()
         .map(|e| (e.name(), e.data()))
         .collect::<HashMap<_, _>>();
-    let reference_graph = DesignReferenceGraph {
-        objects: &by_id,
-        properties_by_owner: &properties_by_owner,
-    };
     let names = Names::new(objects, properties);
     let mut parent_by_member = HashMap::new();
     for body in objects.iter().filter(|object| is_body(&object.type_name)) {
@@ -261,6 +260,19 @@ pub(crate) fn transfer(
         &parent_by_member,
         &attachment_owners,
     )?;
+    let shapes = axis_line::Shapes::new(
+        ir,
+        properties,
+        payloads,
+        topology,
+        &parent_map,
+        (&feature_ordinals, &in_cycle),
+    );
+    let reference_graph = DesignReferenceGraph {
+        objects: &by_id,
+        properties_by_owner: &properties_by_owner,
+        shapes: &shapes,
+    };
     let profile_dependencies = preceding_profile_feature_dependencies(
         objects,
         &properties_by_owner,
@@ -273,7 +285,7 @@ pub(crate) fn transfer(
         &in_cycle,
         &attachment_owners,
     );
-    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let starts_body = first_feature::starting_members(ctx, objects, &properties_by_owner)?;
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -283,9 +295,8 @@ pub(crate) fn transfer(
         references: reference_graph,
         pattern: pattern::Sources {
             features: &feature_ids,
-            objects: &by_id,
             index: &patterns,
-            properties_by_owner: &properties_by_owner,
+            references: reference_graph,
             entries: &entries,
         },
         parent_map: &parent_map,
@@ -609,7 +620,7 @@ fn read_operation(
             extrude::read(ctx, kind, id, owned, links, normal)?.map(Read::Extrude)
         }
         kind if is_revolution(kind) => {
-            revolve::read(ctx, kind, id, owned, links)?.map(Read::Revolve)
+            revolve::read(ctx, kind, id, owned, links, references)?.map(Read::Revolve)
         }
         "PartDesign::Thickness" | "Part::Thickness" => {
             dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
@@ -1378,8 +1389,8 @@ fn append_operation_parameters(
                 .and_then(Result::ok)
                 .map(StoredValue::Integer);
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
-            || (property.name == sheet_metal::NEUTRAL_FACTOR
-                && class_names.contains(&sheet_metal::NEUTRAL_FACTOR))
+            || (sheet_metal::is_neutral_factor(&property.name)
+                && class_names.contains(&property.name.as_str()))
         {
             parameter.value = Some(StoredValue::Real(value));
         }
@@ -1826,6 +1837,16 @@ fn sketch_attributes(carrier: Option<roxmltree::Node<'_, '_>>) -> BTreeMap<Strin
     attributes
 }
 
+/// The id of the entity of the `Geometry` record at `index`, from zero.
+fn sketch_entity_id(object: &ObjectRecord, index: usize) -> Result<SketchEntityId, CodecError> {
+    SketchEntityId::mint(design_identity_text(
+        "sketch-entity",
+        object,
+        format_args!(":{}", index + 1),
+    ))
+    .map_err(CodecError::malformed)
+}
+
 fn parse_sketch(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -1877,12 +1898,7 @@ fn parse_sketch(
                 None => sketch_geometry(&native_kind, &attributes, losses)?,
             };
             read_entities.push(ReadEntity::curve(
-                SketchEntityId::mint(design_identity_text(
-                    "sketch-entity",
-                    object,
-                    format_args!(":{}", index + 1),
-                ))
-                .map_err(CodecError::malformed)?,
+                sketch_entity_id(object, index)?,
                 curve,
                 is_construction_geometry(node),
                 Some(geometry.id.clone()),
@@ -2143,7 +2159,7 @@ fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
     let [_, _, third] = loci else {
         return false;
     };
-    let Some(entity) = entities.by_id.get(locus_entity(third)) else {
+    let Some(entity) = entities.by_id.get(third.entity()) else {
         return false;
     };
     match third {
@@ -2193,12 +2209,10 @@ fn read_alignment(
     resolved: &[SketchLocus],
     entities: &EntityIndex<'_>,
 ) -> Option<StoredAlignment> {
-    let helper = locus_entity(resolved.first()?).clone();
-    let parent = locus_entity(resolved.get(1)?).clone();
-    let turned = entities
-        .by_id
-        .get(&parent)
-        .is_some_and(|entity| entity.geometry.is_turned_ellipse());
+    let helper = resolved.first()?.entity().clone();
+    let parent = resolved.get(1)?.entity().clone();
+    let curve = &entities.by_id.get(&parent)?.geometry;
+    let turned = curve.is_turned_ellipse();
     let kind = match int_attr(node, "InternalAlignmentType")? {
         1 if turned => 2,
         2 if turned => 1,
@@ -2221,7 +2235,7 @@ fn read_alignment(
             (
                 "BSplineControlPoint",
                 Some(index),
-                DefiningRole::Pole(index),
+                DefiningRole::Pole(curve.pole_index(index)?),
             )
         }
         10 => {
@@ -2229,7 +2243,11 @@ fn read_alignment(
                 .attribute("InternalAlignmentIndex")?
                 .parse::<u32>()
                 .ok()?;
-            ("BSplineKnotPoint", Some(index), DefiningRole::Knot(index))
+            (
+                "BSplineKnotPoint",
+                Some(index),
+                DefiningRole::Knot(curve.knot_index(index)?),
+            )
         }
         11 => (
             "ParabolaFocalAxis",
@@ -2811,6 +2829,7 @@ fn parse_constraints(
                         .filter(|name| first_named.get(name) == Some(&index))
                         .and_then(|name| binding(&format!(".Constraints.{name}")));
                     let expression = match (indexed, named) {
+                        (Some(indexed), Some((_, named))) if indexed.1 == named => Some(indexed),
                         (Some(_), Some(_)) => {
                             losses.push(
                                 crate::loss::FreecadLossCode::SketchConstraintBindingConflict.note(
@@ -2941,7 +2960,7 @@ fn parse_constraints(
 /// The locus a stored operand names, where the entity it names is in `entities`.
 fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<SketchLocus> {
     match target {
-        OperandTarget::Locus(locus) => Some(copy_constraint_locus(locus)),
+        OperandTarget::Locus(locus) => Some(locus.clone()),
         OperandTarget::Frame(principal) => {
             let suffix = match principal {
                 PrincipalEntity::XAxis => ":reference-horizontal-axis",
@@ -3377,25 +3396,6 @@ fn resolve_operand(
         return Ok(None);
     };
     Ok(entity.geometry.locus(entity.id.clone(), position))
-}
-
-fn locus_entity(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(entity)
-        | SketchLocus::Start(entity)
-        | SketchLocus::End(entity)
-        | SketchLocus::Center(entity) => entity,
-    }
-}
-
-fn copy_constraint_locus(locus: &SketchLocus) -> SketchLocus {
-    let entity = locus_entity(locus).clone();
-    match locus {
-        SketchLocus::Entity(_) => SketchLocus::Entity(entity),
-        SketchLocus::Start(_) => SketchLocus::Start(entity),
-        SketchLocus::End(_) => SketchLocus::End(entity),
-        SketchLocus::Center(_) => SketchLocus::Center(entity),
-    }
 }
 
 fn constraint_kind(kind: i64) -> &'static str {
@@ -4266,13 +4266,38 @@ fn enumeration_label(
     Ok(selected.map(ToOwned::to_owned))
 }
 
+/// The axis that property `name` states: a vector, a frame axis, or the line
+/// that its link selects.
 fn axis_reference(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-    objects: &HashMap<&str, &ObjectRecord>,
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    references: DesignReferenceGraph<'_>,
+    edges: axis_line::Edges,
+) -> Result<Option<axis_line::ReadAxis>, CodecError> {
+    if let Some((origin, direction)) = frame_axis_reference(ctx, properties, name, references)? {
+        return Ok(Some(axis_line::ReadAxis {
+            origin,
+            direction,
+            pick: operand::ReadLinePick::None,
+        }));
+    }
+    let property = required!(property(properties, name));
+    axis_line::selected_axis(ctx, property, references, edges)
+}
+
+/// The vector or the frame axis that property `name` states.
+fn frame_axis_reference(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    name: &str,
+    references: DesignReferenceGraph<'_>,
 ) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
+    let DesignReferenceGraph {
+        objects,
+        properties_by_owner,
+        ..
+    } = references;
     if let Some(direction) = vector_property(ctx, properties, name)? {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),
@@ -4768,7 +4793,7 @@ pub(crate) fn hide_intermediate_bodies(
     ir: &mut cadmpeg_ir::CadIr,
     intermediate: &[IntermediatePayload<'_>],
 ) {
-    let hidden = crate::gui::select_shape_bodies(
+    let hidden = crate::gui::shape_index::select_shape_bodies(
         ir,
         intermediate
             .iter()

@@ -9,6 +9,7 @@ use cadmpeg_ir::design::selection::Picks;
 
 use super::super::dressup::{dressed, unread};
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
+use crate::resolved_features::profiles::ExactProfiles;
 
 #[test]
 fn a_modeled_thread_states_its_helical_form_and_leaves_its_operands_unread() {
@@ -193,7 +194,6 @@ fn a_feature_of_the_sources_own_form_states_its_family_and_kind() {
 fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     use crate::carchive::reader::WalkedEntity;
     use crate::records::FeatureInputBodySelection;
-    use crate::resolved_features::profiles::ExactProfiles;
     use crate::resolved_features::terminations::CombineSelection;
 
     let ir = part_with_history(
@@ -286,7 +286,6 @@ fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
 #[test]
 fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     use crate::carchive::reader::WalkedEntity;
-    use crate::resolved_features::profiles::ExactProfiles;
     use crate::resolved_features::terminations::CombineSelection;
 
     let ir = part_with_history(
@@ -349,7 +348,6 @@ fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
 fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     use crate::design_v11::native_values;
     use crate::loss::SldprtLossCode;
-    use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::options::{Thickness, WallSide};
 
     let ir = part_with_history(
@@ -425,7 +423,6 @@ fn a_body_split_names_its_tools_and_its_bodies() {
     use crate::carchive::reader::WalkedEntity;
     use crate::carchive::references::ReferenceList;
     use crate::loss::SldprtLossCode;
-    use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::ops::body::{Kept, PieceForm, SplitMode, SplitTool};
 
     let ir = part_with_history(
@@ -505,7 +502,6 @@ fn a_body_split_names_its_tools_and_its_bodies() {
 fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     use crate::carchive::reader::MeshSource;
     use crate::loss::SldprtLossCode;
-    use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 
     let ir = part_with_history(
@@ -550,4 +546,96 @@ fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     assert!(matches!(source("Sub2"), Picks::Unread));
     let native = SldprtLossCode::DesignOperandNative.kind();
     assert!(typed.operations.iter().all(|note| note.code != native));
+}
+
+/// The operation of a combine whose record has the attribute text `stated`
+/// and whose object ends with `word`.
+fn combine_operation(stated: &str, word: Option<u32>) -> Option<BooleanOp> {
+    let history =
+        format!(r#"<Keywords Name="Part"><Feature Name="Combine1" id="9"{stated}/></Keywords>"#);
+    let ir = part_with_history(history.as_bytes(), &[("moCombineBodies_c", "Combine1", 9)]);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Combine1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let mut exact = ExactProfiles::default();
+    exact.insert_combine_words(&lane.id, word.map(|word| (at, word)).into_iter().collect());
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Combine1");
+    let Operation::Combine(combine) = &feature.definition.operation else {
+        panic!("expected combine")
+    };
+    combine.op.clone()
+}
+
+#[test]
+fn the_closing_word_of_a_combine_states_its_operation() {
+    assert_eq!(combine_operation("", Some(0)), Some(BooleanOp::Join));
+    assert_eq!(combine_operation("", Some(1)), Some(BooleanOp::Cut));
+    assert_eq!(combine_operation("", Some(2)), None);
+    assert_eq!(combine_operation("", None), None);
+}
+
+#[test]
+fn an_operation_attribute_goes_before_the_closing_word() {
+    let stated = r#" Operation="Intersect""#;
+    assert_eq!(
+        combine_operation(stated, Some(1)),
+        Some(BooleanOp::Intersect)
+    );
+}
+
+/// The reversal flag of a surface extrude turns its direction, as that of a
+/// boss does.
+#[test]
+fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
+    use crate::resolved_features::extrusion_start::StartCondition;
+    use crate::resolved_features::terminations::{EndSpec, Termination};
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Surface1" id="9"/></Keywords>"#,
+        &[("moExtruRefSurface_c", "Surface1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let spec = EndSpec {
+        outside: false,
+        start: Some(StartCondition::ProfilePlane),
+        termination: Some(Termination::ThroughAll),
+        reversed: Some(true),
+        travel: None,
+        start_offset: None,
+        start_face: None,
+        start_entity: None,
+        second: None,
+    };
+    let record = native.feature_histories[0].features[0].id.clone();
+    objects.end_specs.insert(record, spec);
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Surface1");
+    let Operation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("expected extrude")
+    };
+    assert!(matches!(&extrude.span, Some(Span::Between { end, .. }) if **end == Limit::ThroughAll));
+    assert!(matches!(
+        &extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        })
+    ));
+    assert!(!unread(feature, &typed).contains("the side of a reversed cut"));
 }

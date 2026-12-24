@@ -374,7 +374,7 @@ fn missing_metadata_does_not_infer_an_external_transform_from_record_shape() {
         }
         zip.start_file(
             name,
-            crate::zip_write::file_options(zip::CompressionMethod::Stored),
+            cadmpeg_container::member_options(zip::CompressionMethod::Stored),
         )
         .unwrap();
         let mut bytes = Vec::new();
@@ -662,5 +662,35 @@ fn leading_source_placement_admits_control_one_with_a_local_matrix() {
         let frame = leading_source_frame(role, true, source, local, control);
         assert_eq!(frame.len(), length);
         assert_exact_placement(frame, local, role);
+    }
+}
+
+/// The control word states the grounding in each attributed form, and the
+/// ordinal after it numbers the occurrence.
+#[test]
+fn attributed_placements_state_grounding_and_ordinal() {
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let identity = super::super::IDENTITY_ROWS;
+    let mut frames = Vec::new();
+    for properties in [false, true] {
+        for local in [None, Some(identity)] {
+            frames.push((
+                crate::test_support::legacy_attributed_external_placement(role, properties, local),
+                false,
+            ));
+            for source in [None, Some(identity)] {
+                for control in [0_u16, 1] {
+                    frames.push((
+                        leading_source_frame(role, properties, source, local, control),
+                        control == 1,
+                    ));
+                }
+            }
+        }
+    }
+    for (frame, grounded) in frames {
+        let details = super::super::legacy_external_placement_details(&frame).unwrap();
+        assert_eq!(details.grounded_to_parent, Some(grounded));
+        assert_eq!(details.ordinal, 2);
     }
 }

@@ -24,10 +24,13 @@ use cadmpeg_core::decode::{DecodeContext, View};
 mod tests;
 
 pub(crate) mod declaration;
+mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod word;
+
+use layered_map::LayeredMap;
 
 /// The first map index that a class tag states in its long form.
 const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
@@ -85,12 +88,18 @@ pub(crate) struct Walk {
     pub(crate) contexts: Vec<reader::WalkedContext>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
+    /// The name of each flat pattern read and the list of its fixed face.
+    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    /// The sketch lines that references name and hold.
+    pub(crate) lines: Vec<reader::WalkedLine>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    /// Where the closing word of each combine stands, and that word.
+    pub(crate) combine_words: Vec<(usize, u32)>,
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -98,6 +107,8 @@ pub(crate) struct Walk {
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
+    /// Where the start type of each `moFromEndSpec_c` object read stands, and that type.
+    pub(crate) start_types: Vec<(usize, u32)>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -234,6 +245,9 @@ pub(crate) struct PatternSeeds {
     pub(crate) axis_reference: Option<usize>,
     /// What the axis reference names.
     pub(crate) axis_entity: Option<reader::WalkedEntity>,
+    /// What the direction references of a linear pattern name, first and second
+    /// direction.
+    pub(crate) directions: [Option<reader::WalkedEntity>; 2],
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
@@ -245,8 +259,8 @@ pub(crate) struct PatternSeeds {
 /// The seeds of `lists`, named through `positions` and `names`.
 fn pattern_seeds(
     lists: &[reader::PatternSeedList],
-    positions: &HashMap<u32, usize>,
-    names: &HashMap<usize, String>,
+    positions: &LayeredMap<u32, usize>,
+    names: &LayeredMap<usize, String>,
 ) -> Vec<PatternSeeds> {
     lists
         .iter()
@@ -269,6 +283,7 @@ fn pattern_seeds(
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
             axis_entity: list.axis_entity.clone(),
+            directions: list.directions.clone(),
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
@@ -291,7 +306,7 @@ pub(crate) struct SketchProfile {
 /// The profile bodies of `bodies` whose holding object was read to its end.
 fn sketch_profiles(
     bodies: &[reader::ProfileBody],
-    ends: &HashMap<usize, usize>,
+    ends: &LayeredMap<usize, usize>,
 ) -> Vec<SketchProfile> {
     bodies
         .iter()
@@ -464,12 +479,16 @@ fn read<'b>(
         entities: r.entity_reads,
         contexts: r.contexts,
         threads: r.threads,
+        flat_faces: r.flat_faces,
+        lines: r.lines,
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
+        combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
         mirrors: r.mirrors,
         starts: r.starts,
+        start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,
@@ -481,7 +500,7 @@ fn read<'b>(
         base_bodies: r.base_bodies,
         marks: r.marks,
         jumped: r.jumped,
-        native_body_lists: r.native_body_lists.into_map(),
+        native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,

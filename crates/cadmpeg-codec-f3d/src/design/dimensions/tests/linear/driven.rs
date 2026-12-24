@@ -6,12 +6,12 @@ use super::{
     exact_pair, ExactPair, Point2, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::design::dimensions::TypedFrameConflicts;
-use crate::design::sketches::SketchLocus;
 use crate::design::test_support::typed_annotation_of;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 /// The 129-byte linear measurement, then the text frame's style byte, four
 /// style values, its byte and its zero byte.
@@ -122,7 +122,7 @@ fn a_driven_parameter_makes_its_constraint_driven() {
         .clone()
         .with_flags(crate::records::parameters::DesignParameterFlags {
             driven: true,
-            favorite: false,
+            ..Default::default()
         })
         .unwrap();
     let driven_constraints = project_dimension_constraints(
@@ -280,7 +280,7 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
         .clone()
         .with_flags(crate::records::parameters::DesignParameterFlags {
             driven: true,
-            favorite: false,
+            ..Default::default()
         })
         .unwrap();
     let measurement =
@@ -352,7 +352,7 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
         .clone()
         .with_flags(crate::records::parameters::DesignParameterFlags {
             driven: true,
-            favorite: false,
+            ..Default::default()
         })
         .unwrap();
     // Move the second point so the solved distance is 2.5 mm while the raw

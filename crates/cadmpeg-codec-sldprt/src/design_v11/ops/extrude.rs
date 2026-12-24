@@ -22,7 +22,6 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;
-use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::offset_witness;
 use super::picks::{coincident, named, text};
@@ -33,7 +32,9 @@ use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
 use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
-use crate::history::literals::{parse_angle_rad, parse_vector3, valid_direction};
+use crate::history::literals::{
+    parse_angle_rad, parse_dimension_length_mm, parse_vector3, valid_direction,
+};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
@@ -241,6 +242,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                     } | Termination::Plane {
                         condition: FaceCondition::ToFace,
                         ..
+                    } | Termination::Body {
+                        condition: FaceCondition::ToFace,
+                        ..
                     }
                 )
                 | (
@@ -249,6 +253,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                         condition: FaceCondition::OffsetFromFace,
                         ..
                     } | Termination::Plane {
+                        condition: FaceCondition::OffsetFromFace,
+                        ..
+                    } | Termination::Body {
                         condition: FaceCondition::OffsetFromFace,
                         ..
                     }
@@ -368,6 +375,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     if stored.is_none()
         && spec.is_some_and(|spec| spec.reversed == Some(true))
         && !matches!(op, Some(BooleanOp::Join))
+        && !sheet
         && sided
         && !cut
     {
@@ -375,8 +383,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let cuts_outside =
         spec.is_some_and(|spec| spec.outside) && matches!(op, Some(BooleanOp::Cut)) && !sheet;
-    let reversed =
-        spec.is_some_and(|spec| spec.reversed == Some(true)) && matches!(op, Some(BooleanOp::Join));
+    let reversed = spec.is_some_and(|spec| spec.reversed == Some(true))
+        && (sheet || matches!(op, Some(BooleanOp::Join)));
     let direction = if let Some(value) = record.properties.get("Direction") {
         match parse_vector3(value)
             .filter(|direction| valid_direction(*direction))
@@ -530,7 +538,12 @@ impl Reader<'_> {
             let length = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2]).sqrt();
             (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine > 0.0)
         });
-        let Some(along) = along else {
+        // An offset of zero starts on the profile plane on either side.
+        let zero = self.record.parameters.get(offset.dimension.as_str());
+        let zero = zero
+            .and_then(|text| parse_dimension_length_mm(text))
+            .is_some_and(|size| size.get() == 0.0);
+        let Some(along) = along.or(zero.then_some(true)) else {
             self.unread("the side of the profile plane where an extrude starts");
             return None;
         };
@@ -865,7 +878,7 @@ impl Reader<'_> {
             spec.and_then(|spec| spec.start),
             Some(StartCondition::Offset | StartCondition::Unresolved)
         );
-        if unplaced || suppressed(self.feature) {
+        if unplaced || self.feature.is_suppressed() {
             return None;
         }
         let op = context.read.extrusion_operation(self.record);
@@ -1025,6 +1038,10 @@ impl Reader<'_> {
                                     condition: FaceCondition::OffsetFromFace,
                                     ..
                                 }
+                                | Termination::Body {
+                                    condition: FaceCondition::OffsetFromFace,
+                                    ..
+                                }
                         )
                     );
                     let start = self.end(second, 1, !sized, native_options);
@@ -1091,7 +1108,9 @@ impl Reader<'_> {
             Termination::Symmetric
             | Termination::ThroughAllBoth
             | Termination::BlindTwoDirections { .. } => return None,
-            Termination::Plane { condition, .. } | Termination::Face { condition, .. } => condition,
+            Termination::Plane { condition, .. }
+            | Termination::Face { condition, .. }
+            | Termination::Body { condition, .. } => condition,
         };
         if *condition == FaceCondition::OffsetFromFace {
             let offset = self
@@ -1123,6 +1142,20 @@ impl Reader<'_> {
                     None => self.unread_picks(ENDS_AT),
                 };
                 return Some(Limit::ToPlane(coincident(reference)));
+            }
+            Termination::Body { list, .. } => {
+                if *condition == FaceCondition::ToFace {
+                    // The end spec keeps a depth that the end does not use.
+                    let depth = DEPTHS[side].into_iter().find_map(|name| {
+                        self.kept(name, &LENGTH, Length::new, NativeOption::Length)
+                    });
+                    native_options.extend(depth);
+                }
+                let body = self.entity(&WalkedEntity::Body(Some(list.clone())));
+                match named(std::iter::once(body)) {
+                    Some(picks) => self.selection(picks),
+                    None => self.unread_picks(ENDS_AT),
+                }
             }
             _ => return None,
         };

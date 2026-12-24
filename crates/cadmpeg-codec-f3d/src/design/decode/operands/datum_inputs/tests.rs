@@ -160,7 +160,7 @@ fn axis_input(
         type_row(&meta, 1, POINT_DATA_TYPE_GUID, POINT),
     ];
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(&bulk, stored).unwrap();
     zip.write_all(&bytes).unwrap();

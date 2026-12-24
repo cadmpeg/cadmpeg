@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Labeled (renamed) parameter-scope tails in the plain 78- and 77-byte forms
-//! and the typed form, and the state bytes and lane flags of each form.
+//! Labeled (renamed) parameter-scope tails in the plain forms and the typed
+//! form, and the state bytes and lane flags of each form.
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
@@ -11,8 +11,19 @@ use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
 
 const LABEL: &str = "Renamed";
 
-struct PlainTail {
-    label: &'static str,
+/// The reference slot after the first tail reference.
+#[derive(Clone, Copy)]
+enum Slot {
+    Omitted,
+    Null,
+    Reference(u32),
+}
+
+struct PlainTail<'a> {
+    kind: &'static str,
+    label: &'a str,
+    slot: Slot,
+    second_epoch: bool,
     long_form: bool,
     references: [u32; 3],
     epochs: (u32, u32),
@@ -21,10 +32,13 @@ struct PlainTail {
     previous: u32,
 }
 
-impl Default for PlainTail {
+impl Default for PlainTail<'_> {
     fn default() -> Self {
         Self {
+            kind: "Draft",
             label: LABEL,
+            slot: Slot::Null,
+            second_epoch: true,
             long_form: true,
             references: [334, 333, 332],
             epochs: (252, 252),
@@ -35,9 +49,9 @@ impl Default for PlainTail {
     }
 }
 
-/// A Draft scope with current state 7 and a plain tail, labeled unless the
+/// A scope with current state 7 and a plain tail, labeled unless the
 /// label is empty; returns the frame and the end of the feature-family name.
-fn plain_labeled_frame(tail: &PlainTail) -> (Vec<u8>, usize) {
+fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"378");
@@ -48,7 +62,7 @@ fn plain_labeled_frame(tail: &PlainTail) -> (Vec<u8>, usize) {
     // control character, so the reference table reads as no family name.
     push_reference_u64(&mut bytes, 0x100);
     bytes.extend_from_slice(&7u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Draft");
+    lp_utf16(&mut bytes, tail.kind);
     let kind_end = bytes.len();
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
@@ -56,11 +70,17 @@ fn plain_labeled_frame(tail: &PlainTail) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&tail.state);
     push_reference_u64(&mut bytes, u64::from(tail.references[0]));
-    bytes.push(0);
+    match tail.slot {
+        Slot::Omitted => {}
+        Slot::Null => bytes.push(0),
+        Slot::Reference(record) => push_reference_u64(&mut bytes, u64::from(record)),
+    }
     bytes.extend_from_slice(&tail.previous.to_le_bytes());
     bytes.extend_from_slice(&tail.epochs.0.to_le_bytes());
     bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&tail.epochs.1.to_le_bytes());
+    if tail.second_epoch {
+        bytes.extend_from_slice(&tail.epochs.1.to_le_bytes());
+    }
     push_reference_u64(&mut bytes, u64::from(tail.references[1]));
     if tail.long_form {
         bytes.push(1);
@@ -78,14 +98,11 @@ fn parse_plain(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignPar
     crate::design::test_support::parse_scope_record(bytes, 12, "378", 0)
 }
 
-fn assert_labeled_with_previous(tail: &PlainTail) {
+fn assert_labeled_with_previous(tail: &PlainTail<'_>) {
     let (bytes, kind_end) = plain_labeled_frame(tail);
     let scope = parse_plain(&bytes).expect("labeled scope");
-    assert_eq!(
-        scope.kind(),
-        crate::records::feature::scope::DesignFeatureKind::Draft
-    );
-    assert_eq!(scope.label.as_ref().unwrap().value, LABEL);
+    assert_eq!(scope.kind().as_str(), tail.kind);
+    assert_eq!(scope.label.as_ref().unwrap().value, tail.label);
     assert_eq!(
         scope.label.as_ref().unwrap().offset,
         u64_from_index(kind_end + 12)
@@ -95,9 +112,14 @@ fn assert_labeled_with_previous(tail: &PlainTail) {
         scope.previous_history_state_id(),
         Some(i64::from(tail.previous))
     );
+    let slot = match tail.slot {
+        Slot::Omitted => 0,
+        Slot::Null => 1,
+        Slot::Reference(_) => 11,
+    };
     assert_eq!(
         scope.previous_history_state_id_offset(),
-        Some(u64_from_index(kind_end + 31 + 2 * LABEL.len()))
+        Some(u64_from_index(kind_end + 30 + slot + 2 * tail.label.len()))
     );
     let wire = json::to_value(&scope).unwrap();
     assert_eq!(
@@ -117,6 +139,101 @@ fn labeled_77_byte_tail_reads_its_preceding_state() {
         long_form: false,
         ..PlainTail::default()
     });
+}
+
+#[test]
+fn labeled_87_and_88_byte_tails_read_their_preceding_state_after_the_slot_reference() {
+    for kind in ["Draft", "Extrude", "Combine"] {
+        for (long_form, length) in [(false, 87), (true, 88)] {
+            let tail = PlainTail {
+                kind,
+                long_form,
+                slot: Slot::Reference(56),
+                flags: (1, 0),
+                state: [0, 1, 0],
+                ..PlainTail::default()
+            };
+            let (bytes, kind_end) = plain_labeled_frame(&tail);
+            assert_eq!(bytes.len() - 11 - kind_end, length + 2 * LABEL.len());
+            assert_labeled_with_previous(&tail);
+            let flags = parse_plain(&bytes).unwrap().tail_flags.unwrap();
+            assert_eq!(flags.suppression, [false, true]);
+            assert!(flags.no_result && !flags.rolled_back);
+        }
+    }
+}
+
+#[test]
+fn labeled_72_and_76_byte_tails_read_their_preceding_state_without_a_slot() {
+    for (second_epoch, length) in [(false, 72), (true, 76)] {
+        let tail = PlainTail {
+            kind: "RemoveBody",
+            long_form: false,
+            slot: Slot::Omitted,
+            second_epoch,
+            ..PlainTail::default()
+        };
+        let (bytes, kind_end) = plain_labeled_frame(&tail);
+        assert_eq!(bytes.len() - 11 - kind_end, length + 2 * LABEL.len());
+        assert_labeled_with_previous(&tail);
+    }
+}
+
+/// The plain tail forms: the length without a label, the reference slot, the
+/// second evaluation epoch and the byte before the flags.
+const PLAIN_FORMS: [(usize, Slot, bool, bool); 6] = [
+    (72, Slot::Omitted, false, false),
+    (76, Slot::Omitted, true, false),
+    (77, Slot::Null, true, false),
+    (78, Slot::Null, true, true),
+    (87, Slot::Reference(56), true, false),
+    (88, Slot::Reference(56), true, true),
+];
+
+#[test]
+fn each_plain_tail_form_reads_a_label_of_256_code_units() {
+    let label = "x".repeat(256);
+    for kind in ["Draft", "Combine"] {
+        for (length, slot, second_epoch, long_form) in PLAIN_FORMS {
+            let tail = PlainTail {
+                kind,
+                label: &label,
+                slot,
+                second_epoch,
+                long_form,
+                ..PlainTail::default()
+            };
+            let (bytes, kind_end) = plain_labeled_frame(&tail);
+            assert_eq!(bytes.len() - 11 - kind_end, length + 512);
+            assert_labeled_with_previous(&tail);
+        }
+    }
+}
+
+/// A short label can give a tail the length of a tail without a label.
+#[test]
+fn a_labeled_tail_with_the_length_of_a_fixed_tail_reads_its_label() {
+    for (length, slot, second_epoch, long_form) in PLAIN_FORMS {
+        for fixed in [76, 78, 82, 87, 88, 104, 110_usize] {
+            let Some(label_bytes) = fixed
+                .checked_sub(length)
+                .filter(|bytes| *bytes > 0 && bytes.is_multiple_of(2))
+            else {
+                continue;
+            };
+            let label = "x".repeat(label_bytes / 2);
+            let tail = PlainTail {
+                label: &label,
+                slot,
+                second_epoch,
+                long_form,
+                ..PlainTail::default()
+            };
+            let (bytes, kind_end) = plain_labeled_frame(&tail);
+            assert_eq!(bytes.len() - 11 - kind_end, fixed);
+            assert_labeled_with_previous(&tail);
+        }
+    }
 }
 
 #[test]

@@ -56,8 +56,8 @@ pub(crate) enum StepLossCode {
     ImplementationLevelUnverified,
     /// Header metadata deviates from the format without preventing decoding.
     HeaderMetadataNoncanonical,
-    /// A header string attribute omits the control characters that its
-    /// escapes encode.
+    /// A source attribute omits the control characters that the escapes of its
+    /// string encode.
     HeaderControlsOmitted,
     /// The declared `FILE_SCHEMA` identifier satisfies no declared dialect.
     SourceDialectUnverified,
@@ -273,7 +273,7 @@ pub(crate) enum StepLossCode {
     TopologyMetadataNotRepresented,
     /// Subdivision surfaces were omitted.
     SubdOmitted,
-    /// Parametric or design records were not represented.
+    /// Design features other than joints were not represented.
     ParametricDesignRecordsOmitted,
     /// Drawing records were not written.
     DrawingPresentationRecordsOmitted,
@@ -297,6 +297,9 @@ pub(crate) enum StepLossCode {
     OccurrenceMetadataOmitted,
     /// A suppressed occurrence cannot be represented in STEP.
     OccurrenceSuppressedOmitted,
+    /// An occurrence that a rolled-back feature creates cannot be represented
+    /// in STEP.
+    OccurrenceRolledBackOmitted,
     /// An instance that shows its own bodies or nested placements was
     /// written as an occurrence of a product definition of its own.
     InstanceDefinitionSplit,
@@ -381,6 +384,9 @@ pub(crate) enum StepLossCode {
     FaceOmittedUnclassifiedLoop,
     /// A face has no writable bounds.
     FaceNoWritableBounds,
+    /// A face without bounds was written as a member of a geometric set, whose
+    /// normal is opposite to that of the face.
+    FaceNormalNotWritten,
     /// A face was omitted because one of its bounds could not be written.
     FaceIncompleteBounds,
     /// A face was omitted because each of its loops runs one seam edge out
@@ -665,6 +671,7 @@ impl StepLossCode {
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
             Self::OccurrenceMetadataOmitted => "occurrence.metadata-omitted",
             Self::OccurrenceSuppressedOmitted => "occurrence.suppressed-omitted",
+            Self::OccurrenceRolledBackOmitted => "occurrence.rolled-back-omitted",
             Self::InstanceDefinitionSplit => "product.instance-definition-split",
             Self::InstancePathUnresolved => "product.instance-path-unresolved",
             Self::InstancePrototypeBodiesOmitted => "product.instance-prototype-bodies-omitted",
@@ -703,6 +710,7 @@ impl StepLossCode {
             Self::FaceOmittedInnerLoop => "topology.face-omitted-inner-loop",
             Self::FaceOmittedUnclassifiedLoop => "topology.face-omitted-unclassified-loop",
             Self::FaceNoWritableBounds => "topology.face-no-writable-bounds",
+            Self::FaceNormalNotWritten => "topology.face-normal-not-written",
             Self::FaceIncompleteBounds => "topology.face-incomplete-bounds",
             Self::FaceZeroAreaOmitted => "topology.face-zero-area-omitted",
             Self::FaceImplicitOuterBoundUnwritable => {
@@ -930,6 +938,7 @@ impl StepLossCode {
             | Self::FaceNoWritableBounds
             | Self::FaceIncompleteBounds
             | Self::FaceZeroAreaOmitted
+            | Self::FaceNormalNotWritten
             | Self::FaceImplicitOuterBoundUnwritable
             | Self::LoopRecordMissing
             | Self::LoopVertexMissing
@@ -987,6 +996,7 @@ impl StepLossCode {
             | Self::BodyConflictingMappedPlacements
             | Self::AssemblyOccurrenceOmittedNoParentProduct
             | Self::OccurrenceSuppressedOmitted
+            | Self::OccurrenceRolledBackOmitted
             | Self::InstancePathUnresolved
             | Self::AssemblyJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::NoExportableSolids => LossTaxonomy::NoExportableSolids,
@@ -1231,6 +1241,7 @@ mod tests {
                 "occurrence.no-writable-product",
                 "occurrence.metadata-omitted",
                 "occurrence.suppressed-omitted",
+                "occurrence.rolled-back-omitted",
                 "product.instance-definition-split",
                 "product.instance-path-unresolved",
                 "product.instance-prototype-bodies-omitted",
@@ -1267,6 +1278,7 @@ mod tests {
                 "topology.face-omitted-inner-loop",
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
+                "topology.face-normal-not-written",
                 "topology.face-incomplete-bounds",
                 "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",

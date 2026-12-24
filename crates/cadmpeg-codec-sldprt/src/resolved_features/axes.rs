@@ -305,111 +305,6 @@ pub(super) fn circular_pattern_axes(
     axes
 }
 
-pub(super) fn line_reference_direction(payload: &[u8], class_offset: u64) -> Option<UnitVector3> {
-    let class_offset = usize::try_from(class_offset).ok()?;
-    let direction_at = |offset: usize| {
-        square_sum_unit_direction([
-            View::f64_le_at(payload, offset)?,
-            View::f64_le_at(payload, offset + 8)?,
-            View::f64_le_at(payload, offset + 16)?,
-        ])
-    };
-    let mut directions = Vec::new();
-    if payload.get(class_offset + 136..class_offset + 144)
-        == Some(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff])
-        && payload.get(class_offset + 148..class_offset + 152) == Some(&[0xf8, 0x2a, 0, 0])
-    {
-        if let Some(direction) = direction_at(class_offset + 200) {
-            directions.push(direction);
-        }
-    }
-    if payload.get(class_offset + 144..class_offset + 156)
-        == Some(&[
-            0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
-        ])
-        && payload.get(class_offset + 160..class_offset + 164) == Some(&[0xf8, 0x2a, 0, 0])
-    {
-        if let Some(direction) = direction_at(class_offset + 220) {
-            directions.push(direction);
-        }
-    }
-    // Both declared layouts are evaluated before selecting the direction so
-    // a future overlapping layout cannot win merely by branch order.
-    directions.dedup();
-    let [direction] = directions.as_slice() else {
-        return None;
-    };
-    Some(*direction)
-}
-
-pub(super) fn declared_line_reference_directions(
-    payload: &[u8],
-    class_offset: u64,
-    object_end: usize,
-) -> Vec<UnitVector3> {
-    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-
-    let Ok(class_offset) = usize::try_from(class_offset) else {
-        return Vec::new();
-    };
-    let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
-    else {
-        return Vec::new();
-    };
-    let mut directions = Vec::new();
-    if let Some(direction) = line_reference_direction(&payload[..end], u64_from_index(class_offset))
-    {
-        directions.push(direction);
-    }
-    let Some(final_handle) = end
-        .checked_sub(88)
-        .filter(|final_handle| *final_handle >= class_offset)
-    else {
-        return directions;
-    };
-    for handle in class_offset..=final_handle {
-        if payload.get(handle..handle + HANDLES.len()) != Some(HANDLES.as_slice()) {
-            continue;
-        }
-        let scalar = |relative: usize| {
-            let offset = handle.checked_add(relative)?;
-            let value = View::f64_le_at(payload, offset)?;
-            value.is_finite().then_some(value)
-        };
-        let direction_at = |relative: usize| {
-            square_sum_unit_direction([
-                View::f64_le_at(payload, handle.checked_add(relative)?)?,
-                View::f64_le_at(payload, handle.checked_add(relative + 8)?)?,
-                View::f64_le_at(payload, handle.checked_add(relative + 16)?)?,
-            ])
-        };
-        let versioned = payload.get(handle + 8..handle + 12) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle + 12).is_some_and(|version| version != 0);
-        let compact_long_form = (payload.get(handle + 88..handle + 104) == Some(&[0; 16])
-            && payload.get(handle + 104..handle + 112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && payload.get(handle + 112..handle + 136) == Some(&[0; 24]))
-            || (payload.get(handle + 104..handle + 112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                && payload.get(handle + 112..handle + 124) == Some(&[0; 12]));
-        let candidate = if versioned
-            && !compact_long_form
-            && payload.get(handle + 16..handle + 32) == Some(&[0; 16])
-            && (32..88)
-                .step_by(8)
-                .all(|relative| scalar(relative).is_some())
-        {
-            direction_at(64)
-        } else {
-            None
-        };
-        if let Some(candidate) = candidate {
-            if !directions.contains(&candidate) {
-                directions.push(candidate);
-            }
-        }
-    }
-    directions
-}
-
 pub(super) fn linear_pattern_display_directions(
     payload: &[u8],
     object_start: usize,
@@ -503,188 +398,6 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
         crate::history::literals::parse_positive_dimension_length_mm(text)?,
     );
     Some(TypedRun { count, spacing })
-}
-
-pub(super) fn compact_line_reference_directions(
-    payload: &[u8],
-    object_start: usize,
-    object_end: usize,
-    excluded_handles: &[usize],
-) -> Vec<UnitVector3> {
-    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
-    else {
-        return Vec::new();
-    };
-    let Some(final_handle) = end.checked_sub(80).filter(|end| *end >= object_start) else {
-        return Vec::new();
-    };
-    let mut unique_directions = Vec::new();
-    for handle in object_start..=final_handle {
-        if excluded_handles.contains(&handle) {
-            continue;
-        }
-        let Some(record) = payload.get(handle..end) else {
-            continue;
-        };
-        let Some(version) = View::u32_le_at(record, 12) else {
-            continue;
-        };
-        if record[..8] != HANDLES || record[8..12] != [0; 4] {
-            continue;
-        }
-        let direction_at = |offset: usize| {
-            square_sum_unit_direction([
-                View::f64_le_at(record, offset)?,
-                View::f64_le_at(record, offset + 8)?,
-                View::f64_le_at(record, offset + 16)?,
-            ])
-        };
-        let mut directions = Vec::new();
-        let tagged_token = |offset: usize| {
-            record
-                .get(offset..offset + 2)
-                .and_then(|bytes| View::u16_le_at(bytes, 0))
-                .is_some_and(is_class_token)
-        };
-        if version == 0 {
-            let unshifted_termination = record.get(88..104) == Some(&[0; 16])
-                && record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                && record.get(112..136) == Some(&[0; 24]);
-            if record.get(16..32) == Some(&[0; 16]) && unshifted_termination {
-                directions.extend(direction_at(64));
-            }
-            let terminated =
-                record.get(80..84) == Some(&[0; 4]) && (tagged_token(84) || record.len() == 84);
-            if record.get(16..24) == Some(&[0; 8]) && terminated {
-                directions.extend(direction_at(56));
-            }
-            directions.dedup();
-            if directions.len() == 1 {
-                let candidate = directions[0];
-                if !unique_directions.contains(&candidate) {
-                    unique_directions.push(candidate);
-                }
-            }
-            continue;
-        }
-        let shifted_nine_scalar_trailer = record.get(96..104) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && record.get(104..116) == Some(&[0; 12])
-            && tagged_token(116)
-            && record.get(118..134) == Some(&[0; 16])
-            && record.get(134..136) == Some(&[0xff; 2]);
-        if record.get(16..24) == Some(&[0; 8]) && shifted_nine_scalar_trailer {
-            if let Some(direction) = direction_at(72) {
-                directions.push(direction);
-            }
-        }
-        let shifted_seven_scalar_trailer = (record.get(80..116) == Some(&[0; 36])
-            && tagged_token(116)
-            && record.get(118..134) == Some(&[0; 16])
-            && record.get(134..136) == Some(&[0xff; 2]))
-            || (record.get(80..88) == Some(&[0; 8])
-                && record
-                    .get(88..96)
-                    .and_then(|bytes| {
-                        Some([View::u32_le_at(bytes, 0)?, View::u32_le_at(bytes, 4)?])
-                    })
-                    .is_some_and(|values| values.into_iter().all(|value| value != 0)));
-        if record.get(16..24) == Some(&[0; 8]) && shifted_seven_scalar_trailer {
-            if let Some(direction) = direction_at(56) {
-                directions.push(direction);
-            }
-        }
-        let tagged_trailer = record.get(88..104) == Some(&[0; 16])
-            && ((record.get(104..124) == Some(&[0; 20])
-                && tagged_token(124)
-                && record.get(126..142) == Some(&[0; 16])
-                && record.get(142..144) == Some(&[0xff; 2]))
-                || (record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                    && record.get(112..122) == Some(&[0; 10])
-                    && tagged_token(122)
-                    && record.get(124..140) == Some(&[0; 16])
-                    && record.get(140..142) == Some(&[0xff; 2]))
-                || (record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                    && record.get(112..124) == Some(&[0; 12])
-                    && tagged_token(124)
-                    && record.get(126..142) == Some(&[0; 16])
-                    && record.get(142..144) == Some(&[0xff; 2])));
-        if directions.is_empty() && record.get(16..32) == Some(&[0; 16]) && tagged_trailer {
-            if let Some(direction) = direction_at(64) {
-                directions.push(direction);
-            }
-        }
-        let seven_scalar_trailer = record.get(88..96).is_some_and(|bytes| bytes != [0; 8])
-            || (record.get(88..122) == Some(&[0; 34])
-                && tagged_token(122)
-                && record.get(124..140) == Some(&[0; 16])
-                && record.get(140..142) == Some(&[0xff; 2]))
-            || (record.get(88..102) == Some(&[0; 14])
-                && record.get(102..110) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-                && record.get(110..122) == Some(&[0; 12])
-                && tagged_token(122)
-                && record.get(124..140) == Some(&[0; 16])
-                && record.get(140..142) == Some(&[0xff; 2]));
-        if directions.is_empty() && record.get(16..32) == Some(&[0; 16]) && seven_scalar_trailer {
-            if let Some(direction) = direction_at(64) {
-                directions.push(direction);
-            }
-        }
-        if directions.is_empty()
-            && record.get(16..32) == Some(&[0; 16])
-            && record.get(88..104) == Some(&[0; 16])
-            && record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && record.get(112..136) == Some(&[0; 24])
-        {
-            if let Some(direction) = direction_at(64) {
-                directions.push(direction);
-            }
-        }
-        if directions.is_empty()
-            && record.get(16..32) == Some(&[0; 16])
-            && record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
-            && (record.get(112..128) == Some(&[0; 16])
-                || record.get(112..126).is_some_and(|tail| {
-                    tail[..12] == [0; 12] && View::u16_le_at(tail, 12).is_some_and(is_class_token)
-                }))
-        {
-            if let Some(direction) = direction_at(80) {
-                directions.push(direction);
-            }
-        }
-        // The final branch is the legacy unshifted fallback.  It is only a
-        // candidate when no versioned layout matched; otherwise its
-        // overlapping scalar window would manufacture a second width.
-        if directions.is_empty() && record.get(16..24) == Some(&[0; 8]) {
-            if record.get(80..88) == Some(&[0; 8]) {
-                let candidates = [direction_at(64), direction_at(72)]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
-                let mut distinct = Vec::new();
-                for candidate in candidates {
-                    if !distinct.contains(&candidate) {
-                        distinct.push(candidate);
-                    }
-                }
-                if let [direction] = distinct.as_slice() {
-                    directions.push(*direction);
-                }
-            } else {
-                directions.extend(direction_at(56));
-            }
-        }
-        // A record is usable only when every matching layout agrees.  Never
-        // let the order of the recognizers choose between distinct vectors.
-        directions.dedup();
-        if directions.len() == 1 {
-            let candidate = directions[0];
-            if !unique_directions.contains(&candidate) {
-                unique_directions.push(candidate);
-            }
-        }
-    }
-    unique_directions
 }
 
 /// What a revolution's `moLineRef_w` record states.
@@ -1126,6 +839,9 @@ pub(crate) struct RevolutionInput {
     /// axis reference states it.
     pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
     tails: Tails,
+    /// The axis is the first of several different sketch lines that the
+    /// references in the object of the revolution name.
+    pub(crate) first_of_several: bool,
 }
 
 /// The `moLineRef_w` records of a revolution whose words before the scalar
@@ -1149,6 +865,7 @@ impl RevolutionInput {
             self.sense = base.sense;
             self.line = base.line;
             self.axis_end = base.axis_end;
+            self.first_of_several = base.first_of_several;
         }
     }
 
@@ -1337,6 +1054,7 @@ pub(crate) fn revolution_inputs<'a>(
                 } else {
                     Tails::Absent
                 },
+                first_of_several: false,
             },
         );
     }
@@ -1344,6 +1062,91 @@ pub(crate) fn revolution_inputs<'a>(
         sources,
         inputs: stated,
     }
+}
+
+impl RevolutionInputs<'_> {
+    /// State the axis of each revolution whose records hold none that a branch
+    /// reads, from the first sketch line that a reference in its object names:
+    /// `exact` holds the lines that the archive walk read.
+    pub(crate) fn add_walked_axes(
+        &mut self,
+        histories: &[crate::records::FeatureHistory],
+        lanes: &[FeatureInputLane],
+        exact: &super::profiles::ExactProfiles,
+    ) {
+        for history in histories {
+            for feature in &history.features {
+                let turned = matches!(
+                    feature.input_class.as_deref(),
+                    Some(
+                        "moRevolution_c"
+                            | "moRevCut_c"
+                            | "moRevolutionThin_c"
+                            | "moRevCutThin_c"
+                            | "moRevolvRefSurf_c"
+                    )
+                );
+                let read = self.inputs.get(&feature.id);
+                if !turned || read.is_some_and(|input| input.axis.is_some()) {
+                    continue;
+                }
+                let mut several = false;
+                let votes = lanes.iter().filter_map(|lane| {
+                    let names = FeatureObjectNames::new(&lane.names);
+                    let start = usize::try_from(names.of(feature)?.offset).ok()?;
+                    let next = history
+                        .features
+                        .iter()
+                        .filter_map(|other| usize::try_from(names.of(other)?.offset).ok())
+                        .filter(|offset| *offset > start)
+                        .min();
+                    let end = next.unwrap_or(lane.native_payload.len());
+                    let (line, others) = exact.lines(&lane.id, &(start..end)).split_first()?;
+                    several |= others.iter().any(|other| other.held != line.held);
+                    Some((*line, turn_sense(&lane.native_payload, start, end)))
+                });
+                if let Some(input) = walked_input(votes) {
+                    let input = RevolutionInput {
+                        profile: read.and_then(|input| input.profile),
+                        first_of_several: several,
+                        ..input
+                    };
+                    self.inputs.insert(feature.id.clone(), input);
+                }
+            }
+        }
+    }
+}
+
+/// The input of a revolution about the line that every one of `votes` holds.
+fn walked_input(
+    votes: impl Iterator<Item = (crate::carchive::reader::WalkedLine, Option<TurnSense>)>,
+) -> Option<RevolutionInput> {
+    const NATIVE_TO_IR: f64 = 1000.0;
+    let votes = votes.collect::<Vec<_>>();
+    let (line, sense) = votes.first()?;
+    if votes
+        .iter()
+        .any(|(other, turned)| other.held != line.held || turned != sense)
+    {
+        return None;
+    }
+    let [length, x, y, z, along @ ..] = line.held;
+    let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        x * NATIVE_TO_IR,
+        y * NATIVE_TO_IR,
+        z * NATIVE_TO_IR,
+    ))?;
+    let direction = UnitVector3::normalized(Vector3::new(along[0], along[1], along[2]))?;
+    Some(RevolutionInput {
+        profile: None,
+        axis: Some(AxisValue { origin, direction }),
+        sense: *sense,
+        line: Some(line.slot),
+        axis_end: line_segment(origin, direction, length).map(|(_, end)| end),
+        tails: Tails::Absent,
+        first_of_several: false,
+    })
 }
 
 /// Add profile ownership and placed axes carried by revolution reference
@@ -1421,9 +1224,10 @@ pub(crate) fn enrich_history_revolution_inputs(
     if !untaken.is_empty() {
         notes.push(code.note(format!(
             "{} revolution(s) hold `moLineRef_w` records whose words before the scalar \
-             record are not read and whose tails state different axes; the axis is not \
-             taken from them and comes from the temporary-axis record or the profile \
-             sketch where either states one (sldprt-open-items.md DI-86): {untaken}.",
+             record are not read and whose tails state different axes; the axis comes from \
+             the temporary-axis record, the first sketch line that the references in the \
+             object name, or the profile sketch, where one states it (sldprt-open-items.md \
+             DI-86): {untaken}.",
             untaken.count(),
         )));
     }
@@ -2115,3 +1919,6 @@ mod axes_tests;
 
 #[cfg(test)]
 mod versioned_reference_tests;
+
+#[cfg(test)]
+mod walked_axis_tests;

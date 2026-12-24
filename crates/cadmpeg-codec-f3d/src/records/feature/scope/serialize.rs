@@ -103,6 +103,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("input_states", self.input_states);
         emit_some!("datum_inputs", self.datum_inputs);
         emit_some!("output_bodies", self.output_bodies);
+        emit_opt!("inserted_body_kind", self.inserted_body_kind);
         emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("linked_scopes", self.linked_scopes);
         emit_some!("result_sketches", self.result_sketches);
@@ -277,6 +278,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("fillet_sets", self.fillet_sets());
         emit_opt!("fixed_chamfer_parameters", self.fixed_chamfer_parameters());
         emit_opt!("chamfer_sets", self.chamfer_sets());
+        emit_opt!("chamfer_specification", self.chamfer_specification());
 
         match &self.payload {
             DesignScopePayload::Revolve(Some(value)) => {
@@ -405,6 +407,11 @@ impl Serialize for DesignParameterScope {
             emit!("derived_base_owner", derived_base_owner);
         }
         emit_opt!("derived_base_source", self.derived_base_source.as_ref());
+        emit_opt!("derived_base_run", self.derived_base_run.as_ref());
+        emit_opt!("component_item", self.component_item.as_ref());
+        if self.component_unread {
+            emit!("component_unread", self.component_unread);
+        }
         emit_opt!("hole_construction", self.hole_construction());
         emit_opt!("hole_extent", self.hole_extent());
         if let Some(sketch) = self.sketch_entity() {

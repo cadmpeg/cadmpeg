@@ -189,6 +189,51 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
         Some("moExtrusion_c")
     );
 }
+/// The archive walk reads a class token by the class map: its class of a sketch
+/// goes before the bound one. Its class of another kind of feature does not.
+#[test]
+fn a_walked_sketch_class_corrects_the_bound_one() {
+    let record = |ordinal: u32, source: &str, class: &str| {
+        let mut record = feature("sketch", Some(source), ordinal);
+        record.input_class = Some(class.into());
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "mo3DProfileFeature_c"),
+            record(1, "11", "moProfileFeature_c"),
+            record(2, "12", "moProfileFeature_c"),
+        ],
+    }];
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from([
+            (10, "moProfileFeature_c".to_owned()),
+            (11, "mo3DProfileFeature_c".to_owned()),
+            (12, "moExtrusion_c".to_owned()),
+        ]),
+        configured: HashMap::new(),
+    };
+
+    enrich_design_classes(&mut histories, &design);
+
+    let classes = histories[0].features.iter();
+    assert_eq!(
+        classes
+            .map(|feature| feature.input_class.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "moProfileFeature_c",
+            "mo3DProfileFeature_c",
+            "moProfileFeature_c"
+        ]
+    );
+}
 /// A sketch element that shares its object and class with a feature takes the class of a sketch of
 /// its type token. A detail folder takes its class from its own type token.
 #[test]

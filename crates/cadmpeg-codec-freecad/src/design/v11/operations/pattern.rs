@@ -16,14 +16,14 @@ use cadmpeg_ir::design::selection::OrderedSelection;
 
 use crate::design::operand::ReadSelection;
 use crate::design::pattern::{
-    ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,
-    ReadStage,
+    ReadLayout, ReadLinear, ReadMember, ReadPattern, ReadPolar, ReadReference, ReadSeeds,
+    ReadSpacing, ReadStage,
 };
 
 use super::{
-    kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput, DesignParameter,
-    Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode, InputReference, Length,
-    LossNote, Members, PickTarget, Picks, Selection, Stating,
+    along_line, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
+    DesignParameter, Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode,
+    InputReference, Length, LossNote, Members, PickTarget, Picks, Selection, Stating,
 };
 
 /// The design pattern of `read`, and whether a stored operand is not in it.
@@ -67,21 +67,19 @@ pub(super) fn state(
     };
     let mut layout = Layout {
         stating,
-        bind: !matches!(read.layout, ReadLayout::Stages(_)),
+        member: None,
         center,
         dropped: &mut dropped,
         unstated: !read.mode_is_read,
     };
     let stated = match &read.layout {
         ReadLayout::Single(stage) => widened(layout.stage(stage)?),
-        ReadLayout::Stages(stages) => {
-            layout
-                .dropped
-                .push("composite stage parameter relationships");
-            let mut stages = stages
-                .iter()
-                .map(|stage| layout.stage(stage))
-                .collect::<Option<Vec<_>>>()?;
+        ReadLayout::Stages(members) => {
+            let mut stages = Vec::new();
+            for member in members {
+                layout.member = Some(member);
+                stages.push(layout.stage(&member.stage)?);
+            }
             match stages.len() {
                 1 => widened(stages.remove(0)),
                 _ => PatternLayout::Composite(stages),
@@ -159,9 +157,9 @@ enum Center {
 /// A layout, and what its statement drops.
 struct Layout<'a> {
     stating: &'a Stating<'a>,
-    /// Its values are properties of the pattern. Those of a multi-transform
-    /// are properties of its stages, which are no features.
-    bind: bool,
+    /// The transformation of a multi-transform whose properties hold the
+    /// values. `None` where they are properties of the pattern.
+    member: Option<&'a ReadMember>,
     center: Center,
     dropped: &'a mut Vec<&'static str>,
     /// An operand that the pattern needs is stated nowhere.
@@ -264,8 +262,10 @@ impl Layout<'_> {
         if read.direction.is_none() {
             self.dropped.push("pattern direction");
         }
-        let mut direction =
-            Construction::<kinds::Direction>::new(self.reference(&read.reference), read.direction);
+        let mut direction = Construction::<kinds::Direction>::new(
+            self.reference(&read.reference, Relation::Parallel),
+            read.direction,
+        );
         if read.reversed {
             direction = direction.flipped(self.reversal(suffix));
         }
@@ -285,7 +285,7 @@ impl Layout<'_> {
         let angle = |degrees: f64| Angle::new(degrees.to_radians());
         let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
         let mut axis = Construction::<kinds::Axis>::new(
-            self.reference(&read.reference),
+            self.reference(&read.reference, Relation::Coincident),
             Some(AxisValue {
                 origin: read.origin,
                 direction: read.direction,
@@ -350,43 +350,55 @@ impl Layout<'_> {
         })
     }
 
-    /// The parameter `name` of the pattern, where it holds a number.
+    /// The object whose properties hold the values, as its parameters are
+    /// indexed.
+    fn holder(&self) -> &FeatureId {
+        self.member
+            .map_or(self.stating.feature, |member| &member.feature)
+    }
+
+    /// The parameter `name` of the object, where it holds a number.
     fn parameter(&self, name: &str) -> Option<&DesignParameter> {
         self.stating
-            .parameter(name)
+            .context
+            .parameters
+            .get(&(self.holder(), name))?
+            .first()
+            .copied()
             .filter(|parameter| matches!(parameter.value, Some(ParameterValue::Number(_))))
     }
 
     /// The value the parameter `name` holds, and `value` where there is none.
     fn held<Q>(&self, name: &str, value: Q) -> Dimension<Q> {
         self.parameter(name)
-            .filter(|_| self.bind)
             .map_or(Dimension::Literal(value), |parameter| {
                 Dimension::Parameter(parameter.id.clone())
             })
     }
 
     fn dimension<Q>(&self, name: &str, value: Q, number: f64) -> Dimension<Q> {
-        if self.bind {
-            self.stating.dimension(name, value, number)
-        } else {
-            Dimension::Literal(value)
-        }
+        let parameters = self.stating.context.parameters;
+        super::dimension(self.holder(), parameters, name, value, number)
     }
 
     /// The true flag that reverses the run whose properties end with `suffix`.
     fn reversal(&self, suffix: &str) -> Dimension<bool> {
-        if self.bind {
-            self.stating.flag(&format!("Reversed{suffix}"), true)
-        } else {
-            Dimension::Literal(true)
-        }
+        let name = format!("Reversed{suffix}");
+        let parameters = self.stating.context.parameters;
+        super::flag(self.holder(), parameters, &name, true)
     }
 
-    fn reference(&self, reference: &ReadReference) -> Vec<ConstructionInput> {
+    /// The reference of a run, with `relation` to the line it selects.
+    fn reference(&self, reference: &ReadReference, relation: Relation) -> Vec<ConstructionInput> {
         match reference {
             ReadReference::Vector => Vec::new(),
-            ReadReference::Link(selection) => vec![self.input(selection.as_ref())],
+            ReadReference::Link(selection) => {
+                let mut input = self.input(selection.as_ref());
+                if let Some(selection) = selection {
+                    along_line(&mut input, selection, relation);
+                }
+                vec![input]
+            }
         }
     }
 
@@ -395,7 +407,7 @@ impl Layout<'_> {
             Some(read) => self.stating.ordered_selection(read),
             None => unread(None, &self.stating.anchor),
         };
-        if !self.bind {
+        if self.member.is_some() {
             selection.native = None;
         }
         selection

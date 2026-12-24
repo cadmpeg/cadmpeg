@@ -120,7 +120,6 @@ mod xref;
 mod xref_compose;
 mod zip_write;
 
-use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -134,9 +133,6 @@ use cadmpeg_ir::ContainerSummary;
 
 #[cfg(test)]
 use crate::loss::F3dLossCode;
-
-/// The ZIP local-file-header magic.
-const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 
 /// The Autodesk Fusion `.f3d` container codec.
 #[derive(Debug, Default, Clone, Copy)]
@@ -207,27 +203,11 @@ impl CodecBackend for F3dCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let prefix = prefix.window();
-        if !prefix.starts_with(ZIP_MAGIC) {
-            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
-                container::DETECT_MARKERS
-                    .iter()
-                    .chain(container::F3Z_DETECT_MARKERS)
-                    .any(|marker| contains(name.as_bytes(), marker))
-            })? {
-                return Ok(Confidence::Medium);
-            }
-            return Ok(Confidence::No);
-        }
-        for marker in container::DETECT_MARKERS
-            .iter()
-            .chain(container::F3Z_DETECT_MARKERS)
-        {
-            if contains(prefix, marker) {
-                return Ok(Confidence::High);
-            }
-        }
-        Ok(Confidence::Low)
+        container::confidence(ctx, prefix.window())
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| container::is_marker_name(name))
     }
 
     fn inspect_impl(

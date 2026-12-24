@@ -464,6 +464,45 @@ fn a_cone_tip_keeps_its_loss() {
     assert_kept_out("cone tip", &ir, UNCOVERED);
 }
 
+/// The point of a loop at one vertex belongs to its face, as the curves of
+/// its edges do. The losses name the face and the vertex, and no point object
+/// takes their place.
+#[test]
+fn the_apex_of_a_cone_face_that_is_not_written_is_no_point_object() {
+    let support = Support::cone();
+    let mut ir = sheet(support, Sense::Forward);
+    vertex(&mut ir, "base", support.at(0.0, 0.0));
+    let apex = Point3::new(0.0, 0.0, -RADIUS / support.slope);
+    vertex(&mut ir, "apex", apex);
+    edge(
+        &mut ir,
+        "base",
+        arc(support, 0.0),
+        [0.0, TAU],
+        ("base", "base"),
+    );
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "apex"),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Vertex {
+            vertex: id("vertex", "apex"),
+            pcurves: Vec::new(),
+        },
+    });
+    close_band_loop(&mut ir, "base", [("base", "base", Sense::Reversed, "base")]);
+    ir.geometry.faces[0].loops =
+        FaceLoops::unspecified(vec![id("loop", "base"), id("loop", "apex")]);
+    assert_kept_out("apex", &ir, UNCOVERED);
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.points, [], "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("test:band:vertex#apex")),
+        "{losses:#?}"
+    );
+}
+
 /// A bore through a block, as a STEP file states it: a reversed cylinder
 /// face of radius 4 and height 35 whose loop runs the top circle, the seam
 /// down, the bottom circle backwards and the seam up, with no pcurves.

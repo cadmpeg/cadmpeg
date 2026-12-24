@@ -27,7 +27,6 @@ use crate::report::{
     },
     loss::{LossNamespace, LossNote},
     strictness::Strictness,
-    Severity,
 };
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{
@@ -52,9 +51,17 @@ mod coverage;
 pub mod edge_ranges;
 #[doc(hidden)]
 pub mod edge_recovery;
+#[doc(hidden)]
+pub mod edits;
 mod encode_set;
+#[doc(hidden)]
+pub mod kept_source;
 mod loss;
+#[doc(hidden)]
+pub mod lowering;
 mod native;
+#[doc(hidden)]
+pub mod parameter_table;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
@@ -66,6 +73,8 @@ pub use loss::{
 mod partial;
 #[doc(hidden)]
 pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
+#[doc(hidden)]
+pub mod record_edits;
 mod scene;
 #[doc(hidden)]
 pub mod solved_form_pcurves;
@@ -75,7 +84,6 @@ pub mod subset_lowering;
 pub mod taken_names;
 pub mod target;
 
-use carried::{EntityLocation, FindingLocator};
 pub use coverage::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
     ProcessArenaDispositions,
@@ -1151,11 +1159,7 @@ pub struct PlannedOutput {
 /// first in that order of preference, then in arena order.
 fn output_definitions(ir: &CadIr, per_file: bool) -> Vec<Option<&ProductDefinition>> {
     let model = &ir.model;
-    let placed: std::collections::BTreeSet<&ProductDefinitionId> = model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
+    let placed = crate::products::placed_definitions(model);
     let files = || {
         model
             .product_definitions
@@ -1803,75 +1807,22 @@ impl ExportPlan {
     /// namespace, or by their own format's encoder; any other backend reads
     /// no native namespace other than its own format's.
     pub fn carried_errors<'r>(&self, ir: &CadIr, report: &'r ValidationReport) -> Vec<&'r Finding> {
-        let errors = error_findings(report);
-        if errors.is_empty() {
-            return errors;
-        }
-        let locator = FindingLocator::new(ir, errors.iter().copied());
-        self.carried_located(&locator, errors)
-    }
-
-    /// The findings of `errors` that this payload carries, located by
-    /// `locator`, which indexes at least their ids
-    /// ([`Self::carried_errors`]).
-    fn carried_located<'r>(
-        &self,
-        locator: &FindingLocator<'_, 'r>,
-        errors: Vec<&'r Finding>,
-    ) -> Vec<&'r Finding> {
-        errors
+        carried::carried(ir, report, &self.coverage, self.format)
             .into_iter()
-            .filter(|finding| {
-                locator.scope(finding).is_none_or(|locations| {
-                    locations
-                        .into_iter()
-                        .any(|location| self.carries_location(location))
-                })
-            })
+            .map(|(finding, _)| finding)
             .collect()
     }
 
-    /// Charges `export:record.invalid` for each Error of `report` that this
-    /// payload carries ([`Self::carried_errors`]): with the kind of the
-    /// record's arena where the finding names one, and naming the rule
-    /// otherwise (§3.4, Refusals).
+    /// Charges `export:record.invalid` for each of [`Self::carried_errors`]:
+    /// with the kind of the record's arena where the finding names one, and
+    /// naming the rule otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        let errors = error_findings(report);
-        if errors.is_empty() {
-            return;
-        }
-        let locator = FindingLocator::new(ir, errors.iter().copied());
-        let carried = self.carried_located(&locator, errors);
-        let notes: Vec<LossNote> = carried
-            .iter()
-            .map(|finding| {
-                let kind = locator.scope(finding).and_then(|locations| {
-                    locations.into_iter().find_map(|location| match location {
-                        EntityLocation::Model(kind) => Some(kind),
-                        EntityLocation::Native(_) => None,
-                    })
-                });
-                match (kind, finding.entity.as_deref()) {
-                    (Some(kind), Some(entity)) => record_invalid(
-                        kind,
-                        format!("{entity}: {} ({})", finding.message, finding.rule),
-                    ),
-                    _ => rule_invalid(format!("{}: {}", finding.rule, finding.message)),
-                }
-            })
-            .collect();
-        self.report.losses.extend(notes);
-    }
-
-    fn carries_location(&self, location: EntityLocation<'_>) -> bool {
-        match location {
-            EntityLocation::Model(kind) => self.coverage.carries(kind),
-            EntityLocation::Native(namespace) => {
-                self.coverage == ArenaCoverage::Complete
-                    || self.format == CadirEncoder::FORMAT
-                    || namespace == self.format.as_str()
-            }
-        }
+        self.report.losses.extend(carried::invalid_records(
+            ir,
+            report,
+            &self.coverage,
+            self.format,
+        ));
     }
 
     /// Writes the payload of a plan with one output and returns the
@@ -2652,15 +2603,6 @@ fn drop_records_past_the_bounds(
         ));
     }
     Ok(losses)
-}
-
-/// The findings of `report` at or above [`Severity::Error`], in report order.
-fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
-    report
-        .findings
-        .iter()
-        .filter(|finding| finding.severity >= Severity::Error)
-        .collect()
 }
 
 #[cfg(test)]

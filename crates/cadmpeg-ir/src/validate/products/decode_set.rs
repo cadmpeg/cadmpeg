@@ -217,7 +217,7 @@ impl<'a> ComponentRecords<'a> {
     }
 }
 
-type Children<'a> = HashMap<&'a str, Vec<&'a str>>;
+type Children<'a> = HashMap<&'a str, Vec<&'a str>, crate::index::FastBuildHasher>;
 
 #[derive(Default)]
 struct DesignOwners<'a> {
@@ -269,19 +269,19 @@ struct TopologyOwners<'a> {
     carriers: Children<'a>,
     edge_refs: Children<'a>,
     vertex_refs: Children<'a>,
-    children: std::collections::HashMap<&'a str, Vec<&'a str>>,
-    edges: std::collections::HashMap<&'a str, &'a crate::topology::Edge>,
-    vertices: std::collections::HashMap<&'a str, &'a crate::topology::Vertex>,
+    children: HashMap<&'a str, Vec<&'a str>, crate::index::FastBuildHasher>,
+    edges: HashMap<&'a str, &'a crate::topology::Edge, crate::index::FastBuildHasher>,
+    vertices: HashMap<&'a str, &'a crate::topology::Vertex, crate::index::FastBuildHasher>,
 }
 
 impl<'a> TopologyOwners<'a> {
     fn new(ir: &'a CadIr) -> Self {
         let geometry = &ir.geometry;
-        let mut children = std::collections::HashMap::<&str, Vec<&str>>::new();
+        let mut children = HashMap::<&str, Vec<&str>, crate::index::FastBuildHasher>::default();
         let mut child = |parent: &'a str, id: &'a str| children.entry(parent).or_default().push(id);
-        let mut carriers = Children::new();
-        let mut edge_refs = Children::new();
-        let mut vertex_refs = Children::new();
+        let mut carriers = Children::default();
+        let mut edge_refs = Children::default();
+        let mut vertex_refs = Children::default();
         for region in &geometry.regions {
             child(region.body.as_str(), region.id.as_str());
         }
@@ -380,7 +380,7 @@ pub(in crate::validate) fn check_file_digests(
     if fidelity.file_digests.is_empty() {
         return;
     }
-    let mut definitions = HashMap::new();
+    let mut definitions = HashMap::with_hasher(crate::index::FastBuildHasher::default());
     for definition in &ir.model.product_definitions {
         definitions
             .entry(definition.id.as_str())

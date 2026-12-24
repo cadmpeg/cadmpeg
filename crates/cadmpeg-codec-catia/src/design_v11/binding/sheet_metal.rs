@@ -25,6 +25,7 @@ pub(super) fn state(
     fill(&mut kind, operands, reach)?;
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))

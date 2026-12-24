@@ -65,6 +65,11 @@ pub(crate) enum Termination {
         condition: FaceCondition,
         feature: u32,
     },
+    /// A body, by the `FACE_ID_2001` list of a face of it.
+    Body {
+        condition: FaceCondition,
+        list: Vec<u32>,
+    },
     Face {
         condition: FaceCondition,
         reference: FaceReference,
@@ -176,12 +181,20 @@ impl Termination {
             | Self::Plane {
                 condition: FaceCondition::OffsetFromFace,
                 ..
+            }
+            | Self::Body {
+                condition: FaceCondition::OffsetFromFace,
+                ..
             } => "OffsetFromFace",
             Self::Face {
                 condition: FaceCondition::ToFace,
                 ..
             }
             | Self::Plane {
+                condition: FaceCondition::ToFace,
+                ..
+            }
+            | Self::Body {
                 condition: FaceCondition::ToFace,
                 ..
             } => "ToFace",
@@ -245,6 +258,16 @@ impl Termination {
                     feature: b_feature,
                 },
             ) => a == b && a_feature == b_feature,
+            (
+                Self::Body {
+                    condition: a,
+                    list: a_list,
+                },
+                Self::Body {
+                    condition: b,
+                    list: b_list,
+                },
+            ) => a == b && a_list == b_list,
             (
                 Self::Face {
                     condition: a,
@@ -414,6 +437,10 @@ pub(crate) fn extrusion_end_specs(
         .into_iter()
         .map(|(record, votes)| {
             let termination = consensus_termination_vote(&votes);
+            let second = seconds
+                .get(&record)
+                .and_then(|seconds| common_second(seconds));
+            let (termination, second) = with_second(termination, second);
             let sided = termination.as_ref().is_some_and(|termination| {
                 !matches!(
                     termination,
@@ -461,9 +488,7 @@ pub(crate) fn extrusion_end_specs(
                 start_offset,
                 start_face,
                 start_entity,
-                second: seconds
-                    .get(&record)
-                    .and_then(|seconds| common_second(seconds)),
+                second,
             };
             (record, spec)
         })
@@ -579,21 +604,19 @@ fn end_specs(
             let (Some(near), Some(Range { start, end })) = (near, past_profiles) else {
                 continue;
             };
-            if let Some(condition) = super::extrusion_start::object_condition(
+            let mut starts = super::extrusion_start::object_starts(
                 &lane.native_payload,
                 start..end,
                 &start_tokens,
-            ) {
+            );
+            walked.add_starts(&lane.id, &(start..end), &mut starts);
+            if let Some(condition) = super::extrusion_start::object_condition(&starts) {
                 start_conditions
                     .entry(feature_id.clone())
                     .or_default()
                     .push(condition);
             }
-            for (body, kind) in super::extrusion_start::object_starts(
-                &lane.native_payload,
-                start..end,
-                &start_tokens,
-            ) {
+            for (body, kind) in starts {
                 start_faces
                     .entry(feature_id.clone())
                     .or_default()
@@ -827,6 +850,18 @@ fn end_specs(
                     }
                 } else if let [(vote, ..)] = candidates.as_mut_slice() {
                     walked_target(vote, lane_key, walked);
+                    if let Termination::BlindTwoDirections {
+                        second: SecondDirection::Unresolved,
+                        ..
+                    } = vote
+                    {
+                        // The compact form knows a blind and a through-all second end; the
+                        // walk reads the others.
+                        let read = walked_end(lane, feature_id, lane_key, lane_index, walked);
+                        if let Some(end @ SecondEnd::Read(_)) = read.and_then(|read| read.second) {
+                            second = Some(end);
+                        }
+                    }
                 }
             }
             let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
@@ -881,6 +916,29 @@ fn common_second(seconds: &[Option<SecondEnd>]) -> Option<SecondEnd> {
     }
 }
 
+/// The ends of an extrusion whose lanes agree on `termination` and `second`. A blind end whose
+/// second end the compact form leaves unresolved has the second end that every lane reads, and
+/// stays unresolved where they read none or differ.
+fn with_second(
+    termination: Option<Termination>,
+    second: Option<SecondEnd>,
+) -> (Option<Termination>, Option<SecondEnd>) {
+    match (termination, second) {
+        (
+            Some(Termination::BlindTwoDirections {
+                depth_m,
+                second: SecondDirection::Unresolved,
+            }),
+            Some(SecondEnd::Read(end)),
+        ) => (
+            Some(Termination::Blind { depth_m }),
+            Some(SecondEnd::Read(end)),
+        ),
+        (blind @ Some(Termination::BlindTwoDirections { .. }), _) => (blind, None),
+        ends => ends,
+    }
+}
+
 /// The plane or the vertex that the start object of the lane `lane` whose type word stands at
 /// `kind_at` names.
 fn start_entity(
@@ -898,7 +956,7 @@ fn start_entity(
             entity: entity.clone()?,
             point: stored_vertex_point(&lane.native_payload, *at, start.end),
         },
-        WalkedEndTarget::Face { .. } => return None,
+        WalkedEndTarget::Face { .. } | WalkedEndTarget::Body(_) => return None,
     })
 }
 
@@ -1234,9 +1292,10 @@ fn compact_termination_face_vote(
 }
 
 pub(super) fn is_extrusion_end_spec_owner(feature: &crate::records::Feature) -> bool {
-    native_object_class(feature.input_class.as_deref().unwrap_or_default())
-        == NativeClassKind::Extrusion
-        || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
+    matches!(
+        native_object_class(feature.input_class.as_deref().unwrap_or_default()),
+        NativeClassKind::Extrusion | NativeClassKind::SurfaceExtrusion
+    ) || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
 }
 
 /// The operands a compact combine object stores.
@@ -1876,6 +1935,7 @@ mod end_code {
     pub(super) const TO_VERTEX: u32 = 3;
     pub(super) const TO_SURFACE: u32 = 4;
     pub(super) const OFFSET_FROM_SURFACE: u32 = 5;
+    pub(super) const TO_BODY: u32 = 7;
     pub(super) const THROUGH_ALL_BOTH: u32 = 9;
 }
 
@@ -1920,11 +1980,11 @@ fn walked_end(
                 },
                 _ => return None,
             },
-            end_code::TO_SURFACE | end_code::OFFSET_FROM_SURFACE => {
-                let condition = if code == end_code::TO_SURFACE {
-                    FaceCondition::ToFace
-                } else {
+            end_code::TO_SURFACE | end_code::OFFSET_FROM_SURFACE | end_code::TO_BODY => {
+                let condition = if code == end_code::OFFSET_FROM_SURFACE {
                     FaceCondition::OffsetFromFace
+                } else {
+                    FaceCondition::ToFace
                 };
                 match targets.next()?.as_ref()? {
                     WalkedEndTarget::Plane(feature) => Termination::Plane {
@@ -1942,6 +2002,10 @@ fn walked_end(
                         list.as_ref(),
                         foreign.as_ref(),
                     ),
+                    WalkedEndTarget::Body(list) => Termination::Body {
+                        condition,
+                        list: list.clone(),
+                    },
                     WalkedEndTarget::Vertex { .. } => return None,
                 }
             }

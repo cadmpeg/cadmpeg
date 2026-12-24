@@ -36,7 +36,6 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{InstanceBodies, ProductDefinition};
@@ -659,10 +658,7 @@ pub(crate) fn emit(
         );
         ctx.charge_entities(1, "project Inventor assembly changed solid")?;
         root.instance_bodies.push(InstanceBodies {
-            occurrence: OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(id),
-                configuration: None,
-            }]),
+            occurrence: std::iter::once(id).collect(),
             bodies,
         });
     }

@@ -101,7 +101,8 @@ fn wave(middle: f64, amplitude: f64, toward_plus_u: bool) -> Vec<Piece> {
 }
 
 fn band(brep: &Brep, surface: &AnalyticSurface) -> Result<(Option<[f64; 2]>, Turns), String> {
-    tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new(), None)
+    let traced = exact_points(brep, 0, surface, brep, TOLERANCE).expect("traced loops");
+    tube_band(brep, 0, surface, traced.turns, Some(&traced.loops))
 }
 
 fn assert_band(band: Option<[f64; 2]>, low: f64, high: f64) {
@@ -172,7 +173,7 @@ fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
         .unwrap()
         .turns;
     assert_turns(&joining, &[(1, [TAU, 0.0])]);
-    let (band, turns) = tube_band(&brep, 0, &surface, &brep, TOLERANCE, joining, None).unwrap();
+    let (band, turns) = band(&brep, &surface).unwrap();
     assert_band(band, PI, 1.5 * PI);
     assert_turns(&turns, &[(1, [TAU, TAU]), (0, [0.0, TAU])]);
 }
@@ -214,6 +215,17 @@ fn two_loops_on_one_circle_bound_the_whole_tube() {
     let [low, high] = band.expect("a band");
     assert_eq!([low, high], [PI, 3.0 * PI]);
     assert_turns(&turns, &[(0, [0.0, TAU])]);
+}
+
+/// A rounding error between the heights of two loops on one circle does not
+/// make a band with no width.
+#[test]
+fn two_loops_a_rounding_error_apart_bound_the_whole_tube() {
+    for apart in [-1.0e-12, 1.0e-12] {
+        let brep = pieces_face(true, vec![circle(1.0, true), circle(1.0 + apart, false)]);
+        let (band, _) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
+        assert_band(band, 1.0, 1.0 + TAU);
+    }
 }
 
 /// Where the loops cross, the band still spans both loops, so their trim
@@ -261,7 +273,7 @@ fn other_faces_keep_the_range_of_their_pcurves() {
         (&three, &torus(MAJOR, MINOR)),
         (&half, &torus(MAJOR, MINOR)),
     ] {
-        let (band, turns) = tube_band(brep, 0, surface, brep, TOLERANCE, Vec::new(), None).unwrap();
+        let (band, turns) = band(brep, surface).unwrap();
         assert_eq!(band, None);
         assert!(turns.is_empty());
     }

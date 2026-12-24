@@ -178,11 +178,22 @@ pub(crate) fn blend_triangle_body() -> Vec<u8> {
     nodes.stream_body()
 }
 
-/// A unit cylinder 100 about `+z` whose face 10 has two closed loops: LOOP
-/// 20 is EDGE 40 on the circle 70 at `z = 0`, and LOOP 21 is EDGE 41 on the
-/// circle 71 at `z = 1`, against its sense. Each edge closes at its vertex
-/// on `x = -1`.
+/// A unit cylinder 100 about `+z` with the loops of [`two_ring_body`].
 pub(crate) fn closed_cylinder_body() -> Vec<u8> {
+    two_ring_body(1.0, false, |nodes| {
+        nodes.cylinder(100, [0.0; 3], [0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0]);
+    })
+}
+
+/// Face 10 on the surface 100 that `surface` adds, with two closed loops: LOOP
+/// 20 is EDGE 40 on the unit circle 70 at `z = 0`, and LOOP 21 is EDGE 41 on
+/// the circle 71 with `top_radius` at `z = 1`, along its sense or against it as
+/// `top_forward` states. Each edge closes at its vertex on the `-x` side.
+pub(crate) fn two_ring_body(
+    top_radius: f64,
+    top_forward: bool,
+    surface: impl FnOnce(&mut XtNodes),
+) -> Vec<u8> {
     let mut nodes = XtNodes::new();
     nodes
         .body(900, 3, 901, 902)
@@ -192,16 +203,22 @@ pub(crate) fn closed_cylinder_body() -> Vec<u8> {
         .loop_(20, 30, 10, 21)
         .loop_(21, 31, 10, 1)
         .fin(30, 20, 30, 30, 50, 1, 40, true)
-        .fin(31, 21, 31, 31, 51, 1, 41, false)
+        .fin(31, 21, 31, 31, 51, 1, 41, top_forward)
         .edge(40, 30, 70)
         .edge(41, 31, 71)
         .vertex(50, 30, 60)
         .vertex(51, 31, 61)
         .point(60, [-1.0, 0.0, 0.0])
-        .point(61, [-1.0, 0.0, 1.0])
-        .cylinder(100, [0.0; 3], [0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0])
-        .circle(70, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
-        .circle(71, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0);
+        .point(61, [-top_radius, 0.0, 1.0]);
+    surface(&mut nodes);
+    let up = [0.0, 0.0, 1.0];
+    nodes.circle(70, [0.0; 3], up, [1.0, 0.0, 0.0], 1.0).circle(
+        71,
+        up,
+        up,
+        [1.0, 0.0, 0.0],
+        top_radius,
+    );
     nodes.stream_body()
 }
 

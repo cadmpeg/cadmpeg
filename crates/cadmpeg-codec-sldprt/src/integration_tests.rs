@@ -598,9 +598,12 @@ fn the_patch_path_names_the_preserved_dialect() {
             "fidelity",
         )
     else {
-        panic!("digest mismatch must report degraded fidelity");
+        panic!("an edited part must report degraded fidelity");
     };
-    assert!(reason.contains("digest"), "{reason}");
+    assert!(
+        reason.contains("changed after the decode of its SLDPRT source image"),
+        "{reason}"
+    );
     assert!(plan.report().losses.iter().all(|loss| {
         loss.code != crate::loss::SldprtLossCode::SourcePreservedImageUnavailable.kind()
     }));

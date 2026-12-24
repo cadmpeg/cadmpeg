@@ -1737,6 +1737,15 @@ impl EdgeEnds {
     pub const fn new(start: VertexId, end: VertexId) -> Self {
         Self { start, end }
     }
+
+    /// The first and the last vertex of a use of the edge in `sense`.
+    #[must_use]
+    pub const fn along(&self, sense: Sense) -> (&VertexId, &VertexId) {
+        match sense {
+            Sense::Forward => (&self.start, &self.end),
+            Sense::Reversed => (&self.end, &self.start),
+        }
+    }
 }
 
 impl Edge {
@@ -2940,6 +2949,8 @@ cadmpeg_core::named_optional_field!(
     "source_object"
 );
 
+pub mod band_seam;
+pub mod body_placement;
 pub mod body_reach;
 pub mod edge_balance;
 mod identity_rewrite;

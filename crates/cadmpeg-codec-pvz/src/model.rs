@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -121,15 +122,6 @@ pub(crate) fn definitions(
     Ok(())
 }
 
-/// How far the walk from the roots has reached a definition.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reached {
-    No,
-    /// On the path from a root to the definition being walked.
-    OnPath,
-    Done,
-}
-
 /// Adds the occurrences each definition places, walking the definition graph
 /// from its roots (§3.11). A definition reached from a root lists its child
 /// occurrences once, in stored order; a child occurrence of a definition on
@@ -153,7 +145,6 @@ pub(crate) fn occurrences(
         .filter(|index| !targeted.contains(index))
         .collect();
     let max_depth = ctx.policy().limits.max_recursion_depth;
-    let depth_limit = usize::try_from(max_depth).ok();
     let mut admitted = u64_from_index(ir.entity_count());
     let mut emitted = 0_usize;
     let mut cycles = Vec::new();
@@ -163,7 +154,11 @@ pub(crate) fn occurrences(
     let mut invalid = 0_usize;
     let mut owned: Vec<Vec<cadmpeg_ir::ids::OccurrenceId>> = vec![Vec::new(); definitions.len()];
     match roots.as_slice() {
-        [] => {}
+        [] if definitions.is_empty() => {}
+        [] => losses.push(PvzLossCode::StructureRootAmbiguous.note(
+            "the structure has no root definition: each definition is a child of another; none \
+             is placed",
+        )),
         [root] => set_root(ir, &crate::ids::definition(*root)),
         _ => {
             losses.push(PvzLossCode::StructureRootAmbiguous.note(format!(
@@ -200,40 +195,31 @@ pub(crate) fn occurrences(
             )?;
         }
     }
-    let mut reached = vec![Reached::No; definitions.len()];
+    let children = |definition: usize| {
+        definitions
+            .get(definition)
+            .map_or(&[][..], |definition| &definition.occurrences[..])
+    };
+    let mut walk = Descent::new(max_depth);
     for root in roots.iter().copied() {
-        // Each frame is a definition, its depth, and its next child.
-        let mut stack = vec![(root, 1_usize, 0_usize)];
-        reached[root] = Reached::OnPath;
-        while let Some(frame) = stack.last_mut() {
-            let (parent_definition, depth, next) = *frame;
-            let Some(definition) = definitions.get(parent_definition) else {
-                stack.pop();
-                continue;
-            };
-            if next == 0 && depth_limit.is_some_and(|limit| depth >= limit) {
-                past_depth
-                    .extend((0..definition.occurrences.len()).map(|n| (parent_definition, n)));
-                reached[parent_definition] = Reached::Done;
-                stack.pop();
-                continue;
-            }
-            let Some(child) = definition.occurrences.get(next) else {
-                reached[parent_definition] = Reached::Done;
-                stack.pop();
-                continue;
-            };
-            frame.2 += 1;
-            if reached.get(child.definition) == Some(&Reached::OnPath) {
-                cycles.push((parent_definition, next));
-                continue;
+        walk.start(root);
+        while let Some((parent_definition, next)) =
+            walk.next_edge(|definition| children(definition).len())
+        {
+            let child = &children(parent_definition)[next];
+            match walk.enter(child.definition) {
+                Ok(()) => {}
+                Err(Refusal::Cycle) => {
+                    cycles.push((parent_definition, next));
+                    continue;
+                }
+                Err(Refusal::Depth) => {
+                    past_depth.push((parent_definition, next));
+                    continue;
+                }
             }
             if emitted >= max_occurrences {
                 unplaced += 1;
-                if reached.get(child.definition) == Some(&Reached::No) {
-                    reached[child.definition] = Reached::OnPath;
-                    stack.push((child.definition, depth + 1, 0));
-                }
                 continue;
             }
             let transform = match placement(&child.placement) {
@@ -270,10 +256,6 @@ pub(crate) fn occurrences(
                 &mut admitted,
                 "pvz_occurrence",
             )?;
-            if reached.get(child.definition) == Some(&Reached::No) {
-                reached[child.definition] = Reached::OnPath;
-                stack.push((child.definition, depth + 1, 0));
-            }
         }
     }
     let mut owned: BTreeMap<_, _> = owned
