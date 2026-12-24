@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::units::FiniteVector;
 
 use super::curve::CurveChart;
 use super::placement::Placement;
@@ -344,7 +345,7 @@ impl<'ir> Carrier<'ir> {
                 let stated = procedural.directrix_carrier_interval().or_else(|| {
                     extrusion
                         .parameter_interval()
-                        .map(|interval| interval.finite_components())
+                        .map(FiniteVector::finite_components)
                 });
                 if let Some([start, end]) = stated {
                     low = low.max(start.get());
