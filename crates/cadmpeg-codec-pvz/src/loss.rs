@@ -10,7 +10,6 @@
 //! [`LossNote`] in this crate: it fixes the loss category and severity from
 //! the code, and it leaves only the per-instance message to the caller.
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::{
     LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
 };
