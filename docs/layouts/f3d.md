@@ -1849,8 +1849,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `selector` | `u32` | little | spec | a u32 selector at relative offset 0 |
-| 4 | 8 | `raw_lane` | `bytes[8]` | little | spec | an eight-byte raw lane at relative offset 4 |
+| 0 | 1 | `multiple_bodies` | `u8` | little | spec | the Multiple Bodies byte at relative offset 0 |
+| 1 | 1 | `keep_body` | `u8` | little | spec | the Keep Body byte at 1 |
+| 2 | 4 | `separation` | `u32` | little | spec | a u32 separation type at 2 |
+| 6 | 1 | `output_geometry` | `u8` | little | spec | a null output-geometry reference at 6 · value `0` |
+| 7 | 1 | `input_geometry` | `u8` | little | spec | a null input-geometry reference at 7 · value `0` |
+| 8 | 4 | `zero` | `u32` | little | spec | a zero u32 at 8 · value `0` |
 | 12 | 11 | `source_group` | `bytes[11]` | little | spec | a source-group reference at relative offset 12 |
 | 23 | 1 | `separator` | `u8` | little | spec | the separator is at relative offset 23 · value `0` |
 
