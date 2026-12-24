@@ -14,6 +14,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 /// Where one curve entity starts and ends on its carrier.
+#[derive(Clone, Copy)]
 pub(super) struct FreeSpan {
     pub(super) start: FinitePoint3,
     /// `None` when the curve ends at its start vertex.

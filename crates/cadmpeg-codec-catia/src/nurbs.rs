@@ -1198,7 +1198,7 @@ pub(crate) fn reverse_curve_geometry(
             reversed.reverse_parameterization()?;
             Some((CurveGeometry::Solved(reversed), [-range[1], -range[0]]))
         }
-        _ => None,
+        CurveGeometry::Procedural { .. } => None,
     }
 }
 
