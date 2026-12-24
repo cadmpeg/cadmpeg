@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Decode the auxiliary BRep-cell carrier of a `SurfaceTrim` operation.
+//! Decode the cell table and the removed pieces of a `SurfaceTrim` operation.
 
 use cadmpeg_core::container::ContainerRole;
 
+use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::deleted_members::timestamp_table_spans_by_owner;
 use crate::design::decode::scopes::shared_frames::exact_indexed_header_at;
@@ -12,6 +13,8 @@ use crate::ids::native_stream;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::surface_trim_cell_entry as cell_entry;
 use crate::layout::surface_trim_cell_table_prefix as cell_table;
+use crate::layout::surface_trim_piece_list_prefix as piece_list;
+use crate::layout::surface_trim_scope_header as scope_header;
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
@@ -19,6 +22,7 @@ use crate::records::feature::{
     scope::DesignParameterScope,
     surface_ops::{
         DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
+        DesignSurfaceTrimPiece,
     },
 };
 use cadmpeg_core::decode::View;
@@ -26,7 +30,118 @@ use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-/// Decode the exact auxiliary BRep-cell carrier of a `SurfaceTrim` scope.
+/// Bytes of a marked indexed-record reference.
+const MARKED_REFERENCE_LEN: usize = 11;
+
+/// The records of a counted run of marked references at `view`.
+fn marked_references(bytes: &[u8], view: &mut View<'_>) -> Option<Vec<u32>> {
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), MARKED_REFERENCE_LEN)?.get();
+    let start = view.position();
+    view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
+    (0..count)
+        .map(|ordinal| {
+            let at = start.checked_add(ordinal.checked_mul(MARKED_REFERENCE_LEN)?)?;
+            marked_record_reference(bytes, at)
+        })
+        .collect()
+}
+
+/// The pieces that the scope removes: one list record for each removed region,
+/// and in each list one bounded-face recipe for each face piece of the region.
+fn removed_pieces(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> Option<Vec<DesignSurfaceTrimPiece>> {
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let header = bytes.get(start..)?.get(..scope_header::LEN)?;
+    if header[scope_header::ZERO_RUN..scope_header::PROPERTY_FLAG]
+        .iter()
+        .any(|byte| *byte != 0)
+    {
+        return None;
+    }
+    let mut view = View::over_retained(bytes);
+    view.seek(start.checked_add(scope_header::LEN)?)?;
+    match header[scope_header::PROPERTY_FLAG] {
+        0 => {}
+        1 if view.u32_le()? == 0 => {}
+        _ => return None,
+    }
+    let mut pieces = Vec::new();
+    for (region_ordinal, list) in marked_references(bytes, &mut view)?.into_iter().enumerate() {
+        let mut frames = records.frames(list);
+        let (primary, paired) = frames.next().filter(|_| frames.next().is_none())?;
+        let zeros = primary.checked_add(piece_list::ZERO_RUN)?;
+        let count_at = primary.checked_add(piece_list::PIECE_COUNT)?;
+        if bytes.get(zeros..count_at)?.iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        let mut view = View::over_retained(bytes.get(..paired)?);
+        view.seek(count_at)?;
+        let recipes = marked_references(bytes, &mut view)?;
+        if !view.is_empty() {
+            return None;
+        }
+        for record_index in recipes {
+            pieces.push(removed_piece(
+                bytes,
+                records,
+                u32::try_from(region_ordinal).ok()?,
+                record_index,
+            )?);
+        }
+    }
+    Some(pieces)
+}
+
+/// The piece that the recipe at `record_index` names by its first operand. The
+/// token integer of the first name is the number of the piece. A piece of a face
+/// with several names has the further names of that face.
+fn removed_piece(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    region_ordinal: u32,
+    record_index: u32,
+) -> Option<DesignSurfaceTrimPiece> {
+    let [start] = records.offsets(record_index) else {
+        return None;
+    };
+    let mut view = View::over_retained(bytes);
+    view.seek(start.checked_add(header::LEN)?)?;
+    if view.take(10)? != [0; 10] || view.u32_le()? != 1 || view.u32_le()? != 3 {
+        return None;
+    }
+    let (operands, names) = (view.u32_le()?, view.u32_le()?);
+    if operands == 0 || names == 0 {
+        return None;
+    }
+    let (token, after) =
+        lp_ascii_filtered_view(bytes, view.position(), 1..=8, u8::is_ascii_graphic)?;
+    view.seek(after)?;
+    let number = std::num::NonZeroU32::new(view.u32_le()?)?;
+    let references = view.u32_le()?;
+    let references = view
+        .counted(u64::from(references), std::mem::size_of::<i32>())?
+        .get();
+    let design_references = (0..references)
+        .map(|_| {
+            let reference = view.i32_le()?;
+            (reference != 0).then_some(i64::from(reference))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!design_references.is_empty() && view.u32_le()? == 0).then(|| DesignSurfaceTrimPiece {
+        region_ordinal,
+        record_index,
+        token: token.to_owned(),
+        number,
+        design_references,
+        partition: None,
+    })
+}
+
+/// Decode the exact cell table and the removed pieces of a `SurfaceTrim` scope.
 ///
 /// The scope's record-timestamp table and one further indexed record precede
 /// the cell table. The table has one 19-byte entry for each marked cell
@@ -122,12 +237,13 @@ fn exact_surface_trim_operation(
             trailing_value,
             trailing_value_offset: u64::try_from(trailing_value_offset).ok()?,
             trailing_zero_offset: u64::try_from(trailing_zero_offset).ok()?,
+            removed_pieces: removed_pieces(bytes, records, scope).unwrap_or_default(),
         },
     )
     .ok()
 }
 
-/// Decode every exact `SurfaceTrim` BRep-cell carrier into its own native arena.
+/// Decode the carrier of every `SurfaceTrim` scope into its own native arena.
 pub(crate) fn decode_surface_trim_operations(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
