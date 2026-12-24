@@ -316,6 +316,8 @@ pub(crate) fn scope_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::ids::ProductDefinitionId;

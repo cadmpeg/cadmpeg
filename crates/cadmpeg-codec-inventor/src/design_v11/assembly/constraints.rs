@@ -1726,6 +1726,7 @@ mod tests {
         AssemblyParameter, ParameterHolder, SUPPRESSED_FLAG, TURNED_FIRST_FLAG, TURNED_SECOND_FLAG,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, View};
+    use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_test_support::design::design_errors;
 
     #[test]
