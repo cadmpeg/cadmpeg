@@ -30,7 +30,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
-use super::read::Read;
+use super::read::{ProfileFrame, Read};
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
@@ -992,20 +992,31 @@ fn start_height(
     (1.0 - cosine.abs() <= EPS_PARALLEL).then(|| height(point, normal) + offset * cosine)
 }
 
-/// A point and the unit normal of the construction plane that `group` selects in
-/// the component of the profile, or a point and the outward normal of its plane
-/// face.
+/// Whether what `group` selects has the frame of the profile sketch.
+fn in_profile_frame(group: &Group, source: &Source<'_>) -> bool {
+    let read = source.read;
+    let work_plane = match group.members() {
+        [member] => read.named_work_plane(source.scope, member.value),
+        _ => None,
+    };
+    match work_plane {
+        Some(plane) => read.shares_profile_component(source.scope, plane),
+        // A face and an origin plane have the frame of the extrusion.
+        None => read.profile_frame(source.scope) == ProfileFrame::Shared,
+    }
+}
+
+/// A point and the unit normal of the construction plane that `group` selects,
+/// or a point and the outward normal of its plane face, where it has the frame
+/// of the profile sketch.
 fn selected_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> {
+    if !in_profile_frame(group, source) {
+        return None;
+    }
     let read = source.read;
     if let [member] = group.members() {
         if let Some(plane) = read.plane(source.scope, member.value) {
-            // An origin plane belongs to the component of the extrusion.
-            let owner = read
-                .named_work_plane(source.scope, member.value)
-                .unwrap_or(source.scope);
-            return read
-                .shares_profile_component(source.scope, owner)
-                .then(|| (plane.origin.get(), Vector3::from(plane.normal)));
+            return Some((plane.origin.get(), Vector3::from(plane.normal)));
         }
     }
     let (point, outward) = read.plane_face(source.scope, group)?;
@@ -1112,7 +1123,8 @@ fn offset_plane(plane: &mut Construction<kinds::Plane>, offset: &Measure) -> Opt
     Some(normal)
 }
 
-/// Whether `normal` is `sign` times the profile normal.
+/// Whether `normal`, in the frame of the profile sketch, is `sign` times the
+/// profile normal.
 fn faces_along(normal: Vector3, sign: f64, source: &Source<'_>) -> bool {
     let profile = source.read.profile_plane(source.scope);
     profile.is_some_and(|(_, profile)| 1.0 - sign * normal.dot(profile) <= EPS_PARALLEL)
@@ -1137,11 +1149,12 @@ fn keep_offset(
 }
 
 /// The cosine between the outward normal of the plane face that `group` selects
-/// and the profile normal, where they are not perpendicular.
+/// and the profile normal, both in the frame of the face, where they are not
+/// perpendicular.
 fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     const EPS_FACING: f64 = 1e-9;
     let (_, outward) = source.read.plane_face(source.scope, group)?;
-    let (_, normal) = source.read.profile_plane(source.scope)?;
+    let normal = source.read.profile_normal_at_bodies(source.scope)?;
     Some(outward.unit()?.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
@@ -1199,7 +1212,10 @@ fn origin(
         if let Some(mut plane) = travel_plane(group, START, source) {
             if let Some(offset) = stored {
                 match offset_plane(&mut plane, offset) {
-                    Some(normal) if reversed.is_some() && faces_along(normal, sign, source) => {}
+                    Some(normal)
+                        if reversed.is_some()
+                            && in_profile_frame(group, source)
+                            && faces_along(normal, sign, source) => {}
                     Some(_) => losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
                         "Extrude {} reads its start offset along the normal of the start plane, which is not known to face along the travel (DR-1085).",
                         source.feature
@@ -1214,9 +1230,10 @@ fn origin(
         [group] => facing(group, source),
         _ => None,
     };
-    if stored.is_some() && (cosine.is_none() || reversed.is_none()) {
+    let framed = matches!(faces.start[..], [group] if in_profile_frame(group, source));
+    if stored.is_some() && (cosine.is_none() || reversed.is_none() || !framed) {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-            "Extrude {} states its start-face offset as a distance along the travel; its start face is not read as a plane that crosses the travel, or its travel direction is not stated (DR-1085).",
+            "Extrude {} states its start-face offset as a distance along the travel; its start face is not read as a plane that crosses the travel in the component of the profile, or its travel direction is not stated (DR-1085).",
             source.feature
         )));
     }

@@ -67,7 +67,7 @@ use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
-use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
@@ -272,6 +272,19 @@ impl FeatureOrder {
         }
         false
     }
+}
+
+/// How the frame of a profile sketch lies in the frame of the bodies that its
+/// extrusion works on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ProfileFrame {
+    /// The sketch and the bodies have one frame.
+    Shared,
+    /// The placement of the sketch's component in the component of the bodies,
+    /// in centimetres, at the pick of the profile.
+    Placed(SketchPlacementMatrix),
+    /// The sketch belongs to another component, whose placement is not read.
+    Unknown,
 }
 
 /// The operands of one design scope.
@@ -2385,8 +2398,64 @@ impl<'a> Read<'a> {
             .collect()
     }
 
+    /// How the component of the profile sketch of `scope` lies in the component
+    /// that `scope` works in.
+    pub(super) fn profile_frame(&self, scope: &'a DesignParameterScope) -> ProfileFrame {
+        let group = match scope.extrude_profile() {
+            Some(profile) => self
+                .groups(scope)
+                .iter()
+                .find(|group| {
+                    group.role() == DesignOperandRole::PROFILE
+                        && group
+                            .members()
+                            .iter()
+                            .any(|member| member.value == profile.record_index)
+                })
+                .copied(),
+            None => self.group(scope, DesignOperandRole::PROFILE),
+        };
+        // The carrier relates the components that the two auxiliary records name.
+        let carrier = group
+            .map(|group| &group.frame)
+            .filter(|frame| frame.auxiliary_records.len() == 2);
+        if let Some(carried) = carrier.and_then(|frame| frame.trailing_transforms().first()) {
+            return ProfileFrame::Placed(carried.transform);
+        }
+        if self.shares_profile_component(scope, scope) {
+            return ProfileFrame::Shared;
+        }
+        let identity = carrier
+            .and_then(|frame| frame.trailing_flags().first())
+            .is_some_and(|flag| flag.value);
+        if identity {
+            ProfileFrame::Placed(SketchPlacementMatrix::IDENTITY)
+        } else {
+            ProfileFrame::Unknown
+        }
+    }
+
+    /// The unit normal of the profile sketch of `scope` in the frame of the
+    /// bodies that `scope` works on.
+    pub(super) fn profile_normal_at_bodies(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<Vector3> {
+        let (_, normal) = self.profile_plane(scope)?;
+        match self.profile_frame(scope) {
+            ProfileFrame::Shared => Some(normal),
+            ProfileFrame::Placed(placement) => {
+                let [x, y, z, _] = placement
+                    .rows()
+                    .map(|[x, y, z, _]| Vector3::new(x, y, z).dot(normal));
+                Vector3::new(x, y, z).unit()
+            }
+            ProfileFrame::Unknown => None,
+        }
+    }
+
     /// The origin and the unit normal of the sketch that holds the profile of
-    /// `scope`.
+    /// `scope`, in the frame of the component of the sketch.
     pub(super) fn profile_plane(
         &self,
         scope: &'a DesignParameterScope,
