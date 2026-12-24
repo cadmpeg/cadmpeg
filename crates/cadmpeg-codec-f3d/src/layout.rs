@@ -786,8 +786,6 @@ pub(crate) mod design_parameter_owner_legacy_88 {
 ///
 /// Spec §3.1. Record length 75 B.
 pub(crate) mod draft_parting_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 75;
     /// Offset of `first_scalar` (`f64`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SCALAR: usize = 57;
     /// Offset of `second_scalar` (`f64`, little-endian). Spec §3.1.

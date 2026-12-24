@@ -713,7 +713,7 @@ Parsed by:
 
 Unstated regions:
 
-- `0..57` (57 B): The common Draft operation prefix precedes the auxiliary scalars.
+- `0..57` (57 B): The common Draft operation prefix precedes the auxiliary scalars. In a later form, u32 one precedes the fixed-edge marker, which is then at offset 78.
 
 ## `draft_parting_group_suffix`
 
