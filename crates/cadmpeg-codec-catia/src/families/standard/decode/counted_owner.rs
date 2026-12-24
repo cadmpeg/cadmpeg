@@ -148,9 +148,7 @@ pub(super) fn bind_counted_owner_surfaces(
                 } else {
                     let mut result = true;
                     for point in vertices {
-                        if point_on_nurbs_surface(ctx, *point, &carriers[carrier].geometry)?
-                            != Some(true)
-                        {
+                        if !point_on_nurbs_surface(ctx, *point, &carriers[carrier].geometry)? {
                             result = false;
                             break;
                         }
@@ -168,8 +166,7 @@ pub(super) fn bind_counted_owner_surfaces(
         }
         face_domains.push(domain);
     }
-    let Some(bindings) =
-        invariant_face_carrier_bindings(ctx, &face_domains, owners.len(), Some(budget))?
+    let Some(bindings) = invariant_face_carrier_bindings(ctx, &face_domains, owners.len(), budget)?
     else {
         return Ok(0);
     };

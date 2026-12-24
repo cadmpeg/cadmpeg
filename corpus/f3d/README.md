@@ -29,6 +29,17 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_creation_placements.f3d` | `PCB:1` (`30 × 20 × 1.6 mm` board at identity) plus `R1:1`, `C1:1`, and `U1:1` placed at `(5, 5, 1.6)`, `(12, 5, 1.6)`, and `(20, 10, 1.6) mm` with identity rotation set at creation (no move, capture, or joint) |
 | `occurrence_component_renamed.f3d` | Same assembly as `occurrence_creation_placements.f3d` with component `R1` renamed to `renamed_part`; the browser displays its occurrence as `renamed_part:1` |
 
+### Grounded occurrences
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. The API read back `isGroundToParent` and `isGrounded` of each occurrence.
+
+| File | Description |
+| --- | --- |
+| `occurrence_ground_default.f3d` | `A:1` is grounded to its parent and `B:1` is not, as Fusion creates them |
+| `occurrence_ground_first_off.f3d` | `isGroundToParent` of `A:1` turned off; neither occurrence is grounded |
+| `occurrence_ground_second_on.f3d` | `isGroundToParent` of `B:1` turned on; both occurrences are grounded to their parent |
+| `occurrence_ground_pinned.f3d` | `isGrounded` of `A:1` turned on, which adds the timeline item `Pin1`; `isGroundToParent` as in `occurrence_ground_default.f3d` |
+
 ### Rigid as-built joint and rigid group
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. The API read back the joint, the group, and its members.

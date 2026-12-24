@@ -1,6 +1,5 @@
 use crate::families::standard::records::{
-    standard_surface_record_groups, standard_surface_records, surface_prefixes,
-    StandardSurfaceRecord,
+    standard_surface_records, surface_prefixes, surface_roster_census, StandardSurfaceRecord,
 };
 
 const SURFACES: [(u8, u8); 5] = [(0x32, 2), (0x33, 26), (0x34, 26), (0x35, 18), (0x38, 30)];
@@ -17,11 +16,12 @@ fn analytic_record(kind: u8, parameter_length: u8) -> Vec<u8> {
 fn assert_strict_rejection(bytes: &[u8]) {
     assert_eq!(surface_prefixes(bytes).len(), 1);
     assert!(standard_surface_records(bytes, 1).is_none());
-    assert!(crate::test_support::with_service_context(|ctx| {
-        standard_surface_record_groups(ctx, bytes)
-    })
-    .expect("parse strict surface groups")
-    .is_empty());
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| surface_roster_census(ctx, bytes))
+            .expect("parse strict surface groups")
+            .rosters,
+        0
+    );
 }
 
 /// Every surface kind is refused when the `word`th float of its bounds is `value`.
@@ -79,11 +79,9 @@ fn strict_roster_preserves_raw_zero_boundary_forms() {
         assert_eq!(prefix.target, 1);
         assert_eq!(prefix.kind.marker(), kind);
         assert_eq!(
-            crate::test_support::with_service_context(|ctx| {
-                standard_surface_record_groups(ctx, &bytes)
-            })
-            .expect("one raw surface group")
-            .len(),
+            crate::test_support::with_service_context(|ctx| { surface_roster_census(ctx, &bytes) })
+                .expect("one raw surface group")
+                .rosters,
             1
         );
     }

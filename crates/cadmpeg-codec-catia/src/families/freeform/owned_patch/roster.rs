@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use crate::layout::consolidated_wide_face_roster_prefix as prefix;
-use crate::wire::bytes::{allocation_reference, compact_int};
+use crate::wire::bytes::allocation_reference;
 use crate::wire::records::{
     parse_consolidated_record, records_are_contiguous, ConsolidatedFamily as Family,
     ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
@@ -111,42 +111,35 @@ pub(super) fn sheet_references_with_flags(
 }
 
 fn roster_bits(view: View<'_>, count: usize, flags: u8) -> Option<&[u8]> {
-    let bit_bytes = (count + 4).div_ceil(8);
-    let used = (count + 4) % 8;
-    let mut standard = view;
-    if standard.u8() == Some(0) {
-        if let Some(bits) = standard.take(bit_bytes) {
-            if bits[0] & 0x0f == flags
-                && (used == 0 || bits.last()? >> used == 0)
-                && standard.u8() == Some(0x03)
-                && standard.remaining() == 0
-            {
-                return Some(bits);
-            }
-        }
-    }
-    let mut uncompressed = view;
-    if uncompressed.remaining() == bit_bytes + 2 {
-        let bits = uncompressed.take(bit_bytes)?;
-        let trailer = uncompressed.take(2)?;
-        if bits[0] & 0x0f == flags
-            && (used == 0 || bits.last()? >> used == 0)
-            && matches!(trailer, [0xff, 0xff] | [0x00, 0x00])
-            && uncompressed.remaining() == 0
-        {
-            return Some(bits);
-        }
-    }
-    None
+    let mut view = view;
+    let tail = view.take(view.remaining())?;
+    roster_tail(tail, count).filter(|bits| bits[0] & 0x0f == flags)
 }
 
-pub(super) fn allocation_width(bytes: &[u8], frame: &ConsolidatedRecord) -> Option<usize> {
-    let end = frame.payload()?.start;
-    let width = usize::from(u8::from(frame.width()));
-    let token = bytes.get(end.checked_sub(width)?..end)?;
-    let mut at = 0;
-    let value = usize::try_from(compact_int(token, &mut at)?).ok()?;
-    (at == width && value > 0).then_some(value)
+/// Read the control nibble and member bits that end a class-`61` sheet frame.
+/// The terminal is one byte with or without a zero byte before the bits, or a
+/// 16-bit word.
+pub(super) fn roster_tail(tail: &[u8], count: usize) -> Option<&[u8]> {
+    let used = count.checked_add(4)?;
+    let bit_bytes = used.div_ceil(8);
+    let bits = match tail.len().checked_sub(bit_bytes)? {
+        1 => tail.strip_suffix(&[0x03]).or(tail.strip_suffix(&[0x01]))?,
+        2 => tail
+            .strip_suffix(&[0xff, 0xff])
+            .or(tail.strip_suffix(&[0x00, 0x00]))
+            .or_else(|| {
+                let bits = tail.strip_prefix(&[0x00])?;
+                bits.strip_suffix(&[0x03]).or(bits.strip_suffix(&[0x01]))
+            })?,
+        _ => return None,
+    };
+    (matches!(bits.first()? & 0x0f, 1 | 3) && (used % 8 == 0 || bits.last()? >> (used % 8) == 0))
+        .then_some(bits)
+}
+
+pub(super) fn allocation_width(frame: &ConsolidatedRecord) -> Option<usize> {
+    let step = usize::try_from(frame.token().compact_operand()?.value()).ok()?;
+    (step > 0).then_some(step)
 }
 
 fn walk(
@@ -165,7 +158,7 @@ fn walk(
             if is_frame(&frame, Family::B, 0x65) || allocation > target {
                 return None;
             }
-            let width = allocation_width(bytes, &frame)?;
+            let width = allocation_width(&frame)?;
             let start = position;
             position = frame.range()?.end;
             let first_slot = allocation;
@@ -298,6 +291,29 @@ mod tests {
             fallback_members((0, 100), 200, legacy, &sheets, &BTreeSet::new()),
             vec![first, second]
         );
+    }
+
+    #[test]
+    fn a_roster_tail_has_an_optional_zero_byte_and_two_terminal_widths() {
+        let bits = [0x33];
+        for tail in [
+            &[0x33, 0x03][..],
+            &[0x33, 0x01],
+            &[0x00, 0x33, 0x03],
+            &[0x33, 0xff, 0xff],
+            &[0x33, 0x00, 0x00],
+        ] {
+            assert_eq!(roster_tail(tail, 2), Some(&bits[..]));
+        }
+        for tail in [
+            &[0x33][..],
+            &[0x33, 0x05],
+            &[0x73, 0x03],
+            &[0x32, 0x03],
+            &[0x01, 0x33, 0x03],
+        ] {
+            assert_eq!(roster_tail(tail, 2), None);
+        }
     }
 
     #[test]
