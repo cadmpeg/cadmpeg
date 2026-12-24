@@ -257,6 +257,8 @@ pub(crate) enum InventorLossCode {
     /// A typed Stitch Surface keeps its Boolean controls as source properties
     /// and assumes the tolerance role of its slot-4 parameter.
     FeatureStitchControlsNative,
+    /// A Boundary Patch with a boundary other than a sketch profile stays native.
+    FeatureBoundaryPatchOperandsNative,
     /// Shell operations retain construction controls only natively.
     FeatureShellDefinitionPartial,
     /// A typed Shell assumes the inside and outside polarity of direction values 0 and 1
@@ -336,8 +338,8 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeInventoryUnavailable,
     /// A feature-label class has no recognized family; its features stay native and the note names the class.
     FeatureNativeClassUnrecognized,
-    /// A feature's family is assumed from its feature-label class's record form and default label; the note names the feature and the class.
-    FeatureClassFamilyAssumed,
+    /// Face Draft operands stay in their native records.
+    FeatureFaceDraftOperandsNative,
     /// Solid Bend Part operands have no admitted layout.
     FeatureBendPartOperandsNative,
     /// A sheet-metal style record has a segment version without a field layout; plates that need the style stay native.
@@ -851,6 +853,7 @@ impl InventorLossCode {
             Self::FeatureThickenControlsNative => "feature.thicken-controls-native",
             Self::FeatureThickenConstructionNative => "feature.thicken-construction-native",
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
+            Self::FeatureBoundaryPatchOperandsNative => "feature.boundary-patch-operands-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
             Self::FeatureShellDirectionAssumed => "feature.shell-direction-assumed",
             Self::FeatureShellExtensionNative => "feature.shell-extension-native",
@@ -924,7 +927,7 @@ impl InventorLossCode {
             Self::FeatureEdgeInventoryUnavailable => "feature.edge-inventory-unavailable",
             Self::FeatureBendPartOperandsNative => "feature.bend-part-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
-            Self::FeatureClassFamilyAssumed => "feature.class-family-assumed",
+            Self::FeatureFaceDraftOperandsNative => "feature.face-draft-operands-native",
             Self::FeatureSheetMetalStyleVersionUnread => "feature.sheet-metal-style-version-unread",
             Self::FeatureBodySelectionNative => "feature.body-selection-native",
             Self::FeatureMirrorOperandsNative => "feature.mirror-operands-native",
@@ -1184,6 +1187,7 @@ impl InventorLossCode {
             | Self::FeatureThickenControlsNative
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
+            | Self::FeatureBoundaryPatchOperandsNative
             | Self::FeatureDesignOperationNative
             | Self::FeatureOutputNotStated
             | Self::SketchDesignConstraintNative
@@ -1228,7 +1232,7 @@ impl InventorLossCode {
             | Self::FeatureEdgeInventoryUnavailable
             | Self::FeatureBendPartOperandsNative
             | Self::FeatureNativeClassUnrecognized
-            | Self::FeatureClassFamilyAssumed
+            | Self::FeatureFaceDraftOperandsNative
             | Self::FeatureSheetMetalStyleVersionUnread
             | Self::FeatureBodySelectionNative
             | Self::FeatureMirrorOperandsNative
@@ -1512,6 +1516,7 @@ mod tests {
                 "feature.thicken-automatic-blending-native",
                 "feature.thicken-surface-output-native",
                 "feature.stitch-controls-native",
+                "feature.boundary-patch-operands-native",
                 "feature.shell-definition-partial",
                 "feature.shell-direction-assumed",
                 "feature.shell-extension-native",
@@ -1552,7 +1557,7 @@ mod tests {
                 "feature.sheet-metal-native-unexplained",
                 "feature.edge-inventory-unavailable",
                 "feature.native-class-unrecognized",
-                "feature.class-family-assumed",
+                "feature.face-draft-operands-native",
                 "feature.bend-part-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",

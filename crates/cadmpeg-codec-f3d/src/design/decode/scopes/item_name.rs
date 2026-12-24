@@ -76,8 +76,8 @@ fn numbered(relation: DesignRelationKind, ordinal: Located<u32>) -> Option<Desig
 }
 
 fn has_type(types: &StreamTypes<'_>, index: u32, guid: &str, version: u32) -> Option<()> {
-    let (stored, stored_version) = types.get(&u64::from(index))?;
-    (stored.eq_ignore_ascii_case(guid) && *stored_version == version).then_some(())
+    let (stored, stored_version) = types.get(u64::from(index))?;
+    (stored.eq_ignore_ascii_case(guid) && stored_version == version).then_some(())
 }
 
 fn scope_bytes<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<&'a [u8]> {

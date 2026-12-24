@@ -1022,7 +1022,9 @@ pub(crate) enum SldprtLossCode {
     /// every point of that sketch supplies the start.
     DesignHoleStartPointFace,
     /// Hole positions at which the stored solid shows no face of the hole.
-    /// Every point of the position sketch stays a position.
+    /// Where the faces of the hole pass through each point that no curve of
+    /// the position sketch uses, and through no other point, those points are
+    /// the positions. Otherwise every point of the sketch stays a position.
     DesignHolePositionsWitnessed,
     /// Holes whose position sketch holds a point record of selector 0 and
     /// point type 0 that the design leaves out, read as no position of the
@@ -1149,6 +1151,9 @@ pub(crate) enum SldprtLossCode {
     /// surfaces, and the axis states the line of the profile sketch that lies
     /// on it (open item DI-136).
     DesignRevolveAxisDerived,
+    /// Revolves whose objects refer to different sketch lines, of which the
+    /// first is read as the axis (open item DI-86).
+    DesignRevolveAxisFirstLineAssumed,
     /// Typed revolves whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
     DesignRevolveProfileDiffers,
@@ -1599,6 +1604,7 @@ impl SldprtLossCode {
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
             Self::DesignRevolveAxisLineIndexDisagrees => "design.revolve-axis-line-index-disagrees",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
+            Self::DesignRevolveAxisFirstLineAssumed => "design.revolve-axis-first-line-assumed",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
@@ -1993,6 +1999,7 @@ impl SldprtLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
@@ -2224,6 +2231,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
@@ -2976,6 +2984,7 @@ mod tests {
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-line-index-disagrees",
                 "design.revolve-axis-derived",
+                "design.revolve-axis-first-line-assumed",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",

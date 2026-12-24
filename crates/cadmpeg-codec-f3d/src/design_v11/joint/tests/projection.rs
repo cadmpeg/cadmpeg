@@ -246,6 +246,7 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         &ComponentInserts::default(),
         &[],
         &local,
+        &[],
     );
     let [pair, later] = legacy_group.joints.as_slice() else {
         panic!(
@@ -591,7 +592,7 @@ fn decoded_origin_group(
         token,
         &mut ir,
         &mut joints,
-        &BTreeSet::new(),
+        (&BTreeSet::new(), &BTreeSet::new()),
         &BTreeMap::new(),
         &mut losses,
     )

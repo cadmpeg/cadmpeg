@@ -63,15 +63,20 @@ impl OperationPose {
     /// Whether the table has a form whose final entry is settled as the pose in the root
     /// component frame (spec §1.4).
     pub(crate) fn has_settled_form(&self) -> bool {
-        let settled_path = match self.table_version {
-            Some(1) => 1..=2,
-            Some(2) => 1..=3,
-            _ => return false,
-        };
         parse(&self.frame).is_some_and(|table| {
-            settled_path.contains(&table.path_record_indices.len())
-                && table.entry_count >= 2
-                && table.final_flags == [1, 0]
+            table.final_flags == [1, 0]
+                && matches!(
+                    (
+                        self.table_version,
+                        table.path_record_indices.len(),
+                        table.entry_count,
+                    ),
+                    (Some(1), 1..=2, 2..)
+                        | (Some(2), 1..=3, 2..)
+                        | (Some(4), 2, _)
+                        | (Some(4), 3, 1)
+                )
+                && (self.table_version != Some(4) || table.crosses_segment)
         })
     }
 }
@@ -84,6 +89,8 @@ pub(super) struct DirectPose {
     source_root_record_index: u64,
     outer_record_index: Option<u64>,
     pub(super) path_ordinal: Option<u32>,
+    /// Whether a reference to another segment follows the path ordinals.
+    crosses_segment: bool,
     entry_count: u32,
     final_flags: [u8; 2],
 }
@@ -92,28 +99,33 @@ pub(super) struct DirectPose {
 enum ParsedTable {
     Pose(DirectPose),
     Removed,
+    /// A table with no path and no entries, such as that of the root instance: it
+    /// states no pose.
+    Empty,
 }
 
 /// Grammar of an operation table between its name and its entry run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableForm {
-    /// A two-byte zero run and a one-reference path.
+    /// A two-byte zero run and a path.
     ShortRun,
-    /// A six-byte zero run and a one-reference path.
+    /// A six-byte zero run and a path.
     LongRun,
-    /// A six-byte zero run, a one- or two-reference path, and the path-ordinal field.
+    /// A six-byte zero run, a path, the path-ordinal field, and an
+    /// optional cross-segment reference.
     PathOrdinals,
 }
 
 impl TableForm {
     const ALL: [Self; 3] = [Self::ShortRun, Self::LongRun, Self::PathOrdinals];
 
-    fn of_version(version: u32) -> Option<Self> {
+    /// The forms that a table of type version `version` can store.
+    fn of_version(version: u32) -> &'static [Self] {
         match version {
-            0 => Some(Self::ShortRun),
-            1..=3 => Some(Self::LongRun),
-            4 => Some(Self::PathOrdinals),
-            _ => None,
+            0 => &[Self::ShortRun],
+            1..=3 => &[Self::LongRun],
+            4 => &[Self::LongRun, Self::PathOrdinals],
+            _ => &[],
         }
     }
 
@@ -131,8 +143,18 @@ const PATH_ORDINAL_FIELD: u8 = 2;
 pub(super) fn parse(body: &[u8]) -> Option<DirectPose> {
     match parse_table(body)? {
         ParsedTable::Pose(pose) => Some(pose),
-        ParsedTable::Removed => None,
+        ParsedTable::Removed | ParsedTable::Empty => None,
     }
+}
+
+/// The table of `body`, where a form of type version `version` reads it and no
+/// form of another version does.
+fn parse_version(body: &[u8], version: u32) -> Option<ParsedTable> {
+    parse_table(body).filter(|_| {
+        TableForm::of_version(version)
+            .iter()
+            .any(|form| parse_form(body, *form).is_some())
+    })
 }
 
 fn parse_table(body: &[u8]) -> Option<ParsedTable> {
@@ -148,9 +170,9 @@ pub(crate) fn direct_table_targets<'a>(
 ) -> std::collections::HashSet<u64> {
     tables
         .into_iter()
-        .filter_map(|(version, body)| {
-            let form = TableForm::of_version(version)?;
-            parse(body).filter(|_| matches!(parse_form(body, form), Some(ParsedTable::Pose(_))))
+        .filter_map(|(version, body)| match parse_version(body, version)? {
+            ParsedTable::Pose(pose) => Some(pose),
+            ParsedTable::Removed | ParsedTable::Empty => None,
         })
         .map(|pose| pose.target_record_index)
         .collect()
@@ -159,9 +181,8 @@ pub(crate) fn direct_table_targets<'a>(
 struct TableHeader {
     path_record_indices: Vec<u64>,
     path_ordinal: Option<u32>,
+    crosses_segment: bool,
     source_root_record_index: u64,
-    outer_record_index: Option<u64>,
-    target: u64,
     next_offset: usize,
 }
 
@@ -170,8 +191,11 @@ pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
 }
 
 pub(crate) fn path_record_indices_for_version(version: u32, body: &[u8]) -> Option<Vec<u32>> {
-    let form = TableForm::of_version(version)?;
-    parse_header(body, form)?
+    TableForm::of_version(version)
+        .iter()
+        .find_map(|form| {
+            parse_header(body, *form).filter(|header| !header.path_record_indices.is_empty())
+        })?
         .path_record_indices
         .into_iter()
         .map(|index| u32::try_from(index).ok())
@@ -197,9 +221,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         take_owned_reference(body, &mut at)?;
     }
     let path_count = View::u32_le_at(body, at)?;
-    if path_count == 0 {
-        return None;
-    }
     at += 4;
     bounded_len(u64::from(path_count), 11, body.len().checked_sub(at)?)?;
     let mut path_record_indices = Vec::with_capacity(usize::try_from(path_count).ok()?);
@@ -214,8 +235,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         }
         path_record_indices.push(placement);
     }
-    let outer_record_index = (path_record_indices.len() >= 2).then(|| path_record_indices[0]);
-    let target = *path_record_indices.last()?;
     let mut path_ordinal = None;
     if form == TableForm::PathOrdinals {
         if body.get(at) != Some(&PATH_ORDINAL_FIELD) || View::u32_le_at(body, at + 1)? != path_count
@@ -232,8 +251,14 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
             at += 4;
         }
     }
-    let (source_root_record_index, root_type) =
-        take_owned_reference(body, &mut at)?.into_local()?;
+    let mut reference = take_owned_reference(body, &mut at)?;
+    // Its target is a record of another segment; the pose does not read it.
+    let crosses_segment = form == TableForm::PathOrdinals
+        && matches!(reference, crate::bytes::Reference::CrossSegment { .. });
+    if crosses_segment {
+        reference = take_owned_reference(body, &mut at)?;
+    }
+    let (source_root_record_index, root_type) = reference.into_local()?;
     if source_root_record_index == 0
         || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID))
     {
@@ -242,9 +267,8 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     Some(TableHeader {
         path_record_indices,
         path_ordinal,
+        crosses_segment,
         source_root_record_index,
-        outer_record_index,
-        target,
         next_offset: at,
     })
 }
@@ -253,17 +277,21 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let TableHeader {
         path_record_indices,
         path_ordinal,
+        crosses_segment,
         source_root_record_index,
-        outer_record_index,
-        target,
         next_offset: mut at,
     } = parse_header(body, form)?;
     let cursor = View::u32_le_at(body, at)?;
     let count = View::u32_le_at(body, at + 4)?;
+    at += 8;
+    if (cursor, count) == (u32::MAX, 0) {
+        // A table that names an occurrence and has no entry for it stays native.
+        return (path_record_indices.is_empty() && at == body.len()).then_some(ParsedTable::Empty);
+    }
+    let target_record_index = *path_record_indices.last()?;
     if count == 0 || cursor != count - 1 {
         return None;
     }
-    at += 8;
     bounded_len(u64::from(count), 14, body.len().checked_sub(at)?)?;
     let mut matrix = IDENTITY_ROWS;
     let mut final_flags = [0; 2];
@@ -293,12 +321,13 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
         ParsedTable::Removed
     } else {
         ParsedTable::Pose(DirectPose {
-            target_record_index: target,
-            path_record_indices,
+            target_record_index,
             matrix,
             source_root_record_index,
-            outer_record_index,
+            outer_record_index: (path_record_indices.len() >= 2).then(|| path_record_indices[0]),
+            path_record_indices,
             path_ordinal,
+            crosses_segment,
             entry_count: count,
             final_flags,
         })
@@ -371,7 +400,7 @@ pub(crate) fn read(
                 table.native += 1;
                 continue;
             };
-            if TableForm::of_version(*version).is_none() {
+            if TableForm::of_version(*version).is_empty() {
                 table.native += 1;
                 continue;
             }
@@ -525,12 +554,10 @@ fn register(
     body: &[u8],
     version: Option<u32>,
 ) -> Result<(), CodecError> {
-    let parsed = version
-        .and_then(TableForm::of_version)
-        .and_then(|form| parse_table(body).filter(|_| parse_form(body, form).is_some()));
+    let parsed = version.and_then(|version| parse_version(body, version));
     let pose = match parsed {
         Some(ParsedTable::Pose(pose)) => pose,
-        Some(ParsedTable::Removed) => return Ok(()),
+        Some(ParsedTable::Removed | ParsedTable::Empty) => return Ok(()),
         None => {
             table.native += 1;
             return Ok(());

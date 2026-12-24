@@ -267,6 +267,9 @@ pub(crate) const BODY_REFERENCE_LEN: usize =
 /// The type GUID of a `Derived Base Feature` scope.
 pub(crate) const TYPE_GUID: &str = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
 
+/// The type GUID of the context of a derive.
+pub(crate) const CONTEXT_TYPE_GUID: &str = "428956BD-1956-4BAF-A4F8-D01D0C465FF1";
+
 /// The family a `Derived Base Feature` scope takes from its type GUID.
 pub(crate) const FAMILY: &str = "Derived Base Feature";
 

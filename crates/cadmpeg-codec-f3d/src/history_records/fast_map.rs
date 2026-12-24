@@ -20,13 +20,29 @@ impl SlotHasher {
 impl Hasher for SlotHasher {
     #[inline]
     fn finish(&self) -> u64 {
-        self.0
+        let mut h = self.0;
+        h ^= h >> 33;
+        // wrapping-exception: 64-bit multiplicative finalizer operates modulo 2^64
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        // wrapping-exception: 64-bit multiplicative finalizer operates modulo 2^64
+        h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        h ^ (h >> 33)
     }
 
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.mix(u64::from(byte));
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let mut buf = [0_u8; 8];
+            buf.copy_from_slice(chunk);
+            self.mix(u64::from_ne_bytes(buf));
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut buf = [0_u8; 8];
+            buf[..rem.len()].copy_from_slice(rem);
+            self.mix(u64::from_ne_bytes(buf));
         }
     }
 
@@ -49,3 +65,25 @@ impl Hasher for SlotHasher {
 pub(crate) type FastBuildHasher = BuildHasherDefault<SlotHasher>;
 pub(crate) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 pub(crate) type FastSet<T> = HashSet<T, FastBuildHasher>;
+
+#[cfg(test)]
+mod tests {
+    use super::FastBuildHasher;
+    use std::collections::HashSet;
+    use std::hash::BuildHasher;
+
+    #[test]
+    fn slot_hasher_distributes_shared_prefix_strings() {
+        let builder = FastBuildHasher::default();
+        let mut hashes = HashSet::new();
+        for i in 0_u32..512 {
+            let key = format!("f3d:FusionAssetName/BREP.001:body-{i}");
+            hashes.insert(builder.hash_one(key.as_str()));
+        }
+        assert!(
+            hashes.len() >= 510,
+            "unexpected collision rate: {}",
+            hashes.len()
+        );
+    }
+}

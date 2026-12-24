@@ -419,7 +419,8 @@ fn a_flange_or_hem_beside_a_flange_takes_the_updated_edge_that_its_clauses_bind(
         let read = |updated: &[i64]| {
             read_sheet_metal(kind.clone(), &program, &references, &plate, updated)
         };
-        assert_eq!(read(&plate.edges), selects(TOP_SIDE), "{kind:?}");
+        let plate_edges = plate.edges.to_vec();
+        assert_eq!(read(&plate_edges), selects(TOP_SIDE), "{kind:?}");
         assert_eq!(
             read(&[TOP_BEND]),
             (Vec::new(), None, Vec::new()),

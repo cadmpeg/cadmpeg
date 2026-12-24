@@ -109,7 +109,7 @@ A state with another operation entity is a `DESIGNSTATE` whose operation attribu
 
 The rule that matches the sections is not known. The corner (10, 10) of the square goes to the start of the circle, and the other corners go to their nearest points. The decoder keeps the joints and states a native coupling mode.
 
-Kind 6 also pairs the circle reference of an arc with its endpoint reference. Their `REFERENCEDEPENDENTUV` records name the same arc; the circle has index 1 and the endpoint has index 2 or 3. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
+Kind 6 also pairs the circle reference of an arc with its endpoint reference. Their `REFERENCEDEPENDENTUV` records name the same arc; the circle has index 1 and the endpoint has index 2 or 3. The kinds 2, 4, and 6 agree with the stored geometry (`alibre.md` §4.3). A `CONSTRAINTPAIRUV` of another kind, with another pair of operands, or that the geometry does not hold, is reported by `alibre/history.sketch-constraint-unmapped`.
 
 **Need.** The loft of `loft.AD_PRT` saved again with one change in each file: a normal end condition at one section, that condition with another weight, another setting for the matching of the sections, a circle that starts at another angle, a square that starts at another corner, and a third section. The attributes, the poles of the side faces, and the joints are then compared. A loft with tangent end conditions, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
 
@@ -141,7 +141,7 @@ Kind 6 also pairs the circle reference of an arc with its endpoint reference. Th
 
 **Question.** What do the two integers between the entries and the values of `DESIGN_PARAMETER_DATA` state, and how does the stream hold the parameters of a part with more than one configuration?
 
-**Known.** `alibre.md` §4.4.2 gives the form with one set of values. The two integers are 1 and 0 in every corpus part, and each corpus part has one configuration. A stream with other integers is listed by `alibre/source.streams-undecoded`.
+**Known.** `alibre.md` §4.4.2 gives the form with one set of values. The two integers are 1 and 0, also where the parameter count is 0, and each part has one configuration. The first integer agrees with a count of value sets. No stream shows a second set. A stream with other integers is listed by `alibre/source.streams-undecoded`.
 
 **Need.** Save a part with two configurations that give one parameter two values. Then change only the active configuration and save again. Compare the two integers and the values with the configuration records of `STEP_DATA`.
 
@@ -239,9 +239,9 @@ Kind 6 also pairs the circle reference of an arc with its endpoint reference. Th
 
 ### ALB-26. Dimension annotation placement and format controls
 
-**Question.** Which roles do the linear dimension axis, point fields, and presentation controls have?
+**Question.** Which field places the text and the arrows of a linear dimension, and which roles do the presentation controls have?
 
-**Known.** `DESIGNDIMENSION` references a presentation, a plane, and a parameter at attributes 1, 2, and 3. `LINEARDIMENSION` repeats the parameter at attribute 2, references planar points at attributes 16, 17, and 21, and references `OWNEDAXISUV` at attribute 18. `DIMENSIONANNOTATION` references a point holder, a composite measurement, and text bundles. The decoder retains the plane and three points under `alibre:dimension-placements` in the design parameter's native options (in millimetres with local z zero). The extent parameter is bound through the operation end condition. No sketch entity reference occurs in these fields. The decoder reports `alibre/history.dimension-annotation-unmapped` for the remaining axis role, style, and measurement-format fields, or for an unread dimension record.
+**Known.** `DESIGNDIMENSION` references a presentation, a plane, and a parameter at attributes 1, 2, and 3. `LINEARDIMENSION` repeats the parameter at attribute 2, references planar points at attributes 16, 17, and 21, and references `OWNEDAXISUV` at attribute 18. `DIMENSIONANNOTATION` references a point holder, a composite measurement, and text bundles. The decoder retains the plane and three points under `alibre:dimension-placements` in the design parameter's native options (in millimetres with local z zero). The extent parameter is bound through the operation end condition. No sketch entity reference occurs in these fields. The points of attributes 16 and 17 are the feet, and the point of attribute 21 lies over their middle at twice their height (`alibre.md` §4.2). A text whose place was not changed agrees with the point of attribute 21, and no record shows a changed one. Each `MEASUREMENT` repeats the value of the parameter, and no `TOLERANCE` holds a value, so the roles of the tolerance fields are not known. `POINTHOLDERXYZ` holds (0, 0, 0), attribute 1 of `DIMENSIONANNOTATION` holds 9.0, attribute 26 of `LINEARDIMENSION` holds 0.5, and its attributes 19, 20, 24, and 25 hold 0.0. No attribute is known to state the arrows. The decoder reports `alibre/history.dimension-annotation-unmapped` for the text place, style, and measurement-format fields, or for an unread dimension record.
 
 **Need.** Save an extrusion with only dimension text moved, then with its witness-line spacing changed, then with its measurement unit, decimal count, and tolerance changed separately. Compare the three point fields, the owned axis, the annotation point holder, and the measurement and text records. Repeat for a revolution with a displayed angle dimension.
 
@@ -257,7 +257,7 @@ Kind 6 also pairs the circle reference of an arc with its endpoint reference. Th
 
 **Question.** Which operators, functions, constants, and unit terms can `DOUBLEPARAMETER` attribute 1 store in parameter equations?
 
-**Known.** `alibre.md` §4.4 states that the decoder translates only an equation consisting of one parameter name optionally followed by `/` or `*` and a positive number. All other equations keep the cached evaluated value in attribute 11 and report `alibre/history.parameter-equation-unmapped`.
+**Known.** The stored forms are a parameter name, and a parameter name followed by `/` and a number (`alibre.md` §4.4). The decoder reads `+`, `-`, `*`, `/`, a leading `-`, and parentheses as ordinary arithmetic where the result equals the stored value, and reports `alibre/history.parameter-equation-assumed`. A function call, `^`, a unit suffix, and a number added to a length or an angle keep the text and the stored value, and report `alibre/history.parameter-equation-unmapped`. The unit of a number added to a length is not known: the document stores centimetres and can display inches.
 
 **Need.** Save a part with parameters using addition, subtraction, parentheses, negation, trigonometric functions, unit suffixes, and cross-parameter multiplication or division, one control per parameter. Compare attribute 1 text and unit codes.
 
