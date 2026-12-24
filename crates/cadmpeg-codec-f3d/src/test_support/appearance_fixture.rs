@@ -7,11 +7,8 @@ use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
     GeneratedDesignMetastreamVariant,
 };
-use super::zip_fixture::{
-    f3d_with_smbh_and_instance_properties_and_design_with_metastream,
-    f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries,
-};
-use super::{lp_ascii, lp_utf16, push_reference_u64};
+use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
+use super::{lp_ascii, lp_utf16};
 use crate::records::presentation::{
     APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
     BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
@@ -154,6 +151,8 @@ impl Design {
             BODY_MAP_CARRIER_TYPE_GUID, SNAPSHOT_BODY_LIST_TYPE_GUID,
             SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
         };
+        use crate::test_support::push_reference_u64;
+
         let row = self
             .types
             .iter_mut()
@@ -199,6 +198,8 @@ impl Design {
 
     /// As [`Design::archive`], with the BREP blob that a snapshot map names.
     fn snapshot_archive(&self, smb: &[u8], visuals: &[&str]) -> Vec<u8> {
+        use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries;
+
         let assets = visuals.iter().map(|visual| (*visual, GENERATED_COLOR));
         f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
             &[],
