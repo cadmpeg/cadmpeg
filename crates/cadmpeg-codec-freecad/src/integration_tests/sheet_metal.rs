@@ -87,6 +87,26 @@ fn with_property(bytes: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
     })
 }
 
+/// `bytes` with the K-factor of the first object that stores one, the wall,
+/// changed.
+fn with_wall_factor(bytes: &[u8]) -> Vec<u8> {
+    rewrite_entry(bytes, "Document.xml", |data| {
+        let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
+        let at = text
+            .find("<Property name=\"kfactor\"")
+            .expect("stored K-factor");
+        let (head, tail) = text.split_at(at);
+        let stored = "value=\"0.4400000000000000\"";
+        let end = tail.find("</Property>").expect("terminated property");
+        assert!(tail[..end].contains(stored), "{}", &tail[..end]);
+        format!(
+            "{head}{}",
+            tail.replacen(stored, "value=\"0.5000000000000000\"", 1)
+        )
+        .into_bytes()
+    })
+}
+
 fn assert_native_with_loss(result: &DecodeResult, object: &str, cause: &str) {
     let operation = &feature(result.ir(), object).definition.operation;
     let FeatureOperation::Native { native_options, .. } = operation else {
@@ -161,11 +181,13 @@ fn a_base_wall_is_a_contour_flange() {
 
 /// The line lies on the top of a flat sheet, 57 mm from the end that stays
 /// flat in the stored solid, and the far part is turned up beyond it. The two
-/// files store opposite values of `invertbend` with one solid.
+/// files store opposite values of `invertbend` with one solid. The K-factor of
+/// the wall before the fold is changed here, so that wall stays native and the
+/// fold folds back no bend of it.
 #[test]
 fn a_fold_is_a_bend_along_its_line() {
     for file in ["0.21.2-S12a", "1.1.4-S12a"] {
-        let result = decode(recipe(file));
+        let result = decode(with_wall_factor(&recipe(file)));
         let ir = result.ir();
         let operation = sheet_metal(ir, "Refold");
         let SheetMetalKind::Bend {

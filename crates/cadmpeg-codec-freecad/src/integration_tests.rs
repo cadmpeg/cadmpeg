@@ -31,6 +31,7 @@ mod ring_traversal;
 mod shape_placement;
 mod sheet_metal;
 mod sheet_metal_corners_and_flats;
+mod sheet_metal_refold;
 mod sheet_metal_walls;
 mod sketch_arc_normal;
 mod sketch_bspline;
