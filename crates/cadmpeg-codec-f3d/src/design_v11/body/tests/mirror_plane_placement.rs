@@ -2,6 +2,9 @@
 //! The plane of a Mirror in another component than the Mirror.
 
 use super::*;
+use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::ops::shared::MirrorLayout;
+use cadmpeg_ir::units::UnitVector3;
 
 /// The plane group of a Mirror at record 30 whose sole member is 31. With
 /// `placed`, it names the locators of two components.
@@ -65,20 +68,42 @@ fn near(actual: [f64; 3], expected: [f64; 3]) -> bool {
         .all(|(actual, expected)| (actual - expected).abs() < 1.0e-9)
 }
 
-/// The origin and the normal of the mirror plane.
-fn mirror_plane(operation: FeatureOperation) -> ([f64; 3], [f64; 3]) {
+fn mirror_layout(operation: &FeatureOperation) -> &MirrorLayout {
     let FeatureOperation::Pattern(pattern) = operation else {
         panic!("expected a pattern")
     };
     let PatternLayout::Mirror(mirror) = &pattern.layout else {
         panic!("expected a mirror layout")
     };
-    let plane = mirror.plane.resolved.as_ref().unwrap();
-    let (origin, normal) = (plane.origin.get(), Vector3::from(plane.normal));
+    mirror
+}
+
+fn numbers(origin: FinitePoint3, normal: UnitVector3) -> ([f64; 3], [f64; 3]) {
+    let (origin, normal) = (origin.get(), Vector3::from(normal));
     (
         [origin.x, origin.y, origin.z],
         [normal.x, normal.y, normal.z],
     )
+}
+
+/// The origin and the normal of the mirror plane.
+fn mirror_plane(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
+    let plane = mirror_layout(operation).plane.resolved.as_ref().unwrap();
+    numbers(plane.origin, plane.normal)
+}
+
+/// The point and the direction that witness the pick of the mirror plane.
+fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
+    let Some(InputReference::Picks(selection)) =
+        &mirror_layout(operation).plane.inputs[0].reference
+    else {
+        panic!("expected a picked plane")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected a named pick")
+    };
+    let witness = picks.as_slice()[0].witness.as_ref().unwrap();
+    numbers(witness.point.unwrap(), witness.direction.unwrap())
 }
 
 /// The construction of a Mirror whose plane is the work plane scope
@@ -127,11 +152,13 @@ fn mirror_scope(
 fn a_mirror_work_plane_of_another_component_is_stated_in_the_mirror_s_component() {
     let own = ([5.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     let moved = ([17.0, 0.0, 7.0], [0.0, -1.0, 0.0]);
-    for (group, (origin, normal)) in [
-        (plane_group(false, None, Some(true)), own),
-        (plane_group(false, Some(RELATIVE), None), own),
-        (plane_group(true, None, Some(true)), own),
-        (plane_group(true, Some(RELATIVE), None), moved),
+    for (group, (origin, normal), assumed) in [
+        (plane_group(false, None, Some(true)), own, false),
+        (plane_group(false, Some(RELATIVE), None), own, false),
+        (plane_group(true, None, Some(false)), own, true),
+        (plane_group(true, None, None), own, true),
+        (plane_group(true, None, Some(true)), own, false),
+        (plane_group(true, Some(RELATIVE), None), moved, false),
     ] {
         let stated = Document::new([mirror_scope(construction(Some(41))), work_plane(41)])
             .groups([
@@ -139,7 +166,11 @@ fn a_mirror_work_plane_of_another_component_is_stated_in_the_mirror_s_component(
                 group,
             ])
             .stated();
-        let (stated_origin, stated_normal) = mirror_plane(stated.operation);
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMirrorWorkPlaneFrameAssumed),
+            assumed
+        );
+        let (stated_origin, stated_normal) = mirror_plane(&stated.operation);
         assert!(near(stated_origin, origin), "{stated_origin:?}");
         assert!(near(stated_normal, normal), "{stated_normal:?}");
     }
@@ -175,8 +206,12 @@ fn a_placed_origin_plane_of_another_component_is_no_assumption() {
             stated.noted(F3dLossCode::FeatureMirrorOriginPlaneFrameAssumed),
             assumed
         );
-        let (stated_origin, stated_normal) = mirror_plane(stated.operation);
-        assert!(near(stated_origin, origin), "{stated_origin:?}");
-        assert!(near(stated_normal, normal), "{stated_normal:?}");
+        for (stated_origin, stated_normal) in [
+            mirror_plane(&stated.operation),
+            mirror_witness(&stated.operation),
+        ] {
+            assert!(near(stated_origin, origin), "{stated_origin:?}");
+            assert!(near(stated_normal, normal), "{stated_normal:?}");
+        }
     }
 }

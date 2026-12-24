@@ -539,7 +539,8 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         })
         .and_then(|record| source.read.scope(source.scope, record))
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
-    let placement = plane_placement(stored, source);
+    let elsewhere = plane_group_elsewhere(stored, source);
+    let placement = elsewhere.and_then(plane_placement);
     let (pick, resolved) = match plane {
         Some(plane) => {
             let resolved = super::datum::work_plane(plane, &source.read.tolerances)
@@ -552,6 +553,12 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                 source.assume(
                     F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed,
                     format_args!("the mirror plane is read from work plane scope {}, the record after the identity of its selection", plane.record_index),
+                );
+            }
+            if resolved.is_some() && elsewhere.is_some() && placement.is_none() {
+                source.assume(
+                    F3dLossCode::FeatureMirrorWorkPlaneFrameAssumed,
+                    "the plane group of the mirror names the component that holds the work plane, and its placement is not read; the plane is read in the frame of the mirror's own component",
                 );
             }
             (source.read.datum(plane), resolved)
@@ -738,15 +745,21 @@ impl StartRun {
     }
 }
 
-/// The placement, in millimetres, of the component that holds the mirror plane
-/// in the component of the mirror, where the plane group names both components.
-fn plane_placement(stored: &DesignMirrorConstruction, source: &Source<'_>) -> Option<Transform> {
-    let group = source
+/// The plane group of the mirror, where it names the component of the mirror and
+/// the component that holds the plane.
+fn plane_group_elsewhere<'a>(
+    stored: &DesignMirrorConstruction,
+    source: &Source<'a>,
+) -> Option<&'a DesignConstructionOperandGroup> {
+    source
         .read
-        .group_at(source.scope, stored.plane_group_record_index)?;
-    if group.frame.auxiliary_records.len() != 2 {
-        return None;
-    }
+        .group_at(source.scope, stored.plane_group_record_index)
+        .filter(|group| group.frame.auxiliary_records.len() == 2)
+}
+
+/// The placement, in millimetres, of the component that holds the mirror plane
+/// in the component of the mirror.
+fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> {
     match (
         group.frame.trailing_transforms(),
         group.frame.trailing_flags(),

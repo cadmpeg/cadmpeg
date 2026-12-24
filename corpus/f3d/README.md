@@ -263,6 +263,15 @@ Built through the Fusion API in Fusion `2706.1.17` for a `Hole` placed on an edg
 
 Built through the Fusion API in Fusion `2706.1.17` for the Combine setting of a body `Mirror` (`mirror_body_combine.f3d`). Boxes `P1` (`x = 0..20 mm`) and `P2` (`x = 30..50 mm`) both span `y = 0..20`, `z = 0..10 mm`. `Mirror1` reflects `P1` across its face at `x = 20 mm` with `isCombine` set. `P1` then spans `x = 0..40 mm` with volume `8000 mm³` and 6 faces, and `P2` stays a separate body of `4000 mm³`.
 
+### Body mirror across a plane of the root component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save (`mirror_body_root_plane.f3d`). Component `B` holds a `20 × 10 × 12 mm` box at its origin. `B:1` is turned by 90° about Z and stands at `(70, 10, 0) mm`. The construction plane `MirrorPlane` of the root component lies at `y = 60 mm`. The body `Mirror` in `B` reflects the box across it.
+
+| Body in Fusion | x, y, z in `B` (mm) | x, y, z in the root (mm) |
+| --- | --- | --- |
+| `BBox` | `0..20`, `0..10`, `0..12` | `60..70`, `10..30`, `0..12` |
+| `BBox (1)` | `80..100`, `0..10`, `0..12` | `60..70`, `90..110`, `0..12` |
+
 ### Silhouette splits
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
