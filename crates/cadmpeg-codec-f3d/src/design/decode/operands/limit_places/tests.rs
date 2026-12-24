@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{Reader, PATH_WRAPPER_TYPE_GUID};
+use cadmpeg_core::serde_erase::json;
+
+use super::{state_profiles, GroupPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::identity::Located;
 use crate::records::mesh::DesignOccurrenceKey;
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::lp_utf16;
 
 const NIL: &str = "00000000-0000-0000-0000-000000000000";
@@ -41,13 +48,18 @@ fn reference(bytes: &mut Vec<u8>, index: u32) {
 /// The locator 100 of type version 3 or 5, its wrapper 102 and its path 101
 /// through the occurrences `keys`.
 fn locator(version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
+    locator_at(100, version, z, keys)
+}
+
+/// The locator `index`, its path `index + 1` and its wrapper `index + 2`.
+fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     let mut bytes = Vec::new();
     let (class, prefix) = if version == 3 {
         ("256", 10)
     } else {
         ("257", 45)
     };
-    header(&mut bytes, class, 100);
+    header(&mut bytes, class, index);
     bytes.extend(std::iter::repeat_n(0, prefix));
     reference(&mut bytes, 415);
     match z {
@@ -63,9 +75,9 @@ fn locator(version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     }
     bytes.push(0);
     reference(&mut bytes, SCOPE);
-    reference(&mut bytes, 102);
+    reference(&mut bytes, index + 2);
     bytes.extend([0; 6]);
-    header(&mut bytes, "259", 101);
+    header(&mut bytes, "259", index + 1);
     bytes.extend([0; 10]);
     bytes.extend(u32::try_from(keys.len()).unwrap().to_le_bytes());
     if keys.is_empty() {
@@ -84,10 +96,10 @@ fn locator(version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     lp_utf16(&mut bytes, ROOT);
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend([0; 8]);
-    header(&mut bytes, "258", 102);
+    header(&mut bytes, "258", index + 2);
     bytes.extend([0; 11]);
     bytes.extend(1_u32.to_le_bytes());
-    reference(&mut bytes, 101);
+    reference(&mut bytes, index + 1);
     bytes
 }
 
@@ -151,5 +163,60 @@ fn a_recipe_selection_of_each_version_names_its_context() {
         lp_utf16(&mut bytes, COMPONENT);
         let context = reader(&bytes).member_context(110).expect("a context");
         assert_eq!(context.as_str(), COMPONENT);
+    }
+}
+
+/// The places that the group 43 of the scope reads from a locator through
+/// `KEYS`, 7 mm above the root, and a locator through `source`.
+fn profile_places(role: u64, source: &[&str]) -> (DesignConstructionOperandGroup, GroupPlaces) {
+    let mut bytes = locator_at(100, 5, Some(0.7), &KEYS);
+    bytes.extend(locator_at(103, 5, None, source));
+    let mut wire =
+        crate::test_support::history::operand_group_wire("f3d:test:group#43", SCOPE, &[110]);
+    wire["role"] = role.into();
+    let mut group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
+    group.frame.auxiliary_records = [100, 103]
+        .map(|value| Located { value, offset: 0 })
+        .to_vec();
+    let mut places = GroupPlaces::default();
+    reader(&bytes).group(&group, &mut places);
+    (group, places)
+}
+
+#[test]
+fn a_profile_group_names_the_component_of_its_extrude_and_the_one_of_its_sketch() {
+    let (group, places) = profile_places(0x41 << 32, &[]);
+    assert!(places.limits.is_empty());
+    let mut scopes = [DesignParameterScope::empty(
+        "f3d:test:scope#40",
+        DesignFeatureKind::Extrude,
+        SCOPE,
+    )];
+    let DesignScopePayloadMut::Extrude(payload) = scopes[0].payload_mut() else {
+        panic!("an Extrude scope");
+    };
+    *payload = Some(DesignExtrudeScope::default());
+    state_profiles(&mut scopes, &[group], places.profiles);
+    let [held] = scopes[0].extrude_profile_places() else {
+        panic!("the places of one group")
+    };
+    assert_eq!(held.group_record_index, 43);
+    let keys: Vec<_> = held
+        .own
+        .keys
+        .iter()
+        .map(DesignOccurrenceKey::as_str)
+        .collect();
+    assert_eq!(keys, KEYS);
+    assert_eq!(held.own.placement.rows()[2][3].to_bits(), 0.7_f64.to_bits());
+    assert!(held.source.keys.is_empty());
+    assert_eq!(held.source.placement, SketchPlacementMatrix::IDENTITY);
+}
+
+#[test]
+fn a_profile_of_the_component_of_its_extrude_and_a_body_group_name_no_places() {
+    for (role, source) in [(0x41 << 32, &KEYS[..]), (0x8 << 32, &[][..])] {
+        let (_, places) = profile_places(role, source);
+        assert!(places.limits.is_empty() && places.profiles.is_empty());
     }
 }

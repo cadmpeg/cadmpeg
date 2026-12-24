@@ -1768,16 +1768,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         &scope_histories,
     );
+    let group_places = crate::design::decode::operands::limit_places::read(
+        scan,
+        &design.design_construction_operand_groups,
+    )?;
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
         &crate::history::extrude_target::other_component::Inputs {
             sketches: &sketches.planar,
             groups: &design.design_construction_operand_groups,
-            places: &crate::design::decode::operands::limit_places::read(
-                scan,
-                &design.design_construction_operand_groups,
-            )?,
+            places: &group_places.limits,
             naming_spaces: &prereqs.design_component_naming_spaces,
             scopes: &design.design_parameter_scopes,
             timelines,
@@ -1827,6 +1828,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
+    );
+    crate::design::decode::operands::limit_places::state_profiles(
+        &mut design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+        group_places.profiles,
     );
     losses.extend(mesh_records.losses);
     let mut sources = mesh_records

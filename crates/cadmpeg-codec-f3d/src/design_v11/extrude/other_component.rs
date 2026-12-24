@@ -13,8 +13,8 @@ use super::super::read::{LimitReach, Read};
 use super::Group;
 use crate::loss::F3dLossCode;
 
-const POSE_TRANSLATION_MM: f64 = 1.0e-4;
-const POSE_ROTATION: f64 = 1.0e-9;
+pub(super) const POSE_TRANSLATION_MM: f64 = 1.0e-4;
+pub(super) const POSE_ROTATION: f64 = 1.0e-9;
 
 /// State in `target`, the pick of the member of `group`, the component of the
 /// face and the face in the frame of that component. Where the present
@@ -80,7 +80,7 @@ pub(super) fn state(
 }
 
 /// The frame that `placement` moves the model frame to.
-fn frame(placement: Transform) -> Option<FrameValue> {
+pub(super) fn frame(placement: Transform) -> Option<FrameValue> {
     let axis = |x, y, z| UnitVector3::new(placement.apply_vector(Vector3::new(x, y, z))?.get());
     Some(FrameValue {
         origin: placement.apply_point(Point3::new(0.0, 0.0, 0.0))?,

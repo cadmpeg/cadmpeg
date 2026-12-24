@@ -23,6 +23,12 @@ pub(crate) struct DesignOccurrencePlace {
 }
 
 impl DesignOccurrencePlace {
+    /// The root component.
+    pub(crate) const ROOT: Self = Self {
+        keys: Vec::new(),
+        placement: SketchPlacementMatrix::IDENTITY,
+    };
+
     /// The placement in millimetres.
     fn placement_mm(&self) -> Option<Transform> {
         let [mut first, mut second, mut third, _] = self.placement.rows();

@@ -98,6 +98,30 @@ pub(super) struct NamedPlace<'a> {
     pub(super) placement: Option<Transform>,
 }
 
+impl<'a> NamedPlace<'a> {
+    /// The place of `owner` itself.
+    fn at(owner: &'a ProductDefinitionId) -> Self {
+        Self {
+            path: OccurrencePath(Vec::new()),
+            definition: owner,
+            placement: Some(Transform::identity()),
+        }
+    }
+
+    /// Go down to `child`, an occurrence of the definition of this place.
+    fn enter(&mut self, child: &'a Occurrence) {
+        self.path.0.push(PathStep {
+            occurrence: StepRef::Occurrence(child.id.clone()),
+            configuration: None,
+        });
+        self.definition = &child.prototype;
+        self.placement = self.placement.and_then(|held| match child.transform {
+            Some(transform) => held.compose(transform).ok(),
+            None => Some(held),
+        });
+    }
+}
+
 impl<'a> Places<'a> {
     pub(super) fn new(
         definitions: &'a [ProductDefinition],
@@ -171,11 +195,7 @@ impl<'a> Places<'a> {
         keys: &[DesignOccurrenceKey],
         owner: &'a ProductDefinitionId,
     ) -> Option<NamedPlace<'a>> {
-        let mut named = NamedPlace {
-            path: OccurrencePath(Vec::new()),
-            definition: owner,
-            placement: Some(Transform::identity()),
-        };
+        let mut named = NamedPlace::at(owner);
         for key in keys {
             let mut children = self
                 .children
@@ -186,15 +206,36 @@ impl<'a> Places<'a> {
             let (Some(child), None) = (children.next(), children.next()) else {
                 return None;
             };
-            named.path.0.push(PathStep {
-                occurrence: StepRef::Occurrence(child.id.clone()),
-                configuration: None,
-            });
-            named.definition = &child.prototype;
-            named.placement = named.placement.and_then(|held| match child.transform {
-                Some(transform) => held.compose(transform).ok(),
-                None => Some(held),
-            });
+            named.enter(child);
+        }
+        Some(named)
+    }
+
+    /// What `keys` lead to below `owner` now. An occurrence that another
+    /// component holds since `keys` were stored is the one occurrence that the
+    /// last key names.
+    pub(super) fn named_since(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        owner: &'a ProductDefinitionId,
+    ) -> Option<NamedPlace<'a>> {
+        if let Some(named) = self.named(keys, owner) {
+            return Some(named);
+        }
+        let key = keys.last()?;
+        let mut held = self
+            .occurrences
+            .iter()
+            .filter(|occurrence| self.keys.names(occurrence, key.as_str()));
+        let (Some(last), None) = (held.next(), held.next()) else {
+            return None;
+        };
+        let mut named = NamedPlace::at(owner);
+        for step in self.path(&last.id, owner)?.0 {
+            let StepRef::Occurrence(id) = &step.occurrence else {
+                return None;
+            };
+            named.enter(self.occurrences.iter().find(|held| held.id == *id)?);
         }
         Some(named)
     }

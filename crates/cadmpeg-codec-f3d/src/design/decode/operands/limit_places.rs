@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The components that the termination groups of an Extrude name
+//! The components that the termination and profile groups of an Extrude name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
 use std::collections::hash_map::Entry;
@@ -18,11 +18,13 @@ use crate::layout::assembly_root_operand_path as root_path;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
+use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
 
 /// Type of the record between a locator and its occurrence path.
 const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -31,7 +33,7 @@ const MATRIX_LEN: usize = 16 * size_of::<f64>();
 /// Most occurrence keys of one path.
 const OCCURRENCE_KEY_LIMIT: u32 = 64;
 
-/// The component that one locator of a termination group names.
+/// The component that one locator of a group names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlace {
     /// The body context of the component.
@@ -47,22 +49,31 @@ pub(crate) struct LimitPlaces {
     pub(crate) target: LimitPlace,
 }
 
-/// The components of each termination group with one member whose two locators
-/// name different components and whose member names the second one, by group.
+/// The groups that select in another component than the one that their feature
+/// works in.
+#[derive(Debug, Default)]
+pub(crate) struct GroupPlaces {
+    /// The components of each termination group, by group.
+    pub(crate) limits: HashMap<String, LimitPlaces>,
+    /// The components of each profile group, with the id of the group.
+    pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
+}
+
+/// The components of each termination group with one member and of each profile
+/// group, whose two locators name different components. The member of the
+/// termination group names the second one.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     groups: &[DesignConstructionOperandGroup],
-) -> Result<HashMap<String, LimitPlaces>, CodecError> {
+) -> Result<GroupPlaces, CodecError> {
     let mut readers = HashMap::new();
-    let mut places = HashMap::new();
+    let mut places = GroupPlaces::default();
     for group in groups {
-        let ([member], [own, target], Some(DesignExtrudeFaceRole::Termination)) = (
-            group.members(),
-            group.frame.auxiliary_records.as_slice(),
-            group.extrude_face_role(),
-        ) else {
+        if group.frame.auxiliary_records.len() != 2
+            || !(selects_limit(group) || selects_profile(group))
+        {
             continue;
-        };
+        }
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
@@ -70,22 +81,42 @@ pub(crate) fn read(
             Entry::Occupied(held) => held.into_mut(),
             Entry::Vacant(slot) => slot.insert(Reader::open(scan, stream)?),
         };
-        let Some(reader) = reader else {
-            continue;
-        };
-        let scope = group.scope_record_index;
-        let read = reader
-            .place(scope, own.value)
-            .zip(reader.place(scope, target.value))
-            .zip(reader.member_context(member.value));
-        let Some(((own, target), context)) = read else {
-            continue;
-        };
-        if same(&context, &target.context) && !same(&own.context, &target.context) {
-            places.insert(group.id.clone(), LimitPlaces { own, target });
+        if let Some(reader) = reader {
+            reader.group(group, &mut places);
         }
     }
     Ok(places)
+}
+
+/// State `profiles` on the Extrude scopes that hold their groups.
+pub(crate) fn state_profiles(
+    scopes: &mut [DesignParameterScope],
+    groups: &[DesignConstructionOperandGroup],
+    profiles: Vec<(String, DesignProfilePlaces)>,
+) {
+    for (id, places) in profiles {
+        let Some(group) = groups.iter().find(|group| group.id == id) else {
+            continue;
+        };
+        let holder = scopes.iter_mut().find(|scope| {
+            scope.record_index == group.scope_record_index
+                && native_stream(&scope.id) == native_stream(&id)
+        });
+        if let Some(DesignScopePayloadMut::Extrude(Some(extrude))) =
+            holder.map(DesignParameterScope::payload_mut)
+        {
+            extrude.extrude_profile_places.push(places);
+        }
+    }
+}
+
+fn selects_limit(group: &DesignConstructionOperandGroup) -> bool {
+    group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+        && group.members().len() == 1
+}
+
+pub(crate) fn selects_profile(group: &DesignConstructionOperandGroup) -> bool {
+    group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
 }
 
 fn same(left: &DesignRelaxedGuidText, right: &DesignRelaxedGuidText) -> bool {
@@ -119,6 +150,44 @@ impl<'a> Reader<'a> {
                 .map(|data| (data.type_guid.as_str().to_owned(), data.version))
                 .collect(),
         }))
+    }
+
+    /// Add the components of `group` to `places`, where its two locators name
+    /// different ones.
+    fn group(&self, group: &DesignConstructionOperandGroup, places: &mut GroupPlaces) {
+        let [own, target] = group.frame.auxiliary_records.as_slice() else {
+            return;
+        };
+        let scope = group.scope_record_index;
+        let named = self
+            .place(scope, own.value)
+            .zip(self.place(scope, target.value))
+            .filter(|(own, target)| !same(&own.context, &target.context));
+        let Some((own, target)) = named else {
+            return;
+        };
+        if selects_profile(group) {
+            places.profiles.push((
+                group.id.clone(),
+                DesignProfilePlaces {
+                    group_record_index: group.record_index,
+                    own: own.place,
+                    source: target.place,
+                },
+            ));
+            return;
+        }
+        let [member] = group.members() else {
+            return;
+        };
+        if self
+            .member_context(member.value)
+            .is_some_and(|context| same(&context, &target.context))
+        {
+            places
+                .limits
+                .insert(group.id.clone(), LimitPlaces { own, target });
+        }
     }
 
     /// The offset, the end and the type version of the one record `index` of
