@@ -185,7 +185,7 @@ fn a_symmetric_partial_turn_with_a_read_payload_places_its_instances() {
             stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed),
             suppressed
         );
-        assert_eq!(axis_sense(&stated), (Some(sense), 0));
+        assert_eq!(axis_sense(&stated), (Some(sense), usize::from(sense < 0.0)));
         let (stated_count, span, sides, skipped) = circular_run(stated);
         assert_eq!(stated_count, count);
         assert_eq!(
@@ -206,7 +206,8 @@ fn a_negative_total_angle_turns_about_the_reversed_axis() {
     let quarter = std::f64::consts::FRAC_PI_2;
     let stated = stated_with_one_seed(circular_with(3, -quarter, Some((false, vec![3])), false));
     assert!(stated.complete());
-    assert_eq!(axis_sense(&stated), (Some(-1.0), 0));
+    assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+    assert_eq!(axis_sense(&stated), (Some(-1.0), 1));
     let (count, span, sides, skipped) = circular_run(stated);
     assert_eq!((count, span), (3, quarter));
     assert_eq!(sides, Some(RunSides::One));
@@ -220,7 +221,7 @@ fn a_negative_total_angle_turns_about_the_reversed_axis() {
             F3dLossCode::FeatureCircularPatternControlsAssumed,
             "assumed to exchange the two sides"
         ));
-        assert_eq!(axis_sense(&stated), (Some(sense), 0));
+        assert_eq!(axis_sense(&stated), (Some(sense), usize::from(sense < 0.0)));
     }
 }
 
@@ -261,21 +262,26 @@ fn a_symmetric_full_turn_or_an_axis_separator_keeps_the_equal_spacing_assumption
     }
 }
 
-/// A one-sided run that is not a full turn keeps the equal-spacing
-/// assumption even when its payload reads (DR-1030).
+/// A one-sided run over less than a full turn puts its last instance at the
+/// total angle. The 130-byte axis separator keeps the assumption.
 #[test]
-fn a_one_sided_partial_turn_with_a_read_payload_keeps_the_equal_spacing_assumption() {
-    let plain = stated_with_one_seed(circular_with(
-        3,
-        std::f64::consts::FRAC_PI_2,
-        Some((false, Vec::new())),
-        false,
-    ));
-    assert!(noted_with(
-        &plain,
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        "equal spacing (DR-1030)"
-    ));
+fn a_one_sided_partial_turn_with_a_read_payload_ends_at_its_total_angle() {
+    for (degrees, expected) in [
+        (90.0_f64, [0.0, 45.0, 90.0]),
+        (180.0, [0.0, 90.0, 180.0]),
+        (300.0, [0.0, 150.0, 300.0]),
+    ] {
+        let plain = stated_with_one_seed(circular_with(
+            3,
+            degrees.to_radians(),
+            Some((false, Vec::new())),
+            false,
+        ));
+        assert!(!plain.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+        let (count, span, sides, skipped) = circular_run(plain);
+        assert_eq!(sides, Some(RunSides::One));
+        assert_angles(&span_angles(count, span, &skipped), &expected);
+    }
     let separated = stated_with_one_seed(circular_with(
         3,
         std::f64::consts::FRAC_PI_2,
@@ -303,4 +309,102 @@ fn a_circular_pattern_without_a_read_payload_assumes_equal_spacing() {
         F3dLossCode::FeatureCircularPatternControlsAssumed,
         "equal spacing and its separator byte"
     ));
+}
+
+/// A pattern about the stored line through (10, 0, 0) mm along Z, which an
+/// entity of `kind` supplies, and the role of its axis input. `surface` is the
+/// face that the selection operand resolves to.
+fn axis_input(
+    kind: u32,
+    surface: Option<cadmpeg_ir::geometry::InlineSurface>,
+) -> (Stated, Option<InputRole>) {
+    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    let mut scope = circular_with(3, 1.5, Some((false, Vec::new())), false);
+    let construction = scope.circular_pattern_construction_mut().unwrap();
+    let DesignCircularPatternAxis::Inline { entity_kind, .. } = &mut construction.axis else {
+        panic!("expected a stored line")
+    };
+    *entity_kind = Some(kind);
+    let record = construction.selection_record_index;
+    let mut faces = Vec::new();
+    if let Some(surface) = surface {
+        scope
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(4);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let mut face = face_at(7, 0.0);
+        face.witness.surface = Some(surface);
+        scope.input_states = vec![state(4, vec![face])];
+        faces.push(face_operand(record, 7));
+    }
+    let mut document =
+        Document::new([scope]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)]);
+    document.records.design_face_operands = faces;
+    let stated = document.stated();
+    let role = axis(&stated).inputs[0].role.clone();
+    (stated, role)
+}
+
+fn axis(stated: &Stated) -> &Construction<kinds::Axis> {
+    let FeatureOperation::Pattern(pattern) = &stated.operation else {
+        panic!("expected a pattern")
+    };
+    let PatternLayout::Circular(layout) = &pattern.layout else {
+        panic!("expected a circular layout")
+    };
+    &layout.axis
+}
+
+/// Entity kinds 6, 9 and 11 supply their own axis, and kind 7 is an axis. The
+/// record of the selection names the pick, and a pick that resolves to no
+/// entity stays native under a loss.
+#[test]
+fn a_stored_axis_line_names_its_selection() {
+    for (kind, relation) in [
+        (6, Some(Relation::AxisOf)),
+        (9, Some(Relation::AxisOf)),
+        (11, Some(Relation::AxisOf)),
+        (7, Some(Relation::Coincident)),
+        (10, None),
+    ] {
+        let (stated, role) = axis_input(kind, None);
+        assert_eq!(role.map(|role| role.relation), relation, "{kind}");
+        assert_eq!(names(reference(&axis(&stated).inputs[0])), [14]);
+        assert!(stated.complete());
+        assert!(stated.native("layout"));
+    }
+}
+
+/// The picked cylinder is stated where its axis is the stored line, and unread
+/// where it is another line.
+#[test]
+fn a_face_with_another_axis_is_not_the_axis_selection() {
+    use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    for (x, agrees) in [(10.0, true), (11.0, false)] {
+        let surface = InlineSurface::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(x, 0.0, 3.0),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                6.0,
+            )
+            .unwrap(),
+        );
+        let (stated, _) = axis_input(6, Some(surface.clone()));
+        let selection = reference(&axis(&stated).inputs[0]);
+        assert_eq!(stated.lost("the selection of the axis"), !agrees);
+        if agrees {
+            let witness = picks(selection)[0].witness.as_ref().unwrap();
+            assert_eq!(witness.surface, Some(surface));
+        } else {
+            assert!(matches!(selection.picks, Picks::Unread));
+        }
+        assert_eq!(
+            axis(&stated).resolved.as_ref().unwrap().direction,
+            UnitVector3::Z_AXIS
+        );
+    }
 }

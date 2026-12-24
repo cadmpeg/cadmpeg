@@ -83,6 +83,14 @@ pub(crate) struct DesignCircularPatternConstruction {
     pub(crate) suppressed: Option<Located<Vec<u32>>>,
 }
 
+impl DesignCircularPatternConstruction {
+    /// The selection operand of an axis record that stores the axis line.
+    pub(crate) fn axis_selection(&self) -> Option<u32> {
+        matches!(self.axis, DesignCircularPatternAxis::Inline { .. })
+            .then_some(self.selection_record_index)
+    }
+}
+
 cadmpeg_core::named_optional_field!(deserialize_symmetric, Located<bool>, "symmetric");
 cadmpeg_core::named_optional_field!(
     deserialize_circular_suppressed,
@@ -118,6 +126,16 @@ impl DesignPlane {
     }
 }
 
+/// Entity kind of a circular-pattern axis that a face of revolution supplies.
+pub(crate) const AXIS_OF_FACE: u32 = 6;
+/// Entity kind of a circular-pattern axis that an origin axis or a work axis
+/// supplies.
+pub(crate) const AXIS_ENTITY: u32 = 7;
+/// Entity kind of a circular-pattern axis that a circular edge supplies.
+pub(crate) const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
+/// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
+pub(crate) const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
+
 /// Axis construction carried by a fixed circular-pattern scope.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(try_from = "DesignCircularPatternAxisWire")]
@@ -133,6 +151,8 @@ pub(crate) enum DesignCircularPatternAxis {
         direction: UnitVector3,
         /// Byte offset of the first direction coordinate.
         direction_offset: u64,
+        /// Kind of the entity that supplies the axis.
+        entity_kind: Option<u32>,
     },
     /// Axis selected through wrappers of one persistent historical topology identity.
     HistoricalEdge {
@@ -160,11 +180,13 @@ impl Clone for DesignCircularPatternAxis {
                 origin_offset,
                 direction,
                 direction_offset,
+                entity_kind,
             } => Self::Inline {
                 origin: *origin,
                 origin_offset: *origin_offset,
                 direction: *direction,
                 direction_offset: *direction_offset,
+                entity_kind: *entity_kind,
             },
             Self::HistoricalEdge {
                 wrappers,
@@ -202,6 +224,8 @@ enum DesignCircularPatternAxisRef<'a> {
         origin_offset: u64,
         direction: [f64; 3],
         direction_offset: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        entity_kind: Option<u32>,
     },
     HistoricalEdge {
         wrapper_record_indices: PatternAxisWrapperIndices<'a>,
@@ -222,6 +246,7 @@ impl Serialize for DesignCircularPatternAxis {
                 origin_offset,
                 direction,
                 direction_offset,
+                entity_kind,
             } => DesignCircularPatternAxisRef::Inline {
                 origin: *origin,
                 origin_offset: *origin_offset,
@@ -231,6 +256,7 @@ impl Serialize for DesignCircularPatternAxis {
                     direction.as_raw().z,
                 ],
                 direction_offset: *direction_offset,
+                entity_kind: *entity_kind,
             },
             Self::HistoricalEdge {
                 wrappers,
@@ -270,6 +296,9 @@ enum DesignCircularPatternAxisWire {
         direction: [f64; 3],
         /// Byte offset of the first direction coordinate.
         direction_offset: u64,
+        /// Kind of the entity that supplies the axis.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity_kind: Option<u32>,
     },
     /// Axis selected through wrappers of one persistent historical topology identity.
     HistoricalEdge {
@@ -295,6 +324,7 @@ impl DesignCircularPatternAxis {
         origin_offset: u64,
         displacement: [f64; 3],
         direction_offset: u64,
+        entity_kind: Option<u32>,
     ) -> Option<Self> {
         let raw = Vector3::from(displacement);
         let length = raw.x.hypot(raw.y).hypot(raw.z);
@@ -311,6 +341,7 @@ impl DesignCircularPatternAxis {
             origin_offset,
             direction,
             direction_offset,
+            entity_kind,
         })
     }
 }
@@ -325,8 +356,15 @@ impl TryFrom<DesignCircularPatternAxisWire> for DesignCircularPatternAxis {
                 origin_offset,
                 direction,
                 direction_offset,
-            } => Self::inline(origin, origin_offset, direction, direction_offset)
-                .ok_or_else(|| "inline axis direction must be nonzero and finite".into()),
+                entity_kind,
+            } => Self::inline(
+                origin,
+                origin_offset,
+                direction,
+                direction_offset,
+                entity_kind,
+            )
+            .ok_or_else(|| "inline axis direction must be nonzero and finite".into()),
             DesignCircularPatternAxisWire::HistoricalEdge {
                 wrapper_record_indices,
                 persistent_identities,
@@ -383,6 +421,7 @@ impl From<DesignCircularPatternAxis> for DesignCircularPatternAxisWire {
                 origin_offset,
                 direction,
                 direction_offset,
+                entity_kind,
             } => Self::Inline {
                 origin,
                 origin_offset,
@@ -392,6 +431,7 @@ impl From<DesignCircularPatternAxis> for DesignCircularPatternAxisWire {
                     direction.as_raw().z,
                 ],
                 direction_offset,
+                entity_kind,
             },
             DesignCircularPatternAxis::HistoricalEdge {
                 wrappers,
@@ -1271,6 +1311,7 @@ mod tests {
             ))
             .unwrap(),
             direction_offset: 20,
+            entity_kind: Some(9),
         };
         for axis in [inline, circular_axis(false), circular_axis(true)] {
             let owned = DesignCircularPatternAxisWire::from(axis.clone());

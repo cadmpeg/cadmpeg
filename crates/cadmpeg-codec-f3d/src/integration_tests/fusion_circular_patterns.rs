@@ -7,7 +7,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
+use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::F3dCodec;
 
 /// The IR as JSON and the loss codes of a corpus file, after checking that
@@ -199,8 +199,41 @@ fn a_circular_pattern_about_a_circular_edge_states_its_axis() {
     ));
     let pattern = circular_pattern(&ir);
     assert_near(axis(pattern), [[0.0, 0.0, 1.0], [40.0, 40.0, 9.0]]);
+    assert_names_an_axis_of_an_entity(pattern);
     assert_eq!(angular(&ir, pattern), (2.0, std::f64::consts::PI, false));
     assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
+}
+
+/// The axis is that of the cylindrical face of the same boss.
+#[test]
+fn a_circular_pattern_about_a_cylindrical_face_states_its_axis() {
+    let (ir, _) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_axis_face.f3d"
+    ));
+    let pattern = circular_pattern(&ir);
+    assert_near(axis(pattern), [[0.0, 0.0, 1.0], [40.0, 40.0, 5.0]]);
+    assert_names_an_axis_of_an_entity(pattern);
+    assert_eq!(angular(&ir, pattern), (2.0, std::f64::consts::PI, false));
+    assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
+}
+
+/// The one input of the axis of `pattern` takes the axis of its pick, and the
+/// pick names a face or an edge or caches its geometry.
+fn assert_names_an_axis_of_an_entity(pattern: &serde_json::Value) {
+    let inputs = rows(&pattern["layout"]["value"]["axis"]["inputs"]);
+    let [input] = inputs else {
+        panic!("one axis input: {inputs:?}")
+    };
+    assert_eq!(input["role"]["relation"]["kind"], "axis_of", "{input}");
+    let [pick] = picks(&input["reference"]["value"]) else {
+        panic!("one axis pick: {input}")
+    };
+    assert!(
+        pick["target"]["kind"] == "entity"
+            || pick["resolved"].is_array()
+            || pick["witness"].is_object(),
+        "{pick}"
+    );
 }
 
 /// The axis is that of a sketch arc about (40, 40) mm on the top face of the
@@ -221,9 +254,15 @@ fn a_circular_pattern_about_a_sketch_arc_states_its_axis() {
 /// positive quarter turn about the downward axis.
 #[test]
 fn a_circular_pattern_over_a_negative_angle_turns_about_the_reversed_axis() {
-    let (ir, _) = decoded(include_bytes!(
+    let (ir, codes) = decoded(include_bytes!(
         "../../../../corpus/f3d/circular_negative_angle.f3d"
     ));
+    assert!(
+        codes
+            .iter()
+            .all(|code| code != "feature.circular-pattern-controls-assumed"),
+        "{codes:?}"
+    );
     let pattern = circular_pattern(&ir);
     let [direction, origin] = axis(pattern);
     assert_near(
