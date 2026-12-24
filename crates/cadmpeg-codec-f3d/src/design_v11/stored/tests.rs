@@ -3,7 +3,9 @@
 use super::super::body::tests::{picks, scope, scope_at, Document, Stated, SCOPE, STREAM};
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::{DesignBaseFeatureEntry, DesignPasteSource};
+use crate::records::feature::base_feature::{
+    DesignBaseFeatureEntry, DesignMovedBody, DesignPasteSource,
+};
 use crate::records::feature::derived_base::DesignDerivedBaseOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::Located;
@@ -77,6 +79,7 @@ fn base(suffixes: &[u64], sources: &[u64]) -> Document {
             })
             .collect(),
         owner_timeline_name: None,
+        moved_bodies: Vec::new(),
     });
     Document::new([scope])
 }
@@ -435,4 +438,97 @@ fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
     assert_eq!(contributed(&beside), Some(&[body("a")][..]));
     assert!(beside.lost("the source of the derived bodies"));
     assert!(beside.lost("the bodies of the other components"));
+}
+
+/// A paste that moves the bodies `sources` with these maps to `suffixes`.
+fn moving(suffixes: &[u64], sources: &[(u64, Option<[[f64; 4]; 4]>)]) -> Document {
+    let mut document = base(suffixes, &[]);
+    let DesignScopePayloadMut::BaseFeature(Some(
+        DesignBaseFeatureConstruction::TimelineOwnedBodies { moved_bodies, .. },
+    )) = document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("expected an owned base feature")
+    };
+    *moved_bodies = sources
+        .iter()
+        .map(|(suffix, map)| DesignMovedBody {
+            source: Located {
+                value: *suffix,
+                offset: 0,
+            },
+            transform: map.map(|map| Located {
+                value: map.try_into().unwrap(),
+                offset: 0,
+            }),
+        })
+        .collect();
+    document
+}
+
+#[test]
+fn a_moved_body_links_its_result_to_its_source_and_keeps_the_result() {
+    let map = crate::test_support::translation(0.0, -4.0, 0.0);
+    let stated = bound(moving(&[8], &[(7, Some(map))]), &["b"], &[(8, "b")]).stated();
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        origin: StoredOrigin::Linked(link),
+        native_options,
+        ..
+    } = &stated.operation
+    else {
+        panic!("expected linked bodies")
+    };
+    assert_eq!(bodies, &[body("b")]);
+    let source = link.source.as_ref().expect("a source");
+    assert_eq!(
+        picks(source),
+        [read::named(PickTarget::Native { within: None }, 7)]
+    );
+    let rows = link.transform.expect("a transform").rows();
+    assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [0.0, -40.0, 0.0]);
+    assert_eq!(link.associative, None);
+    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:source_removed")));
+
+    let stated = bound(moving(&[8], &[(7, None)]), &["b"], &[(8, "b")]).stated();
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &stated.operation
+    else {
+        panic!("expected linked bodies")
+    };
+    assert_eq!(link.transform, Some(Transform::identity()));
+}
+
+#[test]
+fn bodies_that_move_by_different_maps_leave_the_placement_unstated() {
+    let map = crate::test_support::translation(1.0, 0.0, 0.0);
+    let sources = [(6, Some(map)), (7, None)];
+    let document = moving(&[8, 9], &sources);
+    let stated = bound(document, &["b", "c"], &[(8, "b"), (9, "c")]).stated();
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &stated.operation
+    else {
+        panic!("expected linked bodies")
+    };
+    assert_eq!(link.transform, None);
+    assert!(stated.lost("the placement of the moved bodies"));
+}
+
+#[test]
+fn a_moved_body_without_a_current_result_keeps_its_source_as_native_options() {
+    let stated = moving(&[8], &[(7, None)]).stated();
+    let FeatureOperation::Native { native_options, .. } = &stated.operation else {
+        panic!("expected a native operation")
+    };
+    assert_eq!(
+        native_options.get(&cadmpeg_ir::codec_name!("f3d:moved_body_suffixes")),
+        Some(&NativeOption::List(vec![NativeOption::Integer(
+            Dimension::Literal(7)
+        )]))
+    );
+    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_transforms_cm")));
+    assert!(native_options.contains_key(&consumed::suffix_option()));
 }

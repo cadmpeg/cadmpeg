@@ -2,7 +2,7 @@
 //! Composed placements and their classification.
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Similarity, Transform};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::surface::Partials;
@@ -17,7 +17,7 @@ pub(crate) struct Placement {
     transform: Transform,
     inverse: Option<Transform>,
     pub(crate) class: PlacementClass,
-    /// The uniform scale `s`, `sqrt(trace(LᵀL)/3)`.
+    /// The uniform scale that [`Transform::similarity`] fits.
     pub(crate) scale: f64,
     /// The relative Gram deviation `δ` from a similarity.
     pub(crate) deviation: f64,
@@ -54,25 +54,12 @@ impl Placement {
         {
             return Ok(Self::identity());
         }
-        let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
-        let columns = [column(0), column(1), column(2)];
-        let gram: [[f64; 3]; 3] =
-            std::array::from_fn(|i| std::array::from_fn(|j| columns[i].dot(columns[j])));
-        let squared = (gram[0][0] + gram[1][1] + gram[2][2]) / 3.0;
-        let scale = squared.sqrt();
-        if !scale.is_finite() || scale <= 0.0 {
-            return Err(non_finite());
-        }
-        let mut deviation: f64 = 0.0;
-        for (i, row) in gram.iter().enumerate() {
-            for (j, value) in row.iter().enumerate() {
-                let expected = if i == j { squared } else { 0.0 };
-                deviation = deviation.max((value - expected).abs() / squared);
-            }
-        }
-        if !deviation.is_finite() {
-            return Err(non_finite());
-        }
+        let Similarity {
+            scale,
+            deviation,
+            mirrored: reflection,
+        } = transform.similarity(f64::INFINITY).ok_or_else(non_finite)?;
+        let scale = scale.get();
         let class = if deviation > SIMILARITY_GRAM_RELATIVE_DEVIATION {
             PlacementClass::Affine
         } else if (scale - 1.0).abs() <= RIGID_SCALE_DEVIATION {
@@ -80,7 +67,6 @@ impl Placement {
         } else {
             PlacementClass::Similarity
         };
-        let reflection = transform.orientation().is_some_and(|sign| sign < 0.0);
         Ok(Self {
             transform,
             inverse: transform.try_inverse_affine().ok(),

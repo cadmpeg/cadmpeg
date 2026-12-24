@@ -262,50 +262,42 @@ impl Transform {
         [self.rows[0], self.rows[1], self.rows[2], BOTTOM_ROW_4]
     }
 
+    /// The transform of a row-major 4×4 matrix, the inverse of [`Self::rows`].
+    /// It is absent where a coefficient is not finite or the bottom row is not
+    /// `[0, 0, 0, 1]`.
+    #[must_use]
+    pub fn from_matrix([x, y, z, bottom]: [[f64; 4]; 4]) -> Option<Self> {
+        if bottom != BOTTOM_ROW_4 {
+            return None;
+        }
+        Self::affine([x, y, z])
+    }
+
     /// Whether this is a finite, right-handed rigid transform.
     pub fn is_proper_rigid(&self) -> bool {
-        const EPSILON: f64 = 1.0e-9;
-        let x = [self.rows[0][0], self.rows[1][0], self.rows[2][0]];
-        let y = [self.rows[0][1], self.rows[1][1], self.rows[2][1]];
-        let z = [self.rows[0][2], self.rows[1][2], self.rows[2][2]];
-        let dot = |left: [f64; 3], right: [f64; 3]| {
-            left.into_iter()
-                .zip(right)
-                .map(|(left, right)| left * right)
-                .sum::<f64>()
-        };
-        let cross = [
-            x[1] * y[2] - x[2] * y[1],
-            x[2] * y[0] - x[0] * y[2],
-            x[0] * y[1] - x[1] * y[0],
-        ];
-        [x, y, z]
-            .into_iter()
-            .all(|axis| (dot(axis, axis) - 1.0).abs() <= EPSILON)
-            && dot(x, y).abs() <= EPSILON
-            && dot(x, z).abs() <= EPSILON
-            && dot(y, z).abs() <= EPSILON
-            && (dot(cross, z) - 1.0).abs() <= EPSILON
+        let [x, y, z] = self.linear_columns().map(FiniteVector3::get);
+        self.rigid_deviation() <= similarity::EPS_RIGID
+            && (x.cross(y).dot(z) - 1.0).abs() <= similarity::EPS_RIGID
     }
 
     /// Whether `self` agrees with `other`: their translations lie within
-    /// `linear` of each other, and each column of their linear parts within
-    /// `angular` times the length of `other`'s column.
-    pub(crate) fn agrees_with(self, other: Self, linear: f64, angular: f64) -> bool {
-        let column =
-            |transform: &Self, index: usize| [0, 1, 2].map(|row| transform.rows[row][index]);
-        let distance = |left: [f64; 3], right: [f64; 3]| {
-            left.into_iter()
-                .zip(right)
-                .map(|(left, right)| (left - right) * (left - right))
-                .sum::<f64>()
-                .sqrt()
+    /// `translation` of each other, and each pair of columns of their linear
+    /// parts, the images of the axes, within `axes` times the length of the
+    /// longer column.
+    #[must_use]
+    pub fn agrees_with(self, other: Self, translation: f64, axes: f64) -> bool {
+        let length = |vector: Vector3| {
+            (vector.x * vector.x + vector.y * vector.y + vector.z * vector.z).sqrt()
         };
-        distance(column(&self, 3), column(&other, 3)) <= linear
-            && (0..3).all(|index| {
-                let expected = column(&other, index);
-                distance(column(&self, index), expected) <= angular * distance(expected, [0.0; 3])
-            })
+        let apart = |left: FiniteVector3, right: FiniteVector3| length(left.get() - right.get());
+        apart(self.translation(), other.translation()) <= translation
+            && self
+                .linear_columns()
+                .into_iter()
+                .zip(other.linear_columns())
+                .all(|(left, right)| {
+                    apart(left, right) <= axes * length(left.get()).max(length(right.get()))
+                })
     }
 
     /// Composes transforms as `self * right` for column-vector application.
@@ -433,6 +425,12 @@ impl Transform {
         Ok(inverse)
     }
 }
+
+mod similarity;
+mod turn;
+
+pub use similarity::Similarity;
+pub use turn::Turn;
 
 #[cfg(test)]
 mod tests {

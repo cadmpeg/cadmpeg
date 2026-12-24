@@ -595,9 +595,11 @@ big-endian binary64, then divide by four. A four-byte atom starts with a
 byte in `40..5f` or `c0..df`: a four-byte atom `b0 b1 b2 b3` expands to
 the big-endian binary64 bytes `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`; divide
 that value by four. This is the four-byte pattern-atom expansion of §7.1.
-The four-byte form is not binary32. Every decoded entry is finite and `w` is positive. Rotation row
-dot products differ from the identity matrix by less than `1e-4`, and the
-rotation determinant differs from positive one by less than `1e-4`.
+The four-byte form is not binary32. It is lossless: it states a binary64 whose
+third to seventh bytes are equal. Every decoded entry is finite and `w` is
+positive. The rotation block is a right-handed rotation. The decoder refuses a
+frame where an entry of `RᵀR − I` is larger than `1e-4` or the determinant is
+not positive.
 
 The matrix is followed by the trailer
 `lead:compact_index, part_reference, compact_index, u8`, a label frame,
@@ -626,6 +628,9 @@ the assembly part, where `R` is the three-by-three rotation block and `t` is
 the translation column. `1/w` is the ratio of the child length unit to the
 assembly length unit, so `t / w` is the translation in the assembly length
 unit.
+
+The decoder states the rotation nearest to `R` as the linear part of the
+occurrence placement. The native placement keeps the stored entries.
 
 Equal part references select one child part, and distinct part references
 select distinct child parts. The `O` children of the part are the slot-zero
