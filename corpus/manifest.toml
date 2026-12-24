@@ -1455,6 +1455,30 @@ sha256 = "c7aacc14d91a90f9d2d06dcedec78647092347a134cc8cb6822a6c099614f0ad"
 notes = "CC0 Fusion API save. Rectangular pattern of a cut feature, Compute Optimized, Symmetric, quantity 3 at 20 mm Extent; Fusion translates the copies by -20, 0 and +20 mm."
 
 [[file]]
+filename = "f3d/pattern_unpicked_direction_two.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "989d46b374aa175a5b740d0cf28a00bb1b1e7900d8856f57b7c041e26b6aac42"
+notes = "CC0 Fusion API save. Rectangular pattern of a cut feature, direction one along X with quantity 1, direction two without a picked entity, quantity 6 at 50 mm Extent; Fusion translates the copies by 0 to -50 mm along Y in steps of 10 mm."
+
+[[file]]
+filename = "f3d/pattern_zero_distance_direction_one.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "923021f7efff464a7a6f85053937b23f28d8a7842732fce81db40e2ce8a4de16"
+notes = "CC0 Fusion API save. Rectangular pattern of a cut feature, direction one along X with quantity 3 at 0 mm, direction two without a picked entity, quantity 6 at 50 mm Extent; Fusion translates the copies by 0 to 50 mm along Y in steps of 10 mm, three at each place."
+
+[[file]]
 filename = "f3d/two_target_pattern.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1525,6 +1549,30 @@ acquisition_date = "2026-11-15"
 license = "CC0-1.0"
 sha256 = "a6055fb7afc89197a294f63bfec8c2c8bad80fe0f3340b107edf313b04591680"
 notes = "CC0 Fusion API save. Join Combine of one target box and three tool boxes, each its own Extrude; each tool partly overlaps the target."
+
+[[file]]
+filename = "f3d/component_and_cut_paste_rolled_back.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "3fd9b993b3c45a25219b7eeed94f5fbdabac5eca838d87dfb195cf73793a6899"
+notes = "CC0 Fusion API save. The marker stands before the items that create component X with a cube and cut and paste occurrence A:1 of the root into X:1."
+
+[[file]]
+filename = "f3d/component_cut_paste_rolled_back.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "0a1577f7e126fe7a1cc52ffb00f461ea8f4146054c6e205dbc90bba0bf6aa3ad"
+notes = "CC0 Fusion API save. The marker stands before the item that cuts and pastes occurrence A:1 of the root into X:1."
 
 [[file]]
 filename = "f3d/symmetric_surface_revolve.f3d"

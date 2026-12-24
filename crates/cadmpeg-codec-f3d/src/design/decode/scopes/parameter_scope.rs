@@ -1340,6 +1340,13 @@ fn decode_header_chunk(
                     &scope.id,
                     construction.directions(),
                 ));
+                losses.extend(super::pattern::lone_direction_two_record_loss(
+                    bytes,
+                    records,
+                    &scope,
+                    construction,
+                    stream_types,
+                ));
             }
             if let scope::DesignScopePayloadMut::RPattern(slot)
             | scope::DesignScopePayloadMut::RectangularPattern(slot) = scope.payload_mut()

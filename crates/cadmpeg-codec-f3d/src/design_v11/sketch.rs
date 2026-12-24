@@ -229,6 +229,49 @@ pub(super) fn listed<'a>(
     out
 }
 
+/// The feature of `features` that holds the sketch of each of `placements`, by
+/// the stream and the entity suffix of the sketch: the feature of `stored` that
+/// places the sketch, or the owner of an unlisted sketch.
+pub(super) fn owners<'a>(
+    placements: &'a [DesignSketchPlacement],
+    stored: &'a [Stored<'_>],
+    features: impl Iterator<Item = &'a Feature>,
+) -> HashMap<(&'a str, u64), &'a FeatureId> {
+    let placed = stored
+        .iter()
+        .filter_map(|feature| Some((&feature.id, feature.sketch.as_ref()?)))
+        .collect::<HashMap<_, _>>();
+    let mut holders = HashMap::new();
+    for feature in features {
+        match &feature.definition.operation {
+            FeatureOperation::Sketch(sketch) => {
+                holders.insert(sketch.as_str(), &feature.id);
+            }
+            FeatureOperation::SpatialSketch(sketch) => {
+                holders.insert(sketch.as_str(), &feature.id);
+            }
+            _ => {
+                if let Some((planar, spatial)) = placed.get(&feature.id) {
+                    holders.insert(planar.as_str(), &feature.id);
+                    holders.insert(spatial.as_str(), &feature.id);
+                }
+            }
+        }
+    }
+    placements
+        .iter()
+        .filter_map(|placement| {
+            let holder = holders
+                .get(crate::record_ids::neutral_sketch_id(placement).as_str())
+                .or_else(|| {
+                    holders.get(crate::record_ids::neutral_spatial_sketch_id(placement).as_str())
+                })?;
+            let stream = crate::ids::native_stream(&placement.id)?;
+            Some(((stream, placement.entity_id.suffix()), *holder))
+        })
+        .collect()
+}
+
 /// Place unlisted owners in the history order of the first ordered container,
 /// or in a root group where the document has no timeline (§5.2).
 ///
