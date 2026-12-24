@@ -2314,6 +2314,18 @@ case. No other path is a primary partition: a stream below a deeper storage,
 a leaf with a non-digit in the index, and a leaf with another extension are
 not. Each stream has its own transmit header and node-index space.
 
+A primary body state can also be stored as a plain Parasolid transmit stream
+at the path `PARASOLID/STREAM<n>.X_B`, where `<n>` is one or more ASCII
+decimal digits and path components compare without regard to ASCII case. The
+stream carries the same text header framing (§11), node-index space, body-role
+attributes (§12.1), `PartsLiteData` body identifiers (§12.2), and linear
+resolution fields as a primary partition. When a document or an embedded
+document (§9.17) stores both `STREAM<n>.P_B` and `STREAM<n>.X_B` for one index
+`<n>`, the decoder admits `STREAM<n>.P_B` and reports `STREAM<n>.X_B` with
+`partition.other-unread`. `partition.primary-state-assumed` applies to a
+primary partition and to a primary transmit stream that has a paired
+`STREAM<n>.D_B` stream.
+
 A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and
 node grammar and holds construction bodies (§12.1) apart from the design
 bodies. A document can store it without a primary partition. The decoder
@@ -2322,16 +2334,16 @@ each body with the construction role, and one time for a partition that holds a
 body without that role. These bodies do not enter the count of design bodies
 that §12.2 uses.
 
-Other `.P_B` streams of the storage are partitions of another role:
-`SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a flat
-pattern. The decoder does not read them. It names them with
+Other `.P_B` and `.X_B` streams of the storage are kernel streams of another
+role: `SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a
+flat pattern. The decoder does not read them. It names them with
 `partition.other-unread`.
 
 An assembly stores the bodies of its occurrences in the referenced documents
 (§9.3). Its own `PARASOLID` storage then holds no primary partition. An
 assembly that states an occurrence and has no primary partition thus reports
-no missing body. Another document without a primary partition and without a
-construction partition reports
+no missing body. Another document without a primary partition, without a
+primary transmit stream, and without a construction partition reports
 `body.decode-pending`, states that no saved body geometry is available, and
 names its other partition streams and the numbers of its body entries (§12.2)
 and document sites. The absence of these streams does not prove that the
@@ -2351,14 +2363,16 @@ star padding. The binary transmit payload starts immediately after that
 line's LF. The text header has variable length.
 
 The `FORMAT` declaration is `binary`. The primary partition's `GUISE` is
-`transmit_partition`; the delta stream's `GUISE` is `transmit_deltas`.
+`transmit_partition`; the primary transmit stream's `GUISE` is `transmit`; the
+delta stream's `GUISE` is `transmit_deltas`.
 `KEY` names the stream index as `STREAM<n>`, and `FILE` names the stream leaf.
 `SCH` declares the kernel schema. `USFLD_SIZE` declares the user-field size.
 
 The binary payload starts with `PS`. The description and schema token are
 length-prefixed byte strings. Each length is an unsigned big-endian `u32`.
-The description identifies `(partition)` or `(deltas)` and carries a modeller
-version declaration. The schema token selects the Parasolid field grammar.
+The description identifies `(partition)`, `(deltas)`, or a created transmit
+file (`: TRANSMIT FILE created `) and carries a modeller version declaration.
+The schema token selects the Parasolid field grammar.
 The binary header and node grammar are specified in
 [`parasolid.md`](parasolid.md). An embedded-schema token names its base schema
 and is followed by the maximum node type and the user-field size.

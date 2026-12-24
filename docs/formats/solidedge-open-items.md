@@ -555,3 +555,25 @@ with a draft angle. Save an intersection curve between selected faces of two
 surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
+
+### DR-4516. Roles of `STREAM<n>S<m>.P_B`, `STREAM<n>FLAT<m>.P_B`, and duplicate `STREAM<n>.X_B`
+
+**Question.** What body states do `PARASOLID/STREAM<n>S<m>.P_B` (with role
+number `93`) and `PARASOLID/STREAM<n>FLAT<m>.P_B` (with role number `87`)
+store, and which stream holds the current body state when both `STREAM<n>.P_B`
+and `STREAM<n>.X_B` exist for the same index `<n>`?
+
+**Known.** A document with `PARASOLID/STREAM<n>.P_B` can also store
+`PARASOLID/STREAM<n>S<m>.P_B` (with a paired `.D_B`) carrying a body whose
+`MONIKER/BODY_ID_ATTRIB` role string ends with `Type93`, or
+`PARASOLID/STREAM<n>FLAT<m>.P_B` (with a paired `.D_B`) carrying a body whose
+role string ends with `Type87`. Both streams stay unread under
+`partition.other-unread`. When both `STREAM<n>.P_B` and `STREAM<n>.X_B` exist
+for the same index `<n>`, the decoder admits `STREAM<n>.P_B` and reports
+`STREAM<n>.X_B` with `partition.other-unread`.
+
+**Need.** Save a part with a simplified body state and a sheet-metal part with
+a flattened state, each with one geometry edit between saves, and export both
+folded and flattened states. Also save a document that contains both
+`STREAM<n>.P_B` and `STREAM<n>.X_B` for one index `<n>` and compare both body
+graphs against the exported solid.
