@@ -577,6 +577,7 @@ fn drawing_view_2dmodel_detaildata_and_3dmodel_matrices_are_not_ignored() {
 }
 
 #[test]
+#[test]
 fn non_numbered_node_prefix_is_not_treated_as_a_node() {
     let mut s = Stream::new();
     s.open("instance_meta")
@@ -923,4 +924,17 @@ fn component_path_alternating_lengths_charge_capacity_once() {
     let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
     let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     assert_eq!(structure.components[0].path, "x");
+}
+
+#[test]
+fn single_hidden_configuration_is_not_ambiguous() {
+    let mut s = Stream::new();
+    s.open("config0")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.configurations.len(), 1);
+    assert!(structure.active_config.is_some());
+    assert!(!structure.configuration_ambiguous);
 }

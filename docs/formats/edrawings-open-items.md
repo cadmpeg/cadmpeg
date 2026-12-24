@@ -178,7 +178,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What exact annotation classes do the numeric `annotdimcategory` codes (`1`, `2`, `4`) represent, and how does `faceids` map to `swfaceid` shell attributes after coplanar face merging?
 
-**Known.** `dim_annot` child segments store `annotdimcategory=1:`, `annotdimcategory=2:`, and `annotdimcategory=4:0:` alongside `entitytype`, `faceids`, and `edgeendpts`. The decoder does not infer dimension kinds from `annotdimcategory` and targets the owning product definition while retaining `faceids` in `native_options`.
+**Known.** `dim_annot` child segments store `annotdimcategory=1:` and `annotdimcategory=2:` with `entitytype=0:` on `dim<N>` segments, and `annotdimcategory=4:0:` with `entitytype=0:5:` on `annot<N>` segments, alongside `faceids` and `edgeendpts`. The decoder classifies single-line dimension text only on `dim<N>` segments with `entitytype=0:` and `annotdimcategory=1:` or `2:`, stores metadata under `edrawings:` keys in `native_options` and `source_settings`, and targets the owning product definition.
 
 **Need.** Save parts with one linear dimension, one reference dimension, one radial dimension, one angular dimension, one surface finish symbol, one datum, one geometric tolerance, and one note attached to a planar face, one change per save. Compare `annotdimcategory`, `entitytype`, `faceids`, and the matching `swfaceid` shell attributes.
 

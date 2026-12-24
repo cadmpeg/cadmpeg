@@ -90,6 +90,9 @@ pub(crate) enum EdrawingsLossCode {
     /// A derived view kind was inferred from hyperlink label text while the
     /// view link itself is stated by the stream.
     DrawingsDerivationAssumed,
+    /// A mirrored, sheared, or non-uniform drawing view matrix was baked into
+    /// view geometry instead of splitting into view scale and rotation.
+    DrawingsViewTransformBaked,
     /// An exchange-writer stream omitted or wrote an invalid `model_units=`
     /// option; metres were assumed.
     StructureUnitsAssumed,
@@ -167,6 +170,7 @@ impl EdrawingsLossCode {
             Self::DrawingsBitmapMissing => "drawings.bitmap-missing",
             Self::DrawingsItemDropped => "drawings.item-dropped",
             Self::DrawingsDerivationAssumed => "drawings.derivation-assumed",
+            Self::DrawingsViewTransformBaked => "drawings.view-transform-baked",
             Self::StructureUnitsAssumed => "structure.units-assumed",
             Self::StructureConfigurationsReduced => "structure.configurations-reduced",
             Self::StructureConfigurationAmbiguous => "structure.configuration-ambiguous",
@@ -217,6 +221,7 @@ impl EdrawingsLossCode {
             | Self::DrawingsBitmapMissing
             | Self::DrawingsItemDropped
             | Self::DrawingsDerivationAssumed
+            | Self::DrawingsViewTransformBaked
             | Self::StructureUnitsAssumed
             | Self::StructureConfigurationsReduced
             | Self::StructureConfigurationAmbiguous
@@ -251,6 +256,7 @@ impl EdrawingsLossCode {
             | Self::StructureVisibilityInferred
             | Self::DrawingsSheetSizeAssumed
             | Self::DrawingsDerivationAssumed
+            | Self::DrawingsViewTransformBaked
             | Self::StructureUnitsAssumed
             | Self::StructureConfigurationAmbiguous
             | Self::PropertyEncodingAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -352,6 +358,7 @@ mod tests {
                 "drawings.bitmap-missing",
                 "drawings.item-dropped",
                 "drawings.derivation-assumed",
+                "drawings.view-transform-baked",
                 "structure.units-assumed",
                 "structure.configurations-reduced",
                 "structure.configuration-ambiguous",

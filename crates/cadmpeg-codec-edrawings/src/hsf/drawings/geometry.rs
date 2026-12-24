@@ -6,8 +6,9 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_core::convert::{f32_from_f64, f64_from_index};
-use cadmpeg_core::decode::View;
+use cadmpeg_core::convert::{f32_from_f64, f64_from_index, f64_from_u64};
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
     CurveSource, CurveVisibility, DrawingCurve, DrawingCurveGeometry, SheetSize,
 };
@@ -36,6 +37,23 @@ const MIN_SPAN_RAD: f64 = 1.0e-12;
 const POINT_EQ_TOL: f64 = 1.0e-12;
 /// Relative tolerance for testing collinearity of three circle/arc points.
 const COLLINEAR_TOLERANCE: f64 = 1.0e-12;
+/// Minimum bit width allowed for quantized poly-polyline unpacking.
+const LOWEST_QUANT_BITS: u8 = 2;
+/// Maximum bit width allowed for quantized poly-polyline unpacking.
+const HIGHEST_QUANT_BITS: u8 = 31;
+/// Operation name for retained drawing curve allocations.
+const RETAIN_DRAWING: &str = "edrawings_drawing";
+/// Retained bytes charged per 2D curve point (`FiniteVector<2>`).
+const CURVE_POINT_BYTES: u64 = 16;
+/// Retained bytes charged per drawing curve record.
+const CURVE_BYTES: u64 = 64;
+/// Retained bytes charged per NURBS knot value (`f64`).
+const KNOT_BYTES: u64 = 8;
+/// Retained bytes charged per NURBS control point (`WeightedPole2`).
+const POLE_BYTES: u64 = 24;
+/// Maximum points allowed in one poly-polyline batch.
+// resource-cap: MAX_POLY_POLYLINE_POINTS = 2
+const MAX_POLY_POLYLINE_POINTS: u64 = 1 << 24;
 
 /// Row-vector 2D affine `[a, b, c, d, tx, ty]` in metres:
 /// `x' = x * a + y * c + tx`, `y' = x * b + y * d + ty`.
@@ -96,23 +114,36 @@ impl Affine2D {
         (vx.is_finite() && vy.is_finite()).then_some([vx, vy])
     }
 
+    /// Returns a copy with translation cleared (`tx = 0, ty = 0`).
+    pub(super) const fn linear_only(self) -> Self {
+        let [a, b, c, d, _, _] = self.m;
+        Self {
+            m: [a, b, c, d, 0.0, 0.0],
+        }
+    }
+
+    /// Returns the translation component in millimetres when finite.
+    pub(super) fn translation_mm(self) -> Option<[f64; 2]> {
+        let px = self.m[4] * MILLIMETRES_PER_METRE;
+        let py = self.m[5] * MILLIMETRES_PER_METRE;
+        (px.is_finite() && py.is_finite()).then_some([px, py])
+    }
+
     /// Returns `(scale, rotation_rad, position_mm)` if the linear part is a
     /// positive uniform similarity.
     pub(super) fn decompose_view(self) -> Option<(f64, Option<f64>, [f64; 2])> {
-        let [a, b, c, d, tx, ty] = self.m;
+        if !self.is_uniform_similarity() {
+            return None;
+        }
+        let [a, b, _, _, _, _] = self.m;
         let scale = f64::hypot(a, b);
-        let scale_y = f64::hypot(c, d);
-        if !scale.is_finite() || scale <= 0.0 || !scale_y.is_finite() {
+        if !scale.is_finite() || scale <= 0.0 {
             return None;
         }
-        let px = tx * MILLIMETRES_PER_METRE;
-        let py = ty * MILLIMETRES_PER_METRE;
-        if !px.is_finite() || !py.is_finite() {
-            return None;
-        }
+        let pos = self.translation_mm()?;
         let rot = b.atan2(a);
         let rotation = (rot.is_finite() && rot.abs() > MIN_SPAN_RAD).then_some(rot);
-        Some((scale, rotation, [px, py]))
+        Some((scale, rotation, pos))
     }
 
     /// Returns true if the linear part is a uniform similarity (equal column
@@ -168,20 +199,30 @@ pub(super) fn read_xy_f32(bytes: &[u8]) -> Option<Vec<[f64; 2]>> {
 /// Classifies an HSF clip region polygon (`O`) into a rectangular sheet clip
 /// or its axis-aligned bounding box (flagged `approximated`).
 pub(super) fn decode_clip(
+    ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     span: super::super::tree::Span,
     transform: Affine2D,
-) -> Option<DecodedClip> {
+) -> Result<Option<DecodedClip>, CodecError> {
     let Some(Record::ClipRegion { count, points, .. }) = rewalk(tree, span) else {
-        return None;
+        return Ok(None);
     };
     if count < 3 {
-        return None;
+        return Ok(None);
     }
-    let raw = read_xy_f32(points)?;
+    let Some(charge) = u64::from(count).checked_mul(CURVE_POINT_BYTES) else {
+        return Ok(None);
+    };
+    ctx.retain_bytes(charge, RETAIN_DRAWING)?;
+    let Some(raw) = read_xy_f32(points) else {
+        return Ok(None);
+    };
     let mut pts = Vec::with_capacity(raw.len());
     for [x, y] in raw {
-        pts.push(transform.point_mm(x, y)?);
+        let Some(p) = transform.point_mm(x, y) else {
+            return Ok(None);
+        };
+        pts.push(p);
     }
     // Drop repeated closing vertex for classification.
     let open = if pts.len() >= 2 && points_close(pts[0], pts[pts.len() - 1]) {
@@ -190,7 +231,7 @@ pub(super) fn decode_clip(
         &pts[..]
     };
     if open.len() < 3 {
-        return None;
+        return Ok(None);
     }
     let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -200,19 +241,23 @@ pub(super) fn decode_clip(
         min_y = min_y.min(y);
         max_y = max_y.max(y);
     }
-    let width = PositiveLength::new(max_x - min_x)?;
-    let height = PositiveLength::new(max_y - min_y)?;
+    let (Some(width), Some(height)) = (
+        PositiveLength::new(max_x - min_x),
+        PositiveLength::new(max_y - min_y),
+    ) else {
+        return Ok(None);
+    };
     let tol = RECT_TOLERANCE * MILLIMETRES_PER_METRE;
     let is_rect = open.len() == 4
         && open.iter().all(|&[x, y]| {
             ((x - min_x).abs() <= tol || (x - max_x).abs() <= tol)
                 && ((y - min_y).abs() <= tol || (y - max_y).abs() <= tol)
         });
-    Some(DecodedClip {
+    Ok(Some(DecodedClip {
         center_mm: [0.5 * (min_x + max_x), 0.5 * (min_y + max_y)],
         size: SheetSize { width, height },
         approximated: !is_rect,
-    })
+    }))
 }
 
 /// Checks if two 2D millimetre points coincide within floating tolerance.
@@ -253,34 +298,57 @@ pub(super) fn decode_line(bytes: &[u8], transform: Affine2D) -> Option<DrawingCu
 
 /// Converts a polyline (`L`) or polygon (`G`) into a `Line` or `Polyline`.
 pub(super) fn decode_poly_record(
+    ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     span: super::super::tree::Span,
     transform: Affine2D,
-) -> Option<DrawingCurveGeometry> {
-    let (points, closed) = match rewalk(tree, span)? {
+) -> Result<Option<DrawingCurveGeometry>, CodecError> {
+    let Some(record) = rewalk(tree, span) else {
+        return Ok(None);
+    };
+    let (points, closed) = match record {
         Record::Polyline { points, .. } => (points, false),
         Record::Polygon { points, .. } => (points, true),
-        _ => return None,
+        _ => return Ok(None),
     };
-    let raw = read_xy_f32(points)?;
+    if !points.len().is_multiple_of(12) {
+        return Ok(None);
+    }
+    let Ok(count) = u64::try_from(points.len() / 12) else {
+        return Ok(None);
+    };
+    let Some(charge) = count
+        .checked_mul(CURVE_POINT_BYTES)
+        .and_then(|b| b.checked_add(CURVE_BYTES))
+    else {
+        return Ok(None);
+    };
+    ctx.retain_bytes(charge, RETAIN_DRAWING)?;
+    let Some(raw) = read_xy_f32(points) else {
+        return Ok(None);
+    };
     let mut pts = Vec::with_capacity(raw.len() + usize::from(closed));
     for [x, y] in raw {
-        pts.push(transform.point_mm(x, y)?);
+        let Some(p) = transform.point_mm(x, y) else {
+            return Ok(None);
+        };
+        pts.push(p);
     }
-    polyline_geometry(pts, closed)
+    Ok(polyline_geometry(pts, closed))
 }
 
 /// Splits a poly-polyline (`0x10`) batch into exact `Line` and `Polyline` geometries.
-/// Returns `None` if the batch payload is malformed or unsupported.
+/// Returns `Ok(None)` if the batch payload is malformed or unsupported.
 pub(super) fn decode_poly_polyline(
+    ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     span: super::super::tree::Span,
     transform: Affine2D,
-) -> Option<Vec<DrawingCurveGeometry>> {
+) -> Result<Option<Vec<DrawingCurveGeometry>>, CodecError> {
     let Some(Record::PolyPolyline(batch)) = rewalk(tree, span) else {
-        return None;
+        return Ok(None);
     };
-    decode_poly_polyline_batch(&batch, transform)
+    decode_poly_polyline_batch(ctx, &batch, transform)
 }
 
 /// Unpacks one quantized coordinate sample matching HSF 32-bit LE MSB-first packing.
@@ -328,75 +396,137 @@ fn decode_quantized_values(
     Some(values)
 }
 
-fn decode_poly_polyline_batch(
+pub(super) fn decode_poly_polyline_batch(
+    ctx: &DecodeContext<'_>,
     batch: &PolyPolyline<'_>,
     transform: Affine2D,
-) -> Option<Vec<DrawingCurveGeometry>> {
+) -> Result<Option<Vec<DrawingCurveGeometry>>, CodecError> {
+    let total_points = u64::from(batch.point_count);
+    let prim_count = u64::from(batch.primitive_count);
+    if total_points > MAX_POLY_POLYLINE_POINTS {
+        return Ok(None);
+    }
+    let Some(charge) = total_points
+        .checked_mul(CURVE_POINT_BYTES)
+        .and_then(|pts| prim_count.checked_mul(CURVE_BYTES)?.checked_add(pts))
+    else {
+        return Ok(None);
+    };
+    ctx.retain_bytes(charge, RETAIN_DRAWING)?;
+
     let mut len_view = View::over_retained(batch.lengths);
-    let mut lengths = Vec::with_capacity(usize::try_from(batch.primitive_count).ok()?);
+    let Ok(prim_cap) = usize::try_from(batch.primitive_count) else {
+        return Ok(None);
+    };
+    let mut lengths = Vec::with_capacity(prim_cap);
+    let mut sum_lengths = 0_u64;
     for _ in 0..batch.primitive_count {
-        lengths.push(usize::try_from(len_view.u32_le()?).ok()?);
+        let Some(len_u32) = len_view.u32_le() else {
+            return Ok(None);
+        };
+        let Some(next_sum) = sum_lengths.checked_add(u64::from(len_u32)) else {
+            return Ok(None);
+        };
+        if next_sum > total_points {
+            return Ok(None);
+        }
+        sum_lengths = next_sum;
+        let Ok(len) = usize::try_from(len_u32) else {
+            return Ok(None);
+        };
+        lengths.push(len);
+    }
+    if sum_lengths != total_points {
+        return Ok(None);
     }
     let values = match &batch.point_quantization {
-        Some(q) => decode_quantized_values(
-            batch.points,
-            u64::from(batch.point_count),
-            batch.dimensions,
-            q,
-        )?,
-        None => read_f32_vec(batch.points)?,
+        Some(q) => decode_quantized_values(batch.points, total_points, batch.dimensions, q),
+        None => read_f32_vec(batch.points),
+    };
+    let Some(values) = values else {
+        return Ok(None);
     };
     let axes: [u16; 3] = std::array::from_fn(|a| (batch.flags >> (8 + 2 * a)) & 3);
     let leftover_count: u64 = axes
         .iter()
         .map(|&mode| match mode {
             2 => 1_u64,
-            3 => u64::from(batch.primitive_count),
+            3 => prim_count,
             _ => 0,
         })
         .sum();
     let leftovers = match &batch.leftover_quantization {
-        Some(q) => decode_quantized_values(batch.leftovers, leftover_count, 1, q)?,
-        None => read_f32_vec(batch.leftovers)?,
+        Some(q) => decode_quantized_values(batch.leftovers, leftover_count, 1, q),
+        None => read_f32_vec(batch.leftovers),
+    };
+    let Some(leftovers) = leftovers else {
+        return Ok(None);
     };
     let mut offset = 0_usize;
-    let axis_slices: [&[f32]; 3] = std::array::from_fn(|a| {
-        let count = match axes[a] {
+    let mut axis_slices: [&[f32]; 3] = [&[], &[], &[]];
+    for (axis_idx, &mode) in axes.iter().enumerate() {
+        let count = match mode {
             2 => 1_usize,
-            3 => usize::try_from(batch.primitive_count).unwrap_or(0),
+            3 => prim_cap,
             _ => 0,
         };
-        let slice = leftovers.get(offset..offset + count).unwrap_or(&[]);
-        offset += count;
-        slice
-    });
+        let Some(end) = offset.checked_add(count) else {
+            return Ok(None);
+        };
+        let Some(slice) = leftovers.get(offset..end) else {
+            return Ok(None);
+        };
+        axis_slices[axis_idx] = slice;
+        offset = end;
+    }
     let mut val_iter = values.into_iter();
     let mut geometries = Vec::with_capacity(lengths.len());
     for (part, length) in lengths.into_iter().enumerate() {
         let mut pts = Vec::with_capacity(length);
         for _ in 0..length {
             let x = match axes[0] {
-                0 => f64::from(val_iter.next()?),
+                0 => match val_iter.next() {
+                    Some(v) => f64::from(v),
+                    None => return Ok(None),
+                },
                 1 => 0.0,
-                2 => f64::from(*axis_slices[0].first()?),
-                _ => f64::from(*axis_slices[0].get(part)?),
+                2 => match axis_slices[0].first() {
+                    Some(&v) => f64::from(v),
+                    None => return Ok(None),
+                },
+                _ => match axis_slices[0].get(part) {
+                    Some(&v) => f64::from(v),
+                    None => return Ok(None),
+                },
             };
             let y = match axes[1] {
-                0 => f64::from(val_iter.next()?),
+                0 => match val_iter.next() {
+                    Some(v) => f64::from(v),
+                    None => return Ok(None),
+                },
                 1 => 0.0,
-                2 => f64::from(*axis_slices[1].first()?),
-                _ => f64::from(*axis_slices[1].get(part)?),
+                2 => match axis_slices[1].first() {
+                    Some(&v) => f64::from(v),
+                    None => return Ok(None),
+                },
+                _ => match axis_slices[1].get(part) {
+                    Some(&v) => f64::from(v),
+                    None => return Ok(None),
+                },
             };
             if axes[2] == 0 && val_iter.next().is_none() {
-                return None;
+                return Ok(None);
             }
-            pts.push(transform.point_mm(x, y)?);
+            let Some(pt) = transform.point_mm(x, y) else {
+                return Ok(None);
+            };
+            pts.push(pt);
         }
         if let Some(geom) = polyline_geometry(pts, false) {
             geometries.push(geom);
         }
     }
-    Some(geometries)
+    Ok(Some(geometries))
 }
 
 /// Decodes a `Circle` (`C`) or `CircularArc` (`c`) record via exact 2D `f64`
@@ -483,7 +613,6 @@ pub(super) fn decode_ellipse(
     }
     let dot = (v1[0] * v2[0] + v1[1] * v2[1]).abs();
     if dot > l1 * l2 * ORTHO_TOLERANCE {
-        // Non-orthogonal conjugate axes are not yet canonicalized.
         return None;
     }
     let raw_range = match limits {
@@ -528,10 +657,11 @@ pub(super) fn decode_ellipse(
 
 /// Decodes a `NurbsCurve` (`N`) record into a 2D [`DrawingCurveGeometry::Nurbs`].
 pub(super) fn decode_nurbs_curve(
+    ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     span: super::super::tree::Span,
     transform: Affine2D,
-) -> Option<DrawingCurveGeometry> {
+) -> Result<Option<DrawingCurveGeometry>, CodecError> {
     let Some(Record::NurbsCurve {
         options,
         degree,
@@ -540,24 +670,51 @@ pub(super) fn decode_nurbs_curve(
         rest,
     }) = rewalk(tree, span)
     else {
-        return None;
+        return Ok(None);
     };
     let deg = u32::from(degree);
-    let n = usize::try_from(count).ok()?;
-    if deg == 0 || n <= usize::try_from(deg).ok()? {
-        return None;
+    let Ok(deg_usize) = usize::try_from(deg) else {
+        return Ok(None);
+    };
+    let Ok(n) = usize::try_from(count) else {
+        return Ok(None);
+    };
+    if deg == 0 || n <= deg_usize {
+        return Ok(None);
     }
-    let raw_pts = read_xy_f32(control_points)?;
+    let Some(knot_count) = n.checked_add(deg_usize).and_then(|v| v.checked_add(1)) else {
+        return Ok(None);
+    };
+    let Some(charge) = u64::try_from(n)
+        .ok()
+        .and_then(|c| c.checked_mul(POLE_BYTES))
+        .and_then(|p| {
+            u64::try_from(knot_count)
+                .ok()?
+                .checked_mul(KNOT_BYTES)?
+                .checked_add(p)?
+                .checked_add(CURVE_BYTES)
+        })
+    else {
+        return Ok(None);
+    };
+    ctx.retain_bytes(charge, RETAIN_DRAWING)?;
+    let Some(raw_pts) = read_xy_f32(control_points) else {
+        return Ok(None);
+    };
     if raw_pts.len() != n {
-        return None;
+        return Ok(None);
     }
     let mut rest_view = View::over_retained(rest);
     let weights = if options & 1 != 0 {
         let mut ws = Vec::with_capacity(n);
         for _ in 0..n {
-            let w = f64::from(rest_view.f32_le()?);
+            let Some(raw_w) = rest_view.f32_le() else {
+                return Ok(None);
+            };
+            let w = f64::from(raw_w);
             if !w.is_finite() || w <= 0.0 {
-                return None;
+                return Ok(None);
             }
             ws.push(w);
         }
@@ -565,42 +722,51 @@ pub(super) fn decode_nurbs_curve(
     } else {
         None
     };
-    let knot_count = n + usize::try_from(deg).ok()? + 1;
     let knot_values = if options & 2 != 0 {
         let mut ks = Vec::with_capacity(knot_count);
         for _ in 0..knot_count {
-            ks.push(f64::from(rest_view.f32_le()?));
+            let Some(k) = rest_view.f32_le() else {
+                return Ok(None);
+            };
+            ks.push(f64::from(k));
         }
         ks
     } else {
-        // Default uniform clamped knot vector when the record omits knots.
         let mut ks = Vec::with_capacity(knot_count);
-        let order = usize::try_from(deg).ok()? + 1;
+        let order = deg_usize + 1;
         let interior = n - order + 1;
         ks.extend(std::iter::repeat_n(0.0, order));
-        let denom = f64_from_index(interior)?;
+        let Some(denom) = f64_from_index(interior) else {
+            return Ok(None);
+        };
         for i in 1..interior {
-            ks.push(f64_from_index(i)? / denom);
+            let Some(num) = f64_from_index(i) else {
+                return Ok(None);
+            };
+            ks.push(num / denom);
         }
         ks.extend(std::iter::repeat_n(1.0, order));
         ks
     };
-    // Sub-range trimming (`options & 0x0c`) is rejected so callers charge a loss.
     if options & 0x0c != 0 {
-        return None;
+        return Ok(None);
     }
-    let knots = KnotVector::new(knot_values).ok()?;
+    let Ok(knots) = KnotVector::new(knot_values) else {
+        return Ok(None);
+    };
     let mut pts_mm = Vec::with_capacity(n);
     for [x, y] in raw_pts {
-        let [px, py] = transform.point_mm(x, y)?;
-        pts_mm.push(FinitePoint2::new(cadmpeg_ir::math::Point2 {
-            u: px,
-            v: py,
-        })?);
+        let Some([px, py]) = transform.point_mm(x, y) else {
+            return Ok(None);
+        };
+        let Some(pt) = FinitePoint2::new(cadmpeg_ir::math::Point2 { u: px, v: py }) else {
+            return Ok(None);
+        };
+        pts_mm.push(pt);
     }
     let nurbs = match weights {
         Some(ws) => {
-            let poles: Vec<WeightedPole2<FinitePoint2>> = pts_mm
+            let Some(poles) = pts_mm
                 .into_iter()
                 .zip(ws)
                 .map(|(point, weight)| {
@@ -609,25 +775,34 @@ pub(super) fn decode_nurbs_curve(
                         weight: cadmpeg_ir::scalar::PositiveReal::new(weight)?.into(),
                     })
                 })
-                .collect::<Option<Vec<_>>>()?;
-            PcurveNurbs::new(
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Ok(None);
+            };
+            let Ok(nurbs) = PcurveNurbs::new(
                 deg,
                 knots,
                 PcurveNurbsPoles::Rational { points: poles },
                 false,
-            )
-            .ok()?
+            ) else {
+                return Ok(None);
+            };
+            nurbs
         }
-        None => PcurveNurbs::new(
-            deg,
-            knots,
-            PcurveNurbsPoles::Polynomial { points: pts_mm },
-            false,
-        )
-        .ok()?,
+        None => {
+            let Ok(nurbs) = PcurveNurbs::new(
+                deg,
+                knots,
+                PcurveNurbsPoles::Polynomial { points: pts_mm },
+                false,
+            ) else {
+                return Ok(None);
+            };
+            nurbs
+        }
     };
     let geom = DrawingCurveGeometry::Nurbs { nurbs };
-    geom.is_valid().then_some(geom)
+    Ok(geom.is_valid().then_some(geom))
 }
 
 /// Converts a sequence of 2D millimetre points into `Line` (2 distinct points)

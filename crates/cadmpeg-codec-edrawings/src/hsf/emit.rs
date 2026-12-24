@@ -1317,7 +1317,7 @@ pub(super) fn emit(
         )));
     }
     if totals.bodies == 0 {
-        if super::drawings::emit(tree, structure, ir, claimed, losses) {
+        if super::drawings::emit(ctx, tree, structure, ir, claimed, losses)? {
             let root_id = crate::ids::definition(0);
             let source_name = structure
                 .document_slot
@@ -1458,7 +1458,7 @@ pub(super) fn emit(
             losses,
         )?;
         // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
-        let _ = super::drawings::emit(tree, structure, ir, claimed, losses);
+        let _ = super::drawings::emit(ctx, tree, structure, ir, claimed, losses)?;
         return finish(ctx, ir, &mut admitted);
     }
 
@@ -1660,7 +1660,7 @@ pub(super) fn emit(
         losses,
     )?;
     // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
-    let _ = super::drawings::emit(tree, structure, ir, claimed, losses);
+    let _ = super::drawings::emit(ctx, tree, structure, ir, claimed, losses)?;
     finish(ctx, ir, &mut admitted)
 }
 

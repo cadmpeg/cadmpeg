@@ -658,3 +658,308 @@ fn combines_multiple_borderviews_into_one_template() {
         .expect("combined template");
     assert_eq!(template.geometry.as_ref().unwrap().curves.len(), 2);
 }
+
+#[test]
+fn rejects_leading_zero_sheet_names_and_leaves_set_sheet_number_empty() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_user_option(&mut s, "name=`FIRST`");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "sheet00");
+    push_user_option(&mut s, "name=`SECOND`");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "sheet1");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "hyperlink0");
+    push_user_option(&mut s, "viewlink=sheet0/view0");
+    push_open(&mut s, "text0");
+    push_close(&mut s);
+    s.push(b'q');
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_reopen(&mut s, 0);
+    push_text(&mut s, 10, [0.0, 0.0, 0.0], b"DETAIL");
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, _, _) = decode_synthetic(&s);
+    let set = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Set(set) => Some(set),
+            _ => None,
+        })
+        .expect("set");
+    assert_eq!(set.sheets.len(), 2);
+    assert!(set.sheets.iter().all(|sh| sh.number.is_none()));
+    let first_view_id = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Sheet(sh) if d.name.as_deref() == Some("FIRST") => {
+                Some(sh.items[0].drawing.clone())
+            }
+            _ => None,
+        })
+        .expect("first view");
+    let derived_of = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) => match &v.derivation {
+                Some(ViewDerivation::Detail { of, .. }) => of.clone(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("detail derivation");
+    assert_eq!(derived_of, first_view_id);
+}
+
+#[test]
+fn captures_hyperlink_label_only_from_hyperlink_segments() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "view1");
+    push_open(&mut s, "2dmodel");
+    push_user_option(&mut s, "viewlink=sheet0/view0");
+    push_text(&mut s, 10, [0.0, 0.0, 0.0], b"DETAIL NOTE");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, _, _) = decode_synthetic(&s);
+    assert!(ir.model.drawings.iter().all(|d| !matches!(
+        &d.definition,
+        DrawingDefinition::View(v) if v.derivation.is_some()
+    )));
+}
+
+#[test]
+fn bakes_mirrored_non_uniform_view_matrix_and_reports_loss() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_matrix(
+        &mut s,
+        [-1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.1, 0.05, 0.0],
+    );
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 1.0, 0.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, _) = decode_synthetic(&s);
+    let view = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) => Some(v.as_ref()),
+            _ => None,
+        })
+        .expect("view");
+    assert!(view.scale.is_none());
+    assert!(matches!(
+        view.curves.first().map(|c| &c.geometry),
+        Some(DrawingCurveGeometry::Line { end, .. }) if (end.as_raw()[0] + 1000.0).abs() < 1e-6
+    ));
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::DrawingsViewTransformBaked
+    ));
+}
+
+#[test]
+fn reports_grid_in_reopened_drawing_segment() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "sub0");
+    push_close(&mut s);
+    s.push(b'q');
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_reopen(&mut s, 0);
+    // 2x2 raw grid mesh (`M`)
+    s.push(b'M');
+    s.push(0); // flags: raw, no attrs
+    s.extend_from_slice(&2_u32.to_le_bytes());
+    s.extend_from_slice(&2_u32.to_le_bytes());
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 1.0, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 1.0, 0.0);
+    push_pt(&mut s, 1.0, 1.0, 0.0);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (_, losses, _) = decode_synthetic(&s);
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsBitmapMissing));
+}
+
+#[test]
+fn caps_zero_axis_poly_polyline_batch_via_decode_context() {
+    // 1. Direct zero-axis batch asking for 16 million points with empty point bytes.
+    let mut lengths = Vec::new();
+    lengths.extend_from_slice(&16_000_000_u32.to_le_bytes());
+    let batch = crate::hsf::walk::PolyPolyline {
+        flags: 0x1502,
+        point_count: 16_000_000,
+        primitive_count: 1,
+        dimensions: 0,
+        lengths: &lengths,
+        points: &[],
+        leftovers: &[],
+        point_quantization: None,
+        leftover_quantization: None,
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let err = super::geometry::decode_poly_polyline_batch(
+        &ctx,
+        &batch,
+        super::geometry::Affine2D::identity(),
+    )
+    .expect_err("zero-axis batch must hit ResourceLimit");
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)),
+        "expected ResourceLimit, got {err:?}"
+    );
+
+    // 2. Quantized 2D poly-polyline stream (flags 0x1001, 2-bit, 1,000,000 points).
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    s.push(0x10);
+    s.extend_from_slice(&0x1001_u16.to_le_bytes());
+    let total_points = 1_000_000_u32;
+    let prim_count = total_points / 2;
+    s.extend_from_slice(&total_points.to_le_bytes());
+    for _ in 0..prim_count {
+        s.extend_from_slice(&2_u32.to_le_bytes());
+    }
+    s.push(1); // scheme 1
+    for b in [0.0_f32, 0.0, 1.0, 1.0] {
+        s.extend_from_slice(&b.to_le_bytes());
+    }
+    s.extend_from_slice(&2_u32.to_le_bytes()); // 2 bits per axis
+    let packed_len = 500_000_usize; // (1_000_000 * 2 * 2) / 8
+    s.extend_from_slice(&u32::try_from(packed_len).unwrap().to_le_bytes());
+    s.resize(s.len() + packed_len, 0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_retained_bytes = 16 * 1024 * 1024;
+    let grammar = Grammar::new(19, 10);
+    let arena = DecodeArena::new();
+    let (ctx, view) = DecodeContext::from_root_bytes(&s, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(view, grammar);
+    assert!(tree.stop.is_none(), "valid synthetic HSF: {:?}", tree.stop);
+    let structure = Structure::from_tree(&tree);
+    let classification = crate::dialect::classify(None);
+    let mut ir = CadIr::decoded(SourceMeta::classified(
+        DialectLayers::of(classification.into_matched()),
+        BTreeMap::new(),
+    ));
+    let mut claimed = super::super::tree::ClaimedSide::default();
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let err = emit::emit(
+        &ctx,
+        &emit::EmitInputs {
+            tree: &tree,
+            structure: &structure,
+            materials_xml: None,
+        },
+        &mut ir,
+        &mut claimed,
+        &mut losses,
+        &mut given_up,
+    )
+    .expect_err("quantized batch must hit ResourceLimit");
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)),
+        "expected ResourceLimit, got {err:?}"
+    );
+}
+
+#[test]
+fn reports_layer_conflict_extra_view_matrix_and_unclassified_viewlink() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.1, 0.0, 0.0],
+    );
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.2, 0.0, 0.0],
+    );
+    push_open(&mut s, "layer10");
+    push_user_option(&mut s, "curstate=on");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "sheet1");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer10");
+    push_user_option(&mut s, "curstate=off");
+    push_close(&mut s);
+    push_open(&mut s, "hyperlink0");
+    push_user_option(&mut s, "viewlink=sheet0/view0");
+    push_open(&mut s, "text0");
+    push_close(&mut s);
+    s.push(b'q');
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_reopen(&mut s, 0);
+    push_text(&mut s, 10, [0.0, 0.0, 0.0], b"VIEW X");
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (_, losses, _) = decode_synthetic(&s);
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::StructurePlacementIgnored
+    ));
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+    assert!(losses
+        .iter()
+        .any(|l| l.message.contains("layer") && l.message.contains("visibility")));
+}

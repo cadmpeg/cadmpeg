@@ -9,8 +9,11 @@
 //! `*.markup` archive members have no neutral type and are counted in a
 //! `annotation.markups-dropped` loss.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -18,6 +21,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::super::tree::latin1;
 use crate::loss::EdrawingsLossCode;
 
 /// Name of the attachment manifest member.
@@ -30,6 +34,9 @@ const MARKUP_SUFFIX: &str = ".markup";
 const ADMIT_ATTACHMENT: &str = "edrawings_attachment";
 /// Operation name for retained embedded attachment bytes.
 const RETAIN_ATTACHMENT: &str = "edrawings_attachment_bytes";
+/// Most dropped attachment items named in one loss message.
+// resource-cap: MAX_LISTED = 2
+const MAX_LISTED: usize = 5;
 
 /// High half (0x80..=0xFF) of code page 437 in Unicode order, matching the
 /// legacy ZIP entry-name decoding performed by `cadmpeg-container`.
@@ -61,6 +68,83 @@ struct AttachmentDecl {
     preview_image: Option<String>,
 }
 
+/// Pre-indexed archive entries for O(log n) exact and normalized lookup.
+struct EntryIndex<'b> {
+    exact: BTreeMap<&'b str, &'b EntryRecord>,
+    normalized: BTreeMap<String, Option<&'b EntryRecord>>,
+}
+
+enum Lookup<'b> {
+    Found(&'b EntryRecord),
+    Ambiguous,
+    Missing,
+}
+
+impl<'b> EntryIndex<'b> {
+    fn new(archive: &'b ArchiveSnapshot<'_>) -> Self {
+        let mut exact = BTreeMap::new();
+        let mut normalized: BTreeMap<String, Option<&'b EntryRecord>> = BTreeMap::new();
+        for entry in archive.entries() {
+            exact.entry(entry.name.as_str()).or_insert(entry);
+            let norm = entry.name.replace('\\', "/");
+            insert_unique(&mut normalized, norm, entry);
+            if !entry.uses_utf8_name_encoding() {
+                let mapped = cp437_to_latin1(&entry.name).replace('\\', "/");
+                insert_unique(&mut normalized, mapped, entry);
+            }
+        }
+        Self { exact, normalized }
+    }
+
+    fn find(&self, target: &str) -> Lookup<'b> {
+        if let Some(&exact) = self.exact.get(target) {
+            return Lookup::Found(exact);
+        }
+        let norm = target.replace('\\', "/");
+        match self.normalized.get(&norm) {
+            Some(Some(entry)) => Lookup::Found(entry),
+            Some(None) => Lookup::Ambiguous,
+            None => Lookup::Missing,
+        }
+    }
+}
+
+fn insert_unique<'b>(
+    map: &mut BTreeMap<String, Option<&'b EntryRecord>>,
+    key: String,
+    entry: &'b EntryRecord,
+) {
+    map.entry(key)
+        .and_modify(|slot| {
+            if slot.is_some_and(|prev| prev.name != entry.name) {
+                *slot = None;
+            }
+        })
+        .or_insert(Some(entry));
+}
+
+fn format_dropped(dropped: &[String]) -> String {
+    let shown: Vec<&str> = dropped
+        .iter()
+        .take(MAX_LISTED)
+        .map(String::as_str)
+        .collect();
+    let more = dropped.len() - shown.len();
+    if more > 0 {
+        format!(
+            "{} attachment items were not transferred: {} and {more} more",
+            dropped.len(),
+            shown.join("; ")
+        )
+    } else {
+        format!(
+            "{} attachment items were not transferred: {}",
+            dropped.len(),
+            shown.join("; ")
+        )
+    }
+}
+
 /// Transfers `attachments.xml` / `Attachments.zip` / preview images and
 /// reports `*.markup` archive members.
 pub(crate) fn apply_package_extras<'a>(
@@ -79,7 +163,13 @@ pub(crate) fn apply_package_extras<'a>(
             "{markup_count} markup archive members have no neutral IR type and were not transferred"
         )));
     }
+    let has_zip = archive.entry(ATTACHMENTS_ZIP).is_some();
     let Some(xml_entry) = archive.entry(ATTACHMENTS_XML) else {
+        if has_zip {
+            losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(
+                "Attachments.zip is present without an attachments.xml manifest; attachments were not transferred",
+            ));
+        }
         return Ok(());
     };
     let xml_view = match archive.open(ctx, &xml_entry.name) {
@@ -92,10 +182,32 @@ pub(crate) fn apply_package_extras<'a>(
             return Ok(());
         }
     };
-    let xml_text = std::str::from_utf8(xml_view.window())
-        .map_or_else(|_| latin1_str(xml_view.window()), str::to_owned);
-    let decls = parse_attachments_xml(&xml_text);
+    let (xml_text, encoding_assumed) = match std::str::from_utf8(xml_view.window()) {
+        Ok(text) => (text.to_owned(), false),
+        Err(_) => (latin1(xml_view.window()), true),
+    };
+    if encoding_assumed {
+        losses.push(
+            EdrawingsLossCode::PropertyEncodingAssumed
+                .note("attachments.xml is not valid UTF-8; Latin-1 decoding was assumed"),
+        );
+    }
+    let decls = match parse_attachments_xml(ctx, &xml_text) {
+        Ok(Ok(decls)) => decls,
+        Ok(Err(reason)) => {
+            losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(format!(
+                "the attachment manifest could not be parsed and was not transferred: {reason}"
+            )));
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     if decls.is_empty() {
+        if has_zip {
+            losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(
+                "attachments.xml declares no attachments beside an existing Attachments.zip",
+            ));
+        }
         return Ok(());
     }
     let mut admitted = u64_from_index(ir.entity_count());
@@ -120,6 +232,11 @@ pub(crate) fn apply_package_extras<'a>(
         dropped.push("attachment archive missing".to_owned());
         None
     };
+    let nested_index = nested.as_ref().map(EntryIndex::new);
+    let root_index = decls
+        .iter()
+        .any(|d| d.preview_image.as_deref().is_some_and(|p| !p.is_empty()))
+        .then(|| EntryIndex::new(archive));
 
     let mut next_asset = ir.model.assets.len();
     let mut next_attr = ir.model.attributes.len();
@@ -128,48 +245,79 @@ pub(crate) fn apply_package_extras<'a>(
             dropped.push(format!("attachment {index} names no archive path"));
             continue;
         };
-        let Some(ref nested_zip) = nested else {
-            record_decl_metadata(ir, &mut next_attr, index, path, decl, None);
+        let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
+            record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
             dropped.push(format!("attachment {index} payload unavailable"));
             continue;
         };
-        let Some(entry) = find_entry(nested_zip, path) else {
-            record_decl_metadata(ir, &mut next_attr, index, path, decl, None);
-            dropped.push(format!("attachment {index} missing from archive"));
-            continue;
+        let entry = match n_idx.find(path) {
+            Lookup::Found(entry) => entry,
+            Lookup::Ambiguous => {
+                record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                dropped.push(format!(
+                    "attachment {index} matches multiple archive entries"
+                ));
+                continue;
+            }
+            Lookup::Missing => {
+                record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                dropped.push(format!("attachment {index} missing from archive"));
+                continue;
+            }
         };
         let size = entry.uncompressed_size;
-        let data = match nested_zip.open(ctx, &entry.name) {
-            Ok(view) => view.window().to_vec(),
+        let view = match nested_zip.open(ctx, &entry.name) {
+            Ok(view) => view,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
-                record_decl_metadata(ir, &mut next_attr, index, path, decl, Some(size));
+                record_decl_metadata(
+                    ir,
+                    &mut next_attr,
+                    index,
+                    path,
+                    decl,
+                    Some(size),
+                    &mut dropped,
+                );
                 dropped.push(format!("attachment {index} unreadable ({error})"));
                 continue;
             }
         };
-        match push_asset(ctx, ir, &mut next_asset, path, data) {
+        match push_asset(ctx, ir, &mut next_asset, path, view.window()) {
             Ok(Some(asset_size)) => {
-                record_decl_metadata(ir, &mut next_attr, index, path, decl, Some(asset_size));
+                record_decl_metadata(
+                    ir,
+                    &mut next_attr,
+                    index,
+                    path,
+                    decl,
+                    Some(asset_size),
+                    &mut dropped,
+                );
             }
             Ok(None) => {
-                record_decl_metadata(ir, &mut next_attr, index, path, decl, Some(size));
+                record_decl_metadata(
+                    ir,
+                    &mut next_attr,
+                    index,
+                    path,
+                    decl,
+                    Some(size),
+                    &mut dropped,
+                );
                 dropped.push(format!("attachment {index} payload is empty"));
             }
             Err(error) => return Err(error),
         }
         if let Some(preview_path) = decl.preview_image.as_deref().filter(|p| !p.is_empty()) {
-            if let Some(preview_entry) = find_entry(archive, preview_path) {
-                match archive.open(ctx, &preview_entry.name) {
+            let lookup = root_index
+                .as_ref()
+                .map_or(Lookup::Missing, |idx| idx.find(preview_path));
+            match lookup {
+                Lookup::Found(preview_entry) => match archive.open(ctx, &preview_entry.name) {
                     Ok(view) => {
-                        if push_asset(
-                            ctx,
-                            ir,
-                            &mut next_asset,
-                            preview_path,
-                            view.window().to_vec(),
-                        )?
-                        .is_none()
+                        if push_asset(ctx, ir, &mut next_asset, preview_path, view.window())?
+                            .is_none()
                         {
                             dropped.push(format!("attachment {index} preview is empty"));
                         }
@@ -178,16 +326,20 @@ pub(crate) fn apply_package_extras<'a>(
                     Err(_) => {
                         dropped.push(format!("attachment {index} preview unreadable"));
                     }
+                },
+                Lookup::Ambiguous => {
+                    dropped.push(format!(
+                        "attachment {index} preview matches multiple entries"
+                    ));
+                }
+                Lookup::Missing => {
+                    dropped.push(format!("attachment {index} preview missing"));
                 }
             }
         }
     }
     if !dropped.is_empty() {
-        losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(format!(
-            "{} attachment items were not transferred: {}",
-            dropped.len(),
-            dropped.join("; ")
-        )));
+        losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(format_dropped(&dropped)));
     }
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
@@ -203,14 +355,14 @@ fn push_asset(
     ir: &mut CadIr,
     next_asset: &mut usize,
     name: &str,
-    bytes: Vec<u8>,
+    raw: &[u8],
 ) -> Result<Option<u64>, CodecError> {
-    if bytes.is_empty() {
+    if raw.is_empty() {
         return Ok(None);
     }
-    let size = u64_from_index(bytes.len());
+    let size = u64_from_index(raw.len());
     ctx.retain_bytes(size, RETAIN_ATTACHMENT)?;
-    let Some(data) = AssetData::new(bytes) else {
+    let Some(data) = AssetData::new(raw.to_vec()) else {
         return Ok(None);
     };
     let id = AssetId::compose(
@@ -246,6 +398,7 @@ fn record_decl_metadata(
     name: &str,
     decl: &AttachmentDecl,
     size_bytes: Option<u64>,
+    dropped: &mut Vec<String>,
 ) {
     let mut push = |key: &str, value: AttributeValue| {
         let id = AttributeId::compose(
@@ -270,8 +423,11 @@ fn record_decl_metadata(
             AttributeValue::String(config.to_owned()),
         );
     }
-    if let Some(size) = size_bytes.and_then(|v| i64::try_from(v).ok()) {
-        push("attachment.size_bytes", AttributeValue::Integer(size));
+    if let Some(size) = size_bytes {
+        match i64::try_from(size) {
+            Ok(signed) => push("attachment.size_bytes", AttributeValue::Integer(signed)),
+            Err(_) => dropped.push(format!("attachment {index} size exceeds i64 range")),
+        }
     }
 }
 
@@ -286,20 +442,6 @@ fn media_type_for_name(name: &str) -> Option<&'static str> {
         "txt" => Some("text/plain"),
         _ => None,
     }
-}
-
-fn find_entry<'b>(archive: &'b ArchiveSnapshot<'_>, target: &str) -> Option<&'b EntryRecord> {
-    if let Some(exact) = archive.entry(target) {
-        return Some(exact);
-    }
-    let normalized = target.replace('\\', "/");
-    archive.entries().iter().find(|entry| {
-        if entry.name.replace('\\', "/") == normalized {
-            return true;
-        }
-        !entry.uses_utf8_name_encoding()
-            && cp437_to_latin1(&entry.name).replace('\\', "/") == normalized
-    })
 }
 
 fn cp437_to_latin1(text: &str) -> String {
@@ -321,109 +463,33 @@ fn cp437_to_latin1(text: &str) -> String {
         .collect()
 }
 
-fn latin1_str(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
-}
-
-fn parse_attachments_xml(xml: &str) -> Vec<AttachmentDecl> {
-    let mut out = Vec::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find("<Attachment") {
-        let after = &rest[start + "<Attachment".len()..];
-        let Some(first) = after.chars().next() else {
-            break;
-        };
-        if !first.is_ascii_whitespace() {
-            rest = after;
-            continue;
-        }
-        let Some(end) = after.find('>') else {
-            break;
-        };
-        let attrs = &after[..end];
-        let mut decl = AttachmentDecl::default();
-        for (key, value) in xml_attributes(attrs) {
-            match key {
-                "Type" => decl.kind = Some(value),
-                "File_Archive_Path" => decl.archive_path = Some(value),
-                "Configuration_Name" => decl.configuration = Some(value),
-                "Preview_Image" => decl.preview_image = Some(value),
-                _ => {}
-            }
-        }
-        out.push(decl);
-        rest = &after[end + 1..];
+fn parse_attachments_xml(
+    ctx: &DecodeContext<'_>,
+    xml: &str,
+) -> Result<Result<Vec<AttachmentDecl>, String>, CodecError> {
+    let document = match ctx.parse_xml(xml, "eDrawings attachments.xml") {
+        Ok(document) => document,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let root = document.root_element();
+    if root.tag_name().name() != "Attachments" {
+        return Ok(Err(format!(
+            "unexpected root element <{}>",
+            root.tag_name().name()
+        )));
     }
-    out
-}
-
-fn xml_attributes(mut input: &str) -> Vec<(&str, String)> {
-    let mut attrs = Vec::new();
-    loop {
-        input = input.trim_start();
-        if input.is_empty() || input.starts_with('/') {
-            break;
-        }
-        let Some(eq) = input.find('=') else {
-            break;
-        };
-        let key = input[..eq].trim();
-        let after_eq = input[eq + 1..].trim_start();
-        let Some(quote) = after_eq.chars().next().filter(|&c| c == '"' || c == '\'') else {
-            break;
-        };
-        let body = &after_eq[quote.len_utf8()..];
-        let Some(close) = body.find(quote) else {
-            break;
-        };
-        attrs.push((key, unescape_xml(&body[..close])));
-        input = &body[close + quote.len_utf8()..];
-    }
-    attrs
-}
-
-fn unescape_xml(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let after = &rest[amp + 1..];
-        let Some(semi) = after.find(';') else {
-            out.push('&');
-            rest = after;
-            continue;
-        };
-        let entity = &after[..semi];
-        match entity {
-            "amp" => out.push('&'),
-            "lt" => out.push('<'),
-            "gt" => out.push('>'),
-            "quot" => out.push('"'),
-            "apos" => out.push('\''),
-            _ if entity.starts_with('#') => {
-                let code = if let Some(hex) = entity.strip_prefix("#x") {
-                    u32::from_str_radix(hex, 16).ok()
-                } else {
-                    entity[1..].parse::<u32>().ok()
-                };
-                if let Some(ch) = code.and_then(char::from_u32) {
-                    out.push(ch);
-                } else {
-                    out.push('&');
-                    out.push_str(entity);
-                    out.push(';');
-                }
-            }
-            _ => {
-                out.push('&');
-                out.push_str(entity);
-                out.push(';');
-            }
-        }
-        rest = &after[semi + 1..];
-    }
-    out.push_str(rest);
-    out
+    let decls = root
+        .children()
+        .filter(|node| Node::is_element(node) && node.tag_name().name() == "Attachment")
+        .map(|node| AttachmentDecl {
+            kind: node.attribute("Type").map(str::to_owned),
+            archive_path: node.attribute("File_Archive_Path").map(str::to_owned),
+            configuration: node.attribute("Configuration_Name").map(str::to_owned),
+            preview_image: node.attribute("Preview_Image").map(str::to_owned),
+        })
+        .collect();
+    Ok(Ok(decls))
 }
 
 #[cfg(test)]
@@ -439,7 +505,10 @@ mod tests {
     fn parses_attachment_manifest_attributes() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Attachments AttachmentsVersion="1.0" AttachmentsArchivePath="Attachments.zip"><Attachment Type="2" File_Archive_Path="part&amp;a.stp" Configuration_Name="Cfg &quot;1&quot;" Preview_Image="AttachmentPreviews\part.jpg"/></Attachments>"#;
-        let decls = parse_attachments_xml(xml);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(xml.as_bytes(), &arena, &policy).unwrap();
+        let decls = parse_attachments_xml(&ctx, xml).unwrap().unwrap();
         assert_eq!(
             decls,
             vec![AttachmentDecl {
@@ -497,5 +566,115 @@ mod tests {
         assert!(losses
             .iter()
             .any(|loss| { loss.code == crate::loss::EdrawingsLossCode::MarkupsDropped.kind() }));
+    }
+
+    #[test]
+    fn ignores_commented_attachments_and_reports_missing_previews_and_unusable_manifest() {
+        let nested = archive(&[RawEntry::stored("real.stp", b"ISO-10303-21;")]);
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Attachments AttachmentsVersion="1.0" AttachmentsArchivePath="Attachments.zip">
+  <!-- <Attachment Type="2" File_Archive_Path="fake.stp"/> -->
+  <Attachment Type="2" File_Archive_Path="real.stp" Configuration_Name="a&gt;b" Preview_Image="AttachmentPreviews\missing.jpg"/>
+</Attachments>"#;
+        let pkg = archive(&[
+            RawEntry::stored("attachments.xml", xml),
+            RawEntry::stored("Attachments.zip", &nested),
+        ]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        let names: Vec<_> = ir
+            .model
+            .assets
+            .iter()
+            .filter_map(|a| {
+                a.name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+            })
+            .collect();
+        assert_eq!(names, vec!["real.stp"]);
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind()
+                && loss.message.contains("preview missing")
+        }));
+    }
+
+    #[test]
+    fn reports_missing_or_empty_manifest_beside_zip_and_caps_dropped_list() {
+        let nested = archive(&[RawEntry::stored("a.stp", b"x")]);
+        let pkg = archive(&[RawEntry::stored("Attachments.zip", &nested)]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind()
+        }));
+
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?><Attachments>
+            <Attachment Type="2" File_Archive_Path="m0.stp"/>
+            <Attachment Type="2" File_Archive_Path="m1.stp"/>
+            <Attachment Type="2" File_Archive_Path="m2.stp"/>
+            <Attachment Type="2" File_Archive_Path="m3.stp"/>
+            <Attachment Type="2" File_Archive_Path="m4.stp"/>
+            <Attachment Type="2" File_Archive_Path="m5.stp"/>
+            <Attachment Type="2" File_Archive_Path="m6.stp"/>
+        </Attachments>"#;
+        let pkg2 = archive(&[
+            RawEntry::stored("attachments.xml", xml),
+            RawEntry::stored("Attachments.zip", &nested),
+        ]);
+        let (ctx2, root2) = DecodeContext::from_root_bytes(&pkg2, &arena, &policy).unwrap();
+        let snapshot2 = ArchiveSnapshot::new(&ctx2, root2).unwrap();
+        let mut ir2 = CadIr::empty();
+        let mut losses2 = Vec::new();
+        super::apply_package_extras(&ctx2, &snapshot2, &mut ir2, &mut losses2).unwrap();
+        let loss = losses2
+            .iter()
+            .find(|l| l.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind())
+            .expect("capped loss");
+        assert!(
+            loss.message.contains("and 2 more"),
+            "unexpected loss message: {}",
+            loss.message
+        );
+    }
+
+    #[test]
+    fn parses_latin1_manifest_and_prefixed_attachments_zip() {
+        let nested = crate::test_support::prefixed(&archive(&[RawEntry::stored(
+            "part.stp",
+            b"ISO-10303-21;",
+        )]));
+        let mut xml = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><Attachments><Attachment Type=\"2\" File_Archive_Path=\"part.stp\" Configuration_Name=\"Caf".to_vec();
+        xml.push(0xe9);
+        xml.extend_from_slice(br#""/></Attachments>"#);
+        let pkg = archive(&[
+            RawEntry::stored("attachments.xml", &xml),
+            RawEntry::stored("Attachments.zip", &nested),
+        ]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        assert_eq!(ir.model.assets.len(), 1);
+        assert!(ir.model.attributes.iter().any(|attr| {
+            attr.name == "attachment.configuration"
+                && attr.values == vec![Some(AttributeValue::String("Caf\u{00e9}".to_owned()))]
+        }));
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::EdrawingsLossCode::PropertyEncodingAssumed.kind()
+        }));
     }
 }

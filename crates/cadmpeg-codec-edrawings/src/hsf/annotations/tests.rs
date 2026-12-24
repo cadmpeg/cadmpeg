@@ -138,7 +138,9 @@ fn projects_dimensions_notes_and_hole_markers_with_units() {
     s.open("dim_annot");
     for seg_name in ["dim1", "dim2", "dim3", "dim4"] {
         s.open(seg_name)
-            .user_option("annot_view_id=200,annotdimcategory=2:,annottextscalefactor=1.0,n=0 0 1")
+            .user_option(
+                "annot_view_id=200,entitytype=0:,annotdimcategory=2:,annottextscalefactor=1.0,n=0 0 1",
+            )
             .open("flip1")
             .open("r")
             .user_option("n=0 0 1,u=1 0 0")
@@ -615,6 +617,7 @@ fn targets_product_definition_when_present() {
         .user_option("length=8,angle=0")
         .open("dim_annot")
         .open("dim1")
+        .user_option("entitytype=0:,annotdimcategory=2:")
         .open("textseg0")
         .v_text()
         .close()
@@ -657,6 +660,7 @@ fn reads_textseg_other_slot_and_creates_root_definition_for_massprops() {
         .open("2dmodel")
         .open("dim_annot")
         .open("dim1")
+        .user_option("entitytype=0:,annotdimcategory=2:")
         .open("flip1")
         .open("r")
         .user_option("n=0 0 1,u=1 0 0")
@@ -713,4 +717,370 @@ fn reads_textseg_other_slot_and_creates_root_definition_for_massprops() {
     assert!(dim
         .literal_nominal()
         .is_some_and(|v| (v.value.get() - 12.5).abs() < 1e-9));
+}
+
+#[test]
+fn keeps_unqualified_and_annot_numeric_text_as_note() {
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("length=3,angle=0")
+        .open("dim_annot")
+        .open("annot1")
+        .user_option("entitytype=0:5:,annotdimcategory=4:0:")
+        .open("textseg0")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .open("dim1")
+        .open("textseg1")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .open("dim2")
+        .user_option("entitytype=0:,annotdimcategory=2:")
+        .open("textseg2")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.0, 0.0, 0.0], "3");
+    side_text_at(&mut s, 1, [0.0, 0.0, 0.0], "R5");
+    side_text_at(&mut s, 2, [0.0, 0.0, 0.0], "12.00");
+    s.separator().trailer_and_end();
+
+    let (ir, _) = run_annotations(s, true);
+    let dims: Vec<_> = ir
+        .model
+        .pmi
+        .iter()
+        .filter(|ann| matches!(ann.definition, PmiDefinition::Dimension(_)))
+        .collect();
+    assert_eq!(dims.len(), 1);
+    assert_eq!(dims[0].name.as_deref(), Some("dim2"));
+    assert!(dims[0]
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "edrawings:entitytype"));
+    assert!(dims[0]
+        .native_options
+        .keys()
+        .any(|k| k.as_str() == "edrawings:annotdimcategory"));
+    assert!(ir.model.pmi.iter().any(|ann| {
+        ann.name.as_deref() == Some("annot1")
+            && matches!(&ann.definition, PmiDefinition::Presentation(p) if p.form == Some(PresentationForm::Note) && p.text.as_deref() == Some("3"))
+    }));
+    assert!(ir.model.pmi.iter().any(|ann| {
+        ann.name.as_deref() == Some("dim1")
+            && matches!(&ann.definition, PmiDefinition::Presentation(p) if p.form == Some(PresentationForm::Note) && p.text.as_deref() == Some("R5"))
+    }));
+}
+
+#[test]
+fn counts_undecodable_dim_and_reopened_texts_and_continues() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("entitytype=0:,annotdimcategory=2:")
+        .open("textseg0")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .open("dim2")
+        .user_option("entitytype=0:,annotdimcategory=2:")
+        .open("textseg1")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .separator();
+    // Slot 0: invalid UTF-8 followed by valid UTF-8.
+    s.raw(b"s");
+    s.raw(&0_u32.to_le_bytes());
+    s.raw(b"x");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.raw(&[10, 2, 0xff, 0xfe, 0]);
+    s.raw(b"x");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.raw(&[10, 4]);
+    s.raw(b"Note");
+    s.raw(&[0]);
+    s.close();
+    // Slot 1: only invalid UTF-8.
+    s.raw(b"s");
+    s.raw(&1_u32.to_le_bytes());
+    s.raw(b"x");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.raw(&[10, 2, 0xff, 0xfe, 0]);
+    s.close();
+    // Unclaimed reopened slot 2: only invalid UTF-8.
+    s.raw(b"s");
+    s.raw(&2_u32.to_le_bytes());
+    s.raw(b"x");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.raw(&[10, 2, 0xff, 0xfe, 0]);
+    s.close();
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    assert!(ir.model.pmi.iter().any(|ann| {
+        ann.name.as_deref() == Some("dim1")
+            && matches!(&ann.definition, PmiDefinition::Presentation(p) if p.text.as_deref() == Some("Note"))
+    }));
+    let text_loss = losses
+        .iter()
+        .find(|l| l.code == EdrawingsLossCode::TextNotTransferred.kind())
+        .expect("undecodable text loss");
+    assert!(
+        text_loss.message.starts_with("3 "),
+        "unexpected text loss message: {}",
+        text_loss.message
+    );
+}
+
+#[test]
+fn composes_full_dim_annot_matrix_onto_text_anchor() {
+    let mut flip_mat = IDENTITY;
+    flip_mat[9] = 0.010;
+    let mut rt_mat = IDENTITY;
+    rt_mat[9] = 0.005;
+    // Row-vector +90 deg rotation around Z: (x, y, z) -> (-y, x, z).
+    let textseg_mat = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("length=3,angle=0")
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("entitytype=0:,annotdimcategory=2:")
+        .open("flip1")
+        .modelling_matrix(&flip_mat)
+        .open("r")
+        .modelling_matrix(&rt_mat)
+        .open("textseg0")
+        .modelling_matrix(&textseg_mat)
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.002, 0.003, 0.004], "10.00");
+    s.separator().trailer_and_end();
+
+    let (ir, _) = run_annotations(s, true);
+    let pres = ir
+        .model
+        .pmi
+        .iter()
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(p) => Some(p),
+            _ => None,
+        })
+        .expect("presentation");
+    let origin = match &pres.placement {
+        Some(Placement::Plane { plane, .. }) => {
+            let m = plane.rows();
+            [m[0][3], m[1][3], m[2][3]]
+        }
+        Some(Placement::Point(pt)) => {
+            let p = pt.get();
+            [p.x, p.y, p.z]
+        }
+        other => panic!("unexpected placement: {other:?}"),
+    };
+    assert!(
+        (origin[0] - 12.0).abs() < 1e-4
+            && (origin[1] - 2.0).abs() < 1e-4
+            && (origin[2] - 4.0).abs() < 1e-4,
+        "unexpected origin: {origin:?}"
+    );
+}
+
+#[test]
+fn skips_inactive_config_hole_markers_and_sketch_bitmaps_and_counts_empty_annotations() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("config0")
+        .open("dim_annot")
+        .open("dim1")
+        .close()
+        .close()
+        .open("hole markers")
+        .open("axis2")
+        .close()
+        .close()
+        .close()
+        .open("config1")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .open("hole markers")
+        .open("axis1")
+        .user_option("diameter=0.010")
+        .close()
+        .close()
+        .open("sketchbitmaps")
+        .open("sketchbitmap0")
+        .open("")
+        .raw(&[b'V', 0x40, 0x00, b't']);
+    push_pstr(&mut s, "tex_inactive");
+    push_pstr(&mut s, "img_inactive");
+    s.raw(&[0x02, 0x40, 0x11])
+        .close()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_image_jpeg(&mut s, 0, "img_inactive", b"\xff\xd8\xff\xe0jpeg");
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    assert!(ir.model.assets.is_empty());
+    assert!(ir.model.pmi.is_empty());
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
+}
+
+#[test]
+fn keeps_first_primary_massprops_and_counts_duplicate() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("config0")
+        .open("massprops")
+        .user_option("mass=2.5,volume=0.001,area=0.06")
+        .close()
+        .open("massprops")
+        .user_option("mass=9.0,volume=0.002,area=0.12")
+        .close()
+        .close()
+        .trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    assert!(validate_neutral(&ir).unwrap().is_ok());
+    assert_eq!(ir.model.mass_properties.len(), 1);
+    assert_eq!(
+        ir.model.mass_properties[0]
+            .mass
+            .map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(2.5)
+    );
+    assert_eq!(ir.model.declared_measures.len(), 2);
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::MassPropertiesConfigDropped.kind()));
+}
+
+#[test]
+fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("config0")
+        .open("includes")
+        .open("instance0")
+        .user_option("axislineseg=7")
+        .close()
+        .open("instance1")
+        .user_option("axislineseg=7")
+        .close()
+        .close()
+        .open("hole markers")
+        .open("axis7")
+        .user_option("diameter=0.010")
+        .close()
+        .close()
+        .open("sketchbitmaps")
+        .open("sketchbitmap0")
+        .open("")
+        .raw(&[b'V', 0x40, 0x00, b't']);
+    push_pstr(&mut s, "tex_dup");
+    push_pstr(&mut s, "img_dup");
+    s.raw(&[0x02, 0x40, 0x11])
+        .close()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_image_jpeg(&mut s, 0, "img_dup", b"\xff\xd8\xff\xe0aaa");
+    side_image_jpeg(&mut s, 1, "img_dup", b"\xff\xd8\xff\xe0bbb");
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(view, Grammar::new(19, 10));
+    let structure = Structure::from_tree(&tree);
+    let mut ir = CadIr::empty();
+    let root_id = crate::ids::definition(0);
+    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Group);
+    ir.model.product_definitions.push(root);
+    for idx in 0..2 {
+        let part_id = crate::ids::definition(idx + 1);
+        ir.model.product_definitions.push(ProductDefinition::new(
+            part_id.clone(),
+            cadmpeg_ir::products::Storage::Embedded,
+        ));
+        let occ = crate::ids::occurrence(idx);
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occ.clone(),
+                part_id,
+                None,
+            ));
+        ir.model.product_definitions[0].occurrences.push(occ);
+    }
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+
+    let hole = ir
+        .model
+        .pmi
+        .iter()
+        .find(|ann| ann.name.as_deref() == Some("axis7"))
+        .expect("hole marker");
+    assert_eq!(
+        hole.targets[0].entity,
+        PmiTarget::Product {
+            product: crate::ids::definition(0)
+        }
+    );
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+}
+
+#[test]
+fn charges_assumed_encoding_for_narrow_option_in_dim_r_and_hole_marker() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("entitytype=0:,annotdimcategory=2:")
+        .open("r")
+        .raw(b"U");
+    let opt = b"label=\xe9,n=0 0 1,u=1 0 0";
+    s.raw(&u16::try_from(opt.len()).unwrap().to_le_bytes());
+    s.raw(opt);
+    s.close().close().close().trailer_and_end();
+
+    let (_, losses) = run_annotations(s, true);
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()));
 }
