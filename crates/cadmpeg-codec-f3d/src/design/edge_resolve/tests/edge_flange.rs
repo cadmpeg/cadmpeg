@@ -2,11 +2,17 @@
 //! `EdgeFlange` members whose recipe prefix stores a nonzero discriminator.
 
 use super::{group, recipe_edge_operand, recipe_reference};
-use crate::design::edge_resolve::{edge_flange_edges, group_edges::GroupEdges};
+use crate::design::edge_resolve::edge_flange_edges;
+use crate::design::edge_resolve::group_edges::{self, GroupEdges};
+use crate::loss::F3dLossCode;
 use crate::records::identity::Located;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::report::loss::LossNote;
+use std::collections::{HashMap, HashSet};
+
+const DISCRIMINATOR: u32 = 0x0400_0200;
 
 /// A member whose one updated boundary edge is `updated` and whose prefix
 /// holds one name with `discriminator`. The name joins a face that bounds the
@@ -42,47 +48,8 @@ fn member(
     operand
 }
 
-fn select(group: &DesignConstructionOperandGroup, operands: &[DesignEdgeOperand]) -> GroupEdges {
-    crate::test_support::with_decode_context(|ctx| {
-        edge_flange_edges(
-            group,
-            std::slice::from_ref(group),
-            operands,
-            &[],
-            Some(7),
-            ctx,
-        )
-    })
-    .unwrap()
-}
-
-#[test]
-fn names_that_settle_no_edge_leave_the_updated_edge() {
-    let group = group(2, 10);
-    let seventeen = GroupEdges::state(7, [17]);
-    // The name joins no face, or a face that bounds the updated edge.
-    assert_eq!(
-        select(&group, &[member(10, 17, 0x0400_0200, None)]),
-        seventeen
-    );
-    assert_eq!(
-        select(&group, &[member(10, 17, 0x0400_0200, Some(&[17, 90]))]),
-        seventeen
-    );
-    // The named face does not bound the updated edge.
-    assert_eq!(
-        select(&group, &[member(10, 17, 0x0400_0200, Some(&[90, 91]))]),
-        GroupEdges::Unread
-    );
-    // A zero discriminator admits no updated edge beside the names.
-    assert_eq!(
-        select(&group, &[member(10, 17, 0, None)]),
-        GroupEdges::Unread
-    );
-}
-
-#[test]
-fn a_member_that_its_names_select_keeps_its_edge_beside_an_updated_edge() {
+/// The members 10 and 11 of the group 2.
+fn two_member_group() -> DesignConstructionOperandGroup {
     let mut group = group(2, 10);
     group
         .try_set_members(
@@ -94,21 +61,160 @@ fn a_member_that_its_names_select_keeps_its_edge_beside_an_updated_edge() {
                 .to_vec(),
         )
         .unwrap();
-    let named = |discriminator| {
-        let mut operand = member(10, 17, discriminator, None);
-        operand.resolved_edge_slot = Some(20);
+    group
+}
+
+fn select(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignEdgeOperand],
+) -> (GroupEdges, Vec<LossNote>) {
+    let mut losses = Vec::new();
+    let edges = crate::test_support::with_decode_context(|ctx| {
+        edge_flange_edges(
+            group,
+            std::slice::from_ref(group),
+            operands,
+            &[],
+            Some(7),
+            ctx,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    (edges, losses)
+}
+
+/// The loss for the member `record_index` that takes its updated edge.
+fn assumed(record_index: u32) -> LossNote {
+    F3dLossCode::HistoricalEdgeSelectionUpdatedEdgeAssumed.note(format!(
+        "Operand f3d:test:edge-operand#{record_index} is read with the assumption that the one boundary edge that the flange updates is the selected edge; the names of its recipe select no edge."
+    ))
+}
+
+/// The edges `slots` of state 7 without the member `unresolved`.
+fn without(slots: &[i64], unresolved: u32) -> GroupEdges {
+    GroupEdges::State {
+        state_id: 7,
+        slots: slots.to_vec(),
+        unresolved: vec![format!("f3d:test:edge-operand#{unresolved}")],
+        inferred: false,
+    }
+}
+
+#[test]
+fn names_that_settle_no_edge_leave_the_updated_edge_as_an_assumption() {
+    let group = group(2, 10);
+    let seventeen = (GroupEdges::state(7, [17]).assumed(), vec![assumed(10)]);
+    // The name joins no face, or a face that bounds the updated edge.
+    assert_eq!(
+        select(&group, &[member(10, 17, DISCRIMINATOR, None)]),
+        seventeen
+    );
+    assert_eq!(
+        select(&group, &[member(10, 17, DISCRIMINATOR, Some(&[17, 90]))]),
+        seventeen
+    );
+    // The named face does not bound the updated edge.
+    assert_eq!(
+        select(&group, &[member(10, 17, DISCRIMINATOR, Some(&[90, 91]))]),
+        (GroupEdges::Unread, Vec::new())
+    );
+    // A zero discriminator admits no updated edge beside the names.
+    assert_eq!(
+        select(&group, &[member(10, 17, 0, None)]),
+        (GroupEdges::Unread, Vec::new())
+    );
+}
+
+#[test]
+fn a_member_that_its_names_select_keeps_its_edge_beside_an_updated_edge() {
+    let group = two_member_group();
+    let named = |record_index, slot| {
+        let mut operand = member(record_index, 17, DISCRIMINATOR, None);
+        operand.resolved_edge_slot = Some(slot);
         operand
     };
+    // Only the member that takes its updated edge is an assumption.
     assert_eq!(
         select(
             &group,
-            &[named(0x0400_0200), member(11, 18, 0x0400_0200, None)]
+            &[named(10, 20), member(11, 18, DISCRIMINATOR, None)]
         ),
-        GroupEdges::state(7, [20, 18])
+        (GroupEdges::state(7, [20, 18]).assumed(), vec![assumed(11)])
+    );
+    assert_eq!(
+        select(
+            &group,
+            &[
+                member(10, 17, DISCRIMINATOR, None),
+                member(11, 18, DISCRIMINATOR, None)
+            ]
+        ),
+        (
+            GroupEdges::state(7, [17, 18]).assumed(),
+            vec![assumed(10), assumed(11)]
+        )
+    );
+    assert_eq!(
+        select(&group, &[named(10, 20), named(11, 21)]),
+        (GroupEdges::state(7, [20, 21]), Vec::new())
+    );
+}
+
+#[test]
+fn a_member_that_nothing_settles_is_unresolved_beside_the_edge_of_the_other() {
+    let group = two_member_group();
+    let named = |record_index, discriminator| {
+        let mut operand = member(record_index, 17, discriminator, None);
+        operand.resolved_edge_slot = Some(20);
+        operand
+    };
+    // Two updated edges settle no edge for the second member.
+    let mut ambiguous = member(11, 18, DISCRIMINATOR, None);
+    ambiguous.updated_boundary_edge_slots = vec![18, 90];
+    assert_eq!(
+        select(&group, &[named(10, DISCRIMINATOR), ambiguous]),
+        (without(&[20], 11), Vec::new())
     );
     // A member without a discriminator admits no updated edge for the others.
     assert_eq!(
-        select(&group, &[named(0), member(11, 18, 0x0400_0200, None)]),
-        GroupEdges::state(7, [20])
+        select(&group, &[named(10, 0), member(11, 18, DISCRIMINATOR, None)]),
+        (without(&[20], 11), Vec::new())
     );
+    // Two members that select one edge leave none out.
+    assert_eq!(
+        select(&group, &[named(10, 0), named(11, 0)]),
+        (GroupEdges::state(7, [20]), Vec::new())
+    );
+}
+
+#[test]
+fn an_edge_that_the_group_assigns_stays_with_its_member_beside_an_unresolved_one() {
+    let mut group = two_member_group();
+    let group_id = group.id.clone();
+    // The two edge sets of the first member share the edge 20.
+    let mut first = member(10, 17, 0, Some(&[20, 21]));
+    let mut second_set = first.recipe_reference_contexts[0].clone();
+    second_set.changed_reference_edge_slots = vec![20, 22];
+    first.recipe_reference_contexts.push(second_set);
+    let operands = [first, member(11, 18, 0, None)];
+    let (edges, losses) = select(&group, &operands);
+    assert_eq!((&edges, losses), (&without(&[20], 11), Vec::new()));
+
+    group_edges::bind(
+        std::slice::from_mut(&mut group),
+        &group_edges::BindInputs {
+            scopes: &[],
+            histories: &[],
+            scope_histories: &HashMap::new(),
+            selected: &HashMap::from([(group_id, edges)]),
+            operands: &operands,
+            identities: &[],
+            equal_radius_blend_groups: &HashSet::new(),
+        },
+        &mut Vec::new(),
+    );
+    let selected = group.selected.unwrap();
+    assert_eq!(selected.member_slots, [Some(20), None]);
+    assert!(selected.slots.is_empty());
 }

@@ -388,7 +388,9 @@ pub(super) fn historical_recipe_faces<'a>(
     let index = recipe_topologies.get(topology);
     let topology = index.topology;
     let mut faces = Vec::new();
-    for tag_index in index.face_tags(design_reference).to_vec() {
+    // The lookup borrows the index, which the loop reads.
+    let tag_indices = index.face_tags(design_reference).to_vec();
+    for tag_index in tag_indices {
         let tag = &topology.persistent_subentity_tags[tag_index];
         let face = historical_face_id(tag.entity_ref)?;
         let joined = match join {
