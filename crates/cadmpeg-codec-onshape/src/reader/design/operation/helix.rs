@@ -18,6 +18,7 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::design::options::{BodyForm, NativeOptions, SolidOutput};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
@@ -130,17 +131,17 @@ pub(super) fn decode(
         std::array::from_fn(|i| frame.origin[i] + point.u * frame.u_axis[i] + point.v * v[i]);
     source.usage.account(&["startPoint"]);
     let reverse = source.flag("oppositeDirection")?;
-    let z = crate::reader::topology::unit(axis.direction)?.map(|n| if reverse { -n } else { n });
-    let delta = crate::reader::topology::sub(start, axis.origin);
-    let axial: f64 = delta.iter().zip(z).map(|(a, b)| a * b).sum();
-    let origin = std::array::from_fn(|i| axis.origin[i] + axial * z[i]);
-    let radial = crate::reader::topology::sub(start, origin);
-    let x = crate::reader::topology::unit(radial)?;
-    let unit = |v: [f64; 3]| {
-        FiniteVector3::new(v.into())
-            .and_then(UnitVector3::normalized_nonzero)
-            .ok_or("helix frame is degenerate")
+    let unit = |v: Vector3| UnitVector3::normalized(v).ok_or("geometry has no finite direction");
+    let direction = unit(axis.direction.into())?;
+    let z = if reverse {
+        direction.negated()
+    } else {
+        direction
     };
+    let (start, foot) = (Point3::from(start), Point3::from(axis.origin));
+    let delta = start.vector_from(foot);
+    let origin = foot + z.as_raw().scale(delta.dot(*z.as_raw()));
+    let x = unit(z.perpendicular_part(delta))?;
     let hand = hand(source)?;
     Ok((
         Helix {
@@ -149,12 +150,14 @@ pub(super) fn decode(
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved: Some(FrameValue {
-                    origin: FinitePoint3::new(origin.into()).ok_or("helix origin is not finite")?,
-                    x_axis: unit(x)?,
-                    y_axis: unit(crate::reader::topology::cross(z, x))?,
-                    z_axis: unit(z)?,
-                }),
+                resolved: Some(
+                    FrameValue::from_axes(
+                        FinitePoint3::new(origin).ok_or("helix origin is not finite")?,
+                        z,
+                        x,
+                    )
+                    .ok_or("helix frame is degenerate")?,
+                ),
                 resolved_in: BTreeMap::new(),
             },
             start: Some(HelixStart::Point(Construction {
@@ -162,7 +165,7 @@ pub(super) fn decode(
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved: Some(FinitePoint3::new(start.into()).ok_or("helix start is not finite")?),
+                resolved: Some(FinitePoint3::new(start).ok_or("helix start is not finite")?),
                 resolved_in: BTreeMap::new(),
             })),
             shape: HelixShape::Helix {
@@ -213,25 +216,21 @@ fn on_face(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Helix> {
     );
     let turns = source.quantity("revolutions", PositiveReal::new)?;
     let height = PositiveLength::new(face.height).ok_or("helix face height is not positive")?;
-    let unit = |v: [f64; 3]| {
-        FiniteVector3::new(v.into())
-            .and_then(UnitVector3::normalized_nonzero)
-            .ok_or("helix frame is degenerate")
-    };
-    let y = crate::reader::topology::cross(face.z, face.x);
+    let direction = |v: [f64; 3]| FiniteVector3::new(v.into()).ok_or("helix frame is degenerate");
     Ok(Helix {
         placement: Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
             mode: None,
-            resolved: Some(FrameValue {
-                origin: FinitePoint3::new(face.origin.into())
-                    .ok_or("helix origin is not finite")?,
-                x_axis: unit(face.x)?,
-                y_axis: unit(y)?,
-                z_axis: unit(face.z)?,
-            }),
+            resolved: Some(
+                FrameValue::from_normal_and_u_axis(
+                    FinitePoint3::new(face.origin.into()).ok_or("helix origin is not finite")?,
+                    direction(face.z)?,
+                    direction(face.x)?,
+                )
+                .ok_or("helix frame is degenerate")?,
+            ),
             resolved_in: BTreeMap::new(),
         },
         start: Some(HelixStart::Point(Construction {

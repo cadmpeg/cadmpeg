@@ -295,7 +295,7 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
 }
 
 #[test]
-fn extrusion_profiles_require_one_oppositely_oriented_hole() {
+fn extrusion_profiles_wind_their_holes_against_the_outer_profile() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
@@ -342,16 +342,25 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
     assert!(outer_area > 0.0);
     assert!(profiles[1].area() < 0.0);
 
-    assert!(ordered_extrusion_profiles(
+    let same_winding = rectangle([-1.0, -1.0], [1.0, 1.0], false);
+    let turned = ordered_extrusion_profiles(
         &ctx,
-        vec![
-            rectangle([-2.0, -2.0], [2.0, 2.0], false),
-            rectangle([-1.0, -1.0], [1.0, 1.0], false),
-        ],
+        vec![outer.clone(), same_winding.clone()],
         &mut LaneRefusals::new(),
     )
     .expect("order the extrusion profiles")
-    .is_none());
+    .expect("a hole stored with the winding of the outer profile");
+    assert_eq!(turned[0].entities(), &outer);
+    assert_eq!(turned[1].area().to_bits(), profiles[1].area().to_bits());
+    let ends = |entity: &ProfileEntity| [entity.start(), entity.end()];
+    assert_eq!(
+        turned[1].entities().iter().map(ends).collect::<Vec<_>>(),
+        same_winding
+            .iter()
+            .rev()
+            .map(|entity| [entity.end(), entity.start()])
+            .collect::<Vec<_>>()
+    );
     assert!(ordered_extrusion_profiles(
         &ctx,
         vec![
@@ -1418,34 +1427,30 @@ fn coordinate_system_feature_rejects_a_reflected_local_system() {
 }
 
 #[test]
-fn coordinate_system_feature_rejects_a_local_system_outside_the_record_tolerance() {
-    let scan = local_system_scan(
-        7,
-        vec![local_system_frame([
-            1.0, 0.0, 0.0, 1.0e-10, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0,
-        ])],
-    );
-
-    // The normalized columns reach the IR frame constructor as unit vectors whose largest
-    // pairwise dot is 1.0e-10, and that constructor admits them.
-    assert!(cadmpeg_ir::units::RightHandedUnitCoordinateFrame::new(
-        Point3::new(5.0, 6.0, 7.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(1.0e-10, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0)
-    )
-    .is_some());
-    // The record is written to a tighter bound, so the feature stays unresolved.
-    assert_eq!(
+fn coordinate_system_feature_takes_a_local_system_within_the_document_angle() {
+    let operation = |skew: f64| {
         service_schema_operation(
-            &scan,
+            &local_system_scan(
+                7,
+                vec![local_system_frame([
+                    1.0, 0.0, 0.0, skew, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0,
+                ])],
+            ),
             &CadIr::empty(),
             7,
             Some(SchemaClass::CoordinateSystem),
-            "PRT_CSYS_DEF"
-        ),
-        Operation::CoordinateSystem(None)
+            "PRT_CSYS_DEF",
+        )
+    };
+    let frame = CoordinateFrame::new(
+        Point3::new(5.0, 6.0, 7.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(1.0e-10, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
     );
+    assert!(frame.is_some());
+    assert_eq!(operation(1.0e-10), Operation::CoordinateSystem(frame));
+    assert_eq!(operation(1.0e-9), Operation::CoordinateSystem(None));
 }
 
 #[test]

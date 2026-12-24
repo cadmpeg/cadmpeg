@@ -20,6 +20,7 @@ fn reference(
         selector_offset: 0,
         token: "1".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 1,
         design_reference_offset: 0,

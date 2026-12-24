@@ -6,6 +6,10 @@ use serde_json::Value;
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
+use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::design::regions::Arrangement;
+use cadmpeg_ir::math::point_grid::PointGrid;
 
 use super::intersection::ROUNDOFF_FACTOR;
 use super::selection::{Profile, RingUse, TrimmedRegion};
@@ -552,8 +556,8 @@ pub(super) fn single_region(sketch: &SketchId, inputs: &topology::Inputs<'_>) ->
 /// loops nested more than one level, are refused.
 ///
 /// Source loops that share vertices or overlap along a line have no separate rings. `stored` is the
-/// count of region ids the query lists; straight curves whose arrangement is one connected net with
-/// that many bounded faces select the whole sketch.
+/// count of region ids the query lists; curves that bound that many faces, none of them inside
+/// another, select the whole sketch.
 pub(super) fn filtered_profile(
     sketch: &SketchId,
     stored: usize,
@@ -572,7 +576,7 @@ pub(super) fn filtered_profile(
         if stored == 0 {
             return Err(TIED_LOOPS.into());
         }
-        let faces = tied_line_faces(sketch.as_str(), &sketches, budget)?;
+        let faces = tied_faces(sketch, &sketches, budget)?;
         if faces != stored {
             return Err(
                 "the sketch region ids do not match the bounded faces of the tied source loops"
@@ -596,13 +600,13 @@ pub(super) fn filtered_profile(
             }
         }
     }
-    let containers = ring_containers(topology, budget)?;
-    if containers.iter().any(|c| c.len() > 1) {
+    let nesting = ring_nesting(topology, budget)?;
+    if nesting.deepest() > 1 {
         return Err(
             "filtered sketch regions nested more than one level are not supported yet".into(),
         );
     }
-    if containers.iter().all(Vec::is_empty) {
+    if nesting.deepest() == 0 {
         return Ok(Profile::Sketch(sketch.clone()));
     }
     for edge in &topology.open {
@@ -611,27 +615,8 @@ pub(super) fn filtered_profile(
         }
     }
     let mut regions = Vec::new();
-    for (i, outer) in topology.rings.iter().enumerate() {
-        if !containers.get(i).ok_or(BUDGET_LOSS)?.is_empty() {
-            continue;
-        }
-        let mut holes = Vec::new();
-        for (j, hole) in topology.rings.iter().enumerate() {
-            budget.work(1)?;
-            if containers.get(j).ok_or(BUDGET_LOSS)?.as_slice() == [i] {
-                for (edge, _) in &hole.edges {
-                    budget.boundary(edge)?;
-                }
-                holes.push(hole.oriented(false)?);
-            }
-        }
-        for (edge, _) in &outer.edges {
-            budget.boundary(edge)?;
-        }
-        regions.push(TrimmedRegion {
-            outer: outer.oriented(true)?,
-            holes,
-        });
+    for (outer, holes) in nesting.alternating() {
+        regions.push(ring_region(topology, outer, holes, budget)?);
     }
     Ok(Profile::Regions {
         sketch: sketch.clone(),
@@ -684,41 +669,45 @@ fn loop_face(
     if same_direction != outer.counterclockwise()? {
         return Err("the directed sketch-region side lies outside its source loop".into());
     }
-    let containers = ring_containers(topology, budget)?;
-    if containers.iter().any(|c| c.len() > 1) {
+    let nesting = ring_nesting(topology, budget)?;
+    if nesting.deepest() > 1 {
         return Err(
             "the sketch region has source loops nested more than one level inside its loop".into(),
         );
     }
-    let hole_rings: Vec<&Ring> = topology
-        .rings
-        .iter()
-        .zip(&containers)
-        .filter(|(_, held)| held.as_slice() == [outer_index])
-        .map(|(ring, _)| ring)
-        .collect();
+    let holes = nesting.inside(outer_index);
+    let hole_rings: Vec<&Ring> = holes.iter().map(|hole| &topology.rings[*hole]).collect();
     for divider in &topology.open {
         if !divider_clear(divider, topology, outer, &hole_rings, budget)? {
             return Err("the sketch region has an unresolved open divider".into());
         }
     }
-    let mut holes = Vec::new();
-    for (j, hole) in topology.rings.iter().enumerate() {
-        budget.work(1)?;
-        if containers.get(j).ok_or(BUDGET_LOSS)?.as_slice() == [outer_index] {
-            for (member, _) in &hole.edges {
-                budget.boundary(member)?;
-            }
-            holes.push(hole.oriented(false)?);
+    ring_region(topology, outer_index, holes, budget).map(Some)
+}
+
+/// The region between the ring `outer` and the rings `holes`.
+fn ring_region(
+    topology: &Loops,
+    outer: usize,
+    holes: &[usize],
+    budget: &mut Budget,
+) -> Mapping<TrimmedRegion> {
+    budget.work(topology.rings.len())?;
+    let mut oriented = |ring: usize, counterclockwise| {
+        let ring = &topology.rings[ring];
+        for (edge, _) in &ring.edges {
+            budget.boundary(edge)?;
         }
-    }
-    for (member, _) in &outer.edges {
-        budget.boundary(member)?;
-    }
-    Ok(Some(TrimmedRegion {
-        outer: outer.oriented(true)?,
+        ring.oriented(counterclockwise)
+    };
+    let holes = holes
+        .iter()
+        .map(|hole| oriented(*hole, false))
+        .collect::<Mapping<_>>()?;
+    Ok(TrimmedRegion {
+        outer: oriented(outer, true)?,
         holes,
-    }))
+    })
 }
 
 /// Whether an open curve stays out of the face between `outer` and its `holes`: it touches no
@@ -765,29 +754,21 @@ fn divider_clear(
     Ok(false)
 }
 
-/// For each source ring, the rings that contain it.
-fn ring_containers(topology: &Loops, budget: &mut Budget) -> Mapping<Vec<Vec<usize>>> {
-    let mut containers: Vec<Vec<usize>> = topology.rings.iter().map(|_| Vec::new()).collect();
-    for (i, ring) in topology.rings.iter().enumerate() {
-        let point = ring.edges.first().ok_or("the sketch region is empty")?.0.a;
-        for (j, other) in topology.rings.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            budget.work(
-                ring.edges
-                    .len()
-                    .checked_mul(other.edges.len())
-                    .ok_or(BUDGET_LOSS)?,
-            )?;
-            admit_separate_rings(ring, other)?;
-            budget.work(other.edges.len())?;
-            if other.contains(point)? {
-                containers.get_mut(i).ok_or(BUDGET_LOSS)?.push(j);
-            }
-        }
-    }
-    Ok(containers)
+/// Which source ring lies inside which other.
+fn ring_nesting(topology: &Loops, budget: &mut Budget) -> Mapping<Nesting> {
+    Nesting::try_new(topology.rings.len(), |outer, inner| {
+        let [outer, inner] = [outer, inner].map(|ring| &topology.rings[ring]);
+        budget.work(
+            inner
+                .edges
+                .len()
+                .checked_mul(outer.edges.len())
+                .ok_or(BUDGET_LOSS)?,
+        )?;
+        admit_separate_rings(inner, outer)?;
+        budget.work(outer.edges.len())?;
+        outer.contains(inner.edges.first().ok_or("the sketch region is empty")?.0.a)
+    })
 }
 
 fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {
@@ -3178,6 +3159,9 @@ impl Ring {
         Ok(crossings % 2 == 1)
     }
 }
+
+/// The closed loops of the non-construction curves of the sketch and the curves that are in none,
+/// each from the last stored curve to the first.
 fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<Loops> {
     let mut edges = Vec::new();
     budget.work(entity_count(sketches))?;
@@ -3200,279 +3184,90 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
         .map(f64::abs)
         .fold(1.0_f64, f64::max);
     let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * scale;
-    let mut rings = Vec::new();
-    let mut open = Vec::new();
-    while let Some(first) = edges.pop() {
-        let start = first.a;
-        let mut end = first.b;
-        let mut closed = first.closed || distance(start, end) <= roundoff;
-        let mut members = vec![(first, false)];
-        while !closed {
-            budget.work(edges.len())?;
-            let candidates: Vec<_> = edges
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| !e.closed)
-                .flat_map(|(i, e)| {
-                    [
-                        (i, false, distance(end, e.a)),
-                        (i, true, distance(end, e.b)),
-                    ]
-                })
-                .filter(|(_, _, gap)| *gap <= roundoff)
-                .collect();
-            let [(index, reverse, _)] = candidates.as_slice() else {
-                if candidates.is_empty() {
-                    break;
-                }
-                return Err(TIED_LOOPS.into());
-            };
-            let edge = edges.remove(*index);
-            end = if *reverse { edge.a } else { edge.b };
-            members.push((edge, *reverse));
-            closed = distance(start, end) <= roundoff;
-        }
-        let retraced_lines = members.len() < 3
-            && members
-                .iter()
-                .all(|(edge, _)| edge.geometry.get("kind").and_then(Value::as_str) == Some("line"));
-        if closed && !retraced_lines {
-            let ring = Ring { edges: members };
-            budget.work(
-                ring.edges
-                    .len()
-                    .checked_mul(ring.edges.len())
-                    .ok_or(BUDGET_LOSS)?,
-            )?;
-            admit_ring(&ring, roundoff)?;
-            rings.push(ring);
-        } else {
-            open.extend(members.into_iter().map(|(edge, _)| edge));
-        }
+    edges.reverse();
+    budget.work(edges.len())?;
+    let mut points = PointGrid::<_, 2>::new(roundoff);
+    let joints = edges
+        .iter()
+        .enumerate()
+        .map(|(at, edge)| {
+            if edge.closed || distance(edge.a, edge.b) <= roundoff {
+                [Joint::Own(at); 2]
+            } else {
+                [edge.a, edge.b].map(|end| Joint::Met(points.weld(end)))
+            }
+        })
+        .collect::<Vec<_>>();
+    let found = loops(&joints);
+    if !found.branched.is_empty() {
+        return Err(TIED_LOOPS.into());
     }
+    let is_line =
+        |at: usize| edges[at].geometry.get("kind").and_then(Value::as_str) == Some("line");
+    let closed = found
+        .closed
+        .into_iter()
+        .filter(|links| bounds_area(links, is_line))
+        .collect::<Vec<_>>();
+    let mut left = edges.into_iter().map(Some).collect::<Vec<_>>();
+    let mut rings = Vec::new();
+    for links in closed {
+        let ring = Ring {
+            edges: links
+                .iter()
+                .filter_map(|link| Some((left[link.curve].take()?, link.reversed)))
+                .collect(),
+        };
+        budget.work(
+            ring.edges
+                .len()
+                .checked_mul(ring.edges.len())
+                .ok_or(BUDGET_LOSS)?,
+        )?;
+        admit_ring(&ring, roundoff)?;
+        rings.push(ring);
+    }
+    let open = left.into_iter().flatten().collect();
     Ok(Loops { rings, open })
 }
 
-fn push_cut(cuts: &mut [Vec<[f64; 2]>], line: usize, point: [f64; 2]) -> Mapping<()> {
-    cuts.get_mut(line).ok_or(BUDGET_LOSS)?.push(point);
-    Ok(())
+/// Where an end of a source edge lies.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Joint {
+    /// On the closed edge itself.
+    Own(usize),
+    /// At a point where ends meet.
+    Met(usize),
 }
 
-/// The number of bounded faces of the arrangement of the non-construction sketch lines. Lines split
-/// where another line crosses, meets or overlaps them. The net must be one connected piece in which
-/// each line piece bounds a face. A net with a line piece that bounds no face can join an inner
-/// loop to an outer loop, and the face of the inner loop then lies inside another face.
-fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<usize> {
-    let mut segments: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    budget.work(entity_count(sketches))?;
-    if let Some(solved) = sketch::find(sketches, sketch) {
-        for entity in &solved.entities {
-            if entity.construction || entity.geometry.kind() == "point" {
-                continue;
-            }
-            let edge = Edge::new(entity.id.clone(), &entity.wire(&solved.id))?;
-            if text(&edge.geometry, "kind")? != "line" {
-                return Err(
-                    "tied source loops that include a curve other than a line are not supported yet"
-                        .into(),
-                );
-            }
-            segments.push((edge.a, edge.b));
-        }
-    }
-    let scale = segments
+/// The number of bounded faces of the non-construction curves of the sketch. Curves split where
+/// another curve crosses, meets or overlaps them. Each piece must bound a face, and no face can lie
+/// inside another, because the query leaves such a face out.
+fn tied_faces(sketch: &SketchId, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<usize> {
+    let solved = sketch::find(sketches, sketch.as_str())
+        .ok_or("the selected sketch has no resolved geometry and plane")?;
+    let bounding = solved
+        .entities
         .iter()
-        .flat_map(|(start, end)| start.iter().chain(end))
-        .map(|n| n.abs())
-        .fold(1.0_f64, f64::max);
-    let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * scale;
-    let count = segments.len();
+        .filter(|entity| !entity.construction && entity.geometry.kind() != "point")
+        .map(|entity| entity.planar(&solved.id))
+        .collect::<Mapping<Vec<_>>>()?;
+    let count = bounding.len();
     budget.work(count.checked_mul(count).ok_or(BUDGET_LOSS)?)?;
-    let sub = |p: [f64; 2], q: [f64; 2]| [p[0] - q[0], p[1] - q[1]];
-    let mut cuts: Vec<Vec<[f64; 2]>> = segments
-        .iter()
-        .map(|(start, end)| vec![*start, *end])
-        .collect();
-    for (i, &(start, end)) in segments.iter().enumerate() {
-        let along = sub(end, start);
-        if along[0].hypot(along[1]) <= roundoff {
-            return Err("a tied source loop has a line of zero length".into());
-        }
-        for (j, &(other_start, other_end)) in segments.iter().enumerate().skip(i + 1) {
-            let across = sub(other_end, other_start);
-            let (along_length, across_length) =
-                (along[0].hypot(along[1]), across[0].hypot(across[1]));
-            if across_length <= roundoff {
-                return Err("a tied source loop has a line of zero length".into());
-            }
-            let det = cross(along, across);
-            if det.abs() <= ROUNDOFF_FACTOR * f64::EPSILON * along_length * across_length {
-                if cross(along, sub(other_start, start)).abs() / along_length > roundoff {
-                    continue;
-                }
-                let within =
-                    |origin: [f64; 2], direction: [f64; 2], length: f64, point: [f64; 2]| {
-                        let gap = sub(point, origin);
-                        cross(direction, gap).abs() / length <= roundoff
-                            && (-roundoff..=length + roundoff)
-                                .contains(&(dot(gap, direction) / length))
-                    };
-                for p in [other_start, other_end] {
-                    if within(start, along, along_length, p) {
-                        push_cut(&mut cuts, i, p)?;
-                    }
-                }
-                for p in [start, end] {
-                    if within(other_start, across, across_length, p) {
-                        push_cut(&mut cuts, j, p)?;
-                    }
-                }
-                continue;
-            }
-            let offset = sub(other_start, start);
-            let at = cross(offset, across) / det;
-            let other_at = cross(offset, along) / det;
-            let (slack_t, slack_s) = (roundoff / along_length, roundoff / across_length);
-            if at < -slack_t
-                || at > 1.0 + slack_t
-                || other_at < -slack_s
-                || other_at > 1.0 + slack_s
-            {
-                continue;
-            }
-            let point = if at.abs() <= slack_t {
-                start
-            } else if (at - 1.0).abs() <= slack_t {
-                end
-            } else if other_at.abs() <= slack_s {
-                other_start
-            } else if (other_at - 1.0).abs() <= slack_s {
-                other_end
-            } else {
-                [start[0] + at * along[0], start[1] + at * along[1]]
-            };
-            push_cut(&mut cuts, i, point)?;
-            push_cut(&mut cuts, j, point)?;
+    let arrangement = Arrangement::new(&bounding, &solved.id)?;
+    for entity in &bounding {
+        if arrangement.borders(&entity.id)?.contains(&None) {
+            return Err(
+                "a tied source loop has a curve piece that bounds no face, because no other curve meets its end or because it joins an inner loop to an outer loop"
+                    .into(),
+            );
         }
     }
-    let mut vertices: Vec<[f64; 2]> = Vec::new();
-    let mut nets: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for (&(start, end), points) in segments.iter().zip(&mut cuts) {
-        let along = sub(end, start);
-        points.sort_by(|p, q| dot(sub(*p, start), along).total_cmp(&dot(sub(*q, start), along)));
-        let mut previous: Option<usize> = None;
-        for &point in points.iter() {
-            budget.work(vertices.len().max(1))?;
-            let index = match vertices
-                .iter()
-                .position(|known| distance(*known, point) <= roundoff)
-            {
-                Some(index) => index,
-                None => {
-                    vertices.push(point);
-                    vertices.len() - 1
-                }
-            };
-            if let Some(from) = previous.filter(|from| *from != index) {
-                nets.insert((from.min(index), from.max(index)));
-            }
-            previous = Some(index);
-        }
+    let faces = arrangement.faces()?.faces();
+    if faces.iter().any(|face| !face.holes.is_empty()) {
+        return Err("tied source loops with one loop inside another are not supported yet".into());
     }
-    net_faces(&vertices, &nets, budget)
-}
-
-fn net_faces(
-    vertices: &[[f64; 2]],
-    nets: &BTreeSet<(usize, usize)>,
-    budget: &mut Budget,
-) -> Mapping<usize> {
-    let vertex_count = vertices.len();
-    let mut neighbors = vec![Vec::new(); vertices.len()];
-    for (rank, &(from, to)) in nets.iter().enumerate() {
-        budget.work(vertex_count)?;
-        neighbors.get_mut(from).ok_or(BUDGET_LOSS)?.push((to, rank));
-        neighbors.get_mut(to).ok_or(BUDGET_LOSS)?.push((from, rank));
-    }
-    if neighbors.iter().any(|links| links.len() < 2) {
-        return Err("a tied source loop has a line end that no other line meets".into());
-    }
-    // Iterative DFS: a child edge is a bridge if its subtree cannot reach
-    // the parent or an earlier ancestor through another edge.
-    let mut order = vec![0usize; vertices.len()];
-    let mut low = vec![0usize; vertices.len()];
-    let mut stack = Vec::new();
-    let mut visited = 0;
-    let mut first_bridge = nets.len();
-    if vertex_count != 0 {
-        visited = 1;
-        order[0] = 1;
-        low[0] = 1;
-        stack.push((0usize, None));
-    }
-    while let Some(&(at, parent)) = stack.last() {
-        if let Some((next, rank)) = neighbors[at].pop() {
-            if Some((next, rank)) == parent {
-                continue;
-            }
-            if order[next] == 0 {
-                visited += 1;
-                order[next] = visited;
-                low[next] = visited;
-                stack.push((next, Some((at, rank))));
-            } else {
-                low[at] = low[at].min(order[next]);
-            }
-        } else {
-            stack.pop();
-            if let Some((parent, rank)) = parent {
-                if low[at] > order[parent] {
-                    first_bridge = first_bridge.min(rank);
-                }
-                low[parent] = low[parent].min(low[at]);
-            }
-        }
-    }
-    if visited == 0 || visited != vertex_count {
-        return Err("tied source loops that form separate nets are not supported yet".into());
-    }
-    // The original skip-one-link search paid through the first bridge in net order.
-    let per_link = nets.len().checked_mul(vertex_count).ok_or(BUDGET_LOSS)?;
-    for rank in 0..nets.len() {
-        budget.work(per_link)?;
-        if rank == first_bridge {
-            break;
-        }
-    }
-    if first_bridge < nets.len() {
-        return Err(
-            "a tied source loop has a line that bounds no face, so a face can be nested in another"
-                .into(),
-        );
-    }
-    (nets.len() + 1)
-        .checked_sub(vertex_count)
-        .ok_or_else(|| "a tied source loop net has no face".into())
-}
-
-#[test]
-fn tied_net_budget_follows_link_order_even_with_a_single_dfs() {
-    let mut budget = Budget {
-        work: WORK_LIMIT,
-        output: OUTPUT_LIMIT,
-        bytes: OUTPUT_BYTES,
-        exhausted: false,
-    };
-    let bridged = BTreeSet::from([(0, 1), (0, 2), (1, 2), (2, 3), (3, 4), (3, 5), (4, 5)]);
-    assert!(net_faces(&[[0.0; 2]; 6], &bridged, &mut budget).is_err());
-    assert_eq!(budget.work, WORK_LIMIT - 7 * 6 - 4 * 7 * 6);
-    let ring = (0..127).map(|i| (i, i + 1)).chain([(0, 127)]).collect();
-    budget.work = WORK_LIMIT;
-    assert_eq!(
-        net_faces(&[[0.0; 2]; 128], &ring, &mut budget).unwrap_err(),
-        BUDGET_LOSS
-    );
-    assert!(budget.exhausted);
+    Ok(faces.len())
 }
 
 fn exterior_region(

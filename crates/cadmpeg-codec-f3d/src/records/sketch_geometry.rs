@@ -1700,6 +1700,16 @@ pub(crate) struct SketchDerivationResolvedSource {
     pub(crate) history_assumed: bool,
 }
 
+/// One B-rep entity that the solved results of a sketch derivation select.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SketchDerivationAssumedSource {
+    pub(crate) source: SketchDerivationResolvedSource,
+    /// The occurrence placement records of the compact locators of the group.
+    /// The comparison holds only where each one places its component without a
+    /// transform.
+    pub(crate) occurrence_records: Vec<u32>,
+}
+
 /// One sketch derivation record: a projection, inclusion or intersection of
 /// model geometry into a sketch, and the sketch records it made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1750,6 +1760,17 @@ pub(crate) struct SketchDerivation {
     /// referenced component's B-rep history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sibling_occurrence_records: Vec<u32>,
+    /// The entity that the solved results select where the source selection
+    /// group names no single entity. No stored record states it.
+    #[serde(skip)]
+    pub(crate) assumed_source: Option<SketchDerivationAssumedSource>,
+}
+
+impl SketchDerivation {
+    /// Whether the record projects its source onto the sketch plane.
+    pub(crate) fn projects_onto_sketch_plane(&self) -> bool {
+        self.projected && matches!(self.kind, 1 | 3)
+    }
 }
 
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.

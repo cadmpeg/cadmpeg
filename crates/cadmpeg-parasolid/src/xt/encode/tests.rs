@@ -215,10 +215,9 @@ fn a_reversed_torus_states_a_negative_major_radius_that_reads_back_reversed() {
     )
     .expect("a compact torus");
     assert!(values[6] < 0.0, "{values:?}");
-    let Ok(crate::geometry::Analytic::Surface {
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(read)),
-        negative_major: true,
-    }) = crate::geometry::analytic(crate::records::node_type::TORUS, &values)
+    let Ok(crate::geometry::Analytic::Surface(SurfaceGeometry::Solved(
+        SolvedSurfaceGeometry::Torus(read),
+    ))) = crate::geometry::analytic(crate::records::node_type::TORUS, &values)
     else {
         panic!("the values read back as a reversed torus");
     };

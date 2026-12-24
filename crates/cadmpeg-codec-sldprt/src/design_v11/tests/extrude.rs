@@ -1375,7 +1375,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             &datums,
             Hops::default(),
             objects,
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         )
     };
     let id =
