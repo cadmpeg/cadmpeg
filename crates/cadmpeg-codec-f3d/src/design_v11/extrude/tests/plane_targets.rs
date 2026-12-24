@@ -117,19 +117,18 @@ fn a_work_plane_that_no_plane_entity_references_is_charged() {
 }
 
 /// An extrusion of the sketch on the xy plane by `distance` mm from `offset` mm
-/// past the work plane at (5, 0, 0) with the normal +Z or, `down`, -Z.
-fn from_work_plane(down: bool, distance: f64, offset: f64) -> Stated {
+/// past the work plane at (5, 0, 0) with the normal (0, -`sin`, `cos`).
+fn from_work_plane([sin, cos]: [f64; 2], distance: f64, offset: f64) -> Stated {
     let form = Form {
         start: DesignExtrudeStart::FromFace,
         ..DISTANCE
     };
     let mut plane = work_plane(40);
-    let z = if down { -1.0 } else { 1.0 };
     plane.with_work_plane_transform(
         [
-            [z, 0.0, 0.0, 0.5],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, z, 0.0],
+            [1.0, 0.0, 0.0, 0.5],
+            [0.0, cos, -sin, 0.0],
+            [0.0, sin, cos, 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ]
         .try_into()
@@ -143,22 +142,25 @@ fn from_work_plane(down: bool, distance: f64, offset: f64) -> Stated {
     length(document, "AlongDistance", distance).stated()
 }
 
-/// The stored offset moves the start plane along its normal. Where the plane
-/// does not face along the travel, the reading is an assumption.
+/// The stored offset moves the start plane along its own normal, whichever way
+/// the extrusion travels. For a plane inclined to the travel, the reading is an
+/// assumption.
 #[test]
 fn the_offset_of_a_work_plane_start_runs_along_its_normal() {
-    for (down, distance, assumed) in [
-        (false, 8.0, false),
-        (false, -8.0, true),
-        (true, 8.0, true),
-        (true, -8.0, false),
+    for ([sin, cos], distance, assumed) in [
+        ([0.0, 1.0], 8.0, false),
+        ([0.0, 1.0], -8.0, false),
+        ([0.0, -1.0], 8.0, false),
+        ([0.0, -1.0], -8.0, false),
+        ([0.6, 0.8], 8.0, true),
+        ([0.6, 0.8], -8.0, true),
     ] {
         for offset in [2.0, -3.0] {
-            let stated = from_work_plane(down, distance, offset);
+            let stated = from_work_plane([sin, cos], distance, offset);
             assert_eq!(
                 stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed),
                 assumed,
-                "{down} {distance}"
+                "{sin} {cos} {distance}"
             );
             let Some(ExtrudeOrigin::Plane(plane)) = &extrude(&stated).origin else {
                 panic!("expected a start plane")
@@ -172,11 +174,8 @@ fn the_offset_of_a_work_plane_start_runs_along_its_normal() {
                 Some(ScalarDimension::Length(parameter(0)))
             );
             let origin = plane.resolved.as_ref().unwrap().origin.get();
-            let z = if down { -offset } else { offset };
-            assert!(
-                origin.distance(Point3::new(5.0, 0.0, z)) < 1e-9,
-                "{origin:?}"
-            );
+            let moved = Point3::new(5.0, -sin * offset, cos * offset);
+            assert!(origin.distance(moved) < 1e-9, "{origin:?}");
         }
     }
 }

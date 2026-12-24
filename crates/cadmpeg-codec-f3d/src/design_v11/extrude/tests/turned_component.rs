@@ -162,8 +162,8 @@ fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     }
 }
 
-/// A start work plane faces along the travel only in the frame of the profile
-/// sketch.
+/// A start work plane is known to be parallel to the profile plane only in the
+/// frame of the profile sketch.
 #[test]
 fn the_offset_of_a_start_plane_of_another_component_is_charged() {
     let form = Form {

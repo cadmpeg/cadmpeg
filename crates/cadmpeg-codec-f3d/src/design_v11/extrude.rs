@@ -1217,11 +1217,11 @@ fn origin(
             if let Some(offset) = stored {
                 match offset_plane(&mut plane, offset) {
                     Some(normal)
-                        if reversed.is_some()
-                            && in_profile_frame(group, source)
-                            && faces_along(normal, sign, source) => {}
+                        if in_profile_frame(group, source)
+                            && (faces_along(normal, 1.0, source)
+                                || faces_along(normal, -1.0, source)) => {}
                     Some(_) => losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-                        "Extrude {} reads its start offset along the normal of the start plane, which is not known to face along the travel (DR-1085).",
+                        "Extrude {} reads its start offset along the normal of the start plane, which is not known to be parallel to the profile normal (DR-1085).",
                         source.feature
                     ))),
                     None => source.unstated("the start offset"),
