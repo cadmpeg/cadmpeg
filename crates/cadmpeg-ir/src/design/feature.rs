@@ -20,7 +20,7 @@ use super::ops::assembly::{
 };
 use super::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Extract, Flex, Graft, MoveFaces, Pattern, ReplaceFaces,
-    Split, TemplateInstance, TransformBodies,
+    ReverseBodies, Split, TemplateInstance, TransformBodies,
 };
 use super::ops::datum::Datum;
 use super::ops::dressup::{
@@ -248,6 +248,8 @@ pub enum FeatureOperation {
     Split(Box<Split>),
     /// A deletion of bodies (§6.5).
     DeleteBodies(Box<DeleteBodies>),
+    /// A reversal of surface bodies (§6.5).
+    ReverseBodies(Box<ReverseBodies>),
     /// An extraction (§6.5).
     Extract(Box<Extract>),
     /// A transformation of bodies (§6.5).
@@ -630,6 +632,8 @@ pub enum OperationFamily {
     Split,
     /// A deletion of bodies.
     DeleteBodies,
+    /// A reversal of surface bodies.
+    ReverseBodies,
     /// An extraction.
     Extract,
     /// A transformation of bodies.

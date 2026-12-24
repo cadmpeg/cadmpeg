@@ -15,7 +15,6 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::Source;
 use crate::design::feature::ReadFeature;
-use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
@@ -69,7 +68,7 @@ pub(super) fn project(
             }
         }
         let mut omitted = Vec::new();
-        if let ReadOperation::Native(parameters) = &source_feature.operation {
+        if let Some(parameters) = source_feature.operation.native_parameters() {
             for (name, value) in parameters {
                 if (name.as_str() == "Refine" && refine.is_some())
                     || (name.as_str() == "FuzzyTolerance" && fuzzy_stated)

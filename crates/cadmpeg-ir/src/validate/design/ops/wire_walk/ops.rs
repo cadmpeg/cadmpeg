@@ -9,8 +9,8 @@ use crate::design::ops::assembly::{
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, Extract, Flex, Graft, InstanceChange,
     InstanceOverride, Kept, MoveFaces, Pattern, PatternInstances, PatternSeeds, ReplaceFaces,
-    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TemplateInput, TemplateInstance,
-    TransformBodies, TransformStep, Transformation,
+    ReverseBodies, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TemplateInput,
+    TemplateInstance, TransformBodies, TransformStep, Transformation,
 };
 use crate::design::ops::dressup::{
     Along, BlendControls, BlendLimit, Chamfer, ChamferSet, ChamferSize, Corner, Decal,
@@ -478,6 +478,7 @@ wire_fields! {
     enum ProfilePlacement { InPlace, Positioned(v0) }
     struct ProfilePosition { swap_axes: _, origin, direction, angle: _ }
     struct ReplaceFaces, recorded { source_settings, replacement, native_options, faces }
+    struct ReverseBodies, recorded { source_settings, native_options, bodies }
     struct Revolve, recorded {
         span,
         source_settings,
