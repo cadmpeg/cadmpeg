@@ -19,7 +19,8 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_core::decode::{Companion, Companions};
 
 use super::assembly::{
-    assert_valid, count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO, SUB3,
+    assert_valid, count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO, M05A, P01A,
+    SUB3,
 };
 use crate::loss::AlibreLossCode;
 
@@ -752,6 +753,125 @@ fn the_configuration_loss_names_only_what_is_lost() {
         "{}",
         losses[0]
     );
+}
+
+/// The configuration that the one occurrence of a decode states.
+fn used_configuration(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> Option<cadmpeg_ir::design::refs::ConfigurationRef> {
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .expect("a root definition");
+    let [occurrence] = root.occurrences.as_slice() else {
+        panic!("one occurrence, found {:?}", root.occurrences);
+    };
+    result
+        .ir()
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == root.id)
+        .and_then(|scope| scope.occurrences[occurrence].configuration.clone())
+}
+
+#[test]
+fn an_occurrence_states_a_configuration_of_its_subassembly_that_is_not_active() {
+    use cadmpeg_ir::design::refs::ConfigurationRef;
+    // `M05a` holds the configurations `Config<1>`, the active one, and `Alt`.
+    let mut files = Beside::with(vec![("P01a.AD_PRT".to_owned(), P01A.to_vec())]);
+    files.files.push(("M05a.AD_ASM".to_owned(), M05A.to_vec()));
+    let place = |name: &str| {
+        let mut sub = Inc::new("a/M05a", &super::mate_operands::document(M05A));
+        name.clone_into(&mut sub.configuration);
+        let result = decode_synth(&Synth::new(vec![sub]), &files);
+        assert_valid(&result, name);
+        result
+    };
+    let result = place("Alt");
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConfigurationUnmapped),
+        0
+    );
+    let Some(ConfigurationRef::Local(id)) = used_configuration(&result) else {
+        panic!("a configuration of the document");
+    };
+    let ir = result.ir();
+    let configuration = ir
+        .design
+        .configurations
+        .iter()
+        .find(|configuration| configuration.id == id)
+        .expect("the configuration of the occurrence");
+    assert_eq!(
+        configuration.name.as_ref().map(NonBlankString::as_str),
+        Some("Alt")
+    );
+    assert_eq!(configuration.scope, named(ir, "M05a<1>").prototype);
+
+    let result = place("Config<1>");
+    assert_eq!(used_configuration(&result), None);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConfigurationUnmapped),
+        0
+    );
+    let losses = losses_of(
+        &place("Config<7>"),
+        AlibreLossCode::AssemblyConfigurationUnmapped,
+    );
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].contains("\"Config<7>\", which M05a does not hold"),
+        "{}",
+        losses[0]
+    );
+}
+
+#[test]
+fn the_default_configuration_of_a_part_is_reported_where_another_one_is_active() {
+    // The box calls its one configuration by another name.
+    let turned = swap(ASM_BOX, "'Config<1>'", "'Config<9>'");
+    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), turned)]);
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let result = decode_synth(&synth, &files);
+    assert_eq!(used_configuration(&result), None);
+    let losses = losses_of(&result, AlibreLossCode::AssemblyConfigurationUnmapped);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].contains("its active configuration is \"Config<9>\""),
+        "{}",
+        losses[0]
+    );
+}
+
+#[test]
+fn an_external_component_keeps_the_configuration_that_its_inclusion_names() {
+    use cadmpeg_ir::design::refs::ConfigurationRef;
+    let mut other = Inc::new("a/asm_box", BOX_GUID);
+    other.configuration = "Alt".to_owned();
+    let result = decode_synth(&Synth::new(vec![other]), &Beside::with(Vec::new()));
+    assert_valid(&result, "an external component");
+    assert_eq!(
+        used_configuration(&result),
+        Some(ConfigurationRef::Named(NonBlankString::new("Alt").unwrap()))
+    );
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConfigurationUnmapped),
+        0
+    );
+}
+
+#[test]
+fn a_configuration_that_hides_a_record_that_is_no_member_is_reported() {
+    // The list names the inclusion #103 in the place of its member #100.
+    let patched = swap(super::assembly::TOP_NESTED_HIDDEN, "(#100)", "(#103)");
+    let result = decode_with(&patched, &super::assembly::Files::corpus());
+    let losses = losses_of(&result, AlibreLossCode::AssemblyConfigurationUnmapped);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].contains("#97 [9]"), "{}", losses[0]);
 }
 
 #[test]

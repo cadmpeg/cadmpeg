@@ -250,6 +250,9 @@ pub(crate) struct Configuration {
     /// The flexible inclusions (attribute 27), or `None` where the entity
     /// has no such list.
     pub(crate) flexible: Option<BTreeSet<u32>>,
+    /// The attributes that state a value the reader does not map, and the
+    /// lists that name a record that is no inclusion or no member.
+    pub(crate) unmapped: Vec<usize>,
 }
 
 /// The kinds of mate operation that the reader maps, each named by its entity
@@ -538,6 +541,7 @@ fn configuration(part: &Part21, id: u32) -> Option<Configuration> {
         suppressed: set(8)?,
         hidden: set(9)?,
         flexible: set(CONFIGURATION_FLEXIBLE),
+        unmapped: crate::configurations::unmapped(record),
     })
 }
 
@@ -952,12 +956,37 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
             )),
         }
     }
+    let inclusions = assembly
+        .inclusions
+        .iter()
+        .map(|inclusion| inclusion.id)
+        .collect::<BTreeSet<_>>();
+    let members = assembly
+        .inclusions
+        .iter()
+        .flat_map(|inclusion| inclusion.members.iter().map(|member| member.id))
+        .collect::<BTreeSet<_>>();
     let mut read_ids = Vec::new();
     match root.arg(ASSEMBLY_CONFIGURATIONS).and_then(Value::refs) {
         Some(ids) => {
             for id in ids {
                 match configuration(part, id) {
-                    Some(configuration) => {
+                    Some(mut configuration) => {
+                        let flexible = configuration.flexible.as_ref();
+                        let strange = [
+                            (8, !configuration.suppressed.is_subset(&inclusions)),
+                            (9, !configuration.hidden.is_subset(&members)),
+                            (
+                                CONFIGURATION_FLEXIBLE,
+                                flexible.is_some_and(|listed| !listed.is_subset(&inclusions)),
+                            ),
+                        ];
+                        configuration.unmapped.extend(
+                            strange
+                                .into_iter()
+                                .filter(|(_, strange)| *strange)
+                                .map(|(index, _)| index),
+                        );
                         read_ids.push(id);
                         assembly.configurations.push(configuration);
                     }

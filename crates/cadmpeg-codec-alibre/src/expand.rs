@@ -27,7 +27,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{ConfigurationRef, Member};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
@@ -48,13 +48,14 @@ use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Inclusion, MateKind, Placement, Target,
-    DEFAULT_CONFIGURATION, DEFAULT_UNITS,
+    DEFAULT_UNITS,
 };
+use crate::configurations;
 use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::{merge_component, scoped_datums};
-use crate::nested::{answered, Below, Members, Reached};
+use crate::nested::{answered, Below, Facts, Members, Reached};
 use crate::operands::{self, Elements};
 use crate::part21;
 
@@ -131,6 +132,14 @@ struct Build {
     /// The elements of each component definition that a constraint can name,
     /// the definitions below a subassembly included.
     elements: BTreeMap<ProductDefinitionId, Elements>,
+    /// The configurations of each decoded component definition.
+    configurations: BTreeMap<ProductDefinitionId, configurations::Component>,
+    /// The configuration of its component that an occurrence uses, where it is
+    /// not the active one.
+    configured: BTreeMap<OccurrenceId, ConfigurationRef>,
+    /// The inclusions whose configuration name the occurrence does not carry,
+    /// with the reason.
+    unconfigured: Vec<(u32, String)>,
     /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
     /// The occurrences of the flexible inclusions.
@@ -190,17 +199,25 @@ pub(crate) fn decode_assembly<'a>(
     anchor: Option<&str>,
     expansion: &mut Expansion,
 ) -> Result<Decoded, CodecError> {
-    decode_assembly_with_elements(ctx, token, root, container, anchor, expansion, None)
+    decode_assembly_with_facts(
+        ctx,
+        token,
+        root,
+        container,
+        anchor,
+        expansion,
+        &mut Facts::default(),
+    )
 }
 
-fn decode_assembly_with_elements<'a>(
+fn decode_assembly_with_facts<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
     anchor: Option<&str>,
     expansion: &mut Expansion,
-    elements: Option<&mut Elements>,
+    facts: &mut Facts,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
     if anchor.is_none() {
@@ -230,10 +247,11 @@ fn decode_assembly_with_elements<'a>(
         ));
     }
     let model = assembly::read(&part)?;
-    let wants_elements = elements.is_some();
-    if let Some(elements) = elements {
-        elements.datums = assembly::datums(&part);
+    let wants_elements = facts.wants_elements;
+    if wants_elements {
+        facts.elements.datums = assembly::datums(&part);
     }
+    facts.configurations = configurations::stated(&part);
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
         attributes.insert("product_version".to_owned(), version.clone());
@@ -257,6 +275,9 @@ fn decode_assembly_with_elements<'a>(
         unplaced: Vec::new(),
         wants_datums: wants_elements || !model.constraints.is_empty(),
         elements: BTreeMap::new(),
+        configurations: BTreeMap::new(),
+        configured: BTreeMap::new(),
+        unconfigured: Vec::new(),
         grounded: BTreeSet::new(),
         flexible: BTreeSet::new(),
         nested: BTreeMap::new(),
@@ -299,6 +320,22 @@ fn decode_assembly_with_elements<'a>(
                 "{} inclusion(s) have no readable rigid placement and their occurrences have none: {examples}{}",
                 build.unplaced.len(),
                 more(build.unplaced.len())
+            )));
+    }
+    if !build.unconfigured.is_empty() {
+        let examples = build
+            .unconfigured
+            .iter()
+            .take(MAX_LOSS_EXAMPLES)
+            .map(|(id, reason)| format!("#{id} names {reason}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        build
+            .losses
+            .push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
+                "{} occurrence(s) name a configuration of their component that the decode does not state: {examples}{}",
+                build.unconfigured.len(),
+                more(build.unconfigured.len())
             )));
     }
     if stopped > 0 {
@@ -362,11 +399,13 @@ fn decode_assembly_with_elements<'a>(
 /// States the design scope of the root definition: its occurrences with their
 /// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
-/// with one configuration, no anchored inclusion, no flexible inclusion, and no
-/// joint has no scope.
+/// with one configuration, no anchored inclusion, no flexible inclusion, no
+/// occurrence in another configuration than the active one of its component, and
+/// no joint has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     if build.grounded.is_empty()
         && build.flexible.is_empty()
+        && build.configured.is_empty()
         && active.is_none()
         && build.joints.is_none()
     {
@@ -388,7 +427,7 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
             (
                 id.clone(),
                 OccurrenceDesign {
-                    configuration: None,
+                    configuration: build.configured.get(id).cloned(),
                     arrangements: Vec::new(),
                     grounded: build.grounded.contains(id).then_some(true),
                     flexible: build.flexible.contains(id).then_some(true),
@@ -484,16 +523,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             more(model.unreadable.len())
         )));
     }
-    let named = model
-        .inclusions
-        .iter()
-        .filter(|inclusion| {
-            inclusion
-                .configuration
-                .as_deref()
-                .is_some_and(|name| name != DEFAULT_CONFIGURATION)
-        })
-        .count();
     // With an active configuration the configurations read as design
     // configurations (`configure`); without one none can be told from the
     // base.
@@ -502,11 +531,28 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
     } else {
         0
     };
-    if named > 0 || others > 0 {
+    if others > 0 {
         losses.push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
-            "{named} occurrence(s) name a configuration of their component other than {DEFAULT_CONFIGURATION}, \
-             and {others} assembly configuration(s) are not read because none is the active one; the occurrences \
-             carry the state of the active configuration only"
+            "{others} assembly configuration(s) are not read because none is the active one"
+        )));
+    }
+    let odd = model
+        .configurations
+        .iter()
+        .filter(|configuration| !configuration.unmapped.is_empty())
+        .collect::<Vec<_>>();
+    if !odd.is_empty() {
+        let shown = odd
+            .iter()
+            .take(MAX_LOSS_EXAMPLES)
+            .map(|configuration| format!("#{} {:?}", configuration.id, configuration.unmapped))
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
+            "{} assembly configuration(s) state attributes that the decode does not map, or list a record that is \
+             neither an inclusion nor a member of the assembly: {shown}{}",
+            odd.len(),
+            more(odd.len())
         )));
     }
     let unmapped = model
@@ -703,7 +749,7 @@ fn component(
         Loaded::Decoded {
             opened,
             decoded,
-            elements,
+            facts,
             below,
         } => {
             let scope = format!("m{}", next(&mut build.scopes)?);
@@ -743,11 +789,19 @@ fn component(
                 .nested
                 .insert(merged.definition.clone(), below.members);
             build.elements.extend(below.elements);
+            build.configurations.insert(
+                merged.definition.clone(),
+                configurations::Component::new(
+                    facts.configurations,
+                    &merged.definition,
+                    &build.ir.design.configurations,
+                ),
+            );
             build.elements.insert(
                 merged.definition.clone(),
                 Elements {
-                    datums: scoped_datums(ctx, &scope, elements.datums)?,
-                    refused: elements.refused,
+                    datums: scoped_datums(ctx, &scope, facts.elements.datums)?,
+                    refused: facts.elements.refused,
                 },
             );
             merged.definition
@@ -778,7 +832,7 @@ enum Loaded<'a> {
     Decoded {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
-        elements: Elements,
+        facts: Facts,
         /// The components below a subassembly; empty for a part.
         below: Below,
     },
@@ -845,10 +899,10 @@ fn load<'a>(
     );
     expansion.stack.pop();
     match result {
-        Ok(FileDecode::Decoded(decoded, elements)) => Ok(Loaded::Decoded {
+        Ok(FileDecode::Decoded(decoded, facts)) => Ok(Loaded::Decoded {
             opened,
             decoded,
-            elements,
+            facts,
             below: expansion.below.take().unwrap_or_default(),
         }),
         Ok(FileDecode::OtherDocument(actual)) => {
@@ -873,7 +927,7 @@ fn load<'a>(
 
 /// What reading one component file gave.
 enum FileDecode {
-    Decoded(Box<Decoded>, Elements),
+    Decoded(Box<Decoded>, Facts),
     /// The file states another document GUID than the inclusion references.
     OtherDocument(String),
 }
@@ -895,26 +949,25 @@ fn decode_file<'a>(
             return Ok(FileDecode::OtherDocument(actual));
         }
     }
-    let mut elements = Elements::default();
+    let mut facts = Facts {
+        wants_elements: wants_datums,
+        ..Facts::default()
+    };
     let decoded = match container.kind() {
-        DocumentKind::Part => crate::decode::decode_part_with_elements(
-            ctx,
-            token,
-            view,
-            &container,
-            wants_datums.then_some(&mut elements),
-        )?,
-        DocumentKind::Assembly => decode_assembly_with_elements(
+        DocumentKind::Part => {
+            crate::decode::decode_part_with_facts(ctx, token, view, &container, &mut facts)?
+        }
+        DocumentKind::Assembly => decode_assembly_with_facts(
             ctx,
             token,
             view,
             &container,
             Some(id),
             expansion,
-            wants_datums.then_some(&mut elements),
+            &mut facts,
         )?,
     };
-    Ok(FileDecode::Decoded(Box::new(decoded), elements))
+    Ok(FileDecode::Decoded(Box::new(decoded), facts))
 }
 
 /// The occurrence an inclusion places, stated in the build; its identity.
@@ -945,8 +998,17 @@ fn place(
         member.hidden
             || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
     });
-    let known = build.nested.get(&prototype);
     let file = stem(&inclusion.path);
+    if let Some(name) = &inclusion.configuration {
+        match configurations::used(build.configurations.get(&prototype), file, name) {
+            Ok(Some(used)) => {
+                build.configured.insert(id.clone(), used);
+            }
+            Ok(None) => {}
+            Err(reason) => build.unconfigured.push((inclusion.id, reason)),
+        }
+    }
+    let known = build.nested.get(&prototype);
     let counter = build.ordinals.entry(file.to_ascii_lowercase()).or_insert(1);
     let ordinal = next(counter)?;
     let mut occurrence = Occurrence::new(id.clone(), prototype, transform);

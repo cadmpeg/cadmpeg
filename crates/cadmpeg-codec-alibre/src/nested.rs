@@ -15,6 +15,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::transform::Transform;
 
 use crate::assembly::Member;
+use crate::configurations::Configurations;
 use crate::merge::{scoped, scoped_datums};
 use crate::operands::Elements;
 
@@ -111,6 +112,17 @@ impl Below {
         }
         Ok(Self { members, elements })
     }
+}
+
+/// What the file of a component gives to the assembly that places it, apart
+/// from its decode.
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    /// Whether the assembly asks for the elements that constraints name.
+    pub(crate) wants_elements: bool,
+    pub(crate) elements: Elements,
+    /// The configurations of the file, where its feature model reads.
+    pub(crate) configurations: Option<Configurations>,
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@
 
 mod assembly;
 mod autograph;
+mod configurations;
 mod container;
 mod coverage;
 mod decode;

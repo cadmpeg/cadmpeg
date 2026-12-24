@@ -63,15 +63,21 @@ pub(crate) fn decode_part<'a>(
     root: View<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Decoded, CodecError> {
-    decode_part_with_elements(ctx, token, root, container, None)
+    decode_part_with_facts(
+        ctx,
+        token,
+        root,
+        container,
+        &mut crate::nested::Facts::default(),
+    )
 }
 
-pub(crate) fn decode_part_with_elements<'a>(
+pub(crate) fn decode_part_with_facts<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
-    mut elements: Option<&mut crate::operands::Elements>,
+    facts: &mut crate::nested::Facts,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
     let sab = container.stream(ctx, SAB_STREAM)?;
@@ -116,8 +122,9 @@ pub(crate) fn decode_part_with_elements<'a>(
     let step = container.stream(ctx, STEP_STREAM)?;
     let history =
         match crate::part21::parse(ctx, step.window()).and_then(|part| {
-            if let Some(elements) = &mut elements {
-                elements.datums = crate::assembly::datums(&part);
+            facts.configurations = crate::configurations::stated(&part);
+            if facts.wants_elements {
+                facts.elements.datums = crate::assembly::datums(&part);
             }
             crate::history::read(&part)
         }) {
@@ -138,10 +145,10 @@ pub(crate) fn decode_part_with_elements<'a>(
         };
     let autograph = match container.stream(ctx, AUTOGRAPH_STREAM) {
         Ok(stream) => Autograph::parse(stream),
-        Err(error @ CodecError::ResourceLimit(_)) if elements.is_some() => return Err(error),
+        Err(error @ CodecError::ResourceLimit(_)) if facts.wants_elements => return Err(error),
         Err(_) => None,
     };
-    let face_source = elements.is_some().then(|| autograph.clone()).flatten();
+    let face_source = facts.wants_elements.then(|| autograph.clone()).flatten();
     let mut decoded = from_kernel(
         ctx,
         token,
@@ -151,10 +158,10 @@ pub(crate) fn decode_part_with_elements<'a>(
         digest,
         history.as_ref().map(|history| (history, autograph)),
     )?;
-    if let (Some(elements), Some(source)) = (elements, face_source) {
+    if let Some(source) = face_source {
         let faces = crate::faces::elements(&decoded.ir, &source);
-        elements.datums.extend(faces.datums);
-        elements.refused = faces.refused;
+        facts.elements.datums.extend(faces.datums);
+        facts.elements.refused = faces.refused;
     }
     let parameters_carried = container
         .stream(ctx, PARAMETER_STREAM)
