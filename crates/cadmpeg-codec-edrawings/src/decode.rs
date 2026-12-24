@@ -73,17 +73,25 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     model.body.window().len().to_string(),
                 );
                 if let Ok(parsed) = crate::header::parse(model.body) {
-                    if parsed.encoding_assumed {
-                        losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(
-                            "application header text contains non-UTF-8 bytes without a stated \
-                             code page; Latin-1 decoding was assumed",
-                        ));
-                    }
-                    if parsed.removed_control_chars > 0 {
-                        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
-                            "{} control characters were stripped from application header text",
-                            parsed.removed_control_chars
-                        )));
+                    if parsed.encoding_assumed || parsed.removed_control_chars > 0 {
+                        let mut parts = Vec::new();
+                        if parsed.encoding_assumed {
+                            parts.push(
+                                "contains non-UTF-8 bytes without a stated code page; Latin-1 \
+                                 decoding was assumed"
+                                    .to_owned(),
+                            );
+                        }
+                        if parsed.removed_control_chars > 0 {
+                            parts.push(format!(
+                                "had {} control characters stripped",
+                                parsed.removed_control_chars
+                            ));
+                        }
+                        losses.push(
+                            EdrawingsLossCode::PropertyEncodingAssumed
+                                .note(format!("application header text {}", parts.join(" and "))),
+                        );
                     }
                     if parsed.tail_unverified {
                         losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
@@ -183,4 +191,92 @@ fn give_up_model(
     )
     .named(crate::package::MODEL_MEMBER);
     ctx.give_up_part(part, cause, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    use super::decode;
+    use crate::loss::EdrawingsLossCode;
+    use crate::test_support::assembly_package;
+
+    fn push_pstr(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.push(u8::try_from(bytes.len()).unwrap());
+        out.extend_from_slice(bytes);
+    }
+
+    fn header_stream(writer: &[u8]) -> Vec<u8> {
+        let mut payload = vec![0xbe];
+        push_pstr(&mut payload, writer);
+        push_pstr(&mut payload, b"SWeModels-34.1");
+        push_pstr(&mut payload, b"");
+        push_pstr(&mut payload, b"");
+        payload.push(0);
+        payload.extend_from_slice(&[0_u8; 64]);
+        payload.extend_from_slice(&51_u32.to_le_bytes());
+        payload.push(1);
+        payload.extend_from_slice(&[0_u8; 16]);
+        push_pstr(&mut payload, b"");
+        push_pstr(&mut payload, &[0x11_u8; 16]);
+        push_pstr(&mut payload, &[0x22_u8; 16]);
+        push_pstr(&mut payload, b"Config-0");
+        payload.extend_from_slice(&[1, 0]);
+        push_pstr(&mut payload, b"51;");
+        payload.push(0);
+        push_pstr(&mut payload, &[0x33_u8; 16]);
+        payload.extend(std::iter::repeat_n(0_u8, 48));
+        let declared = u32::try_from(payload.len()).unwrap();
+        let mut out = vec![b'['];
+        out.extend_from_slice(&declared.to_le_bytes());
+        out.extend_from_slice(&payload);
+        out.push(b']');
+        out.push(b'z');
+        out
+    }
+
+    fn decode_writer(writer: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        let package = assembly_package(&header_stream(writer));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, view) = DecodeContext::from_root_bytes(&package, &arena, &policy).unwrap();
+        decode(&ctx, view).unwrap().body.losses
+    }
+
+    #[test]
+    fn stripped_header_control_chars_report_as_property_encoding_note() {
+        let ctrl_only = decode_writer(b"2026-\x07.00");
+        assert!(
+            !ctrl_only
+                .iter()
+                .any(|l| l.code == EdrawingsLossCode::StreamTrailingBytes.kind()),
+            "unexpected stream.trailing-bytes note: {ctrl_only:?}"
+        );
+        let ctrl_notes: Vec<_> = ctrl_only
+            .iter()
+            .filter(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind())
+            .collect();
+        assert_eq!(ctrl_notes.len(), 1);
+        assert!(ctrl_notes[0].message.contains("1 control characters"));
+
+        let both = decode_writer(b"2026-\xe9\x07.00");
+        assert!(!both
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::StreamTrailingBytes.kind()));
+        let both_notes: Vec<_> = both
+            .iter()
+            .filter(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind())
+            .collect();
+        assert_eq!(both_notes.len(), 1);
+        assert!(both_notes[0].message.contains("Latin-1"));
+        assert!(both_notes[0].message.contains("1 control characters"));
+
+        let clean = decode_writer(b"2026-01.00");
+        assert!(!clean
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()));
+        assert!(!clean
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::StreamTrailingBytes.kind()));
+    }
 }

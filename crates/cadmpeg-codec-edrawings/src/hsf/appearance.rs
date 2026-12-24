@@ -1992,9 +1992,7 @@ fn emit_non_current_states(
         }
         by_state.entry(component.state).or_default().push(component);
     }
-    let mut used_state_keys = BTreeSet::new();
     for (state_idx, state) in structure.states.iter().enumerate() {
-        let (state_key, _) = super::emit::unique_segment_key(&mut used_state_keys, &state.segment);
         if structure.current_state_idx == Some(state_idx) {
             continue;
         }
@@ -2045,7 +2043,7 @@ fn emit_non_current_states(
         if appearances.is_empty() {
             continue;
         }
-        let arr_id = crate::ids::arrangement(&state_key)?;
+        let arr_id = crate::ids::arrangement(&state.key)?;
         if let Some(existing) = ir
             .design
             .arrangements

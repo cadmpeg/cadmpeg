@@ -7,7 +7,7 @@
 //! visibility record, and display-state reference that the stream carries is
 //! read under one set of rules.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -21,22 +21,37 @@ use super::tree::{
 };
 use super::walk::Record;
 
-/// Most tree nodes extracted from one model stream.
-// resource-cap: MAX_TREE_NODES = 2
-pub(super) const MAX_TREE_NODES: usize = 100_000;
-/// Most library bodies extracted from one model stream.
-// resource-cap: MAX_LIBRARY_BODIES = 2
-pub(super) const MAX_LIBRARY_BODIES: usize = 100_000;
-/// Most display-state components extracted from one model stream.
-// resource-cap: MAX_DISPLAY_COMPONENTS = 2
-pub(super) const MAX_DISPLAY_COMPONENTS: usize = 200_000;
 /// Most duplicate library body names retained for loss messages.
 // resource-cap: MAX_DUPLICATE_BODY_LIST = N
 const MAX_DUPLICATE_BODY_LIST: usize = 5;
-/// Operation label for retained path-table storage.
-const RETAIN_PATHS: &str = "edrawings_path_table";
-/// Amortized overhead charged per interned path segment or edge map entry.
+/// Operation label for retained structural extraction storage.
+const RETAIN_STRUCTURE: &str = "edrawings_structure";
+/// Amortized overhead charged per interned path segment, edge, or key map entry.
 const MAP_ENTRY_OVERHEAD: usize = 48;
+
+/// Assigns unique keys in insertion order in amortized linear total time
+/// while skipping keys already used explicitly (such as `disp0-2`).
+#[derive(Default)]
+struct UniqueKeyTable {
+    used: HashSet<String>,
+    next_suffix: HashMap<String, usize>,
+}
+
+impl UniqueKeyTable {
+    fn assign(&mut self, base: &str) -> (String, bool) {
+        if self.used.insert(base.to_owned()) {
+            return (base.to_owned(), false);
+        }
+        let next = self.next_suffix.entry(base.to_owned()).or_insert(2);
+        loop {
+            let candidate = format!("{base}-{next}");
+            *next += 1;
+            if self.used.insert(candidate.clone()) {
+                return (candidate, true);
+            }
+        }
+    }
+}
 
 /// Prefix trie storing `/`-separated path segments once so deep hierarchies
 /// never duplicate ancestor strings per node, library body, or include.
@@ -67,33 +82,11 @@ impl PathTable {
         }
         let id = u32::try_from(self.segments.len())
             .map_err(|_| CodecError::malformed("path segment count overflows u32"))?;
-        let bytes = std::mem::size_of::<String>() + name.len() + MAP_ENTRY_OVERHEAD;
-        ctx.retain_bytes(u64_from_index(bytes), RETAIN_PATHS)?;
+        let bytes = 2 * (std::mem::size_of::<String>() + name.len()) + MAP_ENTRY_OVERHEAD;
+        ctx.retain_bytes(u64_from_index(bytes), RETAIN_STRUCTURE)?;
         let owned = name.to_owned();
         self.segments.push(owned.clone());
         self.seg_ids.insert(owned, id);
-        Ok(id)
-    }
-
-    pub(super) fn intern_child(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        parent: u32,
-        name: &str,
-    ) -> Result<u32, CodecError> {
-        if name.is_empty() {
-            return Ok(parent);
-        }
-        let seg = self.intern_seg(ctx, name)?;
-        if let Some(&existing) = self.edges.get(&(parent, seg)) {
-            return Ok(existing);
-        }
-        let id = u32::try_from(self.nodes.len())
-            .map_err(|_| CodecError::malformed("path node count overflows u32"))?;
-        let bytes = std::mem::size_of::<(u32, u32)>() + MAP_ENTRY_OVERHEAD;
-        ctx.retain_bytes(u64_from_index(bytes), RETAIN_PATHS)?;
-        self.nodes.push((parent, seg));
-        self.edges.insert((parent, seg), id);
         Ok(id)
     }
 
@@ -104,7 +97,18 @@ impl PathTable {
         path: &str,
     ) -> Result<u32, CodecError> {
         for part in path.split('/').filter(|part| !part.is_empty()) {
-            base = self.intern_child(ctx, base, part)?;
+            let seg = self.intern_seg(ctx, part)?;
+            if let Some(&existing) = self.edges.get(&(base, seg)) {
+                base = existing;
+                continue;
+            }
+            let id = u32::try_from(self.nodes.len())
+                .map_err(|_| CodecError::malformed("path node count overflows u32"))?;
+            let bytes = std::mem::size_of::<(u32, u32)>() + MAP_ENTRY_OVERHEAD;
+            ctx.retain_bytes(u64_from_index(bytes), RETAIN_STRUCTURE)?;
+            self.nodes.push((base, seg));
+            self.edges.insert((base, seg), id);
+            base = id;
         }
         Ok(base)
     }
@@ -199,8 +203,8 @@ const IDENTITY_MATRIX_TOL: f64 = 1e-6;
 /// A saved configuration (`configN` child of the root).
 #[derive(Debug, Default)]
 pub(super) struct ConfigInfo {
-    /// Segment name, such as `config0`.
-    pub(super) segment: String,
+    /// Disambiguated key derived from the configuration segment name.
+    pub(super) key: String,
     /// Display name from `config name=` option or `config name` text slot.
     pub(super) name: Option<String>,
     /// Text slot id supplying `name`, when read from a text slot.
@@ -216,6 +220,8 @@ pub(super) struct ConfigInfo {
 pub(super) struct DisplayState {
     /// Segment name, such as `disp0`.
     pub(super) segment: String,
+    /// Disambiguated key derived from [`Self::segment`].
+    pub(super) key: String,
     /// Display name from `name=` option or `name` child text slot.
     pub(super) name: Option<String>,
     /// Text slot id supplying `name`, when read from a text slot.
@@ -346,8 +352,8 @@ pub(super) struct Structure {
     pub(super) ignored_includes: usize,
     /// Narrow user options consumed here whose non-ASCII bytes assumed Latin-1.
     pub(super) assumed_option_encodings: usize,
-    /// Structural cap that stopped extraction early, if any.
-    pub(super) cap_stop: Option<&'static str>,
+    /// Repeated configuration segment names that received disambiguated keys.
+    pub(super) duplicate_config_keys: usize,
     /// Display-state records carrying `texscaleu` or `texscalev` overrides.
     pub(super) texscale_overrides: usize,
     /// Colour or transmission display-state overrides belonging to inactive
@@ -382,7 +388,7 @@ impl Default for Structure {
             duplicate_body_count: 0,
             ignored_includes: 0,
             assumed_option_encodings: 0,
-            cap_stop: None,
+            duplicate_config_keys: 0,
             texscale_overrides: 0,
             inactive_config_overrides: 0,
         }
@@ -540,18 +546,14 @@ impl Structure {
 
         let root = tree.root();
         let mut assumed_option_encodings = 0_usize;
-        let (
-            configurations,
-            active_config_seg,
-            configuration_ambiguous,
-            inactive_texscale,
-            inactive_config_overrides,
-        ) = select_configurations(
+        let selected = select_configurations(
+            ctx,
             tree,
             root,
             header_configuration,
             &mut assumed_option_encodings,
-        );
+        )?;
+        let active_config_seg = selected.active_config;
 
         let search_root = active_config_seg.unwrap_or(root);
         let model_views = find_model_views(tree, search_root);
@@ -583,15 +585,17 @@ impl Structure {
             path_stack: Vec::new(),
             node_id_stack: Vec::new(),
             body_index: BTreeMap::new(),
+            state_keys: UniqueKeyTable::default(),
             roles: vec![Role::Other; tree.segments.len()],
             structure: Self {
-                configurations,
+                configurations: selected.configurations,
                 active_config: active_config_seg,
-                configuration_ambiguous,
+                configuration_ambiguous: selected.ambiguous,
                 paths,
                 assumed_option_encodings,
-                texscale_overrides: inactive_texscale,
-                inactive_config_overrides,
+                duplicate_config_keys: selected.duplicate_keys,
+                texscale_overrides: selected.inactive_texscale,
+                inactive_config_overrides: selected.inactive_overrides,
                 ..Self::default()
             },
         };
@@ -680,18 +684,31 @@ fn count_ds_appearance_overrides(
     }
 }
 
+#[derive(Default)]
+struct SelectedConfigurations {
+    configurations: Vec<ConfigInfo>,
+    active_config: Option<SegmentId>,
+    ambiguous: bool,
+    duplicate_keys: usize,
+    inactive_texscale: usize,
+    inactive_overrides: usize,
+}
+
 /// Scans direct `configN` children of `root`, reads their visibility markers,
 /// names, and display-state counts, and picks the active configuration.
 fn select_configurations(
+    ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     root: SegmentId,
     header_configuration: Option<&str>,
     assumed_encodings: &mut usize,
-) -> (Vec<ConfigInfo>, Option<SegmentId>, bool, usize, usize) {
+) -> Result<SelectedConfigurations, CodecError> {
     let Some(root_seg) = tree.segment(root) else {
-        return (Vec::new(), None, false, 0, 0);
+        return Ok(SelectedConfigurations::default());
     };
     let mut entries: Vec<(SegmentId, bool, ConfigInfo)> = Vec::new();
+    let mut config_keys = UniqueKeyTable::default();
+    let mut duplicate_config_keys = 0_usize;
     for &child in &root_seg.children {
         let Some(seg) = tree.segment(child) else {
             continue;
@@ -748,11 +765,18 @@ fn select_configurations(
                 display_states += sub_seg.children.len();
             }
         }
+        let (key, collided) = config_keys.assign(&seg.name);
+        duplicate_config_keys += usize::from(collided);
+        let retained = std::mem::size_of::<ConfigInfo>()
+            + key.len()
+            + name.as_ref().map_or(0, String::len)
+            + MAP_ENTRY_OVERHEAD;
+        ctx.retain_bytes(u64_from_index(retained), RETAIN_STRUCTURE)?;
         entries.push((
             child,
             hidden,
             ConfigInfo {
-                segment: seg.name.clone(),
+                key,
                 name,
                 name_slot,
                 active: false,
@@ -761,7 +785,7 @@ fn select_configurations(
         ));
     }
     if entries.is_empty() {
-        return (Vec::new(), None, false, 0, 0);
+        return Ok(SelectedConfigurations::default());
     }
     let visible: Vec<usize> = entries
         .iter()
@@ -820,13 +844,14 @@ fn select_configurations(
         }
     }
     let configs = entries.into_iter().map(|(_, _, info)| info).collect();
-    (
-        configs,
-        Some(active_seg),
+    Ok(SelectedConfigurations {
+        configurations: configs,
+        active_config: Some(active_seg),
         ambiguous,
+        duplicate_keys: duplicate_config_keys,
         inactive_texscale,
         inactive_overrides,
-    )
+    })
 }
 
 /// Finds `sheet*/view*` segments under `root` whose `3dmodel/includes`
@@ -900,6 +925,7 @@ struct Extractor<'a, 't, 'c> {
     path_stack: Vec<&'t str>,
     node_id_stack: Vec<usize>,
     body_index: BTreeMap<u32, usize>,
+    state_keys: UniqueKeyTable,
     roles: Vec<Role>,
     structure: Structure,
 }
@@ -920,7 +946,10 @@ impl Extractor<'_, '_, '_> {
             let keep = self.path_stack.len() - ups;
             let mut base = 0_u32;
             for &part in self.path_stack.iter().take(keep) {
-                base = self.structure.paths.intern_child(self.ctx, base, part)?;
+                base = self
+                    .structure
+                    .paths
+                    .intern_path_from(self.ctx, base, part)?;
             }
             return self.structure.paths.intern_path_from(self.ctx, base, rest);
         }
@@ -946,6 +975,7 @@ impl Extractor<'_, '_, '_> {
         parent_role: Role,
     ) -> Result<Role, CodecError> {
         let (name, parent, span) = (segment.name.as_str(), segment.parent, segment.span);
+        let is_model_view = self.model_views.len() > 1 && self.model_views.contains(&id);
         if (name.starts_with(LIBRARY_PREFIX) || name.starts_with(RELATIVE_PREFIX))
             && name.contains(BODY_INFIX)
             && enclosing_body.is_none()
@@ -962,14 +992,10 @@ impl Extractor<'_, '_, '_> {
                     index
                 }
                 None => {
-                    if self.structure.bodies.len() >= MAX_LIBRARY_BODIES {
-                        self.structure.cap_stop = Some("library body count exceeds the cap");
-                        return Ok(Role::Other);
-                    }
                     let index = self.structure.bodies.len();
                     self.ctx.retain_bytes(
                         u64_from_index(std::mem::size_of::<LibraryBody>()),
-                        RETAIN_PATHS,
+                        RETAIN_STRUCTURE,
                     )?;
                     self.body_index.insert(path_id, index);
                     self.structure.bodies.push(LibraryBody {
@@ -981,49 +1007,26 @@ impl Extractor<'_, '_, '_> {
                 }
             };
             Ok(Role::Body(index))
-        } else if self.model_views.len() > 1 && self.model_views.contains(&id) {
-            if self.structure.nodes.len() >= MAX_TREE_NODES {
-                self.structure.cap_stop = Some("tree node count exceeds the cap");
-                return Ok(Role::Other);
-            }
+        } else if is_model_view || is_node_segment(name) {
             let index = self.structure.nodes.len();
             self.ctx.retain_bytes(
                 u64_from_index(std::mem::size_of::<Node>() + name.len()),
-                RETAIN_PATHS,
+                RETAIN_STRUCTURE,
             )?;
             self.structure.nodes.push(Node {
                 seg_id: id,
                 segment: name.to_owned(),
-                includes_parent: None,
+                includes_parent: (!is_model_view)
+                    .then(|| self.node_id_stack.last().copied())
+                    .flatten(),
                 parent: enclosing_node,
                 span,
                 ..Node::default()
             });
             Ok(Role::Node(index))
-        } else if is_node_segment(name) {
-            if self.structure.nodes.len() >= MAX_TREE_NODES {
-                self.structure.cap_stop = Some("tree node count exceeds the cap");
-                return Ok(Role::Other);
-            }
-            let index = self.structure.nodes.len();
-            self.ctx.retain_bytes(
-                u64_from_index(std::mem::size_of::<Node>() + name.len()),
-                RETAIN_PATHS,
-            )?;
-            self.structure.nodes.push(Node {
-                seg_id: id,
-                segment: name.to_owned(),
-                includes_parent: self.node_id_stack.last().copied(),
-                parent: enclosing_node,
-                span,
-                ..Node::default()
-            });
-            Ok(Role::Node(index))
-        } else if name == PART_SEGMENT && matches!(parent_role, Role::Node(_)) {
-            if let Role::Node(index) = parent_role {
-                if let Some(node) = self.structure.nodes.get_mut(index) {
-                    node.is_instance = true;
-                }
+        } else if let (PART_SEGMENT, Role::Node(index)) = (name, parent_role) {
+            if let Some(node) = self.structure.nodes.get_mut(index) {
+                node.is_instance = true;
             }
             Ok(Role::Part)
         } else if name == REFERENCE_SEGMENT {
@@ -1037,46 +1040,37 @@ impl Extractor<'_, '_, '_> {
         {
             Ok(Role::DisplayStates)
         } else if parent_role == Role::DisplayStates {
+            let (key, _) = self.state_keys.assign(name);
             let index = self.structure.states.len();
             self.ctx.retain_bytes(
-                u64_from_index(std::mem::size_of::<DisplayState>() + name.len()),
-                RETAIN_PATHS,
+                u64_from_index(
+                    std::mem::size_of::<DisplayState>()
+                        + name.len()
+                        + key.len()
+                        + MAP_ENTRY_OVERHEAD,
+                ),
+                RETAIN_STRUCTURE,
             )?;
             self.structure.states.push(DisplayState {
                 segment: name.to_owned(),
+                key,
                 ..DisplayState::default()
             });
             Ok(Role::State(index))
-        } else if let (Role::State(state), true) = (parent_role, name != NAME_SEGMENT) {
-            if self.structure.components.len() >= MAX_DISPLAY_COMPONENTS {
-                self.structure.cap_stop = Some("display component count exceeds the cap");
-                return Ok(Role::Other);
-            }
+        } else if let (Some(state), true) = (
+            match parent_role {
+                Role::State(state) => Some(state),
+                Role::Component(parent_comp) => {
+                    self.structure.components.get(parent_comp).map(|c| c.state)
+                }
+                _ => None,
+            },
+            name != NAME_SEGMENT,
+        ) {
             let index = self.structure.components.len();
             self.ctx.retain_bytes(
                 u64_from_index(std::mem::size_of::<Component>()),
-                RETAIN_PATHS,
-            )?;
-            self.structure.components.push(Component {
-                state,
-                path: String::new(),
-                visible: true,
-                colour: None,
-                transmission: None,
-            });
-            Ok(Role::Component(index))
-        } else if let (Role::Component(parent_comp), true) = (parent_role, name != NAME_SEGMENT) {
-            if self.structure.components.len() >= MAX_DISPLAY_COMPONENTS {
-                self.structure.cap_stop = Some("display component count exceeds the cap");
-                return Ok(Role::Other);
-            }
-            let Some(state) = self.structure.components.get(parent_comp).map(|c| c.state) else {
-                return Ok(Role::Other);
-            };
-            let index = self.structure.components.len();
-            self.ctx.retain_bytes(
-                u64_from_index(std::mem::size_of::<Component>()),
-                RETAIN_PATHS,
+                RETAIN_STRUCTURE,
             )?;
             self.structure.components.push(Component {
                 state,
@@ -1102,9 +1096,6 @@ impl Extractor<'_, '_, '_> {
         drawing_2d: bool,
         parent_is_model_view: bool,
     ) -> Result<(), CodecError> {
-        if self.structure.cap_stop.is_some() {
-            return Ok(());
-        }
         let Some(segment) = self.tree.segment(seg_id) else {
             return Ok(());
         };
@@ -1123,9 +1114,6 @@ impl Extractor<'_, '_, '_> {
         } else {
             self.classify(seg_id, segment, enclosing_body, enclosing_node, parent_role)?
         };
-        if self.structure.cap_stop.is_some() {
-            return Ok(());
-        }
         if let Some(slot) = self.roles.get_mut(seg_id.0) {
             *slot = role;
         }
@@ -1203,9 +1191,15 @@ impl Extractor<'_, '_, '_> {
                             if seen_matrix {
                                 if !is_identity_matrix(&matrix) {
                                     self.structure.ignored_matrices += 1;
-                                    self.structure
+                                    if !self
+                                        .structure
                                         .ignored_matrix_segments
-                                        .insert(segment.name.clone());
+                                        .contains(&segment.name)
+                                    {
+                                        self.structure
+                                            .ignored_matrix_segments
+                                            .insert(segment.name.clone());
+                                    }
                                 }
                             } else {
                                 seen_matrix = true;
@@ -1221,9 +1215,15 @@ impl Extractor<'_, '_, '_> {
                         && !is_identity_matrix(&matrix)
                     {
                         self.structure.ignored_matrices += 1;
-                        self.structure
+                        if !self
+                            .structure
                             .ignored_matrix_segments
-                            .insert(segment.name.clone());
+                            .contains(&segment.name)
+                        {
+                            self.structure
+                                .ignored_matrix_segments
+                                .insert(segment.name.clone());
+                        }
                     }
                 }
                 RecordKind::Include { path, .. } => {
@@ -1249,9 +1249,6 @@ impl Extractor<'_, '_, '_> {
         }
         for &child in &segment.children {
             self.visit(child, body, node, role, is_drawing_2d, is_model_view)?;
-            if self.structure.cap_stop.is_some() {
-                break;
-            }
         }
         if pushed_node {
             self.node_id_stack.pop();
@@ -1383,10 +1380,12 @@ impl Extractor<'_, '_, '_> {
                     if let Some(component) = self.structure.components.get_mut(index) {
                         match key {
                             "path" => {
-                                if value.len() > component.path.len() {
-                                    path_bytes_added += value.len() - component.path.len();
-                                }
+                                let old_cap = component.path.capacity();
                                 value.clone_into(&mut component.path);
+                                let new_cap = component.path.capacity();
+                                if new_cap > old_cap {
+                                    path_bytes_added += new_cap - old_cap;
+                                }
                             }
                             "vis" => component.visible = value != "off",
                             "color" => component.colour = parse_rgb_floats(value),
@@ -1415,7 +1414,7 @@ impl Extractor<'_, '_, '_> {
         });
         if path_bytes_added > 0 {
             self.ctx
-                .retain_bytes(u64_from_index(path_bytes_added), RETAIN_PATHS)?;
+                .retain_bytes(u64_from_index(path_bytes_added), RETAIN_STRUCTURE)?;
         }
         if has_texscale {
             self.structure.texscale_overrides += 1;

@@ -99,8 +99,9 @@ pub(crate) enum EdrawingsLossCode {
     /// Multiple configurations had no unique visibility marker selecting the
     /// active configuration.
     StructureConfigurationAmbiguous,
-    /// A narrow user option carries non-ASCII bytes whose code page is not
-    /// stated; Latin-1 decoding was assumed.
+    /// A narrow user option or application header text carries non-ASCII bytes
+    /// whose code page is not stated (Latin-1 decoding was assumed), or
+    /// application header text had control characters stripped.
     PropertyEncodingAssumed,
     /// Node metadata options could not be attached because the node has no
     /// emitted occurrence and is not the sole part.

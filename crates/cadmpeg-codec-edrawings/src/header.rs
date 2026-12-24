@@ -136,82 +136,82 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
     let marker = cursor
         .req_u8()
         .map_err(|_| malformed("user data header marker is truncated"))?;
-    if marker != APP_TAG {
-        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false)
-            .map_err(|_| undecoded_flag(u32::from(marker), "unsupported user data header marker"));
-    }
-    let mut valid = true;
-    let Ok(writer_raw) = read_pstr(&mut cursor) else {
-        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
-    };
-    let Ok(build_raw) = read_pstr(&mut cursor) else {
-        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
-    };
-    if read_pstr(&mut cursor).is_err() || read_pstr(&mut cursor).is_err() {
-        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
-    }
-    let Ok(flag_0) = cursor.req_u8() else {
-        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
-    };
-    if flag_0 > 1 {
-        valid = false;
-    }
-    let Ok(matrix) = cursor.req_take(MATRIX_BYTES) else {
-        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
-    };
-    if !all_finite_f32(matrix) {
-        valid = false;
-    }
-    let Ok(revision) = cursor.req_u32_le() else {
-        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
-    };
-    let (writer, w_assumed, w_removed) = decode_field(writer_raw);
-    let (build, b_assumed, b_removed) = decode_field(build_raw);
-    let encoding_assumed = valid && (w_assumed || b_assumed);
-    let removed_control_chars = if valid { w_removed + b_removed } else { 0 };
-    let partial = valid.then(|| ApplicationHeader {
-        writer: writer.clone(),
-        build: build.clone(),
-        revision,
-        configuration: None,
-    });
-    if revision < MIN_TAIL_REVISION {
-        return frame_general_bracket(
-            stream,
-            declared_length,
-            partial,
-            revision,
-            encoding_assumed,
-            removed_control_chars,
-            false,
-        );
-    }
-    match parse_tail(
-        stream,
-        cursor,
-        declared_length,
-        revision,
-        writer,
-        build,
-        valid,
-    ) {
-        Ok(mut parsed) => {
-            if parsed.header.is_some() {
-                parsed.encoding_assumed |= encoding_assumed;
-                parsed.removed_control_chars += removed_control_chars;
+    let (
+        mut header,
+        mut revision,
+        mut encoding_assumed,
+        mut removed_control_chars,
+        mut tail_unverified,
+    ) = (None, 0, false, 0, false);
+    let (unframed_flag, unframed_reason);
+    if marker == APP_TAG {
+        let prefix = (|| {
+            let mut prefix = cursor;
+            let writer_raw = read_pstr(&mut prefix).ok()?;
+            let build_raw = read_pstr(&mut prefix).ok()?;
+            read_pstr(&mut prefix).ok()?;
+            read_pstr(&mut prefix).ok()?;
+            let flag_0 = prefix.req_u8().ok()?;
+            let matrix = prefix.req_take(MATRIX_BYTES).ok()?;
+            let rev = prefix.req_u32_le().ok()?;
+            let valid = flag_0 <= 1 && all_finite_f32(matrix);
+            Some((writer_raw, build_raw, rev, valid, prefix))
+        })();
+        if let Some((writer_raw, build_raw, rev, valid, tail_cursor)) = prefix {
+            revision = rev;
+            let (writer, w_assumed, w_removed) = decode_field(writer_raw);
+            let (build, b_assumed, b_removed) = decode_field(build_raw);
+            if valid {
+                encoding_assumed = w_assumed || b_assumed;
+                removed_control_chars = w_removed + b_removed;
+                header = Some(ApplicationHeader {
+                    writer: writer.clone(),
+                    build: build.clone(),
+                    revision,
+                    configuration: None,
+                });
             }
-            Ok(parsed)
+            if revision >= MIN_TAIL_REVISION {
+                match parse_tail(
+                    stream,
+                    tail_cursor,
+                    declared_length,
+                    revision,
+                    writer,
+                    build,
+                    valid,
+                ) {
+                    Ok(mut parsed) => {
+                        if parsed.header.is_some() {
+                            parsed.encoding_assumed |= encoding_assumed;
+                            parsed.removed_control_chars += removed_control_chars;
+                        }
+                        return Ok(parsed);
+                    }
+                    Err(()) => tail_unverified = valid,
+                }
+            }
         }
-        Err(()) => frame_general_bracket(
-            stream,
-            declared_length,
-            partial,
-            revision,
-            encoding_assumed,
-            removed_control_chars,
-            valid,
-        ),
+        unframed_flag = revision;
+        unframed_reason = "unsupported user data header revision";
+    } else {
+        unframed_flag = u32::from(marker);
+        unframed_reason = "unsupported user data header marker";
     }
+    let Some((payload, consumed)) = frame_general_bracket(stream, declared_length)? else {
+        return Err(undecoded_flag(unframed_flag, unframed_reason));
+    };
+    Ok(ParsedHeader {
+        header,
+        revision,
+        include_path: &[],
+        declared_length,
+        payload,
+        consumed,
+        encoding_assumed,
+        removed_control_chars,
+        tail_unverified,
+    })
 }
 
 /// Parses the revision-44+ fields through the closing `]`. Any unexpected flag,
@@ -285,24 +285,18 @@ fn parse_tail<'a>(
 
 /// Frames an application block using the general bracket rule
 /// (`declared_length` plus 0 to 3 payload bytes followed by `]` and a known
-/// HSF opcode, or exact end of stream when the shortfall is zero), keeping
-/// `header` when its fields were readable.
+/// HSF opcode, or exact end of stream when the shortfall is zero), returning
+/// `(payload, consumed)` or `Ok(None)` when no closing `]` matches.
 fn frame_general_bracket(
     stream: View<'_>,
     declared_length: u32,
-    header: Option<ApplicationHeader>,
-    revision: u32,
-    encoding_assumed: bool,
-    removed_control_chars: usize,
-    tail_unverified: bool,
-) -> Result<ParsedHeader<'_>, HeaderError> {
+) -> Result<Option<(&[u8], usize)>, HeaderError> {
     let payload_len = usize::try_from(declared_length)
         .map_err(|_| malformed_flag(declared_length, "user data header length overflows"))?;
     let base_end = BLOCK_PREFIX_BYTES
         .checked_add(payload_len)
         .ok_or_else(|| malformed_flag(declared_length, "user data header length overflows"))?;
     let bytes = stream.unread();
-    let mut payload_end = None;
     for delta in 0..=MAX_DECLARED_SHORTFALL {
         let Some(end) = base_end.checked_add(delta) else {
             break;
@@ -316,33 +310,16 @@ fn frame_general_bracket(
             None => delta == 0,
         };
         if valid_follower {
-            payload_end = Some(end);
-            break;
+            let consumed = end.checked_add(1).ok_or_else(|| {
+                malformed_flag(declared_length, "user data header length overflows")
+            })?;
+            let payload = bytes
+                .get(BLOCK_PREFIX_BYTES..end)
+                .ok_or_else(|| malformed("user data header payload lies outside the stream"))?;
+            return Ok(Some((payload, consumed)));
         }
     }
-    let Some(payload_end) = payload_end else {
-        return Err(undecoded_flag(
-            revision,
-            "unsupported user data header revision",
-        ));
-    };
-    let consumed = payload_end
-        .checked_add(1)
-        .ok_or_else(|| malformed_flag(declared_length, "user data header length overflows"))?;
-    let payload = bytes
-        .get(BLOCK_PREFIX_BYTES..payload_end)
-        .ok_or_else(|| malformed("user data header payload lies outside the stream"))?;
-    Ok(ParsedHeader {
-        header,
-        revision,
-        include_path: &[],
-        declared_length,
-        payload,
-        consumed,
-        encoding_assumed,
-        removed_control_chars,
-        tail_unverified,
-    })
+    Ok(None)
 }
 
 fn read_pstr<'a>(cursor: &mut View<'a>) -> Result<&'a [u8], HeaderError> {

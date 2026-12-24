@@ -669,25 +669,6 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
             structure.assumed_option_encodings
         )));
     }
-    if let Some(reason) = structure.cap_stop {
-        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
-            "structural extraction stopped early because {reason}"
-        )));
-    }
-}
-
-pub(super) fn unique_segment_key(used: &mut BTreeSet<String>, base: &str) -> (String, bool) {
-    if used.insert(base.to_owned()) {
-        return (base.to_owned(), false);
-    }
-    let mut suffix = 2_usize;
-    loop {
-        let candidate = format!("{base}-{suffix}");
-        if used.insert(candidate.clone()) {
-            return (candidate, true);
-        }
-        suffix += 1;
-    }
 }
 
 /// Emits the [`DesignScope`], all [`DesignConfiguration`] records, and (for
@@ -724,14 +705,8 @@ fn emit_design(
     }
 
     let mut active_config_id: Option<ConfigurationId> = None;
-    let mut used_config_keys: BTreeSet<String> = BTreeSet::new();
-    let mut dup_config_keys = 0_usize;
     for (position, config) in structure.configurations.iter().enumerate() {
-        let (key, collided) = unique_segment_key(&mut used_config_keys, &config.segment);
-        if collided {
-            dup_config_keys += 1;
-        }
-        let id = crate::ids::configuration(&key);
+        let id = crate::ids::configuration(&config.key);
         if config.active {
             active_config_id = Some(id.clone());
         }
@@ -755,9 +730,10 @@ fn emit_design(
             native_ref: None,
         });
     }
-    if dup_config_keys > 0 {
+    if structure.duplicate_config_keys > 0 {
         losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
-            "{dup_config_keys} repeated configuration segment names were disambiguated"
+            "{} repeated configuration segment names were disambiguated",
+            structure.duplicate_config_keys
         )));
     }
 
@@ -771,7 +747,6 @@ fn emit_design(
         for component in &structure.components {
             by_state.entry(component.state).or_default().push(component);
         }
-        let mut used_state_keys: BTreeSet<String> = BTreeSet::new();
         for (state_idx, state) in structure.states.iter().enumerate() {
             let mut overrides = Overrides::default();
             if let Some(components) = by_state.get(&state_idx) {
@@ -793,11 +768,10 @@ fn emit_design(
                         });
                 }
             }
-            let (state_key, collided) = unique_segment_key(&mut used_state_keys, &state.segment);
-            if collided {
+            if state.key != state.segment {
                 dup_state_keys += 1;
             }
-            let arrangement_id = crate::ids::arrangement(&state_key)?;
+            let arrangement_id = crate::ids::arrangement(&state.key)?;
             if structure.current_state_idx == Some(state_idx) {
                 active_arrangements.insert(arrangement_id.clone());
             }

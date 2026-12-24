@@ -710,3 +710,217 @@ fn structure_charges_nested_component_paths_to_retained_bytes() {
         "expected ResourceLimit, got {err}"
     );
 }
+
+#[test]
+fn duplicate_display_state_names_do_not_collide_with_explicit_suffix() {
+    let mut s = Stream::new();
+    s.open("displaystates")
+        .user_option("current=disp0")
+        .open("disp0")
+        .user_option("name=First")
+        .close()
+        .open("disp0")
+        .user_option("name=Second")
+        .close()
+        .open("disp0-2")
+        .user_option("name=Third")
+        .close()
+        .close()
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .open("/include library/m/shared/body0")
+        .shell_placeholder()
+        .slot()
+        .close()
+        .include("/include library/m/shared/body0")
+        .close()
+        .close()
+        .open("assempart1")
+        .open("part")
+        .include("/include library/m/shared/body0")
+        .close()
+        .close()
+        .close()
+        .raw(b"\x01")
+        .shell(
+            0,
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[vec![0, 1, 2]],
+        )
+        .raw(b"z");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    crate::hsf::decode_body(
+        &ctx,
+        crate::hsf::ModelInput {
+            body: view,
+            materials_xml: None,
+            parsed_header: None,
+            grammar: Grammar::new(19, 10),
+        },
+        &mut ir,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap()
+    .unwrap();
+    let ids: std::collections::BTreeSet<_> = ir
+        .design
+        .arrangements
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
+    assert_eq!(ir.design.arrangements.len(), 3);
+    assert_eq!(ids.len(), 3, "expected 3 distinct arrangement ids: {ids:?}");
+}
+
+#[test]
+fn many_repeated_config_and_state_names_finish_in_linear_time() {
+    let count = 5_000_usize;
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("displaystates")
+        .user_option("current=disp0");
+    for _ in 0..count {
+        s.open("disp0").close();
+    }
+    s.close()
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .open("/include library/m/shared/body0")
+        .shell_placeholder()
+        .slot()
+        .close()
+        .include("/include library/m/shared/body0")
+        .close()
+        .close()
+        .open("assempart1")
+        .open("part")
+        .include("/include library/m/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close();
+    for _ in 1..count {
+        s.open("config0").close();
+    }
+    s.raw(b"\x01")
+        .shell(
+            0,
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[vec![0, 1, 2]],
+        )
+        .raw(b"z");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let start = std::time::Instant::now();
+    crate::hsf::decode_body(
+        &ctx,
+        crate::hsf::ModelInput {
+            body: view,
+            materials_xml: None,
+            parsed_header: None,
+            grammar: Grammar::new(19, 10),
+        },
+        &mut ir,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap()
+    .unwrap();
+    let elapsed = start.elapsed();
+    let config_ids: std::collections::HashSet<_> = ir
+        .design
+        .configurations
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(config_ids.len(), count);
+    assert_eq!(ir.design.arrangements.len(), count);
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "repeated naming took {elapsed:?} for {count} entries"
+    );
+}
+
+#[test]
+fn tree_nodes_are_not_stopped_by_a_fixed_count_cap() {
+    let count = 100_001_usize;
+    let mut s = Stream::new();
+    for _ in 0..count {
+        s.open("assempart0").close();
+    }
+    s.raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.nodes.len(), count);
+}
+
+#[test]
+fn relative_include_under_slashed_segment_matches_absolute_body_path() {
+    let abs_body = "/include library/m/shared/body0";
+    let mut s = Stream::new();
+    s.open("/include library/m")
+        .open("assempart0")
+        .open(abs_body)
+        .shell_placeholder()
+        .slot()
+        .close()
+        .include("../shared/body0")
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.bodies.len(), 1);
+    assert_eq!(
+        structure.nodes[0].body_path_ids,
+        [structure.bodies[0].path_id]
+    );
+}
+
+#[test]
+fn structure_charges_configurations_to_retained_bytes() {
+    let long_name = format!("config name={}", "c".repeat(256));
+    let mut s = Stream::new();
+    for _ in 0..100 {
+        s.open("config0").user_option(&long_name).close();
+    }
+    s.raw(b"z");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_retained_bytes = 24 * 1024;
+    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let err = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap_err();
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)),
+        "expected ResourceLimit, got {err}"
+    );
+}
+
+#[test]
+fn component_path_alternating_lengths_charge_capacity_once() {
+    let long_path = format!("path={}", "a/".repeat(1_000));
+    let mut s = Stream::new();
+    s.open("displaystates").open("disp0").open("comp0");
+    for _ in 0..20 {
+        s.user_option(&long_path).user_option("path=x");
+    }
+    s.close().close().close().raw(b"z");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_retained_bytes = 16 * 1024;
+    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    assert_eq!(structure.components[0].path, "x");
+}
