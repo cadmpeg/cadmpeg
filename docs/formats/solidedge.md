@@ -205,15 +205,43 @@ An item with `L` = 16 has no body. A longer item carries a body of `L` − 16
 bytes after the flags.
 
 A cluster stream starts with the `u32` value `0x6C90F544` and a `u32` object
-count equal to the space map's item count. The objects follow. An object
-starts at its item's offset and ends at the next item's offset, or at the
-stream end for the last item. An object starts with an 8-byte frame:
+count equal to the sum of the item counts across the space maps assigned to
+that cluster stream in `PSMclustertable`. When one space map supplies the
+stream, the count equals that space map's item count. The objects follow,
+ordered by offset. An object starts at its item's offset and ends at the next
+item's offset, or at the stream end for the last item. An object starts with an
+8-byte frame:
 
 | Offset | Field |
 | ---: | --- |
 | 0 | `u16` `0x5151` |
 | 2 | `u16` form, equal to the item's form word shifted right by 6 |
 | 4 | `u32` object identifier, equal to the item's identifier |
+
+`PSMclustertable` assigns cluster identifiers to cluster streams. It starts
+with a 12-byte header. All integer fields are little-endian.
+
+| Offset | Field | Value |
+| ---: | --- | --- |
+| 0 | ASCII `clst` | `clst` |
+| 4 | `u32` entry count `E` | |
+| 8 | `u32` marker | `16` |
+
+`E` entries follow back to back and end at the stream end. Each entry starts
+with an 11-byte fixed prefix:
+
+| Offset | Field | Value |
+| ---: | --- | --- |
+| 0 | `u32` stream-name byte length `n` | even, at least `2` |
+| 4 | `u8` entry flag | `1` |
+| 5 | `u16` entry index | `0` through `E` − 1 |
+| 7 | `u32` cluster count `C` | |
+
+`C` `u32` cluster identifiers follow the prefix, and `n` bytes of UTF-16LE
+stream name ending with one NUL code unit follow the identifiers. Each cluster
+identifier `K` names the space map `PSMspacemap/0x%08x` for `K << 13`. When a
+cluster fills its 13-bit serial space, additional cluster identifiers assigned
+to `PSMcluster0` store their objects in `PSMcluster0` alongside cluster `0`.
 
 ### 3.2 Type table
 
@@ -297,14 +325,23 @@ A section has this layout:
 
 The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1259). The reader does not use it.
 
-One more `u32`, or an opaque 32-byte block, can follow the final word.
-The reader does not interpret the block and charges
+One more `u32`, a duplicated non-zero `CLSID_JProfileSet` identifier with or
+without one more `u32`, or an opaque 32-byte block can follow the final word.
+The reader does not interpret the 8-byte, 12-byte or 32-byte block and charges
 `feature.navigator-tail-unread`. The object then ends.
 
-The link word is `0` for a feature-tree item. The link word `1` marks the
-`JMSimplifiedBaseFeatureAssocCFunction` part that gives a section the result
-of another section as its input. It is not a feature-tree item. In a
-document with one section, each link word is `0`.
+The link word is `0` for a feature-tree item. In a document with multiple
+sections, the link word `1` marks the `JMSimplifiedBaseFeatureAssocCFunction`
+part that gives a section the result of another section as its input, or a
+`CLSID_SERegionProfile`, `SEDirectEditFeatureAssocFunc` or base
+`ReferencePlaneObject` entry; the reader skips every entry with link word `1`
+outside the first three base-plane positions. In a document with one section,
+the link word `1` marks either a `CLSID_SERegionProfile` entry or a
+`CLSID_JMPart` entry with function `SEDirectEditFeatureAssocFunc`. A
+`CLSID_SERegionProfile` entry is a derived sketch region and not a feature-tree
+item; the reader skips it and positions rollback before the next feature-tree
+item when the section's last feature names it. A `SEDirectEditFeatureAssocFunc`
+entry stays in the feature list as a native operation.
 
 No two sections have the same kind. The build order is the synchronous
 section, then the ordered section. The

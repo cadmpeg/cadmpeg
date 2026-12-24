@@ -34,6 +34,7 @@ pub(crate) fn reference_plane_document(normal: [f64; 3], length: usize) -> Vec<u
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         (
             "PSMtypetable",
             type_table(&["ReferencePlaneObject", "CLSID_JMFeatureNavigator"], &[]),

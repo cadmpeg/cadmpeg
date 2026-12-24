@@ -32,7 +32,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::parts_lite::DesignEntries;
-use crate::psm::{Cluster, Object, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_cluster_maps, Cluster, Object, TypeTable, TYPE_TABLE_STREAM};
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
@@ -72,6 +72,10 @@ const SECTIONS_MAX: usize = 3;
 pub(crate) const SHEET_CUTOUT_FUNCTION: &str = "JMSheetMetalCutoutFunction";
 /// The function of the feature that holds the synchronous edits.
 const DIRECT_EDIT_FUNCTION: &str = "SEDirectEditFeatureAssocFunc";
+/// The class of a derived sketch region listed with link word 1.
+const REGION_PROFILE_CLASS: &str = "CLSID_SERegionProfile";
+/// The class of a profile set named in a navigator tail.
+const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
 /// The result of reading the feature navigator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,8 +92,8 @@ pub(crate) enum Navigator {
         listed: Vec<Listed>,
         /// What the sections hold beside the listed features (§4.1).
         sections: SectionList,
-        /// Whether an opaque block follows the final state word (§4.1).
-        opaque_tail: bool,
+        /// Length of an unread trailing block after the final word (§4.1).
+        unread_tail: Option<usize>,
     },
 }
 
@@ -112,6 +116,10 @@ const NAME_UNITS_MAX: usize = 256;
 
 /// The length of the opaque block after the final state word (§4.1).
 const OPAQUE_TAIL: usize = 32;
+/// The length of a navigator tail holding a duplicated profile-set identifier.
+const PROFILE_SET_TAIL: usize = 8;
+/// The length of that tail followed by one trailing word.
+const PROFILE_SET_TAIL_WITH_WORD: usize = 12;
 
 /// One counted section of the navigator (§4.1).
 struct Section {
@@ -132,8 +140,10 @@ mod section_kind {
 /// The sections of the navigator.
 struct Entries {
     sections: Vec<Section>,
-    /// Whether an opaque block follows the final state word (§4.1).
-    opaque_tail: bool,
+    /// Length of an unread trailing block after the final word (§4.1).
+    unread_tail: Option<usize>,
+    /// Duplicated profile-set identifier in an 8- or 12-byte tail.
+    tail_profile_set: Option<u32>,
 }
 
 /// The feature list that the sections of a navigator state.
@@ -192,14 +202,17 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         }
         damaged = true;
         if let Some(entries) = entries(object.bytes) {
-            let opaque_tail = entries.opaque_tail;
+            if !valid_entries(cluster, types, &entries) {
+                return Navigator::Unread;
+            }
+            let unread_tail = entries.unread_tail;
             let sections = section_list(cluster, types, entries.sections);
             return listed(cluster, types, &sections.objects).map_or(Navigator::Unread, |listed| {
                 Navigator::Features {
                     last: sections.last,
                     listed,
                     sections,
-                    opaque_tail,
+                    unread_tail,
                 }
             });
         }
@@ -222,7 +235,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
                     apart: groups.replaced(cluster, types),
                     ..SectionList::default()
                 },
-                opaque_tail: false,
+                unread_tail: None,
             };
         }
     }
@@ -645,9 +658,8 @@ fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
         }
         let mut entries = Vec::new();
         for _ in 0..length {
-            // The pair word of a navigator with one section is zero.
             let link = word(bytes, &mut at)?;
-            if link > u32::from(count > 1) {
+            if link > 1 {
                 return None;
             }
             entries.push((link, word(bytes, &mut at)?));
@@ -661,10 +673,56 @@ fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
     }
     word(bytes, &mut at)?;
     let tail = bytes.len().checked_sub(at)?;
-    matches!(tail, 0 | 4 | OPAQUE_TAIL).then_some(Entries {
+    let (unread_tail, tail_profile_set) = match tail {
+        0 | 4 => (None, None),
+        PROFILE_SET_TAIL | PROFILE_SET_TAIL_WITH_WORD => {
+            let first = View::u32_le_at(bytes, at)?;
+            let second = View::u32_le_at(bytes, at.checked_add(4)?)?;
+            if first == 0 || first != second {
+                return None;
+            }
+            (Some(tail), Some(first))
+        }
+        OPAQUE_TAIL => (Some(OPAQUE_TAIL), None),
+        _ => return None,
+    };
+    Some(Entries {
         sections,
-        opaque_tail: tail == OPAQUE_TAIL,
+        unread_tail,
+        tail_profile_set,
     })
+}
+
+/// Verify duplicated profile-set tails and single-section `link = 1` entries.
+fn valid_entries(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
+    if entries.tail_profile_set.is_some_and(|profile_set| {
+        cluster
+            .object(profile_set)
+            .and_then(|object| types.class_name(object.form, object.flags))
+            != Some(PROFILE_SET_CLASS)
+    }) {
+        return false;
+    }
+    let [section] = entries.sections.as_slice() else {
+        return true;
+    };
+    section
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, &(link, _))| link != 0)
+        .all(|(index, &(_, id))| {
+            index >= BASE_PLANES
+                && cluster.object(id).is_some_and(|object| {
+                    match types.class_name(object.form, object.flags) {
+                        Some(REGION_PROFILE_CLASS) => true,
+                        Some(PART_CLASS) => {
+                            function_name(&object).as_deref() == Some(DIRECT_EDIT_FUNCTION)
+                        }
+                        _ => false,
+                    }
+                })
+        })
 }
 
 /// The sections of the navigator (§4.1). A section count that does not agree
@@ -713,12 +771,26 @@ fn section_list(
     let mut list = SectionList::default();
     if let [section] = sections.as_mut_slice() {
         list.last = section.last;
-        list.objects = section
-            .entries
-            .drain(..)
-            .skip(BASE_PLANES)
-            .map(|(_, object)| object)
-            .collect();
+        let mut skipped = Vec::new();
+        let mut planes = BASE_PLANES;
+        for (link, object) in section.entries.drain(..) {
+            if planes > 0 {
+                planes -= 1;
+            } else if link != 0
+                && cluster.object(object).is_some_and(|found| {
+                    types.class_name(found.form, found.flags) == Some(REGION_PROFILE_CLASS)
+                })
+            {
+                skipped.push((object, list.objects.len()));
+                list.apart.push(object);
+            } else {
+                list.objects.push(object);
+            }
+        }
+        list.built = skipped
+            .into_iter()
+            .find(|&(object, _)| object == list.last)
+            .map(|(_, built)| built);
         return list;
     }
     sections.sort_by_key(|section| section.kind != section_kind::SYNCHRONOUS);
@@ -1437,20 +1509,29 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (Some(map), Some(types)) = (
-        snapshot.stream(SPACE_MAP_STREAM),
-        snapshot.stream(TYPE_TABLE_STREAM),
-    ) else {
+    let Some(types_entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM space map or type table is absent; the feature order is not transferred",
         ));
         return Ok(());
     };
-    let streams = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
-        (Ok(map), Ok(types)) => (map, types),
-        (Err(error @ CodecError::ResourceLimit(_)), _)
-        | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        (Err(error), _) | (_, Err(error)) => {
+    let maps = match open_cluster_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(maps) => maps,
+        Err(error) => {
+            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
+                "{}; the feature order is not transferred",
+                error.message()
+            )));
+            return Ok(());
+        }
+    };
+    let types = match snapshot.open(ctx, types_entry) {
+        Ok(types) => types,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
             losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
                 "the PSM space map or type table could not be read: {error}; the feature order \
                  is not transferred"
@@ -1458,11 +1539,7 @@ pub(crate) fn project<'a>(
             return Ok(());
         }
     };
-    let (map, types) = streams;
-    let (Some(map), Some(types)) = (
-        SpaceMap::parse(map.window()),
-        TypeTable::parse(types.window()),
-    ) else {
+    let Some(types) = TypeTable::parse(types.window()) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM space map or type table does not parse; the feature order is not transferred",
         ));
@@ -1475,7 +1552,7 @@ pub(crate) fn project<'a>(
             types.finite_relations()
         )));
     }
-    let Some(cluster) = Cluster::parse(cluster.window(), &map) else {
+    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM cluster does not match its space map; the feature order is not transferred",
         ));
@@ -1486,7 +1563,7 @@ pub(crate) fn project<'a>(
             last,
             listed,
             sections,
-            opaque_tail,
+            unread_tail,
         } => {
             if sections.flat > 0 {
                 losses.push(SolidEdgeLossCode::FeatureFlatSectionUnread.note(format!(
@@ -1501,9 +1578,9 @@ pub(crate) fn project<'a>(
                      read as empty and its direct-edit feature is not stated",
                 ));
             }
-            if opaque_tail {
+            if let Some(tail) = unread_tail {
                 losses.push(SolidEdgeLossCode::FeatureNavigatorTailUnread.note(format!(
-                    "the feature navigator ends with a {OPAQUE_TAIL}-byte block that is not read; \
+                    "the feature navigator ends with a {tail}-byte block that is not read; \
                      the feature order is transferred"
                 )));
             }

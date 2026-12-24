@@ -1100,6 +1100,7 @@ fn invalid_earlier_placement_keeps_occurrence_error() {
 fn absent_space_map_with_site_storage_charges_loss() {
     let result = decode(crate::test_support::document(&[
         ("PSMcluster0", vec![0; 40]),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         (
             "JSite10/\u{1}Ole",
             link_stream([ABSOLUTE, RELATIVE], [None, None]),
@@ -1111,7 +1112,7 @@ fn absent_space_map_with_site_storage_charges_loss() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("the space map stream is absent")));
+        .any(|loss| loss.message.contains("PSMspacemap/0x00000000 is absent")));
 }
 
 #[test]
