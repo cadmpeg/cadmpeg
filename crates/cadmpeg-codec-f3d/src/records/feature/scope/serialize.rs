@@ -101,6 +101,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("mesh_sources", self.mesh_sources);
         emit_some!("form_cages", self.form_cages);
         emit_some!("input_states", self.input_states);
+        emit_some!("datum_inputs", self.datum_inputs);
         emit_some!("output_bodies", self.output_bodies);
         emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("linked_scopes", self.linked_scopes);

@@ -1278,6 +1278,9 @@ pub(crate) struct DesignParameterScope {
     /// What the scope reads of the history states before its feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) input_states: Vec<super::input_state::DesignInputState>,
+    /// What the records that a datum takes as its inputs select.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     /// The bodies that the feature makes or changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
@@ -1438,6 +1441,8 @@ struct DesignParameterScopeSerde {
     form_cages: Vec<cadmpeg_ir::ids::SubdId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     input_states: Vec<super::input_state::DesignInputState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
     #[serde(
@@ -3229,6 +3234,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let form_evidence = wire.form_evidence.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
         let input_states = std::mem::take(&mut wire.input_states);
+        let datum_inputs = std::mem::take(&mut wire.datum_inputs);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
@@ -3447,6 +3453,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.form_evidence = form_evidence;
         admitted.form_cages = form_cages;
         admitted.input_states = input_states;
+        admitted.datum_inputs = datum_inputs;
         admitted.output_bodies = output_bodies;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
@@ -3496,6 +3503,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             form_evidence: scope.form_evidence,
             form_cages: scope.form_cages,
             input_states: scope.input_states,
+            datum_inputs: scope.datum_inputs,
             output_bodies: scope.output_bodies,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
@@ -4162,6 +4170,7 @@ impl DesignParameterScope {
             form_evidence: None,
             form_cages: Vec::new(),
             input_states: Vec::new(),
+            datum_inputs: Vec::new(),
             output_bodies: Vec::new(),
             product_owner: None,
             configured_suppression: None,

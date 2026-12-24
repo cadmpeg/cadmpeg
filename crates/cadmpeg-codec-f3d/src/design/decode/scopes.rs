@@ -43,7 +43,7 @@ mod path_pattern;
 mod pattern;
 pub(crate) mod pipe;
 pub(in crate::design) mod point_data;
-mod point_direction;
+pub(in crate::design::decode) mod point_direction;
 pub(crate) mod position;
 mod prologue_fields;
 mod replace_face;

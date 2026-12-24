@@ -2867,6 +2867,23 @@ fn extend_related_design_records(
             histories: &design.asm_histories,
         },
     )?);
+    let datum_inputs = crate::design::decode::operands::datum_inputs::read(
+        ctx,
+        scan,
+        &design.design_parameter_scopes,
+        crate::design::decode::operands::datum_inputs::DatumInputRecords {
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            sketch_points,
+            types: &prereqs.design_types,
+        },
+    )?;
+    crate::history::datum_inputs::bind(
+        &mut design.design_parameter_scopes,
+        datum_inputs,
+        timelines,
+        &design.asm_histories,
+    )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,
