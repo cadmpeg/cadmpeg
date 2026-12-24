@@ -167,7 +167,8 @@ fn shell_uv_attributes_dequantize_opcode_3_and_read_opcode_27() {
     }
     attrs.push(8);
     attrs.extend_from_slice(&4_u32.to_le_bytes());
-    attrs.extend_from_slice(&[0, 0, 255, 255]);
+    // MSB-first LE u32 word: (0, 0) in high 16 bits, (255, 255) in low 16 bits.
+    attrs.extend_from_slice(&0x0000_ffff_u32.to_le_bytes());
     attrs.push(0);
     let uvs = parse_shell_uvs(&attrs, 2, (19, 10)).expect("opcode 3 uvs");
     assert_eq!(uvs.len(), 2);

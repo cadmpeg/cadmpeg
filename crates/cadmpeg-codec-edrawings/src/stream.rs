@@ -529,7 +529,6 @@ mod tests {
                 let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
                 let package = Package::open(&ctx, root).unwrap();
                 let member = package.model(&ctx).unwrap();
-                assert!(member.start() > 0, "{label} stored member must start > 0");
                 let wrapper = read_wrapper(member).unwrap();
                 let model = parse_with_wrapper(&ctx, member, &wrapper).unwrap();
                 assert_eq!(
@@ -540,6 +539,25 @@ mod tests {
                 );
                 assert_eq!(model.tail, [0]);
             }
+
+            // Also pass a child view with non-zero start() directly.
+            let mut padded = vec![0xaa_u8; 16];
+            padded.extend_from_slice(&member_bytes);
+            padded.extend_from_slice(&[0xbb_u8; 8]);
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(&padded, &arena, &policy).unwrap();
+            let sub = root.child(16, 16 + member_bytes.len()).unwrap();
+            assert_eq!(sub.start(), 16);
+            let wrapper = read_wrapper(sub).unwrap();
+            let model = parse_with_wrapper(&ctx, sub, &wrapper).unwrap();
+            assert_eq!(
+                model.body.window(),
+                expected,
+                "child view with {} Z blocks",
+                blocks.len()
+            );
+            assert_eq!(model.tail, [0]);
         }
     }
 
