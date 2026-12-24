@@ -24,7 +24,8 @@ use crate::layout::{
 };
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
+use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
 use crate::{design, ids, records};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
@@ -32,6 +33,30 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
+
+/// Whether each limit face of another component names one termination group of
+/// `scope`, by its sole member and its two locators, and the two components
+/// differ in their occurrences.
+pub(super) fn extrude_limit_faces_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_limit_faces().iter().all(|limit| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == limit.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(limit.group_record_index)
+            && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+            && matches!(group.members(), [member] if member.value == limit.record_index)
+            && group.frame.auxiliary_records.len() == 2
+            && limit.own.keys != limit.target.keys
+            && limit.face.entity == DesignGroupEntity::Face
+    })
+}
 
 /// Whether the controls of a ruled surface stand after the header that its
 /// property block gives, and its references stand in the scope reference table.
@@ -1960,6 +1985,7 @@ pub(super) fn validate_parameter_scopes(
                     .extrude_prologue()
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
+            && extrude_limit_faces_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(

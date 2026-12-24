@@ -1779,6 +1779,25 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         &scope_histories,
     );
+    let limit_faces = crate::history::extrude_target::other_component::bind(
+        &extrusions,
+        &mut design.design_face_operands,
+        &crate::history::extrude_target::other_component::Inputs {
+            sketches: &sketches.planar,
+            groups: &design.design_construction_operand_groups,
+            places: &crate::design::decode::operands::limit_places::read(
+                scan,
+                &design.design_construction_operand_groups,
+            )?,
+            naming_spaces: &prereqs.design_component_naming_spaces,
+            scopes: &design.design_parameter_scopes,
+            timelines,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+    )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
     let selected = crate::history::swept_selections::read(
@@ -1816,6 +1835,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     selected.state(
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
+    );
+    crate::history::extrude_target::other_component::state(
+        &mut design.design_parameter_scopes,
+        limit_faces,
     );
     losses.extend(mesh_records.losses);
     let mut sources = mesh_records

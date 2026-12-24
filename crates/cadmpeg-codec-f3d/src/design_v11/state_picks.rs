@@ -1704,6 +1704,9 @@ struct OperandSlots<'a> {
     /// The BREP stream and the body slot of each `Combine` tool of another
     /// component.
     component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
+    /// The BREP stream and the face slot of each Extrude limit in another
+    /// component than the one that the Extrude works in.
+    component_faces: HashMap<OperandKey<'a>, (&'a str, i64)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
@@ -1876,6 +1879,20 @@ impl<'a> OperandSlots<'a> {
                 ))
             },
         ));
+
+        let component_faces = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
+            .flat_map(|(stream, scope)| {
+                scope.extrude_limit_faces().iter().map(move |limit| {
+                    (
+                        (stream, scope.record_index, limit.record_index),
+                        (limit.brep_source.as_str(), limit.face.slot),
+                    )
+                })
+            })
+            .collect();
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
             unique_index(records.design_face_operands.iter().filter_map(|operand| {
@@ -2256,6 +2273,7 @@ impl<'a> OperandSlots<'a> {
             bodies,
             disputed_bodies,
             component_bodies,
+            component_faces,
             faces,
             edges,
             edge_sources,
@@ -4784,6 +4802,25 @@ impl FeatureWalker<'_, '_> {
                     slot,
                 )?;
                 return id_names_brep(body.id(), source).then(|| (vec![body], Exactness::Derived));
+            }
+            // Without a witness, the design does not hold the occurrence of the
+            // limit.
+            let limit = u32::try_from(value)
+                .ok()
+                .filter(|_| !asm_slot_direct && pick.witness.is_some())
+                .and_then(|record| {
+                    let key = (self.stream, self.scope_record_index, record);
+                    self.slots.component_faces.get(&key)
+                });
+            if let Some(&(source, slot)) = limit {
+                let face = self.states.match_slot(
+                    stored,
+                    self.prefix,
+                    Some(source),
+                    EntityKind::Face,
+                    slot,
+                )?;
+                return id_names_brep(face.id(), source).then(|| (vec![face], Exactness::Inferred));
             }
         }
         let (kind, slots, inferred) = slot_resolution?;

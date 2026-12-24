@@ -15,8 +15,9 @@ use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE
 use super::output_chain::OutputChain;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
+use crate::design::profiles::ProfileRef;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
+    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
@@ -184,11 +185,7 @@ fn reconciled(
         .collect();
     let preceding: BTreeSet<_> = prior.iter().copied().filter(admitted).collect();
     let tolerances = (input.linear_tolerance, input.angular_tolerance);
-    let sketch = profile
-        .planar()
-        .and_then(|planar| planar.sketch())
-        .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
-        .map(|sketch| sketch.frame);
+    let sketch = profile_frame(profile, sketches);
     let (selected, contradicting, capped_candidate) = sketch
         .and_then(|SketchFrame { origin, normal, .. }| {
             let sweep = normal.get().scale(travel.sign()?).unit()?;
@@ -215,11 +212,7 @@ fn reconciled(
                 .iter()
                 .copied()
                 .filter(|cap| {
-                    start.is_some_and(|start| {
-                        (cap.normal.dot(sweep).abs() - 1.0).abs() <= input.angular_tolerance
-                            && cap.origin.vector_from(start).dot(sweep).abs()
-                                > input.linear_tolerance
-                    })
+                    start.is_some_and(|start| crosses_travel(cap, start, sweep, tolerances))
                 })
                 .collect();
             let retained_caps = if terminal_caps.is_empty() {
@@ -365,41 +358,41 @@ fn equal_target(
         .then_some(first)
 }
 
+/// The frame of the sketch that `profile` lies in.
+fn profile_frame(profile: &ProfileRef, sketches: &[Sketch]) -> Option<SketchFrame> {
+    let id = profile.planar()?.sketch()?;
+    let sketch = sketches.iter().find(|sketch| sketch.id == *id)?;
+    Some(sketch.frame)
+}
+
+/// Whether `cap` lies across the unit direction `sweep` and away from the
+/// plane through `start`.
+fn crosses_travel(
+    cap: &AsmHistoricalPlane,
+    start: Point3,
+    sweep: Vector3,
+    (linear, angular): (f64, f64),
+) -> bool {
+    (cap.normal.dot(sweep).abs() - 1.0).abs() <= angular
+        && cap.origin.vector_from(start).dot(sweep).abs() > linear
+}
+
 fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
     let row = rows.next()?;
     rows.next().is_none().then_some(row)
 }
 
 /// The faces inserted or updated from the preceding state to the result
-/// state, in transition order: the result transition alone when it follows
-/// the preceding state, otherwise every transition of the complete chain.
+/// state, in transition order.
 fn changed_faces(
     histories: &[AsmHistory],
     history: &AsmHistory,
     current: &AsmDeltaState,
     previous: &AsmDeltaState,
 ) -> Option<Vec<i64>> {
-    let transition = current.transition.as_ref()?;
-    let transitions = if transition.previous_state_id == Some(previous.state_id) {
-        vec![transition]
-    } else {
-        let chain = OutputChain::resolve(
-            histories,
-            current.state_id,
-            previous.state_id,
-            Some(&history.id),
-        )?;
-        let states = crate::history_records::states::history_state_index(history);
-        chain
-            .states
-            .iter()
-            .rev()
-            .map(|id| states.get(id).copied().flatten()?.transition.as_ref())
-            .collect::<Option<Vec<_>>>()?
-    };
     let mut changed = Vec::new();
     let mut seen = HashSet::new();
-    for transition in transitions {
+    for transition in transitions(histories, history, current, previous)? {
         let faces = &transition.topology.faces;
         for slot in faces.inserted.iter().chain(&faces.updated) {
             if seen.insert(*slot) {
@@ -408,6 +401,34 @@ fn changed_faces(
         }
     }
     Some(changed)
+}
+
+/// The transitions from the preceding state to the result state: the result
+/// transition alone when it follows the preceding state, otherwise every
+/// transition of the complete chain.
+fn transitions<'a>(
+    histories: &[AsmHistory],
+    history: &'a AsmHistory,
+    current: &'a AsmDeltaState,
+    previous: &AsmDeltaState,
+) -> Option<Vec<&'a AsmHistoricalTransition>> {
+    let transition = current.transition.as_ref()?;
+    if transition.previous_state_id == Some(previous.state_id) {
+        return Some(vec![transition]);
+    }
+    let chain = OutputChain::resolve(
+        histories,
+        current.state_id,
+        previous.state_id,
+        Some(&history.id),
+    )?;
+    let states = crate::history_records::states::history_state_index(history);
+    chain
+        .states
+        .iter()
+        .rev()
+        .map(|id| states.get(id).copied().flatten()?.transition.as_ref())
+        .collect()
 }
 
 fn selection_slots(face: &FaceSelection) -> Option<Vec<i64>> {
@@ -464,5 +485,6 @@ fn select_target(
     matching.next().is_none().then_some(selected)
 }
 
+pub(crate) mod other_component;
 #[cfg(test)]
 mod tests;
