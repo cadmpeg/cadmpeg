@@ -649,6 +649,15 @@ pub enum SheetMetalKind {
         )]
         rule: Option<SheetMetalRuleId>,
     },
+    /// A relief cut where the bends of two walls meet, with the walls left as
+    /// they are.
+    CornerRelief {
+        /// The corners, each a pair of sheet edges, one at the bend of each
+        /// wall, that meet at the corner.
+        corners: Vec<[SetSelection; 2]>,
+        /// The relief.
+        relief: CornerRelief,
+    },
     /// An existing wall carried on from an edge, in the wall's own surface,
     /// until it meets a plane.
     ExtendWall {
@@ -1075,9 +1084,9 @@ pub enum CornerSeamForm {
     Native(NonBlankString),
 }
 
-/// The relief a corner seam cuts through the sheet where the two walls' bends
-/// meet. Its centre is the corner point: in the flat state, the point where the
-/// centre lines of the two bends' developed zones meet.
+/// The relief cut through the sheet where the bends of two walls meet. Its
+/// centre is the corner point: in the flat state, the point where the centre
+/// lines of the two bends' developed zones meet.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(

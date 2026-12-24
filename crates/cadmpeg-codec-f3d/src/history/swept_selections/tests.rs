@@ -120,7 +120,7 @@ fn bound_under(
             bodies: &[],
             sketches: &[sketch],
             entities,
-            arrangements: &Arrangements::default(),
+            trimmed: &TrimmedRegions::within(1.0e-6),
             linear_tolerance: 1.0e-6,
         };
         let targets = target.map(|face| {

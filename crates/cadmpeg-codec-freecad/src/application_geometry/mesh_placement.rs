@@ -438,19 +438,9 @@ fn placed_mesh(
     transform: Transform,
     path: Option<&[String]>,
 ) -> Result<Tessellation, CodecError> {
-    let mut output = mesh.clone();
-    output
-        .edit_vertices(|point| {
-            *point = transform
-                .apply_point(*point)
-                .ok_or_else(|| {
-                    cadmpeg_ir::tessellation::TessellationError::EditRefused(
-                        "mesh placement produces a non-finite coordinate".to_owned(),
-                    )
-                })?
-                .get();
-            Ok(())
-        })
+    let mut output = mesh
+        .clone()
+        .placed(transform)
         .map_err(CodecError::malformed)?;
     if let Some(path) = path {
         output.id = TessellationId::mint(crate::native::model_id(

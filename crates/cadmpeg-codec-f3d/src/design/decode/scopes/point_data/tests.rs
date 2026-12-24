@@ -279,6 +279,25 @@ fn work_point_rejects_a_registered_entity_of_another_type() {
 }
 
 #[test]
+fn work_point_rejects_a_registered_version_whose_members_are_not_known() {
+    let (bytes, scope, position_at) =
+        work_point_stream("282", 3, false, None, [4.0, 5.0, 6.0], 5, 1);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    for (version, position_offset) in [(3, Some(u64_from_index(position_at))), (4, None)] {
+        assert_eq!(
+            exact_work_point_construction(
+                &bytes,
+                &records,
+                &scope,
+                &HashMap::from([(55, (POINT_DATA_TYPE_GUID, version))]),
+            )
+            .map(|frame| frame.position_offset),
+            position_offset
+        );
+    }
+}
+
+#[test]
 fn work_point_uses_the_serialized_input_count_for_every_rule() {
     // The input count is a member of the point-data level. It frames the
     // run independently of the rule selector, including three-input

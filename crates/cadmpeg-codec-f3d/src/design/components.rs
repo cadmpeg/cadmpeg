@@ -7,10 +7,12 @@ pub(crate) mod placed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
 use crate::loss::F3dLossCode;
@@ -477,6 +479,8 @@ struct Projector<'a> {
     rejected: BTreeSet<&'a str>,
     /// Root-contained carriers placed at their component-path pose.
     current_poses: usize,
+    /// Those of them that a component operation placed first.
+    operation_current_poses: usize,
     /// Local occurrences placed at their component-path pose.
     path_poses: PathPoseOutcome,
     /// Component-path carriers whose stored occurrence chain is superseded.
@@ -746,6 +750,7 @@ impl<'a> Projector<'a> {
             unplaced: BTreeMap::new(),
             rejected: BTreeSet::new(),
             current_poses: 0,
+            operation_current_poses: 0,
             path_poses: PathPoseOutcome::default(),
             superseded_paths: paths::superseded_paths(
                 sources.paths,
@@ -813,7 +818,25 @@ impl<'a> Projector<'a> {
         (root.root_entity == carrier.owner_entity).then_some(rows)
     }
 
-    /// Place one occurrence once. The first placement of an occurrence wins.
+    /// Give a root-contained occurrence that a component operation placed the
+    /// pose of its component-path carrier.
+    fn pose_placed_carrier(&mut self, key: &str, carrier: &DesignComponentOccurrence) {
+        let Some(pose) = self.root_contained_pose(carrier).and_then(neutral_affine) else {
+            return;
+        };
+        let Some((occurrence, Some(placed))) = self.occurrences.get_mut(key) else {
+            return;
+        };
+        if placed.id != carrier.id || !self.path_poses.applied_instances.insert(key.to_owned()) {
+            return;
+        }
+        occurrence.transform = Some(pose);
+        self.current_poses += 1;
+        self.operation_current_poses += 1;
+    }
+
+    /// Place one occurrence once. The first placement of an occurrence wins;
+    /// [`Self::pose_placed_carrier`] replaces that of a component operation.
     fn place(
         &mut self,
         stream: &str,
@@ -892,11 +915,16 @@ impl<'a> Projector<'a> {
             if self.occurrences.contains_key(occurrence.as_str()) {
                 continue;
             }
+            let posed = native
+                .flatten()
+                .and_then(|native| self.root_contained_pose(native))
+                .and_then(neutral_affine)
+                .is_some();
             let carrier_transform: [[f64; 4]; 4] = carrier.transform.into();
             let transform = match construction.placement_for(source.reference.target) {
                 Some(placement) if neutral_affine(placement.value()).is_some() => {
                     let value = placement.value();
-                    if value != carrier_transform {
+                    if !posed && value != carrier_transform {
                         self.derived.scope_placements += 1;
                     }
                     value
@@ -905,7 +933,7 @@ impl<'a> Projector<'a> {
                     if unplaced_copy {
                         self.derived.unplaced_copies += 1;
                     } else {
-                        self.derived.carrier_placements += 1;
+                        self.derived.carrier_placements += usize::from(!posed);
                     }
                     carrier_transform
                 }
@@ -932,8 +960,9 @@ impl<'a> Projector<'a> {
         Ok(())
     }
 
-    /// Place every carrier that the root component contains and that no
-    /// component operation placed, at the carrier's own transform.
+    /// Place every carrier that the root component contains at its
+    /// component-path pose. A carrier without one keeps the placement of a
+    /// component operation, or takes its own transform.
     fn place_root_contained_carriers(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         let bodies_owned = match self.sources.bodies {
             None => Err(Unplaced::BodiesPending),
@@ -968,6 +997,7 @@ impl<'a> Projector<'a> {
                 &carrier.occurrence_guid,
             );
             if self.occurrences.contains_key(occurrence_id.as_str()) {
+                self.pose_placed_carrier(occurrence_id.as_str(), carrier);
                 continue;
             }
             let unplaced = if self
@@ -1486,12 +1516,13 @@ impl<'a> Projector<'a> {
         let mut jobs = Vec::new();
         for (ordinal, paths) in resolved {
             let first = rows_of(paths[0]);
+            let pose = cadmpeg_ir::transform::Transform::from_matrix(first);
             let agree = paths.iter().all(|path| {
-                rows_of(path)
-                    .iter()
-                    .flatten()
-                    .zip(first.iter().flatten())
-                    .all(|(left, right)| (left - right).abs() <= EPS_PATH_POSE_AGREE)
+                cadmpeg_ir::transform::Transform::from_matrix(rows_of(path))
+                    .zip(pose)
+                    .is_some_and(|(left, right)| {
+                        left.agrees_with(right, EPS_PATH_POSE_AGREE, EPS_PATH_POSE_AGREE)
+                    })
             });
             if agree {
                 jobs.push((
@@ -1988,8 +2019,14 @@ impl<'a> Projector<'a> {
             })
             .collect();
         if self.current_poses != 0 {
+            let operations = match self.operation_current_poses {
+                0 => String::new(),
+                count => format!(
+                    ", and the placements that component operations state for {count} of them stay in the native scopes"
+                ),
+            };
             losses.push(F3dLossCode::LocalOccurrenceCurrentPose.note(format!(
-                "{} local occurrence(s) in the root component take their current pose from a component-path carrier; their stored placements stay in the native frames",
+                "{} local occurrence(s) in the root component take their current pose from a component-path carrier; their stored placements stay in the native frames{operations}",
                 self.current_poses
             )));
         }
@@ -2095,7 +2132,7 @@ impl<'a> Projector<'a> {
             (self.derived.carrier_placements, F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
              "occurrence placement(s) use the carrier matrix because the scope has no unique usable source matrix (DR-486)"),
             (self.derived.unplaced_copies, F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed,
-             "occurrence carrier(s) are out of the product because their DerivedInstance scope stores an empty source placement run; their instances are stated as suppressed at the carrier matrix"),
+             "occurrence carrier(s) are out of the product because their DerivedInstance scope stores an empty source placement run; their instances are stated as suppressed at the carrier matrix, or at their component-path pose where one applies"),
             (self.derived.scope_placements, F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
              "occurrence placement(s) use the scope source matrix in place of a different carrier matrix; both values stay native (DR-486)"),
             (self.derived.context_transforms, F3dLossCode::FeatureDerivedInstanceContextTransformAssumed,
@@ -2741,15 +2778,8 @@ impl ComponentInserts {
 pub(crate) fn neutral_affine(
     transform: impl Into<[[f64; 4]; 4]>,
 ) -> Option<cadmpeg_ir::transform::Transform> {
-    let source = transform.into();
-    if source[3] != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    let mut rows = [source[0], source[1], source[2]];
-    for row in &mut rows {
-        row[3] *= 10.0;
-    }
-    cadmpeg_ir::transform::Transform::affine(rows)
+    cadmpeg_ir::transform::Transform::from_matrix(transform.into())?
+        .scaled_translation(PositiveReal::new(LEN_TO_MM)?)
 }
 
 /// A millimetre placement projected from source centimetres.
@@ -3041,6 +3071,7 @@ mod tests {
                     definitions: projection.definitions.clone(),
                     occurrences: projection.occurrences.clone(),
                     placements: projection.placements.clone(),
+                    at_current_pose: projection.at_current_pose.clone(),
                     losses: Vec::new(),
                 }),
             );

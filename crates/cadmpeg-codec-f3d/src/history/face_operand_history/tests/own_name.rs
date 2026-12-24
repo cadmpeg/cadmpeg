@@ -23,7 +23,7 @@ fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
 
 /// Give `operand` the recipe of a changed boundary, whose first prefix operand
 /// names face 100, and the one unreferenced candidate `candidate`.
-fn change_boundary(operand: &mut DesignFaceOperand, candidate: i64) {
+pub(super) fn change_boundary(operand: &mut DesignFaceOperand, candidate: i64) {
     *operand = changed_boundary_operand();
     operand.candidate_faces = vec![crate::ids::brep_face_id(candidate)];
     operand.unreferenced_candidate_faces = operand.candidate_faces.clone();

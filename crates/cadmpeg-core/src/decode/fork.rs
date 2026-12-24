@@ -314,7 +314,9 @@ impl DecodeContext<'_> {
     ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
         let schedule = options.into();
         let options = schedule.options;
-        let workers = options.workers.min(items.len());
+        let workers = options
+            .workers
+            .min(items.len() + usize::from(beside.is_some()));
         if workers < 2 || self.resource_refusal().is_some() {
             return (Vec::new(), None);
         }

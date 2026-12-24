@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::tessellation::TessellationError;
+use cadmpeg_ir::tessellation::{MeshPlacementError, Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
@@ -132,12 +132,9 @@ pub(crate) fn bake(ir: &mut CadIr) -> Result<(), CodecError> {
             (Some(transform), None) => Some(*transform),
             _ => None,
         };
-        for mesh in &mut ir.model.tessellations {
-            if matches!(
-                mesh.of,
-                cadmpeg_ir::tessellation::Meshed::Presentation { .. }
-            ) {
-                continue;
+        let placed = |mesh: Tessellation| {
+            if matches!(mesh.of, Meshed::Presentation { .. }) {
+                return Ok(mesh);
             }
             let owner = mesh.of.body().cloned();
             let transform = match mesh.of.body() {
@@ -150,39 +147,18 @@ pub(crate) fn bake(ir: &mut CadIr) -> Result<(), CodecError> {
                     )
                 })?,
             };
-            mesh.edit_vertices(|point| {
-                *point = transform
-                    .apply_point(*point)
-                    .ok_or_else(|| TessellationError::EditRefused(NON_FINITE_POINT.to_string()))?
-                    .get();
-                Ok(())
-            })
-            .map_err(|error| match error {
-                TessellationError::EditRefused(message) => CodecError::NotImplemented(message),
-                error @ TessellationError::Admission { .. } => {
-                    CodecError::malformed(format_args!("invalid transformed tessellation: {error}"))
-                }
-            })
-            .map_err(|error| naming_owner(owner.as_ref(), error))?;
-            if !mesh.vertex_normals().is_empty() || !mesh.per_corner_normals().is_empty() {
-                mesh.edit_normals(|normal| {
-                    *normal = transform
-                        .apply_vector(*normal)
-                        .ok_or_else(|| {
-                            TessellationError::EditRefused(NON_FINITE_DIRECTION.to_string())
-                        })?
-                        .get();
-                    Ok(())
-                })
+            mesh.placed(transform)
                 .map_err(|error| match error {
-                    TessellationError::EditRefused(message) => CodecError::NotImplemented(message),
-                    error @ TessellationError::Admission { .. } => CodecError::malformed(
-                        format_args!("invalid transformed tessellation: {error}"),
-                    ),
+                    MeshPlacementError::Vertex => non_finite_point(),
+                    MeshPlacementError::Normal => non_finite_vector(),
+                    MeshPlacementError::Deflection => CodecError::malformed(error),
                 })
-                .map_err(|error| naming_owner(owner.as_ref(), error))?;
-            }
-        }
+                .map_err(|error| naming_owner(owner.as_ref(), error))
+        };
+        ir.model.tessellations = std::mem::take(&mut ir.model.tessellations)
+            .into_iter()
+            .map(placed)
+            .collect::<Result<_, _>>()?;
     }
     ir.geometry
         .bodies
