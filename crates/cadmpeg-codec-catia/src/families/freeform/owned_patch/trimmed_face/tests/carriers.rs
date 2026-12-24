@@ -101,7 +101,8 @@ fn chamfer_requires_matching_result_kind_and_resolved_support_types() {
 }
 
 /// The stored U of a cylinder is an arc length. A line at a constant height is
-/// an arc about the axis, and the sweep of it is a part of the cylinder.
+/// an arc about the axis, and the sweep of it is a part of the cylinder. The
+/// sweep has the parameter of the line, also over a part of the line.
 #[test]
 fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
     let numbers = |values: &[f64]| {
@@ -120,9 +121,9 @@ fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
     let mut wrapper = vec![0x81, 0x03, 0x0f];
     wrapper.extend(numbers(&[0.0, 2.0]));
     frame(&mut bytes, 0x24, &wrapper);
-    // Record 2 is the line `V = 1` on the surface of record 3.
+    // Record 2 is the line `V = 1` over `0..3` on the surface of record 3.
     let mut line = vec![0x03, 0x02, 0x00];
-    line.extend(numbers(&[1.0, 0.0, 2.0]));
+    line.extend(numbers(&[1.0, 0.0, 3.0]));
     frame(&mut bytes, 0x18, &line);
     // Record 3 is a cylinder of radius 2 about Z.
     let mut cylinder = numbers(&[0.0, 0.0, 0.0]);
