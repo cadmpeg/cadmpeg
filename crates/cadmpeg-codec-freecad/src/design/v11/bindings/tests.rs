@@ -16,7 +16,8 @@ use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 
-const PROFILE: &str = r#"<Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>"#;
+const PROFILE: &str =
+    r#"<Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>"#;
 
 fn number(name: &str, kind: &str, value: f64) -> String {
     format!(
@@ -145,7 +146,12 @@ fn a_flip_reads_the_bound_reversal_for_each_stored_value() {
             "/value/helix/placement/after",
             "parameter",
         ),
-        ("PartDesign::Draft", draft(), "/value/pull/after", "parameter"),
+        (
+            "PartDesign::Draft",
+            draft(),
+            "/value/pull/after",
+            "parameter",
+        ),
         (
             "PartDesign::LinearPattern",
             pattern(),
@@ -153,7 +159,12 @@ fn a_flip_reads_the_bound_reversal_for_each_stored_value() {
             "parameter",
         ),
         // A hole drills against the profile's normal unless it is reversed.
-        ("PartDesign::Hole", hole(), "/value/direction/after", "negated"),
+        (
+            "PartDesign::Hole",
+            hole(),
+            "/value/direction/after",
+            "negated",
+        ),
     ] {
         for reversed in [false, true] {
             let properties = properties.clone() + &bound("Reversed", reversed);
