@@ -67,7 +67,12 @@
 //! the history its parameter scope binds if that history is one of them, and
 //! a history that the walk stands at that state in takes precedence over one
 //! across a forward gap. A loss names each state so placed. An item whose
-//! preceding state id is its state id changes no state of its history.
+//! preceding state id is its state id changes no state of its history. The
+//! `Remove` of a component, a mesh import, and the context of a derive that
+//! links no scope store no state id and move no occurrence: where they lie in
+//! no gap, the evaluation of each holds the state that each history has at it,
+//! under the same loss as that of an item that moves occurrences. A loss names
+//! each `Remove`, as every state takes the current occurrence membership.
 //! Another item whose state the walk does not place has no evaluation, and
 //! a loss names it and the assumption that it commits no state. The walk
 //! stops a history where the stored states of its items do not meet, with
@@ -132,6 +137,7 @@ use crate::history::stored_states::{self, Blob, Read, Want};
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
+use crate::records::feature::derived_base;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
 use super::records::Records;
@@ -796,6 +802,15 @@ pub(super) enum Role {
     /// The bodies that it moves, or the occurrences where it stores no
     /// state id.
     Move,
+    /// The existence of an occurrence: the `Remove` of a component. Its ASM
+    /// history state is null.
+    Removal,
+    /// Neither an ASM history nor an occurrence, where the item stores no
+    /// state id: a mesh import.
+    Outside,
+    /// Nothing where the tail of the item links no scope, and what the linked
+    /// scope changes where it links one: the context of a derive.
+    Context,
     /// The bodies that it deletes: a `RemoveBody`. Its scope tail can store
     /// no state id although the history of the deleted bodies stores the
     /// state after it.
@@ -803,24 +818,30 @@ pub(super) enum Role {
 }
 
 impl Role {
-    /// The role of an item whose scope tail stores a state id when `stored`
-    /// holds.
-    fn settled(self, stored: bool) -> Self {
-        match self {
-            Role::Frame if stored => Role::Geometry,
-            Role::Frame => Role::Inert,
+    /// The role of an item, where `stored` says whether its tail stores a
+    /// state id, and is `None` where the item has no read tail.
+    fn settled(self, stored: Option<bool>) -> Self {
+        match (self, stored) {
+            (Role::Frame, Some(true)) | (Role::Context, None) => Role::Geometry,
+            (Role::Frame, _) => Role::Inert,
+            (Role::Context, Some(_)) => Role::Outside,
             _ => self,
         }
     }
 
-    /// An item of this role whose state lies at `kind` moves, creates, or
-    /// re-owns occurrences, and stores no history state of that change.
+    /// An item of this role whose state lies at `kind` changes occurrences or
+    /// records outside the ASM histories, and stores no history state of that
+    /// change.
     fn moves(self, kind: &Kind) -> bool {
         self == Role::Assembly
-            || self == Role::Move && *kind == Kind::NoState
+            || matches!(self, Role::Move | Role::Removal | Role::Outside) && *kind == Kind::NoState
             || matches!(kind, Kind::Owned { .. })
     }
 }
+
+/// The type of the `Remove` of a component. The native kind of an item with no
+/// parameter scope is its record type.
+const COMPONENT_REMOVE_TYPE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
 
 /// What the operation `operation` of a v11 timeline item changes.
 fn role(operation: &FeatureOperation) -> Role {
@@ -836,6 +857,11 @@ fn role(operation: &FeatureOperation) -> Role {
         | FeatureOperation::MirrorComponents(_) => Role::Assembly,
         FeatureOperation::TransformBodies(_) => Role::Move,
         FeatureOperation::DeleteBodies(_) => Role::Delete,
+        FeatureOperation::Stored {
+            bodies: Some(bodies),
+            tessellations,
+            ..
+        } if bodies.is_empty() && !tessellations.is_empty() => Role::Outside,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
@@ -859,6 +885,11 @@ fn role(operation: &FeatureOperation) -> Role {
                 | "Position"
                 | "GeometricRelationship",
             ) => Role::Assembly,
+            Some("Base Mesh Feature") => Role::Outside,
+            Some(kind) if kind.eq_ignore_ascii_case(COMPONENT_REMOVE_TYPE) => Role::Removal,
+            Some(kind) if kind.eq_ignore_ascii_case(derived_base::CONTEXT_TYPE_GUID) => {
+                Role::Context
+            }
             _ => Role::Geometry,
         },
         _ => Role::Geometry,
@@ -907,7 +938,9 @@ pub(super) fn eligibility(
 /// Whether the feature `feature` places occurrences and creates each of them:
 /// none is in `placed`, which holds those that the earlier features of the
 /// timeline place and takes those of this one. An insert that keeps members
-/// it does not join to occurrences does not state all that it creates.
+/// it does not join to occurrences does not state all that it creates. The
+/// `Remove` of a component, a derive context, and a mesh import place none and
+/// move none.
 fn creates<'a>(
     ir: &'a CadIr,
     feature: &FeatureId,
@@ -926,7 +959,10 @@ fn creates<'a>(
             }
             created && set.native_options.is_empty()
         }
-        _ => false,
+        operation => matches!(
+            role(operation),
+            Role::Removal | Role::Outside | Role::Context
+        ),
     }
 }
 
@@ -959,7 +995,8 @@ struct Entry<'a> {
     /// Whose state `kind` gives.
     state_of: StateOf,
     /// The item does no more to occurrences than to create those that it
-    /// places (§6.7, Existence): a state before it holds none of them.
+    /// places (§6.7, Existence): a state before it holds none of them. An item
+    /// that removes an occurrence, or changes none, moves none either.
     creates: bool,
 }
 
@@ -1317,7 +1354,10 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
 /// where the state before a later item of it is below the state of an earlier
 /// one, or is none. Where a stopped history stores the state id of an item,
 /// the item takes another history only where the walk stands at that state
-/// there. Returns each item so bound, by index, with why.
+/// there. An item with no scope tail that lies in no gap, and that removes an
+/// occurrence or changes no history, stores no state id. Several items with no
+/// scope tail in one gap keep it: one of them can store the state of the gap.
+/// Returns each item so bound, by index, with why.
 fn resolve(
     entries: &mut [Entry<'_>],
     heads: &[Option<i64>],
@@ -1342,6 +1382,7 @@ fn resolve(
     let mut later = vec![None::<usize>; heads.len()];
     let mut stopped = BTreeSet::new();
     let mut placed = BTreeSet::new();
+    let mut contending = BTreeSet::new();
     let mut out = Vec::new();
     for index in (0..entries.len()).rev() {
         let entry = &entries[index];
@@ -1446,6 +1487,9 @@ fn resolve(
                     .copied()
                     .filter(|found| !placed.contains(found))
                     .collect::<Vec<_>>();
+                if open.len() > 1 && at[history].is_some_and(|gap| gap > state) {
+                    contending.extend(open.iter().copied());
+                }
                 match (at[history], open.as_slice(), later[history]) {
                     (Some(gap), [one], _) if gap > state => {
                         let stream = histories[history].blob.stream;
@@ -1492,6 +1536,15 @@ fn resolve(
             at[history] = previous;
             tailless[history].clear();
             later[history] = Some(index);
+        }
+    }
+    for (index, entry) in entries.iter_mut().enumerate() {
+        if entry.kind == Kind::Tailless
+            && matches!(entry.role, Role::Removal | Role::Outside)
+            && !contending.contains(&index)
+        {
+            entry.kind = Kind::NoState;
+            entry.moves = Moves::of(entry.role, &entry.kind, !histories.is_empty());
         }
     }
     out
@@ -2149,6 +2202,26 @@ fn holding(
     (!features.is_empty()).then(|| {
         F3dLossCode::HistoryStateHeld.note(format!(
             "scope {definition}: features {} store no history state: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
+            join(features)
+        ))
+    })
+}
+
+/// The loss of the items of `entries` that remove an occurrence, if any, where
+/// `emitted` states a state: each state takes the current occurrences.
+fn removals_unread(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    emitted: &[Planned],
+) -> Option<LossNote> {
+    let features = entries
+        .iter()
+        .filter(|entry| entry.role == Role::Removal && !entry.stateless)
+        .map(|entry| entry.feature.as_str())
+        .collect::<BTreeSet<_>>();
+    (!features.is_empty() && !emitted.is_empty()).then(|| {
+        F3dLossCode::HistoryStatePosesAssumed.note(format!(
+            "scope {definition}: features {} each remove an occurrence of a component: every state takes the current occurrence membership, so no state shows the item at which a removed occurrence leaves.",
             join(features)
         ))
     })
@@ -3300,6 +3373,11 @@ impl<'r> Reader<'r, '_> {
         ));
         self.losses
             .extend(holding(&scope.definition, &entries, &planned[..emitted]));
+        self.losses.extend(removals_unread(
+            &scope.definition,
+            &entries,
+            &planned[..emitted],
+        ));
         for (index, start) in starts.iter().enumerate().rev() {
             let Some(states) = earlier_states(
                 &entries,
@@ -3350,7 +3428,8 @@ impl<'r> Reader<'r, '_> {
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
-        let role = role.settled(tail.is_some_and(|tail| tail.state.is_some()));
+        let context = role == Role::Context;
+        let role = role.settled(tail.map(|tail| tail.state.is_some()));
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
@@ -3361,6 +3440,7 @@ impl<'r> Reader<'r, '_> {
             }
             None if matches!(role, Role::Assembly | Role::Inert) => Kind::NoState,
             None => Kind::Tailless,
+            Some((_, None)) if context => Kind::Tailless,
             Some((_, None)) => Kind::NoState,
             Some((tail, Some(state))) if tail.flags.is_some_and(|flags| flags.no_result) => {
                 Kind::Unresolved(format!(
