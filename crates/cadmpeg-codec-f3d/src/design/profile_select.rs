@@ -2124,7 +2124,8 @@ fn resolve_entity_selection_profile(
 }
 
 /// Whether a member of the profile group `group` is a selection of Sketch
-/// curves. Such a group selects no body face.
+/// curves. The tracking identities of the Extrude name no face for such a
+/// group.
 fn selects_sketch_curves(
     group: &DesignConstructionOperandGroup,
     profile_curves: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
