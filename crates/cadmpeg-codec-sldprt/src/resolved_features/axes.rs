@@ -29,7 +29,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
@@ -1721,37 +1721,17 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
     let mut axes = surfaces
         .iter()
         .filter_map(|surface| match &surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => Some((
-                cylinder_surface.origin().get(),
-                *cylinder_surface.frame().axis(),
-            )),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-                Some((cone_surface.origin().get(), *cone_surface.frame().axis()))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-                Some((torus_surface.center().get(), *torus_surface.frame().axis()))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_)) => None,
+            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
             SurfaceGeometry::Procedural { .. } => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
-        });
+        })
+        .map(|(origin, direction)| (origin.get(), direction));
     let (origin, mut direction) = axes.next()?;
     let second = axes.next()?;
-    for (candidate_origin, candidate_direction) in std::iter::once(second).chain(axes) {
-        let origin_delta = Vector3::new(
-            candidate_origin.x - origin.x,
-            candidate_origin.y - origin.y,
-            candidate_origin.z - origin.z,
-        );
-        let direction_cross = direction.as_raw().cross(*candidate_direction.as_raw());
-        let line_offset = origin_delta.cross(*direction.as_raw());
-        if direction_cross.norm() > DIRECTION_TOLERANCE || line_offset.norm() > LINE_TOLERANCE {
-            return None;
-        }
+    if !std::iter::once(second).chain(axes).all(|axis| {
+        parallel::lines((origin, direction), axis, DIRECTION_TOLERANCE)
+            .is_some_and(|(_, distance)| distance <= LINE_TOLERANCE)
+    }) {
+        return None;
     }
     let raw = *direction.as_raw();
     if raw.x < -DIRECTION_TOLERANCE

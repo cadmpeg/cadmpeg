@@ -14,8 +14,10 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{model_point, sketch_frame};
@@ -159,12 +161,12 @@ fn native_options(profiles: &[u32], sketches: &[&Sketch]) -> Option<NativeOption
 
 /// Whether two frames lie on one plane with one normal direction.
 fn same_plane(base: &FrameValue, other: &FrameValue) -> bool {
-    let (normal, turned) = (Vector3::from(base.z_axis), Vector3::from(other.z_axis));
-    let (from, to) = (base.origin.get(), other.origin.get());
-    let between = Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z);
-    normal.dot(turned) > 0.0
-        && normal.cross(turned).norm() <= EPS_PARALLEL_SINE
-        && normal.dot(between).abs() <= EPS_COPLANAR_MM
+    parallel::planes(
+        (base.origin.get(), base.z_axis),
+        (other.origin.get(), other.z_axis),
+        EPS_PARALLEL_SINE,
+    )
+    .is_some_and(|(sense, distance)| sense == Sense::Forward && distance.abs() <= EPS_COPLANAR_MM)
 }
 
 /// `curve` of the frame `from` in the coordinates of the frame `to`, which

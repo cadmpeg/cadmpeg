@@ -76,6 +76,10 @@ fn feature_family_tokens_select_canonical_families() {
     assert_eq!(family("SpirePrimitive"), Some(DesignFeatureFamily::Coil));
     assert_eq!(family("Hem"), Some(DesignFeatureFamily::SheetMetalHem));
     assert_eq!(family("Bend"), Some(DesignFeatureFamily::SheetMetalBend));
+    assert_eq!(
+        family("ConvertToSheetMetal"),
+        Some(DesignFeatureFamily::SheetMetalConvert)
+    );
     assert!(
         crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
             &DesignFeatureKind::Hem

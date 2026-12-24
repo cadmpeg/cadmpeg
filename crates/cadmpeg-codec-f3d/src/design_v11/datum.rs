@@ -10,21 +10,23 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    ConstructionInput, PlaneValue, Relation, ScalarDimension, Subject,
+    ConstructionInput, InputReference, PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::Tolerances;
 
 use super::body::{self, Source};
 use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
+use crate::records::feature::datum_input::DesignDatumInput;
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use crate::records::feature::work_geometry::{
@@ -44,8 +46,11 @@ fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperati
 }
 
 /// The frame of a work plane in model space.
-pub(super) fn work_plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
-    Frame::from(scope.work_plane_transform()?).plane()
+pub(super) fn work_plane(
+    scope: &DesignParameterScope,
+    tolerances: &Tolerances,
+) -> Option<PlaneValue> {
+    Frame::from(scope.work_plane_transform()?).plane(tolerances)
 }
 
 /// A joint origin: its solved frame and the record that constructs it, whose
@@ -57,7 +62,8 @@ pub(super) fn joint_origin(
 ) -> Option<FeatureOperation> {
     let Source { feature, scope, .. } = source;
     let Some((stored, resolved)) = stored.and_then(|stored| {
-        let frame = Frame::from(stored.joint_origin_transform).coordinate_system()?;
+        let frame = Frame::from(stored.joint_origin_transform)
+            .coordinate_system(&source.read.tolerances)?;
         Some((stored, frame))
     }) else {
         losses.push(F3dLossCode::CoordinateSystemFrameUnresolved.note(format!(
@@ -79,10 +85,19 @@ pub(super) fn joint_origin(
             ))
         })
         .collect::<NativeOptions>();
-    let reference = stored.reference.as_ref().and_then(|reference| {
-        let pick = source.read.pick(scope, reference.joint_origin_reference);
-        selections::selection(vec![pick]).ok()
-    });
+    let picks = if scope.datum_inputs.is_empty() {
+        let construction = stored
+            .reference
+            .as_ref()
+            .map(|reference| source.read.pick(scope, reference.joint_origin_reference));
+        vec![construction]
+    } else {
+        scope
+            .datum_inputs
+            .iter()
+            .map(|input| Some(frame_input(input, source)))
+            .collect()
+    };
     losses.push(F3dLossCode::CoordinateSystemConstructionNative.note(format!(
         "feature {feature} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings"
     )));
@@ -91,11 +106,32 @@ pub(super) fn joint_origin(
             "feature {feature} reads the frame of a carrier with {inputs} inputs by the layout of the carriers with one and two inputs"
         )));
     }
-    let input = body::input(reference.unwrap_or_else(selections::unread), None);
+    let inputs = picks
+        .into_iter()
+        .map(|pick| {
+            let reference = pick
+                .and_then(|pick| selections::selection(vec![pick]).ok())
+                .unwrap_or_else(selections::unread);
+            body::input(reference, None)
+        })
+        .collect();
     Some(datum(
-        DatumElement::Frame(Construction::new(vec![input], Some(resolved))),
+        DatumElement::Frame(Construction::new(inputs, Some(resolved))),
         native_options,
     ))
+}
+
+/// The pick of one input record of a coordinate frame.
+fn frame_input(input: &DesignDatumInput, source: &Source<'_>) -> Picked {
+    sketch_point(input, source).map_or_else(
+        || source.read.pick(source.scope, input.record_index),
+        |target| read::named(target, input.record_index),
+    )
+}
+
+/// The sketch point that a datum input selects.
+fn sketch_point(input: &DesignDatumInput, source: &Source<'_>) -> Option<PickTarget> {
+    source.read.sketch_entity(input.point_native_id.as_deref()?)
 }
 
 /// The input count of the carrier of a `CoordinateSystem` scope, where its
@@ -252,7 +288,8 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         .into_iter()
         .find(|parameter| parameter.id == *id)
         .and_then(evaluated)?;
-    let witness = offset_parent_witness(&work_plane(source.scope)?, value)?;
+    let witness =
+        offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
         None => selections::picked(PickTarget::Native { within: None }),
@@ -369,9 +406,9 @@ fn offset_known_parent(
     {
         return None;
     }
-    let frame = work_plane(source.scope)?;
-    let origin = frame.origin.get();
     let tolerances = source.read.tolerances;
+    let frame = work_plane(source.scope, &tolerances)?;
+    let origin = frame.origin.get();
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let frame_normal = Vector3::from(frame.normal);
     match input_selection {
@@ -413,7 +450,7 @@ fn offset_known_parent(
                     {
                         return None;
                     }
-                    let parent_frame = work_plane(parent_scope)?;
+                    let parent_frame = work_plane(parent_scope, &tolerances)?;
                     let pick = source.read.datum(parent_scope)?;
                     (
                         parent_frame.origin.get(),
@@ -991,13 +1028,13 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
         components[ordinal] = 1.0;
         Vector3::new(components[0], components[1], components[2])
     };
-    let Some(frame) = work_plane(source.scope) else {
+    let tolerances = source.read.tolerances;
+    let Some(frame) = work_plane(source.scope, &tolerances) else {
         return Turn::Contradicted;
     };
     let (turn, canonical) = (unit(axis), unit(normal));
     let normal = Vector3::from(frame.normal);
     let origin = frame.origin.get();
-    let tolerances = source.read.tolerances;
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let holds_axis = normal.dot(turn).abs() <= angular.portable_sin()
         && Vector3::new(origin.x, origin.y, origin.z).dot(normal).abs() <= linear;
@@ -1297,7 +1334,7 @@ fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str
 /// is unread.
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
-    let resolved = work_plane(scope);
+    let resolved = work_plane(scope, &source.read.tolerances);
     if resolved.is_none() && scope.work_plane_construction().is_none() {
         return None;
     }
@@ -1399,14 +1436,49 @@ pub(super) fn axis(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
-    let axis = axis::read(ctx, source.scope, &mut source.assumed)?;
+    let mut axis = axis::read(ctx, source.scope, &mut source.assumed)?;
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
+    }
+    for input in &mut axis.inputs {
+        name_sketch_point(input, source);
     }
     Ok(Some(datum(
         DatumElement::Axis(Construction::new(axis.inputs, axis.line)),
         axis.native_options,
     )))
+}
+
+/// Name the sketch point that the record of an axis input selects.
+fn name_sketch_point(input: &mut ConstructionInput, source: &Source<'_>) {
+    let Some(InputReference::Picks(selection)) = &mut input.reference else {
+        return;
+    };
+    let Picks::Named(members) = &mut selection.picks else {
+        return;
+    };
+    let [pick] = members.as_slice() else {
+        return;
+    };
+    let Some(NativeNameValue::Integers(record)) = pick.native.as_ref().map(|name| &name.value)
+    else {
+        return;
+    };
+    let target = source
+        .scope
+        .datum_inputs
+        .iter()
+        .find(|held| record.as_slice() == [i64::from(held.record_index)])
+        .and_then(|held| sketch_point(held, source));
+    if let Some(target) = target {
+        let named = Picked {
+            target,
+            ..pick.clone()
+        };
+        if let Ok(named) = Members::new(vec![named]) {
+            *members = named;
+        }
+    }
 }
 
 /// A work point: its stored position and the references of its rule.

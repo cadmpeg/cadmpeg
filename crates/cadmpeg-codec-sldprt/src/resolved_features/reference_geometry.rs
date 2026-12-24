@@ -24,6 +24,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -3225,27 +3226,7 @@ fn constraint_midplane_frame(
             if (squared_norm - 1.0).abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
                 return None;
             }
-            let reference = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs()
-            {
-                Vector3::new(1.0, 0.0, 0.0)
-            } else if normal.y.abs() <= normal.z.abs() {
-                Vector3::new(0.0, 1.0, 0.0)
-            } else {
-                Vector3::new(0.0, 0.0, 1.0)
-            };
-            let projection =
-                reference.x * normal.x + reference.y * normal.y + reference.z * normal.z;
-            let u_axis = Vector3::new(
-                reference.x - projection * normal.x,
-                reference.y - projection * normal.y,
-                reference.z - projection * normal.z,
-            );
-            let u_length = (u_axis.x * u_axis.x + u_axis.y * u_axis.y + u_axis.z * u_axis.z).sqrt();
-            let u_axis = Vector3::new(
-                u_axis.x / u_length,
-                u_axis.y / u_length,
-                u_axis.z / u_length,
-            );
+            let u_axis = *UnitVector3::new(normal)?.derived_reference().as_raw();
             Some((
                 Point3::new(
                     normal.x * distance * NATIVE_TO_IR,

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{
-    AnyConstruction, InputRole, PlaneValue, PostStep, Relation, ScalarDimension, Subject,
+    AnyConstruction, InputRole, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
@@ -21,10 +21,9 @@ use crate::design::pattern::{
 };
 
 use super::{
-    across, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
-    DesignParameter, Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode,
-    InputReference, Length, LossNote, Members, NativeOption, NativeOptions, PickTarget, Picks,
-    Selection, Stating,
+    kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput, DesignParameter,
+    Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode, InputReference, Length,
+    LossNote, Members, NativeOption, NativeOptions, PickTarget, Picks, Selection, Stating,
 };
 
 /// Slack on a stored full turn, for an angle a unit conversion rounds.
@@ -197,29 +196,17 @@ impl Layout<'_> {
                 CompositeStage::Linear(self.linear(first, Some(second))?)
             }
             ReadStage::Polar(read) => CompositeStage::Circular(self.polar(read)?),
-            ReadStage::Mirror { reference, plane } => {
-                let resolved = plane.and_then(|(origin, normal)| {
-                    Some(PlaneValue {
-                        origin,
-                        normal,
-                        x_axis: across(normal)?,
-                    })
-                });
-                if plane.is_some() && resolved.is_none() {
-                    self.dropped.push("mirror plane frame");
-                }
-                CompositeStage::Mirror(MirrorLayout {
-                    plane: Construction {
-                        inputs: vec![self.input(Some(reference))],
-                        after: Vec::new(),
-                        solution: None,
-                        mode: None,
-                        resolved,
-                        resolved_in: BTreeMap::new(),
-                    },
-                    stitch_tolerance: None,
-                })
-            }
+            ReadStage::Mirror { reference, plane } => CompositeStage::Mirror(MirrorLayout {
+                plane: Construction {
+                    inputs: vec![self.input(Some(reference))],
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: plane.map(|(origin, normal)| super::plane(origin, normal)),
+                    resolved_in: BTreeMap::new(),
+                },
+                stitch_tolerance: None,
+            }),
             ReadStage::Scale { factor, count } => CompositeStage::Scale(ScaleLayout {
                 factor: Some(self.dimension("Factor", *factor, factor.get())),
                 count: Some(self.dimension("Occurrences", *count, f64::from(*count))),

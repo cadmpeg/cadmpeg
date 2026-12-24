@@ -416,7 +416,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
     let (pick, resolved) = match plane {
         Some(plane) => {
-            let resolved = super::datum::work_plane(plane);
+            let resolved = super::datum::work_plane(plane, &source.read.tolerances);
             if resolved.is_some()
                 && stored.plane_scope_record_index.is_none()
                 && stored.construction_plane_scope.is_none()
