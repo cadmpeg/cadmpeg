@@ -14,7 +14,6 @@ fn rational_edge_bound(
     use cadmpeg_ir::ids::{CurveId, EdgeId};
     use cadmpeg_ir::scalar::NonZeroReal;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-    use std::collections::HashMap;
 
     let points = [
         (Point3::new(0.0, 0.0, 0.0), 1.0),
@@ -46,8 +45,8 @@ fn rational_edge_bound(
         ends: None,
         tolerance: None,
     };
-    let curves = HashMap::from([(&curve.id, Some(&curve))]);
-    super::edge_envelope(&edge, &curves, &mut HashMap::new(), None)
+    let curves = super::FastMap::from_iter([(&curve.id, Some(&curve))]);
+    super::edge_envelope(&edge, &curves, &mut super::FastMap::default(), None)
 }
 
 #[test]

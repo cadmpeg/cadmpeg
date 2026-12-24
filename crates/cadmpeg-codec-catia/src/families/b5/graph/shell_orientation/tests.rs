@@ -2,10 +2,12 @@ use crate::layout::b5_plane_payload;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::super::object_stream_frames;
 use super::super::B5Record;
-use super::from_records;
+use super::{chart_senses, from_records};
 
 fn record(class: u8, object_id: u32, payload: Vec<u8>) -> B5Record {
     B5Record {
@@ -109,4 +111,29 @@ fn duplicate_or_wrong_class_reference_abstains() {
     let mut records = complete_owner();
     records[2].class = 0x60;
     assert!(from_records(&records, &BTreeSet::from([20, 21])).is_none());
+}
+
+/// One `b5 03 61` frame that gives each of two faces a signed member.
+fn roster_frame(object_id: u8, faces: [u8; 2], members: [i16; 2]) -> Vec<u8> {
+    let mut payload = vec![0x82, 0x80 + faces[0], 0x80 + faces[1], 0x82, 0x05];
+    payload.extend(members.into_iter().flat_map(i16::to_le_bytes));
+    payload.push(0x03);
+    let mut frame = vec![0xb5, 0x03, 0x61, 10, object_id, 0, 0, 0];
+    frame.extend(payload);
+    frame
+}
+
+#[test]
+fn a_signed_member_states_the_sense_of_its_face_unless_two_rosters_disagree() {
+    let mut bytes = roster_frame(12, [20, 21], [-1, 1]);
+    bytes.extend(roster_frame(13, [21, 22], [-1, -1]));
+    let frames = object_stream_frames(&bytes).collect::<Vec<_>>();
+    let senses = chart_senses(&bytes, &frames);
+    assert_eq!(senses.len(), 2);
+    assert_eq!(senses[&20], Sense::Forward);
+    assert_eq!(senses[&22], Sense::Forward);
+
+    let bytes = roster_frame(12, [20, 21], [-1, 1]);
+    let senses = chart_senses(&bytes, &object_stream_frames(&bytes).collect::<Vec<_>>());
+    assert_eq!(senses[&21], Sense::Reversed);
 }

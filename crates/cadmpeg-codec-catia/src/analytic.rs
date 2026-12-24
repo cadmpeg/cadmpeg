@@ -45,6 +45,25 @@ pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2])
         && (range_midpoint - domain_midpoint).abs() <= TOLERANCE
 }
 
+/// Validate an active tube-angle interval of a torus and its chart domain. A
+/// tube that crosses the axis has the arc outside the axis as its domain.
+pub(crate) fn torus_tube_range_is_valid(
+    [major_radius, minor_radius]: [f64; 2],
+    range: [f64; 2],
+    domain: [f64; 2],
+) -> bool {
+    const TOLERANCE: f64 = 1.0e-12;
+    if minor_radius <= major_radius {
+        return periodic_angular_range_is_valid(range, domain);
+    }
+    let limit = (-major_radius / minor_radius).acos();
+    range[0] < range[1]
+        && range[0] >= domain[0] - TOLERANCE
+        && range[1] <= domain[1] + TOLERANCE
+        && (domain[0] + limit).abs() <= TOLERANCE
+        && (domain[1] - limit).abs() <= TOLERANCE
+}
+
 /// Validate the active azimuth and latitude intervals of a sphere chart.
 pub(crate) fn sphere_angular_ranges_are_valid(
     azimuth_range: [f64; 2],
@@ -95,10 +114,10 @@ pub(crate) fn cylinder_uvr(
 /// angle is the complement of the half-angle: `half_angle = π/2 − stored`.
 ///
 /// Returns the built [`SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone)`]
-/// with the positive radius and acute positive half-angle admitted by both families.
+/// with the nonnegative radius and acute positive half-angle of the shared layout.
 pub(crate) fn cone_ozra(
     c: &mut Cursor,
-) -> Option<(SurfaceGeometry, PositiveLength, PositiveAngle)> {
+) -> Option<(SurfaceGeometry, NonNegativeLength, PositiveAngle)> {
     let origin = c.point3()?;
     let ref_direction = c.unit3()?;
     c.skip(24)?;
@@ -107,7 +126,7 @@ pub(crate) fn cone_ozra(
     let radius = c.f64()?;
     let half_angle = std::f64::consts::FRAC_PI_2 - stored_angle.get();
     let frame = OrthonormalFrame3::from_units(axis, ref_direction)?;
-    let radius = PositiveLength::new(radius.get())?;
+    let radius = NonNegativeLength::new(radius.get())?;
     let half_angle = PositiveAngle::new(half_angle)?;
     if half_angle.get() >= std::f64::consts::FRAC_PI_2 {
         return None;
@@ -117,7 +136,7 @@ pub(crate) fn cone_ozra(
             cadmpeg_ir::geometry::analytic::ConeSurface::new(
                 origin,
                 frame,
-                NonNegativeLength::from(radius),
+                radius,
                 PositiveReal::ONE,
                 half_angle.into(),
             ),
