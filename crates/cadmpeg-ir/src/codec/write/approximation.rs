@@ -15,7 +15,7 @@ use crate::eval::{
     spine_rolling_ball_domain, EvaluationFailure, SmoothChart,
 };
 use crate::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+    bezier::cubic_through, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -2690,14 +2690,11 @@ fn blend(points: [Point3; 4], weights: [f64; 4]) -> Point3 {
 /// poles of the cubic that interpolates them.
 fn controls(points: &mut [Point3]) {
     let mut start = 0;
-    while let Some(&[p0, p1, p2, p3]) = points.get(start..start + 4) {
-        let p = [p0, p1, p2, p3];
-        if let Some(slot) = points.get_mut(start + 1) {
-            *slot = blend(p, [-5.0 / 6.0, 3.0, -1.5, 1.0 / 3.0]);
-        }
-        if let Some(slot) = points.get_mut(start + 2) {
-            *slot = blend(p, [1.0 / 3.0, -1.5, 3.0, -5.0 / 6.0]);
-        }
+    while let Some([first, second, third, last]) = points.get_mut(start..start + 4) {
+        let samples = [*first, *second, *third, *last].map(|point| [point.x, point.y, point.z]);
+        let [_, second_pole, third_pole, _] = cubic_through(samples);
+        *second = Point3::from(second_pole);
+        *third = Point3::from(third_pole);
         start += 3;
     }
 }

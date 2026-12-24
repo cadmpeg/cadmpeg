@@ -45,6 +45,7 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+mod bezier;
 mod owned_patch;
 mod parameter_cache;
 pub(crate) mod rolling_ball_patch;

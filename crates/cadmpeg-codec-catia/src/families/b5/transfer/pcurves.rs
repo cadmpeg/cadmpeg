@@ -7,14 +7,15 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, HelixNurbsError};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{reflected_knots, Point2, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -25,7 +26,6 @@ use super::super::graph::{
 use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
-use crate::analytic::signed_reference_frame;
 use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
@@ -613,6 +613,12 @@ fn lifted_spline(pcurve: &B5Pcurve, lift: impl Fn([f64; 2]) -> [f64; 3]) -> Opti
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
 }
 
+/// The model curve of a pcurve that lies in a plane or keeps one parameter of a
+/// cylinder, a cone, a torus or a spline surface constant.
+///
+/// A pcurve on a sphere has none: the great circles of that surface have their
+/// own route, and a circle beside another carrier of the same edge would drop
+/// both.
 pub(super) fn lifted_curve_geometry(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
@@ -638,158 +644,76 @@ pub(super) fn lifted_curve_geometry(
             .map(SolvedCurveGeometry::Nurbs)
             .map(CurveGeometry::Solved));
     }
-    Ok((|| -> Option<CurveGeometry> {
-        match surface {
-            B5Surface::UnresolvedNurbs { .. }
-            | B5Surface::Unknown { .. }
-            | B5Surface::RollingBall { .. }
-            | B5Surface::Sphere { .. }
-            | B5Surface::Nurbs(_) => None,
-            B5Surface::Plane { .. } => None,
-            B5Surface::Cylinder {
-                origin,
-                frame,
-                radius,
-                angular_scale,
-                ..
-            } if constant_coordinate(&pcurve.control_points, 0).is_some() => {
-                let first = pcurve.control_points.first()?;
-                let line_origin = cylinder_point(
-                    coordinates(*origin),
-                    components(frame.reference()),
-                    components(frame.axis()),
-                    radius.get(),
-                    angular_scale.get(),
-                    first.get(),
-                );
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::new(
-                        FinitePoint3::new(point3(line_origin))?,
-                        *frame.axis(),
-                    ),
-                )))
-            }
-            B5Surface::Cone {
-                origin,
-                frame,
-                direction_y,
-                radial_angle,
-                angular_scale,
-                reference_radius,
-                ..
-            } if constant_coordinate(&pcurve.control_points, 0).is_some() => {
-                let [u, _] = pcurve.control_points.first()?.get();
-                let angle = u / angular_scale.get();
-                let radial = add(
-                    scale(components(frame.reference()), angle.cos()),
-                    scale(components(direction_y), angle.sin()),
-                );
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::new(
-                        FinitePoint3::new(point3(add(
-                            coordinates(*origin),
-                            scale(radial, reference_radius.get()),
-                        )))?,
-                        UnitVector3::new(vector(add(
-                            scale(components(frame.axis()), radial_angle.get().sin()),
-                            scale(radial, radial_angle.get().cos()),
-                        )))?,
-                    ),
-                )))
-            }
-            B5Surface::Torus {
-                center,
-                frame,
-                direction_y,
-                major_radius,
-                minor_radius,
-                major_scale,
-                ..
-            } if constant_coordinate(&pcurve.control_points, 0).is_some() => {
-                let u = pcurve.control_points.first()?[0];
-                let angle = u / major_scale.get();
-                let radial = add(
-                    scale(components(frame.reference()), angle.cos()),
-                    scale(direction_y.get(), angle.sin()),
-                );
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        point3(add(coordinates(*center), scale(radial, major_radius.get()))),
-                        vector(
-                            Vector3::from(radial)
-                                .cross(Vector3::from(components(frame.axis())))
-                                .into(),
-                        ),
-                        vector(radial),
-                        minor_radius.get(),
-                    )
-                    .ok()?,
-                )))
-            }
-            B5Surface::Torus {
-                center,
-                frame,
-                major_radius,
-                minor_radius,
-                minor_scale,
-                ..
-            } => {
-                let v = constant_coordinate(&pcurve.control_points, 1)?;
-                let angle = v / minor_scale.get();
-                let signed_radius = major_radius.get() + minor_radius.get() * angle.cos();
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                        FinitePoint3::new(point3(add(
-                            coordinates(*center),
-                            scale(components(frame.axis()), minor_radius.get() * angle.sin()),
-                        )))?,
-                        signed_reference_frame(*frame, signed_radius),
-                        PositiveLength::new(signed_radius.abs())?,
-                    ),
-                )))
-            }
-            B5Surface::Cone {
-                origin,
-                frame,
-                radial_angle,
-                reference_radius,
-                slant_shift,
-                ..
-            } => {
-                let slant = constant_coordinate(&pcurve.control_points, 1)? - slant_shift.get();
-                let radius = reference_radius.get() + slant * radial_angle.get().cos();
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                        FinitePoint3::new(point3(add(
-                            coordinates(*origin),
-                            scale(components(frame.axis()), slant * radial_angle.get().sin()),
-                        )))?,
-                        signed_reference_frame(*frame, radius),
-                        PositiveLength::new(radius.abs())?,
-                    ),
-                )))
-            }
-            B5Surface::Cylinder {
-                origin,
-                frame,
-                radius,
-                ..
-            } => {
-                let v = constant_coordinate(&pcurve.control_points, 1)?;
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                        FinitePoint3::new(point3(add(
-                            coordinates(*origin),
-                            scale(components(frame.axis()), v),
-                        )))?,
-                        *frame,
-                        *radius,
-                    ),
-                )))
-            }
-            B5Surface::Revolution { .. } => None,
+    Ok(revolved_isocurve(pcurve, surface).map(CurveGeometry::Solved))
+}
+
+/// The line or circle of a pcurve that keeps one parameter of a cylinder, a cone
+/// or a torus constant.
+fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCurveGeometry> {
+    let first = pcurve.control_points.first()?.get();
+    let fixed = if constant_coordinate(&pcurve.control_points, 0).is_some() {
+        SurfaceParameterAxis::U
+    } else {
+        constant_coordinate(&pcurve.control_points, 1)?;
+        SurfaceParameterAxis::V
+    };
+    let Point2 { u, v } = neutral_pcurve_point(first, surface, None);
+    // A line of a cylinder starts at the first pole, and a line of a cone at the
+    // section that states its radius.
+    let (form, v, line_start) = match surface {
+        B5Surface::Cylinder {
+            origin,
+            frame,
+            radius,
+            ..
+        } => (
+            RevolvedForm::from(&CylinderSurface::new(*origin, *frame, *radius)),
+            v,
+            v,
+        ),
+        // The neutral carrier of a cone starts at the active interval and can
+        // be absent. The section that states the radius always exists.
+        B5Surface::Cone {
+            origin,
+            frame,
+            radial_angle,
+            reference_radius,
+            slant_shift,
+            ..
+        } => {
+            let (sine, cosine) = radial_angle.get().sin_cos();
+            let profile = RevolvedProfile::Ruled {
+                radius: reference_radius.get(),
+                slope: cosine / sine,
+                ratio: 1.0,
+            };
+            let height = (first[1] - slant_shift.get()) * sine;
+            (RevolvedForm::new(*origin, frame, profile), height, 0.0)
         }
-    })())
+        B5Surface::Torus {
+            center,
+            frame,
+            major_radius,
+            minor_radius,
+            ..
+        } => {
+            let torus = TorusSurface::new(*center, *frame, *major_radius, (*minor_radius).into());
+            (RevolvedForm::from(&torus), v, 0.0)
+        }
+        B5Surface::Plane { .. }
+        | B5Surface::Sphere { .. }
+        | B5Surface::Nurbs(_)
+        | B5Surface::UnresolvedNurbs { .. }
+        | B5Surface::Unknown { .. }
+        | B5Surface::RollingBall { .. }
+        | B5Surface::Revolution { .. } => return None,
+    };
+    let at = match fixed {
+        SurfaceParameterAxis::U => u,
+        SurfaceParameterAxis::V => v,
+    };
+    let curve = form.isoline(fixed, at)?.curve(line_start)?;
+    Some(curve.geometry)
 }
 
 pub(super) fn nurbs_isocurve(
@@ -798,7 +722,6 @@ pub(super) fn nurbs_isocurve(
     surface: &NurbsSurface,
     arcs: &ArcChart,
 ) -> Result<Option<NurbsCurve>, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
     let fixed = if let Some(u) = constant_coordinate(&pcurve.control_points, 0) {
         (SurfaceParameterAxis::U, arcs.point(Point2::new(u, 0.0)).u)
     } else if let Some(v) = constant_coordinate(&pcurve.control_points, 1) {

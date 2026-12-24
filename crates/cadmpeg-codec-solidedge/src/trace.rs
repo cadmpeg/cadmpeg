@@ -17,8 +17,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use crate::chart::Chart;
 use crate::geometry::{self, Nodes};
 
-/// Alternating projections applied to one point before the point counts as
-/// off the intersection.
+/// Rounds of projection onto both supports applied to one point before the
+/// point counts as off the intersection.
 // resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
 
@@ -85,6 +85,12 @@ type Seeds = [Option<Point2>; 2];
 
 /// The point on both supports that alternating projection reaches from
 /// `point`, when it does so within `reach` of `point`.
+///
+/// One round shortens the way to the intersection by the squared cosine of the
+/// angle between the supports, and the gap between the two feet by the same
+/// share. The gaps of two rounds therefore state how far the way still goes, so
+/// supports at a small angle take few rounds too. Supports that only touch have
+/// no crossing to solve for, but the rounds end where their gap closes.
 fn snap(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],
@@ -93,6 +99,7 @@ fn snap(
     seeds: &mut Seeds,
 ) -> Result<Option<Point3>, CodecError> {
     let mut current = point;
+    let mut previous: Option<(Point3, f64)> = None;
     for _ in 0..MAX_SNAP_ITERATIONS {
         let Some(first) = project(ctx, supports[0], current, &mut seeds[0])? else {
             return Ok(None);
@@ -100,13 +107,21 @@ fn snap(
         let Some(second) = project(ctx, supports[1], first, &mut seeds[1])? else {
             return Ok(None);
         };
-        current = second;
-        if first.distance(second) <= EPS_SNAP_MM {
-            return Ok((current.distance(point) <= reach).then_some(current));
+        let gap = first.distance(second);
+        if gap <= EPS_SNAP_MM {
+            return Ok((second.distance(point) <= reach).then_some(second));
         }
-        if current.distance(point) > reach {
+        if second.distance(point) > reach {
             return Ok(None);
         }
+        current = previous
+            .filter(|(_, wider)| gap < *wider)
+            .map(|(before, wider)| {
+                second.translated(second.vector_from(before), gap / (wider - gap))
+            })
+            .filter(|crossing| crossing.distance(point) <= reach)
+            .unwrap_or(second);
+        previous = Some((second, gap));
     }
     Ok(None)
 }

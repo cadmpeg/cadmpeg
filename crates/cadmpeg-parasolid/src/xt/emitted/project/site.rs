@@ -9,6 +9,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
+use crate::xt::emitted::blend_fit::FacePoints;
 use crate::xt::emitted::replay_solves::{
     CompactInputKey, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
 };
@@ -350,11 +351,16 @@ pub fn refine_intersection_charts(
                     solved_spines,
                 };
                 let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
+                let boundary = chart.1.pole_rows().raw_points();
+                let points = FacePoints {
+                    vertices: &vertices,
+                    boundary: &boundary,
+                };
                 let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
                 let mut balls = [None, None];
                 for (slot, side) in chart.2.iter().enumerate() {
                     if let Side::Ball(construction) = side {
-                        let Some(ball) = rolling.blend(construction, &vertices, 0, &memo)? else {
+                        let Some(ball) = rolling.blend(construction, points, 0, &memo)? else {
                             return Ok(None);
                         };
                         balls[slot] = Some(ball);
@@ -2620,6 +2626,10 @@ where
             // past each end of the ruling.
             let mut boundary_points = vertices.clone();
             boundary_points.extend_from_slice(&boundary);
+            let points = FacePoints {
+                vertices: &vertices,
+                boundary: &boundary_points,
+            };
             let hidden_patch = |surface: &cadmpeg_ir::ids::SurfaceId| {
                 if surface_edges.contains_key(surface) {
                     return None;
@@ -2668,7 +2678,7 @@ where
                             &support.surface,
                             spine,
                             *signed_radius,
-                            &vertices,
+                            points,
                             adjacent,
                         )?;
                         hidden[slot]
@@ -2729,17 +2739,11 @@ where
                         // ball on the member the blend face meets.
                         sides[slot] = match support {
                             Some(support) => {
-                                match rolling.side(
-                                    &support.surface,
-                                    fit_spine,
-                                    &vertices,
-                                    0,
-                                    &memo,
-                                )? {
+                                match rolling.side(&support.surface, fit_spine, points, 0, &memo)? {
                                     Some(side) => Some(side),
                                     None => match members[slot] {
                                         Some(member) => {
-                                            rolling.side(member, fit_spine, &vertices, 0, &memo)?
+                                            rolling.side(member, fit_spine, points, 0, &memo)?
                                         }
                                         None => None,
                                     },
@@ -2765,7 +2769,7 @@ where
                         fit_spine,
                         [first, second],
                         signed_radius.magnitude().get(),
-                        &vertices,
+                        points,
                         rolling.solved_spines,
                     )? {
                         Ok(fit) => {
@@ -2774,12 +2778,12 @@ where
                                 fit_tolerance: fit.fit_tolerance,
                             };
                             if on_nurbs {
-                                let points: Vec<_> = face_points
+                                let covered: Vec<_> = face_points
                                     .iter()
                                     .flat_map(|(_, covered, _)| covered.iter().copied())
                                     .collect();
                                 let miss = ReplaySolves::vertex_miss(
-                                    solves, ctx, &cache, fit_spine, &points,
+                                    solves, ctx, &cache, fit_spine, &covered,
                                 )?;
                                 if miss.is_none_or(|miss| miss > branch) {
                                     sections = BlendUnsolved::RollingFit {
@@ -3894,7 +3898,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         &'a self,
         surface: &cadmpeg_ir::ids::SurfaceId,
         spine: &cadmpeg_ir::geometry::CurveGeometry,
-        vertices: &[cadmpeg_ir::math::Point3],
+        points: FacePoints<'_>,
         depth: usize,
         memo: &RollingMemo<'a, 'ctx>,
     ) -> Result<Option<super::super::blend_fit::Side<'a, 'ctx>>, CodecError> {
@@ -3904,12 +3908,12 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
             Some(geometry @ SurfaceGeometry::Solved(_)) => Ok(Some(Side::Surface(geometry))),
             Some(SurfaceGeometry::Procedural { construction, .. }) => {
                 if let Some(members) = self.index.solved_support_pair(construction) {
-                    return Ok(Wedge::new(self.ctx, spine, members, vertices)?
+                    return Ok(Wedge::new(self.ctx, spine, members, points)?
                         .map(Box::new)
                         .map(Side::Wedge));
                 }
                 // A support that is no such blend rolls the ball on its cache.
-                Ok(match self.blend(construction, vertices, depth + 1, memo)? {
+                Ok(match self.blend(construction, points, depth + 1, memo)? {
                     Some(blend) => Some(Side::Blend(blend)),
                     None => self.index.cached.get(surface).map(Side::Surface),
                 })
@@ -3919,7 +3923,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
     }
 
     /// The member of the support pair at `surface` that a blend of
-    /// `signed_radius` along `spine` rolls on over the face with `vertices`:
+    /// `signed_radius` along `spine` rolls on over the face with `points`:
     /// the one member the ball's distances qualify when both members are
     /// solved surfaces, else the one member a face of which shares an edge
     /// with the blend face, by `adjacent`.
@@ -3932,7 +3936,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         surface: &cadmpeg_ir::ids::SurfaceId,
         spine: &cadmpeg_ir::geometry::CurveGeometry,
         signed_radius: cadmpeg_ir::scalar::Length,
-        vertices: &[cadmpeg_ir::math::Point3],
+        points: FacePoints<'_>,
         adjacent: impl Fn(&cadmpeg_ir::ids::SurfaceId) -> bool,
     ) -> Result<Option<&'a cadmpeg_ir::ids::SurfaceId>, CodecError> {
         use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -3950,7 +3954,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                 spine,
                 solved,
                 signed_radius.magnitude().get(),
-                vertices,
+                points,
             )? {
                 return Ok(Some(members[member]));
             }
@@ -3974,7 +3978,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         &'a self,
         surface: &cadmpeg_ir::ids::SurfaceId,
         spine: &cadmpeg_ir::geometry::CurveGeometry,
-        vertices: &[cadmpeg_ir::math::Point3],
+        points: FacePoints<'_>,
         depth: usize,
         memo: &RollingMemo<'a, 'ctx>,
     ) -> Result<Option<Vec<super::super::blend_fit::Side<'a, 'ctx>>>, CodecError> {
@@ -3986,7 +3990,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                 if let Some(members) = self.index.pair_members(construction) {
                     let mut sides = Vec::with_capacity(2);
                     for member in members {
-                        let Some(side) = self.side(member, spine, vertices, depth, memo)? else {
+                        let Some(side) = self.side(member, spine, points, depth, memo)? else {
                             return Ok(None);
                         };
                         sides.push(side);
@@ -3996,7 +4000,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
             }
         }
         Ok(self
-            .side(surface, spine, vertices, depth, memo)?
+            .side(surface, spine, points, depth, memo)?
             .map(|side| vec![side]))
     }
 
@@ -4005,7 +4009,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
     fn blend(
         &'a self,
         construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
-        vertices: &[cadmpeg_ir::math::Point3],
+        points: FacePoints<'_>,
         depth: usize,
         memo: &RollingMemo<'a, 'ctx>,
     ) -> Result<Option<std::rc::Rc<super::super::blend_fit::BlendGeometry<'a, 'ctx>>>, CodecError>
@@ -4036,7 +4040,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                     return Ok(None);
                 };
                 let Some(candidates) =
-                    self.candidates(&support.surface, spine, vertices, depth, memo)?
+                    self.candidates(&support.surface, spine, points, depth, memo)?
                 else {
                     return Ok(None);
                 };
