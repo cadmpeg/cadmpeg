@@ -805,6 +805,7 @@ fn assembly_streams_with_collection(
     let mut files = vec![
         ("PSMcluster0".to_owned(), cluster),
         ("PSMspacemap/0x00000000".to_owned(), map),
+        ("PSMclustertable".to_owned(), super::cluster_table(&[0])),
         ("PSMtypetable".to_owned(), type_table(classes, &[])),
     ];
     files.extend(streams);
@@ -919,6 +920,7 @@ pub(crate) fn assembly_with_embedded_document(
         ("JSitesList", Some(Vec::new())),
         ("PSMcluster0", Some(cluster)),
         ("PSMspacemap/0x00000000", Some(map)),
+        ("PSMclustertable", Some(super::cluster_table(&[0]))),
         (
             "PSMtypetable",
             Some(type_table(&["CLSID_JMPart", "CLSID_JExtRefObject"], &[])),
@@ -1224,6 +1226,7 @@ pub(crate) fn assembly_pattern_document_named(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         ("PSMtypetable", type_table(&names, &[])),
     ])
 }

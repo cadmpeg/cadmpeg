@@ -41,7 +41,8 @@ fn streams(file: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 fn read(features: &[Feature<'_>]) -> Navigator {
     let (cluster, map, types) = streams(&feature_document(features));
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&cluster, &maps).unwrap();
     navigator(&cluster, &TypeTable::parse(&types).unwrap())
 }
 
@@ -61,7 +62,8 @@ fn with_cluster<T>(
 ) -> T {
     let (cluster, map) = cluster_and_map(objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&cluster, &maps).unwrap();
     let types = TypeTable::parse(&type_table(classes, &[])).unwrap();
     read(&cluster, &types)
 }
@@ -225,7 +227,8 @@ fn damaged(edit: impl FnOnce(&mut Vec<u8>)) -> Navigator {
     edit(&mut object);
     cluster.truncate(nav);
     cluster.extend_from_slice(&object);
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&cluster, &maps).unwrap();
     navigator(&cluster, &TypeTable::parse(&types).unwrap())
 }
 
@@ -399,7 +402,8 @@ fn navigator_reads_the_last_feature_identifier() {
         Some(10),
     ));
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&cluster, &maps).unwrap();
     let found = navigator(&cluster, &TypeTable::parse(&types).unwrap());
     assert!(matches!(found, Navigator::Features { last: 10, .. }));
 }
@@ -529,7 +533,8 @@ fn assembly_copy_with_an_unread_header_leaves_its_members_unstated() {
         body,
     }]);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(&["CLSID_JAssemblyCopyFeature"], &[])).unwrap();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut losses = Vec::new();
@@ -560,7 +565,8 @@ fn assembly_copy_definition_survives_without_part_navigator() {
         body: crate::test_support::assembly_copy_body("Synthetic copy", 817, 923),
     }]);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(&["CLSID_JAssemblyCopyFeature"], &[])).unwrap();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut losses = Vec::new();
@@ -759,7 +765,8 @@ fn older_navigator_class_is_unread_instead_of_absent() {
     }];
     let (bytes, map) = cluster_and_map(&objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(&["Feature Navigator View"], &[])).unwrap();
     assert_eq!(navigator(&cluster, &types), Navigator::Unread);
 }
@@ -833,7 +840,8 @@ fn older_chain(state: u32, last: Option<u32>) -> Navigator {
     }
     let (bytes, map) = cluster_and_map(&objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(&["PartObject", "JMPartOwner"], &[])).unwrap();
     navigator(&cluster, &types)
 }
@@ -896,7 +904,8 @@ fn group_carrier_reads_both_older_slots() {
         ];
         let (bytes, map) = cluster_and_map(&objects);
         let map = SpaceMap::parse(&map).unwrap();
-        let cluster = Cluster::parse(&bytes, &map).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
         let types =
             TypeTable::parse(&type_table(&["PartObject", "GrouFeatureObject"], &[])).unwrap();
         let Navigator::Features { listed, .. } = navigator(&cluster, &types) else {
@@ -956,7 +965,8 @@ const CONSTRUCTION_CHAIN_CLASSES: [&str; 3] =
 fn construction_chain(objects: &[Object]) -> Navigator {
     let (bytes, map) = cluster_and_map(objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(&CONSTRUCTION_CHAIN_CLASSES, &[])).unwrap();
     navigator(&cluster, &types)
 }

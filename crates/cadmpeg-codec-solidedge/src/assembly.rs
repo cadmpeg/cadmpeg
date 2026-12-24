@@ -52,7 +52,7 @@ use crate::layout::{
     occurrence_structure_node, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_cluster_maps, Cluster, ClusterMapError, TypeTable, TYPE_TABLE_STREAM};
 
 mod relations;
 
@@ -536,34 +536,42 @@ pub(crate) fn project<'a>(
     let storage_sites = snapshot.site_storages();
     let unread =
         |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
-    let Some(map) = snapshot.stream(SPACE_MAP_STREAM) else {
-        unread(losses, "the space map stream is absent");
-        return Ok(());
+    let maps = match open_cluster_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(maps) => maps,
+        Err(ClusterMapError::Read(reason)) => {
+            losses.push(
+                SolidEdgeLossCode::AssemblyStorageUnread
+                    .note(format!("{reason}; occurrences are not transferred")),
+            );
+            return Ok(());
+        }
+        Err(ClusterMapError::Invalid(reason)) => {
+            unread(losses, &reason);
+            return Ok(());
+        }
     };
     let Some(types) = snapshot.stream(TYPE_TABLE_STREAM) else {
         unread(losses, "the type table stream is absent");
         return Ok(());
     };
-    let (map, types) = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
-        (Ok(map), Ok(types)) => (map, types),
-        (Err(error @ CodecError::ResourceLimit(_)), _)
-        | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        (Err(error), _) | (_, Err(error)) => {
+    let types = match snapshot.open(ctx, types) {
+        Ok(types) => types,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
             losses.push(SolidEdgeLossCode::AssemblyStorageUnread.note(format!(
                 "the PSM space map or type table could not be read: {error}; occurrences are not transferred"
             )));
             return Ok(());
         }
     };
-    let Some(map) = SpaceMap::parse(map.window()) else {
-        unread(losses, "the space map does not parse");
-        return Ok(());
-    };
     let Some(types) = TypeTable::parse(types.window()) else {
         unread(losses, "the type table does not parse");
         return Ok(());
     };
-    let Some(cluster) = Cluster::parse(cluster.window(), &map) else {
+    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
         unread(losses, "the cluster does not parse");
         return Ok(());
     };

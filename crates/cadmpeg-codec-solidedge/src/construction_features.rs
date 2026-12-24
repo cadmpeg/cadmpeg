@@ -386,7 +386,8 @@ mod tests {
     fn read(objects: &[Stored]) -> Result<FeatureOperation, String> {
         let (bytes, map) = cluster_and_map(objects);
         let map = SpaceMap::parse(&map).unwrap();
-        let cluster = Cluster::parse(&bytes, &map).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
         let types = TypeTable::parse(&type_table(
             &[
                 "CLSID_JMConstruction",

@@ -32,10 +32,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::parts_lite::DesignEntries;
-use crate::psm::{
-    cluster_zero_ids, space_map_stream, Cluster, Object, SpaceMap, TypeTable, CLUSTER_TABLE_STREAM,
-    SPACE_MAP_STREAM, TYPE_TABLE_STREAM,
-};
+use crate::psm::{open_cluster_maps, Cluster, Object, TypeTable, TYPE_TABLE_STREAM};
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
@@ -205,7 +202,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         }
         damaged = true;
         if let Some(entries) = entries(object.bytes) {
-            if !valid_single_section(cluster, types, &entries) {
+            if !valid_entries(cluster, types, &entries) {
                 return Navigator::Unread;
             }
             let unread_tail = entries.unread_tail;
@@ -696,8 +693,8 @@ fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
     })
 }
 
-/// Verify single-section `link = 1` entries and duplicated profile-set tails.
-fn valid_single_section(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
+/// Verify duplicated profile-set tails and single-section `link = 1` entries.
+fn valid_entries(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
     if entries.tail_profile_set.is_some_and(|profile_set| {
         cluster
             .object(profile_set)
@@ -1503,102 +1500,6 @@ pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
 /// A document with feature objects and no navigator adds
 /// `feature.navigator-absent`; one with no feature objects, such as an
 /// assembly, adds nothing. Features state their family and no operands.
-/// Space maps opened for `PSMcluster0`: one stream when `PSMclustertable` is
-/// absent, or the table-assigned maps when it is present.
-enum ClusterMaps {
-    Single(SpaceMap),
-    Many(Vec<(u32, SpaceMap)>),
-}
-
-/// Open every space map assigned to `PSMcluster0` by `PSMclustertable`, or the
-/// single cluster-0 space map when `PSMclustertable` is absent.
-fn open_cluster_maps<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &DocStreams<'_, 'a>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Option<ClusterMaps>, CodecError> {
-    let Some(table) = snapshot.stream(CLUSTER_TABLE_STREAM) else {
-        let Some(entry) = snapshot.stream(SPACE_MAP_STREAM) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the PSM space map or type table is absent; the feature order is not transferred",
-            ));
-            return Ok(None);
-        };
-        let stream = match snapshot.open(ctx, entry) {
-            Ok(stream) => stream,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "the PSM space map or type table could not be read: {error}; the feature \
-                     order is not transferred"
-                )));
-                return Ok(None);
-            }
-        };
-        let Some(map) = SpaceMap::parse(stream.window()) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the PSM space map or type table does not parse; the feature order is not \
-                 transferred",
-            ));
-            return Ok(None);
-        };
-        return Ok(Some(ClusterMaps::Single(map)));
-    };
-    let table = match snapshot.open(ctx, table) {
-        Ok(table) => table,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "the PSM cluster table could not be read: {error}; the feature order is not \
-                 transferred"
-            )));
-            return Ok(None);
-        }
-    };
-    let Some(ids) = cluster_zero_ids(table.window()) else {
-        losses
-            .push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the PSM cluster table does not parse; the feature order is not transferred",
-            ));
-        return Ok(None);
-    };
-    let mut maps = Vec::new();
-    for id in ids {
-        let Some(path) = space_map_stream(id) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "a PSM cluster identifier overflows its space-map path; the feature order is not \
-                 transferred",
-            ));
-            return Ok(None);
-        };
-        let Some(entry) = snapshot.stream(&path) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "PSM space map {path} is absent; the feature order is not transferred"
-            )));
-            return Ok(None);
-        };
-        let stream = match snapshot.open(ctx, entry) {
-            Ok(stream) => stream,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "PSM space map {path} could not be read: {error}; the feature order is not \
-                     transferred"
-                )));
-                return Ok(None);
-            }
-        };
-        let Some(map) = SpaceMap::parse(stream.window()) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "PSM space map {path} does not parse; the feature order is not transferred"
-            )));
-            return Ok(None);
-        };
-        maps.push((id, map));
-    }
-    Ok(Some(ClusterMaps::Many(maps)))
-}
-
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
@@ -1614,8 +1515,18 @@ pub(crate) fn project<'a>(
         ));
         return Ok(());
     };
-    let Some(maps) = open_cluster_maps(ctx, snapshot, losses)? else {
-        return Ok(());
+    let maps = match open_cluster_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(maps) => maps,
+        Err(error) => {
+            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
+                "{}; the feature order is not transferred",
+                error.message()
+            )));
+            return Ok(());
+        }
     };
     let types = match snapshot.open(ctx, types_entry) {
         Ok(types) => types,
@@ -1641,11 +1552,7 @@ pub(crate) fn project<'a>(
             types.finite_relations()
         )));
     }
-    let cluster = match &maps {
-        ClusterMaps::Single(map) => Cluster::parse(cluster.window(), map),
-        ClusterMaps::Many(maps) => Cluster::parse_many(cluster.window(), maps),
-    };
-    let Some(cluster) = cluster else {
+    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM cluster does not match its space map; the feature order is not transferred",
         ));

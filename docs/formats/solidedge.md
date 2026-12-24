@@ -327,14 +327,16 @@ The reader does not interpret the 8-byte, 12-byte or 32-byte block and charges
 
 The link word is `0` for a feature-tree item. In a document with multiple
 sections, the link word `1` marks the `JMSimplifiedBaseFeatureAssocCFunction`
-part that gives a section the result of another section as its input; it is not
-a feature-tree item. In a document with one section, the link word `1` marks
-either a `CLSID_SERegionProfile` entry or a `CLSID_JMPart` entry with function
-`SEDirectEditFeatureAssocFunc`. A `CLSID_SERegionProfile` entry is a derived
-sketch region and not a feature-tree item; the reader skips it and positions
-rollback before the next feature-tree item when the section's last feature
-names it. A `SEDirectEditFeatureAssocFunc` entry stays in the feature list as
-a native operation.
+part that gives a section the result of another section as its input, or a
+`CLSID_SERegionProfile`, `SEDirectEditFeatureAssocFunc` or base
+`ReferencePlaneObject` entry; the reader skips every entry with link word `1`
+outside the first three base-plane positions. In a document with one section,
+the link word `1` marks either a `CLSID_SERegionProfile` entry or a
+`CLSID_JMPart` entry with function `SEDirectEditFeatureAssocFunc`. A
+`CLSID_SERegionProfile` entry is a derived sketch region and not a feature-tree
+item; the reader skips it and positions rollback before the next feature-tree
+item when the section's last feature names it. A `SEDirectEditFeatureAssocFunc`
+entry stays in the feature list as a native operation.
 
 No two sections have the same kind. The build order is the synchronous
 section, then the ordered section. The
