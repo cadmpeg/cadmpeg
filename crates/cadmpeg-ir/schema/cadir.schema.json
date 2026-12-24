@@ -3611,6 +3611,11 @@
           "description": "The side face is the reference plane, with the bend tangent to it where\nthe angle is 90° or more.",
           "type": "string",
           "const": "tangent_to_side"
+        },
+        {
+          "description": "The bend starts one outside bend radius, the inside radius plus the\nthickness, inside the selected edge, at any angle.",
+          "type": "string",
+          "const": "outer_radius_inside"
         }
       ]
     },
