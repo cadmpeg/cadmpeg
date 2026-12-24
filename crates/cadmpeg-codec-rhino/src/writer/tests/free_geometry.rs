@@ -743,7 +743,13 @@ fn a_point_with_an_appearance_of_its_own_is_written_as_its_own_object() {
         .iter()
         .map(|body| body.color)
         .collect::<Vec<_>>();
-    assert_eq!(colors, [Some(red), None], "{losses:?}");
+    let of_the_default_layer =
+        cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0).expect("valid color");
+    assert_eq!(
+        colors,
+        [Some(red), Some(of_the_default_layer)],
+        "{losses:?}"
+    );
 }
 
 #[test]
