@@ -1480,11 +1480,14 @@ identifiers after the end of its function name:
 | ---: | --- |
 | 68 | the profile (§5) |
 | 96 | the `CLSID_JMHolePropData` object |
-| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |
+| 124 | the counterbore depth, a `CLSID_JDim` or `Double Value Object`, or `0` |
 | 152 | the countersink angle, a `CLSID_JDim`, or `0` |
 | 208 | the extent kind (§6.2) |
 | 236 | the side (§6.2) |
 | 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
+| 460 | the thread depth, a `Double Value Object`, or `0` |
+| 488 | the hole diameter, a `Double Value Object`, or `0` |
+| 516 | the counterbore or countersink diameter, a `Double Value Object`, or `0` |
 
 The decoder reads hole extent kind `14` as `Limit::Next`, with
 `feature.hole-extent-assumed`. This reading applies the extent enumeration
@@ -4432,10 +4435,36 @@ Owner-tag `1` groups are: `2` (flat-pattern cut sizes), `3`
 (physical-property density and accuracy), `4` (sheet-metal rule variables),
 `5` (weld-bead density), `7` (mass and inertia properties), and `8`
 (material thermal and mechanical properties). Owner tags `2` and `3` name the
-owning feature object in `refs[0]`. For `JMProtrusionFunction` and `JMCutoutFunction`, tag `2` with
-`(x, y) = (2, 3)` names the finite-depth parameter object stored at the
-§6.1 depth slot shifted by `(profiles - 1) * 20` bytes for multi-profile
-runs.
+owning feature object in `refs[0]`.
+
+When a feature's input slot names an emitted variable object and both
+canonical values agree within tolerance, the decoder links that feature field
+to the parameter (`Dimension::Parameter`, or `Dimension::Negated` for a
+negative revolved sweep angle):
+
+| Feature function | Slot offset after function name | Linked input |
+| --- | --- | --- |
+| `JMProtrusionFunction`, `JMCutoutFunction`, `JMSheetMetalCutoutFunction` | `184 + 20 * (profiles - 1)` (§6.1) | extrude finite depth |
+| `JMExtrudedSurfaceAssocFunc` | `156` (§12.1) | surface extrude finite depth |
+| `JMRevolvedProtrusionFunction`, `JMRevolvedCutoutFunction` | `212` (§6.1) | revolve sweep angle |
+| `JMRoundFunction` | `96 + 40 * n + 20 * k` (§7.3) | constant-radius set `k` |
+| `JMHoleFunction` | `124`, `152`, `264`, `460`, `488`, `516` (§7.2) | counterbore depth, countersink angle, finite depth, thread depth, bore diameter, head diameter |
+| `JMChamferFunction` | `156`, `184` (§7.4) | first setback, second setback or angle |
+| `JMThinwallAssocFunctionNew` | `96` (§7.5) | wall thickness |
+| `JMBaseContourFlangeFunction` | `96`, `208`, `236` (§15.5) | sheet thickness, extent distance, inside bend radius |
+| `JMScaleBodyFunction` | `160`, `180`, `200` (§7.7) | x, y, and z scale factors |
+
+If the slot names an emitted variable object with a different quantity, value,
+or domain, the decoder keeps the literal value and charges
+`parameters.link-mismatch`. When the slot holds `0` or an unnamed value
+object, the feature keeps its literal value with no loss.
+
+Parameters carry no declared per-parameter unit (`unit` is omitted), because
+value objects store a quantity code and SI value rather than a display unit.
+Neutral literals use the document authoring unit (§2.2) for length and angle
+when present (else `m` and `rad`), and storage units `kg`, `m²`, and `m³` for
+mass, area, and volume, rounded to 15 significant digits. Cached parameter
+values remain in canonical units.
 
 ### 17.2 Variable value objects
 

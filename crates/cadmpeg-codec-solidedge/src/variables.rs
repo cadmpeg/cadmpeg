@@ -16,17 +16,14 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
 };
-use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
-use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -35,14 +32,14 @@ use cadmpeg_ir::topology::Unstated;
 
 use crate::container::DocStreams;
 use crate::extents::MM_PER_M;
-use crate::features::{feature_id, function_span};
+use crate::features::feature_id;
 use crate::layout::{
-    assoc_relation_header, assoc_relation_port, double_value_object, extent_slots,
-    jdim_kind_header, name_manager_header,
+    assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
+    name_manager_header,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{self, Cluster, TypeTable};
-use crate::sketches::{constraint_id, extrusion_profiles, sketch_profile_id, LOFT_SECTION_STRIDE};
+use crate::sketches::{constraint_id, sketch_profile_id};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
@@ -58,7 +55,6 @@ const NM_TAG_FEATURE_SUB: u32 = 3;
 /// (7), and material thermal/mechanical properties (8).
 const NM_SYSTEM_GROUPS: [u32; 4] = [3, 5, 7, 8];
 const NM_SHEET_METAL_GROUP: u32 = 4;
-const NM_FINITE_DEPTH_KEY: (u32, u32) = (2, 3);
 
 /// `Double Value Object` flag marking a shadow copy mirroring a grouped system
 /// variable when listed with `tag == 0`.
@@ -84,7 +80,7 @@ const ASSOC_PORT_COUNT_OFFSET: usize = 6;
 
 const M2_TO_MM2: f64 = 1_000_000.0;
 const M3_TO_MM3: f64 = 1_000_000_000.0;
-const EPS_LINK_LENGTH: f64 = 1e-9;
+const LITERAL_DIGITS: usize = 15;
 
 // resource-cap: MAX_NM_ENTRIES = 1
 const MAX_NM_ENTRIES: usize = 4096;
@@ -128,13 +124,22 @@ struct RelationFormula {
     text: String,
 }
 
-/// Canonicalized numeric value and quantity read from a variable object.
+/// Canonicalized numeric value and raw storage value read from a variable
+/// object.
 #[derive(Debug, Clone)]
 struct ReadValue {
     kind: Option<ValueKind>,
-    unit: Option<Unit>,
+    raw: f64,
     value: f64,
     comment: Option<String>,
+}
+
+/// Emitted parameter metadata used by formula translation and feature-slot
+/// linking.
+pub(super) struct BoundParam {
+    pub(super) id: ParameterId,
+    pub(super) quantity: Option<Quantity>,
+    pub(super) value: Option<f64>,
 }
 
 /// A variable entry retained for projection into `ir.design.parameters`.
@@ -216,33 +221,51 @@ fn project_from_cluster(
     }
 
     let existing_features = features_in_scope(ir, definition);
-    let by_oid: BTreeMap<u32, (ParameterId, Option<Quantity>)> = kept
+    let def_units = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|product| product.id == *definition)
+        .and_then(|product| product.units.clone());
+    let by_oid: BTreeMap<u32, BoundParam> = kept
         .iter()
         .map(|item| {
-            let quantity = item.read.as_ref().and_then(|read| match &read.kind {
-                Some(ValueKind::Quantity(q)) => Some(*q),
-                _ => None,
-            });
-            (item.entry.object_id, (item.id.clone(), quantity))
+            let (quantity, value) = match &item.read {
+                Some(read) => {
+                    let qty = match &read.kind {
+                        Some(ValueKind::Quantity(q)) => Some(*q),
+                        _ => None,
+                    };
+                    let val = FiniteReal::new(read.value).map(FiniteReal::get);
+                    (qty, val)
+                }
+                None => (None, None),
+            };
+            (
+                item.entry.object_id,
+                BoundParam {
+                    id: item.id.clone(),
+                    quantity,
+                    value,
+                },
+            )
         })
         .collect();
 
     let Some(dialect) = NonBlankString::new("solidedge").map(ExpressionDialect::Native) else {
         return Ok(());
     };
-    let mut depth_links = Vec::new();
     let mut dim_links = BTreeMap::new();
     let mut emitted = false;
     for item in kept {
         ctx.charge_entities(1, "project Solid Edge parameter")?;
         let owner = feature_owner(&item.entry.owner, &existing_features);
-        let (kind, unit, value) = match &item.read {
+        let (kind, value) = match &item.read {
             Some(read) => (
                 read.kind.clone(),
-                read.unit.clone(),
                 FiniteReal::new(read.value).map(ParameterValue::Number),
             ),
-            None => (None, None, None),
+            None => (None, None),
         };
         let target_quantity = match &kind {
             Some(ValueKind::Quantity(q)) => Some(*q),
@@ -252,28 +275,8 @@ fn project_from_cluster(
             Some(formula) => {
                 build_formula_expression(formula, &by_oid, target_quantity, &dialect, losses)
             }
-            None => build_literal_expression(item.read.as_ref(), &dialect),
+            None => build_literal_expression(item.read.as_ref(), def_units.as_ref(), &dialect),
         };
-        if let (
-            Some(ParameterOwner::Feature(ref fid)),
-            OwnerTag::Feature { refs, x, y },
-            Some(read),
-        ) = (&owner, &item.entry.owner, &item.read)
-        {
-            if (*x, *y) == NM_FINITE_DEPTH_KEY
-                && refs.len() == 1
-                && matches!(read.kind, Some(ValueKind::Quantity(Quantity::LENGTH)))
-                && read.value > 0.0
-            {
-                depth_links.push((
-                    refs[0],
-                    fid.clone(),
-                    item.entry.object_id,
-                    item.id.clone(),
-                    read.value,
-                ));
-            }
-        }
         if let Some(read) = &item.read {
             let is_jdim = cluster
                 .object(item.entry.object_id)
@@ -294,7 +297,7 @@ fn project_from_cluster(
             position: Some(item.ordinal),
             name: NonBlankString::new(item.entry.name),
             kind,
-            unit,
+            unit: None,
             definition: ParameterDefinition::Expression(expression),
             value,
             display: None,
@@ -310,7 +313,7 @@ fn project_from_cluster(
     if emitted {
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
         ensure_scope(ir, definition);
-        link_extrude_depths(cluster, types, &existing_features, &depth_links, ir);
+        links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
         link_sketch_dimensions(&existing_features, &dim_links, ir);
     }
     Ok(())
@@ -497,42 +500,21 @@ fn simple_unit(symbol: UnitSymbol, power: i8) -> Option<Unit> {
 fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     let raw = View::f64_le_at(bytes, double_value_object::VALUE).filter(|v| v.is_finite())?;
     let unit_code = View::u16_le_at(bytes, double_value_object::UNIT)?;
-    let (kind, unit, value) = match unit_code {
-        1 => (
-            Some(ValueKind::Quantity(Quantity::LENGTH)),
-            simple_unit(UnitSymbol::Mm, 1),
-            raw * MM_PER_M,
-        ),
-        2 => (
-            Some(ValueKind::Quantity(Quantity::ANGLE)),
-            simple_unit(UnitSymbol::Rad, 1),
-            raw,
-        ),
-        3 => (
-            Some(ValueKind::Quantity(Quantity::of(0, 1, 0, 0))),
-            simple_unit(UnitSymbol::Kg, 1),
-            raw,
-        ),
-        13 => (
-            Some(ValueKind::Quantity(Quantity::AREA)),
-            simple_unit(UnitSymbol::Mm, 2),
-            raw * M2_TO_MM2,
-        ),
+    let (kind, value) = match unit_code {
+        1 => (Some(ValueKind::Quantity(Quantity::LENGTH)), raw * MM_PER_M),
+        2 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
+        3 => (Some(ValueKind::Quantity(Quantity::of(0, 1, 0, 0))), raw),
+        13 => (Some(ValueKind::Quantity(Quantity::AREA)), raw * M2_TO_MM2),
         56 => (
             Some(ValueKind::Quantity(Quantity::of(3, 0, 0, 0))),
-            simple_unit(UnitSymbol::Mm, 3),
             raw * M3_TO_MM3,
         ),
-        58 => (
-            Some(ValueKind::Quantity(Quantity::REAL)),
-            Some(Unit::default()),
-            raw,
-        ),
-        _ => (None, None, raw),
+        58 => (Some(ValueKind::Quantity(Quantity::REAL)), raw),
+        _ => (None, raw),
     };
     Some(ReadValue {
         kind,
-        unit,
+        raw,
         value,
         comment: None,
     })
@@ -550,22 +532,14 @@ fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadVal
         return None;
     }
     let comment = tail.and_then(|(_, comment)| comment);
-    let (kind, unit, value) = match kind_byte {
-        1 | 2 | 4 | 5 => (
-            Some(ValueKind::Quantity(Quantity::LENGTH)),
-            simple_unit(UnitSymbol::Mm, 1),
-            raw * MM_PER_M,
-        ),
-        3 | 7 => (
-            Some(ValueKind::Quantity(Quantity::ANGLE)),
-            simple_unit(UnitSymbol::Rad, 1),
-            raw,
-        ),
-        _ => (None, None, raw),
+    let (kind, value) = match kind_byte {
+        1 | 2 | 4 | 5 => (Some(ValueKind::Quantity(Quantity::LENGTH)), raw * MM_PER_M),
+        3 | 7 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
+        _ => (None, raw),
     };
     Some(ReadValue {
         kind,
-        unit,
+        raw,
         value,
         comment,
     })
@@ -937,11 +911,52 @@ fn parse_assoc_relation(
     }))
 }
 
-fn build_literal_expression(read: Option<&ReadValue>, dialect: &ExpressionDialect) -> Expression {
+fn significant(value: f64) -> Option<f64> {
+    format!("{value:.*e}", LITERAL_DIGITS - 1)
+        .parse::<f64>()
+        .ok()
+        .filter(|rounded| rounded.is_finite())
+}
+
+fn literal_for_quantity(
+    raw: f64,
+    quantity: Quantity,
+    def_units: Option<&UnitSystem>,
+) -> Option<(f64, Unit)> {
+    const MASS: Quantity = Quantity::of(0, 1, 0, 0);
+    const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
+    match quantity {
+        Quantity::LENGTH => {
+            let symbol = def_units.map_or(UnitSymbol::M, |units| units.length);
+            let scale_from_m = symbol.canonical().0 / MM_PER_M;
+            Some((significant(raw / scale_from_m)?, simple_unit(symbol, 1)?))
+        }
+        Quantity::ANGLE => {
+            let symbol = def_units
+                .and_then(|units| units.angle)
+                .unwrap_or(UnitSymbol::Rad);
+            let scale_from_rad = symbol.canonical().0;
+            Some((significant(raw / scale_from_rad)?, simple_unit(symbol, 1)?))
+        }
+        MASS => Some((significant(raw)?, simple_unit(UnitSymbol::Kg, 1)?)),
+        Quantity::AREA => Some((significant(raw)?, simple_unit(UnitSymbol::M, 2)?)),
+        VOLUME => Some((significant(raw)?, simple_unit(UnitSymbol::M, 3)?)),
+        Quantity::REAL => Some((significant(raw)?, Unit::default())),
+        _ => None,
+    }
+}
+
+fn build_literal_expression(
+    read: Option<&ReadValue>,
+    def_units: Option<&UnitSystem>,
+    dialect: &ExpressionDialect,
+) -> Expression {
     if let Some(read) = read {
-        if let (Some(ValueKind::Quantity(_)), Some(unit)) = (&read.kind, &read.unit) {
-            if let Some(node) = number_node(read.value, unit.clone()) {
-                return Expression::Neutral(Neutral(node));
+        if let Some(ValueKind::Quantity(quantity)) = read.kind {
+            if let Some((value, unit)) = literal_for_quantity(read.raw, quantity, def_units) {
+                if let Some(node) = number_node(value, unit) {
+                    return Expression::Neutral(Neutral(node));
+                }
             }
         }
     }
@@ -972,7 +987,7 @@ fn number_node(value: f64, unit: Unit) -> Option<Node<ParameterRef>> {
 
 fn build_formula_expression(
     formula: &RelationFormula,
-    by_oid: &BTreeMap<u32, (ParameterId, Option<Quantity>)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
     target_quantity: Option<Quantity>,
     dialect: &ExpressionDialect,
     losses: &mut Vec<LossNote>,
@@ -999,7 +1014,7 @@ fn build_formula_expression(
 fn source_tokens(
     text: &str,
     inputs: &[u32],
-    by_oid: &BTreeMap<u32, (ParameterId, Option<Quantity>)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
 ) -> Vec<ExpressionToken<ParameterRef>> {
     let mut tokens = Vec::new();
     let mut buf = String::new();
@@ -1013,7 +1028,7 @@ fn source_tokens(
             }
             if j > i + 1 {
                 if let Ok(one_based) = text[i + 1..j].parse::<usize>() {
-                    if let Some((id, _)) = one_based
+                    if let Some(param) = one_based
                         .checked_sub(1)
                         .and_then(|idx| inputs.get(idx))
                         .and_then(|oid| by_oid.get(oid))
@@ -1022,7 +1037,7 @@ fn source_tokens(
                             tokens.push(ExpressionToken::Text(std::mem::take(&mut buf)));
                         }
                         tokens.push(ExpressionToken::Reference(ParameterRef {
-                            target: RefTarget::Parameter(id.clone()),
+                            target: RefTarget::Parameter(param.id.clone()),
                             through: None,
                         }));
                         i = j;
@@ -1145,7 +1160,7 @@ fn tokenize(text: &str) -> Option<Vec<Tok>> {
 fn parse_arithmetic(
     text: &str,
     inputs: &[u32],
-    by_oid: &BTreeMap<u32, (ParameterId, Option<Quantity>)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
 ) -> Option<(Node<ParameterRef>, Quantity)> {
     let tokens = tokenize(text)?;
     let mut parser = Parser {
@@ -1162,7 +1177,7 @@ struct Parser<'a> {
     tokens: &'a [Tok],
     pos: usize,
     inputs: &'a [u32],
-    by_oid: &'a BTreeMap<u32, (ParameterId, Option<Quantity>)>,
+    by_oid: &'a BTreeMap<u32, BoundParam>,
 }
 
 impl Parser<'_> {
@@ -1250,13 +1265,13 @@ impl Parser<'_> {
             Tok::Ref(one_based) => {
                 self.pos += 1;
                 let oid = *self.inputs.get(one_based.checked_sub(1)?)?;
-                let (id, qty) = self.by_oid.get(&oid)?;
+                let param = self.by_oid.get(&oid)?;
                 Some((
                     Node::Reference(ParameterRef {
-                        target: RefTarget::Parameter(id.clone()),
+                        target: RefTarget::Parameter(param.id.clone()),
                         through: None,
                     }),
-                    (*qty)?,
+                    param.quantity?,
                 ))
             }
             Tok::LParen => {
@@ -1273,70 +1288,7 @@ impl Parser<'_> {
     }
 }
 
-/// Binds each `tag == 2, (2, 3)` finite-depth parameter onto the span of its
-/// owning `Extrude` feature when the feature's depth slot names the parameter
-/// object and its literal matches the parameter value.
-fn link_extrude_depths(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    scope_features: &BTreeSet<FeatureId>,
-    links: &[(u32, FeatureId, u32, ParameterId, f64)],
-    ir: &mut CadIr,
-) {
-    for &(feature_oid, ref fid, param_oid, ref param_id, value_mm) in links {
-        if !scope_features.contains(fid) {
-            continue;
-        }
-        let Some(object) = cluster.object(feature_oid) else {
-            continue;
-        };
-        let Some((function, end)) = function_span(&object) else {
-            continue;
-        };
-        if function != "JMProtrusionFunction" && function != "JMCutoutFunction" {
-            continue;
-        }
-        let Ok(profiles) = extrusion_profiles(cluster, types, &object, end) else {
-            continue;
-        };
-        if depth_slot_object(object.bytes, end, profiles.len()) != Some(param_oid) {
-            continue;
-        }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|feature| feature.id == *fid)
-        else {
-            continue;
-        };
-        let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
-            continue;
-        };
-        let tol = EPS_LINK_LENGTH * value_mm.max(1.0);
-        match &mut extrude.span {
-            Some(Span::Between { start, end }) if matches!(**start, Limit::AtOrigin) => {
-                if let Limit::Amount(Dimension::Literal(len)) = **end {
-                    if (len.get() - value_mm).abs() <= tol {
-                        **end = Limit::Amount(Dimension::Parameter(param_id.clone()));
-                    }
-                }
-            }
-            Some(Span::Symmetric {
-                amount: Some(amount @ Dimension::Literal(_)),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            }) => {
-                if let Dimension::Literal(len) = *amount {
-                    if (len.get() - value_mm).abs() <= tol {
-                        *amount = Dimension::Parameter(param_id.clone());
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
+mod links;
 
 /// Binds each sketch dimension constraint whose member object identifier
 /// matches a named `CLSID_JDim` parameter in the same scope when its literal
@@ -1382,7 +1334,7 @@ fn link_sketch_dimensions(
         let Some((param_id, qty, param_val)) = links.get(&member) else {
             continue;
         };
-        let tol = EPS_LINK_LENGTH * param_val.abs().max(1.0);
+        let tol = links::EPS_LINK * param_val.abs().max(1.0);
         match (&mut constraint.relation, *qty) {
             (
                 SketchRelation::Distance {
@@ -1417,14 +1369,6 @@ fn link_sketch_dimensions(
             _ => {}
         }
     }
-}
-
-fn depth_slot_object(bytes: &[u8], end: usize, profile_count: usize) -> Option<u32> {
-    let shift = profile_count
-        .checked_sub(1)?
-        .checked_mul(LOFT_SECTION_STRIDE)?;
-    let at = end.checked_add(shift)?.checked_add(extent_slots::DEPTH)?;
-    View::u32_le_at(bytes, at)
 }
 
 #[cfg(test)]

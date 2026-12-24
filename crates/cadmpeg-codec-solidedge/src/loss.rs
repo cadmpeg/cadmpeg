@@ -56,6 +56,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParametersUnread,
     ParameterValueUnread,
     ParameterExpressionUnread,
+    ParameterLinkMismatch,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -385,6 +386,9 @@ impl SolidEdgeLossCode {
                 "parameters.expression-unread",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::ParameterLinkMismatch => {
+                ("parameters.link-mismatch", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -998,6 +1002,7 @@ mod tests {
             SolidEdgeLossCode::ParametersUnread,
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
+            SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::SketchRelationDisagrees,
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
@@ -1043,6 +1048,13 @@ mod tests {
                 .code
                 .local_code(),
             "parameters.expression-unread"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::ParameterLinkMismatch
+                .note("")
+                .code
+                .local_code(),
+            "parameters.link-mismatch"
         );
         assert_eq!(
             SolidEdgeLossCode::SketchRelationDisagrees

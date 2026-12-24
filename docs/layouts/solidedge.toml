@@ -7409,10 +7409,10 @@ anchor = "| 212 | the sweep angle of a revolved feature |"
 [[record]]
 name = "hole_slots"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+parsed_by = ["crates/cadmpeg-codec-solidedge/src/dressup.rs", "crates/cadmpeg-codec-solidedge/src/variables/links.rs"]
 section = "7.2"
 anchor = "| 96 | the `CLSID_JMHolePropData` object |"
-size = 268
+size = 520
 note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
@@ -7449,7 +7449,7 @@ name = "counterbore_depth"
 offset = 124
 type = "u32"
 source = "spec"
-anchor = "| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |"
+anchor = "| 124 | the counterbore depth, a `CLSID_JDim` or `Double Value Object`, or `0` |"
 
 [[record.gap]]
 offset = 128
@@ -7498,6 +7498,87 @@ offset = 264
 type = "u32"
 source = "spec"
 anchor = "| 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |"
+
+[[record.gap]]
+offset = 268
+size = 192
+note = "Other feature fields."
+
+[[record.field]]
+name = "thread_depth"
+offset = 460
+type = "u32"
+source = "spec"
+anchor = "| 460 | the thread depth, a `Double Value Object`, or `0` |"
+
+[[record.gap]]
+offset = 464
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "diameter"
+offset = 488
+type = "u32"
+source = "spec"
+anchor = "| 488 | the hole diameter, a `Double Value Object`, or `0` |"
+
+[[record.gap]]
+offset = 492
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "head_diameter"
+offset = 516
+type = "u32"
+source = "spec"
+anchor = "| 516 | the counterbore or countersink diameter, a `Double Value Object`, or `0` |"
+
+[[record]]
+name = "round_slots"
+kind = "byte"
+parsed_by = ["crates/cadmpeg-codec-solidedge/src/dressup.rs", "crates/cadmpeg-codec-solidedge/src/variables/links.rs"]
+section = "7.3"
+anchor = "| 72 + 20·k | the `CLSID_JMTopologyProxy` that selects the edges of set `k` |"
+size = 100
+note = "Base offsets relative to the end of the function name; set stride is 20 bytes (`kind` shifts by `20 * n` and `radius` shifts by `40 * n`)."
+
+[[record.gap]]
+offset = 0
+size = 72
+note = "Other feature fields."
+
+[[record.field]]
+name = "proxy"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "| 72 + 20·k | the `CLSID_JMTopologyProxy` that selects the edges of set `k` |"
+
+[[record.gap]]
+offset = 76
+size = 8
+note = "Other feature fields."
+
+[[record.field]]
+name = "kind"
+offset = 84
+type = "u32"
+source = "spec"
+anchor = "| 84 + 20·n + 20·k | the kind of set `k`, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 88
+size = 8
+note = "Other feature fields."
+
+[[record.field]]
+name = "radius"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 + 40·n + 20·k | the radius of set `k`, a `CLSID_JDim` |"
 
 [[record]]
 name = "chamfer_slots"

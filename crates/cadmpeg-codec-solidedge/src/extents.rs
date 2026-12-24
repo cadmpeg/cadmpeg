@@ -729,6 +729,14 @@ struct ReadExtrude {
     limit_note: Option<LossNote>,
 }
 
+/// Byte shift added to §6.1 extent slot offsets for an extrusion with
+/// `stored` consecutive profiles.
+pub(crate) fn extrude_profile_shift(stored: usize) -> Option<usize> {
+    stored
+        .checked_sub(1)?
+        .checked_mul(crate::sketches::LOFT_SECTION_STRIDE)
+}
+
 fn extrude(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -743,10 +751,7 @@ fn extrude(
         cut,
         ..
     } = *run;
-    let shift = stored
-        .checked_sub(1)
-        .and_then(|count| count.checked_mul(crate::sketches::LOFT_SECTION_STRIDE))
-        .ok_or("the parameter offset overflows")?;
+    let shift = extrude_profile_shift(stored).ok_or("the parameter offset overflows")?;
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
