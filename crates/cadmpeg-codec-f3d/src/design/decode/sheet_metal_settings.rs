@@ -9,7 +9,7 @@ use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
-    slot_roles_hold, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+    slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
     SETTINGS_GUID, SETTINGS_VERSIONS,
 };
@@ -102,7 +102,7 @@ pub(crate) fn decode_settings(
         if !has_supported_settings(&meta) {
             continue;
         }
-        let mut by_entity = HashMap::new();
+        let mut by_entity = crate::design::decode::meta::StreamTypes::default();
         for row in &meta.types {
             for &id in row.entities.values() {
                 if by_entity.contains_key(&id) {
@@ -156,7 +156,7 @@ pub(crate) fn decode_settings(
 fn rule_thickness(
     mut view: View<'_>,
     version: u32,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(PositiveReal, u64)> {
     use crate::layout::sheet_metal_rule_prefix as rule;
     view.skip(rule::ZERO_RUN_11)?;
@@ -216,7 +216,7 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
 /// registration.
 fn typed_local(
     view: &mut View<'_>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(Option<u64>, bool)> {
     let mut end = 0;
     let read = match take_reference(view.unread(), &mut end)? {
@@ -238,11 +238,13 @@ fn typed_local(
 }
 
 /// What the settings of a rule repeat from its record.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
     bend_radius: Option<Located<NonNegativeReal>>,
     k_factor: Option<Located<FiniteReal>>,
+    name: Option<String>,
+    reliefs: Option<DesignRuleReliefs>,
     assumed: bool,
 }
 
@@ -253,7 +255,7 @@ struct SettingsStream<'a> {
     bytes: &'a [u8],
     registrations: &'a [crate::records::entity_header::SegmentTypeData],
     primary: &'a HashSet<u64>,
-    by_entity: &'a HashMap<u64, (&'a str, u32)>,
+    by_entity: &'a crate::design::decode::meta::StreamTypes<'a>,
     frames_by_entity: &'a HashMap<u64, &'a PrimaryRecordFrame>,
 }
 
@@ -276,16 +278,18 @@ impl SettingsStream<'_> {
         let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
         let k_factor = values.as_ref().and_then(|values| values.k_factor);
         let assumed = match version {
-            0 | 1 => {
-                (bend_radius.is_some() || k_factor.is_some())
-                    && values.is_some_and(|values| values.assumed)
-            }
+            0 | 1 => values
+                .as_ref()
+                .is_some_and(|values| values.assumed && values.any_from_version_one()),
             _ => thickness.is_some(),
         };
+        let reliefs = values.as_ref().and_then(|values| values.reliefs);
         Some(Rule {
             thickness,
             bend_radius,
             k_factor,
+            name: values.and_then(|values| values.name),
+            reliefs,
             assumed,
         })
     }
@@ -308,9 +312,10 @@ impl SettingsStream<'_> {
         .ok_or_else(|| {
             CodecError::malformed("F3D sheet-metal settings frame or typed link is invalid")
         })?;
-        let rule = *rules
+        let rule = rules
             .entry(fields.rule)
-            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default());
+            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default())
+            .clone();
         let id = super::text::design_record_id(
             self.entry_name,
             ":design-sheet-metal-settings#",
@@ -336,6 +341,8 @@ impl SettingsStream<'_> {
             rule_thickness_offset: rule.thickness.map(|(_, offset)| offset),
             rule_bend_radius: rule.bend_radius,
             rule_k_factor: rule.k_factor,
+            rule_name: rule.name,
+            rule_reliefs: rule.reliefs,
             rule_values_assumed: rule.assumed,
             mask_order_assumed: fields.mask_order_assumed,
             slot_roles_assumed: !slot_roles,
@@ -362,7 +369,7 @@ fn parse_settings(
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
 ) -> Option<SettingsFields> {
     let read = |mask_first| {
@@ -393,7 +400,7 @@ fn parse_order(
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
     mask_first: bool,
 ) -> Option<SettingsFields> {

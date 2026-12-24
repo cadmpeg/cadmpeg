@@ -4,24 +4,26 @@
 
 use super::compact_wide::{push_header, push_marked, push_wide_operand_path};
 use crate::test_support::lp_utf16;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 
 #[test]
 fn compact_placement_as_built_projects_a_slider_with_resolved_paths() {
-    assert_compact_slider(5, false, None);
+    assert_compact_placement(5, false, None);
 }
 
 #[test]
 fn legacy_placement_as_built_projects_a_slider_with_an_ordinary_locator() {
-    assert_compact_slider(4, true, None);
+    assert_compact_placement(4, true, None);
 }
 
 #[test]
 fn compact_as_built_empty_properties_shift_the_locator_and_owner_run() {
-    assert_compact_slider(4, true, Some(&[70, 72, 73, 75, 50, 53, 56, 59, 76]));
-    assert_compact_slider(5, true, Some(&[70, 72, 73, 75, 76, 77, 50, 53, 56, 59, 78]));
+    assert_compact_placement(4, true, Some(&[70, 72, 73, 75, 50, 53, 56, 59, 76]));
+    assert_compact_placement(5, true, Some(&[70, 72, 73, 75, 76, 77, 50, 53, 56, 59, 78]));
 }
 
-fn assert_compact_slider(
+fn assert_compact_placement(
     joint_version: u32,
     ordinary_locator: bool,
     shifted_table: Option<&[u32]>,
@@ -42,7 +44,7 @@ fn assert_compact_slider(
     };
     use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion};
     use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
+    use crate::records::feature::scope_joint::OperandContainer;
     use crate::records::identity::Located;
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
     use cadmpeg_ir::ids::ProductDefinitionId;
@@ -151,7 +153,7 @@ fn assert_compact_slider(
         })
         .collect();
     let locator_type = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let mut types = std::collections::HashMap::from([
+    let mut types = crate::design::decode::meta::StreamTypes::from_iter([
         (9, (JOINT_TYPE_GUID, joint_version)),
         (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
         (64, (locator_type, 3)),
@@ -159,7 +161,7 @@ fn assert_compact_slider(
         (67, (locator_type, 3)),
         (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
     ]);
-    let read = |bytes: &[u8], types: &std::collections::HashMap<u64, (&str, u32)>| {
+    let read = |bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>| {
         crate::test_support::with_decode_context(|ctx| {
             exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &owners, types)
                 .unwrap()
@@ -334,28 +336,61 @@ fn assert_compact_slider(
         crate::test_support::loss_codes(&refused.losses),
         [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()],
     );
-    let projected = project(&[motion], &model_occurrences);
-    let [joint] = projected.joints.as_slice() else {
-        panic!("one As-built joint");
-    };
-    let JointForm::Slider { offset } = &joint.form else {
-        panic!("qualified slider");
-    };
-    assert!(offset
-        .iter()
-        .zip([10.0, 20.0, 30.0])
-        .all(|(actual, expected)| (actual.get() - expected).abs() < f64::EPSILON));
-    assert!(joint.connectors.iter().zip(&occurrences).all(|(connector, expected)| {
-        matches!(&connector.operand.container, OperandContainer::Occurrence { occurrence, .. }
-            if occurrence == &crate::record_ids::neutral_component_occurrence_id(&expected.occurrence_guid))
-    }));
-    let expected_x = if ordinary_locator { 25.0 } else { 0.0 };
-    assert!((joint.connectors[0].frame.rows()[0][3] - expected_x).abs() < f64::EPSILON);
+    for (codes, kind) in [
+        (&[8][..], JointMotion::Slider { axis: FrameAxis::Z }),
+        (
+            &[2, 7],
+            JointMotion::PinSlot {
+                axis: FrameAxis::Z,
+                slide: FrameAxis::Y,
+            },
+        ),
+    ] {
+        let projected = project(&[freed(&motion, codes)], &model_occurrences);
+        let [joint] = projected.joints.as_slice() else {
+            panic!("one As-built joint");
+        };
+        let motion = joint.motion();
+        assert_eq!(motion.kind, kind);
+        assert!(motion
+            .offset
+            .iter()
+            .zip([10.0, 20.0, 30.0])
+            .all(|(actual, expected)| (actual.get() - expected).abs() < f64::EPSILON));
+        assert!(joint.connectors.iter().zip(&occurrences).all(|(connector, expected)| {
+            matches!(&connector.operand.container, OperandContainer::Occurrence { occurrence, .. }
+                if occurrence == &crate::record_ids::neutral_component_occurrence_id(&expected.occurrence_guid))
+        }));
+        let expected_x = if ordinary_locator { 25.0 } else { 0.0 };
+        assert!((joint.connectors[0].frame.rows()[0][3] - expected_x).abs() < f64::EPSILON);
+        assert_eq!(
+            crate::test_support::loss_codes(&projected.losses),
+            [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()],
+        );
+    }
+    // Two translations are no joint kind.
+    let unmapped = project(&[freed(&motion, &[6, 7])], &model_occurrences);
+    assert!(unmapped.joints.is_empty());
     assert_eq!(
-        crate::test_support::loss_codes(&projected.losses),
-        [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()],
+        crate::test_support::loss_codes(&unmapped.losses),
+        [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()],
     );
     assert!(project(&[], &model_occurrences).joints.is_empty());
+}
+
+/// `motion` with the freedom `codes` in place of its own.
+fn freed(
+    motion: &crate::records::feature::joint_motion::DesignJointMotion,
+    codes: &[u32],
+) -> crate::records::feature::joint_motion::DesignJointMotion {
+    let offset = motion.freedoms[0].offset;
+    crate::records::feature::joint_motion::DesignJointMotion {
+        freedoms: codes
+            .iter()
+            .map(|&value| crate::records::identity::Located { value, offset })
+            .collect(),
+        ..motion.clone()
+    }
 }
 
 /// The nil GUID, an empty reference table, no history state and the
@@ -474,7 +509,7 @@ fn rigid_as_built_scope_reads_its_two_wide_operand_paths_without_owners() {
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
 
     let locator = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (locator, 5)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, (locator, 5)),
@@ -529,7 +564,7 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
     .unwrap();
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
     let locator = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (locator, 5)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, (locator, 5)),
@@ -714,7 +749,7 @@ fn rigid_group_reads_every_member_after_its_first_two() {
                 (index + 1, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
             ]
         })
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     let alignment = crate::test_support::with_decode_context(|ctx| {
         exact_assembly_alignment_with_types(ctx, &bytes, &records, &scope, &[], &types)
     })
@@ -1557,7 +1592,7 @@ fn assert_ownerless_connectors(
     };
     use crate::records::feature::joint_motion::DesignJointMotion;
     use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
+    use crate::records::feature::scope_joint::OperandContainer;
     use crate::records::identity::Located;
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
@@ -1646,7 +1681,7 @@ fn assert_ownerless_connectors(
     .unwrap()
     .unwrap();
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
         (
             64,
@@ -1684,7 +1719,7 @@ fn assert_ownerless_connectors(
             .unwrap()
         })
         .collect();
-    let read = |bytes: &[u8], types: &std::collections::HashMap<u64, (&str, u32)>| {
+    let read = |bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>| {
         crate::test_support::with_decode_context(|ctx| {
             exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &owners, types)
                 .unwrap()
@@ -1819,13 +1854,15 @@ fn assert_ownerless_connectors(
             joint.connectors[0].operand.container,
             joint.connectors[1].operand.container
         );
-        assert!(if motions.is_empty() {
-            matches!(joint.form, JointForm::Fixed { .. })
+        let axis = FrameAxis::Z;
+        let kind = if motions.is_empty() {
+            JointMotion::Rigid
         } else if count == 2 {
-            matches!(joint.form, JointForm::Slider { .. })
+            JointMotion::Slider { axis }
         } else {
-            matches!(joint.form, JointForm::Revolute { .. })
-        });
+            JointMotion::Revolute { axis }
+        };
+        assert_eq!(joint.motion().kind, kind);
     }
 }
 
@@ -1855,7 +1892,7 @@ fn expanded_rigid_groups_read_null_construction_member_frames() {
         );
         push_header(&mut bytes, b"262", 10);
         bytes.extend([0; 19]);
-        let mut types = std::collections::HashMap::new();
+        let mut types = crate::design::decode::meta::StreamTypes::default();
         for ordinal in 0..member_count {
             let index = 64 + 3 * ordinal;
             let start = bytes.len();

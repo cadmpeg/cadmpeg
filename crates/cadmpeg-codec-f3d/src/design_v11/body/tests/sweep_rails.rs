@@ -199,3 +199,65 @@ fn a_new_body_sweep_with_a_body_group_names_the_group() {
     };
     assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
 }
+
+/// A Join Sweep with one body group for each `(record, member)` of `bodies`.
+fn joining_sweep(bodies: &[(u32, u32)]) -> Stated {
+    let mut scope = scope(DesignFeatureKind::Sweep);
+    let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+        panic!("sweep scope")
+    };
+    *slot = Some(DesignSweepScope {
+        construction: Some(DesignSweepConstruction {
+            profile_scaling: None,
+            operation: DesignExtrudeOperation::Join,
+            operation_offset: 0,
+            values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
+            record_indexes: (30..36).collect(),
+            value_offsets: Vec::new(),
+            orientation: None,
+            solid_flag: None,
+        }),
+        sweep_profile: None,
+    });
+    let groups = [
+        group(0, 100, &[101], DesignOperandRole::PROFILE),
+        group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+    ];
+    let roles = [DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B];
+    let bodies = bodies
+        .iter()
+        .zip(roles)
+        .zip(2..)
+        .map(|((&(record, member), role), ordinal)| group(ordinal, record, &[member], role));
+    Document::new([scope])
+        .groups(groups.into_iter().chain(bodies))
+        .stated()
+}
+
+#[test]
+fn a_boolean_sweep_names_the_bodies_of_its_one_body_group() {
+    use cadmpeg_ir::design::options::Targets;
+    let targets = |stated: Stated| {
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        let Some(Boolean::Apply {
+            targets: Some(Targets::Selected(targets)),
+            ..
+        }) = sweep.output.boolean
+        else {
+            panic!("expected selected target bodies")
+        };
+        targets
+    };
+    let stated = joining_sweep(&[(104, 105)]);
+    assert!(!stated.lost("the target bodies"));
+    assert_eq!(names(&targets(stated)), [105]);
+
+    let stated = joining_sweep(&[(104, 105), (106, 107)]);
+    assert!(stated.lost("the target bodies"));
+    assert!(matches!(
+        targets(stated).picks,
+        cadmpeg_ir::design::selection::Picks::Unread
+    ));
+}

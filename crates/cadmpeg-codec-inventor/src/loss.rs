@@ -35,6 +35,14 @@ pub(crate) enum InventorLossCode {
     GeometryKernelCarrierNotTransferred,
     /// Faces use procedural surfaces without a decoded carrier.
     GeometryProceduralSurfaceNotTransferred,
+    /// Edges rest on procedural curve records without a decoded carrier.
+    GeometryProceduralCurveUndecoded,
+    /// Edges carry a curve fitted to the intersection of their surfaces.
+    GeometryProceduralCurveApproximated,
+    /// Coedges name pcurve records with no decodable 2D carrier.
+    GeometryPcurveUndecoded,
+    /// Tolerant-coedge use curves have decreasing carrier endpoints.
+    GeometryUseCurveIntervalInvalid,
     /// The faces on a spindle torus do not select one sheet, so the surface
     /// carries no sheet selection.
     SurfaceTorusSheetUnresolved,
@@ -718,6 +726,10 @@ impl InventorLossCode {
             Self::GeometryProceduralSurfaceNotTransferred => {
                 "geometry.procedural-surface-not-transferred"
             }
+            Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
+            Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
+            Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
             Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
@@ -1086,9 +1098,14 @@ impl InventorLossCode {
             }
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred
+            | Self::GeometryPcurveUndecoded
+            | Self::GeometryUseCurveIntervalInvalid
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
                 LossTaxonomy::TopologyNotTransferred
             }
@@ -1394,6 +1411,10 @@ mod tests {
             [
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
+                "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
+                "geometry.pcurve-undecoded",
+                "geometry.use-curve-interval-invalid",
                 "surface.torus-sheet-unresolved",
                 "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",

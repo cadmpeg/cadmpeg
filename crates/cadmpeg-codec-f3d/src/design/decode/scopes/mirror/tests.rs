@@ -219,7 +219,10 @@ fn combine(bytes: &[u8], settings_type: (&str, u32)) -> Option<Located<bool>> {
         10,
     );
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    let types = std::collections::HashMap::from([(u64::from(SETTINGS_RECORD), settings_type)]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        u64::from(SETTINGS_RECORD),
+        settings_type,
+    )]);
     mirror_combine(bytes, &records, &scope, &types)
 }
 

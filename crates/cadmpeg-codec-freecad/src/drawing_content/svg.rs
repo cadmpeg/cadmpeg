@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{DrawingCurveGeometry, SheetSize, TemplateGeometry, TemplateText};
 use cadmpeg_ir::report::loss::LossNote;
@@ -156,8 +157,14 @@ fn element(
         }
     };
     if result.is_none() {
+        let of_field = node
+            .descendants()
+            .filter_map(editable_key)
+            .map(|key| format!(" of the editable text {key:?}"))
+            .collect::<Vec<_>>()
+            .concat();
         losses.push(FreecadLossCode::TemplateNotTransferred.note(format!(
-            "{owner}: unsupported or invalid SVG {tag} subtree; original asset is retained"
+            "{owner}: unsupported or invalid SVG {tag} subtree{of_field}; original asset is retained"
         )));
     }
 }
@@ -267,13 +274,16 @@ fn text(node: Node<'_, '_>, height: f64, editable: &BTreeMap<&str, &str>) -> Opt
     }) {
         return None;
     }
-    let text = if let Some(key) = node.attribute((EDITABLE_NAMESPACE, "editable")) {
-        (*editable.get(key)?).to_owned()
+    let (text, field) = if let Some(key) = editable_key(node) {
+        let value = (*editable.get(key)?).to_owned();
+        (value, Some(NonBlankString::new(key.to_owned())?))
     } else {
-        node.descendants()
+        let text = node
+            .descendants()
             .filter(Node::is_text)
             .filter_map(|child| child.text())
-            .collect()
+            .collect();
+        (text, None)
     };
     Some(TemplateText {
         text,
@@ -282,7 +292,13 @@ fn text(node: Node<'_, '_>, height: f64, editable: &BTreeMap<&str, &str>) -> Opt
             Some(_) => Some(PositiveLength::new(number(node, "font-size", None)?)?),
             None => None,
         },
+        field,
     })
+}
+
+/// The key of the editable text that `node` shows.
+fn editable_key<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    node.attribute((EDITABLE_NAMESPACE, "editable"))
 }
 
 fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {

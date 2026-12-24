@@ -6,6 +6,7 @@
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_isocurve};
+use cadmpeg_ir::geometry::nurbs::homogeneous::{RestrictionError, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point3;
@@ -91,42 +92,30 @@ fn extended_nurbs_isocurve_axis_candidate(
     else {
         return Ok(InverseResolution::NoMatch);
     };
-    let Some(curve_domain) = nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
-        return Ok(InverseResolution::NoMatch);
+    let clamped = match curve.restricted(varying_domain, RANGE_ROUNDING) {
+        Ok(clamped) => clamped,
+        Err(RestrictionError::Carrier(error)) => return Err(error.into()),
+        Err(_) => return Ok(InverseResolution::NoMatch),
     };
-    if curve_domain[0] > varying_domain[0] || curve_domain[1] < varying_domain[1] {
-        return Ok(InverseResolution::NoMatch);
-    }
 
     let mut fixed_values = vec![fixed_domain[0], fixed_domain[1]];
-    let overlap = [
-        curve_domain[0].max(varying_domain[0]),
-        curve_domain[1].min(varying_domain[1]),
-    ];
-    if overlap[0] < overlap[1] {
-        let parameter = overlap[0].midpoint(overlap[1]);
-        let point = evaluate::nurbs_curve_point(ctx, curve, parameter)?;
-        if let Some(point) = point {
-            let tolerance = super::super::inverse_coordinate_tolerance(
-                super::admitted_surface_poles(surface)
-                    .map(FinitePoint3::get)
-                    .chain(std::iter::once(point.get())),
-            );
-            if let Some(parameters) =
-                evaluate::nurbs_surface_parameter_near_point(ctx, surface, point.get(), None)?
+    let parameter = varying_domain[0].midpoint(varying_domain[1]);
+    if let Some(point) = evaluate::nurbs_curve_point(ctx, curve, parameter)? {
+        let tolerance = super::super::inverse_coordinate_tolerance(
+            super::admitted_surface_poles(surface)
+                .map(FinitePoint3::get)
+                .chain(std::iter::once(point.get())),
+        );
+        if let Some(parameters) =
+            evaluate::nurbs_surface_parameter_near_point(ctx, surface, point.get(), None)?
+        {
+            let mapped = evaluate::nurbs_surface_point(ctx, surface, parameters.u, parameters.v)?;
+            if mapped.is_some_and(|mapped| Point3::distance(point.get(), mapped.get()) <= tolerance)
             {
-                let mapped =
-                    evaluate::nurbs_surface_point(ctx, surface, parameters.u, parameters.v)?;
-                if mapped
-                    .is_some_and(|mapped| Point3::distance(point.get(), mapped.get()) <= tolerance)
-                {
-                    fixed_values.push(match fixed_axis {
-                        SurfaceParameterAxis::U => parameters.u,
-                        SurfaceParameterAxis::V => parameters.v,
-                    });
-                }
+                fixed_values.push(match fixed_axis {
+                    SurfaceParameterAxis::U => parameters.u,
+                    SurfaceParameterAxis::V => parameters.v,
+                });
             }
         }
     }
@@ -145,16 +134,6 @@ fn extended_nurbs_isocurve_axis_candidate(
             unique_fixed_values.push(value.clamp(fixed_domain[0], fixed_domain[1]));
         }
     }
-    // The clamp does not vary with the candidate value, and the first candidate
-    // already reaches it, so it is minted once here.
-    let clamped = if unique_fixed_values.is_empty() {
-        None
-    } else {
-        super::clamp_nurbs_curve_to_domain(curve, varying_domain)?
-    };
-    let Some(clamped) = clamped else {
-        return Ok(InverseResolution::NoMatch);
-    };
     let mut matched = None;
     for fixed in unique_fixed_values {
         if nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed)?

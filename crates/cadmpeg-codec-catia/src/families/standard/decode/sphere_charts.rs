@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, SphericalGreatCirclePcurve};
@@ -368,7 +369,13 @@ impl ArcLocus {
             for index in 0..spans {
                 let stations =
                     [0.2, 0.4, 0.6, 0.8].map(|offset| (f64::from(index) + offset) * step);
-                let lifted = lifted_standard_support_parameters(ctx, surface, &geometry, stations)?;
+                let lifted = lifted_standard_support_parameters(
+                    ctx,
+                    surface,
+                    &ArcChart::default(),
+                    &geometry,
+                    stations,
+                )?;
                 fits = stations.into_iter().zip(lifted).all(|(fraction, point)| {
                     let exact = self.at(fraction);
                     let scale = self.radius / exact.norm();
@@ -404,7 +411,13 @@ impl ArcLocus {
         geometry: &PcurveGeometry,
     ) -> Result<bool, CodecError> {
         let by_azimuth = matches!(geometry, PcurveGeometry::SphericalGreatCircle(_));
-        let lifted = lifted_standard_support_parameters(ctx, surface, geometry, IMAGE_STATIONS)?;
+        let lifted = lifted_standard_support_parameters(
+            ctx,
+            surface,
+            &ArcChart::default(),
+            geometry,
+            IMAGE_STATIONS,
+        )?;
         Ok(IMAGE_STATIONS
             .into_iter()
             .zip(lifted)

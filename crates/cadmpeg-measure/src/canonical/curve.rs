@@ -75,12 +75,10 @@ impl Clone for CurveChart<'_> {
 /// The leaf of a curve's placement chain and the chain's composed placement.
 fn leaf(geometry: &SolvedCurveGeometry) -> Measure<(&SolvedCurveGeometry, Placement)> {
     let mut chain = Placement::identity();
-    let mut current = geometry;
-    while let SolvedCurveGeometry::Transformed(placed) = current {
-        chain = Placement::of(*placed.transform())?.then(chain)?;
-        current = placed.basis();
+    for transform in geometry.placements() {
+        chain = Placement::of(*transform)?.then(chain)?;
     }
-    Ok((current, chain))
+    Ok((geometry.unplaced(), chain))
 }
 
 fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
@@ -257,19 +255,11 @@ impl<'ir> CurveChart<'ir> {
 
     /// The parameter period of a closed curve.
     pub(crate) fn period(&self) -> Option<f64> {
-        match (&self.shape, &self.curve.geometry) {
-            (CurveShape::Conic { .. }, _) => Some(std::f64::consts::TAU),
-            (_, geometry) => match geometry.solved().map(leaf) {
-                Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) if nurbs.periodic() => {
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                        .map(|domain| domain.upper() - domain.lower())
-                }
-                Some(Ok((SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_), _))) => {
-                    Some(std::f64::consts::TAU)
-                }
-                _ => None,
-            },
+        if matches!(self.shape, CurveShape::Conic { .. }) {
+            return Some(std::f64::consts::TAU);
         }
+        let period = self.curve.geometry.solved()?.period()?;
+        Some(period.upper() - period.lower())
     }
 
     /// The parameter period of a periodic curve, or of a clamped NURBS curve

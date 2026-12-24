@@ -115,3 +115,67 @@ fn a_work_plane_that_no_plane_entity_references_is_charged() {
         );
     }
 }
+
+/// An extrusion of the sketch on the xy plane by `distance` mm from `offset` mm
+/// past the work plane at (5, 0, 0) with the normal (0, -`sin`, `cos`).
+fn from_work_plane([sin, cos]: [f64; 2], distance: f64, offset: f64) -> Stated {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    let mut plane = work_plane(40);
+    plane.with_work_plane_transform(
+        [
+            [1.0, 0.0, 0.0, 0.5],
+            [0.0, cos, -sin, 0.0],
+            [0.0, sin, cos, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap(),
+    );
+    let mut document = over_face(form, UP, false)
+        .groups([faces(1, 130, 131, DesignExtrudeFaceRole::Start)])
+        .entities([entity(131, 39, None)]);
+    document.records.design_parameter_scopes.push(plane);
+    let document = length(document, "ProfileOffset", offset);
+    length(document, "AlongDistance", distance).stated()
+}
+
+/// The stored offset moves the start plane along its own normal, whichever way
+/// the extrusion travels. For a plane inclined to the travel, the reading is an
+/// assumption.
+#[test]
+fn the_offset_of_a_work_plane_start_runs_along_its_normal() {
+    for ([sin, cos], distance, assumed) in [
+        ([0.0, 1.0], 8.0, false),
+        ([0.0, 1.0], -8.0, false),
+        ([0.0, -1.0], 8.0, false),
+        ([0.0, -1.0], -8.0, false),
+        ([0.6, 0.8], 8.0, true),
+        ([0.6, 0.8], -8.0, true),
+    ] {
+        for offset in [2.0, -3.0] {
+            let stated = from_work_plane([sin, cos], distance, offset);
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed),
+                assumed,
+                "{sin} {cos} {distance}"
+            );
+            let Some(ExtrudeOrigin::Plane(plane)) = &extrude(&stated).origin else {
+                panic!("expected a start plane")
+            };
+            assert_eq!(
+                plane.inputs[0].role.as_ref().unwrap().relation,
+                Relation::Offset
+            );
+            assert_eq!(
+                plane.inputs[0].value,
+                Some(ScalarDimension::Length(parameter(0)))
+            );
+            let origin = plane.resolved.as_ref().unwrap().origin.get();
+            let moved = Point3::new(5.0, -sin * offset, cos * offset);
+            assert!(origin.distance(moved) < 1e-9, "{origin:?}");
+        }
+    }
+}

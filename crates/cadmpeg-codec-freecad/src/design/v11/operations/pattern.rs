@@ -21,9 +21,9 @@ use crate::design::pattern::{
 };
 
 use super::{
-    kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput, DesignParameter,
-    Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode, InputReference, Length,
-    LossNote, Members, PickTarget, Picks, Selection, Stating,
+    along_line, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
+    DesignParameter, Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode,
+    InputReference, Length, LossNote, Members, PickTarget, Picks, Selection, Stating,
 };
 
 /// The design pattern of `read`, and whether a stored operand is not in it.
@@ -262,8 +262,10 @@ impl Layout<'_> {
         if read.direction.is_none() {
             self.dropped.push("pattern direction");
         }
-        let mut direction =
-            Construction::<kinds::Direction>::new(self.reference(&read.reference), read.direction);
+        let mut direction = Construction::<kinds::Direction>::new(
+            self.reference(&read.reference, Relation::Parallel),
+            read.direction,
+        );
         if read.reversed {
             direction = direction.flipped(self.reversal(suffix));
         }
@@ -283,7 +285,7 @@ impl Layout<'_> {
         let angle = |degrees: f64| Angle::new(degrees.to_radians());
         let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
         let mut axis = Construction::<kinds::Axis>::new(
-            self.reference(&read.reference),
+            self.reference(&read.reference, Relation::Coincident),
             Some(AxisValue {
                 origin: read.origin,
                 direction: read.direction,
@@ -386,10 +388,17 @@ impl Layout<'_> {
         super::flag(self.holder(), parameters, &name, true)
     }
 
-    fn reference(&self, reference: &ReadReference) -> Vec<ConstructionInput> {
+    /// The reference of a run, with `relation` to the line it selects.
+    fn reference(&self, reference: &ReadReference, relation: Relation) -> Vec<ConstructionInput> {
         match reference {
             ReadReference::Vector => Vec::new(),
-            ReadReference::Link(selection) => vec![self.input(selection.as_ref())],
+            ReadReference::Link(selection) => {
+                let mut input = self.input(selection.as_ref());
+                if let Some(selection) = selection {
+                    along_line(&mut input, selection, relation);
+                }
+                vec![input]
+            }
         }
     }
 

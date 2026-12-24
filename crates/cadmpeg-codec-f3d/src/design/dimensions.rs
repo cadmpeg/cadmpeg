@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project dimension constraint relations.
 
+use crate::bytes::property_block::PropertyBlock;
 use crate::design::constraints::scalar_close;
-use crate::design::decode::property_block::PropertyBlock;
 use crate::design::geometry::{angle_in_sweep, point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
@@ -3882,8 +3882,8 @@ fn spatial_counted_offset_dimension_definition(
         let result = *spatial_by_record.get(&(scope, result_record))?;
         if source.sketch != *sketch
             || result.sketch != *sketch
-            || !spatial_curve(&source.geometry)
-            || !spatial_curve(&result.geometry)
+            || !source.geometry.is_curve()
+            || !result.geometry.is_curve()
         {
             return None;
         }
@@ -3903,16 +3903,6 @@ fn spatial_counted_offset_dimension_definition(
             negated: parameter_factor.is_sign_negative(),
         }),
     })
-}
-
-fn spatial_curve(geometry: &crate::design::sketches::SpatialSketchGeometry) -> bool {
-    matches!(
-        geometry,
-        SpatialSketchGeometry::Line { .. }
-            | SpatialSketchGeometry::Circle { .. }
-            | SpatialSketchGeometry::Arc { .. }
-            | SpatialSketchGeometry::Nurbs { .. }
-    )
 }
 
 /// The radius or diameter dimension of a spatial circle or arc whose measure

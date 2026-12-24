@@ -50,10 +50,10 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
                     entity_kind: AsmHistoricalEntityKind::Face,
                     entity_ref: 100 + face,
                     selector: 1,
-                    token: format!("face{face}"),
+                    token: format!("face{face}").into(),
                     token_integer: 0,
                     discriminator: 0,
-                    design_references: vec![-5],
+                    design_references: vec![-5].into(),
                     ordinal: 0,
                 });
         }
@@ -165,14 +165,23 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: 100 + face,
                 selector: 1,
-                token: format!("face{face}"),
+                token: format!("face{face}").into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![face],
+                design_references: vec![face].into(),
                 ordinal: 0,
             });
     }
-    let mut result = previous.clone();
+    let result = without_face(&previous, deleted);
+    (previous, result)
+}
+
+/// `topology` without face `deleted`.
+pub(super) fn without_face(
+    topology: &AsmHistoricalTopology,
+    deleted: i64,
+) -> AsmHistoricalTopology {
+    let mut result = topology.clone();
     result.faces.retain(|face| *face != deleted);
     result.face_loops.retain(|row| row.owner_ref != deleted);
     result
@@ -184,7 +193,7 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
     result
         .persistent_subentity_tags
         .retain(|tag| tag.entity_ref != deleted);
-    (previous, result)
+    result
 }
 
 /// [`deletion_case`] for an operand of `group`.
@@ -402,10 +411,10 @@ fn stale_positive_references_require_one_complete_token_boundary() {
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: 100 + i64::try_from(ordinal).unwrap(),
                 selector: 1,
-                token: reference.token.clone(),
+                token: reference.token.as_str().into(),
                 token_integer: reference.token_integer,
                 discriminator: 0,
-                design_references: vec![1000],
+                design_references: vec![1000].into(),
                 ordinal: 0,
             });
         reference.candidate_faces.clear();
