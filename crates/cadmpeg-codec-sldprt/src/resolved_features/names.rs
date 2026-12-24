@@ -1,6 +1,7 @@
 //! Object name and class declaration records.
 
-use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
+use super::{is_class_token, NAME_MARKER};
+use crate::carchive::declaration::{schema_one_declarations, Declaration};
 use crate::records::ObjectId;
 use crate::records::{FeatureInputClass, FeatureInputName, FeatureInputOperandKind};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -123,39 +124,23 @@ fn payload_names(payload: &[u8]) -> impl Iterator<Item = (usize, Option<ObjectId
     })
 }
 
-pub(crate) fn payload_classes(payload: &[u8]) -> impl Iterator<Item = (usize, &str)> {
-    memchr::memmem::find_iter(payload, &CLASS_MARKER).filter_map(|offset| {
-        let length = usize::from(View::u16_le_at(payload, offset + 4)?);
-        if !(1..=128).contains(&length) {
-            return None;
-        }
-        let bytes = payload.get(offset + 6..offset + 6 + length)?;
-        if !bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
-            return None;
-        }
-        Some((offset, std::str::from_utf8(bytes).ok()?))
-    })
-}
-
 pub(crate) fn class_declarations_match(
     payload: &[u8],
     parent: &str,
     classes: &[FeatureInputClass],
 ) -> bool {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
-    let mut expected = payload_classes(payload).enumerate();
+    let mut expected = schema_one_declarations(payload);
     let matches = classes.iter().enumerate().all(|(ordinal, actual)| {
-        expected.next().is_some_and(|(index, (offset, name))| {
-            index == ordinal
-                && native_id_matches(&actual.id, "sldprt:feature-input:class#", lane_key, offset)
-                && actual.parent == parent
-                && u32::try_from(ordinal) == Ok(actual.ordinal)
-                && u64::try_from(offset) == Ok(actual.offset)
-                && actual.name == name
-        })
+        expected
+            .next()
+            .is_some_and(|Declaration { offset, name, .. }| {
+                native_id_matches(&actual.id, "sldprt:feature-input:class#", lane_key, offset)
+                    && actual.parent == parent
+                    && u32::try_from(ordinal) == Ok(actual.ordinal)
+                    && u64::try_from(offset) == Ok(actual.offset)
+                    && actual.name == name
+            })
     });
     matches && expected.next().is_none()
 }
@@ -206,16 +191,8 @@ pub(crate) fn first_object_name_value_mismatch<'a>(
 /// class declaration directly followed by a repeated-class token and the
 /// UTF-16 name prefix `ff fe ff`.
 fn name_class_token(payload: &[u8]) -> Option<u16> {
-    memchr::memmem::find_iter(payload, &CLASS_MARKER).find_map(|offset| {
-        let length = usize::from(View::u16_le_at(payload, offset + 4)?);
-        if !(1..=128).contains(&length) {
-            return None;
-        }
-        let name = payload.get(offset + 6..offset + 6 + length)?;
-        if !name.iter().all(u8::is_ascii_graphic) {
-            return None;
-        }
-        let token_offset = offset + 6 + length;
+    schema_one_declarations(payload).find_map(|declaration| {
+        let token_offset = declaration.body();
         let token = View::u16_le_at(payload, token_offset)?;
         if !is_class_token(token) {
             return None;
@@ -234,16 +211,16 @@ pub(crate) fn class_declarations(
 ) -> Result<Vec<FeatureInputClass>, cadmpeg_core::CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut classes = Vec::new();
-    for (ordinal, (offset, name)) in payload_classes(payload).enumerate() {
+    for (ordinal, declaration) in schema_one_declarations(payload).enumerate() {
         let ordinal = u32::try_from(ordinal).map_err(|_| {
             cadmpeg_core::CodecError::malformed("SLDPRT feature input class ordinal overflows u32")
         })?;
         classes.push(FeatureInputClass {
-            id: record_id("class", lane_key, offset),
+            id: record_id("class", lane_key, declaration.offset),
             parent: parent.to_owned(),
             ordinal,
-            offset: u64_from_index(offset),
-            name: name.to_owned(),
+            offset: u64_from_index(declaration.offset),
+            name: declaration.name.to_owned(),
         });
     }
     Ok(classes)

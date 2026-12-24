@@ -24,6 +24,7 @@ use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
 
@@ -99,6 +100,21 @@ pub(crate) struct Inputs<'a> {
     pub(crate) ordinals: ScopeOrder<'a>,
     pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
     pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
+}
+
+/// The stream, item record, and owner record of each parameter owner that a
+/// timeline item without a parameter scope names in its ordered reference
+/// table.
+pub(crate) fn item_owners(timelines: &[DesignFeatureTimeline]) -> HashSet<(&str, u64, u64)> {
+    timelines
+        .iter()
+        .filter_map(|timeline| Some((native_stream(timeline.id())?, timeline)))
+        .flat_map(|(stream, timeline)| {
+            timeline
+                .item_parameter_owners()
+                .map(move |(item, owner)| (stream, item, owner))
+        })
+        .collect()
 }
 
 /// What owns a parameter.

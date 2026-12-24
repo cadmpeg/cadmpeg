@@ -10,6 +10,7 @@ use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue, TrailingPointerAnalysis};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::AppearanceId;
@@ -287,23 +288,20 @@ pub(super) fn project(
             text_fonts.insert(entry.sequence, font);
         }
     }
-    let mut visited_fonts = BTreeSet::new();
+    let superseded = text_fonts
+        .iter()
+        .map(|(&sequence, font)| (sequence, font.supersedes));
+    let cyclic: BTreeSet<u32> = keyed_cycles(superseded).unordered().collect();
 
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 310 && entry.form == 0)
     {
-        let cyclic = super::directed_cycle(entry.sequence, &mut visited_fonts, |sequence| {
-            text_fonts
-                .get(&sequence)
-                .and_then(|font| font.supersedes)
-                .into_iter()
-        });
         let target_valid = text_fonts.get(&entry.sequence).is_some_and(|font| {
             font.supersedes
                 .is_none_or(|target| text_fonts.contains_key(&target))
         });
-        if target_valid && !cyclic {
+        if target_valid && !cyclic.contains(&entry.sequence) {
             decoded.insert(entry.sequence);
         } else {
             push_retained_presentation_loss(&mut losses, entry, "font header, superseded-font chain, character grammar, pen motions, or Directory fields are invalid");

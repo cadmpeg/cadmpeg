@@ -194,17 +194,15 @@ pub(super) fn creators(
                 .iter()
                 .filter(|history| &history.id == bound);
             match (histories.next(), histories.next()) {
-                (Some(history), None) => history.unique_state(state).map(|index| (history, index)),
+                (Some(history), None) => history.links.state(state).map(|index| (history, index)),
                 _ => None,
             }
         } else {
-            slots
-                .effective_scope_previous_history_state_id(creator)
-                .and_then(|previous| {
-                    slots
-                        .unique_history_state_pair(state, previous)
-                        .map(|(history, index, _)| (history, index))
-                })
+            slots.previous_state(creator, None).and_then(|previous| {
+                slots
+                    .unique_history_state_pair(state, previous)
+                    .map(|(history, index, _)| (&slots.histories[history], index))
+            })
         };
         let Some((history, index)) = held else {
             continue;
@@ -326,7 +324,12 @@ fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
         .base_feature_construction()
         .into_iter()
         .flat_map(DesignBaseFeatureConstruction::copy_source_suffixes);
-    relation.chain(owned).collect()
+    let moved = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::moved_bodies)
+        .map(|body| body.source.value);
+    relation.chain(owned).chain(moved).collect()
 }
 
 /// The current model bodies, and the bodies that a later item consumes, by the

@@ -3,11 +3,14 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{ids::ProductDefinitionId, CadIr};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{cross, optional_rows, point as xyz, rows, text, unit, vector, Inputs};
+use super::{optional_rows, point as xyz, rows, text, vector, Inputs};
 use crate::loss::OnshapeLossCode;
 use crate::reader::id;
 
@@ -388,25 +391,19 @@ fn carrier(
         )
     };
     let direction = |key| {
-        unit(vector(
+        let [x, y, z] = vector(
             row.get(key).ok_or_else(|| {
                 format!(
                     "rollback carrier direction {key} is missing; the exporter must store {key}"
                 )
             })?,
             1.0,
-        )?)
+        )?;
+        UnitVector3::normalized(Vector3::new(x, y, z))
+            .ok_or_else(|| "geometry has no finite direction".to_owned())
     };
-    let reference = |axis: [f64; 3]| {
-        unit(cross(
-            axis,
-            if axis[0].abs() < 0.9 {
-                [1.0, 0.0, 0.0]
-            } else {
-                [0.0, 1.0, 0.0]
-            },
-        ))
-    };
+    let along = |direction: UnitVector3| xyz((*direction.as_raw()).into());
+    let reference = |axis: UnitVector3| along(ReferenceRule::ONSHAPE_EVALUATION.direction(axis));
     let kind = text(row, "type")?;
     match (surface, kind) {
         (true, "PLANE" | "CYLINDER") | (false, "CIRCLE") => {
@@ -420,14 +417,14 @@ fn carrier(
     let geometry = match (surface, kind) {
         (true, "PLANE") => {
             let normal = direction("normal")?;
-            json!({"kind":"plane","origin":xyz(point("origin")?),"normal":xyz(normal),"u_axis":xyz(reference(normal)?)})
+            json!({"kind":"plane","origin":xyz(point("origin")?),"normal":along(normal),"u_axis":reference(normal)})
         }
         (true, "CYLINDER") => {
             let axis = direction("axis")?;
-            json!({"kind":"cylinder","origin":xyz(point("origin")?),"axis":xyz(axis),"ref_direction":xyz(reference(axis)?),"radius":crate::reader::number(row,"radius")?*1000.0})
+            json!({"kind":"cylinder","origin":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0})
         }
         (false, "LINE") => {
-            json!({"kind":"line","origin":xyz(point("origin")?),"direction":xyz(direction("direction")?)})
+            json!({"kind":"line","origin":xyz(point("origin")?),"direction":along(direction("direction")?)})
         }
         (false, "CIRCLE") => {
             let axis = if row.get("normal").is_some() {
@@ -435,12 +432,12 @@ fn carrier(
             } else {
                 direction("direction")?
             };
-            json!({"kind":"circle","center":xyz(point("origin")?),"axis":xyz(axis),"ref_direction":xyz(reference(axis)?),"radius":crate::reader::number(row,"radius")?*1000.0})
+            json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0})
         }
         (false, "ELLIPSE") => {
             let ellipse = json!({"kind":"ellipse","center":xyz(point("origin")?),
-                "axis":xyz(direction("normal")?),
-                "major_direction":xyz(direction("majorAxis")?),
+                "axis":along(direction("normal")?),
+                "major_direction":along(direction("majorAxis")?),
                 "major_radius":crate::reader::number(row,"majorRadius")?*1000.0,
                 "minor_radius":crate::reader::number(row,"minorRadius")?*1000.0});
             let validated: cadmpeg_ir::geometry::CurveGeometry =

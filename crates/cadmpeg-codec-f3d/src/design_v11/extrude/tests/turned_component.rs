@@ -2,6 +2,7 @@
 //! Offsets along the normals of faces where the profile sketch belongs to
 //! another component than the extrusion.
 
+use super::direction_to_target::with_plane;
 use super::*;
 use crate::design_v11::body::tests::scope_at;
 use crate::records::feature::owner::DesignScopeOwner;
@@ -224,4 +225,41 @@ fn a_target_plane_beside_the_extrusion_has_the_frame_of_an_aligned_sketch() {
             assert_eq!(stated.noted(code), charged, "{placed:?} {code:?}");
         }
     }
+}
+
+/// The place of a target face does not give the direction through a turned
+/// profile, also where the sketch and the extrusion name one owner.
+#[test]
+fn a_target_face_gives_no_direction_to_a_turned_profile() {
+    for one_owner in [false, true] {
+        for z in [8.0, -8.0] {
+            for stored in [false, true] {
+                let form = Form {
+                    reversed: stored,
+                    ..to(DesignExtrudeExtent::OneSidedToFace)
+                };
+                let document = over_face_at(z, form, UP, false).groups([end(1, 120, 121)]);
+                let mut document = sketch_elsewhere(document, Placed::Turned);
+                if one_owner {
+                    document.records.design_parameter_scopes[0].product_owner =
+                        Some(DesignScopeOwner::Document);
+                }
+                let stated = document.stated();
+                assert_eq!(reversed(&stated), Some(stored), "{one_owner} {z}");
+                assert!(stated.noted(DIRECTION), "{one_owner} {z} {stored}");
+            }
+        }
+    }
+}
+
+/// A work plane of the component of the sketch has the frame of the profile.
+#[test]
+fn a_target_plane_beside_a_turned_profile_gives_the_direction() {
+    let document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false);
+    let mut document = with_plane(document, -12.0).groups([end(1, 130, 131)]);
+    let plane = document.records.design_parameter_scopes.last_mut().unwrap();
+    plane.product_owner = Some(DesignScopeOwner::Document);
+    let stated = sketch_elsewhere(document, Placed::Turned).stated();
+    assert_eq!(reversed(&stated), Some(true));
+    assert!(!stated.noted(DIRECTION));
 }

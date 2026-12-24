@@ -5,8 +5,7 @@ use crate::records::feature::owner::DesignScopeOwner;
 
 /// The code that charges a target offset whose direction is open.
 const CHARGE: F3dLossCode = F3dLossCode::FeatureExtrudeTargetOffsetAssumed;
-/// The code that charges the direction to a target that is not known to lie
-/// ahead of the start.
+/// The code that charges the direction to a target.
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 
 /// An extrusion of the sketch on the xy plane to `offset` mm past the face at
@@ -17,66 +16,33 @@ fn past_face(form: Form, offset: f64) -> Document {
 }
 
 /// The face and the face with its offset lie ahead of the start, or the offset
-/// and the direction are charged.
+/// and the direction are charged. An offset past the start turns the direction.
 #[test]
 fn an_offset_target_that_ends_behind_the_start_is_charged() {
-    for (offset, charge) in [(2.0, false), (-7.0, false), (-8.0, true), (-9.0, true)] {
+    for (offset, charge, back) in [
+        (2.0, false, false),
+        (-7.0, false, false),
+        (-8.0, true, false),
+        (-9.0, true, true),
+    ] {
         let stated = past_face(to(DesignExtrudeExtent::OneSidedToFace), offset).stated();
         assert_eq!(stated.noted(CHARGE), charge, "{offset}");
         assert_eq!(stated.noted(DIRECTION), charge, "{offset}");
         assert_eq!(
             target(limits(&stated).1).1,
-            Some(&LimitOffset::Distance(parameter(0)))
+            Some(&LimitOffset::Distance(if back {
+                negated(0)
+            } else {
+                parameter(0)
+            }))
         );
+        assert_eq!(reversed(&stated), Some(back), "{offset}");
     }
     let form = Form {
         reversed: true,
         ..to(DesignExtrudeExtent::OneSidedToFace)
     };
     assert!(!past_face(form, 0.0).stated().noted(CHARGE));
-}
-
-/// The neutral direction takes the stored direction reversal. It is charged
-/// unless the target is a plane parallel to the profile plane and lies ahead of
-/// the start in that direction.
-#[test]
-fn the_direction_to_a_target_that_does_not_lie_ahead_is_charged() {
-    let inclined = Vector3::new(0.8, 0.0, 0.6);
-    for (back, normal, charge) in [
-        (false, UP, false),
-        (true, UP, true),
-        (false, inclined, true),
-        (true, inclined, true),
-    ] {
-        let form = Form {
-            reversed: back,
-            ..to(DesignExtrudeExtent::OneSidedToFace)
-        };
-        for normal_reversed in [false, true] {
-            let stated = over_face(form, normal, normal_reversed)
-                .groups([end(1, 120, 121)])
-                .stated();
-            assert_eq!(reversed(&stated), Some(back), "{back} {normal:?}");
-            assert_eq!(stated.noted(DIRECTION), charge, "{back} {normal:?}");
-        }
-    }
-    let form = to(DesignExtrudeExtent::OneSidedToFace);
-    let mut absent = over_face(form, UP, false);
-    absent.records.design_face_operands[0].resolved_face_slots = Vec::new();
-    for (case, document) in [
-        ("an unresolved face", absent.groups([end(1, 120, 121)])),
-        (
-            "no profile sketch",
-            document(form).groups([end(1, 120, 121)]),
-        ),
-        ("no target", over_face(form, UP, false)),
-    ] {
-        let stated = document.stated();
-        assert_eq!(reversed(&stated), Some(false), "{case}");
-        assert!(stated.noted(DIRECTION), "{case}");
-    }
-    let distance = length(document(DISTANCE), "AlongDistance", 8.0).stated();
-    assert!(!distance.noted(DIRECTION));
 }
 
 /// The frame of a construction plane of another component is not the frame of
@@ -110,16 +76,23 @@ fn a_target_plane_of_another_component_does_not_lie_ahead() {
     }
 }
 
+/// A start past the face turns the direction.
 #[test]
 fn a_target_lies_ahead_of_the_offset_profile_plane() {
     let form = Form {
         start: DesignExtrudeStart::OffsetProfilePlane,
         ..to(DesignExtrudeExtent::OneSidedToFace)
     };
-    for (start, charge) in [(6.0, false), (-3.0, false), (8.0, true), (12.0, true)] {
+    for (start, charge, back) in [
+        (6.0, false, false),
+        (-3.0, false, false),
+        (8.0, true, false),
+        (12.0, false, true),
+    ] {
         let stated = length(past_face(form, 2.0), "ProfileOffset", start).stated();
         assert_eq!(stated.noted(CHARGE), charge, "{start}");
         assert_eq!(stated.noted(DIRECTION), charge, "{start}");
+        assert_eq!(reversed(&stated), Some(back), "{start}");
     }
     assert!(past_face(form, 2.0).stated().noted(CHARGE));
 }

@@ -25,6 +25,7 @@ use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::EdgeId;
+use std::collections::HashMap;
 
 fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityOperand {
     json::from_value(cadmpeg_core::json!({
@@ -170,7 +171,7 @@ fn a_group_takes_the_edges_that_its_records_show() {
                 parameters: &[],
                 boundaries: &[],
             },
-            &[],
+            (&[], &HashMap::new()),
             &mut Vec::new(),
         )
     })
@@ -552,6 +553,7 @@ fn recipe_reference(candidate_edges: &[i64]) -> DesignRecipeReference {
         selector_offset: 0,
         token: "97".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 1,
         design_reference_offset: 0,
@@ -1091,6 +1093,7 @@ fn edge_flange_uses_one_updated_edge_without_recipe_context() {
     operand.updated_boundary_edge_slots = vec![17];
     operand.result_boundary_edge_slots = vec![17, 20];
 
+    let mut losses = Vec::new();
     let selection = crate::test_support::with_decode_context(|decode_ctx| {
         super::edge_flange_edges(
             &group,
@@ -1099,12 +1102,14 @@ fn edge_flange_uses_one_updated_edge_without_recipe_context() {
             &[],
             Some(7),
             decode_ctx,
+            &mut losses,
         )
     })
     .unwrap();
+    assert!(losses.is_empty());
     assert!(matches!(
         selection,
-        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+        GroupEdges::State { state_id: 7, slots, unresolved, inferred: false }
             if unresolved.is_empty() && slots.as_slice() == [17]
     ));
 }
@@ -1125,7 +1130,8 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
             &[operand],
             &[],
             Some(7),
-            decode_ctx
+            decode_ctx,
+            &mut Vec::new(),
         ))
         .unwrap(),
         GroupEdges::Unread
@@ -1956,6 +1962,8 @@ fn sweep_recipe_edge_requires_incidence_and_two_reference_faces() {
 mod candidate_intersection;
 
 mod clause_edges;
+
+mod edge_flange;
 
 mod fillet_selection_evidence;
 

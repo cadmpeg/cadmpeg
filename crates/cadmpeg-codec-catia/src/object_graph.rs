@@ -6,10 +6,12 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::checked::Extents;
 use crate::layout::outer_alias_row as alias_row;
 use crate::native::feature_tree::CatiaFieldToken;
+use crate::wire::source_frame::blocks;
 use crate::wire::tokens::{catalog_entry, entity_identity};
 use crate::{catalog, entity_table, value_block};
 
@@ -853,42 +855,15 @@ pub(crate) fn scan_with_inventory(
         .rev()
         .map(|block| (block.pos, block.pos.checked_add(block.total_len())))
         .collect::<HashMap<_, _>>();
-    let mut roots = Vec::<FramedGraph<'_>>::new();
-    let mut enclosing_end = 0usize;
-    for pos in memchr::memchr_iter(0x7c, data) {
-        let Some(marker_tail) = pos.checked_add(1) else {
-            continue;
-        };
-        if data.get(marker_tail) != Some(&0x08) {
-            continue;
-        }
-        let declared_end = pos
-            .checked_add(2)
-            .and_then(|length_offset| View::u32_le_at(data, length_offset))
-            .and_then(|length| usize::try_from(length).ok())
-            .and_then(|length| pos.checked_add(length));
-        if pos < enclosing_end && declared_end.is_some_and(|end| end <= enclosing_end) {
-            continue;
-        }
-        let entry_count = declared_end
-            .and_then(|end| following_catalog(end, &catalogs, &block_ends))
-            .map(|schema| schema.entries.len());
-        let graph = if let Some(graph) = parse_candidate(data, pos, false, entry_count) {
-            Some(graph)
-        } else if let Some(expected_count) = paired_roots.get(&pos) {
-            parse_candidate(data, pos, true, entry_count)
+    let roots = blocks(data, 0x08, 0, |frame| {
+        let entry_count =
+            following_catalog(frame.end, &catalogs, &block_ends).map(|schema| schema.entries.len());
+        parse_candidate(data, &frame, false, entry_count).or_else(|| {
+            let expected_count = paired_roots.get(&frame.start)?;
+            parse_candidate(data, &frame, true, entry_count)
                 .filter(|graph| graph.records.len() == *expected_count)
-        } else {
-            None
-        };
-        let Some(graph) = graph else {
-            continue;
-        };
-        if let Some(graph_end) = graph.pos.checked_add(graph.total_len) {
-            enclosing_end = enclosing_end.max(graph_end);
-        }
-        roots.push(graph);
-    }
+        })
+    });
     let forms = HeadForms::of(roots.iter().flat_map(|graph| &graph.records));
     let mut graphs = roots
         .into_iter()
@@ -965,15 +940,15 @@ fn following_catalog<'c>(
     catalogs.get(&graph_end).or_else(at_block_end).copied()
 }
 
-fn parse_candidate(
-    data: &[u8],
-    pos: usize,
+fn parse_candidate<'d>(
+    data: &'d [u8],
+    frame: &Range<usize>,
     allow_opaque_childless_records: bool,
     entry_count: Option<usize>,
-) -> Option<FramedGraph<'_>> {
-    let total_len = usize::try_from(View::u32_le_at(data, pos + 2)?).ok()?;
-    let end = pos.checked_add(total_len)?;
-    if total_len < 15 || end > data.len() {
+) -> Option<FramedGraph<'d>> {
+    let Range { start: pos, end } = *frame;
+    let total_len = frame.len();
+    if total_len < 15 {
         return None;
     }
     let mut at = pos + 6;

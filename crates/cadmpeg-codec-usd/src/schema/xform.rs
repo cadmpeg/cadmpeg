@@ -8,6 +8,7 @@
 use crate::schema::{attribute, tokens, Issues};
 use crate::stage::Prim;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::units::ProperRigidTransform;
 
 /// An affine map as three rows `[a, b, c, t]` acting on column vectors.
 pub(crate) type Affine = [[f64; 4]; 3];
@@ -129,32 +130,8 @@ fn rotation(axis: usize, degrees: f64) -> Affine {
 }
 
 /// Rotation of a quaternion `(real, i, j, k)`, normalized.
-pub(crate) fn quaternion([w, x, y, z]: [f64; 4]) -> Option<Affine> {
-    let norm = (w * w + x * x + y * y + z * z).sqrt();
-    if norm == 0.0 || !norm.is_finite() {
-        return None;
-    }
-    let (w, x, y, z) = (w / norm, x / norm, y / norm, z / norm);
-    Some([
-        [
-            1.0 - 2.0 * (y * y + z * z),
-            2.0 * (x * y - w * z),
-            2.0 * (x * z + w * y),
-            0.0,
-        ],
-        [
-            2.0 * (x * y + w * z),
-            1.0 - 2.0 * (x * x + z * z),
-            2.0 * (y * z - w * x),
-            0.0,
-        ],
-        [
-            2.0 * (x * z - w * y),
-            2.0 * (y * z + w * x),
-            1.0 - 2.0 * (x * x + y * y),
-            0.0,
-        ],
-    ])
+pub(crate) fn quaternion(components: [f64; 4]) -> Option<Affine> {
+    ProperRigidTransform::from_quaternion(components).map(|rotation| rotation.affine_rows())
 }
 
 /// The axis index of an axis letter.
