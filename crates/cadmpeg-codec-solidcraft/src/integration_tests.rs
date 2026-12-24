@@ -538,10 +538,10 @@ fn the_operation_families_carry_their_semantics() {
         operation(4)["layout"]["value"]["second"]["run"]["sides"]["kind"],
         "symmetric"
     );
-    // Four copies a quarter turn apart.
+    // Four copies over the stored full turn.
     assert_eq!(
         operation(5)["layout"]["value"]["angular"]["spacing"]["value"],
-        json!({"count": literal(4), "pitch": literal(std::f64::consts::TAU / 4.0)})
+        json!({"count": literal(4), "span": literal(std::f64::consts::TAU)})
     );
     let mirror = &operation(7)["layout"]["value"]["plane"];
     assert_eq!(
