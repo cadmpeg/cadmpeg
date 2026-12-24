@@ -3994,6 +3994,30 @@ sha256 = "5e6024d1347954890f24c3dbc9ed5e2fc5d1e085c267b7c7385bcccc0cce50f6"
 notes = "CC0 Fusion API save. Two components, a 40 x 30 x 10 mm block and a 10 mm cube, joined by the rigid joint Rigid 1, whose timeline item is suppressed. The API reports the item suppressed, not rolled back, and the joint with the suppressed health state. The version-5 Assemble scope stores the state bytes 01 01 00, the tail marker 1, the no-result flag 1 and the rolled-back flag 0."
 
 [[file]]
+filename = "f3d/assembly_constraint_angle.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "81a9aecb25a4fcb37978ce681f9804482cd703e6fa4b978665284e2713acd801"
+notes = "CC0 Fusion API save. One assembly constraint of kind Angle, 0 deg, between the bottom face of B:1 at 50 mm along X and the top face of A:1; the faces are opposed before it, and no occurrence moves."
+
+[[file]]
+filename = "f3d/assembly_constraint_mate_offset.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "c1ce26e9bb81e56211d4d8a25d46e39a261134a1faee0a6ac46eec71c461aa89"
+notes = "CC0 Fusion API save. One assembly constraint of kind Offset, 5 mm, that moves B:1 from 50 mm along X until its bottom face lies 5 mm above the top face of A:1."
+
+[[file]]
 filename = "f3d/as_built_rigid_joint.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -412,7 +412,7 @@ fn parse_entries(body: &[u8], mut at: usize) -> Option<(Option<usize>, Vec<PoseE
 
 /// The pose history of a table of type version `version`, where exactly one
 /// form of that version reads it.
-fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
+pub(crate) fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
     let mut matches = TableForm::of_version(version).iter().filter_map(|form| {
         let header = parse_header(body, *form)?;
         let (cursor, entries) = parse_entries(body, header.next_offset)?;

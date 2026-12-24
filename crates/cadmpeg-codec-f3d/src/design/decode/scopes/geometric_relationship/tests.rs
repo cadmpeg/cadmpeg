@@ -44,7 +44,31 @@ struct Variant {
     flipped: bool,
     /// Whether the table lists an extra, unrelated member.
     extra_member: bool,
+    /// The operation tables and the locators of the second operand, where it
+    /// is displaced.
+    displaced: Option<Displaced>,
 }
+
+/// The second operand at a pose, with operation tables that name both operands
+/// by occurrence number.
+#[derive(Clone, Copy)]
+struct Displaced {
+    /// The translation along X that its group and point locators store.
+    stored: f64,
+    /// The identity flag of these locators.
+    flag: u8,
+    /// The pose that the scope gives it: a translation along X, or the
+    /// identity marker for zero. The scope moves neither operand without one.
+    solved: Option<f64>,
+}
+
+const DISPLACED: Displaced = Displaced {
+    stored: 5.0,
+    flag: 0,
+    solved: Some(2.0),
+};
+/// The operation that creates each occurrence.
+const CREATION: u32 = 90;
 
 const VALID: Variant = Variant {
     both_moved: false,
@@ -55,6 +79,7 @@ const VALID: Variant = Variant {
     turned: false,
     flipped: false,
     extra_member: false,
+    displaced: None,
 };
 
 /// The record types of a stream, by record index: type GUID and version.
@@ -183,6 +208,39 @@ fn turned_pose(moved: [f64; 3], target: [f64; 3]) -> [f64; 16] {
     ]
 }
 
+/// A version-four operation table that names its occurrence by `number`, with
+/// one entry for each operation. A zero translation is stored as the identity
+/// marker.
+fn numbered_table(number: u32, entries: &[(u32, f64)]) -> Vec<u8> {
+    let reference = |index: u32| {
+        let mut bytes = [0; 11];
+        put_reference(&mut bytes, 0, index);
+        bytes
+    };
+    let mut table = vec![0; 11 + 4];
+    table.extend_from_slice(&[0; 4 + 6 + 4 + 4]);
+    table.push(3);
+    table.extend_from_slice(&1_u32.to_le_bytes());
+    table.extend_from_slice(&number.to_le_bytes());
+    // A reference to record 2 of segment 1, then the root component.
+    table.extend_from_slice(&[1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0]);
+    table.extend_from_slice(&reference(3));
+    let count = u32::try_from(entries.len()).unwrap();
+    table.extend_from_slice(&(count - 1).to_le_bytes());
+    table.extend_from_slice(&count.to_le_bytes());
+    for (operation, shift) in entries {
+        table.extend_from_slice(&[1, 0]);
+        table.extend_from_slice(&reference(*operation));
+        table.push(u8::from(*shift == 0.0));
+        if *shift != 0.0 {
+            for value in translation(*shift) {
+                table.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+    table
+}
+
 fn pose_entry(table: &mut [u8], at: usize, scope: u32, matrix: [f64; 16]) {
     put_reference(table, at, scope);
     put_reals(table, at + 12, &matrix);
@@ -205,9 +263,18 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
         } else {
             TABLE_B
         };
-        stream.closed(locator_index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
+        let displaced = variant.displaced.filter(|_| table == TABLE_B);
+        let length = displaced.map_or(locator::LEN, |_| posed_locator::LEN);
+        stream.closed(locator_index, (LOCATOR_TYPE, 5), length, |bytes| {
             put_reference(bytes, locator::OPERATION_TABLE, table);
-            bytes[locator::IDENTITY_FLAG] = 1;
+            bytes[locator::IDENTITY_FLAG] = displaced.map_or(1, |displaced| displaced.flag);
+            if let Some(displaced) = displaced {
+                put_reals(
+                    bytes,
+                    posed_locator::TRANSFORM,
+                    &translation(displaced.stored),
+                );
+            }
         });
     }
     for (selection_index, asset) in [
@@ -279,6 +346,8 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
             bytes[linear::RELATION_CODE] = variant.code;
             let word = if variant.flipped { 1_u32 } else { 2 };
             bytes[linear::FLIP_WORD..][..4].copy_from_slice(&word.to_le_bytes());
+        } else {
+            bytes[angular::SENSE_WORD..][..4].copy_from_slice(&2_u32.to_le_bytes());
         }
         for (offset, index) in [
             (offsets.owner, owner),
@@ -323,6 +392,36 @@ fn build(variant: Variant) -> Built {
         });
     }
     stream.open(ROOT_TABLE, (TABLE_TYPE, 4), 60, |_| {});
+    if let Some(displaced) = variant.displaced {
+        let first = numbered_table(1, &[(CREATION, 0.0)]);
+        let mut entries = vec![(CREATION, DISPLACED.stored)];
+        entries.extend(displaced.solved.map(|shift| (SCOPE, shift)));
+        let second = numbered_table(2, &entries);
+        for (index, table) in [(TABLE_A, first), (TABLE_B, second)] {
+            stream.open(index, (TABLE_TYPE, 4), table.len(), |bytes| {
+                bytes.copy_from_slice(&table);
+            });
+        }
+    } else {
+        push_plain_tables(&mut stream, variant);
+    }
+    let mut members = constraint(&mut stream, FIRST_CONSTRAINT, false, variant);
+    members.extend(constraint(
+        &mut stream,
+        FIRST_CONSTRAINT + CONSTRAINT_STRIDE,
+        true,
+        variant,
+    ));
+    if variant.extra_member {
+        members.push(COMPONENT);
+    }
+    stream.open(TRAILER, (TABLE_TYPE, 4), 20, |_| {});
+    (stream.bytes, stream.types, members)
+}
+
+/// Operation tables that hold the entries of the scope at a place that the
+/// table grammar does not read.
+fn push_plain_tables(stream: &mut Stream, variant: Variant) {
     stream.open(TABLE_A, (TABLE_TYPE, 4), 200, |bytes| {
         if variant.first_moved {
             pose_entry(
@@ -342,18 +441,6 @@ fn build(variant: Variant) -> Built {
             pose_entry(bytes, 40, SCOPE, translation(-2.0));
         }
     });
-    let mut members = constraint(&mut stream, FIRST_CONSTRAINT, false, variant);
-    members.extend(constraint(
-        &mut stream,
-        FIRST_CONSTRAINT + CONSTRAINT_STRIDE,
-        true,
-        variant,
-    ));
-    if variant.extra_member {
-        members.push(COMPONENT);
-    }
-    stream.open(TRAILER, (TABLE_TYPE, 4), 20, |_| {});
-    (stream.bytes, stream.types, members)
 }
 
 fn scope_over(members: &[u32]) -> DesignParameterScope {
@@ -395,7 +482,7 @@ fn constraints_operands_and_moved_pose_are_read() {
     );
     assert_eq!(
         relationship.constraints[1].form,
-        DesignGeometricForm::Angular
+        DesignGeometricForm::Angular { word: 2 }
     );
     let [first, second] = &relationship.constraints[0].sides;
     assert_eq!(first.point_reference_type, 11);
@@ -428,6 +515,104 @@ fn constraints_operands_and_moved_pose_are_read() {
     })
     .unwrap();
     assert_eq!(moved_second.moved_operand(), Some(1));
+}
+
+/// The relationship of `displaced`, and the losses of its stored poses.
+fn read_displaced(
+    displaced: Displaced,
+) -> Option<(
+    DesignGeometricRelationship,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+)> {
+    let (bytes, types, members) = build(Variant {
+        displaced: Some(displaced),
+        ..VALID
+    });
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = scope_over(&members);
+    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    let source = View::over_retained(&bytes);
+    let relationship = read(source, &records, &scope, &types)?;
+    let losses = pose_losses(source, &records, &scope, &types, &relationship);
+    Some((relationship, losses))
+}
+
+/// The group and point locators of a displaced operand store its pose, and the
+/// locator of the relation does not.
+#[test]
+fn a_displaced_operand_is_read_from_locators_that_store_its_pose() {
+    let (relationship, losses) = read_displaced(DISPLACED).unwrap();
+    assert_eq!(
+        relationship.constraints,
+        read_variant(VALID).unwrap().constraints
+    );
+    let [first, second] = &relationship.operands;
+    assert_eq!([first.table, second.table], [TABLE_A, TABLE_B]);
+    assert_eq!(relationship.moved_operand(), Some(1));
+    assert_eq!(second.pose.unwrap()[0], [1.0, 0.0, 0.0, 2.0]);
+    assert!(losses.is_empty(), "{losses:?}");
+
+    // The long form with the identity flag is not a locator.
+    assert!(read_displaced(Displaced {
+        flag: 1,
+        ..DISPLACED
+    })
+    .is_none());
+}
+
+#[test]
+fn a_scope_moves_an_operand_to_the_identity_pose_or_moves_neither_operand() {
+    let (identity, _) = read_displaced(Displaced {
+        solved: Some(0.0),
+        ..DISPLACED
+    })
+    .unwrap();
+    assert_eq!(identity.moved_operand(), Some(1));
+    assert_eq!(identity.operands[1].pose, Some(IDENTITY_ROWS));
+
+    let (unmoved, losses) = read_displaced(Displaced {
+        solved: None,
+        ..DISPLACED
+    })
+    .unwrap();
+    assert_eq!(unmoved.moved_operand(), None);
+    assert!(unmoved
+        .operands
+        .iter()
+        .all(|operand| operand.pose.is_none()));
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_locator_pose_that_the_operation_table_does_not_state_is_charged() {
+    for solved in [DISPLACED.solved, None] {
+        let (relationship, losses) = read_displaced(Displaced {
+            stored: 4.0,
+            solved,
+            ..DISPLACED
+        })
+        .unwrap();
+        assert_eq!(relationship.operands[1].table, TABLE_B);
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            [crate::loss::F3dLossCode::AssemblyGeometricOperandPoseAssumed.kind()]
+        );
+    }
+}
+
+/// An occurrence number that names no record leaves the path empty.
+#[test]
+fn occurrence_numbers_of_a_table_name_the_records_of_its_path() {
+    let table = numbered_table(2, &[(CREATION, 5.0)]);
+    let mut stream = Stream::new();
+    stream.open(TABLE_B, (TABLE_TYPE, 4), table.len(), |bytes| {
+        bytes.copy_from_slice(&table);
+    });
+    let history = parse_history(&stream.bytes, TABLE_VERSION).unwrap();
+    assert_eq!(history.path_numbers, [2]);
+    let numbers = |number| BTreeMap::from([(1, 30_u64), (number, 50)]);
+    assert_eq!(numbered_path(&history, &numbers(2)), Some(vec![50]));
+    assert_eq!(numbered_path(&history, &numbers(3)), None);
 }
 
 #[test]

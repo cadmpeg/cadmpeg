@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The constraints of a `GeometricRelationship` scope.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
 
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
+use crate::container::ContainerScan;
 use crate::layout::{
+    assembly_wide_operand_path_matrix_locator as posed_locator,
     geometric_relationship_angular_relation as angular, geometric_relationship_group as group,
     geometric_relationship_linear_relation as linear,
     geometric_relationship_operand_locator as locator, geometric_relationship_point as point,
@@ -19,7 +22,11 @@ use crate::records::feature::geometric_relationship::{
     CONSTRAINT_COUNT_LIMIT, GROUP_TYPE, LINEAR_RELATION_TYPE, LOCATOR_TYPE, OWNER_TYPE, POINT_TYPE,
     SCOPE_TYPE, SELECTION_TYPE, TABLE_TYPE, TIMESTAMP_TYPE,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
+};
+use crate::xref::operation_pose::{occurrence_numbers, parse_history, PoseHistory};
+use crate::xref::IDENTITY_ROWS;
 
 /// Records of one constraint: the relation, its owner, and per side a group,
 /// a point-data record, and the selection of each.
@@ -30,8 +37,16 @@ const LINEAR_CODES: [u8; 3] = [3, 5, 6];
 const FLIP_WORDS: [u32; 2] = [1, 2];
 /// The flip word of a flipped linear relation.
 const FLIPPED_WORD: u32 = 1;
-/// The identity flag of an operand locator.
+/// The identity flag of an operand locator that stores no matrix.
 const IDENTITY_FLAG: u8 = 1;
+/// The identity flag of an operand locator that stores the pose of its operand.
+const POSED_FLAG: u8 = 0;
+/// The type version of the operation table of an operand.
+const TABLE_VERSION: u32 = 4;
+/// Largest difference of two axis components of one pose.
+const EPS_POSE_AXIS: f64 = 1e-9;
+/// Largest difference in centimetres of two translations of one pose.
+const EPS_POSE_TRANSLATION_CM: f64 = 1e-5;
 /// Length in bytes of a table entry: a marked scope reference, the zero
 /// flag byte, and a 4×4 matrix of f64 values.
 const ENTRY_LEN: usize = 11 + 1 + 16 * size_of::<f64>();
@@ -77,6 +92,9 @@ const ANGULAR: RelationOffsets = RelationOffsets {
     timestamp_table: angular::TIMESTAMP_TABLE,
     scope_backlink: angular::SCOPE_BACKLINK,
 };
+
+/// A row-major pose with the translation in centimetres.
+type Pose = [[f64; 4]; 4];
 
 struct Reader<'a, 't> {
     source: View<'a>,
@@ -135,17 +153,39 @@ impl<'a> Reader<'a, '_> {
         Some(self.source.child(start, end)?.window())
     }
 
-    /// The operation table that an operand locator names.
-    fn locator_table(&self, index: u32) -> Option<u32> {
+    /// The operation table that an operand locator names, and the pose that the
+    /// locator stores.
+    fn locator(&self, index: u32) -> Option<(u32, Option<Pose>)> {
         let bytes = self.frame(index)?;
-        if !self.has_type(index, LOCATOR_TYPE, 5)
-            || bytes.len() != locator::LEN
-            || bytes.get(locator::IDENTITY_FLAG) != Some(&IDENTITY_FLAG)
-        {
+        if !self.has_type(index, LOCATOR_TYPE, 5) {
             return None;
         }
+        let pose = match (bytes.len(), *bytes.get(locator::IDENTITY_FLAG)?) {
+            (locator::LEN, IDENTITY_FLAG) => None,
+            (posed_locator::LEN, POSED_FLAG) => {
+                Some(rigid_transform_at(bytes, posed_locator::TRANSFORM)?.rows())
+            }
+            _ => return None,
+        };
         let table = marked_record_reference(bytes, locator::OPERATION_TABLE)?;
-        (table != 0 && self.has_type(table, TABLE_TYPE, 4)).then_some(table)
+        (table != 0 && self.has_type(table, TABLE_TYPE, TABLE_VERSION)).then_some((table, pose))
+    }
+
+    /// The operation table of a locator that stores no pose.
+    fn locator_table(&self, index: u32) -> Option<u32> {
+        let (table, pose) = self.locator(index)?;
+        pose.is_none().then_some(table)
+    }
+
+    /// The operation table of an operand, and the pose that the second locator
+    /// at `offset` of a group or point-data record stores for it.
+    fn operand_locator(&self, record: &[u8], offset: usize) -> Option<(u32, Option<Pose>)> {
+        self.locator(marked_record_reference(record, offset)?)
+    }
+
+    /// The entries of an operation table, where its grammar is read.
+    fn history(&self, table: u32) -> Option<PoseHistory> {
+        parse_history(self.open_frame(table)?, TABLE_VERSION)
     }
 
     /// The asset and context UUID bytes of a face-recipe selection.
@@ -177,7 +217,7 @@ impl<'a> Reader<'a, '_> {
         let selection = marked_record_reference(bytes, group::SELECTION)?;
         let tables = [
             self.locator_table(marked_record_reference(bytes, group::FIRST_LOCATOR)?)?,
-            self.locator_table(marked_record_reference(bytes, group::SECOND_LOCATOR)?)?,
+            self.operand_locator(bytes, group::SECOND_LOCATOR)?.0,
         ];
         Some((selection, tables, self.selection_identity(selection)?))
     }
@@ -206,7 +246,7 @@ impl<'a> Reader<'a, '_> {
         let selection = marked_record_reference(bytes, point::SELECTION)?;
         let tables = [
             self.locator_table(marked_record_reference(bytes, point::FIRST_LOCATOR)?)?,
-            self.locator_table(marked_record_reference(bytes, point::SECOND_LOCATOR)?)?,
+            self.operand_locator(bytes, point::SECOND_LOCATOR)?.0,
         ];
         Some(PointRead {
             selection,
@@ -259,7 +299,12 @@ impl<'a> Reader<'a, '_> {
                 LINEAR,
             )
         } else if self.has_type(relation, ANGULAR_RELATION_TYPE, 0) && bytes.len() == angular::LEN {
-            (DesignGeometricForm::Angular, ANGULAR)
+            (
+                DesignGeometricForm::Angular {
+                    word: View::u32_le_at(bytes, angular::SENSE_WORD)?,
+                },
+                ANGULAR,
+            )
         } else {
             return None;
         };
@@ -306,7 +351,15 @@ impl<'a> Reader<'a, '_> {
     }
 
     /// The pose that an operation table stores for `scope_index`.
-    fn pose(&self, table: u32, scope_index: u32) -> Option<[[f64; 4]; 4]> {
+    fn pose(&self, table: u32, scope_index: u32) -> Option<Pose> {
+        if let Some(history) = self.history(table) {
+            let mut own = history
+                .entries
+                .iter()
+                .filter(|entry| entry.operation_record_index == u64::from(scope_index));
+            let entry = own.next()?;
+            return (own.next().is_none() && !entry.removed()).then_some(entry.matrix);
+        }
         let bytes = self.open_frame(table)?;
         let mut found = None;
         for at in 0..bytes.len().checked_sub(ENTRY_LEN - 1)? {
@@ -323,6 +376,58 @@ impl<'a> Reader<'a, '_> {
             }
         }
         found
+    }
+
+    /// Whether the entries of `table` are read and none of them is of
+    /// `scope_index`.
+    fn keeps_pose(&self, table: u32, scope_index: u32) -> bool {
+        self.history(table).is_some_and(|history| {
+            !history.entries.is_empty()
+                && history
+                    .entries
+                    .iter()
+                    .all(|entry| entry.operation_record_index != u64::from(scope_index))
+        })
+    }
+
+    /// The poses that the group and the point-data record of `side` store for
+    /// their operand.
+    fn stored_poses(&self, side: &DesignGeometricSide) -> Option<[Option<Pose>; 2]> {
+        let group = self.operand_locator(self.frame(side.group)?, group::SECOND_LOCATOR)?;
+        let point = self.operand_locator(self.frame(side.point)?, point::SECOND_LOCATOR)?;
+        Some([group.1, point.1])
+    }
+}
+
+/// Whether two poses are one.
+fn same_pose(left: &Pose, right: &Pose) -> bool {
+    left.iter().zip(right).all(|(left, right)| {
+        left.iter()
+            .zip(right)
+            .enumerate()
+            .all(|(column, (left, right))| {
+                let tolerance = if column == 3 {
+                    EPS_POSE_TRANSLATION_CM
+                } else {
+                    EPS_POSE_AXIS
+                };
+                (left - right).abs() <= tolerance
+            })
+    })
+}
+
+/// The poses that `history` gives an operand before the scope `scope_index`:
+/// that of the entry before the entry of the scope, or that of every entry
+/// where the scope has none.
+fn poses_before(history: &PoseHistory, scope_index: u32) -> Vec<Pose> {
+    let own = history
+        .entries
+        .iter()
+        .position(|entry| entry.operation_record_index == u64::from(scope_index));
+    match own {
+        Some(0) => vec![IDENTITY_ROWS],
+        Some(at) => vec![history.entries[at - 1].matrix],
+        None => history.entries.iter().map(|entry| entry.matrix).collect(),
     }
 }
 
@@ -403,7 +508,118 @@ pub(super) fn read(
         operands: [operand(0), operand(1)],
         constraints,
     };
-    relationship.is_valid().then_some(relationship)
+    let entered = relationship
+        .operands
+        .iter()
+        .any(|operand| operand.pose.is_some());
+    let unmoved = || {
+        tables
+            .iter()
+            .all(|table| reader.keeps_pose(*table, scope.record_index))
+    };
+    (relationship.is_valid() && (entered || unmoved())).then_some(relationship)
+}
+
+/// State the occurrence path of each operand whose operation table names the
+/// path by occurrence numbers alone.
+pub(super) fn bind_numbered_paths(
+    source: View<'_>,
+    records: &IndexedRecordOffsets,
+    types: &HashMap<u64, (&str, u32)>,
+    scan: &ContainerScan<'_>,
+    scopes: &mut [DesignParameterScope],
+) -> Result<(), CodecError> {
+    if !scopes.iter().any(|scope| {
+        matches!(
+            scope.payload(),
+            DesignScopePayload::GeometricRelationship(Some(relationship))
+                if relationship
+                    .operands
+                    .iter()
+                    .any(|operand| operand.occurrence_path.is_empty())
+        )
+    }) {
+        return Ok(());
+    }
+    let numbers = occurrence_numbers(scan)?;
+    let reader = Reader {
+        source,
+        records,
+        types,
+    };
+    for scope in scopes
+        .iter_mut()
+        .filter(|scope| scope.kind() == DesignFeatureKind::GeometricRelationship)
+    {
+        let DesignScopePayloadMut::GeometricRelationship(Some(relationship)) = scope.payload_mut()
+        else {
+            continue;
+        };
+        for operand in relationship
+            .operands
+            .iter_mut()
+            .filter(|operand| operand.occurrence_path.is_empty())
+        {
+            let Some(history) = reader.history(operand.table) else {
+                continue;
+            };
+            operand.occurrence_path = numbered_path(&history, &numbers).unwrap_or_default();
+        }
+    }
+    Ok(())
+}
+
+/// The occurrence records along the path of `history`, outermost first, where
+/// each of its occurrence numbers names one.
+fn numbered_path(history: &PoseHistory, numbers: &BTreeMap<u32, u64>) -> Option<Vec<u32>> {
+    history
+        .path_numbers
+        .iter()
+        .map(|number| u32::try_from(*numbers.get(number)?).ok())
+        .collect()
+}
+
+/// A loss for each operand whose locators store another pose than its
+/// operation table gives it before the scope.
+pub(super) fn pose_losses(
+    source: View<'_>,
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    types: &HashMap<u64, (&str, u32)>,
+    relationship: &DesignGeometricRelationship,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let reader = Reader {
+        source,
+        records,
+        types,
+    };
+    let mut losses = Vec::new();
+    for (lane, operand) in relationship.operands.iter().enumerate() {
+        let before = reader
+            .history(operand.table)
+            .map(|history| poses_before(&history, scope.record_index));
+        // A table without a read grammar states no pose to compare.
+        let agrees = |pose: Option<Pose>| match &before {
+            Some(before) => {
+                let pose = pose.unwrap_or(IDENTITY_ROWS);
+                before.iter().any(|before| same_pose(before, &pose))
+            }
+            None => pose.is_none(),
+        };
+        if relationship.constraints.iter().any(|constraint| {
+            reader
+                .stored_poses(&constraint.sides[lane])
+                .is_some_and(|poses| !poses.into_iter().all(agrees))
+        }) {
+            losses.push(crate::loss::F3dLossCode::AssemblyGeometricOperandPoseAssumed.note(
+                format!(
+                    "{}: the group and point locators of the operand with operation table {} store a pose that the table does not give the operand before the scope; the operand is assumed to be the occurrence of the table.",
+                    scope.id, operand.table,
+                ),
+            ));
+        }
+    }
+    losses
 }
 
 pub(super) fn assumption_losses(
