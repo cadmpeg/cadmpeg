@@ -3,11 +3,11 @@
 use cadmpeg_test_support::design::push_defining_point;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
+use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -381,24 +381,76 @@ fn an_extrusion_of_open_curves_is_left_out() {
     );
 }
 
+/// A configuration of the root scope of `ir` that overrides nothing.
+fn configuration(ir: &CadIr, name: &str) -> DesignConfiguration {
+    DesignConfiguration {
+        unstated: None,
+        id: ConfigurationId::mint(format!("synthetic:test:configuration#{name}")).expect("id"),
+        scope: ir.design.scopes[0].definition.clone(),
+        name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
+        position: None,
+        parent: None,
+        comment: None,
+        overrides: Overrides::default(),
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        native_ref: None,
+    }
+}
+
+/// The geometry is that of the active configuration (cadir-v11.md section
+/// 5.5), and so are the features written beside it.
+#[test]
+fn the_active_configuration_states_the_written_features() {
+    let mut ir = cube_with_extrusion();
+    let definition = design::feature(&mut ir, "Boss").definition.clone();
+    let base = design::feature(&mut ir, "Boss");
+    base.suppressed = Some(Dimension::Literal(true));
+    design::extrude(&mut ir, "Boss").span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(25.0).expect("a length"),
+        ))),
+    });
+    let mut active = configuration(&ir, "Active");
+    active.overrides.features.insert(
+        design::feature_id("Boss"),
+        FeatureStateOverride {
+            suppressed: Some(false),
+            definition: Some(definition),
+        },
+    );
+    ir.design.scopes[0].active_configuration = Some(active.id.clone());
+    ir.design.configurations.push(active);
+    let [boss] = extrusions(&Plan::of(&ir))
+        .try_into()
+        .expect("one extrusion");
+    assert!((boss.depth - 0.01).abs() < 1.0e-15);
+
+    design::feature(&mut ir, "Boss").suppressed = None;
+    ir.design.configurations[0]
+        .overrides
+        .features
+        .get_mut(&design::feature_id("Boss"))
+        .expect("the override")
+        .suppressed = Some(true);
+    assert_boss_left_out_because(&ir, "it is suppressed");
+}
+
+#[test]
+fn a_marked_scope_with_no_configuration_keeps_its_features() {
+    let mut ir = cube_with_extrusion();
+    ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    assert_eq!(extrusions(&Plan::of(&ir)).len(), 1);
+}
+
 #[test]
 fn the_configuration_takes_the_active_configuration_name() {
     let mut ir = cube_with_extrusion();
     assert_eq!(Plan::of(&ir).configuration, "Default");
     for name in ["Large", "Small"] {
-        ir.design.configurations.push(DesignConfiguration {
-            unstated: None,
-            id: ConfigurationId::mint(format!("synthetic:test:configuration#{name}")).expect("id"),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            native_ref: None,
-        });
+        let configuration = configuration(&ir, name);
+        ir.design.configurations.push(configuration);
     }
     ir.design.scopes[0].active_configuration = Some(ir.design.configurations[1].id.clone());
     assert_eq!(Plan::of(&ir).configuration, "Small");
@@ -407,6 +459,37 @@ fn the_configuration_takes_the_active_configuration_name() {
         codes_naming(&ir, "synthetic:test:configuration#Large"),
         ["writer.design-records-omitted"]
     );
+}
+
+/// The tree is the history of the root scope. A container inside its roots and
+/// the scope of another definition have no place there.
+#[test]
+fn a_nested_container_and_another_scope_are_named() {
+    let mut ir = cube_with_extrusion();
+    let root = ir.design.scopes[0].definition.to_string();
+    assert!(codes_naming(&ir, &root).is_empty());
+    let group = ContainerId::mint("synthetic:test:container#group").expect("an id");
+    let mut scope = ir.design.scopes[0].clone();
+    scope.definition = cadmpeg_ir::ids::ProductDefinitionId::mint("synthetic:test:definition#part")
+        .expect("an id");
+    scope.roots = vec![group.clone()];
+    ir.design.scopes.push(scope);
+    ir.design.containers.push(Container::Unordered {
+        id: group,
+        name: None,
+        kind: UnorderedKind::Group,
+        members: BTreeSet::new(),
+    });
+    for record in [
+        "synthetic:test:container#group",
+        "synthetic:test:definition#part",
+    ] {
+        assert_eq!(
+            codes_naming(&ir, record),
+            ["writer.design-records-omitted"],
+            "{record}"
+        );
+    }
 }
 
 /// A sketch the tree has no form for takes its entities and constraints with

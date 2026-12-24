@@ -22,7 +22,7 @@ use super::{Context, PARAMETER_DISCRIMINATOR};
 use crate::writer::generate::presentation::TypeRow;
 
 /// The feature-family name of the scope.
-pub(super) const FAMILY: &str = "Extrude";
+pub(in crate::writer::generate::design) const FAMILY: &str = "Extrude";
 /// The counter the timeline context keeps for the family.
 pub(super) const COUNTER: &str = "DcExtrudeFeatureMetaType";
 /// The GUID the scope frame stores before its scope-reference count.

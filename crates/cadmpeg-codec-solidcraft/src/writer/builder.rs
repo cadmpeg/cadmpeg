@@ -15,13 +15,14 @@ use std::io::{Cursor, Write};
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
     EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions, WritePath,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
+use cadmpeg_ir::design::edit::DependencyNode;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, TimelineMarker};
@@ -36,9 +37,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::report::export::{
-    CensusBasis, EntityCensus, FeatureLowering, FreezeBoundary, LoweringOutcome, LoweringReport,
-};
+use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
 use serde_json::{Map, Value};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, System, ZipWriter};
@@ -710,13 +709,6 @@ struct SerializedFeatures {
     sources: Vec<FeatureId>,
     blobs: Vec<super::import::Blob>,
     stored_imports: usize,
-}
-
-/// One freeze the writer committed, in timeline order of `frozen`.
-struct FreezeCut {
-    targets: Vec<NonBlankString>,
-    trigger: FeatureId,
-    frozen: Vec<FeatureId>,
 }
 
 #[cfg(test)]
@@ -1863,15 +1855,7 @@ fn build_document(
             ir,
             <crate::SolidcraftEncoder as cadmpeg_ir::codec::write::EncoderBackend>::NAME,
         ));
-        let lowering = lowering_report(
-            ir,
-            &lowered,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeSet::new(),
-            Vec::new(),
-            0,
-        )?;
+        let lowering = lowering_report(ir, [], [])?;
         return Ok(BuiltDocument {
             document: json!({
                 "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
@@ -2013,6 +1997,7 @@ fn build_document(
                             .filter(|item| write.emits_record(item))
                             .map(|item| item.feature.id.clone())
                             .collect(),
+                        downstream: Vec::new(),
                     });
                 }
             }
@@ -2071,6 +2056,7 @@ fn build_document(
                     targets,
                     trigger: trigger.clone(),
                     frozen: vec![trigger.clone()],
+                    downstream: Vec::new(),
                 });
             }
             (
@@ -2101,21 +2087,34 @@ fn build_document(
                 if lowered.features[cut].rolled_back {
                     break;
                 }
-                let position =
-                    Position::After(Member::Feature(lowered.features[cut].feature.id.clone()));
                 let Some(scope) = lowered.scope.as_ref() else {
                     break;
                 };
-                let state = super::lower::admit_state(
-                    ir,
-                    scope,
-                    lowered.configuration.as_ref(),
-                    &position,
-                    &cadmpeg_core::decode::ResourceLimits::default(),
-                );
-                let use_current = cut + 1 == lowered.features.len()
+                // A feature that changes no state leaves the one before it.
+                let after = lowered.features[cut + 1..].iter().take_while(|item| {
+                    !item.rolled_back
+                        && ir
+                            .is_stateless(&item.feature.id, lowered.configuration.as_ref())
+                            .unwrap_or(false)
+                });
+                let positions: Vec<_> = std::iter::once(&lowered.features[cut])
+                    .chain(after)
+                    .map(|item| Position::After(Member::Feature(item.feature.id.clone())))
+                    .collect();
+                let state = ir
+                    .usable_state_at(
+                        scope,
+                        lowered.configuration.as_ref(),
+                        &positions,
+                        &cadmpeg_core::decode::ResourceLimits::default(),
+                    )
+                    .map_err(CodecError::ResourceLimit)?
+                    .map(|(_, state)| state);
+                let use_current = cut + positions.len() == lowered.features.len()
                     && !lowered.features.iter().any(|item| item.rolled_back)
-                    && final_current(ir, &lowered, &position);
+                    && positions
+                        .last()
+                        .is_some_and(|last| final_current(ir, &lowered, last));
                 let admitted = state
                     .as_ref()
                     .filter(|s| {
@@ -2211,6 +2210,10 @@ fn build_document(
                                 .id
                                 .clone(),
                             frozen: frozen_ids,
+                            downstream: lowered.features[cut + 1..]
+                                .iter()
+                                .map(|item| item.feature.id.clone())
+                                .collect(),
                         });
                         let mut records = vec![import];
                         records.extend(downstream.records);
@@ -2283,16 +2286,12 @@ fn build_document(
     let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
     let lowering = lowering_report(
         ir,
-        &lowered,
-        &emitted,
-        &joint_targets,
-        &write.omitted,
+        lowered.features.iter().map(|item| {
+            let id = &item.feature.id;
+            let targets = emitted.get(id).or_else(|| joint_targets.get(id));
+            (&item.feature, targets.cloned())
+        }),
         freeze,
-        if write.independent.is_some() {
-            lowered.features.len()
-        } else {
-            cut
-        },
     )?;
     Ok(BuiltDocument {
         document,
@@ -2469,143 +2468,6 @@ fn emitted_names(
             .extend(record_name(record));
     }
     emitted
-}
-
-fn severed_links(
-    dependencies: &DesignDependencies,
-    frozen: &[FeatureId],
-    omitted: &BTreeSet<FeatureId>,
-    joints: &BTreeMap<FeatureId, Vec<NonBlankString>>,
-    timeline_index: &BTreeMap<FeatureId, usize>,
-    live_from: usize,
-) -> (Vec<ParameterId>, Vec<FeatureId>) {
-    let frozen_set: BTreeSet<_> = frozen.iter().cloned().collect();
-    let mut seen = BTreeSet::new();
-    let mut queue = Vec::new();
-    for id in frozen {
-        let node = DependencyNode::Feature(id.clone());
-        if seen.insert(node.clone()) {
-            queue.push(node);
-        }
-    }
-    let mut severed_parameters = BTreeSet::new();
-    let mut severed_features = BTreeSet::new();
-    while let Some(node) = queue.pop() {
-        match &node {
-            DependencyNode::Parameter(id) => {
-                severed_parameters.insert(id.clone());
-            }
-            DependencyNode::Feature(id) if !frozen_set.contains(id) => {
-                severed_features.insert(id.clone());
-            }
-            DependencyNode::Feature(_) => {}
-        }
-        for edge in dependencies.direct_edges(&node) {
-            if edge.kind == DependencyEdgeKind::StateRead {
-                if let DependencyNode::Feature(id) = &edge.to {
-                    let later = timeline_index
-                        .get(id)
-                        .is_some_and(|index| *index >= live_from);
-                    if omitted.contains(id) || joints.contains_key(id) || later {
-                        continue;
-                    }
-                }
-            }
-            if seen.insert(edge.to.clone()) {
-                queue.push(edge.to);
-            }
-        }
-    }
-    (
-        severed_parameters.into_iter().collect(),
-        severed_features.into_iter().collect(),
-    )
-}
-
-fn lowering_report(
-    ir: &CadIr,
-    lowered: &LoweredDesign,
-    emitted: &BTreeMap<FeatureId, Vec<NonBlankString>>,
-    joints: &BTreeMap<FeatureId, Vec<NonBlankString>>,
-    omitted: &BTreeSet<FeatureId>,
-    freeze: Vec<FreezeCut>,
-    live_from: usize,
-) -> Result<LoweringReport, CodecError> {
-    let frozen_targets: BTreeMap<_, _> = freeze
-        .iter()
-        .flat_map(|cut| cut.frozen.iter().map(|id| (id, &cut.targets)))
-        .collect();
-    let mut live_downstream_features = Vec::new();
-    let mut features = Vec::new();
-    for (index, item) in lowered.features.iter().enumerate() {
-        let (outcome, target_features) =
-            if let Some(&targets) = frozen_targets.get(&item.feature.id) {
-                (LoweringOutcome::Frozen, targets.clone())
-            } else if let Some(names) = emitted.get(&item.feature.id) {
-                (LoweringOutcome::Editable, names.clone())
-            } else if let Some(names) = joints.get(&item.feature.id) {
-                (LoweringOutcome::Editable, names.clone())
-            } else {
-                (LoweringOutcome::Omitted, Vec::new())
-            };
-        if outcome == LoweringOutcome::Editable && index >= live_from {
-            live_downstream_features.push(item.feature.id.clone());
-        }
-        features.push(FeatureLowering::for_feature(
-            &item.feature,
-            outcome,
-            target_features,
-        ));
-    }
-    let walked: BTreeSet<_> = lowered
-        .features
-        .iter()
-        .map(|item| item.feature.id.clone())
-        .collect();
-    for feature in &ir.design.features {
-        if walked.contains(&feature.id) {
-            continue;
-        }
-        features.push(FeatureLowering::for_feature(
-            feature,
-            LoweringOutcome::Omitted,
-            Vec::new(),
-        ));
-    }
-    let mut freeze_boundaries = Vec::new();
-    if !freeze.is_empty() {
-        let dependencies = ir.design_dependencies().map_err(|error| {
-            CodecError::malformed(format_args!("SolidCraft design dependencies: {error}"))
-        })?;
-        let timeline_index = lowered
-            .features
-            .iter()
-            .enumerate()
-            .map(|(index, item)| (item.feature.id.clone(), index))
-            .collect();
-        for cut in freeze.into_iter().filter(|cut| !cut.frozen.is_empty()) {
-            let (severed_parameters, severed_features) = severed_links(
-                &dependencies,
-                &cut.frozen,
-                omitted,
-                joints,
-                &timeline_index,
-                live_from,
-            );
-            freeze_boundaries.push(FreezeBoundary {
-                boundary_targets: cut.targets,
-                trigger_feature: cut.trigger,
-                frozen_features: cut.frozen,
-                severed_parameters,
-                severed_features,
-                live_downstream_features: live_downstream_features.clone(),
-            });
-        }
-    }
-    Ok(LoweringReport {
-        features,
-        freeze_boundaries,
-    })
 }
 
 fn outcome_note(live: usize, imports: usize, cut: usize, stored_imports: usize) -> String {

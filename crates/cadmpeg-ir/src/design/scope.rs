@@ -145,6 +145,44 @@ impl OccurrenceDesign {
     }
 }
 
+impl crate::document::CadIr {
+    /// The design scope a writer writes as the design of the document: the
+    /// one scope, or of several that of a definition that no occurrence
+    /// places, a root definition ([`ProductDefinition::is_root`]) before
+    /// another, else that of a placed root definition. `None` where every
+    /// scope of several is that of a placed component.
+    ///
+    /// [`ProductDefinition::is_root`]: crate::products::ProductDefinition::is_root
+    #[must_use]
+    pub fn root_scope(&self) -> Option<&DesignScope> {
+        let scopes = match self.design.scopes.as_slice() {
+            [] => return None,
+            [only] => return Some(only),
+            scopes => scopes,
+        };
+        let placed = crate::products::placed_definitions(&self.model);
+        let roots: BTreeSet<&ProductDefinitionId> = self
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| definition.is_root())
+            .map(|definition| &definition.id)
+            .collect();
+        scopes
+            .iter()
+            .map(|scope| {
+                let definition = &scope.definition;
+                (
+                    (placed.contains(definition), !roots.contains(definition)),
+                    scope,
+                )
+            })
+            .filter(|(order, _)| *order != (true, true))
+            .min_by_key(|(order, _)| *order)
+            .map(|(_, scope)| scope)
+    }
+}
+
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(
     deserialize_active_configuration<T>,

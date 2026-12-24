@@ -160,10 +160,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     Vec::new(),
                 )],
             )?;
-            source_fidelity.codec_digests.insert(
-                cadmpeg_core::nonblank_const!(crate::writer::DOCUMENT_DIGEST),
-                crate::writer::document_digest(ctx, &ir)?,
-            );
         }
     }
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));

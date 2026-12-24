@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Input state | Write behavior |
 | --- | --- |
-| Retained FCStd document | Patches supported leaf properties in `Document.xml` and repacks side entries. Preserves the declared schema, including schemas 2 and 3. |
+| Retained FCStd document | Patches supported leaf properties in `Document.xml` and repacks side entries. Preserves the declared schema, including schemas 2 and 3. A schema-4 document with an edit that the patch does not write is synthesized where synthesis holds its complete design history or, without a history, each body; otherwise the edit stays as stored and reports `export:edit.dropped`. |
 | No retained archive, with design history | Synthesizes `fcstd:schema-4` from supported history without cached shapes. For unsupported history, writes the stored bodies as `Part::Feature` objects and reports `fcstd/writer.history-omitted`. Refuses when no body can be written. |
 | Geometry-only decode with bodies, or neutral bodies without history or a retained archive | Writes supported topology as `Part::Feature` objects with B-rep side entries in `fcstd:schema-4`. |
 
