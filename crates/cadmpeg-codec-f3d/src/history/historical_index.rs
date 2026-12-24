@@ -36,6 +36,17 @@ impl<'a> HistoricalBodyIndex<'a> {
             .copied()
     }
 
+    /// Whether `body` has a shell and no face, as a wire body does.
+    pub(super) fn is_faceless(&self, body: i64) -> bool {
+        let mut shells = self.shells(body).peekable();
+        shells.peek().is_some()
+            && shells.all(|shell| {
+                self.shell_faces
+                    .members(shell)
+                    .is_none_or(<[i64]>::is_empty)
+            })
+    }
+
     /// The edges of a solid `body`, or `None` when the body has no shell or
     /// has a shell that is not closed.
     pub(super) fn solid_edges(&self, body: i64) -> Option<Vec<i64>> {
