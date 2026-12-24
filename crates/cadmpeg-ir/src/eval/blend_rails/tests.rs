@@ -435,12 +435,13 @@ fn a_chain_states_a_linear_radius_over_its_whole_length() {
 
 #[test]
 fn a_chain_whose_radii_part_at_a_joint_or_turn_there_states_no_law() {
-    for on_line in [
+    let beyond: [fn(f64) -> f64; 2] = [
         // The radius steps up at the joint.
-        (|t: f64| 1.5 + 2.0 * (JOINT + (1.0 - JOINT) * t)) as fn(f64) -> f64,
+        |t| 1.5 + 2.0 * (JOINT + (1.0 - JOINT) * t),
         // The radius runs on from the joint at another rate.
-        |t: f64| 1.0 + 2.0 * JOINT + t,
-    ] {
+        |t| 1.0 + 2.0 * JOINT + t,
+    ];
+    for on_line in beyond {
         let chain = Chain {
             on_arc: |t| 1.0 + 2.0 * JOINT * t,
             on_line,

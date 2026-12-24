@@ -300,6 +300,14 @@ impl<'a> BlendRails<'a> {
             Ok(section) => section,
             Err(unproven) => return Ok(Err(unproven)),
         };
+        // The rails of the other edges of a chain can lie on the same faces.
+        // Those on the circle of an arc have no single position along it.
+        let along = |rail: &Rail| {
+            let inside = resolution..section.length() - resolution;
+            rail.samples
+                .iter()
+                .any(|sample| inside.contains(&sample.station))
+        };
         let rails = found
             .into_iter()
             .map(|(surface, points)| {
@@ -311,6 +319,7 @@ impl<'a> BlendRails<'a> {
                         .collect(),
                 })
             })
+            .filter(|rail| rail.as_ref().is_none_or(along))
             .collect::<Option<Vec<_>>>();
         let rails = rails.and_then(|rails| Rails::new(rails, section.edge()));
         Ok(rails.map(|rails| (section, rails)).ok_or(Unproven::NoRails))
