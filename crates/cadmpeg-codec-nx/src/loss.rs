@@ -171,7 +171,7 @@ cadmpeg_ir::loss_codes! {
     AssemblyPlacementUnitAssumed => ("assembly.placement-unit-assumed", Warning, DecodeDiagnostic),
     /// Placements select their child parts after `O` children without an `R` entry leave the order.
     AssemblyPlacementPrototypeOrderAssumed => ("assembly.placement-prototype-order-assumed", Warning, DecodeDiagnostic),
-    /// The part-reference child order names another child than the `FastLoad` roster and selects no child.
+    /// The part-reference child order names another child than the `FastLoad` roster; placements outside the roster keep the order's child.
     AssemblyPlacementOrderContradicted => ("assembly.placement-order-contradicted", Warning, DecodeDiagnostic),
     /// External component filenames join roster names while directories remain unknown.
     AssemblyExternalFilenameAssumed => ("assembly.external-filename-assumed", Warning, DecodeDiagnostic),

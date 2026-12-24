@@ -383,17 +383,27 @@ fn persistent_roster_identity_selects_the_child_of_its_placement() {
 }
 
 #[test]
-fn part_reference_order_that_contradicts_the_roster_selects_no_child() {
+fn part_reference_order_that_contradicts_the_roster_keeps_its_other_children() {
     let result = decode(roster_and_order_file(&["b.prt", "a.prt"]));
     let occurrences = component_occurrences(&result);
-    assert_eq!(occurrences.len(), 1);
-    assert_eq!(child_path(&result, occurrences[0]), Some("a.prt"));
-    assert!((occurrences[0].transform.unwrap().affine_rows()[0][3] - 1.0).abs() < 1e-12);
+    assert_eq!(occurrences.len(), 2);
+    let mut placed = occurrences
+        .into_iter()
+        .map(|occurrence| {
+            let x = occurrence.transform.unwrap().affine_rows()[0][3];
+            (x, child_path(&result, occurrence))
+        })
+        .collect::<Vec<_>>();
+    placed.sort_by(|left, right| left.0.total_cmp(&right.0));
+    for ((x, child), expected) in placed.into_iter().zip([1.0, 5.0]) {
+        assert!((x - expected).abs() < 1e-12);
+        assert_eq!(child, Some("a.prt"));
+    }
     assert!(has_loss(
         &result,
         NxLossCode::AssemblyPlacementOrderContradicted
     ));
-    assert!(has_loss(
+    assert!(!has_loss(
         &result,
         NxLossCode::AssemblyPlacementFrameUnresolved
     ));

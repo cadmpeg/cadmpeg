@@ -254,7 +254,7 @@ pub(super) fn attach(
     }
 
     let roster_prototypes = placement_prototypes(ctx, model)?;
-    let mut named_children = reference_children(placements, &model.om.assembly_children);
+    let named_children = reference_children(placements, &model.om.assembly_children);
     let external_paths = || {
         model
             .om
@@ -274,9 +274,8 @@ pub(super) fn attach(
             },
         ));
     if contradicted {
-        named_children.clear();
         losses.push(NxLossCode::AssemblyPlacementOrderContradicted.note(
-            "The NX part-reference child order selects no child part: for a placement that the FastLoad roster also places, it names another child part.".to_owned(),
+            "For a placement that the FastLoad roster also places, the NX part-reference child order names another child part. That placement takes the roster child; placements that the roster does not place keep the child that the order names.".to_owned(),
         ));
     }
     let mut children =

@@ -647,17 +647,17 @@ child names of the `/Root/UG_PART/ExternalReferences` entries whose
 slot-one code is `O`, in first serialized order, without the name at string
 ordinal zero (§9.1). When the number of distinct part references equals the
 number of `O` children, the part reference with rank `k` in ascending order
-selects the `O` child at position `k`, unless a FastLoad prototype contradicts
-this order as defined below.
+selects the `O` child at position `k`.
 
 A placement UUID that occurs once in the FastLoad UUID table selects the
 FastLoad uses that reference that table entry. When every selected use names
 one prototype and the number of uses equals the number of placements with
 that UUID, each of these placements places that prototype. Placements of
-distinct child parts can share one UUID. When the part-reference child of a
-placement differs from the external file of the FastLoad prototype that the
-same placement places, the part-reference order selects no child for any
-placement of the part.
+distinct child parts can share one UUID. The part-reference child of a
+placement can differ from the external file of the FastLoad prototype that the
+same placement places. That placement places the FastLoad prototype. The decoder
+keeps the part-reference child of each placement that no FastLoad prototype
+selects, and charges `assembly.placement-order-contradicted`.
 
 ### 2.4 Legacy CFB envelope
 
