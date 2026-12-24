@@ -162,7 +162,7 @@ fn compact_wide_assemble_scope_reads_owners_frames_and_wide_operand_paths() {
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     let locator = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (locator, 5)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, (locator, 5)),
@@ -214,7 +214,7 @@ fn compact_wide_assemble_scope_reads_owners_frames_and_wide_operand_paths() {
 fn compact_wide_operand_flag_is_the_frame_sense() {
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::records::feature::assembly::DesignJointFrameSense;
-    let types = std::collections::HashMap::new();
+    let types = crate::design::decode::meta::StreamTypes::default();
     let alignment = |flag: u8| {
         let (mut bytes, scope, owners) = compact_wide_scope_fixture(true);
         bytes[21] = flag;

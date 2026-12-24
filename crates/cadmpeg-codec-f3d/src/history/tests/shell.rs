@@ -139,7 +139,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
             token: "7".into(),
             token_integer: 0,
             discriminator: 0,
-            design_references: vec![113],
+            design_references: vec![113].into(),
             ordinal: 0,
         });
     let history = crate::test_support::history::history(
@@ -258,10 +258,10 @@ fn bounded_shell_input() -> (
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: face,
                 selector: 1,
-                token,
+                token: token.into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![10 + ordinal],
+                design_references: vec![10 + ordinal].into(),
                 ordinal: 0,
             });
     }
