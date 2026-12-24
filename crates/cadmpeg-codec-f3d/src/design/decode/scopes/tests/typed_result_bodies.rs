@@ -179,6 +179,101 @@ fn typed_result_bodies_read_the_flag_of_the_count_field() {
     }
 }
 
+/// Offset of the property block of [`tagged_frame`].
+const PROPERTY: usize = 24 + 2 * 55;
+const ENVELOPE_GUID: &str = "00000000-0000-0000-0000-000000000000";
+
+/// One body: the runs `[first, second]`, the `TagBodyBasedOnFaces` property
+/// block, the marked count, the reference that repeats `repeated`, the
+/// metadata reference, the count and the result.
+fn tagged_frame([first, second]: [u64; 2], repeated: u64) -> Vec<u8> {
+    let mut bytes = vec![0u8; FRAME_LENGTH];
+    bytes[19] = 1;
+    bytes[20..24].copy_from_slice(&2u32.to_le_bytes());
+    typed(&mut bytes, 24, first, BODY_PRESENTATION_TYPE_GUID);
+    typed(&mut bytes, 24 + 55, second, BODY_PRESENTATION_TYPE_GUID);
+    let mut block = vec![1u8];
+    block.extend_from_slice(&1u32.to_le_bytes());
+    for text in ["TagBodyBasedOnFaces", "IntrinsicMetaTypebool"] {
+        block.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+        block.extend_from_slice(text.as_bytes());
+    }
+    block.extend_from_slice(&1u16.to_le_bytes());
+    block.push(1);
+    block.extend_from_slice(&1u32.to_le_bytes());
+    let mut at = PROPERTY + block.len();
+    bytes[PROPERTY..at].copy_from_slice(&block);
+    typed(&mut bytes, at, repeated, BODY_PRESENTATION_TYPE_GUID);
+    at += 51 + 1;
+    typed(&mut bytes, at, 401, OTHER_TYPE_GUID);
+    at += 51;
+    bytes[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+    at += 4;
+    typed(&mut bytes, at, 501, OTHER_TYPE_GUID);
+    let guid = crate::bytes::lp_utf16_bytes(ENVELOPE_GUID).unwrap();
+    let guid_at = REFERENCE_COUNT_OFFSET - 79;
+    assert!(at + 51 <= guid_at);
+    bytes[guid_at..guid_at + guid.len()].copy_from_slice(&guid);
+    bytes
+}
+
+#[test]
+fn a_typed_body_based_on_faces_names_its_body() {
+    for (runs, body_offset, reference_offset) in [([301, 101], 80, 25), ([101, 301], 25, 80)] {
+        let (construction, flagged) =
+            exact_base_feature_construction_flagged(&tagged_frame(runs, 301), &scope())
+                .unwrap()
+                .expect("typed frame with a property block");
+        assert!(!flagged);
+        assert!(construction.body_entity_suffixes().eq([101]));
+        assert_eq!(construction.null_reference_flag_offset(), None);
+        let DesignBaseFeatureConstruction::BodyBasedOnFaces {
+            body,
+            parameter_body_record,
+            parameter_body_record_offset,
+            auxiliary_record,
+            envelope_guid,
+            tag_body_based_on_faces_offset,
+            ..
+        } = &construction
+        else {
+            panic!("typed frame with a property block selected the wrong form");
+        };
+        assert_eq!((body.value, body.offset), (101, body_offset));
+        assert_eq!(
+            (*parameter_body_record, *parameter_body_record_offset),
+            (301, reference_offset)
+        );
+        assert_eq!(*auxiliary_record, 501);
+        assert_eq!(envelope_guid.as_str(), ENVELOPE_GUID);
+        assert_eq!(
+            *tag_body_based_on_faces_offset,
+            u64::try_from(PROPERTY + 53).unwrap()
+        );
+        assert_eq!(
+            json::from_value::<DesignBaseFeatureConstruction>(
+                json::to_value(&construction).unwrap()
+            )
+            .unwrap(),
+            construction
+        );
+    }
+}
+
+#[test]
+fn a_typed_body_based_on_faces_refuses_other_values() {
+    let scope = scope();
+    let read = |bytes: &[u8]| exact_base_feature_construction(bytes, &scope).unwrap();
+    // The repeated reference names neither run.
+    assert!(read(&tagged_frame([301, 101], 302)).is_none());
+    // The entry count, the value, the count marker and the count.
+    for at in [1, 53, 55, 56] {
+        let mut bytes = tagged_frame([301, 101], 301);
+        bytes[PROPERTY + at] = 2;
+        assert!(read(&bytes).is_none(), "{at}");
+    }
+}
+
 #[test]
 fn typed_result_bodies_report_the_result_run_flag() {
     let scope = scope();
