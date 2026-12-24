@@ -256,7 +256,7 @@ fn removed(bytes: &[u8], scope: &DesignParameterScope) -> Option<Vec<(u32, u32, 
     Some(
         pieces
             .iter()
-            .map(|piece| (piece.target_ordinal, piece.record_index, piece.number.get()))
+            .map(|piece| (piece.region_ordinal, piece.record_index, piece.number.get()))
             .collect(),
     )
 }
@@ -276,6 +276,26 @@ fn surface_trim_lists_the_numbered_pieces_of_each_region() {
             Some(vec![(0, 830, 1), (0, 831, 3), (1, 832, 2)])
         );
     }
+}
+
+#[test]
+fn the_first_of_several_names_numbers_a_piece() {
+    let (mut bytes, scope) = scope_with_lists(0, &[820]);
+    piece_list(&mut bytes, 820, &[830]);
+    indexed_header(&mut bytes, *b"411", 830);
+    bytes.extend_from_slice(&[0; 10]);
+    for word in [1u32, 3, 1, 2] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    for number in [1u32, 2] {
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(b'6');
+        for word in [number, 1, 304, 0] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    indexed_header(&mut bytes, *b"319", 840);
+    assert_eq!(removed(&bytes, &scope), Some(vec![(0, 830, 1)]));
 }
 
 #[test]

@@ -3748,18 +3748,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder keeps the entries in the native carrier.
 
-### DR-298B. SurfaceTrim piece numbers of an already divided face
-
-**Question.** Which numbers do the pieces of a face get in a `SurfaceTrim` when the face is itself a piece of an earlier division and carries its number?
-
-**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope starts with the" gives the numbers of the pieces. When a piece with number `1` is divided in two, the pieces have the numbers `1` and `2`. This agrees with a new numbering from one, and with a rule by which one piece keeps the old number and the other takes the next free number.
-
-**Need.** A save with a second Trim of the piece that a first Trim left with number `2` or `3`, with the piece numbers of the second Trim and of the remaining face.
-
-**Conflict.** None.
-
-**Note.** The decoder states the removed pieces where the removed and the remaining numbers are the numbers from one to their count. Otherwise it reports `feature.design-operand-omitted`.
-
 ### DR-299. SurfaceTrim scope lanes between the tool-group reference and the ordered reference table
 
 **Question.** What do the lanes of a `SurfaceTrim` scope between the reference to the tool group and the ordered reference table encode?

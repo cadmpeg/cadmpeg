@@ -97,7 +97,8 @@ fn removed_pieces(
 }
 
 /// The piece that the recipe at `record_index` names by its first operand. The
-/// operand has one name, and its token integer is the number of the piece.
+/// token integer of the first name is the number of the piece. A piece of a face
+/// with several names has the further names of that face.
 fn removed_piece(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -113,7 +114,7 @@ fn removed_piece(
         return None;
     }
     let (operands, names) = (view.u32_le()?, view.u32_le()?);
-    if operands == 0 || names != 1 {
+    if operands == 0 || names == 0 {
         return None;
     }
     let (token, after) =

@@ -5,7 +5,9 @@
 use crate::history_records::states::{
     bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state_pair,
 };
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
+};
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::{
@@ -65,32 +67,89 @@ pub(crate) fn bind(
     }
 }
 
-/// The faces of `topology` that carry the name of the face that `piece`
-/// divides, each with the token integer of the name. A negative Design
-/// reference marks a face that the feature changed and names none.
-fn named_faces(
-    piece: &DesignSurfaceTrimPiece,
-    topology: &AsmHistoricalTopology,
-) -> BTreeSet<(i64, u32)> {
+/// Whether `name` is a name of the face that `piece` divides or of one of its
+/// pieces. A negative Design reference marks a face that the feature changed
+/// and names none.
+fn names_piece(piece: &DesignSurfaceTrimPiece, name: &AsmHistoricalPersistentSubentityTag) -> bool {
+    name.token == piece.token
+        && name
+            .design_references
+            .iter()
+            .any(|reference| *reference >= 0 && piece.design_references.contains(reference))
+}
+
+/// The faces of `topology` that carry a name of `piece`.
+fn named_faces(piece: &DesignSurfaceTrimPiece, topology: &AsmHistoricalTopology) -> BTreeSet<i64> {
     topology
         .persistent_subentity_tags
         .iter()
         .filter(|tag| {
             tag.entity_kind == AsmHistoricalEntityKind::Face
-                && tag.token == piece.token
+                && names_piece(piece, tag)
+                && topology.faces.contains(&tag.entity_ref)
+        })
+        .map(|tag| tag.entity_ref)
+        .collect()
+}
+
+/// The names of `face` in stored order.
+fn face_names(
+    topology: &AsmHistoricalTopology,
+    face: i64,
+) -> Vec<&AsmHistoricalPersistentSubentityTag> {
+    let mut names = topology
+        .persistent_subentity_tags
+        .iter()
+        .filter(|tag| {
+            tag.entity_kind == AsmHistoricalEntityKind::Face
+                && tag.entity_ref == face
                 && tag
                     .design_references
                     .iter()
-                    .any(|reference| *reference >= 0 && piece.design_references.contains(reference))
-                && topology.faces.contains(&tag.entity_ref)
+                    .any(|reference| *reference >= 0)
         })
-        .map(|tag| (tag.entity_ref, tag.token_integer))
-        .collect()
+        .collect::<Vec<_>>();
+    names.sort_by_key(|name| name.ordinal);
+    names
+}
+
+/// The numbers of the pieces that make up `face`, which the trim leaves. When
+/// the divided face has the names `further` after its first name, each piece
+/// keeps them, and only the first name of the piece has its number.
+fn left_numbers(
+    piece: &DesignSurfaceTrimPiece,
+    further: &[&AsmHistoricalPersistentSubentityTag],
+    after: &AsmHistoricalTopology,
+    face: i64,
+) -> Option<Vec<u32>> {
+    let names = face_names(after, face);
+    if further.is_empty() {
+        return Some(
+            names
+                .into_iter()
+                .filter(|name| names_piece(piece, name))
+                .map(|name| name.token_integer)
+                .collect(),
+        );
+    }
+    let (first, kept) = names.split_first()?;
+    let is_kept = |(name, stored): (
+        &&AsmHistoricalPersistentSubentityTag,
+        &&AsmHistoricalPersistentSubentityTag,
+    )| {
+        name.token == stored.token
+            && name.token_integer == stored.token_integer
+            && name.design_references == stored.design_references
+    };
+    (names_piece(piece, first)
+        && kept.len() == further.len()
+        && kept.iter().zip(further).all(is_kept))
+    .then(|| vec![first.token_integer])
 }
 
 /// The partition of the face that `piece` names. One face of the state before
 /// the trim carries the name; its token integer is the number that an earlier
-/// division gave it. The numbers of the removed pieces and of the faces that
+/// division gave it. The numbers of the removed pieces and of the pieces that
 /// the trim leaves are the numbers from one to the piece count, each once.
 fn partition(
     piece: &DesignSurfaceTrimPiece,
@@ -99,20 +158,22 @@ fn partition(
     after: &AsmHistoricalTopology,
 ) -> Option<DesignSurfaceTrimPartition> {
     let mut divided = named_faces(piece, before).into_iter();
-    let (face_slot, _) = divided.next().filter(|_| divided.next().is_none())?;
-    let same_face = |other: &&DesignSurfaceTrimPiece| {
-        other.token == piece.token && other.design_references == piece.design_references
-    };
+    let face_slot = divided.next().filter(|_| divided.next().is_none())?;
+    let names = face_names(before, face_slot);
+    let (first, further) = names.split_first()?;
+    if !names_piece(piece, first) {
+        return None;
+    }
     let mut numbers = removed
         .iter()
-        .filter(same_face)
+        .filter(|other| {
+            other.token == piece.token && other.design_references == piece.design_references
+        })
         .map(|other| other.number.get())
-        .chain(
-            named_faces(piece, after)
-                .into_iter()
-                .map(|(_, number)| number),
-        )
         .collect::<Vec<_>>();
+    for face in named_faces(piece, after) {
+        numbers.extend(left_numbers(piece, further, after, face)?);
+    }
     numbers.sort_unstable();
     let piece_count = u32::try_from(numbers.len()).ok()?;
     (1..=piece_count)

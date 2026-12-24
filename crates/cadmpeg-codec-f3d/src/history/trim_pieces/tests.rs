@@ -7,21 +7,22 @@ use crate::records::feature::surface_ops::{DesignSurfaceTrimPartition, DesignSur
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 /// A state whose faces, `(slot, token integer)`, carry the name `6` under
-/// Design reference 304.
+/// Design reference 304. A face that occurs twice has two names.
 fn state(faces: &[(i64, u32)]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         faces: faces.iter().map(|(slot, _)| *slot).collect(),
         persistent_subentity_tags: faces
             .iter()
+            .zip(0..)
             .map(
-                |&(entity_ref, token_integer)| AsmHistoricalPersistentSubentityTag {
+                |(&(entity_ref, token_integer), ordinal)| AsmHistoricalPersistentSubentityTag {
                     entity_kind: AsmHistoricalEntityKind::Face,
                     entity_ref,
                     selector: 1,
                     token: "6".into(),
                     token_integer,
                     design_references: vec![304],
-                    ordinal: 0,
+                    ordinal,
                 },
             )
             .collect(),
@@ -65,11 +66,24 @@ fn removed_and_remaining_numbers_give_the_piece_count() {
 }
 
 #[test]
-fn a_piece_of_an_earlier_trim_is_divided_where_the_numbers_start_at_one() {
+fn the_pieces_of_an_earlier_piece_have_the_numbers_from_one() {
     assert_eq!(read(&[2], &[(42, 1)], &[(6, 1)]), Some((42, 2)));
+    assert_eq!(read(&[2], &[(42, 2)], &[(6, 1)]), Some((42, 2)));
+    assert_eq!(read(&[1], &[(6, 2)], &[(6, 2)]), Some((6, 2)));
     assert_eq!(read(&[3], &[(42, 2)], &[(6, 2)]), None);
     // Two pieces of an earlier division carry the name.
     assert_eq!(read(&[2], &[(42, 1), (43, 2)], &[(42, 1), (43, 2)]), None);
+}
+
+#[test]
+fn the_first_name_of_a_face_of_two_pieces_takes_the_piece_number() {
+    // A first trim leaves the pieces 3 and 2 as one face.
+    assert_eq!(read(&[1], &[(42, 0)], &[(42, 3), (42, 2)]), Some((42, 3)));
+    // A second trim divides this face, and each piece keeps the name 2.
+    let before = [(42, 3), (42, 2)];
+    assert_eq!(read(&[2], &before, &[(6, 1), (6, 2)]), Some((42, 2)));
+    assert_eq!(read(&[2], &before, &[(6, 1), (6, 4)]), None);
+    assert_eq!(read(&[2], &before, &[(6, 1)]), None);
 }
 
 #[test]

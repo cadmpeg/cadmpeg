@@ -236,6 +236,7 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- | ---: |
 | `trim_plane_upper.f3d` | Construction plane `8 mm` above `XY`, on `S1` | the part of `S1` at `z > 8 mm` | `320` |
 | `trim_circle_inside.f3d` | Sketch circle of radius `5 mm` at `(20, 0, 10) mm`, on `S1` | the disc inside the circle | `721.4602` |
+| `trim_circle_then_plane.f3d` | Sketch circle of radius `12 mm` at `(20, 0, 10) mm`, then construction plane `10 mm` above `XY`, on `S1` | the part of `S1` at `x < 8 mm` and outside the circle, then the part of the rest at `z > 10 mm` | `304.0942` |
 
 ### Folds
 
