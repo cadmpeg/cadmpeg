@@ -10,7 +10,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::UsdLossCode;
@@ -65,7 +65,7 @@ pub(super) fn read_back(ir: &CadIr) -> Vec<Point3> {
                 .expect("a closed curve")
                 .endpoints()
         },
-        |range| range.get(),
+        FiniteVector::get,
     );
     (0..=8)
         .map(|step| {
@@ -224,14 +224,12 @@ fn an_edge_against_a_closed_spline_that_does_not_repeat_reports_its_arc() {
 }
 
 /// The tolerance of one vertex admits both ends of the edge. The other vertex
-/// lies off the line by more than its own.
+/// lies off the circle by more than its own.
 #[test]
-fn a_vertex_off_its_line_within_the_tolerance_of_the_edge_is_widened() {
-    let line =
-        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line");
+fn a_vertex_off_its_circle_within_the_tolerance_of_the_edge_is_widened() {
     let mut ir = wire_edge(
-        SolvedCurveGeometry::Line(line),
-        &[Point3::new(1.0, 0.0, 0.0), Point3::new(3.0, 0.1, 0.0)],
+        unit_circle(),
+        &[Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.1, 0.0)],
     );
     let start = ir.geometry.edges[0].start().cloned().expect("a start");
     for vertex in &mut ir.geometry.vertices {
@@ -241,7 +239,7 @@ fn a_vertex_off_its_line_within_the_tolerance_of_the_edge_is_widened() {
     }
     let points = read_back(&ir);
     assert!(near(points[0], [1.0, 0.0, 0.0]), "{points:?}");
-    assert!(near(points[8], [3.0, 0.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [0.0, 1.0, 0.0]), "{points:?}");
     assert!(reports(&ir, UsdLossCode::ExportVertexToleranceWidened));
 }
 

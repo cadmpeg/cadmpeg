@@ -101,7 +101,9 @@ fn an_edge_over_a_trimmed_circle_spans_the_trim() {
             super::super::infer_edge_parameter_ranges(&mut ir, ctx, &mut Vec::new())
                 .expect("a circle inverts its vertices");
         });
-        let range = ir.geometry.edges[0].param_range().map(|range| range.get());
+        let range = ir.geometry.edges[0]
+            .param_range()
+            .map(cadmpeg_ir::units::FiniteVector::get);
         if arc.against {
             assert_eq!(range, None, "{arc:?}");
         } else {
