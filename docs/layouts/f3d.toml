@@ -44113,6 +44113,7 @@ anchor = "The null-construction identity variants span 77 bytes"
 
 [[record]]
 name = "assembly_wide_null_identity_87"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
 kind = "byte"
 section = "Assembly operands"
 anchor = "The null-construction identity variants span 77 bytes"
@@ -60046,6 +60047,27 @@ value = 0
 # --- §3.1 Assembly operands: GeometricRelationship scope --------------------
 
 [[record]]
+name = "geometric_relationship_scope_prologue"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The scope prologue before the reference table stores a u32 count of `N` at offset 25"
+size = 29
+note = "`N` eleven-byte relation references follow, then the u32 operand count, two locator references, and the constraint-set reference."
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/item_name.rs"
+
+[[record.gap]]
+offset = 0
+size = 25
+note = "Scope header and prefix."
+
+[[record.field]]
+name = "relation_count"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "a u32 count of `N` at offset 25"
+
+[[record]]
 name = "geometric_relationship_linear_relation"
 kind = "byte"
 section = "Assembly operands"
@@ -61148,7 +61170,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The typed context owner tail"
 size = 172
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_context.rs"
 
 [[record.field]]
 name = "collection_reference"

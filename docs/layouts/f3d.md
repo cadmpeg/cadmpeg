@@ -12793,6 +12793,9 @@ Unstated regions:
 
 Spec §Assembly operands · layout: byte offsets · size: 87 B
 
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 56 | 1 | `construction_reference` | `u8` | little | spec | The null-construction identity variants span 77 bytes |
@@ -17242,6 +17245,23 @@ Parsed by:
 | 34 | 1 | `post_taper_separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
 | 35 | 4 | `measurement` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
 
+## `geometric_relationship_scope_prologue`
+
+Spec §Assembly operands · layout: byte offsets · size: 29 B
+
+`N` eleven-byte relation references follow, then the u32 operand count, two locator references, and the constraint-set reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/item_name.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `relation_count` | `u32` | little | spec | a u32 count of `N` at offset 25 |
+
+Unstated regions:
+
+- `0..25` (25 B): Scope header and prefix.
+
 ## `geometric_relationship_linear_relation`
 
 Spec §Assembly operands · layout: byte offsets · size: 170 B
@@ -17590,7 +17610,7 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 172 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_context.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
