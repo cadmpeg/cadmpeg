@@ -1193,6 +1193,29 @@ fn ambiguous_widths() -> CadIr {
 }
 
 #[test]
+fn assembly_reports_an_occurrence_after_the_rollback_as_suppressed() {
+    let dir = tempfile::tempdir().unwrap();
+    let arm = id::<OccurrenceId>("occurrence", "arm");
+    for built in [false, true] {
+        let mut document = assembly_document();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut document, &arm, built);
+        let path = save(dir.path(), "rolled-back.cadir.json", document);
+        let stdout = query_ok(&["query", "assembly", path.to_str().unwrap()]);
+        let (header, rows) = table(&stdout);
+        let states: Vec<_> = rows
+            .iter()
+            .map(|row| cell(&header, row, "suppressed"))
+            .collect();
+        let expected = if built {
+            ["unknown", "unknown", "unknown"]
+        } else {
+            ["yes", "yes", "unknown"]
+        };
+        assert_eq!(states, expected);
+    }
+}
+
+#[test]
 fn assembly_config_suppresses_a_child_of_a_scoped_subassembly() {
     let dir = tempfile::tempdir().unwrap();
     let path = save(dir.path(), "scoped.cadir.json", scoped_compact_assembly());

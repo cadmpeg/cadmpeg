@@ -81,6 +81,20 @@ fn suppressed_occurrence_is_an_inactive_prim() {
 }
 
 #[test]
+fn an_occurrence_placed_after_the_rollback_is_an_inactive_prim() {
+    for built in [false, true] {
+        let mut ir = decode_two_meshes().ir().clone();
+        let first = ir.model.occurrences[0].id.clone();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &first, built);
+        let (text, _) = encode(&ir);
+        let inactive = text.contains("def Mesh \"A\" (\n    active = false\n)");
+        assert_eq!(inactive, !built, "{text}");
+        let count = text.matches("active = false").count();
+        assert_eq!(count, usize::from(!built), "{text}");
+    }
+}
+
+#[test]
 fn an_instance_of_an_inactive_definition_is_an_inactive_prim() {
     let source = decode_two_meshes();
     let mut ir = source.ir().clone();
