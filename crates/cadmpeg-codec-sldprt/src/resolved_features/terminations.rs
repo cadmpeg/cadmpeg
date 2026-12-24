@@ -604,21 +604,19 @@ fn end_specs(
             let (Some(near), Some(Range { start, end })) = (near, past_profiles) else {
                 continue;
             };
-            if let Some(condition) = super::extrusion_start::object_condition(
+            let mut starts = super::extrusion_start::object_starts(
                 &lane.native_payload,
                 start..end,
                 &start_tokens,
-            ) {
+            );
+            walked.add_starts(&lane.id, &(start..end), &mut starts);
+            if let Some(condition) = super::extrusion_start::object_condition(&starts) {
                 start_conditions
                     .entry(feature_id.clone())
                     .or_default()
                     .push(condition);
             }
-            for (body, kind) in super::extrusion_start::object_starts(
-                &lane.native_payload,
-                start..end,
-                &start_tokens,
-            ) {
+            for (body, kind) in starts {
                 start_faces
                     .entry(feature_id.clone())
                     .or_default()
@@ -1294,9 +1292,10 @@ fn compact_termination_face_vote(
 }
 
 pub(super) fn is_extrusion_end_spec_owner(feature: &crate::records::Feature) -> bool {
-    native_object_class(feature.input_class.as_deref().unwrap_or_default())
-        == NativeClassKind::Extrusion
-        || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
+    matches!(
+        native_object_class(feature.input_class.as_deref().unwrap_or_default()),
+        NativeClassKind::Extrusion | NativeClassKind::SurfaceExtrusion
+    ) || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
 }
 
 /// The operands a compact combine object stores.

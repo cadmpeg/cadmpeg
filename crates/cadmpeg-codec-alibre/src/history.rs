@@ -9,15 +9,17 @@ use cadmpeg_ir::math::array::cross;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::constraint_check::Geometry;
+use crate::dimension_check;
 use crate::loss::AlibreLossCode;
 use crate::part21::{Instance, Part21, Value};
+use crate::units::{display_units, DisplayUnits};
 
 /// Millimetres per model unit of the stream.
-const CM_TO_MM: f64 = 10.0;
+pub(crate) const CM_TO_MM: f64 = 10.0;
 
 /// The absolute tolerance, and the relative one for lengths, with which the
 /// weights and points of a circular arc agree.
@@ -51,7 +53,10 @@ pub(crate) enum ParameterKind {
     Integer(i64),
 }
 
-/// The unit code of a `DOUBLEPARAMETER` (attribute 5) that holds a unitless real.
+/// The unit code of a `DOUBLEPARAMETER` (attribute 5) that holds a length.
+const LENGTH_CODE: i64 = 0;
+
+/// The unit code of a `DOUBLEPARAMETER` that holds a unitless real.
 const UNITLESS_CODE: i64 = 3;
 
 /// A `DOUBLEPARAMETER`, `ANGLEPARAMETER` or `INTEGERPARAMETER` record.
@@ -65,41 +70,6 @@ pub(crate) struct Parameter {
     pub(crate) equation: Option<String>,
     /// Millimetres, radians, or the unitless value.
     pub(crate) value: f64,
-}
-
-/// A parameter equation the decoder translates: one parameter name, optionally
-/// multiplied or divided by a positive number.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Equation {
-    pub(crate) name: String,
-    /// `Some((divides, factor))` where the name is scaled.
-    pub(crate) scale: Option<(bool, f64)>,
-}
-
-fn is_name(text: &str) -> bool {
-    text.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// Reads `NAME`, `NAME/NUMBER` or `NAME*NUMBER`. Any other text is `None`.
-pub(crate) fn parse_equation(text: &str) -> Option<Equation> {
-    let text = text.trim();
-    let (name, rest, divides) = if let Some((name, rest)) = text.split_once('/') {
-        (name, rest, true)
-    } else if let Some((name, rest)) = text.split_once('*') {
-        (name, rest, false)
-    } else {
-        return is_name(text).then(|| Equation {
-            name: text.to_owned(),
-            scale: None,
-        });
-    };
-    let name = name.trim();
-    let factor: f64 = rest.trim().parse().ok()?;
-    (is_name(name) && factor.is_finite() && factor > 0.0).then(|| Equation {
-        name: name.to_owned(),
-        scale: Some((divides, factor)),
-    })
 }
 
 /// The point of a sketch that a line, circle or arc of the sketch owns.
@@ -300,11 +270,17 @@ pub(crate) struct DimensionAnnotation {
     pub(crate) parameter: usize,
     pub(crate) plane: Frame,
     pub(crate) points: [Vec2; 3],
+    /// The direction of the dimension axis in the plane.
+    pub(crate) direction: Option<Vec2>,
+    /// The value of the parameter, where it is a length.
+    pub(crate) length: Option<f64>,
+    /// What the measurement states apart from the parameter.
+    pub(crate) deviations: Vec<String>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
-    pub(crate) length_unit: Option<UnitSymbol>,
+    pub(crate) display_units: DisplayUnits,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) dimension_annotations: Vec<DimensionAnnotation>,
     pub(crate) features: Vec<Feature>,
@@ -516,6 +492,98 @@ fn frame(part: &Part21, plane: u32) -> Result<Frame, CodecError> {
     })
 }
 
+/// Reads the parameter `record`. A loss names what the record leaves open.
+pub(crate) fn read_parameter(
+    part: &Part21,
+    record: u32,
+    losses: &mut Vec<LossNote>,
+) -> Result<Parameter, CodecError> {
+    let instance = part
+        .get(record)
+        .ok_or_else(|| bad("a parameter reference names no record"))?;
+    let name = instance
+        .arg(0)
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("a parameter has no name"))?
+        .to_owned();
+    let guid = instance.arg(2).and_then(Value::as_str).map(str::to_owned);
+    let equation = instance
+        .arg(1)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    if let Some(second) = instance.arg(6).and_then(Value::as_str) {
+        match equation.as_deref() {
+            Some(first) if first != second => {
+                losses.push(AlibreLossCode::HistoryParameterEquationAssumed.note(format!(
+                    "parameter {name} states the equation {first:?} and the second text {second:?}; the first is read"
+                )));
+            }
+            None if !second.is_empty() => {
+                losses.push(AlibreLossCode::HistoryParameterEquationUnmapped.note(format!(
+                    "parameter {name} states no equation and the second text {second:?}, which is not read; the parameter keeps its value"
+                )));
+            }
+            _ => {}
+        }
+    }
+    let (kind, value) = match instance.name.as_str() {
+        "DOUBLEPARAMETER" => {
+            let number = instance
+                .arg(11)
+                .and_then(Value::as_real)
+                .ok_or_else(|| bad("a DOUBLEPARAMETER has no value"))?;
+            match instance.arg(5).and_then(Value::as_int) {
+                Some(UNITLESS_CODE) => (ParameterKind::Real, number),
+                Some(LENGTH_CODE) => (ParameterKind::Length, number * CM_TO_MM),
+                code => {
+                    let code = code.map_or_else(
+                        || "no unit code".to_owned(),
+                        |code| format!("the unit code {code}"),
+                    );
+                    losses.push(AlibreLossCode::HistoryParameterUnitAssumed.note(format!(
+                        "parameter {name} is a DOUBLEPARAMETER with {code}; it is read as a length in centimetres"
+                    )));
+                    (ParameterKind::Length, number * CM_TO_MM)
+                }
+            }
+        }
+        "INTEGERPARAMETER" => {
+            let number = instance
+                .arg(11)
+                .and_then(Value::as_int)
+                .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
+            let real = instance
+                .arg(11)
+                .and_then(Value::as_real)
+                .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
+            (ParameterKind::Integer(number), real)
+        }
+        "ANGLEPARAMETER" => {
+            let angle = reference(instance, 11, "an ANGLEPARAMETER has no angle")?;
+            let angle = part
+                .of(angle, "ANGLEUV")
+                .ok_or_else(|| bad("an angle value is not an ANGLEUV"))?;
+            (
+                ParameterKind::Angle,
+                angle
+                    .arg(0)
+                    .and_then(Value::as_real)
+                    .ok_or_else(|| bad("an ANGLEUV has no value"))?,
+            )
+        }
+        _ => return Err(bad("a parameter reference names another record")),
+    };
+    Ok(Parameter {
+        record,
+        name,
+        guid,
+        kind,
+        equation,
+        value,
+    })
+}
+
 impl<'a> Reader<'a> {
     fn get(&self, id: u32, name: &str, what: &str) -> Result<&'a Instance, CodecError> {
         self.part.of(id, name).ok_or_else(|| bad(what))
@@ -525,68 +593,11 @@ impl<'a> Reader<'a> {
         if let Some(&at) = self.parameter_at.get(&record) {
             return Ok(at);
         }
-        let instance = self
-            .part
-            .get(record)
-            .ok_or_else(|| bad("a parameter reference names no record"))?;
-        let name = instance
-            .arg(0)
-            .and_then(Value::as_str)
-            .ok_or_else(|| bad("a parameter has no name"))?
-            .to_owned();
-        let guid = instance.arg(2).and_then(Value::as_str).map(str::to_owned);
-        let equation = instance
-            .arg(1)
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned);
-        let (kind, value) = match instance.name.as_str() {
-            "DOUBLEPARAMETER" => {
-                let number = instance
-                    .arg(11)
-                    .and_then(Value::as_real)
-                    .ok_or_else(|| bad("a DOUBLEPARAMETER has no value"))?;
-                if instance.arg(5).and_then(Value::as_int) == Some(UNITLESS_CODE) {
-                    (ParameterKind::Real, number)
-                } else {
-                    (ParameterKind::Length, number * CM_TO_MM)
-                }
-            }
-            "INTEGERPARAMETER" => {
-                let number = instance
-                    .arg(11)
-                    .and_then(Value::as_int)
-                    .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
-                let real = instance
-                    .arg(11)
-                    .and_then(Value::as_real)
-                    .ok_or_else(|| bad("an INTEGERPARAMETER has no value"))?;
-                (ParameterKind::Integer(number), real)
-            }
-            "ANGLEPARAMETER" => {
-                let angle = reference(instance, 11, "an ANGLEPARAMETER has no angle")?;
-                let angle = self.get(angle, "ANGLEUV", "an angle value is not an ANGLEUV")?;
-                (
-                    ParameterKind::Angle,
-                    angle
-                        .arg(0)
-                        .and_then(Value::as_real)
-                        .ok_or_else(|| bad("an ANGLEUV has no value"))?,
-                )
-            }
-            _ => return Err(bad("a parameter reference names another record")),
-        };
-        self.parameter_at
-            .insert(record, self.history.parameters.len());
-        self.history.parameters.push(Parameter {
-            record,
-            name,
-            guid,
-            kind,
-            equation,
-            value,
-        });
-        Ok(self.history.parameters.len() - 1)
+        let parameter = read_parameter(self.part, record, &mut self.history.losses)?;
+        let at = self.history.parameters.len();
+        self.parameter_at.insert(record, at);
+        self.history.parameters.push(parameter);
+        Ok(at)
     }
 
     fn end(&mut self, record: u32) -> Result<End, CodecError> {
@@ -820,10 +831,20 @@ impl<'a> Reader<'a> {
             "a block context is not a CONSTRAINTCONTEXTUV",
         )?;
         let points = Sketch::point_index(&out.points);
+        let geometry = Geometry::new(&points, &out.primitives);
         for constraint in context.arg(0).and_then(Value::refs).unwrap_or_default() {
-            match self.constraint(constraint, &points, &owner_of, &axes)? {
+            let read = match self.constraint(constraint, &points, &owner_of, &axes)? {
+                Read::Mapped(mapped) => geometry
+                    .refuses(&mapped)
+                    .map_or(Read::Mapped(mapped), Read::Unmapped),
+                Read::Implied { kind, point } => geometry
+                    .refuses_own_point(kind, point)
+                    .map_or(Read::Implied { kind, point }, Read::Unmapped),
+                unmapped @ Read::Unmapped(_) => unmapped,
+            };
+            match read {
                 Read::Mapped(constraint) => out.constraints.push(constraint),
-                Read::Implied => {}
+                Read::Implied { .. } => {}
                 Read::Unmapped(reason) => self.history.losses.push(
                     AlibreLossCode::HistoryConstraintUnmapped.note(format!(
                         "sketch {} holds the constraint record #{constraint} ({}, kind {:?}), which the history does not map: {reason}",
@@ -1170,6 +1191,10 @@ impl<'a> Reader<'a> {
                 .and_then(|point| point.owner)
                 .is_some_and(|(owner, _)| owner_of.get(&q) == Some(&owner))
         };
+        let line_of = |id: u32| {
+            self.part.of(id, "REFERENCEAXISUV")?;
+            owner_of.get(&id)
+        };
         Ok(match kind {
             6 if point(*a).is_some() && point(*b).is_some() => {
                 Read::Mapped(Constraint::Coincident {
@@ -1178,9 +1203,10 @@ impl<'a> Reader<'a> {
                     b: *b,
                 })
             }
-            2 | 6 if binds(*a, *b) || binds(*b, *a) => Read::Implied,
+            2 | 6 if binds(*a, *b) => Read::Implied { kind, point: *a },
+            2 | 6 if binds(*b, *a) => Read::Implied { kind, point: *b },
             4 => match (axis_of(*a), axis_of(*b)) {
-                (Some(axis), None) => owner_of.get(b).map_or(
+                (Some(axis), None) => line_of(*b).map_or(
                     Read::Unmapped("the pair kind or operands have no mapped relation"),
                     |line| {
                         Read::Mapped(Constraint::Parallel {
@@ -1190,7 +1216,7 @@ impl<'a> Reader<'a> {
                         })
                     },
                 ),
-                (None, Some(axis)) => owner_of.get(a).map_or(
+                (None, Some(axis)) => line_of(*a).map_or(
                     Read::Unmapped("the pair kind or operands have no mapped relation"),
                     |line| {
                         Read::Mapped(Constraint::Parallel {
@@ -1209,30 +1235,32 @@ impl<'a> Reader<'a> {
 
 enum Read {
     Mapped(Constraint),
-    /// The point roles of the primitives state the constraint.
-    Implied,
+    /// The role of `point` on its own primitive states the constraint.
+    Implied {
+        kind: i64,
+        point: u32,
+    },
     Unmapped(&'static str),
 }
 
-fn length_unit(part: &Part21) -> Option<UnitSymbol> {
-    let mut formats = part.instances.values().filter(|record| {
-        record.name == "MEASUREMENTFORMATPAIR"
-            && record.arg(0).and_then(Value::as_str) == Some("Distance Format")
-    });
-    let pair = formats.next()?;
-    if formats.next().is_some() {
+/// The loss that names the references of the stream to no instance.
+pub(crate) fn missing_references(part: &Part21) -> Option<LossNote> {
+    const NAMED: usize = 8;
+    let missing = part.missing_references();
+    if missing.is_empty() {
         return None;
     }
-    let format = part.of(pair.arg(1)?.as_ref()?, "MEASUREMENTFORMAT")?;
-    let segments = format.arg(0)?.refs()?;
-    let [segment] = segments.as_slice() else {
-        return None;
-    };
-    let segment = part.of(*segment, "MEASUREMENTSEGMENTFORMAT")?;
-    match (segment.arg(6)?.as_str()?, segment.arg(10)?.as_real()?) {
-        ("\"", 25.4) => Some(UnitSymbol::In),
-        _ => None,
-    }
+    let named: Vec<String> = missing
+        .iter()
+        .take(NAMED)
+        .map(|(id, from)| format!("#{id} from #{from}"))
+        .collect();
+    let rest = if missing.len() > NAMED { ", …" } else { "" };
+    Some(AlibreLossCode::HistoryReferenceMissing.note(format!(
+        "the STEP_DATA stream refers to {} instance number(s) that no statement that reads states: {}{rest}",
+        missing.len(),
+        named.join(", ")
+    )))
 }
 
 /// Reads the feature history, or `None` where the stream names another schema
@@ -1263,7 +1291,8 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         axis_at: BTreeMap::new(),
         history: History {
             document_subtype: document_subtype(part),
-            length_unit: length_unit(part),
+            display_units: display_units(part),
+            losses: missing_references(part).into_iter().collect(),
             ..History::default()
         },
     };
@@ -1804,11 +1833,28 @@ impl<'a> Reader<'a> {
             )?;
             points[at] = [value[0] * CM_TO_MM, value[1] * CM_TO_MM];
         }
+        let parameter = self.parameter(parameter)?;
+        let length = self
+            .history
+            .parameters
+            .get(parameter)
+            .filter(|parameter| parameter.kind == ParameterKind::Length)
+            .map(|parameter| parameter.value);
         Ok(DimensionAnnotation {
-            parameter: self.parameter(parameter)?,
+            parameter,
             plane,
             points,
+            direction: self.dimension_direction(linear),
+            length,
+            deviations: dimension_check::measurement_deviations(self.part, linear, length),
         })
+    }
+
+    /// The direction of the axis (attribute 18) of a linear dimension.
+    fn dimension_direction(&self, linear: &Instance) -> Option<Vec2> {
+        let axis = self.part.of(linear.arg(18)?.as_ref()?, "OWNEDAXISUV")?;
+        let placement = self.part.of(axis.arg(0)?.as_ref()?, "AXIS1_PLACEMENT")?;
+        direction2(self.part, placement.arg(2)?.as_ref()?).ok()
     }
 
     fn dimension_annotations(&mut self, operation: &Instance, state: &str) {
@@ -1822,8 +1868,17 @@ impl<'a> Reader<'a> {
                 .and_then(|record| self.dimension_annotation(record));
             let detail = match result {
                 Ok(annotation) => {
+                    let mut relations = dimension_check::describe(
+                        &annotation.points,
+                        annotation.direction,
+                        annotation.length,
+                    );
+                    for deviation in &annotation.deviations {
+                        relations.push_str("; ");
+                        relations.push_str(deviation);
+                    }
                     self.history.dimension_annotations.push(annotation);
-                    "parameter and placement retained; annotation style, measurement format and axis role remain unmapped".to_owned()
+                    format!("parameter and placement retained; {relations}; text place, annotation style, and measurement format remain unmapped")
                 }
                 Err(reason) => format!("dimension record unread: {reason}"),
             };
@@ -1855,44 +1910,83 @@ impl<'a> Reader<'a> {
 }
 
 #[cfg(test)]
-mod equation_tests {
-    use super::{parse_equation, Equation};
-
-    #[test]
-    fn a_name_and_a_scaled_name_read() {
-        assert_eq!(
-            parse_equation("AD_Thickness"),
-            Some(Equation {
-                name: "AD_Thickness".to_owned(),
-                scale: None
-            })
-        );
-        assert_eq!(
-            parse_equation(" AD_Thickness/2 "),
-            Some(Equation {
-                name: "AD_Thickness".to_owned(),
-                scale: Some((true, 2.0))
-            })
-        );
-        assert_eq!(
-            parse_equation("D1*1.5").and_then(|e| e.scale),
-            Some((false, 1.5))
-        );
-    }
-
-    #[test]
-    fn other_text_does_not_read() {
-        for text in ["", "2", "D1+D2", "D1/0", "D1/x", "/2", "D1/2/3", "D1*-2"] {
-            assert_eq!(parse_equation(text), None, "{text}");
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::report::Severity;
+
+    #[test]
+    fn a_parameter_states_what_its_unit_code_and_its_two_texts_leave_open() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(
+            &ctx,
+            b"DATA;\
+            #1=DOUBLEPARAMETER('A','B/2',$,'',0,0,'B/2',$,.F.,.F.,.F.,0.5,0);\
+            #2=DOUBLEPARAMETER('K','',$,'',0,3,'',$,.F.,.F.,.F.,0.5,0);\
+            #3=DOUBLEPARAMETER('C','',$,'',0,7,'',$,.F.,.F.,.F.,0.5,0);\
+            #4=DOUBLEPARAMETER('D','B',$,'',0,0,'B/2',$,.F.,.F.,.F.,0.5,0);\
+            #5=DOUBLEPARAMETER('E','',$,'',0,0,'B',$,.F.,.F.,.F.,0.5,0);ENDSEC;",
+        )
+        .unwrap();
+        let mut reader = Reader {
+            part: &part,
+            parameter_at: BTreeMap::new(),
+            sketch_at: BTreeMap::new(),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        for record in 1..=5 {
+            reader.parameter(record).unwrap();
+        }
+        let read: Vec<_> = reader
+            .history
+            .parameters
+            .iter()
+            .map(|parameter| {
+                (
+                    parameter.kind,
+                    parameter.value,
+                    parameter.equation.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (ParameterKind::Length, 5.0, Some("B/2")),
+                (ParameterKind::Real, 0.5, None),
+                (ParameterKind::Length, 5.0, None),
+                (ParameterKind::Length, 5.0, Some("B")),
+                (ParameterKind::Length, 5.0, None),
+            ]
+        );
+        let losses: Vec<_> = reader
+            .history
+            .losses
+            .iter()
+            .map(|loss| (loss.code.clone(), loss.message.as_str()))
+            .collect();
+        assert_eq!(
+            losses,
+            [
+                (
+                    AlibreLossCode::HistoryParameterUnitAssumed.kind(),
+                    "parameter C is a DOUBLEPARAMETER with the unit code 7; it is read as a length in centimetres"
+                ),
+                (
+                    AlibreLossCode::HistoryParameterEquationAssumed.kind(),
+                    "parameter D states the equation \"B\" and the second text \"B/2\"; the first is read"
+                ),
+                (
+                    AlibreLossCode::HistoryParameterEquationUnmapped.kind(),
+                    "parameter E states no equation and the second text \"B\", which is not read; the parameter keeps its value"
+                ),
+            ]
+        );
+    }
 
     #[test]
     fn a_sweep_names_the_record_class_of_an_unread_path() {
@@ -2186,6 +2280,20 @@ mod tests {
             .iter()
             .filter(|note| note.code == code.kind())
             .collect()
+    }
+
+    #[test]
+    fn a_reference_to_no_instance_is_charged_with_the_record_that_holds_it() {
+        let history = read_states(&[("A", 0), ("B", 0)], Some(1));
+        let notes = charged_as(&history, AlibreLossCode::HistoryReferenceMissing);
+        let [note] = notes.as_slice() else {
+            panic!("one loss");
+        };
+        assert_eq!(
+            note.message,
+            "the STEP_DATA stream refers to 1 instance number(s) that no statement that reads states: #212 from #211"
+        );
+        assert_eq!(history.features.len(), 1);
     }
 
     #[test]
