@@ -1106,9 +1106,15 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
-    /// An Extrude assumes the travel reading of its stored start-face offset.
+    /// An Extrude states the offset of a start face that is not a plane across
+    /// the travel as a distance along the travel, or the offset of a start plane
+    /// that is not known to be parallel to the profile plane along the normal of
+    /// the plane, or states no travel direction for the offset of a start face, or
+    /// starts at a face that does not have the frame of its profile sketch.
     FeatureExtrudeStartOffsetDirectionAssumed,
-    /// An Extrude reads the offset of a target along the outward normal of the target face.
+    /// An Extrude reads the offset of a target plane that is not known to face along
+    /// the profile normal along the normal of the plane, or states the offset of a
+    /// target face where the direction that its sign is relative to is open.
     FeatureExtrudeTargetOffsetAssumed,
     /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
     FeatureExtrudeTargetDirectionAssumed,

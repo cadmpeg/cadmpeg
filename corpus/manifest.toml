@@ -2549,6 +2549,18 @@ sha256 = "dcbef79e41e9772921c8b42e32c73af1c04f670667c127984ba2cfb29d3830c2"
 notes = "CC0 Fusion API save. A 40 x 20 x 3 mm plate Extrude from z 0 to z 3, then a 2 mm one-sided New Body Extrude along +Z of a 10 x 10 mm profile on the root XY plane beside the plate, started From Object on the plate top face (outward normal +Z) with offset -5 mm. The tool spans z -2 to z 0."
 
 [[file]]
+filename = "f3d/extrude_from_inclined_face_plus2.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "2cf7ef0e8275d2e0fe4b0d646c409d957327234666d401b309d6dad76450d19a"
+notes = "CC0 Fusion API save. A 10 mm square on XY extruded 6 mm as a new body from the 45 degree face of a prism with an offset of 2 mm; the body spans z = 12.828 to 28.828 mm."
+
+[[file]]
 filename = "f3d/extrude_to_cylinder_face.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -4869,6 +4881,42 @@ acquisition_date = "2026-12-06"
 license = "CC0-1.0"
 sha256 = "a5935cc2a705931ab603d7382e4a5140b4741dcdb33d0a6c577a97d6bdf00077"
 notes = "CC0 Fusion API save. A 20 x 20 x 10 mm box Extrude1 from z 0 to z 10, then a one-sided Cut Extrude2 of an r 3 mm circle at (10, 10) on a Sketch on the top face (z 10), sketch normal +Z, distance expression 'neg', with user parameter neg = '-6 mm' (PositiveExtentDirection), value -6 mm. The cut removes z 4 to z 10; the box is 3830.354 mm³."
+
+[[file]]
+filename = "f3d/extrude_to_face_plus2.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "cedac731c97fa8ad257a648f255d44868a0bd869c08956d6fb43c43376b60f77"
+notes = "CC0 Fusion API save. A 10 mm square on a plane at z = -10 mm extruded as a new body to the bottom face of a box at z = 0 with an offset of 2 mm; the body spans z = -10 to -2 mm."
+
+[[file]]
+filename = "f3d/extrude_to_inclined_face_plus2.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "2c0c54cb6206aa1658ba3223ad5e91559eaa3af41fab0ee562108de7d7e90add"
+notes = "CC0 Fusion API save. A 10 mm square on a plane at z = 40 mm extruded as a new body down to the 45 degree face of a prism with an offset of 2 mm; the body ends 2.828 mm above the face."
+
+[[file]]
+filename = "f3d/extrude_to_plane_below_plus2.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "934b8229a77907b6ccd51404c6adf65390de95b8fa89b01d51624f40df288dff"
+notes = "CC0 Fusion API save. Circle of radius 4 mm on XY extruded to a construction plane at z = -12 mm with an offset of 2 mm; the body spans z = -10 to 0 mm."
 
 [[file]]
 filename = "f3d/joint_record_freedom_lanes.f3d"
