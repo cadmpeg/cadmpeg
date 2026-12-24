@@ -683,8 +683,9 @@ fn surface_untrim_loop_groups_retain_exact_edge_recipe_members() {
 }
 
 /// The edge operands and the reported assumptions of one terminal group member
-/// whose records and next record have the indices `records`. The record 500 is
-/// a Position scope without ordered references.
+/// whose records have the indices `before_recipe`, with the records
+/// `after_recipe` after its recipe. The record 500 is a Position scope without
+/// ordered references.
 fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<String>) {
     use crate::records::identity::{Located, ReferenceRun};
     use crate::records::topology::construction::DesignConstructionOperandRole;
@@ -732,6 +733,7 @@ fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<S
             .try_edit(|draft| {
                 draft.byte_offset = *at;
                 draft.reference_count_offset = at + 9;
+                draft.reference_members = ReferenceRun::unlocated(Vec::new());
                 draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
                 draft.layout_fixture_frame();
             })

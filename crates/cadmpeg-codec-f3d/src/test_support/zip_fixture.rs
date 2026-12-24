@@ -1053,6 +1053,7 @@ pub(crate) fn f3d_with_sketch_annotation_records(
     }
     insert_frame_in_preceding_companion(&mut bulk, &mut records, &inserted);
     records.extend(position_at.map(|at| (500, at)));
+    records.sort_by_key(|(_, offset)| *offset);
     let meta = design_metastream_with_records(&types, &records);
     let mut smbh = synthetic_geometry_smbh();
     let stated = smbh

@@ -56,10 +56,8 @@ fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
 #[test]
 fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported() {
     let sets = [Set::new(Law::Radius(0.2))];
-    let read = |bytes: Vec<u8>| {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
-            .expect("decode the generated design");
+    let read = |bytes: &[u8]| {
+        let result = crate::test_support::native_fixture::decode_full(bytes);
         let native = crate::test_support::native_fixture::f3d_native(result.ir());
         let code = F3dLossCode::FeatureEdgeOperandIntervalAssumed.kind();
         let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
@@ -76,9 +74,9 @@ fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported()
         )
     };
     let smbh = synthetic_geometry_smbh();
-    assert_eq!(read(f3d_with_fillet(&smbh, &sets)), (Vec::new(), 0));
+    assert_eq!(read(&f3d_with_fillet(&smbh, &sets)), (Vec::new(), 0));
     assert_eq!(
-        read(f3d_with_fillet_edge_past_a_position(&smbh, &sets)),
+        read(&f3d_with_fillet_edge_past_a_position(&smbh, &sets)),
         (vec![1505], 1)
     );
 }
