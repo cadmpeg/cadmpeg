@@ -463,13 +463,13 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part with a high-curvature free-form intersection edge at two different model tolerances. Compare the chart error fields, edge tolerance, and sampled carrier deviation against exported reference geometry.
 
-### DR-4065C. `PartsLiteData` body naming, construction bodies, and undecoded body colours
+### DR-4065C. `PartsLiteData` body naming and construction bodies
 
-**Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
+**Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are assembly or occurrence style overrides stored?
 
-**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read.
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`) and classifies kind-2 entries as construction bodies (`body.construction`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read. Part and sheet-metal body and face styles are decoded from `Display/Styles/Library<n>`, `DefaultStyles`, `CLSID_JMPartOwner` (§12.3), and `Display/Cache<n>` (§16). Assemblies, parts with unstyled bodies, and documents with no style bindings retain `attributes.decode-pending`.
 
-**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed.
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and confirming whether a zero owner style always uses `DefaultStyles`. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed. Save an assembly with an occurrence colour override and diff the assembly streams.
 
 ### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
 
@@ -585,3 +585,35 @@ graphs against the exported solid.
 **Known.** Section 7.6 defines the `0x42` edge moniker record and its relation to `MONIKER/GUID_TABLE_ATTRIB` and `MONIKER/MONIKER_DATA_ATTRIB` in the primary Parasolid partition. A proxy can hold `0x43` or `0x46` moniker records beside `0x42` records, or hold a different number of `0x42` records than geometry records; in those cases the decoder leaves the pick's native name unset. In the primary Parasolid partition, `MONIKER/GUID_TABLE_ATTRIB` maps integer indices to GUID strings attached to the body, and `MONIKER/MONIKER_DATA_ATTRIB` attaches three-field records whose first and second fields hold integer `(guid_index, face_index)` values on surviving faces and whose third field is null; a merged face can carry more than one attribute. `SolidEdge/MNKR_ATTR_CID` and `SDL/TYSA_BLEND_ID` also appear on faces with feature-object integer values. The partition reader currently reads only `MONIKER/BODY_ID_ATTRIB` and does not expose moniker attributes or delta-state evaluations (`STREAM<n>.D_B`) to feature projection, so input-anchored dressup picks remain native picks with witness geometry and without `resolved` entities.
 
 **Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, and the `STREAM<n>.D_B` delta stream.
+
+### DR-4518. Quantization and scaling of `0x4006OBGR` style library diffuse colours
+
+**Question.** Why do some `0x4006OBGR` library style records store diffuse components as `n * 17 / 255` (`n / 15`), others as `n * 16 / 255`, and others as `0.75 * n * 16 / 255`?
+
+**Known.** `solidedge.md` §16.3 settles the `OBGR` channel order and opacity nibble (`1.0 - transparency = o / 15`) from matching library records. When a `0x4006OBGR` face style word resolves in the style library, the library record supplies the diffuse colour and scalars without loss. When it is absent from the library, the decoder divides each 4-bit nibble by `15.0` and charges `display.face-style-assumed`.
+
+**Need.** Save a part with face colour overrides written as `0x4006OBGR` across several colour and transparency settings and compare the stored diffuse RGB values against the rendered colours.
+
+### DR-4519. Per-vertex `u32` colour lane in `f0 = 0x92` display meshes
+
+**Question.** What channel order and alpha meaning does the per-vertex `u32` lane of a `0x92` mesh record use?
+
+**Known.** `solidedge.md` §16.3 parses `0x92` mesh records (`41` bytes per vertex) and charges `display.mesh-vertex-color-unread` instead of emitting vertex colours.
+
+**Need.** Save a mesh body with distinct red, green, and blue vertex colours and compare the `u32` lane values.
+
+### DR-4520. Unread `Display/DFAColors`, `L<k>-T0` streams, and style metadata blocks
+
+**Question.** What do the 20 bytes in `Display/DFAColors`, the `L<k>-T0` cache streams, the `u32` extra word in `hdr_size = 69` face headers, and the trailing counted blocks, texture descriptors, light blocks, and secondary colour slot in `Display/Styles/Library<n>` store?
+
+**Known.** `solidedge.md` §16 parses all of those records strictly to EOF so the reader stays aligned, but does not transfer their semantic payloads. `Info` extra `f64`/`u32` fields after the bounding box are likewise unread.
+
+**Need.** Vary lighting, background gradient, textures, wireframe/edge display tolerance, and design-for-assembly flags one at a time and diff the corresponding streams.
+
+### DR-4521. Packed stream trailing bytes, overstated mesh sizes, and cache ownership edge cases
+
+**Question.** Why do occasional packed streams carry bytes after their four closing `0xED` bytes, why do some `mv = 1` records with `(f1 & 0x02) != 0` overstate `mesh_size` by `4 * vertex_count`, and which body owns a cache whose `owner_id` differs from its cache number or is absent (`hdr_size = 57`)?
+
+**Known.** `solidedge.md` §16 stops reading at the four `0xED` bytes and charges `display.packed-trailer-extra`, accepts overstated `mv = 1` lengths and charges `display.mesh-size-overstated`, and leaves unmatched caches as `Meshed::Display` with `display.mesh-face-unbound`.
+
+**Need.** Inspect older files that write `hdr_size = 57` or overstated `mv = 1` sizes, and files whose packed streams retain trailing bytes after the closing trailer.

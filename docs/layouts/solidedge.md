@@ -3411,6 +3411,94 @@ Parsed by:
 | 0 | 1 | `kind` | `u8` | little | spec | \| 0 \| `u8` `27` \| · value `27` |
 | 1 | 4 | `pole_count` | `u32` | little | spec | \| 1 \| `u32` pole count `n` \| |
 
+## `default_styles`
+
+Spec §16.2 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/display/library.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `version` | `u32` | little | spec | `u32 1` · value `1` |
+| 4 | 4 | `model_key` | `u32` | little | spec | `u32` model style key |
+| 8 | 4 | `construction_key` | `u32` | little | spec | `u32` construction style key |
+
+## `display_style_record_header`
+
+Spec §16.2 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/display/library.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `magic` | `bytes[2]` | little | spec | magic `07 00` · value `[7, 0]` |
+| 2 | 1 | `version` | `u8` | little | spec | `u8 version` |
+| 3 | 1 | `form` | `u8` | little | spec | `u8 form` |
+| 4 | 4 | `tag` | `u32` | little | spec | `u32 5` · value `5` |
+| 8 | 4 | `kind` | `u32` | little | spec | `u32 kind` |
+| 12 | 4 | `key` | `u32` | little | spec | `u32 key` |
+| 16 | 4 | `name_units` | `u32` | little | spec | `u32` UTF-16 code-unit count |
+
+## `display_cache_info_header`
+
+Spec §16.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/display/cache.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `magic` | `bytes[2]` | little | spec | magic `05 00` · value `[5, 0]` |
+| 2 | 1 | `version` | `u8` | little | spec | `u8 version` |
+| 3 | 1 | `flag` | `u8` | little | spec | `u8 flag` |
+| 4 | 4 | `size` | `u32` | little | spec | `u32 size` |
+
+## `display_cache_level_header`
+
+Spec §16.3 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/display/cache.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `magic` | `bytes[2]` | little | spec | magic `04 00` · value `[4, 0]` |
+| 2 | 1 | `version` | `u8` | little | spec | `u8 version` |
+| 3 | 1 | `flag` | `u8` | little | spec | `u8 flag` |
+
+## `display_cache_face_header`
+
+Spec §16.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/display/cache.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `magic` | `bytes[2]` | little | spec | magic `03 00` · value `[3, 0]` |
+| 2 | 1 | `version` | `u8` | little | spec | `u8 version` |
+| 3 | 1 | `flag` | `u8` | little | spec | `u8 flag` |
+| 4 | 4 | `hdr_size` | `u32` | little | spec | `u32 hdr_size` |
+
+## `display_cache_mesh_header`
+
+Spec §16.3 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/display/cache.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `magic` | `bytes[2]` | little | spec | magic `02 00` · value `[2, 0]` |
+| 2 | 1 | `version` | `u8` | little | spec | `u8 version` |
+| 3 | 1 | `flag` | `u8` | little | spec | `u8 flag` |
+| 4 | 4 | `mesh_size` | `u32` | little | spec | `u32 mesh_size` |
+| 8 | 4 | `vertex_count` | `u32` | little | spec | `u32 vertex_count` |
+| 12 | 4 | `strip_ends` | `u32` | little | spec | `u32 strip_ends` |
+| 16 | 4 | `flags` | `bytes[4]` | little | spec | four flag bytes `[f0, f1, f2, f3]` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

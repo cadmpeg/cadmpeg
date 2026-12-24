@@ -275,6 +275,49 @@ pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u
         .collect()
 }
 
+/// Persistent Parasolid `FACE.node_id` values mapped to their IR [`FaceId`],
+/// grouped by the body that owns each face.
+pub(crate) fn body_face_node_ids(
+    records: &PrimaryRecords<'_>,
+    stream: u32,
+) -> BTreeMap<BodyId, BTreeMap<u32, FaceId>> {
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let mut out = BTreeMap::new();
+    for body in nodes.values().filter(|node| node.kind() == kind::BODY) {
+        let mut faces = BTreeMap::new();
+        let (regions, _) = chain(&nodes, ptr(*body, "region"), "next");
+        let mut shells = Vec::new();
+        if regions.is_empty() {
+            shells.extend(chain(&nodes, ptr(*body, "shell"), "next").0);
+        } else {
+            for region_index in regions {
+                if let Some(region) = nodes.get(&region_index).copied() {
+                    shells.extend(chain(&nodes, ptr(region, "shell"), "next").0);
+                }
+            }
+        }
+        for shell_index in shells {
+            let Some(shell) = nodes.get(&shell_index).copied() else {
+                continue;
+            };
+            let (shell_faces, _) = chain(&nodes, ptr(shell, "face"), "next");
+            for face_index in shell_faces {
+                if let Some(face) = nodes.get(&face_index).copied() {
+                    if let Some(node_id) = face.integer("node_id") {
+                        faces
+                            .entry(node_id)
+                            .or_insert_with(|| face_id(stream, face_index));
+                    }
+                }
+            }
+        }
+        if !faces.is_empty() {
+            out.insert(body_id(stream, body.index()), faces);
+        }
+    }
+    out
+}
+
 /// The bodies of the partition that have the design role.
 pub(crate) fn design_bodies(
     records: &PrimaryRecords<'_>,
