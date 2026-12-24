@@ -52,10 +52,30 @@ fn state_current(mut ir: CadIr) -> CadIr {
     ir
 }
 
-/// A part of one feature and two bodies, of which no state is stated.
-fn two_bodies() -> CadIr {
+/// An extrusion and a box that no state states.
+fn extrusion_and_box() -> CadIr {
     let mut ir = design::cube_with_extrusion();
-    append_body(&mut ir, box_geometry([5.0, 5.0, 5.0], [30.0, 0.0, 0.0]));
+    append_second(&mut ir, box_geometry([5.0, 5.0, 5.0], [30.0, 0.0, 0.0]));
+    ir
+}
+
+/// A cut without a form, and a cube that no state states.
+fn cut_and_cube() -> CadIr {
+    let mut ir = dependency_cut_ir();
+    append_second(&mut ir, design::cube().geometry);
+    ir
+}
+
+fn append_second(ir: &mut CadIr, geometry: cadmpeg_ir::document::Topology) {
+    let first = ir.geometry.bodies[0].id.clone();
+    assert_ne!(append_body(ir, geometry), first);
+}
+
+/// States that no feature makes the last body of `ir`.
+fn unproduced_last(ir: CadIr) -> CadIr {
+    let mut ir = state_current(ir);
+    let last = ir.design.scopes[0].current[0].bodies.pop().unwrap();
+    ir.design.scopes[0].unproduced.insert(last);
     ir
 }
 
@@ -65,7 +85,7 @@ fn two_bodies() -> CadIr {
 fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
     for (base, imports) in [
         (design::cube_with_extrusion(), 0),
-        (state_current(two_bodies()), 0),
+        (state_current(extrusion_and_box()), 0),
         (dependency_cut_ir(), 1),
     ] {
         let expected = build(&base).unwrap();
@@ -102,22 +122,30 @@ fn a_part_that_no_feature_makes_is_imported_beside_an_external_document() {
     }
 }
 
-/// A body that no state of the history holds is not left out: the document is
-/// refused, or it imports each body that the design states as current.
+/// A body that no feature makes is not left out: the document is refused.
 #[test]
-fn a_body_outside_the_history_is_not_left_out_beside_an_external_document() {
-    let mut cut = dependency_cut_ir();
-    append_body(&mut cut, design::cube().geometry);
-    for (ir, refusal) in [
-        (&two_bodies(), "has bodies without a producing feature"),
-        (&cut, "requires the final current body set"),
+fn a_part_with_an_unproduced_body_is_refused_beside_an_external_document() {
+    for (base, refusal) in [
+        (
+            extrusion_and_box(),
+            "has bodies without a producing feature",
+        ),
+        (cut_and_cube(), "requires the final current body set"),
     ] {
-        let Err(CodecError::NotImplemented(reason)) = build(&with_source(ir)) else {
-            panic!("a body is outside the history")
+        let ir = unproduced_last(base);
+        let Err(CodecError::NotImplemented(reason)) = build(&with_source(&ir)) else {
+            panic!("no feature makes a body")
         };
         assert!(reason.ends_with(refusal), "{reason}");
     }
-    let built = build(&with_source(&state_current(cut))).unwrap();
+}
+
+/// The import at a feature without a form replaces the features up to it only
+/// where it has each body of the part.
+#[test]
+fn an_import_without_each_body_is_not_used_beside_an_external_document() {
+    let ir = state_current(cut_and_cube());
+    let built = build(&with_source(&ir)).unwrap();
     let [import] = built.document["features"].as_array().unwrap().as_slice() else {
         panic!("one import: {}", built.document)
     };
