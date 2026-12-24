@@ -1736,12 +1736,6 @@ impl MeshAffineTransform {
         })
     }
 
-    /// Row-major coefficients.
-    pub(crate) fn cells(self) -> [f64; 16] {
-        let rows = self.rows();
-        std::array::from_fn(|cell| rows[cell / 4][cell % 4])
-    }
-
     /// The affine map. Admission checked every coefficient, so no second
     /// admission is needed.
     pub(crate) fn transform(self) -> Transform {

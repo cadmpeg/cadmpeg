@@ -4435,8 +4435,8 @@ mod tests {
         assert_eq!(body.placement.record().record_index(), 104);
         assert_eq!(body.placement.record().byte_offset(), u64_from_index(start));
         assert_eq!(
-            body.placement.transform().cells(),
-            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+            body.placement.transform(),
+            crate::records::mesh::MeshAffineTransform::identity()
         );
         assert_eq!(body.guid.opaque_run(), Some(&MESH_GUID_BYTES_21_TO_31));
         let start = u64_from_index(start);
@@ -4943,13 +4943,8 @@ mod tests {
 
         let parsed = parse_scene_node_record(&bytes, frame).expect("placed Scene node");
         assert_eq!(
-            parsed
-                .node
-                .transform()
-                .expect("placed transform")
-                .value
-                .cells(),
-            transform
+            parsed.node.transform().expect("placed transform").value,
+            crate::records::mesh::MeshAffineTransform::new(transform).expect("affine map")
         );
         assert_eq!(
             parsed.node.transform().map(|located| located.offset),
