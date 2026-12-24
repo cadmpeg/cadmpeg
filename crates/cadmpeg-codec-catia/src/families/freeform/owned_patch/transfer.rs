@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
@@ -14,12 +16,13 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
@@ -50,62 +53,57 @@ struct ComponentOutcome {
 }
 
 fn closed_shell_signed_volume(patches: &[&Patch]) -> Option<f64> {
-    let mut sum = [0.0_f64; 3];
-    let mut vertex_count = 0_usize;
+    let mut volume = ShellVolume::default();
     for patch in patches {
-        for side in &patch.sides {
-            for (_, p) in side.vertices {
-                sum[0] += p.x;
-                sum[1] += p.y;
-                sum[2] += p.z;
-                vertex_count += 1;
-            }
-        }
-    }
-    let count = u32::try_from(vertex_count).ok()?;
-    if count == 0 {
-        return None;
-    }
-    let inv = f64::from(count).recip();
-    let origin = Point3::new(sum[0] * inv, sum[1] * inv, sum[2] * inv);
-    let mut six_volume = 0.0_f64;
-    for patch in patches {
+        let mut rings = Vec::new();
         let mut start = 0;
-        let ends = patch
-            .inner_starts
-            .iter()
-            .copied()
-            .chain([patch.sides.len()]);
-        let mut face_anchor = None;
-        for end in ends {
-            let sides = &patch.sides[start..end];
-            start = end;
+        let ends = patch.inner_starts.iter().copied();
+        for end in ends.chain([patch.sides.len()]) {
             let mut ring = Vec::new();
-            for side in sides {
-                let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+            for side in &patch.sides[start..end] {
+                let range = side.curve.full_knot_endpoints().endpoints();
                 for step in 0..VOLUME_EDGE_STEPS {
                     let fraction = f64::from(step) / f64::from(VOLUME_EDGE_STEPS);
-                    let f = if side.forward {
+                    let fraction = if side.forward {
                         fraction
                     } else {
                         1.0 - fraction
                     };
-                    let p = curve_point(&side.curve, interval_parameter([lo, hi], f))?;
-                    ring.push(p.vector_from(origin));
+                    ring.push(curve_point(
+                        &side.curve,
+                        interval_parameter(range, fraction),
+                    )?);
                 }
             }
-            if ring.len() < 3 {
-                return None;
-            }
-            let anchor = *face_anchor.get_or_insert(ring[0]);
-            for index in 0..ring.len() {
-                let a = ring[index] - anchor;
-                let b = ring[(index + 1) % ring.len()] - anchor;
-                six_volume += anchor.dot(a.cross(b));
-            }
+            start = end;
+            rings.push(ring);
         }
+        volume.add_face(&rings, inside_point(patch))?;
     }
-    six_volume.is_finite().then_some(six_volume / 6.0)
+    volume.signed()
+}
+
+/// The point of the surface of `patch` at the mean of the middles of its
+/// sides.
+fn inside_point(patch: &Patch) -> Option<Point3> {
+    let middles = patch
+        .sides
+        .iter()
+        .map(|side| {
+            let range = side.curve.full_knot_endpoints().endpoints();
+            pcurve_uv(
+                EvaluationAdmission::Standard,
+                &side.pcurve,
+                interval_parameter(range, 0.5),
+            )
+            .ok()
+            .map(FinitePoint2::get)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let uv = mean_chart_point(&middles)?;
+    surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v)
+        .ok()
+        .map(FinitePoint3::get)
 }
 
 #[derive(Clone, Copy, Default)]
