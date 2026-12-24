@@ -46,6 +46,8 @@ const HISTORY_FLAG_BYTES: usize = 2;
 const MIN_TAIL_REVISION: u32 = 44;
 /// Size of the fixed tail in revisions 44 and later.
 const REVISION_TAIL_BYTES: usize = 48;
+/// Maximum shortfall allowed between the declared length and the closing `]`.
+const MAX_DECLARED_SHORTFALL: usize = 3;
 /// Placeholder emitted by add-in writers for an unset text field.
 const UNSET_TEXT: &str = "<none>";
 
@@ -246,8 +248,9 @@ fn parse_tail<'a>(
 }
 
 /// Frames an application block using the general bracket rule
-/// (`declared_length` payload bytes followed by `]`), keeping `header` when
-/// its fields were readable.
+/// (`declared_length` plus 0 to 3 payload bytes followed by `]` and a known
+/// HSF opcode, or exact end of stream when the shortfall is zero), keeping
+/// `header` when its fields were readable.
 fn frame_general_bracket(
     stream: View<'_>,
     declared_length: u32,
@@ -256,19 +259,37 @@ fn frame_general_bracket(
 ) -> Result<ParsedHeader<'_>, HeaderError> {
     let payload_len = usize::try_from(declared_length)
         .map_err(|_| malformed_flag(declared_length, "user data header length overflows"))?;
-    let payload_end = BLOCK_PREFIX_BYTES
+    let base_end = BLOCK_PREFIX_BYTES
         .checked_add(payload_len)
         .ok_or_else(|| malformed_flag(declared_length, "user data header length overflows"))?;
-    let consumed = payload_end
-        .checked_add(1)
-        .ok_or_else(|| malformed_flag(declared_length, "user data header length overflows"))?;
     let bytes = stream.unread();
-    if bytes.get(payload_end) != Some(&BLOCK_CLOSE) {
+    let mut payload_end = None;
+    for delta in 0..=MAX_DECLARED_SHORTFALL {
+        let Some(end) = base_end.checked_add(delta) else {
+            break;
+        };
+        if bytes.get(end) != Some(&BLOCK_CLOSE) {
+            continue;
+        }
+        let next = bytes.get(end + 1).copied();
+        let valid_follower = match next {
+            Some(opcode) => crate::hsf::is_known_opcode(opcode),
+            None => delta == 0,
+        };
+        if valid_follower {
+            payload_end = Some(end);
+            break;
+        }
+    }
+    let Some(payload_end) = payload_end else {
         return Err(undecoded_flag(
             revision,
             "unsupported user data header revision",
         ));
-    }
+    };
+    let consumed = payload_end
+        .checked_add(1)
+        .ok_or_else(|| malformed_flag(declared_length, "user data header length overflows"))?;
     let payload = bytes
         .get(BLOCK_PREFIX_BYTES..payload_end)
         .ok_or_else(|| malformed("user data header payload lies outside the stream"))?;
@@ -548,5 +569,47 @@ mod tests {
         let mut truncated = bad_rev_history;
         truncated.truncate(20);
         assert!(parse(View::over_retained(&truncated)).is_err());
+    }
+
+    #[test]
+    fn frames_new_revision_changed_layout_with_short_declared_length() {
+        let mut payload = vec![0xbe];
+        push_pstr(&mut payload, b"2030-01.00");
+        push_pstr(&mut payload, b"SWeModels-40.0");
+        push_pstr(&mut payload, b"");
+        push_pstr(&mut payload, b"");
+        payload.push(0);
+        payload.extend_from_slice(&[0_u8; 64]);
+        payload.extend_from_slice(&99_u32.to_le_bytes());
+        // Changed layout: shorter tail that fails `parse_tail`.
+        payload.extend_from_slice(&[0xaa_u8; 10]);
+        let declared = u32::try_from(payload.len() - 2).unwrap();
+        let mut stream = vec![b'['];
+        stream.extend_from_slice(&declared.to_le_bytes());
+        stream.extend_from_slice(&payload);
+        stream.push(b']');
+        let header_end = stream.len();
+        stream.push(b';');
+
+        let parsed = parse(View::over_retained(&stream)).unwrap();
+        assert_eq!(parsed.revision, 99);
+        assert_eq!(parsed.consumed, header_end);
+        assert_eq!(
+            parsed.header,
+            Some(ApplicationHeader {
+                writer: Some("2030-01.00".to_owned()),
+                build: Some("SWeModels-40.0".to_owned()),
+                revision: 99,
+                configuration: None,
+            })
+        );
+
+        // A bracket at a positive delta followed by an unknown opcode is rejected.
+        let mut bad_follower = stream;
+        *bad_follower.last_mut().unwrap() = 0x99;
+        assert!(matches!(
+            parse(View::over_retained(&bad_follower)),
+            Err(HeaderError::Undecoded { flag: 99, .. })
+        ));
     }
 }

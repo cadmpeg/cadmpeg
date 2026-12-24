@@ -144,10 +144,19 @@ fn decode_synthetic(bytes: &[u8]) -> (CadIr, Vec<LossNote>, bool) {
         DialectLayers::of(classification.into_matched()),
         BTreeMap::new(),
     ));
+    let mut claimed = super::super::tree::ClaimedSide::default();
     let mut losses = Vec::new();
     let mut given_up = Vec::new();
-    let transferred = emit::emit(&ctx, &tree, &structure, &mut ir, &mut losses, &mut given_up)
-        .expect("emit succeeds");
+    let transferred = emit::emit(
+        &ctx,
+        &tree,
+        &structure,
+        &mut ir,
+        &mut claimed,
+        &mut losses,
+        &mut given_up,
+    )
+    .expect("emit succeeds");
     ir.finalize();
     let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate succeeds");
     assert!(
@@ -497,7 +506,7 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
         })
         .expect("set emitted");
     assert_eq!(set.sheets.len(), 2);
-    // sheet0 must precede sheet1.
+    // sheet0 must precede sheet1, and unnamed sheets leave `number` absent.
     let first_sheet = ir
         .model
         .drawings
@@ -505,6 +514,7 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
         .find(|d| d.id == set.sheets[0].sheet)
         .expect("first sheet");
     assert!(matches!(&first_sheet.definition, DrawingDefinition::Sheet(sh) if sh.size.is_some()));
+    assert!(set.sheets[0].number.is_none());
 
     // Check UTF-8 CJK text rotated 90 deg and UTF-16LE text survived, invalid UTF-8 dropped.
     let texts: Vec<_> = ir
@@ -536,11 +546,15 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     assert!((rot.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
     assert!(texts.iter().any(|p| p.text.as_deref() == Some("45°")));
 
-    // Verify detail derivation was resolved without cycles.
+    // Verify detail derivation was resolved without cycles and charged as assumed.
     assert!(ir.model.drawings.iter().any(|d| matches!(
         &d.definition,
         DrawingDefinition::View(v) if matches!(v.derivation, Some(ViewDerivation::Detail { .. }))
     )));
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::DrawingsDerivationAssumed
+    ));
 
     // Verify non-rectangular clip loss, missing bitmap loss, and dropped malformed UTF-8 loss.
     assert!(has_loss(
@@ -605,4 +619,39 @@ fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
         })
         .expect("one drawing set");
     assert_eq!(set.sheets.len(), 1);
+}
+
+#[test]
+fn combines_multiple_borderviews_into_one_template() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "borderview0");
+    push_open(&mut s, "2dmodel");
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.1, 0.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "borderview1");
+    push_open(&mut s, "2dmodel");
+    s.push(b'l');
+    push_pt(&mut s, 0.1, 0.0, 0.0);
+    push_pt(&mut s, 0.1, 0.1, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, _, transferred) = decode_synthetic(&s);
+    assert!(transferred);
+    let template = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Template(t) => Some(t),
+            _ => None,
+        })
+        .expect("combined template");
+    assert_eq!(template.geometry.as_ref().unwrap().curves.len(), 2);
 }

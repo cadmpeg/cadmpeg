@@ -11,6 +11,7 @@ mod geometry;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
@@ -33,7 +34,10 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use super::structure::Structure;
-use super::tree::{latin1, option_fields, utf16, RecordKind, SegmentId, SegmentTree, Span};
+use super::tree::{
+    apply_text_font, decode_text, for_each_option, image_media_type, latin1, ClaimedSide,
+    DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
+};
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
 use geometry::{
@@ -41,10 +45,7 @@ use geometry::{
     decode_poly_polyline, decode_poly_record, make_curve, nonzero_angle, rewalk, Affine2D,
     DecodedClip,
 };
-use text::{
-    apply_colour, apply_text_font, decode_alignment, decode_colour_map, decode_text_strict,
-    format_named_style, text_rotation, DecodedFont,
-};
+use text::{apply_colour, decode_alignment, decode_colour_map, format_named_style, text_rotation};
 
 /// Millimetres per metre.
 const MM_PER_M: f64 = super::shape::MILLIMETRES_PER_METRE;
@@ -82,10 +83,6 @@ const ATTR_CURVE_STYLE: &str = "edrawings.curve_style";
 const ATTR_LINE_STYLE: &str = "edrawings.line_style";
 /// Attribute name storing text colour on drawing annotations.
 const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
-/// JPEG magic header.
-const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
-/// PNG magic header.
-const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 /// Emitted entity ids scoped to `edrawings:drawing:<kind>#<key>`.
 fn drawing_id(key: usize) -> DrawingId {
@@ -131,36 +128,29 @@ fn indexed_name(name: &str, prefix: &str) -> Option<usize> {
         .flatten()
 }
 
-/// Extracts `key=value` pairs from all `UserOption`/`UserOptionWide` records on a segment.
-fn segment_options(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Vec<(String, String)> {
-    let Some(segment) = tree.segment(seg_id) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for record in &segment.records {
-        let text = match record.kind {
-            RecordKind::UserOption(bytes) => latin1(bytes),
-            RecordKind::UserOptionWide(bytes) => utf16(bytes),
-            _ => continue,
-        };
-        for (k, v) in option_fields(&text) {
-            out.push((k.to_owned(), v.to_owned()));
-        }
-    }
-    out
-}
-
 /// Extracts a display name from a segment's `name=` option or `name/` slot text.
-fn segment_display_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Option<String> {
-    for (k, v) in segment_options(tree, seg_id) {
-        if k == KEY_NAME {
-            let trimmed = v.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
+/// Returns the name and the text slot id when the name came from a text slot.
+fn segment_display_name(
+    tree: &SegmentTree<'_>,
+    seg_id: SegmentId,
+) -> (Option<String>, Option<u32>) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return (None, None);
+    };
+    let mut from_option = None;
+    for record in &segment.records {
+        for_each_option(record.kind, |k, v, _| {
+            if from_option.is_none() && k == KEY_NAME {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    from_option = Some(trimmed.to_owned());
+                }
             }
+        });
+        if from_option.is_some() {
+            return (from_option, None);
         }
     }
-    let segment = tree.segment(seg_id)?;
     for record in &segment.records {
         if let RecordKind::Slot {
             id,
@@ -170,12 +160,12 @@ fn segment_display_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Option<Str
         {
             if tree.segment(closed).is_some_and(|s| s.name == SEG_NAME) {
                 if let Some(text) = tree.text(id).map(str::trim).filter(|t| !t.is_empty()) {
-                    return Some(text.to_owned());
+                    return (Some(text.to_owned()), Some(id));
                 }
             }
         }
     }
-    None
+    (None, None)
 }
 
 /// Returns direct children of `id` from `tree`.
@@ -194,12 +184,18 @@ fn seg_child_named(tree: &SegmentTree<'_>, parent: SegmentId, name: &str) -> Opt
 /// Checks whether a segment is a drawing sheet (`fit width`/`fit height` or a
 /// `view<M>`/`borderview<M>` child with `2dmodel`).
 fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
-    let opts = segment_options(tree, seg_id);
-    if opts
-        .iter()
-        .any(|(k, _)| k == KEY_FIT_WIDTH || k == KEY_FIT_HEIGHT)
-    {
-        return true;
+    if let Some(segment) = tree.segment(seg_id) {
+        let mut has_fit = false;
+        for record in &segment.records {
+            for_each_option(record.kind, |k, _, _| {
+                if k == KEY_FIT_WIDTH || k == KEY_FIT_HEIGHT {
+                    has_fit = true;
+                }
+            });
+            if has_fit {
+                return true;
+            }
+        }
     }
     seg_children(tree, seg_id).iter().copied().any(|child| {
         let Some(seg) = tree.segment(child) else {
@@ -214,14 +210,19 @@ fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
 /// Extracts sheet dimensions from `fit width` / `fit height` (metres -> mm).
 /// Empirically `fit height` spans X (width) and `fit width` spans Y (height).
 fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, bool) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return (None, false);
+    };
     let mut fit_w = None;
     let mut fit_h = None;
-    for (k, v) in segment_options(tree, seg_id) {
-        if k == KEY_FIT_WIDTH {
-            fit_w = v.parse::<f64>().ok();
-        } else if k == KEY_FIT_HEIGHT {
-            fit_h = v.parse::<f64>().ok();
-        }
+    for record in &segment.records {
+        for_each_option(record.kind, |k, v, _| {
+            if k == KEY_FIT_WIDTH {
+                fit_w = v.parse::<f64>().ok();
+            } else if k == KEY_FIT_HEIGHT {
+                fit_h = v.parse::<f64>().ok();
+            }
+        });
     }
     let (Some(fw), Some(fh)) = (fit_w, fit_h) else {
         return (None, false);
@@ -246,9 +247,52 @@ struct StyleState {
     edge_pattern: Option<String>,
     text_font: DecodedFont,
     text_align: Option<TextAnchor>,
-    colour_map: Vec<[u8; 3]>,
+    colour_map: Option<Rc<[[u8; 3]]>>,
     layer: Option<String>,
     in_hole_markers: bool,
+}
+
+/// Applies a style record (`~`, `0x0c`, `0x08`/`0x09`, `=`, `-`, `0x0d`, `F`,
+/// `*`) to `style`. Returns `true` when `kind` was handled as a style record.
+fn apply_style(kind: RecordKind<'_>, version: (u16, u16), style: &mut StyleState) -> bool {
+    match kind {
+        RecordKind::Colour { mask, rgb } => {
+            apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb);
+        }
+        RecordKind::ColourMap {
+            format,
+            count,
+            colours,
+        } => {
+            if let Some(table) = decode_colour_map(format, count, colours) {
+                style.colour_map = Some(Rc::from(table));
+            }
+        }
+        RecordKind::ColourByIndex { mask, index } => {
+            if let Some(table) = style.colour_map.as_deref() {
+                if let Some(&rgb) = table.get(usize::from(index)) {
+                    apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb);
+                }
+            }
+        }
+        RecordKind::LineWeight { value, .. } if value.is_finite() => {
+            style.line_weight = Some(f64::from(value));
+        }
+        RecordKind::LinePattern(pat) => {
+            style.line_pattern = Some(format_named_style(pat));
+        }
+        RecordKind::EdgePattern(pat) => {
+            style.edge_pattern = Some(format_named_style(pat));
+        }
+        RecordKind::TextFont(font) => {
+            apply_text_font(&font, version, &mut style.text_font);
+        }
+        RecordKind::TextAlignment(byte) => {
+            style.text_align = decode_alignment(byte);
+        }
+        _ => return false,
+    }
+    true
 }
 
 impl StyleState {
@@ -353,6 +397,7 @@ struct Collector<'a, 't> {
     missing_bitmaps: usize,
     dropped_items: usize,
     non_uniform_transforms: usize,
+    derivations_assumed: usize,
     assets: Vec<Asset>,
     attributes: Vec<SourceAttribute>,
     pmi: Vec<PmiAnnotation>,
@@ -375,6 +420,7 @@ impl<'a, 't> Collector<'a, 't> {
             missing_bitmaps: 0,
             dropped_items: 0,
             non_uniform_transforms: 0,
+            derivations_assumed: 0,
             assets: Vec::new(),
             attributes: Vec::new(),
             pmi: Vec::new(),
@@ -411,14 +457,19 @@ impl<'a, 't> Collector<'a, 't> {
         if entry.visible.is_some() {
             return;
         }
-        for (k, v) in segment_options(self.tree, seg_id) {
-            if matches!(k.as_str(), "curstate" | "visible") {
-                match v.as_str() {
-                    "on" | "1" | "true" => entry.visible = Some(true),
-                    "off" | "0" | "false" => entry.visible = Some(false),
-                    _ => {}
+        let Some(segment) = self.tree.segment(seg_id) else {
+            return;
+        };
+        for record in &segment.records {
+            for_each_option(record.kind, |k, v, _| {
+                if matches!(k, "curstate" | "visible") {
+                    match v {
+                        "on" | "1" | "true" => entry.visible = Some(true),
+                        "off" | "0" | "false" => entry.visible = Some(false),
+                        _ => {}
+                    }
                 }
-            }
+            });
         }
     }
 
@@ -516,6 +567,7 @@ impl<'a, 't> Collector<'a, 't> {
         apply_root_matrix: bool,
         inherited: &StyleState,
         out: &mut Collected2d,
+        claimed: &mut ClaimedSide,
     ) -> StyleState {
         let Some(segment) = self.tree.segment(seg_id) else {
             return inherited.clone();
@@ -530,26 +582,32 @@ impl<'a, 't> Collector<'a, 't> {
         if segment.name == SEG_HOLE_MARKERS {
             style.in_hole_markers = true;
         }
-        for (k, v) in segment_options(self.tree, seg_id) {
-            if k == KEY_VIEWLINK {
-                if let Some((s_part, v_part)) = v.split_once('/') {
-                    if let (Some(si), Some(vi)) = (
-                        indexed_name(s_part, PREFIX_SHEET),
-                        indexed_name(v_part, PREFIX_VIEW),
-                    ) {
-                        out.links.push(Hyperlink {
-                            target_sheet: si,
-                            target_view: vi,
-                            label: None,
-                        });
-                    }
-                }
-            }
-        }
         let mut child_styles: BTreeMap<SegmentId, StyleState> = BTreeMap::new();
         let mut active_reopen: Vec<(u32, SegmentId)> = Vec::new();
+        let version = self.tree.grammar.version();
 
         for record in &segment.records {
+            if for_each_option(record.kind, |k, v, _| {
+                if k == KEY_VIEWLINK {
+                    if let Some((s_part, v_part)) = v.split_once('/') {
+                        if let (Some(si), Some(vi)) = (
+                            indexed_name(s_part, PREFIX_SHEET),
+                            indexed_name(v_part, PREFIX_VIEW),
+                        ) {
+                            out.links.push(Hyperlink {
+                                target_sheet: si,
+                                target_view: vi,
+                                label: None,
+                            });
+                        }
+                    }
+                }
+            }) {
+                continue;
+            }
+            if apply_style(record.kind, version, &mut style) {
+                continue;
+            }
             match record.kind {
                 RecordKind::ModellingMatrix(m) => {
                     if !is_2d_root || apply_root_matrix {
@@ -565,38 +623,6 @@ impl<'a, 't> Collector<'a, 't> {
                 } => {
                     active_reopen.push((id, closed));
                 }
-                RecordKind::Colour { mask, rgb } => {
-                    apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb);
-                }
-                RecordKind::ColourMap {
-                    format,
-                    count,
-                    colours,
-                } => {
-                    if let Some(table) = decode_colour_map(format, count, colours) {
-                        style.colour_map = table;
-                    }
-                }
-                RecordKind::ColourByIndex { mask, index } => {
-                    if let Some(&rgb) = style.colour_map.get(usize::from(index)) {
-                        apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb);
-                    }
-                }
-                RecordKind::LineWeight { value, .. } if value.is_finite() => {
-                    style.line_weight = Some(f64::from(value));
-                }
-                RecordKind::LinePattern(pat) => {
-                    style.line_pattern = Some(format_named_style(pat));
-                }
-                RecordKind::EdgePattern(pat) => {
-                    style.edge_pattern = Some(format_named_style(pat));
-                }
-                RecordKind::TextFont(font) => {
-                    apply_text_font(&font, self.tree.grammar.version(), &mut style.text_font);
-                }
-                RecordKind::TextAlignment(byte) => {
-                    style.text_align = decode_alignment(byte);
-                }
                 other => {
                     self.consume_content_record(
                         other,
@@ -609,7 +635,7 @@ impl<'a, 't> Collector<'a, 't> {
             }
         }
         for &child in &segment.children {
-            let child_style = self.walk_2d(child, false, true, &style, out);
+            let child_style = self.walk_2d(child, false, true, &style, out, claimed);
             child_styles.insert(child, child_style);
         }
         for (slot_id, closed) in active_reopen {
@@ -627,50 +653,41 @@ impl<'a, 't> Collector<'a, 't> {
                 .get(&closed)
                 .cloned()
                 .unwrap_or_else(|| style.clone());
+            let mut saw_geo_or_image = false;
+            let mut saw_text = false;
             for record in &reopened.records {
-                match record.kind {
-                    RecordKind::Colour { mask, rgb } => {
-                        apply_colour(mask, rgb, &mut obj_style.line_rgb, &mut obj_style.text_rgb);
-                    }
-                    RecordKind::ColourByIndex { mask, index } => {
-                        if let Some(&rgb) = obj_style.colour_map.get(usize::from(index)) {
-                            apply_colour(
-                                mask,
-                                rgb,
-                                &mut obj_style.line_rgb,
-                                &mut obj_style.text_rgb,
-                            );
-                        }
-                    }
-                    RecordKind::LineWeight { value, .. } if value.is_finite() => {
-                        obj_style.line_weight = Some(f64::from(value));
-                    }
-                    RecordKind::LinePattern(pat) => {
-                        obj_style.line_pattern = Some(format_named_style(pat));
-                    }
-                    RecordKind::EdgePattern(pat) => {
-                        obj_style.edge_pattern = Some(format_named_style(pat));
-                    }
-                    RecordKind::TextFont(font) => {
-                        apply_text_font(
-                            &font,
-                            self.tree.grammar.version(),
-                            &mut obj_style.text_font,
-                        );
-                    }
-                    RecordKind::TextAlignment(byte) => {
-                        obj_style.text_align = decode_alignment(byte);
-                    }
-                    other => {
-                        self.consume_content_record(
-                            other,
-                            &obj_style,
-                            &mut out.curves,
-                            &mut out.texts,
-                            &mut out.assets,
-                        );
-                    }
+                if apply_style(record.kind, version, &mut obj_style) {
+                    continue;
                 }
+                match record.kind {
+                    RecordKind::Text { .. } => saw_text = true,
+                    RecordKind::Image(_)
+                    | RecordKind::Marker(_)
+                    | RecordKind::Line { .. }
+                    | RecordKind::Polyline(_)
+                    | RecordKind::Polygon(_)
+                    | RecordKind::Circle { .. }
+                    | RecordKind::CircularArc { .. }
+                    | RecordKind::Ellipse { .. }
+                    | RecordKind::EllipticalArc { .. }
+                    | RecordKind::PolyPolyline(_)
+                    | RecordKind::Grid { .. }
+                    | RecordKind::NurbsCurve(_) => saw_geo_or_image = true,
+                    _ => {}
+                }
+                self.consume_content_record(
+                    record.kind,
+                    &obj_style,
+                    &mut out.curves,
+                    &mut out.texts,
+                    &mut out.assets,
+                );
+            }
+            if saw_geo_or_image {
+                claimed.objects.insert(slot_id);
+            }
+            if saw_text {
+                claimed.texts.insert(slot_id);
             }
         }
         if out.links.len() > prev_links_len && out.texts.len() > prev_texts_len {
@@ -763,7 +780,7 @@ impl<'a, 't> Collector<'a, 't> {
                 text,
                 region,
             } => {
-                let Some(decoded) = decode_text_strict(encoding, text) else {
+                let Some(decoded) = decode_text(encoding, text) else {
                     self.dropped_items += 1;
                     return;
                 };
@@ -804,13 +821,7 @@ impl<'a, 't> Collector<'a, 't> {
         if image.compression != 2 {
             return None;
         }
-        let media = if image.data.starts_with(&JPEG_MAGIC) {
-            "image/jpeg"
-        } else if image.data.starts_with(&PNG_MAGIC) {
-            "image/png"
-        } else {
-            return None;
-        };
+        let media = image_media_type(image.data)?;
         let data = AssetData::new(image.data.to_vec())?;
         let id = self.alloc_asset();
         let name = NonBlankString::new(latin1(image.name));
@@ -1048,64 +1059,15 @@ fn derivation_from_label(target: DrawingId, label: &str) -> Option<ViewDerivatio
     }
 }
 
-/// Returns the reopened side-object ids consumed by drawing sheet `2dmodel`
-/// subtrees so they are not double-counted as untransferred annotations.
-pub(super) fn drawing_side_object_ids(tree: &SegmentTree<'_>) -> BTreeSet<u32> {
-    fn collect(tree: &SegmentTree<'_>, seg_id: SegmentId, ids: &mut BTreeSet<u32>) {
-        let Some(segment) = tree.segment(seg_id) else {
-            return;
-        };
-        for record in &segment.records {
-            if let RecordKind::Slot {
-                id,
-                closed_segment: Some(closed),
-                ..
-            } = record.kind
-            {
-                let metadata = tree
-                    .segment(closed)
-                    .is_some_and(|s| matches!(s.name.as_str(), "name" | "path" | "refname"));
-                if !metadata && tree.reopened.contains_key(&id) {
-                    ids.insert(id);
-                }
-            }
-        }
-        for &child in &segment.children {
-            collect(tree, child, ids);
-        }
-    }
-
-    let mut ids = BTreeSet::new();
-    for &child in seg_children(tree, tree.root()) {
-        let Some(sheet_seg) = tree.segment(child) else {
-            continue;
-        };
-        if indexed_name(&sheet_seg.name, PREFIX_SHEET).is_none() || !is_drawing_sheet(tree, child) {
-            continue;
-        }
-        for &sub in seg_children(tree, child) {
-            let Some(sub_seg) = tree.segment(sub) else {
-                continue;
-            };
-            if indexed_name(&sub_seg.name, PREFIX_VIEW).is_some()
-                || indexed_name(&sub_seg.name, PREFIX_BORDERVIEW).is_some()
-            {
-                if let Some(seg_2d) = seg_child_named(tree, sub, SEG_2DMODEL) {
-                    collect(tree, seg_2d, &mut ids);
-                }
-            }
-        }
-    }
-    ids
-}
-
 /// Emits all drawing sheets, templates, views, clips, curves, texts, layers,
-/// style attributes, and assets found in `tree`. Returns `true` when at least
-/// one drawing sheet was emitted.
+/// style attributes, and assets found in `tree`, recording handled reopened
+/// objects and text slots in `claimed`. Returns `true` when at least one
+/// drawing sheet was emitted.
 pub(super) fn emit(
     tree: &SegmentTree<'_>,
     structure: &Structure,
     ir: &mut CadIr,
+    claimed: &mut ClaimedSide,
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let mut sheet_entries: Vec<(usize, SegmentId)> = seg_children(tree, tree.root())
@@ -1135,7 +1097,10 @@ pub(super) fn emit(
     for &(sheet_idx, sheet_seg) in &sheet_entries {
         collector.count_perview_bitmaps(sheet_seg);
         let sheet_id = collector.alloc_drawing();
-        let sheet_name = segment_display_name(tree, sheet_seg);
+        let (sheet_name, sheet_name_slot) = segment_display_name(tree, sheet_seg);
+        if let Some(slot) = sheet_name_slot {
+            claimed.texts.insert(slot);
+        }
         let (size, swapped) = sheet_size(tree, sheet_seg);
         if swapped {
             collector.sheet_size_swapped = true;
@@ -1159,11 +1124,30 @@ pub(super) fn emit(
         borderviews.sort_by_key(|&(i, _)| i);
         views.sort_by_key(|&(i, _)| i);
 
-        // Emit borderview0 (first borderview) as Template geometry; border texts go on sheet.
-        if let Some(&(_, border_seg)) = borderviews.first() {
+        // Emit all borderviews combined into the sheet Template; border texts go on sheet.
+        if !borderviews.is_empty() {
             let mut border = Collected2d::default();
-            if let Some(seg_2d) = seg_child_named(tree, border_seg, SEG_2DMODEL) {
-                collector.walk_2d(seg_2d, true, true, &StyleState::default(), &mut border);
+            let mut template_name = None;
+            for (_, border_seg) in borderviews {
+                if template_name.is_none() {
+                    let (bname, bslot) = segment_display_name(tree, border_seg);
+                    if bname.is_some() {
+                        template_name = bname;
+                        if let Some(slot) = bslot {
+                            claimed.texts.insert(slot);
+                        }
+                    }
+                }
+                if let Some(seg_2d) = seg_child_named(tree, border_seg, SEG_2DMODEL) {
+                    collector.walk_2d(
+                        seg_2d,
+                        true,
+                        true,
+                        &StyleState::default(),
+                        &mut border,
+                        claimed,
+                    );
+                }
             }
             if !border.curves.is_empty() || !border.assets.is_empty() {
                 let tid = collector.alloc_drawing();
@@ -1186,7 +1170,7 @@ pub(super) fn emit(
                         }),
                     }),
                 );
-                drawing.name = segment_display_name(tree, border_seg);
+                drawing.name = template_name;
                 drawing.assets = border.assets;
                 collector.drawings.push(drawing);
                 template_id = Some(tid);
@@ -1208,7 +1192,7 @@ pub(super) fn emit(
             };
             let mut v_out = Collected2d::default();
             if let Some(s2) = seg_2d {
-                collector.walk_2d(s2, true, false, &StyleState::default(), &mut v_out);
+                collector.walk_2d(s2, true, false, &StyleState::default(), &mut v_out, claimed);
             }
             let vid = collector.alloc_drawing();
             let mut curves = Vec::with_capacity(v_out.curves.len());
@@ -1221,7 +1205,10 @@ pub(super) fn emit(
             let scale_f64 = scale_opt.unwrap_or(1.0);
             collector.emit_texts(&vid, v_out.texts, scale_f64, rot_opt);
 
-            let vname = segment_display_name(tree, view_seg);
+            let (vname, vname_slot) = segment_display_name(tree, view_seg);
+            if let Some(slot) = vname_slot {
+                claimed.texts.insert(slot);
+            }
             if let Some(n) = &vname {
                 view_names.insert((sheet_idx, view_idx), n.clone());
             }
@@ -1285,10 +1272,7 @@ pub(super) fn emit(
             }
         }
 
-        let number = sheet_name
-            .as_deref()
-            .and_then(NonBlankString::new)
-            .or_else(|| NonBlankString::new(format!("Sheet{}", sheet_idx + 1)));
+        let number = sheet_name.as_deref().and_then(NonBlankString::new);
         let mut sheet_drawing = Drawing::new(
             sheet_id.clone(),
             DrawingDefinition::Sheet(Sheet {
@@ -1333,6 +1317,7 @@ pub(super) fn emit(
                 if let DrawingDefinition::View(view) = &mut collector.drawings[src_pos].definition {
                     if view.derivation.is_none() {
                         view.derivation = Some(derivation);
+                        collector.derivations_assumed += 1;
                         deriv_edges.insert(src_id.clone(), target_id.clone());
                         break;
                     }
@@ -1416,6 +1401,13 @@ pub(super) fn emit(
             "{} drawing item(s) could not be represented (markers, degenerate or unsupported \
              curves, malformed Unicode text, or {} non-uniform conic transform(s))",
             collector.dropped_items, collector.non_uniform_transforms
+        )));
+    }
+    if collector.derivations_assumed > 0 {
+        losses.push(EdrawingsLossCode::DrawingsDerivationAssumed.note(format!(
+            "{} derived view kind(s) were inferred from hyperlink label text while the link \
+             itself is stated by the stream (EDR-5205)",
+            collector.derivations_assumed
         )));
     }
     true

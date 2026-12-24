@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Text, font, alignment, colour-map, and style parsing for HOOPS drawings.
+//! Alignment, colour-map, and style parsing for HOOPS drawing text.
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::pmi::{HorizontalAnchor, TextAnchor, VerticalAnchor};
 
 use super::super::tree::latin1;
-use super::super::walk::{NamedStyle, TextFont, TextRegion};
+use super::super::walk::{NamedStyle, TextRegion};
 use super::geometry::{read_xy_f32, Affine2D};
 
-/// Size unit code for object-space metres in observed streams.
-const SIZE_UNIT_OBJECT_METRES: u8 = 6;
-/// Standard HSF size unit code for object-space units.
-const SIZE_UNIT_OBJECT: u8 = 0;
 /// Alignment byte observed across drawing writers for left-baseline placement.
 const ALIGN_LEFT_BASELINE: u8 = 0xa5;
 /// Mask bits skipped as byte-extension flags in HSF colour masks.
@@ -26,102 +21,6 @@ const SLOT_LINE: u32 = 0x02;
 const SLOT_EDGE: u32 = 0x04;
 /// Text colour slot bit.
 const SLOT_TEXT: u32 = 0x08;
-
-/// Decoded `TextFont` (`F`) fields relevant to drawing text.
-#[derive(Debug, Default, Clone)]
-pub(super) struct DecodedFont {
-    pub(super) family: Option<String>,
-    pub(super) height_mm: Option<f64>,
-    pub(super) rotation_rad: Option<f64>,
-}
-
-/// Strictly decodes an HSF text payload according to its encoding byte.
-/// Never inserts replacement characters for malformed Unicode.
-pub(super) fn decode_text_strict(encoding: Option<u8>, bytes: &[u8]) -> Option<String> {
-    match encoding {
-        None if bytes.is_ascii() => std::str::from_utf8(bytes).ok().map(str::to_owned),
-        None => None,
-        Some(0) => Some(latin1(bytes)),
-        Some(5 | 8) => {
-            if !bytes.len().is_multiple_of(2) {
-                return None;
-            }
-            let mut view = View::over_retained(bytes);
-            let units = std::iter::from_fn(|| view.u16_le());
-            char::decode_utf16(units)
-                .collect::<Result<String, _>>()
-                .ok()
-        }
-        Some(6) => {
-            if !bytes.len().is_multiple_of(4) {
-                return None;
-            }
-            let mut view = View::over_retained(bytes);
-            std::iter::from_fn(|| view.u32_le())
-                .map(char::from_u32)
-                .collect()
-        }
-        Some(10) => std::str::from_utf8(bytes).ok().map(str::to_owned),
-        Some(_) => None,
-    }
-}
-
-/// Parses the operands of an HSF `TextFont` (`F`) record, merging into `base`.
-pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &mut DecodedFont) {
-    let mut view = View::over_retained(font.operands);
-    let enabled = font.mask & font.value;
-    if enabled & 1 != 0 {
-        let Some(len) = view.u8() else { return };
-        let Some(name_bytes) = view.take(usize::from(len)) else {
-            return;
-        };
-        let family = latin1(name_bytes).trim().to_owned();
-        if !family.is_empty() {
-            base.family = Some(family);
-        }
-    }
-    if enabled & 2 != 0 {
-        let Some(size) = view.f32_le() else { return };
-        let Some(units) = view.u8() else { return };
-        if matches!(units, SIZE_UNIT_OBJECT | SIZE_UNIT_OBJECT_METRES)
-            && size.is_finite()
-            && size > 0.0
-        {
-            base.height_mm = Some(f64::from(size) * super::super::shape::MILLIMETRES_PER_METRE);
-        }
-    }
-    if enabled & 4 != 0 && view.take(5).is_none() {
-        return;
-    }
-    if enabled & 8 != 0 && view.take(1).is_none() {
-        return;
-    }
-    if enabled & 16 != 0 {
-        let Some(degrees) = view.f32_le() else { return };
-        if degrees.is_finite() {
-            base.rotation_rad = Some(f64::from(degrees).to_radians());
-        }
-    }
-    // Skip remaining optional operands that do not affect height/family/rotation.
-    for (bit, len) in [
-        (32_u32, 4_usize),
-        (64, 4),
-        (256, 5),
-        (512, 4),
-        (0x1_0000, 5),
-        (0x20_0000, 1),
-    ] {
-        if enabled & bit != 0 && view.take(len).is_none() {
-            return;
-        }
-    }
-    let ext_len = if version >= (13, 25) { 6 } else { 1 };
-    for bit in [0x10_0000_u32, 0x40_0000] {
-        if font.mask & bit != 0 && view.take(ext_len).is_none() {
-            return;
-        }
-    }
-}
 
 /// Maps an HSF `TextAlignment` byte to a CADIR [`TextAnchor`].
 pub(super) fn decode_alignment(byte: u8) -> Option<TextAnchor> {

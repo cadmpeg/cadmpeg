@@ -118,9 +118,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-20. Unmapped node user options and `configname` text slot
 
-**Question.** What do the `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
+**Question.** What do the `showbits0` and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
 
-**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. The structure extractor ignores `showbits0`, `componentdescription`, `defaulttransmission`, and the `configname` slot.
+**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. The decoder does not apply `showbits0`, `defaulttransmission`, or the `configname` slot.
 
 **Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` settings, one change per save. Compare the node user-option records and `configname` text slots.
 
@@ -166,3 +166,26 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `edrawings.md` §3.12 stores curve styles in `edrawings.curve_style` source attributes (charging `edrawings/drawings.style-dropped`) and approximates non-rectangular `O` clips with bounding boxes (charging `edrawings/drawings.clip-approximated`).
 
 **Need.** Decide whether to add typed style fields and polygon clip contours to CADIR drawings.
+
+### EDR-5205. Derived view kind from hyperlink labels
+**Question.** Does any stream field state whether a `viewlink=` target represents a section view or a detail view without reading English label text?
+
+**Known.** The `viewlink=` option states the target view link itself. The decoder infers `ViewDerivation::Section` or `ViewDerivation::Detail` from label text (`SECTION` or `DETAIL`) and charges `edrawings/drawings.derivation-assumed`.
+
+**Need.** Save drawings with section views and detail views in non-English locales and compare view options and hyperlink segments for a language-independent kind code.
+
+### EDR-5300. Annotation dimension categories and face bindings
+
+**Question.** What exact annotation classes do the numeric `annotdimcategory` codes (`1`, `2`, `4`) represent, and how does `faceids` map to `swfaceid` shell attributes after coplanar face merging?
+
+**Known.** `dim_annot` child segments store `annotdimcategory=1:`, `annotdimcategory=2:`, and `annotdimcategory=4:0:` alongside `entitytype`, `faceids`, and `edgeendpts`. The decoder does not infer dimension kinds from `annotdimcategory` and targets the owning product definition while retaining `faceids` in `native_options`.
+
+**Need.** Save parts with one linear dimension, one reference dimension, one radial dimension, one angular dimension, one surface finish symbol, one datum, one geometric tolerance, and one note attached to a planar face, one change per save. Compare `annotdimcategory`, `entitytype`, `faceids`, and the matching `swfaceid` shell attributes.
+
+### EDR-5301. Narrow user-option code page
+
+**Question.** Which Windows code page encodes non-ASCII bytes in narrow `U` user-option records such as `massprops` `material=`?
+
+**Known.** `U` carries no code-page marker. Narrow `U` records contain non-ASCII bytes from Western European and East Asian locales; `0x16` carries UTF-16LE. The decoder assumes Latin-1 for narrow `U` and charges `edrawings/property.encoding-assumed` when a byte is `0x80` or above.
+
+**Need.** Save the same part with a non-ASCII material name under two distinct system locales and compare the `U` record bytes and the header metadata for any locale indicator.

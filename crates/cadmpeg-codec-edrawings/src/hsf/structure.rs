@@ -14,8 +14,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
-    latin1, option_fields, user_index_name, utf16, RecordKind, SegmentId, SegmentTree, SlotKind,
-    Span,
+    for_each_option, latin1, user_index_name, RecordKind, SegmentId, SegmentTree, SlotKind, Span,
 };
 
 /// Prefix of a library segment name.
@@ -56,6 +55,8 @@ pub(super) struct ConfigInfo {
     pub(super) segment: String,
     /// Display name from `config name=` option or `config name` text slot.
     pub(super) name: Option<String>,
+    /// Text slot id supplying `name`, when read from a text slot.
+    pub(super) name_slot: Option<u32>,
     /// Whether this configuration was selected as the active one.
     pub(super) active: bool,
     /// Number of saved display states under this configuration.
@@ -69,6 +70,8 @@ pub(super) struct DisplayState {
     pub(super) segment: String,
     /// Display name from `name=` option or `name` child text slot.
     pub(super) name: Option<String>,
+    /// Text slot id supplying `name`, when read from a text slot.
+    pub(super) name_slot: Option<u32>,
     /// Whether any component carries untransferred non-visibility fields.
     pub(super) has_untransferred_props: bool,
 }
@@ -90,6 +93,8 @@ pub(super) struct LibraryBody {
 /// A tree node.
 #[derive(Debug, Default)]
 pub(super) struct Node {
+    /// Segment id in [`SegmentTree::segments`].
+    pub(super) seg_id: SegmentId,
     /// The segment name.
     pub(super) segment: String,
     /// The `/`-joined node path from the enclosing `includes` segment.
@@ -106,6 +111,8 @@ pub(super) struct Node {
     pub(super) refname_slot: Option<u32>,
     /// Object id of the `name` text.
     pub(super) name_slot: Option<u32>,
+    /// Axis marker index declared by `axislineseg=`.
+    pub(super) axis_line_seg: Option<u32>,
     /// UTF-8 `name` from `UserIndexData` (`m`) on the node or its `part` child.
     pub(super) index_name: Option<String>,
     /// The `name=` of the node's user option.
@@ -151,8 +158,14 @@ pub(super) struct Structure {
     pub(super) units_assumed: bool,
     /// Declared document length unit symbol, when known.
     pub(super) unit_symbol: Option<UnitSymbol>,
+    /// Display length unit symbol from the root `length=` option, when known.
+    pub(super) display_length_unit: Option<UnitSymbol>,
+    /// Whether the root `angle=` option specifies degrees (`angle=0`).
+    pub(super) display_angle_degrees: bool,
     /// Saved configurations (`configN` segments), in stream order.
     pub(super) configurations: Vec<ConfigInfo>,
+    /// Segment id of the active configuration, when the stream declares `configN`.
+    pub(super) active_config: Option<SegmentId>,
     /// Whether multiple configurations had no unique active marker.
     pub(super) configuration_ambiguous: bool,
     /// Library bodies reachable from the active configuration (or root).
@@ -179,7 +192,10 @@ impl Default for Structure {
             unit_scale: MILLIMETRES_PER_METRE,
             units_assumed: false,
             unit_symbol: None,
+            display_length_unit: None,
+            display_angle_degrees: false,
             configurations: Vec::new(),
+            active_config: None,
             configuration_ambiguous: false,
             bodies: Vec::new(),
             nodes: Vec::new(),
@@ -195,7 +211,7 @@ impl Default for Structure {
 
 /// Returns whether `name` is `prefix` followed by a canonical non-negative
 /// decimal integer (no leading zeros except `"0"`).
-fn is_numbered(name: &str, prefix: &str) -> bool {
+pub(super) fn is_numbered(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix).is_some_and(|digits| {
         !digits.is_empty()
             && digits.bytes().all(|b| b.is_ascii_digit())
@@ -259,6 +275,18 @@ fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
         .into_iter()
         .find(|&(factor, _)| (scale - factor).abs() <= factor * UNIT_SCALE_REL_TOL)
         .map(|(_, symbol)| symbol)
+}
+
+/// Millimetres per unit for a known [`UnitSymbol`].
+pub(super) const fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
+    match symbol {
+        UnitSymbol::Mm => Some(1.0),
+        UnitSymbol::Cm => Some(10.0),
+        UnitSymbol::In => Some(25.4),
+        UnitSymbol::Ft => Some(304.8),
+        UnitSymbol::M => Some(1000.0),
+        _ => None,
+    }
 }
 
 /// Maps the `length=` option code to a length unit symbol.
@@ -371,7 +399,6 @@ impl Structure {
 
         let search_root = active_config_seg.unwrap_or(root);
         let model_views = find_model_views(tree, search_root);
-        let promote_views = model_views.len() > 1;
 
         let mut extractor = Extractor {
             tree,
@@ -381,12 +408,12 @@ impl Structure {
             includes_model_units: None,
             invalid_model_units: false,
             length_unit: None,
+            angle_is_degrees: false,
             current_state: None,
             current_linked_state: None,
             default_state: None,
             default_linked_state: None,
             active_config_seg,
-            promote_views,
             model_views,
             path_stack: Vec::new(),
             node_stack: Vec::new(),
@@ -394,6 +421,7 @@ impl Structure {
             roles: vec![Role::Other; tree.segments.len()],
             structure: Self {
                 configurations,
+                active_config: active_config_seg,
                 configuration_ambiguous,
                 ..Self::default()
             },
@@ -403,6 +431,8 @@ impl Structure {
         let model_units = extractor
             .root_model_units
             .or(extractor.includes_model_units);
+        extractor.structure.display_length_unit = extractor.length_unit;
+        extractor.structure.display_angle_degrees = extractor.angle_is_degrees;
         if let Some(scale) = model_units {
             extractor.structure.unit_scale = scale;
             extractor.structure.unit_symbol = unit_symbol_from_scale(scale);
@@ -442,19 +472,24 @@ fn select_configurations(
         }
         let mut hidden = false;
         let mut name: Option<String> = None;
+        let mut name_slot: Option<u32> = None;
         let mut display_states = 0_usize;
         for record in &seg.records {
+            if for_each_option(record.kind, |key, value, _| {
+                if name.is_none() && key == CONFIG_NAME_SEGMENT {
+                    let trimmed = value.trim();
+                    if !trimmed.is_empty() {
+                        name = Some(trimmed.to_owned());
+                    }
+                }
+            }) {
+                continue;
+            }
             match record.kind {
                 RecordKind::Visibility { mask, value } => {
                     if hides_all(mask, value) {
                         hidden = true;
                     }
-                }
-                RecordKind::UserOption(bytes) => {
-                    read_config_name_option(&latin1(bytes), &mut name);
-                }
-                RecordKind::UserOptionWide(bytes) => {
-                    read_config_name_option(&utf16(bytes), &mut name);
                 }
                 RecordKind::Slot {
                     id,
@@ -465,11 +500,10 @@ fn select_configurations(
                         .and_then(|c| tree.segment(c))
                         .is_some_and(|c| c.name == CONFIG_NAME_SEGMENT) =>
                 {
-                    name = tree
-                        .text(id)
-                        .map(str::trim)
-                        .filter(|t| !t.is_empty())
-                        .map(str::to_owned);
+                    if let Some(text) = tree.text(id).map(str::trim).filter(|t| !t.is_empty()) {
+                        name = Some(text.to_owned());
+                        name_slot = Some(id);
+                    }
                 }
                 _ => {}
             }
@@ -488,6 +522,7 @@ fn select_configurations(
             ConfigInfo {
                 segment: seg.name.clone(),
                 name,
+                name_slot,
                 active: false,
                 display_states,
             },
@@ -528,22 +563,6 @@ fn select_configurations(
     entries[active_idx].2.active = true;
     let configs = entries.into_iter().map(|(_, _, info)| info).collect();
     (configs, Some(active_seg), ambiguous)
-}
-
-/// Extracts `config name=` from a configuration segment's user option text.
-fn read_config_name_option(text: &str, name: &mut Option<String>) {
-    if name.is_some() {
-        return;
-    }
-    for (key, value) in option_fields(text) {
-        if key == CONFIG_NAME_SEGMENT {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                *name = Some(trimmed.to_owned());
-                return;
-            }
-        }
-    }
 }
 
 /// Finds `sheet*/view*` segments under `root` whose `3dmodel/includes`
@@ -605,12 +624,12 @@ struct Extractor<'a, 't> {
     includes_model_units: Option<f64>,
     invalid_model_units: bool,
     length_unit: Option<UnitSymbol>,
+    angle_is_degrees: bool,
     current_state: Option<String>,
     current_linked_state: Option<String>,
     default_state: Option<String>,
     default_linked_state: Option<String>,
     active_config_seg: Option<SegmentId>,
-    promote_views: bool,
     model_views: BTreeSet<SegmentId>,
     path_stack: Vec<&'t str>,
     node_stack: Vec<&'t str>,
@@ -648,9 +667,10 @@ impl Extractor<'_, '_> {
                 }
             };
             Role::Body(index)
-        } else if self.promote_views && self.model_views.contains(&id) {
+        } else if self.model_views.len() > 1 && self.model_views.contains(&id) {
             let index = self.structure.nodes.len();
             self.structure.nodes.push(Node {
+                seg_id: id,
                 segment: name.to_owned(),
                 includes_path: name.to_owned(),
                 parent: enclosing_node,
@@ -672,6 +692,7 @@ impl Extractor<'_, '_> {
             includes_path.push_str(name);
             let index = self.structure.nodes.len();
             self.structure.nodes.push(Node {
+                seg_id: id,
                 segment: name.to_owned(),
                 includes_path,
                 parent: enclosing_node,
@@ -768,7 +789,7 @@ impl Extractor<'_, '_> {
             None
         };
         let pushed_node = matches!(role, Role::Node(_))
-            && !(self.promote_views && self.model_views.contains(&seg_id));
+            && !(self.model_views.len() > 1 && self.model_views.contains(&seg_id));
         if pushed_node {
             self.node_stack.push(segment.name.as_str());
         }
@@ -781,13 +802,10 @@ impl Extractor<'_, '_> {
             _ => enclosing_node,
         };
         for record in &segment.records {
+            if self.user_option(is_root, role, parent_role, node, record.kind) {
+                continue;
+            }
             match record.kind {
-                RecordKind::UserOption(bytes) => {
-                    self.user_option(is_root, role, parent_role, node, &latin1(bytes));
-                }
-                RecordKind::UserOptionWide(bytes) => {
-                    self.user_option(is_root, role, parent_role, node, &utf16(bytes));
-                }
                 RecordKind::UserIndexData { count, entries } => {
                     if let Some(index_name) = user_index_name(count, entries) {
                         if is_root || segment.name == MODEL_ROOT_SEGMENT {
@@ -892,6 +910,9 @@ impl Extractor<'_, '_> {
                     self.length_unit = unit_symbol_from_length_code(value);
                 }
             }
+            "angle" if is_root => {
+                self.angle_is_degrees = value.trim() == "0";
+            }
             "hefiletype" => self.is_exchange_writer = true,
             _ => {}
         }
@@ -903,17 +924,15 @@ impl Extractor<'_, '_> {
         role: Role,
         parent_role: Role,
         enclosing_node: Option<usize>,
-        text: &str,
-    ) {
-        if is_root || role == Role::Includes {
-            for (key, value) in option_fields(text) {
+        kind: RecordKind<'_>,
+    ) -> bool {
+        for_each_option(kind, |key, value, _| {
+            if is_root || role == Role::Includes {
                 self.read_unit_option(is_root, key, value);
             }
-        }
-        match role {
-            Role::Node(index) => {
-                if let Some(node) = self.structure.nodes.get_mut(index) {
-                    for (key, value) in option_fields(text) {
+            match role {
+                Role::Node(index) => {
+                    if let Some(node) = self.structure.nodes.get_mut(index) {
                         match key {
                             "name" => node.user_name = Some(value.to_owned()),
                             "mbd_comp_name" => {
@@ -927,6 +946,11 @@ impl Extractor<'_, '_> {
                                     node.display_name_option = Some(trimmed.to_owned());
                                 }
                             }
+                            "axislineseg" => {
+                                if node.axis_line_seg.is_none() {
+                                    node.axis_line_seg = value.trim().parse::<u32>().ok();
+                                }
+                            }
                             "defaultvisibility" => {
                                 node.hidden_by_default = value == "off";
                             }
@@ -937,12 +961,10 @@ impl Extractor<'_, '_> {
                         }
                     }
                 }
-            }
-            Role::Reference if matches!(parent_role, Role::Node(_)) => {
-                if let Some(node) =
-                    enclosing_node.and_then(|index| self.structure.nodes.get_mut(index))
-                {
-                    for (key, value) in option_fields(text) {
+                Role::Reference if matches!(parent_role, Role::Node(_)) => {
+                    if let Some(node) =
+                        enclosing_node.and_then(|index| self.structure.nodes.get_mut(index))
+                    {
                         if key == "refname" {
                             let trimmed = value.trim();
                             if !trimmed.is_empty() && node.refname_option.is_none() {
@@ -951,21 +973,15 @@ impl Extractor<'_, '_> {
                         }
                     }
                 }
-            }
-            Role::DisplayStates => {
-                for (key, value) in option_fields(text) {
-                    match key {
-                        "current" => self.current_state = Some(value.to_owned()),
-                        "current_linked" => self.current_linked_state = Some(value.to_owned()),
-                        "default" => self.default_state = Some(value.to_owned()),
-                        "default_linked" => self.default_linked_state = Some(value.to_owned()),
-                        _ => {}
-                    }
-                }
-            }
-            Role::State(index) => {
-                if let Some(state) = self.structure.states.get_mut(index) {
-                    for (key, value) in option_fields(text) {
+                Role::DisplayStates => match key {
+                    "current" => self.current_state = Some(value.to_owned()),
+                    "current_linked" => self.current_linked_state = Some(value.to_owned()),
+                    "default" => self.default_state = Some(value.to_owned()),
+                    "default_linked" => self.default_linked_state = Some(value.to_owned()),
+                    _ => {}
+                },
+                Role::State(index) => {
+                    if let Some(state) = self.structure.states.get_mut(index) {
                         if key == "name" {
                             let trimmed = value.trim();
                             if !trimmed.is_empty() {
@@ -974,33 +990,31 @@ impl Extractor<'_, '_> {
                         }
                     }
                 }
-            }
-            Role::Component(index) => {
-                let mut untransferred = false;
-                if let Some(component) = self.structure.components.get_mut(index) {
-                    for (key, value) in option_fields(text) {
+                Role::Component(index) => {
+                    let mut untransferred = false;
+                    if let Some(component) = self.structure.components.get_mut(index) {
                         match key {
                             "path" => value.clone_into(&mut component.path),
                             "vis" => component.visible = value != "off",
                             "color" | "transmission" => component.overrides_appearance = true,
                             _ => untransferred = true,
                         }
-                    }
-                    if untransferred {
-                        let state_name = &component.state;
-                        if let Some(state) = self
-                            .structure
-                            .states
-                            .iter_mut()
-                            .find(|s| s.segment == *state_name)
-                        {
-                            state.has_untransferred_props = true;
+                        if untransferred {
+                            let state_name = &component.state;
+                            if let Some(state) = self
+                                .structure
+                                .states
+                                .iter_mut()
+                                .find(|s| s.segment == *state_name)
+                            {
+                                state.has_untransferred_props = true;
+                            }
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
-        }
+        })
     }
 
     fn material(&mut self, role: Role, parent_role: Role, colour: Option<[u8; 3]>) {
@@ -1070,12 +1084,12 @@ impl Extractor<'_, '_> {
                         Some(Role::State(index)) => {
                             if let Some(state) = self.structure.states.get_mut(index) {
                                 if state.name.is_none() {
-                                    state.name = self
-                                        .tree
-                                        .text(id)
-                                        .map(str::trim)
-                                        .filter(|t| !t.is_empty())
-                                        .map(str::to_owned);
+                                    if let Some(text) =
+                                        self.tree.text(id).map(str::trim).filter(|t| !t.is_empty())
+                                    {
+                                        state.name = Some(text.to_owned());
+                                        state.name_slot = Some(id);
+                                    }
                                 }
                             }
                         }

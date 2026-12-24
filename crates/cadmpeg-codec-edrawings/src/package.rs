@@ -202,6 +202,14 @@ impl<'a> Package<'a> {
         }
     }
 
+    /// The opened archive snapshot, when the package is a ZIP archive.
+    pub(crate) fn archive(&self) -> Option<&ArchiveSnapshot<'a>> {
+        match self {
+            Self::Zip { archive, .. } => Some(archive),
+            Self::RawModel { .. } => None,
+        }
+    }
+
     /// Number of members.
     pub(crate) fn member_count(&self) -> usize {
         match self {

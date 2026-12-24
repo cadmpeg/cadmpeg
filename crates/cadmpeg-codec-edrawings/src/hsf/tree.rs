@@ -8,16 +8,37 @@
 //! `&`) and reopened side-object scopes (`s`) sit beside the tree keyed by
 //! object id, and every `q` slot records the sequential object id it claims.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::pmi::TextStyle;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::part::Cause;
 
+use super::shape::MILLIMETRES_PER_METRE;
 use super::walk::{
     Heuristics, Instance, Material, NamedStyle, Record, RenderingOptions, Shell, TextFont,
     TextRegion, UserData, UserDataKind, ViewCamera, WalkError, Walker,
 };
 use crate::dialect::Grammar;
+
+/// Font `size_units` code for standard object-space units in `F` records.
+const FONT_SIZE_UNIT_OBJECT: u8 = 0;
+/// Font `size_units` code for object-space metres in observed `F` records.
+const FONT_SIZE_UNIT_OBJECT_METRES: u8 = 6;
+/// JPEG magic header.
+const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
+/// PNG magic header.
+const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+/// Reopened side-object ids and text slot ids handled by drawings, structure,
+/// or annotations so unconsumed entries are counted once.
+#[derive(Debug, Default)]
+pub(super) struct ClaimedSide {
+    pub(super) objects: BTreeSet<u32>,
+    pub(super) texts: BTreeSet<u32>,
+}
 
 /// Most segments one model stream may open (including the virtual root).
 // resource-cap: MAX_SEGMENTS = 2
@@ -523,17 +544,156 @@ pub(super) fn utf16(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Decodes a `Text` record payload according to its encoding byte.
-pub(super) fn decode_text(encoding: Option<u8>, bytes: &[u8]) -> String {
+/// Decodes a `Text` record payload strictly according to its encoding byte.
+/// Never inserts replacement characters for malformed Unicode.
+pub(super) fn decode_text(encoding: Option<u8>, bytes: &[u8]) -> Option<String> {
     match encoding {
-        Some(5) => utf16(bytes),
-        Some(10) => String::from_utf8_lossy(bytes).into_owned(),
-        _ => latin1(bytes),
+        None if bytes.is_ascii() => std::str::from_utf8(bytes).ok().map(str::to_owned),
+        None => None,
+        Some(0) => Some(latin1(bytes)),
+        Some(5 | 8) => {
+            if !bytes.len().is_multiple_of(2) {
+                return None;
+            }
+            let mut view = View::over_retained(bytes);
+            let units = std::iter::from_fn(|| view.u16_le());
+            char::decode_utf16(units)
+                .collect::<Result<String, _>>()
+                .ok()
+        }
+        Some(6) => {
+            if !bytes.len().is_multiple_of(4) {
+                return None;
+            }
+            let mut view = View::over_retained(bytes);
+            std::iter::from_fn(|| view.u32_le())
+                .map(char::from_u32)
+                .collect()
+        }
+        Some(10) => std::str::from_utf8(bytes).ok().map(str::to_owned),
+        Some(_) => None,
     }
 }
 
-/// Parses `key=value` fields separated by commas. Backtick-quoted values may
-/// contain commas.
+/// Decoded `TextFont` (`F`) fields shared across annotations and drawings.
+#[derive(Debug, Default, Clone)]
+pub(super) struct DecodedFont {
+    pub(super) family: Option<String>,
+    pub(super) height_mm: Option<f64>,
+    pub(super) rotation_rad: Option<f64>,
+}
+
+impl DecodedFont {
+    /// Converts this font into a neutral [`TextStyle`] when at least one field is set.
+    pub(super) fn to_text_style(&self) -> Option<TextStyle> {
+        let style = TextStyle {
+            height: self.height_mm.and_then(PositiveLength::new),
+            font_family: self.family.clone(),
+        };
+        (!style.is_empty()).then_some(style)
+    }
+}
+
+/// Parses the operands of an HSF `TextFont` (`F`) record, merging into `base`.
+pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &mut DecodedFont) {
+    let mut view = View::over_retained(font.operands);
+    let enabled = font.mask & font.value;
+    if enabled & 1 != 0 {
+        let Some(len) = view.u8() else { return };
+        let Some(name_bytes) = view.take(usize::from(len)) else {
+            return;
+        };
+        let raw = latin1(name_bytes);
+        let family = raw.trim().trim_matches('`').trim();
+        if !family.is_empty() {
+            base.family = Some(family.to_owned());
+        }
+    }
+    if enabled & 2 != 0 {
+        let Some(size) = view.f32_le() else { return };
+        let Some(units) = view.u8() else { return };
+        if matches!(units, FONT_SIZE_UNIT_OBJECT | FONT_SIZE_UNIT_OBJECT_METRES)
+            && size.is_finite()
+            && size > 0.0
+        {
+            base.height_mm = Some(f64::from(size) * MILLIMETRES_PER_METRE);
+        }
+    }
+    if enabled & 4 != 0 && view.take(5).is_none() {
+        return;
+    }
+    if enabled & 8 != 0 && view.take(1).is_none() {
+        return;
+    }
+    if enabled & 16 != 0 {
+        let Some(degrees) = view.f32_le() else { return };
+        if degrees.is_finite() {
+            base.rotation_rad = Some(f64::from(degrees).to_radians());
+        }
+    }
+    for (bit, len) in [
+        (32_u32, 4_usize),
+        (64, 4),
+        (256, 5),
+        (512, 4),
+        (0x1_0000, 5),
+        (0x20_0000, 1),
+    ] {
+        if enabled & bit != 0 && view.take(len).is_none() {
+            return;
+        }
+    }
+    let ext_len = if version >= (13, 25) { 6 } else { 1 };
+    for bit in [0x10_0000_u32, 0x40_0000] {
+        if font.mask & bit != 0 && view.take(ext_len).is_none() {
+            return;
+        }
+    }
+}
+
+/// Identifies the MIME media type of a supported embedded image payload.
+pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&JPEG_MAGIC) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(&PNG_MAGIC) {
+        Some("image/png")
+    } else {
+        None
+    }
+}
+
+/// Decodes a `UserOption` or `UserOptionWide` record, yielding its text and
+/// whether a narrow record carried non-ASCII bytes whose code page is assumed.
+fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
+    match kind {
+        RecordKind::UserOption(bytes) => {
+            if bytes.is_ascii() {
+                std::str::from_utf8(bytes)
+                    .ok()
+                    .map(|text| (Cow::Borrowed(text), false))
+            } else {
+                Some((Cow::Owned(latin1(bytes)), true))
+            }
+        }
+        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16(bytes)), false)),
+        _ => None,
+    }
+}
+
+/// Visits every `(key, value, encoding_assumed)` field of a `UserOption` or
+/// `UserOptionWide` record. Returns whether `kind` was an option record.
+pub(super) fn for_each_option(kind: RecordKind<'_>, mut f: impl FnMut(&str, &str, bool)) -> bool {
+    let Some((text, assumed)) = decode_option(kind) else {
+        return false;
+    };
+    for (key, value) in option_fields(&text) {
+        f(key, value, assumed);
+    }
+    true
+}
+
+/// Parses `key=value` fields separated by commas, handling both single- and
+/// double-backtick quoted values.
 pub(super) fn option_fields(text: &str) -> Vec<(&str, &str)> {
     let mut fields = Vec::new();
     let mut rest = text;
@@ -541,7 +701,12 @@ pub(super) fn option_fields(text: &str) -> Vec<(&str, &str)> {
         let Some((key, after)) = rest.split_once('=') else {
             break;
         };
-        let (value, remainder) = if let Some(quoted) = after.strip_prefix('`') {
+        let (value, remainder) = if let Some(double) = after.strip_prefix("``") {
+            match double.split_once("``") {
+                Some((value, tail)) => (value, tail.strip_prefix(',').unwrap_or(tail)),
+                None => (double, ""),
+            }
+        } else if let Some(quoted) = after.strip_prefix('`') {
             match quoted.split_once('`') {
                 Some((value, tail)) => (value, tail.strip_prefix(',').unwrap_or(tail)),
                 None => (quoted, ""),
@@ -686,13 +851,11 @@ impl<'a> SegmentTree<'a> {
     }
 
     /// Returns the direct children of segment `id`.
-    #[cfg(test)]
     pub(super) fn children(&self, id: SegmentId) -> &[SegmentId] {
         self.segment(id).map_or(&[], |s| s.children.as_slice())
     }
 
     /// Returns the first direct child of `parent` whose name equals `name`.
-    #[cfg(test)]
     pub(super) fn child_named(&self, parent: SegmentId, name: &str) -> Option<SegmentId> {
         self.children(parent)
             .iter()
@@ -707,7 +870,6 @@ impl<'a> SegmentTree<'a> {
     }
 
     /// Looks up a reopened side-object scope (`s`) by object id.
-    #[cfg(test)]
     pub(super) fn reopened_object(&self, id: u32) -> Option<&ReopenedObject<'a>> {
         self.reopened.get(&id)
     }
@@ -718,17 +880,13 @@ impl<'a> SegmentTree<'a> {
     }
 
     /// Returns the raw stream bytes covered by `span`.
-    #[cfg(test)]
     pub(super) fn slice(&self, span: Span) -> &'a [u8] {
         self.stream.get(span.start..span.end).unwrap_or(&[])
     }
 
     /// Counts reopened side-object scopes holding image or geometry primitives
     /// whose ids are not in `excluded`.
-    pub(super) fn annotation_object_count(
-        &self,
-        excluded: &std::collections::BTreeSet<u32>,
-    ) -> usize {
+    pub(super) fn annotation_object_count(&self, excluded: &BTreeSet<u32>) -> usize {
         self.reopened
             .values()
             .filter(|object| !excluded.contains(&object.id))
@@ -959,10 +1117,12 @@ impl<'a> TreeBuilder<'a> {
             } => {
                 if let Some(Frame::Reopen(id)) = self.stack.last().copied() {
                     if !self.tree.objects.contains_key(&id) && !self.tree.texts.contains_key(&id) {
-                        if self.tree.texts.len() < MAX_OBJECTS {
-                            self.tree.texts.insert(id, decode_text(encoding, text));
-                        } else {
-                            return Err("text object count exceeds the cap");
+                        if let Some(decoded) = decode_text(encoding, text) {
+                            if self.tree.texts.len() < MAX_OBJECTS {
+                                self.tree.texts.insert(id, decoded);
+                            } else {
+                                return Err("text object count exceeds the cap");
+                            }
                         }
                     }
                 }

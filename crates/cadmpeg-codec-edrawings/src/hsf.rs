@@ -8,6 +8,7 @@
 //! product definitions, and occurrences ([`emit`]). The stream stores display
 //! meshes only, so every body is a faceted B-rep.
 
+mod annotations;
 mod drawings;
 mod emit;
 mod mesh_decode;
@@ -15,6 +16,9 @@ mod shape;
 mod structure;
 mod tree;
 mod walk;
+
+pub(crate) use annotations::apply_package_extras;
+pub(crate) use walk::is_known_opcode;
 
 use std::collections::BTreeSet;
 
@@ -27,7 +31,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use crate::dialect::Grammar;
 use crate::loss::EdrawingsLossCode;
 use structure::Structure;
-use tree::{Object, SegmentTree, Span};
+use tree::{ClaimedSide, Object, SegmentTree, Span};
 
 /// Part kind of an object record of the store.
 const OBJECT_PART: &str = "model-object";
@@ -128,21 +132,14 @@ pub(crate) fn decode_body(
             )),
         )?);
     }
-    let drawing_objects = drawings::drawing_side_object_ids(&tree);
-    let annotation_objects = tree.annotation_object_count(&drawing_objects);
-    if annotation_objects > 0 {
-        losses.push(EdrawingsLossCode::AnnotationNotTransferred.note(format!(
-            "{annotation_objects} geometry and image side objects, the 2D annotation of the model, were read and not \
-             transferred (EDR-18)"
-        )));
-    }
     if let Some((offset, reason)) = tree.unparsed_trailer {
         losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
             "the trailing user-data block at byte {offset} was not parsed ({reason}); earlier \
              records were kept"
         )));
     }
-    let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;
+    let mut claimed = ClaimedSide::default();
+    let transferred = emit::emit(ctx, &tree, &structure, ir, &mut claimed, losses, given_up)?;
     if let Some(error) = tree.stop {
         if !transferred {
             losses.truncate(saved_losses);
@@ -162,6 +159,14 @@ pub(crate) fn decode_body(
             error.cause,
             CodecError::malformed(format_args!("the model stream walk stopped: {error}")),
         )?);
+    }
+    annotations::apply(ctx, &tree, &structure, ir, &mut claimed, losses)?;
+    let annotation_objects = tree.annotation_object_count(&claimed.objects);
+    if annotation_objects > 0 {
+        losses.push(EdrawingsLossCode::AnnotationNotTransferred.note(format!(
+            "{annotation_objects} geometry and image side objects were read and not transferred \
+             (EDR-18)"
+        )));
     }
     ir.finalize();
     Ok(Ok(transferred))

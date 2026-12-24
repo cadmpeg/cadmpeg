@@ -41,7 +41,7 @@ use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpPart, GivenUpRecord}
 
 use super::shape::{append_shell, MeshData};
 use super::structure::{Component, Structure};
-use super::tree::SegmentTree;
+use super::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
 use crate::mesh_brep::{
     add_mesh_body, MeshBrepError, MeshBrepOptions, MeshInput, MAX_POSITIONS, MAX_TRIANGLES,
@@ -134,23 +134,29 @@ fn dropped_message(totals: &Totals) -> Option<String> {
     (!clauses.is_empty()).then(|| clauses.join("; "))
 }
 
-/// The display name of tree node `index`.
+/// The display name of tree node `index` and the text slot id it came from,
+/// when taken from `refname` or `name`.
 ///
 /// Precedence: `refname` text slot, `name` text slot, UTF-8 `UserIndexData`
 /// `name`, `name=` option, `refname=` option, leaf of `mbd_comp_name=`,
 /// `display name=` option, then segment name.
-fn display_name(tree: &SegmentTree<'_>, structure: &Structure, index: usize) -> String {
+fn display_name_with_slot(
+    tree: &SegmentTree<'_>,
+    structure: &Structure,
+    index: usize,
+) -> (String, Option<u32>) {
     let Some(node) = structure.nodes.get(index) else {
-        return String::new();
+        return (String::new(), None);
     };
-    [node.refname_slot, node.name_slot]
-        .into_iter()
-        .flatten()
-        .filter_map(|slot| tree.text(slot))
-        .map(str::trim)
-        .find(|text| !text.is_empty())
-        .map(str::to_owned)
-        .or_else(|| node.index_name.clone().filter(|name| !name.is_empty()))
+    for slot in [node.refname_slot, node.name_slot].into_iter().flatten() {
+        if let Some(text) = tree.text(slot).map(str::trim).filter(|t| !t.is_empty()) {
+            return (text.to_owned(), Some(slot));
+        }
+    }
+    let name = node
+        .index_name
+        .clone()
+        .filter(|name| !name.is_empty())
         .or_else(|| node.user_name.clone().filter(|name| !name.is_empty()))
         .or_else(|| node.refname_option.clone().filter(|name| !name.is_empty()))
         .or_else(|| node.mbd_name.clone().filter(|name| !name.is_empty()))
@@ -159,7 +165,12 @@ fn display_name(tree: &SegmentTree<'_>, structure: &Structure, index: usize) -> 
                 .clone()
                 .filter(|name| !name.is_empty())
         })
-        .unwrap_or_else(|| node.segment.clone())
+        .unwrap_or_else(|| node.segment.clone());
+    (name, None)
+}
+
+fn display_name(tree: &SegmentTree<'_>, structure: &Structure, index: usize) -> String {
+    display_name_with_slot(tree, structure, index).0
 }
 
 /// Normalizes a display-state component path to the portion after `/includes/`.
@@ -545,6 +556,7 @@ fn emit_design(
     matcher: Option<&NodeMatcher<'_>>,
     emitted_occurrences: Option<&HashMap<usize, OccurrenceId>>,
     ir: &mut CadIr,
+    claimed: &mut ClaimedSide,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let has_configs = !structure.configurations.is_empty();
@@ -574,10 +586,16 @@ fn emit_design(
         if config.active {
             active_config_id = Some(id.clone());
         }
+        let name = config.name.clone().and_then(NonBlankString::new);
+        if name.is_some() {
+            if let Some(slot) = config.name_slot {
+                claimed.texts.insert(slot);
+            }
+        }
         ir.design.configurations.push(DesignConfiguration {
             id,
             scope: root_def_id.clone(),
-            name: config.name.clone().and_then(NonBlankString::new),
+            name,
             position: u32::try_from(position).ok(),
             parent: None,
             comment: None,
@@ -623,6 +641,11 @@ fn emit_design(
                 active_arrangements.insert(arrangement_id.clone());
             }
             let label = state.name.clone().unwrap_or_else(|| state.segment.clone());
+            if state.name.is_some() {
+                if let Some(slot) = state.name_slot {
+                    claimed.texts.insert(slot);
+                }
+            }
             if state.has_untransferred_props {
                 untransferred_states.push(label.clone());
             }
@@ -688,12 +711,13 @@ fn emit_design(
 
 /// Emits `structure` into `ir`, and gives up into `given_up` the object
 /// records and the tree nodes it does not transfer. Returns whether any body
-/// was built.
+/// or drawing was built.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     structure: &Structure,
     ir: &mut CadIr,
+    claimed: &mut ClaimedSide,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<bool, CodecError> {
@@ -931,16 +955,20 @@ pub(super) fn emit(
         )));
     }
     if totals.bodies == 0 {
-        if super::drawings::emit(tree, structure, ir, losses) {
+        if super::drawings::emit(tree, structure, ir, claimed, losses) {
             let root_id = crate::ids::definition(0);
+            let source_name = structure
+                .document_slot
+                .and_then(|slot| tree.text(slot).map(|text| (slot, text.trim())))
+                .filter(|(_, text)| !text.is_empty())
+                .map(|(slot, text)| {
+                    claimed.texts.insert(slot);
+                    text.to_owned()
+                });
             ir.model.product_definitions.push(ProductDefinition {
                 id: root_id.clone(),
                 kind: Some(ProductDefinitionKind::Group),
-                source_name: structure
-                    .document_slot
-                    .and_then(|slot| tree.text(slot))
-                    .map(|text| text.trim().to_owned())
-                    .filter(|text| !text.is_empty()),
+                source_name,
                 label: None,
                 bodies: Vec::new(),
                 ..ProductDefinition::root(root_id, ExternalDocument::default())
@@ -1019,8 +1047,16 @@ pub(super) fn emit(
         if bodies.is_empty() {
             continue;
         }
-        let label =
-            first_instance_of_set(set_index).map(|node| display_name(tree, structure, node));
+        let (label, label_slot) = match first_instance_of_set(set_index) {
+            Some(node) => {
+                let (name, slot) = display_name_with_slot(tree, structure, node);
+                (Some(name), slot)
+            }
+            None => (None, None),
+        };
+        if let Some(slot) = label_slot {
+            claimed.texts.insert(slot);
+        }
         let only = match set.as_slice() {
             [body] => structure.bodies.get(*body),
             _ => None,
@@ -1050,10 +1086,10 @@ pub(super) fn emit(
     }
     if single {
         if let Some(root_id) = root_def_id.as_ref() {
-            emit_design(structure, root_id, None, None, ir, losses)?;
+            emit_design(structure, root_id, None, None, ir, claimed, losses)?;
         }
         // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
-        let _ = super::drawings::emit(tree, structure, ir, losses);
+        let _ = super::drawings::emit(tree, structure, ir, claimed, losses);
         return finish(ctx, ir, &mut admitted);
     }
 
@@ -1062,9 +1098,12 @@ pub(super) fn emit(
     let root_id = crate::ids::definition(root_definition);
     let document = structure
         .document_slot
-        .and_then(|slot| tree.text(slot))
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
+        .and_then(|slot| tree.text(slot).map(|text| (slot, text.trim())))
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(slot, text)| {
+            claimed.texts.insert(slot);
+            text.to_owned()
+        })
         .or_else(|| {
             structure
                 .document_index_name
@@ -1086,10 +1125,14 @@ pub(super) fn emit(
             continue;
         }
         let definition = ir.model.product_definitions.len();
+        let (name, slot) = display_name_with_slot(tree, structure, index);
+        if let Some(slot) = slot {
+            claimed.texts.insert(slot);
+        }
         ir.model.product_definitions.push(ProductDefinition {
             id: crate::ids::definition(definition),
             kind: Some(ProductDefinitionKind::Group),
-            source_name: Some(display_name(tree, structure, index)),
+            source_name: Some(name),
             label: None,
             bodies: Vec::new(),
             ..ProductDefinition::new(crate::ids::definition(definition), Storage::Embedded)
@@ -1132,7 +1175,11 @@ pub(super) fn emit(
             crate::ids::definition(definition),
             Some(transform),
         );
-        occurrence.name = Some(display_name(tree, structure, index));
+        let (name, slot) = display_name_with_slot(tree, structure, index);
+        if let Some(slot) = slot {
+            claimed.texts.insert(slot);
+        }
+        occurrence.name = Some(name);
         let (visible, inferred) = visibility(structure, &listed, index);
         occurrence.visible = visible;
         if inferred {
@@ -1197,6 +1244,7 @@ pub(super) fn emit(
         Some(&matcher),
         Some(&emitted_occurrences),
         ir,
+        claimed,
         losses,
     )?;
     if !inferred_visibility.is_empty() {
@@ -1209,7 +1257,7 @@ pub(super) fn emit(
         )));
     }
     // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
-    let _ = super::drawings::emit(tree, structure, ir, losses);
+    let _ = super::drawings::emit(tree, structure, ir, claimed, losses);
     finish(ctx, ir, &mut admitted)
 }
 
