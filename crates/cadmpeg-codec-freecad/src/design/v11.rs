@@ -51,6 +51,7 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod agreement;
 mod bindings;
 mod component_mirror;
 mod joints;
@@ -223,6 +224,12 @@ pub(crate) fn project(
         &features,
         objects,
         properties,
+        losses,
+    );
+    agreement::check(
+        &mut parameters,
+        [&document.read.parameters, &joints.parameters],
+        &ir.tolerances,
         losses,
     );
     bindings::append_hands(&mut parameters);

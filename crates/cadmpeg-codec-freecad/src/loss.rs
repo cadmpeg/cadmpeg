@@ -145,6 +145,9 @@ pub(crate) enum FreecadLossCode {
     /// No design parameter holds the target of an `ExpressionEngine` entry;
     /// the entry stays in the native record.
     ParameterBindingUnheld,
+    /// A bound expression gives another value than its property stores; it is
+    /// stated as the source's text.
+    ParameterExpressionDisagrees,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -289,6 +292,7 @@ impl FreecadLossCode {
                 "parameter.configuration-table-not-transferred"
             }
             Self::ParameterBindingUnheld => "parameter.binding-unheld",
+            Self::ParameterExpressionDisagrees => "parameter.expression-disagrees",
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
@@ -382,6 +386,7 @@ impl FreecadLossCode {
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
             | Self::ParameterBindingUnheld
+            | Self::ParameterExpressionDisagrees
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -482,6 +487,7 @@ impl FreecadLossCode {
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
             | Self::ParameterBindingUnheld
+            | Self::ParameterExpressionDisagrees
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -610,6 +616,7 @@ mod tests {
                 "parameter.stage-not-transferred",
                 "parameter.configuration-table-not-transferred",
                 "parameter.binding-unheld",
+                "parameter.expression-disagrees",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.conic-normal-assumed",
