@@ -67,7 +67,7 @@ pub(super) fn collect(
             if candidates.is_some_and(|bodies| bodies.len() > 1) {
                 rejected.insert(key.clone());
             }
-            candidates.and_then(sole).cloned()
+            candidates.and_then(|bodies| sole(bodies.iter())).cloned()
         } else {
             None
         };
@@ -303,8 +303,10 @@ pub(super) fn copy_sources<'a>(
             .into_iter()
             .filter(|suffix| !open.contains(&(stream, *suffix)))
             .filter_map(|suffix| {
-                let StoredBody::Held(body) =
-                    held.by_entity.get(&(stream, suffix)).and_then(sole)?
+                let StoredBody::Held(body) = held
+                    .by_entity
+                    .get(&(stream, suffix))
+                    .and_then(|bodies| sole(bodies.iter()))?
                 else {
                     return None;
                 };
