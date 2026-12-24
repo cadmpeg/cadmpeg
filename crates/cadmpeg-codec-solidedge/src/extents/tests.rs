@@ -1006,7 +1006,7 @@ fn planes_that_cross_in_the_profile_keep_their_stored_order_as_an_assumption() {
 
 #[test]
 fn arcs_and_spline_poles_take_part_in_the_plane_order() {
-    // The arc bulges to x = 6 mm and the spline poles lie at x <= 10 mm. The
+    // Both arcs bulge to x = 6 mm and the spline poles lie at x <= 10 mm. The
     // tilted plane is above the root plane where x is less than `meets`, so it
     // is the upper plane when `meets` is beyond the arc or the poles.
     const BULGE: [[f64; 2]; 4] = [[0., -0.005], [0.01, -0.005], [0.01, 0.005], [0., 0.005]];
@@ -1016,10 +1016,14 @@ fn arcs_and_spline_poles_take_part_in_the_plane_order() {
     let radius = (0.005_f64.powi(2) + 0.006_f64.powi(2)) / 0.012;
     let half = 0.005_f64.atan2(radius - 0.006);
     let arc = Member2d::Arc([0.006 - radius, 0., radius, -half, half]);
+    let half_ellipse = [0., 0., 0.006, 0., 5. / 6., -FRAC_PI_2, FRAC_PI_2];
+    let elliptical = Member2d::EllipticalArc(half_ellipse, 1);
     let spline = Member2d::Spline(&BULGE, &CLAMPED);
     for (curve, meets, assumed) in [
         (arc, 0.008, false),
         (arc, 0.004, true),
+        (elliptical, 0.008, false),
+        (elliptical, 0.004, true),
         (spline, 0.012, false),
         (spline, 0.008, true),
     ] {
