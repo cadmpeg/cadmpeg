@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Faces on a swept surface that is written as a Type 128.
+
+use cadmpeg_test_support::swept::{boundary_gap, revolved_sheet};
+
+use super::written_and_read;
+
+/// The distance that 1e-6 radian makes on the sheet, and the rounding of the file.
+const ON_EDGE: f64 = 1.1e-5;
+
+#[test]
+fn the_edges_of_a_revolution_stay_on_its_written_spline() {
+    let (losses, read) = written_and_read(&revolved_sheet());
+    assert_eq!(read.geometry.faces.len(), 1, "{losses:?}");
+    assert!(boundary_gap(&read) < ON_EDGE);
+}

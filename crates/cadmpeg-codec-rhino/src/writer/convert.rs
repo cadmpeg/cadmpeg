@@ -8,11 +8,14 @@
 //! (see [`super::exact`]). A face whose carriers have no such form is left
 //! out with the reason; its records go with it.
 
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::{
@@ -116,7 +119,6 @@ pub(super) fn curve_nurbs(
                 false,
                 range,
             )
-            .map(|(curve, _)| curve)
         }
         SolvedCurveGeometry::Ellipse(ellipse) => {
             let (r, s) = frame_vectors(ellipse.frame());
@@ -127,7 +129,6 @@ pub(super) fn curve_nurbs(
                 false,
                 range,
             )
-            .map(|(curve, _)| curve)
         }
         SolvedCurveGeometry::Hyperbola(hyperbola) => {
             let (r, s) = frame_vectors(hyperbola.frame());
@@ -138,7 +139,6 @@ pub(super) fn curve_nurbs(
                 true,
                 range,
             )
-            .map(|(curve, _)| curve)
         }
         SolvedCurveGeometry::Parabola(parabola) => {
             let (r, s) = frame_vectors(parabola.frame());
@@ -1222,7 +1222,6 @@ fn trims_fit_edges(
     face_tolerance: f64,
     trims: &LoopTrims<'_, '_>,
 ) -> Result<bool, ResourceLimit> {
-    use cadmpeg_ir::eval::admission::EvaluationAdmission;
     for (coedge, (_, pcurve)) in trims.coedges.iter().zip(trims.pcurves) {
         let Some(CoedgePcurve {
             form: PcurveForm::Stated(spline),
@@ -1381,7 +1380,6 @@ fn runs_against_closed_edge(
     curves: &HashMap<&str, &Curve>,
     image: &impl Fn([f64; 2]) -> Result<Option<Point3>, ResourceLimit>,
 ) -> Result<Option<bool>, ResourceLimit> {
-    use cadmpeg_ir::eval::admission::EvaluationAdmission;
     let (Some(curve), Some(range)) = (
         edge.curve().and_then(|id| curves.get(id.as_str())),
         edge.param_range(),
@@ -2149,7 +2147,8 @@ pub(super) fn convert_scope(
     ir: &CadIr,
     refused: &BTreeMap<String, String>,
 ) -> Result<ConvertedScope, ResourceLimit> {
-    let mut unshared = ir.clone();
+    let mut unshared =
+        with_redrawn_pcurves(EvaluationAdmission::Write(ctx), Cow::Borrowed(ir))?.into_owned();
     let unjoined = unjoin_unpaired_uses(&mut unshared);
     let origins = unshare_carriers(&mut unshared);
     let split = split_gapped_edges(ctx, compounds, &mut unshared)?;

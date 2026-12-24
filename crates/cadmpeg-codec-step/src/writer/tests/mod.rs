@@ -19,6 +19,7 @@ pub(crate) mod round_trips;
 mod signed_carriers;
 mod styles;
 mod surface_sets;
+mod swept;
 mod targets;
 mod unwritable;
 mod zero_area_faces;

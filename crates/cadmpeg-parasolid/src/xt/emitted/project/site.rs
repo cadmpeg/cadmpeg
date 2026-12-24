@@ -4122,47 +4122,23 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
     }
 }
 
-/// The degree, knots, periodicity, poles and weights of the exact rational
-/// quadratic NURBS of the full turn of a circle or an ellipse with `center`,
-/// `frame`, and `[major, minor]` radii: four quarter arcs over `[0, 2π]`.
-type ConicNurbs = (
-    u32,
-    Vec<f64>,
-    bool,
-    Vec<cadmpeg_ir::math::Point3>,
-    Option<Vec<f64>>,
-);
-
+/// The exact rational quadratic NURBS of the full turn of a circle or an
+/// ellipse with `center`, `frame`, and `[major, minor]` radii: four quarter
+/// arcs over `[0, 2π]`.
 fn conic_full_turn_nurbs(
     center: cadmpeg_ir::math::Point3,
     frame: &cadmpeg_ir::units::OrthonormalFrame3,
     [major_radius, minor_radius]: [f64; 2],
-) -> ConicNurbs {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, SQRT_2, TAU};
-    let major = *frame.reference().as_raw();
-    let minor = *frame.binormal().as_raw();
-    let mut poles = Vec::with_capacity(9);
-    let mut weights = Vec::with_capacity(9);
-    for index in 0_u32..9 {
-        let (sin, cos) = (f64::from(index) * FRAC_PI_4).sin_cos();
-        let (scale, weight) = if index % 2 == 0 {
-            (1.0, 1.0)
-        } else {
-            (SQRT_2, SQRT_2 / 2.0)
-        };
-        poles.push(
-            center
-                .translated(major, scale * major_radius * cos)
-                .translated(minor, scale * minor_radius * sin),
-        );
-        weights.push(weight);
-    }
-    let mut knots = vec![0.0; 3];
-    for quarter in 1..4_u32 {
-        knots.extend([f64::from(quarter) * FRAC_PI_2; 2]);
-    }
-    knots.extend([TAU; 3]);
-    (2, knots, true, poles, Some(weights))
+) -> Option<cadmpeg_ir::geometry::nurbs::NurbsCurve> {
+    use cadmpeg_ir::geometry::nurbs::{arc::RationalArc, NurbsCurve};
+    let turn = [0.0, std::f64::consts::TAU];
+    let major = frame.reference().as_raw().scale(major_radius);
+    let minor = frame.binormal().as_raw().scale(minor_radius);
+    let (degree, knots, poles, _) = RationalArc::circular(turn, turn)?
+        .curve(center, major, minor)
+        .ok()?
+        .into_parts();
+    NurbsCurve::new(degree, knots, poles, true).ok()
 }
 
 /// The NURBS patch of the linear sweep of `directrix` along `direction` that
@@ -4177,7 +4153,7 @@ pub(crate) fn linear_sweep_patch(
     vertices: &[cadmpeg_ir::math::Point3],
     margin: f64,
 ) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::math::Point3;
     let length = direction.norm();
@@ -4188,35 +4164,17 @@ pub(crate) fn linear_sweep_patch(
         direction.z / length,
     );
     let along = |point: Point3| point.x * unit.x + point.y * unit.y + point.z * unit.z;
-    let (degree, knots, periodic, poles, weights): (
-        u32,
-        Vec<f64>,
-        bool,
-        Vec<Point3>,
-        Option<Vec<f64>>,
-    ) = match directrix {
-        SolvedCurveGeometry::Nurbs(curve) => (
-            curve.degree(),
-            curve.knots().as_slice().to_vec(),
-            curve.periodic(),
-            curve
-                .control_points()
-                .iter()
-                .map(|pole| pole.get())
-                .collect(),
-            curve
-                .weights()
-                .map(|weights| weights.iter().map(|weight| weight.get()).collect()),
-        ),
+    let profile = match directrix {
+        SolvedCurveGeometry::Nurbs(curve) => curve.clone(),
         SolvedCurveGeometry::Circle(circle) => {
             let radius = circle.radius().get();
-            conic_full_turn_nurbs(circle.center().get(), circle.frame(), [radius; 2])
+            conic_full_turn_nurbs(circle.center().get(), circle.frame(), [radius; 2])?
         }
         SolvedCurveGeometry::Ellipse(ellipse) => conic_full_turn_nurbs(
             ellipse.center().get(),
             ellipse.frame(),
             [ellipse.major_radius().get(), ellipse.minor_radius().get()],
-        ),
+        )?,
         _ => return None,
     };
     let (first, last) = vertices
@@ -4224,34 +4182,17 @@ pub(crate) fn linear_sweep_patch(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
             (lo.min(along(*point)), hi.max(along(*point)))
         });
-    let (pole_low, pole_high) = poles
+    let (pole_low, pole_high) = profile
+        .control_points()
         .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
-            (lo.min(along(*point)), hi.max(along(*point)))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), pole| {
+            (lo.min(along(pole.get())), hi.max(along(pole.get())))
         });
     let (start, end) = (first - pole_high - margin, last - pole_low + margin);
     (start.is_finite() && end.is_finite() && start < end).then_some(())?;
-    let shifted = |point: Point3, distance: f64| {
-        Point3::new(
-            point.x + unit.x * distance,
-            point.y + unit.y * distance,
-            point.z + unit.z * distance,
-        )
-    };
-    let rows = poles
-        .iter()
-        .map(|pole| vec![shifted(*pole, start), shifted(*pole, end)])
-        .collect();
-    let weight_rows =
-        weights.map(|weights| weights.iter().map(|weight| vec![*weight; 2]).collect());
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(degree, knots, periodic),
-        NurbsSurfaceAxis::new(1, vec![start, start, end, end], false),
-        NurbsSurfaceLanes::new(rows, weight_rows),
-        false,
-    )
-    .ok()
-    .map(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs)
+    NurbsSurface::extruded(&profile, unit, [start, end])
+        .ok()
+        .map(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs)
 }
 
 /// The counts and refusals one boundary derivation pass reports.

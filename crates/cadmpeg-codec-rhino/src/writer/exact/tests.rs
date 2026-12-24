@@ -12,8 +12,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{
-    analytic_patch, clamped_curve, composed_pcurve, pcurve_point, trigonometric_curve, ArcAxis,
-    ParameterMap, Spline,
+    analytic_patch, clamped_curve, composed_pcurve, conic_arcs, pcurve_point, trigonometric_curve,
+    ParameterMap, RationalArc, Spline,
 };
 
 /// Relative distance within which an exact form and its source agree at a
@@ -32,6 +32,20 @@ fn reference() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
+/// The analytic parameter that `arcs`, whose knots are analytic parameters,
+/// reach at the NURBS parameter `value`.
+pub(super) fn stated(arcs: RationalArc, hyperbolic: bool, value: f64) -> f64 {
+    let [start, end] = arcs.span_at(value);
+    let half = (end - start) / 2.0;
+    let ratio = (value - start) / half - 1.0;
+    let offset = if hyperbolic {
+        2.0 * (ratio * (half / 2.0).tanh()).atanh()
+    } else {
+        2.0 * (ratio * (half / 2.0).tan()).atan()
+    };
+    start + half + offset
+}
+
 #[test]
 fn arc_axis_parameter_map_inverts_and_reaches_the_conic_point() {
     for (range, hyperbolic) in [
@@ -40,8 +54,8 @@ fn arc_axis_parameter_map_inverts_and_reaches_the_conic_point() {
         ([0.0, TAU], false),
         ([-1.5, 2.0], true),
     ] {
-        let axis = ArcAxis::new(range[0], range[1], hyperbolic).expect("the range has arcs");
-        let (curve, _) = trigonometric_curve(
+        let arcs = conic_arcs(range, hyperbolic).expect("the range has arcs");
+        let curve = trigonometric_curve(
             Point3::new(0.0, 0.0, 0.0),
             reference(),
             Vector3::new(0.0, 1.0, 0.0),
@@ -50,9 +64,9 @@ fn arc_axis_parameter_map_inverts_and_reaches_the_conic_point() {
         )
         .expect("the conic has a rational form");
         for angle in samples(range) {
-            let parameter = axis.parameter(angle);
+            let parameter = arcs.parameter(angle);
             assert!(
-                (axis.analytic(parameter) - angle).abs()
+                (stated(arcs, hyperbolic, parameter) - angle).abs()
                     <= EXACT_FORM_AGREEMENT * (1.0 + angle.abs()),
                 "{range:?} {angle}"
             );
@@ -186,8 +200,8 @@ fn uv(u: f64, v: f64) -> Point3 {
 
 #[test]
 fn a_pcurve_along_one_angle_maps_to_the_segment_between_its_mapped_ends() {
-    let around = ArcAxis::new(0.0, 3.0, false).expect("angular range");
-    let u = ParameterMap::Arc(around.clone());
+    let around = conic_arcs([0.0, 3.0], false).expect("angular range");
+    let u = ParameterMap::Arc(around);
     let pcurve = composed_pcurve(
         Spline::segment(uv(0.5, 1.25), uv(2.5, 1.25), [0.0, 1.0]),
         &u,
@@ -215,10 +229,10 @@ fn a_pcurve_along_one_angle_maps_to_the_segment_between_its_mapped_ends() {
 
 #[test]
 fn a_constant_angle_maps_to_its_nurbs_parameter() {
-    let around = ArcAxis::new(0.0, 3.0, false).expect("angular range");
+    let around = conic_arcs([0.0, 3.0], false).expect("angular range");
     let pcurve = composed_pcurve(
         Spline::segment(uv(FRAC_PI_2, -1.0), uv(FRAC_PI_2, 2.0), [0.0, 3.0]),
-        &ParameterMap::Arc(around.clone()),
+        &ParameterMap::Arc(around),
         &ParameterMap::Identity,
     )
     .expect("an axial line composes");
@@ -236,7 +250,7 @@ fn a_constant_angle_maps_to_its_nurbs_parameter() {
 
 #[test]
 fn compositions_without_an_exact_form_are_refused() {
-    let around = ParameterMap::Arc(ArcAxis::new(0.0, 3.0, false).expect("angular range"));
+    let around = ParameterMap::Arc(conic_arcs([0.0, 3.0], false).expect("angular range"));
     let diagonal = Spline::segment(uv(0.5, 0.0), uv(2.5, 1.0), [0.0, 1.0]);
     let along_and_up = composed_pcurve(diagonal.clone(), &around, &ParameterMap::Identity)
         .expect_err("a helix trace has no exact composed form");
