@@ -98,6 +98,58 @@ fn a_body_removal_belongs_to_the_component_that_its_scope_names() {
     assert!(losses.is_empty(), "{losses:?}");
 }
 
+/// A Base Feature stored in one component whose result body another component
+/// holds. The scope names its owner; without a name, the holder of the body is
+/// assumed.
+#[test]
+fn a_base_feature_with_a_foreign_body_keeps_its_stored_owner() {
+    use crate::records::feature::base_feature::{
+        DesignBaseFeatureConstruction, DesignBaseFeatureEntry,
+    };
+    let result = body("result");
+    let entry = |value: u64| DesignBaseFeatureEntry {
+        value,
+        offset: 0,
+        field: [0; 6],
+    };
+    for (stored, owner, codes) in [
+        (StoredOwner::Component(10), 0, vec![]),
+        (
+            StoredOwner::Unnamed,
+            1,
+            vec![F3dLossCode::ScopeOwnerPositionAssumed.kind()],
+        ),
+    ] {
+        let mut document = Document::new([(20, DesignFeatureKind::BaseFeature)]);
+        let DesignScopePayloadMut::BaseFeature(slot) = document.scope(20).payload_mut() else {
+            panic!("a Base Feature scope")
+        };
+        *slot = Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {
+            parameter_bodies: vec![entry(300)],
+            bodies: vec![entry(200)],
+            owner_record: 9,
+            owner_reference_offset: 0,
+            copy_sources: Vec::new(),
+            owner_timeline_name: None,
+            moved_bodies: Vec::new(),
+        });
+        let mut binding = assumed_binding(&result);
+        binding.component_owner.as_mut().unwrap().roster = None;
+        document.native.design_body_bindings.push(binding);
+        document.definitions[1].bodies.push(result.clone());
+        let id = document.scope(20).id.clone();
+        document.components.insert(id, stored);
+        let (owned, losses) = document.read();
+        let feature = document.feature(&owned, 20);
+        assert_eq!(
+            feature.owner.as_ref(),
+            Some(&document.definitions[owner].id)
+        );
+        assert_eq!(feature.outputs, [result.clone()]);
+        assert_eq!(crate::test_support::loss_codes(&losses), codes);
+    }
+}
+
 /// The nodes of the bodies that a `Combine` creates name its results in another
 /// component. A node of several bodies names none.
 #[test]
