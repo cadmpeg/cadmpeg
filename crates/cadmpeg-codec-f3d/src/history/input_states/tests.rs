@@ -744,7 +744,7 @@ fn start_of_a_replaced_face(
         record_ref,
     };
     let mut before = topology();
-    before.faces = vec![3, 9];
+    before.faces = vec![3, 9].into();
     before.face_surfaces = bindings(&[(3, 40), (9, 41)]);
     before.face_samples = [3, 9]
         .map(|face| AsmHistoricalFaceSample {
@@ -755,7 +755,7 @@ fn start_of_a_replaced_face(
         .to_vec()
         .into();
     let mut after = topology();
-    after.faces = vec![6, 9];
+    after.faces = vec![6, 9].into();
     after.face_surfaces = bindings(&[(6, carrier), (9, 41)]);
     after.face_samples = vec![AsmHistoricalFaceSample {
         face: 6,
