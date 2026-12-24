@@ -1012,7 +1012,11 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
         Kind::Group => Some(OperationFamily::Pattern),
         Kind::Other(class) if class == "CLSID_JProfile" => Some(OperationFamily::Sketch),
         Kind::Function(Some(function)) => function_family(function),
-        Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
+        Kind::Other(class)
+            if class == "ReferencePlaneObject" || class == crate::coord_system::CSYS_CLASS =>
+        {
+            Some(OperationFamily::Datum)
+        }
         Kind::Construction(Some(function)) if function == EXTRUDE_FUNCTION => {
             Some(OperationFamily::Extrude)
         }
@@ -1847,6 +1851,7 @@ pub(crate) fn project<'a>(
     crate::thread::project(&cluster, &types, &listed, ir, losses);
     crate::construction_features::project(&cluster, &types, &listed, ir, losses);
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
+    crate::coord_system::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);

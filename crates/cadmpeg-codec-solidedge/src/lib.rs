@@ -17,6 +17,7 @@ mod brep;
 mod chart;
 mod construction_features;
 mod container;
+mod coord_system;
 mod decode;
 mod dialect;
 mod dimension;

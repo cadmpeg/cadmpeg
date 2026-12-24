@@ -1722,6 +1722,20 @@ third parent, and a finite angle parameter (modulo half-turn) records `angle`.
 The parameter, side, and mode scalars stay in `solidedge:plane-construction-value`,
 `solidedge:plane-construction-side`, and `solidedge:plane-construction-option`.
 
+A listed `CLSID_JMCoordinateSystem` object stores the counted ASCII name
+`JMCoordinateSystemAssocFunction\0` at offset 204 (ending at 236). Relative to
+that name end, reference target identifiers at +68, +96, and +124 name the
+relative rotation scalars, +152, +180, and +208 name the relative translation
+scalars, +236 names the mode scalar, and +516 names the parent object. At
+offset 1727 the object stores a 13-`f64` world transform: nine row-major
+direction cosines (rows for the X, Y, and Z axes), three origin coordinates in
+metres at offset 1799, and `1.0` at offset 1823. The decoder emits
+`DatumElement::Frame` in millimetres when the rotation is right-handed
+orthonormal within `1e-6` and the trailing word equals `1.0`. It retains the
+parent, scalars, and mode in native options and charges
+`feature.csys-construction-assumed` (DR-9981). An absent or invalid transform
+keeps the feature native with `feature.csys-unread`.
+
 A navigator entry of this class reads as a CADIR v11 datum plane at the
 stored placement when the point is finite and the normal has unit length
 within `1e-6`. The construction selector and parent identifiers stay in native

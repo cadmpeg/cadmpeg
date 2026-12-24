@@ -563,3 +563,11 @@ Compare the slots, the proxy records and the construction bodies.
 **Known.** Section 7.2 states the face, start, depth, and `CLSID_JMHolePropData` (type `5`) slots of `JMThreadFunction`, including major, internal minor, and minor diameters, designation, optional standard name, and blind/full mode word at offset `88`. The decoder emits `FeatureOperation::Thread` and charges `feature.thread-assumed`. All observed direction objects hold `29.0`, and no consistent pitch offset holds across all observed objects.
 
 **Need.** Save paired parts changing only thread pitch, left/right hand, physical vs cosmetic thread, and thread direction. Compare the `JMThreadFunction` slots and `CLSID_JMHolePropData` tail.
+
+### DR-9981. User coordinate system construction constraints
+
+**Question.** Which rules apply the relative rotation, translation, mode, and parent slots of a listed `CLSID_JMCoordinateSystem`?
+
+**Known.** Section 8.2 states the stored right-handed orthonormal world transform at offset 1727 and the scalar and parent target slots after `JMCoordinateSystemAssocFunction\0`. Only two design groups in the observed documents contain listed user coordinate systems. The decoder states `DatumElement::Frame` at the stored world frame, retains the parent, angles, offsets, and mode as native options, and charges `feature.csys-construction-assumed`.
+
+**Need.** Save user coordinate systems parented to a base plane, a rotated coordinate system, and a model feature, changing one angle, translation, or mode value per copy. Compare the transform and scalar slots against the parent placement.
