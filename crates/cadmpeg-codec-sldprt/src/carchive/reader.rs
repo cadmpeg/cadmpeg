@@ -733,6 +733,8 @@ pub(crate) enum WalkedEntity {
     /// A point of the sketch whose feature has the number `sketch`, and the model position, in
     /// metres, that the reference stores after its handle block.
     SketchPoint { sketch: u32, held: Option<[f64; 3]> },
+    /// The sketch whose feature has this number.
+    Sketch(u32),
 }
 
 /// The classes of the components that a [`WalkedEntity`] states.
@@ -748,6 +750,8 @@ const ENTITY_CLASSES: &[&str] = &[
 ];
 /// The classes of a component that names a body.
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
+/// The class of a component that names a sketch or another curve feature.
+const PROFILE_CLASS: &str = "moCompProfile_c";
 /// The class of a component that names an entity of a sketch.
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
@@ -2238,6 +2242,11 @@ impl<'b> Reader<'b> {
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
+        if &*class == PROFILE_CLASS {
+            let feature = value.get("fid").as_int();
+            let feature = feature.and_then(|feature| u32::try_from(feature).ok());
+            self.entities.insert(at, feature.map(WalkedEntity::Sketch));
+        }
         let retained = retained_value_bytes(&value)?;
         self.ctx
             .retain_bytes(retained, "retain SLDPRT CArchive object value")
@@ -2277,6 +2286,11 @@ impl<'b> Reader<'b> {
             _ => {}
         }
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
+    }
+
+    /// What the component whose tag stands at `at` names.
+    pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {
+        self.entities.get(&at).cloned().flatten()
     }
 
     /// Keep that the sketch entity component being read names a point of the sketch `feature`.

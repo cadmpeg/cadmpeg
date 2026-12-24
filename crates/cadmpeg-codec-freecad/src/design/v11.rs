@@ -53,6 +53,7 @@ use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord
 use crate::product::{ProductNodes, UnresolvedLink};
 
 mod bindings;
+mod build_order;
 mod component_mirror;
 mod component_pattern;
 mod joints;
@@ -851,7 +852,7 @@ pub(super) struct History<'a> {
     contained: BTreeSet<FeatureId>,
 }
 
-/// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
+/// A `PartDesign::Body`: its members in the order it builds them and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
     pub(super) members: Vec<FeatureId>,
@@ -860,6 +861,7 @@ pub(super) struct BodyHistory<'a> {
 
 impl<'a> History<'a> {
     pub(super) fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
+        let build_order = build_order::BuildOrder::of(read);
         let mut ordered = read.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
         let mut features = BTreeMap::new();
@@ -883,7 +885,7 @@ impl<'a> History<'a> {
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                members,
+                members: build_order.members(&feature.id, &members, tip.as_ref()),
                 tip,
             });
         }

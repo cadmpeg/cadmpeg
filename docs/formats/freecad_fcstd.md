@@ -1365,7 +1365,15 @@ Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
-Every object in the Body membership list has a feature in list order. An unread class, including
+Every object in the Body membership list has a feature. The features are in list order, except a
+sketch or a datum (`PartDesign::Plane`, `Line`, `Point`, or `CoordinateSystem`) that the list puts
+after a member that depends on it. FreeCAD recomputes objects in dependency order, not in list
+order: a pad that ends at a datum plane is built after that plane, also where the list puts the
+plane last. Such a sketch or datum is before the first member that depends on it, together with each
+later sketch and datum that it depends on. It keeps its list position where it is the `Tip`, and
+where it depends on the result of the Body or on a solid member that is not built before that
+place; a selection of it by an earlier member is then unread. Solid members keep their list order.
+An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
@@ -1465,6 +1473,14 @@ Index `4` is the deprecated two-length marker and is not a current termination f
 `SideType` is present. A selected present carrier with another runtime type, without exactly one
 direct `Integer`, or with a non-integer, negative, duplicate, nested, or unsupported index does
 not select a neutral operation; the affected operation remains native.
+An `UpToFace`, `UpToShape`, or revolution `UpToFace` link that picks one whole plane (a datum, datum-frame, or
+origin plane) is an end at that plane (`ToPlane`); any other link is an end at geometry. A non-zero
+`Offset` or `Offset2` moves the end along the direction of its side, so an end at a plane is an `Offset` from the plane
+by the property times the cosine between that direction and the normal of the plane. The property itself is that
+distance only where the plane faces along or against the direction; elsewhere the distance is a stated number and a
+loss names the property that no longer drives it. A plane that holds the direction gives no such end, and a loss names
+its offset. `corpus/freecad_fcstd/fixtures/end_offset.FCStd` stores both properties with planes that face each way and
+`Offset` with a plane tilted by 45 degrees.
 Pad and Pocket also persist the boolean carriers `Midplane`, `UseCustomVector`, `AlongSketchNormal`, `Reversed`, and
 `AllowMultiFace`. Their direct values are `Bool` `false` and `true`, and their absent defaults are respectively
 `false`, `false`, `true`, `false`, and `false`. `Midplane=true` selects a symmetric extent and takes precedence over
