@@ -20,19 +20,19 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-01. Wrapper record meaning
 
-**Question.** What do the `u32` of the `I` record and the flag byte of the `B` record mean? Which other wrapper tags occur?
+**Question.** What do the `u32` bits of the `I` record (including `0x8000` in `0x8004`) and non-zero values of the `B` precision byte or flag byte mean? Which other wrapper tags occur?
 
-**Known.** `edrawings.md` §2.1 gives the layout. Both samples hold 4 and 0. The reader accepts only the tags `I`, `B`, and `Z`. Both samples hold the order `I`, `B`, `Z`, and the reader accepts any order of `I` and `B`. The comment line of both samples is 15 bytes, and the zlib stream starts at offset 47.
+**Known.** `edrawings.md` §2.1 gives the layout. The `I` record carries `0`, `4`, or `0x8004` (`32772`). Stream version `20.90` prepends a zero precision byte before the flag byte of `B`. The reader accepts `I`, `B`, `b`, and `Z` in any order before `Z`.
 
-**Need.** We must know whether a file with another value or another tag changes how we read the model stream.
+**Need.** We must know whether another `I` value, a non-zero precision byte, or another wrapper tag changes how we read the model stream.
 
-### EDR-02. Bounds unit and frame
+### EDR-02. Bounds frame and unit label
 
-**Question.** In which frame are the bounds of the `B` record when a model stream holds multiple drawing views or an exchange-writer unit?
+**Question.** In which frame are the bounds of the `B` record stored when a model stream holds transformed assemblies, multiple drawing views, or an exchange-writer unit?
 
-**Known.** Standard writers store model coordinates and `massprops` in metres; exchange-based writers store the authored unit and declare it in `model_units=` (`edrawings.md` §3.8).
+**Known.** Standard writers store model coordinates and `massprops` in metres; exchange-based writers store the authored unit and declare it in `model_units=` (`edrawings.md` §3.8). The six values of `B` flag `0` form a min/max box matching the coordinate unit of the model stream vertices.
 
-**Need.** We must compare the `B` record bounds directly with decoded geometry across all writers.
+**Need.** We must confirm whether the bounds lie in the world frame for transformed assemblies across all writers and compare them directly with decoded geometry.
 
 ### EDR-03. Records with unknown meaning
 **Question.** What do these fields mean: the shell flag bits `0x02` and `0x04`, shell attribute `28` (`f32` tuples of width `2` and `5` in `20.90` shells), visibility mask bit `26` (`0x04000000`), the flag byte of the `&` record, the symbol codes of `@`, and the fields inside the application-data header block, the camera, and the texture matrix?
@@ -43,11 +43,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-04. Other stream versions
 
-**Question.** Which stream versions other than `19.10`, `19.00`, and `18.00` occur, and do they change the wrapper or the model stream?
+**Question.** Which stream versions other than `18.00`, `19.00`, `19.10`, and `20.90` occur, and do they change the wrapper or the model stream?
 
-**Known.** `edrawings.md` §2.2 maps `19.10`, `19.00`, and `18.00` to admitted dialects. Version `20.90` also occurs and inserts a zero precision byte after selected record opcodes (§3.1); the walker uses the `(major, minor)` pair of every stream, while `classify` still reports versions outside `19.10`, `19.00`, and `18.00` as `edrawings/source.dialect-unverified`.
+**Known.** `edrawings.md` §2.2 maps `18.00`, `19.00`, `19.10`, and `20.90` to admitted dialects. The record walker uses the `(major, minor)` pair of every stream (version `20.90` inserts a zero precision byte after selected opcodes, §3.1). Versions `7.00`, `8.05`, `10.02`, `12.00`, `12.15`, `13.05`, `14.50`, `16.10`, `17.85`, `21.00`, and `21.15` have not been verified here and remain on `edrawings:unknown`, reported as `edrawings/source.dialect-unverified`.
 
-**Need.** We must know whether additional dialect rows and wrapper rules are needed for `20.90` and other versions.
+**Need.** We must verify representative streams of each remaining version before adding dialect rows and record rules for them.
 
 ### EDR-05. Tail byte
 
@@ -59,11 +59,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-06. Auxiliary members
 
-**Question.** What are the grammars of `scene.xml`, `materials.xml`, `FileProperties.xml`, and `OLE`, and how do they relate to the model stream?
+**Question.** What are the child elements of `CustomProperties` and `ConfigSpecificProperties` in `FileProperties.xml`, and how do `scene.xml` lighting and `materials.xml` entries map onto the model stream?
 
-**Known.** `edrawings.md` §1.2 names the members. The codec lists them and does not read them. Both samples use the DEFLATE method for every member. The member order of both samples is `eModel`, `preview.jpg`, `OLE`, `materials.xml` (assembly), `scene.xml`, `FileProperties.xml` (assembly), so a part has four members and an assembly has six. The `OLE` member holds `38 4a 00 00` and eight zero bytes.
+**Known.** `edrawings.md` §1.2 documents the verified layouts of `OLE`, `scene.xml`, `materials.xml`, `attachments.xml`, `Attachments.zip`, `AttachmentPreviews`, `*.markup`, and the outer elements of `FileProperties.xml` (`FileProperties`, `Entity`, empty `CustomProperties`, and empty `ConfigSpecificProperties`). The `OLE` member holds a little-endian `u32` equal to `(year - 2007) * 1000` followed by eight zero bytes.
 
-**Need.** We must know them to transfer materials, document properties, and lighting.
+**Need.** Save a part or assembly with populated custom and configuration-specific properties to establish the entry child elements of `FileProperties.xml`, and verify how `materials.xml` and `scene.xml` override or supplement HSF attributes.
 
 ## 2. Model stream
 ### EDR-08. Exact geometry and annotations
@@ -80,12 +80,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must verify whether other writers require unit-assumption checks.
 
-### EDR-11. Header length accounting and trailer revision
-**Question.** Why does the declared length of the first `[` block fall short of the computed payload length?
+### EDR-11. Header opaque fields and unverified revisions
 
-**Known.** `edrawings.md` §3.4 gives the exact field walk and conditional accounting: `1` byte short with a non-empty include path (`0` at revision `17`), `2` bytes short with an empty include path, and `3` bytes shorter still in some streams with `flag0 = 1` and a non-empty include path. The trailer carries `be` and the same 32-bit revision integer, with either a zero tail or DIB bitmaps.
+**Question.** What do the opaque byte blocks and 48-byte tail of the `[` `0xBE` header block hold, why does its declared length differ from the payload bytes, and what tail layout do revisions below `44` use?
 
-**Need.** We must know the origin of the deficit to verify whether another flag combination can produce a different difference.
+**Known.** `edrawings.md` §3.4 gives the verified field layout for revisions `44` and later, whose end follows directly from the fields and the closing `]`. Revisions below `44` (such as `17`, `22`, and `26`) have no verified sample here and fall back to the general bracket rule while keeping writer release, build string, and revision.
+
+**Need.** Save files from writers that emit revisions below `44` or inspect the opaque header fields to settle their exact layouts.
 
 ### EDR-13. Colour precedence and face colours
 **Question.** Which colour wins when a part, a sub-segment, and a body each hold a material? Which faces does a sub-segment colour cover?
@@ -94,12 +95,12 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must give the faces and the occurrences their colours.
 
-### EDR-15. Unexercised length forms
-**Question.** Does a text record (`x`) with the `0xfe` 16-bit length form occur in `18.00` streams?
+### EDR-15. Text object long length
+**Question.** Does a text record (`x`) with the `0xfe` 16-bit length form occur in older stream versions?
 
-**Known.** Shell face lists accept 8-, 16-, and 32-bit widths; `255` and `256` vertices occur with 8-bit indices, `254` and `256` also occur with 16-bit indices, and shells from `257` vertices use 16-bit or 32-bit indices.
+**Known.** `edrawings.md` §3.6 gives the settled face-list width rule (8-, 16-, and 32-bit widths) and §3.3 frames the `0xfe` 16-bit length form of `x` text records.
 
-**Need.** We must confirm the long text length form across older stream versions.
+**Need.** Save a file with a text object longer than 253 bytes in an `18.00` stream, and inspect the length prefix bytes of the `x` record.
 
 ### EDR-18. Poly-polyline and annotation semantics
 **Question.** How do the axis-mode flags and coordinate arrays of `0x10` poly-polyline records and the other primitive records map to 2D drawing and annotation entities?
@@ -115,10 +116,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must know whether the source of a body with a missing planar face has the face. We must know whether a viewer joins the sheet bodies of one part that share their boundary. We must know a rule that keeps the geometry of micrometre-sized bodies without a separate weld per body.
 
-### EDR-4065. Unmapped node user options and `configname` text slot
+### EDR-20. Unmapped node user options and `configname` text slot
 
 **Question.** What do the `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
 
 **Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. The structure extractor ignores `showbits0`, `componentdescription`, `defaulttransmission`, and the `configname` slot.
 
 **Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` settings, one change per save. Compare the node user-option records and `configname` text slots.
+
+### EDR-21. Unobserved surface mesh encodings
+
+**Question.** Which eDrawings writers or versions emit quantized shell points, connectivity-compressed shell streams, signed face lists (fans or holes), polygons with more than three corners, or vertex normal compression schemes other than raw `f32` triples (scheme 0) and quantized polar `(theta, phi)` pairs (scheme 7)?
+
+**Known.** `edrawings.md` §3.6 defines raw `f32` points, unsigned 8-, 16-, and 32-bit triangle-strip face lists, raw `f32` normals (scheme 0), and quantized polar normals (scheme 7). The decoder refuses quantized points and connectivity streams with `record.undecoded` errors that name the form. When a shell has an unsupported normal encoding or a malformed normal array, the decoder keeps its points and triangles, discards stored normals for the body, and reports a loss.
+
+**Need.** Save a part or assembly with a writer that emits one of those encodings, and inspect the shell header flags, point compression fields, face-list encoding, and normal attribute header.

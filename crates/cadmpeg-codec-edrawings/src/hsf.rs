@@ -9,6 +9,7 @@
 //! meshes only, so every body is a faceted B-rep.
 
 mod emit;
+mod mesh_decode;
 mod shape;
 mod structure;
 mod tree;
@@ -72,7 +73,11 @@ pub(crate) fn decode_body(
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Result<bool, (Cause, CodecError)>, CodecError> {
     let tree = SegmentTree::collect(body, grammar);
-    let structure = Structure::from_tree(&tree);
+    let header_configuration = crate::header::parse(body)
+        .ok()
+        .and_then(|parsed| parsed.header)
+        .and_then(|header| header.configuration);
+    let structure = Structure::from_tree_with_header_config(&tree, header_configuration.as_deref());
     let saved_losses = losses.len();
     let saved_given_up = given_up.len();
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();
@@ -127,6 +132,12 @@ pub(crate) fn decode_body(
         losses.push(EdrawingsLossCode::AnnotationNotTransferred.note(format!(
             "{annotation_objects} geometry and image side objects, the 2D annotation of the model, were read and not \
              transferred (EDR-18)"
+        )));
+    }
+    if let Some((offset, reason)) = tree.unparsed_trailer {
+        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
+            "the trailing user-data block at byte {offset} was not parsed ({reason}); earlier \
+             records were kept"
         )));
     }
     let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;

@@ -28,12 +28,15 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpPart, GivenUpRecord};
 
 use super::shape::{append_shell, MeshData};
@@ -50,6 +53,8 @@ const RETAIN_MESH: &str = "edrawings_mesh";
 const ADMIT_ENTITIES: &str = "edrawings_entity";
 /// Bytes one retained position takes.
 const POSITION_BYTES: u64 = 24;
+/// Bytes one retained normal takes.
+const NORMAL_BYTES: u64 = 24;
 /// Bytes one retained triangle takes.
 const TRIANGLE_BYTES: u64 = 12;
 /// Most shell failures a loss message lists.
@@ -423,6 +428,83 @@ fn appearance_losses(structure: &Structure, built: &[usize], losses: &mut Vec<Lo
     }
 }
 
+/// Computes area-weighted unit vertex normals for triangles with no stored normals.
+fn compute_vertex_normals(positions: &[[f64; 3]], triangles: &[[u32; 3]]) -> Vec<[f64; 3]> {
+    let mut accum = vec![[0.0_f64; 3]; positions.len()];
+    for &[a, b, c] in triangles {
+        let (Ok(ia), Ok(ib), Ok(ic)) = (usize::try_from(a), usize::try_from(b), usize::try_from(c))
+        else {
+            continue;
+        };
+        let (Some(&pa), Some(&pb), Some(&pc)) =
+            (positions.get(ia), positions.get(ib), positions.get(ic))
+        else {
+            continue;
+        };
+        let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+        let ac = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+        let cross = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        for idx in [ia, ib, ic] {
+            if let Some(slot) = accum.get_mut(idx) {
+                slot[0] += cross[0];
+                slot[1] += cross[1];
+                slot[2] += cross[2];
+            }
+        }
+    }
+    accum
+        .into_iter()
+        .map(|[x, y, z]| {
+            let len = (x * x + y * y + z * z).sqrt();
+            if len.is_finite() && len > 0.0 {
+                [x / len, y / len, z / len]
+            } else {
+                [0.0, 0.0, 1.0]
+            }
+        })
+        .collect()
+}
+
+/// Builds a display [`Tessellation`] for `body`, preserving stored vertex
+/// normals from `mesh.normals` and computing normals only when none are stored.
+fn build_tessellation(scope: &str, body: &BodyId, mesh: &MeshData) -> Option<Tessellation> {
+    if mesh.positions.is_empty() || mesh.triangles.is_empty() {
+        return None;
+    }
+    let positions: Vec<FinitePoint3> = mesh
+        .positions
+        .iter()
+        .map(|&[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)))
+        .collect::<Option<Vec<_>>>()?;
+    let raw_normals;
+    let normals_slice: &[[f64; 3]] = match mesh.normals.as_deref() {
+        Some(stored) if stored.len() == mesh.positions.len() => stored,
+        _ => {
+            raw_normals = compute_vertex_normals(&mesh.positions, &mesh.triangles);
+            &raw_normals
+        }
+    };
+    let normals: Vec<FiniteVector3> = normals_slice
+        .iter()
+        .map(|&[x, y, z]| FiniteVector3::new(Vector3::new(x, y, z)))
+        .collect::<Option<Vec<_>>>()?;
+    let lanes =
+        TessellationMesh::from_checked_list_lanes(positions, mesh.triangles.clone(), Some(normals))
+            .ok()?;
+    Tessellation::from_parts(crate::ids::tessellation(scope), lanes, Vec::new())
+        .ok()
+        .map(|tessellation| {
+            tessellation.with_of(Meshed::Body {
+                body: body.clone(),
+                faces: Vec::new(),
+            })
+        })
+}
+
 /// The id of the body built under `scope`.
 fn body_id(scope: &str) -> BodyId {
     BodyId::compose(
@@ -668,6 +750,9 @@ pub(super) fn emit(
     let mut totals = Totals::default();
     let mut shell_failures: Vec<String> = Vec::new();
     let mut shell_failure_count = 0_usize;
+    let mut dropped_normal_shells = 0_usize;
+    let mut dropped_normal_bodies: Vec<String> = Vec::new();
+    let mut dropped_normal_reasons: BTreeSet<&'static str> = BTreeSet::new();
     let mut shell_parts: BTreeMap<u32, Option<UnknownId>> = BTreeMap::new();
     let shell_code = EdrawingsLossCode::ModelShellInvalid.kind();
     let mut admitted = u64_from_index(ir.entity_count());
@@ -732,8 +817,15 @@ pub(super) fn emit(
                 }
             }
         }
+        if mesh.dropped_normal_shells > 0 {
+            dropped_normal_shells += mesh.dropped_normal_shells;
+            dropped_normal_bodies.push(name.clone());
+            if let Some(error) = mesh.dropped_normals_error {
+                dropped_normal_reasons.insert(error.text());
+            }
+        }
         ctx.retain_bytes(
-            u64_from_index(mesh.positions.len()) * POSITION_BYTES
+            u64_from_index(mesh.positions.len()) * (POSITION_BYTES + NORMAL_BYTES)
                 + u64_from_index(mesh.triangles.len()) * TRIANGLE_BYTES,
             RETAIN_MESH,
         )?;
@@ -770,6 +862,9 @@ pub(super) fn emit(
                     totals.open_bodies.push(name.clone());
                     totals.open_edges += summary.open_edges + summary.non_manifold_edges;
                 }
+                if let Some(tessellation) = build_tessellation(scope, &summary.body, &mesh) {
+                    ir.model.tessellations.push(tessellation);
+                }
                 built.push(Some(Built { id: summary.body }));
             }
             Err(error) => {
@@ -802,6 +897,16 @@ pub(super) fn emit(
             "{shell_failure_count} shells that the store does not hold were left out of their \
              bodies: {}",
             lead(&shell_failures)
+        )));
+    }
+    if dropped_normal_shells > 0 {
+        let reasons: Vec<&str> = dropped_normal_reasons.into_iter().collect();
+        losses.push(EdrawingsLossCode::ModelShellInvalid.note(format!(
+            "{dropped_normal_shells} shells of {} bodies had unusable vertex normals ({}); their \
+             points and triangles were kept without stored normals: {}",
+            dropped_normal_bodies.len(),
+            reasons.join(", "),
+            lead(&dropped_normal_bodies)
         )));
     }
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();

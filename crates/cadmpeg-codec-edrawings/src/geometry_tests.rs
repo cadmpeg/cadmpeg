@@ -1431,3 +1431,148 @@ fn missing_model_units_on_hefiletype_stream_charges_loss() {
     let (_, high) = bounds(result.ir());
     assert!((high[0] - 10.0).abs() < 1e-4, "high={high:?}");
 }
+
+#[test]
+fn tessellation_preserves_stored_normals_and_computes_when_absent() {
+    use cadmpeg_ir::tessellation::TessellationMesh;
+
+    // Without stored normals, compute outward unit normals on the cube.
+    let without = decode(&part_package(&cube_part().stream()));
+    let ir = without.ir();
+    assert_eq!(ir.model.tessellations.len(), 1);
+    let TessellationMesh::ShadedList { vertices, .. } = ir.model.tessellations[0].mesh() else {
+        panic!("expected shaded_list mesh");
+    };
+    assert_eq!(vertices.len(), 24);
+    for v in vertices {
+        let n = v.normal.get();
+        let len = (n.x * n.x + n.y * n.y + n.z * n.z).sqrt();
+        assert!((len - 1.0).abs() < 1e-6, "len={len}");
+    }
+
+    // With stored raw normals (attribute opcode 17, scheme 0), keep them verbatim.
+    let mut s = crate::test_support::hsf::Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .open("/include library/shared/body0")
+        .open("body0sub0");
+    let mut slot = 0_u32;
+    let stored_normal = [0.0_f32, 0.0_f32, 1.0_f32];
+    for item in box_shells([0.01; 3]) {
+        if let Item::Shell { points, strips } = item {
+            let mut raw = vec![b'S', 0x0e];
+            raw.extend_from_slice(&slot.to_le_bytes());
+            raw.push(0);
+            raw.extend_from_slice(&u32::try_from(points.len()).unwrap().to_le_bytes());
+            for p in &points {
+                for c in p {
+                    raw.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            let mut list = vec![8_u8];
+            for strip in &strips {
+                list.push(u8::try_from(strip.len()).unwrap());
+                for &idx in strip {
+                    list.push(u8::try_from(idx).unwrap());
+                }
+            }
+            raw.push(1);
+            raw.extend_from_slice(&u32::try_from(list.len()).unwrap().to_le_bytes());
+            raw.extend_from_slice(&list);
+            raw.push(17);
+            for _ in &points {
+                for c in stored_normal {
+                    raw.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            raw.push(0);
+            s.shell_placeholder().slot().raw(&raw);
+            slot += 1;
+        }
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let with = decode(&part_package(s.bytes()));
+    let ir = with.ir();
+    assert_eq!(ir.model.tessellations.len(), 1);
+    let TessellationMesh::ShadedList { vertices, .. } = ir.model.tessellations[0].mesh() else {
+        panic!("expected shaded_list mesh");
+    };
+    for v in vertices {
+        let n = v.normal.get();
+        assert_eq!([n.x, n.y, n.z], [0.0, 0.0, 1.0]);
+    }
+}
+
+#[test]
+fn an_unknown_header_revision_still_decodes_the_body() {
+    let base = cube_part().stream();
+    let tail_start = crate::header::parse(cadmpeg_core::decode::View::over_retained(&base))
+        .unwrap()
+        .consumed;
+    let mut payload = vec![0xbe];
+    for text in [b"2010-01.00".as_slice(), b"SWeModels-18.0", b"", b""] {
+        payload.push(u8::try_from(text.len()).unwrap());
+        payload.extend_from_slice(text);
+    }
+    payload.push(0);
+    payload.extend_from_slice(&[0_u8; 64]);
+    payload.extend_from_slice(&26_u32.to_le_bytes());
+    payload.extend_from_slice(&[0_u8; 12]);
+    let mut stream = vec![b'['];
+    stream.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+    stream.extend_from_slice(&payload);
+    stream.push(b']');
+    stream.extend_from_slice(&base[tail_start..]);
+
+    let result = decode(&part_package(&stream));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(
+        ir.source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("hsf_revision")
+            .map(String::as_str),
+        Some("26")
+    );
+}
+
+#[test]
+fn an_unusual_trailer_still_decodes_the_body() {
+    let base = cube_part().stream();
+    let trailer_at = base
+        .windows(6)
+        .rposition(|window| window == b"[\x09\x00\x00\x00\xbe")
+        .unwrap();
+    let mut stream = base[..trailer_at].to_vec();
+    // Declared length 9 with a non-zero reserved word fails the bitmap trailer check.
+    stream.extend_from_slice(b"[\x09\x00\x00\x00\xbe\x33\x00\x00\x00\x01\x00\x00\x00\x00]z");
+
+    let result = decode(&part_package(&stream));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    let note = note_of(&result, EdrawingsLossCode::StreamTrailingBytes);
+    assert!(
+        note.message.contains("trailing user-data block"),
+        "{}",
+        note.message
+    );
+}

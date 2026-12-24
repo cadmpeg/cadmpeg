@@ -297,6 +297,8 @@ pub(super) struct SegmentTree<'a> {
     pub(super) records: usize,
     /// The error that stopped the walk early, if the stream was only read in part.
     pub(super) stop: Option<WalkError>,
+    /// Trailing user-data block that could not be parsed; earlier records were kept.
+    pub(super) unparsed_trailer: Option<(usize, &'static str)>,
 }
 
 /// Decodes Latin-1 bytes into text.
@@ -419,6 +421,7 @@ impl<'a> SegmentTree<'a> {
                 duplicate_objects: Vec::new(),
                 records: 0,
                 stop: None,
+                unparsed_trailer: None,
             },
             stack: vec![Frame::Segment(SegmentId(0))],
             next_slot: 0,
@@ -436,6 +439,10 @@ impl<'a> SegmentTree<'a> {
                 }
             };
             if matches!(record, Record::End) {
+                break;
+            }
+            if let Record::UnparsedTrailer { offset, reason } = record {
+                builder.tree.unparsed_trailer = Some((offset, reason));
                 break;
             }
             let span = Span {
@@ -914,7 +921,7 @@ impl<'a> TreeBuilder<'a> {
             Record::CloseGeometryAttributes => {
                 self.push_record(RecordKind::CloseGeometryAttributes, span);
             }
-            Record::End => {}
+            Record::End | Record::UnparsedTrailer { .. } => {}
         }
         if !preserve_slot
             && !matches!(

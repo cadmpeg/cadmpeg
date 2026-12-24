@@ -178,7 +178,7 @@ fn bad_shells_report_their_reason() {
         ..
     }) = tree.objects.get_mut(&5)
     {
-        stored.shell.faces = super::Faces::List {
+        stored.shell.faces = crate::hsf::walk::Faces::List {
             width: 8,
             values: &[5, 0, 1],
         };

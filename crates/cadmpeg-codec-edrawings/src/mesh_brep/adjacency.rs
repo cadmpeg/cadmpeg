@@ -7,9 +7,12 @@ use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
 use cadmpeg_ir::math::array::cross;
 
 /// Twin table and edge statistics.
+#[derive(Clone)]
 pub(super) struct Adjacency {
     /// Opposite half-edge of a manifold, oppositely oriented pair.
     pub(super) twin: Vec<Option<usize>>,
+    /// Half-edges whose undirected edge is used by exactly one triangle.
+    pub(super) open_he: Vec<usize>,
     /// Undirected edges used by exactly one triangle.
     pub(super) open_edges: usize,
     /// Undirected edges used by more than two triangles or by a pair with
@@ -23,40 +26,82 @@ pub(super) fn build(tris: &[[usize; 3]]) -> Result<Adjacency, MeshBrepError> {
     let half_edges = tris.len() * 3;
     let from = |he: usize| corner(tris.slot(he / 3)?, he % 3);
     let to = |he: usize| corner(tris.slot(he / 3)?, (he % 3 + 1) % 3);
-    let mut entries: Vec<(usize, usize, usize)> = Vec::with_capacity(half_edges);
+    let mut max_lo = 0_usize;
+    for tri in tris {
+        for k in 0..3 {
+            let (a, b) = (corner(tri, k)?, corner(tri, (k + 1) % 3)?);
+            max_lo = max_lo.max(a.min(b));
+        }
+    }
+    let buckets = max_lo
+        .checked_add(1)
+        .ok_or(MeshBrepError::Internal("vertex bucket overflow"))?;
+    let mut counts: Vec<usize> = (0..buckets).map(|_| 0).collect();
+    for he in 0..half_edges {
+        let lo = from(he)?.min(to(he)?);
+        *counts.slot_mut(lo)? += 1;
+    }
+    let mut offsets = Vec::with_capacity(buckets + 1);
+    let mut total = 0_usize;
+    for &c in &counts {
+        offsets.push(total);
+        total += c;
+    }
+    offsets.push(total);
+    let mut write_at = offsets[..buckets].to_vec();
+    let mut entries: Vec<(usize, usize)> = (0..half_edges).map(|_| (0, 0)).collect();
     for he in 0..half_edges {
         let (a, b) = (from(he)?, to(he)?);
-        entries.push((a.min(b), a.max(b), he));
+        let (lo, hi) = (a.min(b), a.max(b));
+        let pos = write_at.slot_mut(lo)?;
+        *entries.slot_mut(*pos)? = (hi, he);
+        *pos += 1;
     }
-    entries.sort_unstable();
     let mut adjacency = Adjacency {
         twin: (0..half_edges).map(|_| None).collect::<Vec<_>>(),
+        open_he: Vec::new(),
         open_edges: 0,
         non_manifold_edges: 0,
     };
-    let mut start = 0;
-    while start < entries.len() {
-        let key = entries.get(start).map(|&(lo, hi, _)| (lo, hi));
-        let mut end = start + 1;
-        while entries.get(end).map(|&(lo, hi, _)| (lo, hi)) == key {
-            end += 1;
+    for lo in 0..buckets {
+        let start = *offsets.slot(lo)?;
+        let end = *offsets.slot(lo + 1)?;
+        if start == end {
+            continue;
         }
-        let group = entries
-            .get(start..end)
-            .ok_or(MeshBrepError::Internal("edge group"))?;
-        match group {
-            [_] => adjacency.open_edges += 1,
-            [(_, _, first), (_, _, second)] => {
-                if from(*first)? == to(*second)? {
-                    *adjacency.twin.slot_mut(*first)? = Some(*second);
-                    *adjacency.twin.slot_mut(*second)? = Some(*first);
-                } else {
-                    adjacency.non_manifold_edges += 1;
-                }
+        let slice = entries
+            .get_mut(start..end)
+            .ok_or(MeshBrepError::Internal("bucket slice"))?;
+        if slice.len() > 1 {
+            slice.sort_unstable();
+        }
+        let mut cursor = 0;
+        while cursor < slice.len() {
+            let hi = slice.slot(cursor)?.0;
+            let mut group_end = cursor + 1;
+            while slice.get(group_end).is_some_and(|&(h, _)| h == hi) {
+                group_end += 1;
             }
-            _ => adjacency.non_manifold_edges += 1,
+            let group = slice
+                .get(cursor..group_end)
+                .ok_or(MeshBrepError::Internal("edge group"))?;
+            match group {
+                [(_, he)] => {
+                    adjacency.open_edges += 1;
+                    adjacency.open_he.push(*he);
+                }
+                [(_, first), (_, second)] => {
+                    if from(*first)? == to(*second)? {
+                        *adjacency.twin.slot_mut(*first)? = Some(*second);
+                        *adjacency.twin.slot_mut(*second)? = Some(*first);
+                    } else {
+                        adjacency.non_manifold_edges += 1;
+                    }
+                }
+                _ => adjacency.non_manifold_edges += 1,
+            }
+            cursor = group_end;
         }
-        start = end;
     }
     Ok(adjacency)
 }
@@ -69,9 +114,12 @@ pub(super) fn build(tris: &[[usize; 3]]) -> Result<Adjacency, MeshBrepError> {
 /// faces that bound each wedge of material become twins. Returns the number of
 /// edges paired. An edge with a direction imbalance, equal angles, or two
 /// consecutive triangles of the same direction stays unpaired.
+/// When `allow_coincident` is true, two opposite-direction triangles at the
+/// same angle may pair to restore alternating directions.
 pub(super) fn pair_around_edges(
     mesh: &Mesh,
     adjacency: &mut Adjacency,
+    allow_coincident: bool,
 ) -> Result<usize, MeshBrepError> {
     let mut entries: Vec<(usize, usize, usize)> = Vec::new();
     for (he, twin) in adjacency.twin.iter().enumerate() {
@@ -99,7 +147,7 @@ pub(super) fn pair_around_edges(
         if group.len() < 4 || group.len() % 2 != 0 {
             continue;
         }
-        let Some(order) = angular_order(mesh, lo, hi, group)? else {
+        let Some(order) = angular_order(mesh, lo, hi, group, allow_coincident)? else {
             continue;
         };
         for (i, &(he, forward)) in order.iter().enumerate() {
@@ -122,12 +170,14 @@ pub(super) fn pair_around_edges(
 
 /// The half-edges of one edge `lo..hi` with their direction flag, in
 /// increasing angle about the edge; `None` when they do not alternate in
-/// direction or two share an angle.
+/// direction or two share an angle (unless `allow_coincident` permits swapping
+/// a tied opposite-direction pair).
 fn angular_order(
     mesh: &Mesh,
     lo: usize,
     hi: usize,
     group: &[(usize, usize, usize)],
+    allow_coincident: bool,
 ) -> Result<Option<Vec<(usize, bool)>>, MeshBrepError> {
     let (p_lo, p_hi) = (*mesh.pos.slot(lo)?, *mesh.pos.slot(hi)?);
     let axis = sub(p_hi, p_lo);
@@ -174,18 +224,62 @@ fn angular_order(
         return Ok(None);
     }
     items.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    for (i, item) in items.iter().enumerate() {
-        let next = items
-            .get((i + 1) % items.len())
-            .ok_or(MeshBrepError::Internal("angular order"))?;
-        let gap = if i + 1 == items.len() {
-            next.0 - item.0 + std::f64::consts::TAU
-        } else {
-            next.0 - item.0
-        };
-        if gap < MIN_WEDGE_ANGLE_RAD || item.2 == next.2 {
-            return Ok(None);
+    let mut ordered = items;
+    if !allow_coincident {
+        for (i, item) in ordered.iter().enumerate() {
+            let next = ordered
+                .get((i + 1) % ordered.len())
+                .ok_or(MeshBrepError::Internal("angular order"))?;
+            let gap = if i + 1 == ordered.len() {
+                next.0 - item.0 + std::f64::consts::TAU
+            } else {
+                next.0 - item.0
+            };
+            if gap < MIN_WEDGE_ANGLE_RAD || item.2 == next.2 {
+                return Ok(None);
+            }
+        }
+        return Ok(Some(
+            ordered.into_iter().map(|(_, he, f)| (he, f)).collect(),
+        ));
+    }
+    // Coincident triangles at the same angle (a zero-gap seam or back-to-back
+    // face pair) can sit in either order after sorting by half-edge id. Swap a
+    // tied pair when doing so restores alternating directions around the edge.
+    if !ordered_alternates(&ordered) {
+        let n = ordered.len();
+        for start_i in 0..n {
+            let next_i = (start_i + 1) % n;
+            let prev_i = if start_i == 0 { n - 1 } else { start_i - 1 };
+            let (Some(a), Some(b), Some(prev)) = (
+                ordered.get(start_i).copied(),
+                ordered.get(next_i).copied(),
+                ordered.get(prev_i).copied(),
+            ) else {
+                continue;
+            };
+            let gap = if next_i == 0 {
+                b.0 - a.0 + std::f64::consts::TAU
+            } else {
+                b.0 - a.0
+            };
+            if gap.abs() < MIN_WEDGE_ANGLE_RAD && a.2 != b.2 && prev.2 == a.2 {
+                ordered.swap(start_i, next_i);
+            }
         }
     }
-    Ok(Some(items.into_iter().map(|(_, he, f)| (he, f)).collect()))
+    if !ordered_alternates(&ordered) {
+        return Ok(None);
+    }
+    Ok(Some(
+        ordered.into_iter().map(|(_, he, f)| (he, f)).collect(),
+    ))
+}
+
+fn ordered_alternates(items: &[(f64, usize, bool)]) -> bool {
+    items.iter().enumerate().all(|(i, item)| {
+        items
+            .get((i + 1) % items.len())
+            .is_some_and(|next| item.2 != next.2)
+    })
 }

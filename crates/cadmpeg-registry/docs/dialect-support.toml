@@ -1006,6 +1006,11 @@ read = "detected"
 write = "none"
 
 [[support]]
+dialect = "edrawings:hsf-20-90"
+read = "detected"
+write = "none"
+
+[[support]]
 dialect = "edrawings:unknown"
 read = "unclassified-recovered"
 write = "none"

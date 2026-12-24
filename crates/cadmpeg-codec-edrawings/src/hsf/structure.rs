@@ -342,6 +342,7 @@ enum Role {
 impl Structure {
     /// Extracts structural data from `tree` without consulting any external
     /// header configuration name.
+    #[cfg(test)]
     pub(super) fn from_tree(tree: &SegmentTree<'_>) -> Self {
         Self::from_tree_with_header_config(tree, None)
     }
@@ -349,7 +350,6 @@ impl Structure {
     /// Extracts structural data from `tree`, using `header_configuration`
     /// only as a fallback when visibility records on `configN` segments do not
     /// select a unique active configuration.
-    #[allow(dead_code)]
     pub(super) fn from_tree_with_header_config(
         tree: &SegmentTree<'_>,
         header_configuration: Option<&str>,

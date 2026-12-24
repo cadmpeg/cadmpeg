@@ -11,6 +11,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId};
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::tessellation::TessellationId;
 
 /// The product definition at `index`.
 pub(crate) fn definition(index: usize) -> ProductDefinitionId {
@@ -41,6 +42,14 @@ pub(crate) fn arrangement(segment: &str) -> Result<ArrangementId, CodecError> {
     let key = IdentityKey::encode_segment(segment);
     ArrangementId::mint(format!("edrawings:model:arrangement#{key}"))
         .map_err(|error| CodecError::malformed(format_args!("invalid arrangement id: {error}")))
+}
+
+/// The display mesh of the body built under `scope`.
+pub(crate) fn tessellation(scope: &str) -> TessellationId {
+    TessellationId::compose(
+        &cadmpeg_ir::identity_namespace!("edrawings", "model", "tessellation"),
+        IdentityKey::encode_segment(scope),
+    )
 }
 
 #[cfg(test)]

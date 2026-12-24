@@ -1,27 +1,44 @@
-# SolidWorks eDrawings package (`.eprt`, `.easm`): Format Specification
+# SolidWorks eDrawings package (`.eprt`, `.easm`, `.edrw`): Format Specification
 
 > **License:** This document is released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Attribute to the cadmpeg project.
 
-This specification covers the container of the eDrawings part (`.eprt`) and assembly (`.easm`) package, the wrapper around the model stream in its `eModel` member, and the model stream that the codec decodes. Unknown parts are in [`edrawings-open-items.md`](edrawings-open-items.md).
+This specification covers the container of the eDrawings part (`.eprt`), assembly (`.easm`), and drawing (`.edrw`) package, bare HSF model streams, the wrapper around the model stream in its `eModel` member, and the model stream that the codec decodes. Unknown parts are in [`edrawings-open-items.md`](edrawings-open-items.md).
 
 ## 1. Package
 
 ### 1.1 Container
 
-A package is a ZIP archive with the framing in [`zip.md`](zip.md). The first local member is `eModel`. Members use the DEFLATE method (8).
+A package is a ZIP archive with the framing in [`zip.md`](zip.md), or a bare HSF model stream (§2) outside a ZIP archive. The first local member of a package is `eModel`. Members use the stored (0) or DEFLATE (8) method.
+
+The optional 92-byte archive prefix precedes the ZIP archive:
+
+| Part | Size | Content |
+| ---- | ---- | ------- |
+| Magic | 7 bytes | `5b 01 00 00 00 be 0d`. |
+| Label | 13 bytes | ASCII `2008+ archive`. |
+| Padding | 68 bytes | Zero bytes. |
+| Sentinel | 4 bytes | `ff ff ff 7f` (`0x7fffffff` little-endian). |
+
+The layout table `docs/layouts/edrawings.toml` records these offsets as `archive_prefix`. In a prefixed archive, central directory and local header offsets are either relative to the start of the ZIP archive or relative to the start of the file. The codec derives the archive base from the central directory start and its declared offset, so it reads both forms.
+
+A ZIP central directory can list one member name more than once. When all declarations of a repeated name carry the same compression method, flags, CRC-32, declared sizes, and stored bytes, the codec keeps all declarations in inspection and reads the first declaration with no loss. When declarations of a repeated name differ, the codec reads the first declaration and reports `edrawings/container.duplicate-member`.
 
 ### 1.2 Members
 
 | Member name | Present in | Role |
 | ----------- | ---------- | ---- |
-| `eModel` | part, assembly | The model stream (§2). |
-| `preview.jpg` | part, assembly | JPEG preview image. |
-| `OLE` | part, assembly | 12 bytes: `38 4a 00 00` and eight zero bytes. |
-| `scene.xml` | part, assembly | XML `SceneData` root with environment and lighting. |
-| `materials.xml` | assembly | XML material table. |
-| `FileProperties.xml` | assembly | XML document properties. |
+| `eModel` | part, assembly, drawing | The model stream (§2). |
+| `preview.jpg`, `preview.png` | part, assembly, drawing | JPEG or PNG preview image (`preview-image`). |
+| `OLE` | part, assembly, drawing | 12 bytes: a little-endian `u32` equal to `(year - 2007) * 1000` for the release year of the writer (for example 5000 for 2012, 19000 for 2026), followed by eight zero bytes. |
+| `scene.xml` | part, assembly, drawing | XML `SceneData` root (`SceneDataVersion`) containing `Environment` (`IsSet`, `BGType`, `BGImageType`, `Color1`/`Color2`, `EnvMap`, `BGEnvMap`, `UpVector`), `Lighting` (`Ambient` with RGB, `Strength`, `DefaultGloss`, and `Lights` with `Light` elements carrying `Type`, `Ambient`, `Diffuse`, `Specular`, `Enabled`, `InModelSpace`, `Color`, `Direction`), and `Scene` (`IsSet`, `Walls`/`Wall`, `Floor`, `Corner1`..`Corner4`, `Normal`, `Tangent`, `Material`/`MaterialProps`, `RVAppearanceProps`, `TextureProps`, `FloorShadow`, `SelfShadow`, `FloorReflection`). |
+| `materials.xml` | part, assembly, drawing | XML `Materials` root (`MaterialsVersion`, `RealViewEnabled`) containing `Entity` elements (`name` attribute matching a body segment path). Each `Entity` holds `Material` with `MaterialProps` (`Ambient`, `Diffuse`, `Emission`, `Shininess`, `Specular`, `Transparency`) and optional `RVAppearanceProps` (`MaterialName`, `TextureMappingMode`, `FaceWidth`, `ColorForm`, `Reflectivity`, `ColorMix`, `SurfaceFinishShaderType`, `BumpTextureFilename`, `BumpStrength`, `DisplacementDistance`, `CustomBumpIsNormalMap`, `CustomBumpIsStencilMap`, `MaterialColor1`, `MaterialColor2`, `UDir`, `VDir`, `Center`) and optional `TextureProps` (`TextureAngle`, `TextureFilename`, `TextureMirrored`, `TextureRenderMode`, `TextureScale`, `TextureTrans`). |
+| `attachments.xml` | assembly | XML `Attachments` root (`AttachmentsVersion`, `AttachmentsArchivePath`) listing `Attachment` elements (`Type`, `File_Archive_Path`, `Configuration_Name`, `Preview_Image`). Mapped to `manifest`. |
+| `Attachments.zip` | assembly | Nested ZIP archive (which may also carry the 92-byte archive prefix) holding the files named by `attachments.xml`. Mapped to `nested-archive`. |
+| `AttachmentPreviews\<name>.jpg`, `.png` | assembly | Preview image of an attachment named by `attachments.xml` (forward or backward slash accepted). Mapped to `thumbnail`. |
+| `*.markup` | part, assembly, drawing | Review markup stream in HSF wrapper format. Mapped to `auxiliary`. |
+| `FileProperties.xml` | part, assembly | XML `FileProperties` root (`FilePropertiesVersion`) containing `Entity` elements (`PartName`, `Path`, `Visibility`) with `CustomProperties` (`PropCount`) and `ConfigSpecificProperties` (`ConfigCount`); entry child elements are unknown (open item EDR-06). Mapped to `properties`. |
 
-The codec compares member names byte for byte and requires only `eModel`. The order of the members has no meaning to the codec.
+The codec compares member names byte for byte except for the case-insensitive image extension of `AttachmentPreviews` entries, and requires only `eModel`. The order of the members has no meaning to the codec.
 
 ## 2. The `eModel` member
 
@@ -34,19 +51,20 @@ The member is one byte string in this order:
 | Comment line | 15 bytes | ASCII `;; HSF V<major>.<minor> ` and `0x0a`. |
 | `I` record | 5 bytes | Tag `0x49`, then a `u32` little-endian. |
 | `B` record | 26 bytes | Tag `0x42`, one flag byte, then six `f32` little-endian. |
+| `B` record (20.90 and later) | 27 bytes | Tag `0x42`, one precision byte, one flag byte, then six `f32` little-endian. |
 | `Z` record | to the end of the member | Tag `0x5a`, one zlib stream (§2.3), and the tail. |
 
-The six `f32` of the `B` record are the minimum corner `x y z` and the maximum corner `x y z` of a bounding box. The unit is not known (open item EDR-02). The flag byte and the `I` value have no known meaning (open item EDR-01).
+The `B` record (and the short `b` record, tag `0x62`) carries an optional precision byte on stream version `20.90` and later: `0` selects single-precision `f32` coordinates; any other value is unsupported and refused. The flag byte selects the representation: `0` holds six `f32` little-endian values, the minimum corner `x y z` and the maximum corner `x y z` of a bounding box; `1` holds four `f32` little-endian values. The bounds values use the same coordinate unit as the vertices of the model stream (open item EDR-02). The `I` record holds a `u32` (values `0`, `4`, and `0x8004` occur; open item EDR-01).
 
-Records follow in file order. Each starts with a tag byte, then the fields of that record, and the wrapper ends after the `Z` tag. A tag other than `I`, `B`, and `Z` is an error. A record occurs at most once. At most eight records precede the `Z` tag. The codec accepts any order of `I` and `B` and does not search for the `Z` tag. With the comment line, the `I` record, and the `B` record in this order, the zlib stream starts at offset 47 (15 + 5 + 26 + 1); the layout table `docs/layouts/edrawings.toml` gives the offsets.
+Records follow in file order. Each starts with a tag byte, then the fields of that record, and the wrapper ends after the `Z` tag. A tag other than `I`, `B`, `b`, and `Z` is an error. Each record occurs at most once. At most eight records precede the `Z` tag. The codec accepts any order of `I`, `B`, and `b` and does not search for the `Z` tag. With the comment line, the `I` record, and the `B` record in this order, the zlib stream starts at offset 47 (15 + 5 + 26 + 1) before version `20.90` and at offset 48 (15 + 5 + 27 + 1) at version `20.90` and later; the layout table `docs/layouts/edrawings.toml` gives the offsets.
 
 ### 2.2 Stream version
 
-The comment line states the HSF stream version. The codec maps the text `19.10` to the dialect `edrawings:hsf-19-10`, the text `18.00` to the dialect `edrawings:hsf-18-00`, and the text `19.00` to the dialect `edrawings:hsf-19-00`. Every other version text is `edrawings:unknown`, and its stream is read with the rules of `edrawings:hsf-19-10`. 
+The comment line states the HSF stream version. The codec maps the text `19.10` to the dialect `edrawings:hsf-19-10`, the text `18.00` to the dialect `edrawings:hsf-18-00`, the text `19.00` to the dialect `edrawings:hsf-19-00`, and the text `20.90` to the dialect `edrawings:hsf-20-90`. Every other version text is `edrawings:unknown`, and the record walker reads it with its declared `(major, minor)` version pair (defaulting to `19.10` if absent).
 
 ### 2.3 Zlib stream and tail
 
-The zlib stream starts at the first byte after the `Z` tag. The stream ends with the Adler-32 sum, and its end is found by inflating, not by a stored length. The bytes after the end of the stream are the tail. The decoder transfers no tail byte (open item EDR-05). A tail other than one zero byte is kept out of the model and reported as `edrawings/stream.trailing-bytes`.
+The zlib stream starts at the first byte after the `Z` tag. The stream ends with the Adler-32 sum, and its end is found by inflating, not by a stored length. If another `Z` tag immediately follows the end of a zlib stream, the codec inflates each consecutive `Z` block and concatenates the inflated bytes in order. The bytes after the end of the last zlib stream are the tail. The decoder transfers no tail byte (open item EDR-05). A tail other than one zero byte is kept out of the model and reported as `edrawings/stream.trailing-bytes`.
 
 The inflated bytes are the HOOPS Stream Format body. Its first byte is `5b`, the ASCII character `[`. Section 3 gives the layout of the body.
 
@@ -68,7 +86,7 @@ The model stream is the inflated body of the `eModel` member. It is a sequence o
 
 | Part | Content |
 | ---- | ------- |
-| Application header | `[`, declared `u32`, marker `0xbe`, structured header fields, `]` (§3.4). |
+| Application header | `[`, declared `u32`, marker `0xbe`, structured header fields, `]` (§3.4). The decoder writes writer release, build string, and revision integer into source attributes (`hsf_writer`, `hsf_build`, `hsf_revision`) when present. |
 | Camera / view | `}` (named view) or `>` (camera). |
 | Attributes and tree | User options, line styles, segments, and references (§3.5). |
 | Pause | One byte `0x01`. |
@@ -136,9 +154,9 @@ An opcode or flag with no rule stops the walk with the byte offset, opcode, and 
 
 ### 3.4 Application data blocks
 
-The first `[` block at offset 0 carries a declared `u32` length, marker `0xbe`, four `pstr` values, `flag0` (`0` or `1`), 64 bytes, a `u32` internal revision (`17`, `22`, `26`, `33`, `35`, `39`, `41`, or `43..=51`), `flag1` (`0` or `1`), 16 bytes, `include_path` (`pstr`), two blobs (`16` or `24`, then `16` bytes), configuration (`pstr`), 2 bytes, a semicolon-terminated revision history string whose last entry equals the revision integer, and (for revisions `22` and later) an option byte, a third blob (`16` or `24` bytes), and a revision tail (`4`, `12`, or `48` bytes), closed by `]`. The declared length falls short of the computed payload by `1` (or `0` for revision `17`) when `include_path` is non-empty, by `1` more when `include_path` is empty, and optionally by `3` more when `flag0` is `1` and `include_path` is non-empty (open item EDR-11).
+The first `[` block at offset 0 carries a declared `u32` length, marker `0xbe`, four `pstr` values (writer release, build string, and two auxiliary strings), `flag0` (`0` or `1`), 64 bytes (`16` finite `f32`), and a `u32` internal revision. For revisions `44` and later, the remaining fields are `flag1` (`0` or `1`), 16 bytes, `include_path` (`pstr`), two blobs (`16` or `24`, then `16` bytes), active configuration (`pstr`), 2 bytes, a semicolon-terminated revision history string whose last entry equals the revision integer, an option byte, a third blob (`16` or `24` bytes), and a 48-byte tail (with 8 finite `f32` values at tail offsets `12..44`), closed by `]`. The end of the block follows from those fields and the closing `]`, without relying on the declared length (open item EDR-11). For revisions below `44`, the decoder keeps the writer release, build string, and revision integer and frames the block with the general bracket rule (`declared_length` bytes followed by `]`). If a field check fails (unexpected flag, blob size, non-finite float, or revision history mismatch), the decoder discards the header metadata and continues with the next record.
 
-A later `[` block is the terminal envelope: declared length `9`, marker `0xbe`, and the `u32` revision. The plain form holds `8` (revisions `17`, `22`, `26`) or `12` zero bytes followed by `]z`. From revision `45`, a non-plain envelope holds a zero `u32`, a bitmap count, that many `(96-byte DIB carrier, u32 pixel length, BGR24 pixel bytes)` entries, a zero `u32`, and `]`.
+A later `[` block is the terminal envelope: declared length `9`, marker `0xbe`, and the `u32` revision (`44` and later). The plain form holds `12` zero bytes followed by `]z`. From revision `45`, a non-plain envelope holds a zero `u32`, a bitmap count, that many `(96-byte DIB carrier, u32 pixel length, BGR24 pixel bytes)` entries, a zero `u32`, and `]`. If a trailing `[` block fails these checks, the walker ends the stream there, keeps every earlier record, and reports `edrawings/stream.trailing-bytes`.
 
 ### 3.5 Segment tree
 
@@ -166,10 +184,12 @@ A shell record (`S`) starts with an optional precision byte (from `20.90`), a `u
 - When `extended_flags & 0x02` is set, the record is a null shell (for example `S 90 02 00 00`): only a `u8` `lod` follows.
 - Otherwise, `refinement_index` (`u32`, used as the object id) follows when `flags & 0x10` is clear, then a `u8` `lod`.
 - When `flags & 0x40` is set, the faces are a connectivity stream (scheme `5`, length-prefixed header layout `2` with opcode, table, and point sections). When `flags & 0x01` is clear, `vertex_count` raw `f32` triples follow the stream.
-- Otherwise, the points are either quantized (when `flags & 0x01` is set: scheme `1`, count, 6 `f32` bounds, bit width `2..=31`, packed length and bytes) or raw (non-negative `u32` count and `12 * count` bytes), followed by face encoding `1`, byte length, index width (`8`, `16`, or `32`), and strip index bytes.
+- Otherwise, the points are either quantized (when `flags & 0x01` is set: scheme `1`, count, 6 `f32` bounds, bit width `2..=31`, packed length and bytes) or raw (non-negative `u32` count and `12 * count` bytes), followed by face encoding `1`, byte length, index width (`8`, `16`, or `32`), and strip index bytes. A zero-byte face list holds zero triangles.
 - When `flags & 0x08` is set, an attribute list terminated by `0x00` follows (§3.6.1). Each attribute family occurs at most once.
 
-A shell with `255` or `256` vertices may use 8-bit indices; `254` and `256` also occur with 16-bit indices, and shells from `257` vertices use 16-bit or 32-bit indices. A strip of n indices gives n - 2 triangles. Triangle i of a strip s is (s[i], s[i+1], s[i+2]) for even i and (s[i+1], s[i], s[i+2]) for odd i. Every triangle is counter-clockwise seen from outside, and each inner edge of a closed body is used once in each direction. A strip index outside the shell, a strip longer than the list, or another width makes the shell invalid. The decoder leaves an invalid shell out of its body and reports it.
+The index width is 8 when every vertex index and every strip length is at most 255 (up to 256 vertices when no strip holds more than 255 indices), 16 when either exceeds 255 and both are at most 65535, and 32 when either exceeds 65535. A strip of n indices gives n - 2 triangles. Triangle i of a strip s is (s[i], s[i+1], s[i+2]) for even i and (s[i+1], s[i], s[i+2]) for odd i. Every triangle is counter-clockwise seen from outside, and each inner edge of a closed body is used once in each direction. A strip index outside the shell, a strip longer than the list, or another width makes the shell invalid. The decoder leaves an invalid shell out of its body and reports it.
+
+A rectangular grid record (`M`) stores `rows`, `columns` (each at least 2), and `rows * columns` positions in row-major order. It carries image textures and is not decoded as a body surface.
 
 One shell is the display mesh of one surface patch. Shells do not share vertex indices, so the decoder welds points by position to rebuild the adjacency. Shells of neighbouring surface patches tessellate their common curved edge independently: a vertex of one shell can lie on an edge of the other shell instead of at one of its vertices (a T-junction). Copies of one point differ by about one single-precision step of the coordinate.
 
@@ -179,13 +199,15 @@ When `flags & 0x08` is set, attribute entries follow the faces until a `0x00` by
 
 | Opcode | Family | Payload |
 | ------ | ------ | ------- |
-| `1` | Compressed normals | Scheme (`1` trivial XYZ, `7` trivial polar, or `3` table codes at `7.00`), bit width (`2..=31`), packed length, packed bytes. |
-| `17` | Raw normals | `vertex_count` `f32` XYZ triples. |
+| `1` | Compressed normals | Scheme (`1` trivial XYZ, `7` trivial polar, or `3` table codes at `7.00`), bit width (`2..=31`), packed length, packed bytes. Scheme `7` stores quantized polar `(theta, phi)` pairs packed MSB-first in little-endian `u32` words (`4 * ceil(2 * N * bits / 32)` bytes), with `theta` in `[-pi, pi]`, `phi` in `[0, pi]`, and unit normal `(sin(phi) cos(theta), cos(phi), sin(phi) sin(theta))`. |
+| `17` | Raw normals | `vertex_count` `f32` XYZ triples (decoded as scheme `0`). |
 | `3` | Quantized vertex parameters | Scheme `1`, width (`3` before `11.75`, else `u8`), `2 * width` `f32` bounds (minimum vector then maximum vector), bit width (`2..=31`), packed length, packed bytes. |
 | `27` | Float vertex parameters | `u8` width, `vertex_count * width` `f32` values. |
 | `28` | Opaque float vertex attributes | Same framing as `27` (widths `2` and `5` observed; EDR-03). |
 | `5`, `7`, `9` | Vertex colours | Face, edge, or marker colours: scheme `1`, `8` bits, packed length, packed RGB bytes. |
 | `99` | Entity metadata | Nested `U` and `0x16` user-option records (such as `swfaceid=<decimal>`) terminated by `0x00`. |
+
+Vertex normals are optional: if a shell has an unsupported normal encoding or a malformed normal array, the decoder keeps its points and triangles, leaves its body without stored normals, and reports one `edrawings/model.shell-invalid` loss.
 
 ### 3.7 Shell instances
 
@@ -232,8 +254,8 @@ Record framing follows the general version-driven rules of §3.1–§3.9 for eve
 
 The stream holds display meshes and no exact surfaces. The decoder builds a faceted B-rep for each library body that an instance uses.
 
-1. All shells of the body are joined. Their points are multiplied by `model_units=` (or `1000.0` when absent) into millimetres in the frame of the body, and the strips give counter-clockwise triangles. A trailing `/sub<N>` segment after a `body*` segment is removed when naming the body.
-2. The B-rep builder welds points that are closer than 1 micrometre (or 8 single-precision steps of the largest coordinate when that is larger), drops degenerate triangles, splits every unpaired edge at the unpaired-edge vertices that lie on it (within 10 micrometres) so that T-junctions close, merges unpaired-edge end points that are closer than 25 micrometres so that cracks close, pairs the triangles around an edge that more than two triangles share when they alternate in direction, joins the triangles into components through paired edges, drops closed components of zero volume, reverses a closed component whose signed volume has the wrong sign for its nesting, merges coplanar triangles into planar faces with straight edges (a planar patch that covers part of its plane twice becomes one face per triangle), and groups the faces of each component into one shell. A closed component that lies inside no other closed component is an outer shell with a positive signed volume and its own region. A closed component that lies inside one other closed component is a void shell with a negative signed volume; it is a further shell of the region of the component that holds it. Containment counts the closed components that enclose a point of the component, so a solid inside a void is an outer shell of a further region. A body whose edges are all shared by two triangles of opposite direction is a solid. Any other body is a sheet. Features smaller than 50 micrometres need the finer weld, because a coarser weld collapses them into degenerate triangles. A body that is a sheet after this build is built a second time with a weld distance of 1 nanometre (raised to 8 single-precision steps of the largest coordinate when that is larger), and the second build replaces the first only when it is a solid. A plate as thin as 1 micrometre welds flat at the first build, and the second build keeps it. The decoder does not join sheet bodies and does not add the missing faces (open item EDR-19).
+1. All shells of the body are joined. Their points are multiplied by `model_units=` (or `1000.0` when absent) into millimetres in the frame of the body, and the strips give counter-clockwise triangles. A trailing `/sub<N>` segment after a `body*` segment is removed when naming the body. Each built body also emits a display `Tessellation` (`shaded_list`) carrying the stored vertex normals when every shell of the body supplies usable normals, or area-weighted vertex normals computed from its triangles otherwise.
+2. The B-rep builder welds points that are closer than 1 micrometre (or 8 single-precision steps of the largest coordinate when that is larger), drops degenerate triangles, splits every degree-1 open edge at the open-edge vertices that lie on it (within 10 micrometres) so that T-junctions close, merges degree-1 open-edge end points that are closer than 25 micrometres so that cracks close, pairs the triangles around an edge that more than two triangles share when they alternate in direction (allowing a coincident opposite-direction pair when the pairing introduces no zero-volume closed component), joins the triangles into components through paired edges, drops closed components of zero volume, reverses a closed component whose signed volume has the wrong sign for its nesting, merges coplanar triangles into planar faces with straight edges (a planar patch that covers part of its plane twice becomes one face per triangle), and groups the faces of each component into one shell. A closed component that lies inside no other closed component is an outer shell with a positive signed volume and its own region. A closed component that lies inside one other closed component is a void shell with a negative signed volume; it is a further shell of the region of the component that holds it. Containment counts the closed components that enclose a point of the component, so a solid inside a void is an outer shell of a further region. A body whose edges are all shared by two triangles of opposite direction is a solid. Any other body is a sheet. Features smaller than 50 micrometres need the finer weld, because a coarser weld collapses them into degenerate triangles. A body that is a sheet after this build tries a second weld distance of 1 nanometre (raised to 8 single-precision steps of the largest coordinate when that is larger) only when that distance is strictly smaller than the first; the second build runs to emission and replaces the first only when it is a solid. A plate as thin as 1 micrometre welds flat at the first build, and the second build keeps it. The decoder does not join sheet bodies and does not add the missing faces (open item EDR-19).
 3. A file with one instance and no sub-assembly is a plain part. It has one part definition that holds the body, and no occurrence. The matrix of the instance moves the points of the body. A matrix with a negative determinant reverses the triangles.
 4. Any other file is an assembly. Each distinct list of bodies (body set) of an instance has one part definition that holds one CADIR body for each body of the list, and all instances with that list use the definition. A body that more than one body set lists has one CADIR body for each such set, built from the same shells, with the same name and colour, so that each CADIR body has one owning definition. The assembly has one group definition, and each sub-assembly has one group definition. A sub-assembly occurrence has the transform of its matrix when it holds one (§3.8), and the identity transform otherwise. An instance occurrence has its absolute matrix with the translation in millimetres. The CADIR transform has the column-vector form, so row i of its linear part holds the i-th element of each row of R.
 5. Geometry, definitions, and occurrences come only from the active configuration. Every saved `config<N>` segment is listed in `design.configurations` with its name and stream position, and the active configuration is stored in the design scope's `active_configuration`. Bodies owned by definitions spanned by the scope are listed in `unproduced` because the stream has no feature history. When more than one configuration exists, the decoder charges `edrawings/structure.configurations-reduced`.
@@ -264,9 +286,9 @@ The cause of a give-up sets its code. The charge is the one loss of the given-up
 | --- | --- |
 | The walk of the model stream stops at a form that the decoder has no reading for: an unknown opcode, flag, attribute opcode, or stream-version rule. | `record.undecoded` |
 | A value is above a decoder bound: segment nesting above 256, a shell, grid, curve, or primitive count above 16777216, a colour map above 65536 entries, an image above 16777216 pixels, a user-index or poly-polyline count above 1000000, a terminal bitmap count above 64, a library body, tree node, display component, object slot, object, or text object count above its cap, or a shell instance id above 32 bits. | `record.undecoded` |
-| A shell mesh is above the mesh size caps, or a body has a coordinate too large for the weld grid or fails in the B-rep builder for a reason other than its triangles and points. | `record.undecoded` |
+| A shell mesh uses an unsupported encoding (quantized points or a connectivity stream), is above the mesh size caps, or a body has a coordinate too large for the weld grid or fails in the B-rep builder for a reason other than its triangles and points. | `record.undecoded` |
 | The zlib stream does not open, or a record of the model stream breaks its length rule or its fixed bytes. | `record.unreadable` |
-| A shell refers to an object that the store does not hold or that is not a shell, or its face list or strip indices are invalid. | `record.unreadable` |
+| A shell refers to an object that the store does not hold or that is not a shell, or its point array, face list, or strip indices are invalid. | `record.unreadable` |
 | A body mesh has a triangle that names a point that does not exist, or a point that is not finite. Every triangle of a body mesh repeats a point index or has three collinear stored points. A body has no triangle because a shell slot of the body names an object that the store does not hold. | `record.unreadable` |
 | A body has no shell slot, or its shells hold no triangle. The weld and the repairs of the B-rep builder (§4) leave no triangle of a body mesh. | `record.undecoded` |
 | An object repeats an earlier id. | `record.unreadable` |
@@ -274,18 +296,19 @@ The cause of a give-up sets its code. The charge is the one loss of the given-up
 
 ## 5. Detection
 
-Detection reads the byte prefix only. A prefix that starts with the ZIP local header, whose first member is named `eModel`, and whose first bytes open with `;; HSF V`, has high confidence. For a DEFLATE member the probe inflates the first 1024 compressed bytes. A package that names an `eModel` member any other way has medium confidence. Any other input has no confidence, including a ZIP without an `eModel` member. The file extension takes no part.
+Detection reads the byte prefix only. A bare stream that opens with a valid `;; HSF V<major>.<minor>` comment line ended by `\n` has high confidence. A prefix that starts with the 92-byte archive prefix (§1.1) skips those 92 bytes and applies the ZIP rule to the remainder; a truncated prefix shorter than 92 bytes has no confidence. A ZIP prefix whose first local member is named `eModel`, and whose first bytes open with `;; HSF V`, has high confidence. For a DEFLATE member the probe inflates the first 1024 compressed bytes. A ZIP package that names an `eModel` member any other way has medium confidence. Any other input has no confidence, including a ZIP (plain or prefixed) without an `eModel` member such as `Attachments.zip`. The file extension takes no part.
 
 ## 6. Losses
 
 | Code | Meaning |
 | ---- | ------- |
-| `edrawings/source.dialect-unverified` | The stream version is none of `19.10`, `18.00`, and `19.00`. |
+| `edrawings/source.dialect-unverified` | The stream version is none of `18.00`, `19.00`, `19.10`, and `20.90`. |
 | `edrawings/container.directory-recovered` | The ZIP central directory was unreadable. |
-| `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream. |
+| `edrawings/container.duplicate-member` | Repeated ZIP central entry names carry differing metadata or payloads; the first declaration was kept. |
+| `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream, or a trailing `[` user-data block failed framing checks and ended the walk (§3.4). |
 | `edrawings/model.no-geometry` | The model stream has no instance with a body that the decoder could build. |
 | `edrawings/model.object-invalid` | Shell slots outside every library body whose object is absent or is the source of a shell instance, or body references of instances that name no library body. The message counts them. The text of a given-up repeated object, object of a slot outside every library body, or instance node without a library body (§4.1) starts with this code. |
-| `edrawings/model.shell-invalid` | Body slots name objects that the store does not hold, and their shells were left out of their body (§3.6). The text of a given-up shell that does not decode (§4.1) starts with this code. |
+| `edrawings/model.shell-invalid` | Body slots name objects that the store does not hold and their shells were left out of their body, or shells had unusable vertex normals that were discarded while keeping their points and triangles (§3.6). The text of a given-up shell that does not decode (§4.1) starts with this code. |
 | `edrawings/geometry.reconstructed-from-mesh` | Bodies were rebuilt from display meshes as planar faces. It is present whenever a body is built. |
 | `edrawings/geometry.open-body` | Bodies are not watertight and became sheets. |
 | `edrawings/geometry.body-reversed` | Closed components whose signed volume had the wrong sign for their nesting had their triangles reversed. |

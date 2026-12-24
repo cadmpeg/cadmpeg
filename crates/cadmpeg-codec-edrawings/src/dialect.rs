@@ -20,7 +20,8 @@ use crate::stream::StreamVersion;
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::{
-    EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_UNKNOWN,
+    EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_HSF_20_90,
+    EDRAWINGS_UNKNOWN,
 };
 
 /// Key of the stream version in [`DialectMatch::declared`].
@@ -32,6 +33,8 @@ const VERSION_19_10: &str = "19.10";
 const VERSION_18_00: &str = "18.00";
 /// The version of `edrawings:hsf-19-00`.
 const VERSION_19_00: &str = "19.00";
+/// The version of `edrawings:hsf-20-90`.
+const VERSION_20_90: &str = "20.90";
 
 /// The stream version pair that drives record rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,14 +49,15 @@ impl Grammar {
         Self { major, minor }
     }
 
-    /// Parses `<major>.<minor>`, falling back to `19.10` when absent or malformed.
+    /// Extracts `(major, minor)` from the wrapper's parsed version, falling
+    /// back to `19.10` when absent.
     pub(crate) fn from_version(version: Option<&StreamVersion>) -> Self {
-        let Some((major, minor)) = version.and_then(|v| v.text().split_once('.')) else {
-            return Self::new(19, 10);
-        };
-        match (major.parse::<u16>(), minor.parse::<u16>()) {
-            (Ok(major), Ok(minor)) => Self::new(major, minor),
-            _ => Self::new(19, 10),
+        match version {
+            Some(version) => {
+                let (major, minor) = version.pair();
+                Self::new(major, minor)
+            }
+            None => Self::new(19, 10),
         }
     }
 
@@ -106,6 +110,15 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification
             ),
             grammar,
         ),
+        Some(version) if version.text() == VERSION_20_90 => DialectClassification(
+            State::Admitted(
+                DialectMatch::admitted(EDRAWINGS_HSF_20_90).with_declared_entry(
+                    cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
+                    version.text(),
+                ),
+            ),
+            grammar,
+        ),
         Some(version) => DialectClassification(
             State::Residual(
                 DialectMatch::residual(EDRAWINGS_UNKNOWN).with_declared_entry(
@@ -152,7 +165,8 @@ mod tests {
     use cadmpeg_core::dialect::{Admission, DialectId};
 
     use super::registry_ids::{
-        EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_UNKNOWN,
+        EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_HSF_20_90,
+        EDRAWINGS_UNKNOWN,
     };
     use super::{classify, Grammar};
     use crate::loss::EdrawingsLossCode;
@@ -197,10 +211,16 @@ mod tests {
     }
 
     #[test]
+    fn version_20_90_is_admitted() {
+        let grammar = admitted("20.90", &EDRAWINGS_HSF_20_90);
+        assert_eq!(grammar, Grammar::new(20, 90));
+    }
+
+    #[test]
     fn another_version_or_no_version_is_residual_and_charged() {
-        let other = version("20.90");
+        let other = version("21.00");
         let unknown = classify(Some(&other));
-        assert_eq!(unknown.grammar(), Grammar::new(20, 90));
+        assert_eq!(unknown.grammar(), Grammar::new(21, 0));
         let missing = classify(None);
         assert_eq!(missing.grammar(), Grammar::new(19, 10));
         for classification in [unknown, missing] {
