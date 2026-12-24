@@ -2,12 +2,13 @@
 //! Pattern profiles with an inline member list
 //! (`docs/formats/solidedge.md` §5.4).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::construction::FrameValue;
 
 use super::{
-    current_members, frame_at, member_ids, profile_list, read_profile, PATTERN_PROFILE_CLASS,
-    PROFILE_CLASS, WORD,
+    current_members, frame_at, member_ids, profile_list, PATTERN_PROFILE_CLASS, PROFILE_CLASS, WORD,
 };
 use crate::layout::pattern_profile;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -79,40 +80,49 @@ pub(super) fn names_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
     })
 }
 
-/// The profiles with an identifier of `members` in their member list, or with a
-/// curve of `members` that they take from the second member table (§5.1).
-pub(super) fn source_profiles(
+/// Index mapping each curve member identifier to the profiles whose current
+/// member list (§5.1) contains it.
+pub(super) fn build_source_index(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    members: &[u32],
-) -> Vec<u32> {
-    cluster
-        .objects()
-        .filter(|object| types.class_name(object.form, object.flags) == Some(PROFILE_CLASS))
-        .filter(|object| {
-            profile_list(cluster, types, object)
-                .ok()
-                .and_then(|(list, _)| member_ids(&list).map(|listed| (list, listed)))
-                .is_some_and(|(list, listed)| {
-                    members.iter().any(|id| listed.contains(id))
-                        || (current_members::replacements(cluster, types, &list, &listed)
-                            .values()
-                            .any(|id| members.contains(id))
-                            && states_current(cluster, types, object.id, members))
-                })
-        })
-        .map(|object| object.id)
+) -> BTreeMap<u32, Vec<u32>> {
+    let mut index = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for object in cluster.objects() {
+        if types.class_name(object.form, object.flags) != Some(PROFILE_CLASS) {
+            continue;
+        }
+        let Some(tables) = profile_list(cluster, types, &object)
+            .ok()
+            .and_then(|(list, _, _)| {
+                let first = member_ids(&list)?;
+                Some(current_members::read_tables(&list, first))
+            })
+        else {
+            continue;
+        };
+        for member in tables.members {
+            if tables.fallback && current_members::is_sentinel(member) {
+                continue;
+            }
+            index.entry(member).or_default().insert(object.id);
+        }
+    }
+    index
+        .into_iter()
+        .map(|(member, profiles)| (member, profiles.into_iter().collect()))
         .collect()
 }
 
-/// Whether profile `id` states a curve of `members` that only its second member
-/// table names.
-fn states_current(cluster: &Cluster<'_>, types: &TypeTable, id: u32, members: &[u32]) -> bool {
-    read_profile(cluster, types, id).is_ok_and(|profile| {
-        members
-            .iter()
-            .any(|member| profile.current.contains(member))
-    })
+/// The profiles whose current member list (§5.1) contains an identifier of
+/// `members`.
+pub(super) fn source_profiles(index: &BTreeMap<u32, Vec<u32>>, members: &[u32]) -> Vec<u32> {
+    let mut found = BTreeSet::new();
+    for member in members {
+        if let Some(profiles) = index.get(member) {
+            found.extend(profiles.iter().copied());
+        }
+    }
+    found.into_iter().collect()
 }
 
 #[cfg(test)]

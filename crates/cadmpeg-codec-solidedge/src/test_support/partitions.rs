@@ -674,6 +674,173 @@ pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
     bytes
 }
 
+/// Which vertex-ownership case [`general_acorn_and_wire_partition`] emits.
+#[derive(Clone, Copy)]
+pub(crate) enum AcornVertexCase {
+    /// Two acorn shells whose vertices chain into the body's edge vertices.
+    SharedBodyList,
+    /// An acorn shell whose `vertex` names an edge vertex owned by the shell.
+    ShellOwnedEdgeVertex,
+    /// An acorn shell whose `vertex` names an edge vertex owned by the body.
+    BodyOwnedEdgeVertex,
+}
+
+/// A general body (type 6) with two acorn shells and a wire shell whose
+/// vertices share one `VERTEX.next` list.
+pub(crate) fn general_acorn_and_wire_partition(case: AcornVertexCase) -> Vec<u8> {
+    struct VertexSpec {
+        id: u16,
+        halfedge: u16,
+        previous: u16,
+        next: u16,
+        point: u16,
+        owner: u16,
+        position: [f64; 3],
+    }
+    const BODY: u16 = 2;
+    const REGION: u16 = 3;
+    const ACORN_A: u16 = 4;
+    const ACORN_B: u16 = 5;
+    const WIRE_SHELL: u16 = 6;
+    const EDGE: u16 = 7;
+    const FIN_A: u16 = 8;
+    const FIN_B: u16 = 9;
+    const CURVE: u16 = 10;
+    const V_A: u16 = 11;
+    const V_B: u16 = 12;
+    const V_E0: u16 = 13;
+    const V_E1: u16 = 14;
+    let first_vertex = match case {
+        AcornVertexCase::SharedBodyList => V_A,
+        AcornVertexCase::ShellOwnedEdgeVertex | AcornVertexCase::BodyOwnedEdgeVertex => V_E0,
+    };
+    let mut bytes = body_partition(6, [1, 1, 1, REGION, 1, first_vertex]);
+    node(&mut bytes, 19, REGION);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, BODY, 1, 1, ACORN_A]);
+    bytes.push(b'V');
+    for (shell, next, edge, vertex) in [
+        (ACORN_A, ACORN_B, 1, first_vertex),
+        (ACORN_B, WIRE_SHELL, 1, V_B),
+        (WIRE_SHELL, 1, EDGE, 1),
+    ] {
+        node(&mut bytes, 13, shell);
+        integer(&mut bytes, 0);
+        pointers(&mut bytes, &[1, 1, next, 1, edge, vertex, REGION, 1]);
+    }
+    node(&mut bytes, 16, EDGE);
+    integer(&mut bytes, 0);
+    pointer(&mut bytes, 1);
+    real(&mut bytes, 0.0);
+    pointers(&mut bytes, &[FIN_A, 1, 1, CURVE, 1, 1, WIRE_SHELL]);
+    for (fin, vertex, other, sense) in [(FIN_A, V_E1, FIN_B, b'+'), (FIN_B, V_E0, FIN_A, b'-')] {
+        node(&mut bytes, 17, fin);
+        pointers(&mut bytes, &[1, 1, 1, 1, vertex, other, EDGE, 1, 1]);
+        bytes.push(sense);
+    }
+    node(&mut bytes, 30, CURVE);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, BODY, 1, 1, 1]);
+    bytes.push(b'+');
+    vector(&mut bytes, [0.0, 0.0, 0.0]);
+    vector(&mut bytes, [1.0, 0.0, 0.0]);
+    let v_e0_owner = match case {
+        AcornVertexCase::ShellOwnedEdgeVertex => ACORN_A,
+        AcornVertexCase::SharedBodyList | AcornVertexCase::BodyOwnedEdgeVertex => BODY,
+    };
+    let vertices: &[VertexSpec] = match case {
+        AcornVertexCase::SharedBodyList => &[
+            VertexSpec {
+                id: V_A,
+                halfedge: 1,
+                previous: 1,
+                next: V_B,
+                point: 21,
+                owner: ACORN_A,
+                position: [0.0, 0.003, 0.0],
+            },
+            VertexSpec {
+                id: V_B,
+                halfedge: 1,
+                previous: V_A,
+                next: V_E0,
+                point: 22,
+                owner: ACORN_B,
+                position: [0.0, 0.004, 0.0],
+            },
+            VertexSpec {
+                id: V_E0,
+                halfedge: FIN_B,
+                previous: V_B,
+                next: V_E1,
+                point: 23,
+                owner: v_e0_owner,
+                position: [0.0, 0.0, 0.0],
+            },
+            VertexSpec {
+                id: V_E1,
+                halfedge: FIN_A,
+                previous: V_E0,
+                next: 1,
+                point: 24,
+                owner: BODY,
+                position: [0.002, 0.0, 0.0],
+            },
+        ],
+        AcornVertexCase::ShellOwnedEdgeVertex | AcornVertexCase::BodyOwnedEdgeVertex => &[
+            VertexSpec {
+                id: V_B,
+                halfedge: 1,
+                previous: 1,
+                next: 1,
+                point: 22,
+                owner: ACORN_B,
+                position: [0.0, 0.004, 0.0],
+            },
+            VertexSpec {
+                id: V_E0,
+                halfedge: FIN_B,
+                previous: 1,
+                next: V_E1,
+                point: 23,
+                owner: v_e0_owner,
+                position: [0.0, 0.0, 0.0],
+            },
+            VertexSpec {
+                id: V_E1,
+                halfedge: FIN_A,
+                previous: V_E0,
+                next: 1,
+                point: 24,
+                owner: BODY,
+                position: [0.002, 0.0, 0.0],
+            },
+        ],
+    };
+    for vertex in vertices {
+        node(&mut bytes, 18, vertex.id);
+        integer(&mut bytes, 0);
+        pointers(
+            &mut bytes,
+            &[
+                1,
+                vertex.halfedge,
+                vertex.previous,
+                vertex.next,
+                vertex.point,
+            ],
+        );
+        real(&mut bytes, 0.0);
+        pointer(&mut bytes, vertex.owner);
+        node(&mut bytes, 29, vertex.point);
+        integer(&mut bytes, 0);
+        pointers(&mut bytes, &[1, vertex.id, 1, 1]);
+        vector(&mut bytes, vertex.position);
+    }
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
 pub(crate) fn edge_sp_partition(cylinder: bool, trimmed: bool) -> Vec<u8> {
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let mut nodes = XtNodes::default();

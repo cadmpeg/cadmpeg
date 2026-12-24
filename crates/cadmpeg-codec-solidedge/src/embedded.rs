@@ -24,7 +24,7 @@ use crate::container::DocStreams;
 use crate::layout::{external_reference, inter_part_node, reference_engine, weld_part_tail};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
-use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_cluster_maps, Cluster, SpaceMap, TypeTable, TYPE_TABLE_STREAM};
 use crate::settings::CLUSTER_STREAM;
 
 /// The class of the object that names the site of the embedded document.
@@ -57,8 +57,9 @@ pub(crate) struct Embedded<'s, 'a> {
 /// The parsed streams of an object store, which a [`Cluster`] borrows.
 struct Store<'a> {
     cluster: View<'a>,
-    map: SpaceMap,
+    maps: Vec<(u32, SpaceMap)>,
     types: TypeTable,
+    cluster_table_assumed: Option<String>,
 }
 
 impl<'a> Store<'a> {
@@ -68,8 +69,15 @@ impl<'a> Store<'a> {
         ctx: &DecodeContext<'a>,
         streams: &DocStreams<'_, 'a>,
     ) -> Result<Option<Self>, CodecError> {
+        let Ok(cluster_maps) = open_cluster_maps(
+            |path| streams.stream(path),
+            |entry| streams.open(ctx, entry),
+        )?
+        else {
+            return Ok(None);
+        };
         let mut views = Vec::new();
-        for path in [CLUSTER_STREAM, SPACE_MAP_STREAM, TYPE_TABLE_STREAM] {
+        for path in [CLUSTER_STREAM, TYPE_TABLE_STREAM] {
             let Some(entry) = streams.stream(path) else {
                 return Ok(None);
             };
@@ -79,21 +87,20 @@ impl<'a> Store<'a> {
                 Err(_) => return Ok(None),
             }
         }
-        let [cluster, map, types] = views[..] else {
+        let [cluster, types] = views[..] else {
             return Ok(None);
         };
-        Ok(SpaceMap::parse(map.window())
-            .zip(TypeTable::parse(types.window()))
-            .map(|(map, types)| Self {
-                cluster,
-                map,
-                types,
-            }))
+        Ok(TypeTable::parse(types.window()).map(|types| Self {
+            cluster,
+            maps: cluster_maps.maps,
+            types,
+            cluster_table_assumed: cluster_maps.cluster_table_assumed,
+        }))
     }
 
     fn objects(&self) -> Option<Objects<'_>> {
         Some(Objects {
-            cluster: Cluster::parse(self.cluster.window(), &self.map)?,
+            cluster: Cluster::parse_many(self.cluster.window(), &self.maps)?,
             types: &self.types,
         })
     }
@@ -125,16 +132,20 @@ impl<'o> Objects<'o> {
 }
 
 /// The embedded documents that the reference engines of the assembly `member`
-/// name, each once.
+/// name, each once. Reuses the already parsed root store so the root cluster
+/// table is opened and charged at most once.
 pub(crate) fn documents<'s, 'a>(
     ctx: &DecodeContext<'a>,
     member: &DocStreams<'s, 'a>,
+    root_psm: Option<(&Cluster<'_>, &TypeTable)>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Embedded<'s, 'a>>, CodecError> {
-    let Some(store) = Store::open(ctx, member)? else {
+    let Some((cluster, types)) = root_psm else {
         return Ok(Vec::new());
     };
-    let Some(assembly) = store.objects() else {
-        return Ok(Vec::new());
+    let assembly = Objects {
+        cluster: cluster.clone(),
+        types,
     };
     let sites: BTreeSet<u32> = assembly
         .all(ENGINE_CLASS)
@@ -149,8 +160,16 @@ pub(crate) fn documents<'s, 'a>(
         let embedded = Store::open(ctx, &streams)?;
         let links = embedded
             .as_ref()
-            .and_then(Store::objects)
-            .map(|objects| links(&assembly, &objects))
+            .and_then(|store| {
+                let objects = store.objects()?;
+                if let Some(reason) = &store.cluster_table_assumed {
+                    losses.push(
+                        SolidEdgeLossCode::ContainerClusterTableAssumed
+                            .note(format!("embedded document JSite{site}: {reason}")),
+                    );
+                }
+                Some(links(&assembly, &objects))
+            })
             .unwrap_or_default();
         found.push(Embedded {
             site,
