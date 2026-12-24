@@ -20,6 +20,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::Tolerances;
 
 use super::body::{self, Source};
 use super::{read, selections};
@@ -45,8 +46,11 @@ fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperati
 }
 
 /// The frame of a work plane in model space.
-pub(super) fn work_plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
-    Frame::from(scope.work_plane_transform()?).plane()
+pub(super) fn work_plane(
+    scope: &DesignParameterScope,
+    tolerances: &Tolerances,
+) -> Option<PlaneValue> {
+    Frame::from(scope.work_plane_transform()?).plane(tolerances)
 }
 
 /// A joint origin: its solved frame and the record that constructs it, whose
@@ -58,7 +62,8 @@ pub(super) fn joint_origin(
 ) -> Option<FeatureOperation> {
     let Source { feature, scope, .. } = source;
     let Some((stored, resolved)) = stored.and_then(|stored| {
-        let frame = Frame::from(stored.joint_origin_transform).coordinate_system()?;
+        let frame = Frame::from(stored.joint_origin_transform)
+            .coordinate_system(&source.read.tolerances)?;
         Some((stored, frame))
     }) else {
         losses.push(F3dLossCode::CoordinateSystemFrameUnresolved.note(format!(
@@ -272,7 +277,8 @@ fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
 fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<OrderedSelection> {
     use cadmpeg_ir::design::selection::PickTarget;
     let value = offset_value(source, distance)?;
-    let witness = offset_parent_witness(&work_plane(source.scope)?, value)?;
+    let witness =
+        offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
         None => selections::picked(PickTarget::Native { within: None }),
@@ -331,9 +337,9 @@ fn offset_known_parent(
         return None;
     }
     let stream = design_stream(source).ok()?;
-    let frame = work_plane(source.scope)?;
-    let origin = frame.origin.get();
     let tolerances = source.read.tolerances;
+    let frame = work_plane(source.scope, &tolerances)?;
+    let origin = frame.origin.get();
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let frame_normal = Vector3::from(frame.normal);
     match input_selection {
@@ -375,7 +381,7 @@ fn offset_known_parent(
                     {
                         return None;
                     }
-                    let parent_frame = work_plane(parent_scope)?;
+                    let parent_frame = work_plane(parent_scope, &tolerances)?;
                     let pick = source.read.datum(parent_scope)?;
                     (
                         parent_frame.origin.get(),
@@ -953,13 +959,13 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
         components[ordinal] = 1.0;
         Vector3::new(components[0], components[1], components[2])
     };
-    let Some(frame) = work_plane(source.scope) else {
+    let tolerances = source.read.tolerances;
+    let Some(frame) = work_plane(source.scope, &tolerances) else {
         return Turn::Contradicted;
     };
     let (turn, canonical) = (unit(axis), unit(normal));
     let normal = Vector3::from(frame.normal);
     let origin = frame.origin.get();
-    let tolerances = source.read.tolerances;
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let holds_axis = normal.dot(turn).abs() <= angular.portable_sin()
         && Vector3::new(origin.x, origin.y, origin.z).dot(normal).abs() <= linear;
@@ -1259,7 +1265,7 @@ fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str
 /// is unread.
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
-    let resolved = work_plane(scope);
+    let resolved = work_plane(scope, &source.read.tolerances);
     if resolved.is_none() && scope.work_plane_construction().is_none() {
         return None;
     }

@@ -52,7 +52,7 @@ pub(super) fn coaxial_radii(
 ) -> Option<[f64; 2]> {
     let inner = first.radius.min(second.radius);
     let outer = first.radius.max(second.radius);
-    (same_axis_line((first.origin, first.axis), (second.origin, second.axis))
+    (same_axis_line(first.axis_line()?, second.axis_line()?)
         && first.radius.is_finite()
         && second.radius.is_finite()
         && inner >= 0.0

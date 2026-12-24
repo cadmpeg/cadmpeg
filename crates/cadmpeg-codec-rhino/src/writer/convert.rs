@@ -955,30 +955,10 @@ fn coedge_pcurve(
     if rule == PcurveRule::Plane {
         return Ok(None);
     }
-    let mut intervals = Vec::with_capacity(uses.len());
-    for (use_, pcurve) in &uses {
-        let interval = use_interval(use_, pcurve, edge_range)
-            .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
-        intervals.push((interval, *pcurve));
-    }
-    let against = intervals
-        .first()
-        .is_some_and(|([start, end], _)| start > end);
-    if intervals
-        .iter()
-        .any(|([start, end], _)| (start > end) != against)
-    {
-        return Err(format!(
-            "the pcurves of coedge {} run in different directions",
-            coedge.id.as_str()
-        ));
-    }
-    if against {
-        intervals.reverse();
-    }
     let mut joined: Option<Spline> = None;
-    for (interval, pcurve) in intervals {
-        let spline = exact::pcurve_spline(ctx, &pcurve.geometry, interval)
+    for (use_, pcurve) in &uses {
+        let spline = use_interval(use_, pcurve, edge_range)
+            .and_then(|interval| exact::pcurve_spline(ctx, &pcurve.geometry, interval))
             .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
         joined = Some(match joined {
             None => spline,
