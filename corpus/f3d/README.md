@@ -47,6 +47,14 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `as_built_rigid_joint.f3d` | Rigid as-built joint between `B:1` and `A:1` |
 | `rigid_group_pair.f3d` | Rigid group of `A:1` and `B:1` |
 
+### Joint to the origin of its component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
+
+| File | Description |
+| --- | --- |
+| `joint_to_component_origin.f3d` | Rigid joint of `Sub` between `Sub:1+A:1` and the origin of `Sub`, which Fusion reads at `(50, 20, 10) mm` |
+
 ### Component mirror after the removal of a nested component
 
 Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_removed_child.f3d`). Component `Outer` (`20 × 10 × 5 mm` box) holds `Inner` (`6 mm` cube) and `Inner2` (`4 mm` cube). `Inner` is added to the root as `Inner:2`, and `Inner:1` is removed from `Outer`. A component mirror of `Outer:1` across `x = 50 mm` follows.
@@ -232,6 +240,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Sheet-metal conversion
+
+Built through the Fusion API in Fusion `2706.1.17` for the faces of a `ConvertToSheetMetal` scope (DR-4156). `convert_to_sheet_metal.f3d` is a `60 × 40 × 2 mm` plate converted with its top face picked at `(30, 20, 2) mm` as the face that stays in place. It yields `1 body` of `4800 mm³`.
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
@@ -298,6 +310,15 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 30 × 10 mm` box fr
 | `S5` | `P5`, tangent to the cylinder | `(0, 5, 0)` |
 | `S6` | box top face | `(0, 0, 10)` |
 
+### Construction geometry inputs
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design holds a `40 × 30 × 10 mm` block with one corner at the design origin.
+
+| File | Description |
+| --- | --- |
+| `axis_two_vertices.f3d` | Block with a `10 mm` through hole; construction axis through the vertices `(0, 0, 0)` and `(40, 30, 10) mm` |
+| `ucs_face_center.f3d` | User Coordinate System at the centre `(20, 15, 10) mm` of the top face, with zero offsets and angles |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).
@@ -357,6 +378,15 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | --- | --- | ---: | ---: | --- |
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
+
+### T-spline forms
+
+Authored in Fusion `2706.1.17`. Each file holds one Form on the root `XY` plane with a T-spline plane of `40 × 30 mm`, `2 × 2` faces, centred at the origin. `form_plane.f3d` was built through the Fusion API, and `form_plane_thickened.f3d` was placed in the Fusion UI.
+
+| File | Form | Bodies | Volume (mm³) | Area (mm²) | Faces | Edges |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `form_plane.f3d` | Plane only | 1 surface body | `0` | `1200` | 1 | 4 |
+| `form_plane_thickened.f3d` | Plane, then Thicken `3 mm`, type Sharp, direction Normal | 1 | `3600` | `2820` | 6 | 12 |
 
 ### Surface loft
 

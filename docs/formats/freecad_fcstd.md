@@ -769,6 +769,117 @@ not a carrier. Each root's `Count` equals its direct records. Duplicate matching
 value roots are malformed. A vendor-qualified runtime type or another property name does not
 select a spreadsheet carrier.
 
+### Sheet-metal walls
+
+A `PartDesign::FeaturePython` or `Part::FeaturePython` object whose `App::PropertyPythonObject`
+`Proxy` has `module` `SheetMetalCmd` and `class` `SMBendWall` is a wall that the SheetMetal add-on
+bends up from edges of a plate. It is a `SheetMetal` operation of kind `Flange`. `baseObject`
+(`App::PropertyLinkSub`) links the plate and names one or more of its `Edge` subelements; they are
+the flange's `edges`, in stored order. The thickness of the plate is not a property of the wall: it
+is the depth of the plate at the edge.
+
+An enumeration of a wall stores its labels beside its index, and the decoder reads the label.
+`length`, `angle`, `radius`, `gap1`, `gap2`, `reliefw`, and `reliefd` are parameters of the feature.
+In this table `r` is `radius`, `t` the thickness, and `s` the distance from the edge back to the
+line on which the bend starts.
+
+| Property | Meaning | Neutral field |
+|---|---|---|
+| `length` | length of the wall from the line that `LengthSpec` names | `height` |
+| `LengthSpec` = `Outer Sharp` | the intersection of the outer faces of plate and wall | `height_datum` `OuterSharp` |
+| `LengthSpec` = `Inner Sharp` | the intersection of their inner faces | `height_datum` `InnerSharp` |
+| `angle` | the angle the wall turns through from the plane of the plate | `angle` |
+| `radius` | inside bend radius | `bend.radius`, side `Inside` |
+| `BendType` = `Material Outside` | `s = 0` | `position` `AtEdge` |
+| `BendType` = `Material Inside` | `s = r + t`, at each angle | `position` `MaterialInside` at 90 degrees, `TangentToSide` above, `OuterRadiusInside` below |
+| `gap1`, `gap2` | setbacks of the wall from the two ends of the edge | `width` `FromEnds`; `Full` where both are zero |
+| `reliefType` | `Rectangle` or `Round` | `bend.relief.shape`, native `fcstd:Rectangle` or `fcstd:Round` |
+| `reliefw` | width of the relief along the edge, outside the wall | `bend.relief.width` |
+| `reliefd` | depth of the relief from the start line of the bend | `bend.relief.depth` |
+
+The stored walls are `PartDesign::FeaturePython` objects with angles of 60 and 90 degrees; at other
+angles the table is tested on each wall (open item SM-01).
+
+The wall turns towards the side of the plate that the edge lies on. A relief is cut only at an end
+with a gap. `kfactor` is the native option `fcstd:kfactor`. Where two edges of a wall meet,
+`AutoMiter` miters the walls at the common corner; `AutoMiter`, `minGap`, and `maxExtendDist` are
+then native options. The K-factor and the miter each charge `feature.operand-not-transferred`.
+
+The decoder states the flange only where the stored shape agrees with this table (Rule H1). In the
+section across the edge, `m` points out of the side face of the plate and `n` out of the face the
+wall turns towards, both from the edge. With turn angle `a`, the bend starts at `(-s, 0)` and
+`(-s, -t)`, its axis is `(-s, r)`, and it ends at the axis plus `r (sin a, -cos a)` and
+`(r + t) (sin a, -cos a)`. The outer sharp is `(-s + (r + t) tan(a/2), -t)` and the inner sharp
+`(-s + r tan(a/2), 0)`; the wall ends at `length` from its datum along `(cos a, sin a)`. Each of these
+six corners, at each end of the wall, is a vertex of the wall's `Shape` within `1e-6` mm. A cut
+relief has four vertices at `m = -(s + reliefd)`: at the end of the wall and `reliefw` beyond it, on
+each face of the plate. Each other vertex of the shape is a vertex of the plate or lies on the sides
+of a relief. At a mitred corner the six corners are compared as lines along the edge. The two faces
+at the edge are planar and perpendicular, and exactly one assignment of them to `m` and `n` agrees.
+`gap1` is at the start or at the end of the edge as the shape has it; both assignments agreeing is no
+agreement.
+
+A wall that this rule does not cover stays a native operation with blocking loss
+`feature.sheet-metal-wall-not-transferred`, which names the object and the reason: `unfold`,
+`invert`, `Perforate`, `UseReliefFactor`, or `SupplAngleRef` is set; `Sketch`, `AngleFaceReference`,
+or `OffsetFaceReference` links an object; `extend1`, `extend2`, `miterangle1`, or `miterangle2` is not
+zero; `LengthSpec` is `Leg` or `Tangential`; `BendType` is `Offset` or `Thickness Outside`; a round relief is cut; edges meet with a gap or without `AutoMiter`; the
+shape of the wall or of the plate is not decoded, which includes a decode without stored states; or
+the shape does not agree. In the unfolded state the bend zone is flat with developed length
+`a (r + kfactor t)`, so `kfactor` is measured from the inside face.
+
+`Sketch` links a sketch that shapes the wall. In the stored example its normal is along the edge, so it
+is a section across the edge, and the neutral `outline`, which lies in the plane of the wall, does not
+state it. The stored shape does not follow the section either (open item SM-02): a second line that points
+away from the plate gives a second leg that lies over the plate, so the section is not the profile of a
+contour flange. `bendAList` holds one bend angle in degrees for each line, there 90 and −90, and
+`LengthList` one length for each line, there the length of the line less `r + t`. The loss names the
+section where each edge of the wall is normal to the sketch plane, and only the sketch elsewhere.
+
+### Sheet metal base walls and folds
+
+A `PartDesign::FeaturePython` or `Part::FeaturePython` object whose `App::PropertyPythonObject`
+`Proxy` names module `SheetMetalBaseCmd` and class `SMBaseBend` is a base wall. `BendSketch` links the
+profile sketch as a whole. `Thickness`, `Radius`, and `Length` are positive lengths. `Length` is the
+extent along the sketch normal, against it where `Reverse` is `true`, and the total extent about the
+sketch plane where `MidPlane` is `true`. The operation is a sheet metal contour flange with no attached
+edge. The stored base walls have `Reverse` and `MidPlane` `false` and `BendSide` `Outside`; the decoder
+states another value only where the stored body has that extent and side (Rule H1, open item SM-03).
+
+A `Proxy` that names module `SheetMetalFoldCmd` and class `SMFoldWall` is a fold. `BendLine` links a sketch
+with one line, `angle` is the deflection in degrees, more than 0 and at most 180, `radius` is the inner
+bend radius, `kfactor` is a number without a unit, and `unfold` shows the sheet flat. The operation is a sheet
+metal bend. Its native option `fcstd:kfactor` (Real) holds the neutral factor. The bend takes the length
+`angle × (radius + kfactor × thickness)` of the flat sheet.
+
+`Thickness`, `angle`, `radius`, and `kfactor` are parameters of the feature, as are `Length` and `Radius`.
+
+The properties do not state these facts, and the decoder reads them from the body that the object
+stores, within 1e-5 mm for a position and 1e-6 for the sine of an angle:
+
+- **Side of a base wall.** Let `n` be the sketch normal and `d` the direction of the first profile
+  curve, which is a line. Flat faces at 0 and `Thickness` along `n × d` give the left side, at 0 and
+  −`Thickness` the right side, and at ±`Thickness`/2 a symmetric thickness.
+- **Radius of a base wall.** A cylinder of `Radius` along `n` whose axis is `Radius` from the nearer of
+  those two faces states the inner radius, and `Radius` from the farther one the outer radius. A
+  profile of one line has no bend: the radius side is absent, and the decoder charges
+  `feature.operand-not-transferred`.
+- **Fixed side of a fold.** A flat face in the sketch plane lies on one side of the line. That side
+  stays put. `invertbend` does not state it: files with opposite values hold the same solid.
+- **Line face of a fold.** With `m` the outward normal of that flat face, a cylinder of `radius` along the
+  line has its axis at `radius` along `m` where the line lies on the inner face, and at `radius` plus the
+  thickness against `m` where it lies on the outer face. The sheet has a flat face that is the line's
+  face turned by `angle` about that axis.
+- **Position of a fold.** The axis lies 0, half, or all of the flat length of the bend from the line,
+  toward the fixed side. The bend zone is then on the moving side, centered, or on the fixed side.
+
+The object keeps its native operation, and the decoder charges the blocking loss
+`feature.sheet-metal-not-transferred` with the cause, where the stored body does not show one of these facts or contradicts a property. The
+same applies to a base wall that has a `BaseFeature`, whose profile is not one open chain of lines and
+arcs, or whose first curve is no line; to a fold that is unfolded, is no Body member, or whose sketch does not
+hold exactly one line; to an object with a `Placement` other than the identity; and to a decode that does
+not read the stored body.
+
 ## 9. Product structure
 
 The native `product_nodes` arena retains groups, parts, link groups, and placed link objects exactly
@@ -1208,6 +1319,10 @@ Every object in the Body membership list has a feature in list order. An unread 
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
 `fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls and folds") whose
+properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
+`feature.native-kind-retained`.
+A sheet-metal wall is the exception: §8 gives its neutral operation.
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
