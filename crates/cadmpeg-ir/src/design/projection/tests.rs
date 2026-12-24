@@ -54,7 +54,7 @@ fn a_failed_projection_leaves_the_document_as_it_was_with_one_loss() {
             ));
             ir.design.scopes.push(scope(root));
             losses.push(kept_loss());
-            Err(CodecError::malformed("the third record has no frame"))
+            Err::<(), _>(CodecError::malformed("the third record has no frame"))
         },
     )
     .expect("a record error does not end the session");
@@ -171,7 +171,7 @@ fn an_error_that_ends_the_session_ends_the_decode() {
         &cadmpeg_core::codec_id!("test"),
         &mut ir,
         &mut losses,
-        |_, _| Err(CodecError::Io(std::io::Error::other("source closed"))),
+        |_, _| Err::<(), _>(CodecError::Io(std::io::Error::other("source closed"))),
     )
     .expect_err("I/O ends the session");
     assert!(matches!(error, CodecError::Io(_)));

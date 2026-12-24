@@ -142,15 +142,13 @@ impl<'a> States<'a> {
             let reach = Reach::new(&ir.geometry);
             let scopes = &ir.design.scopes;
             let definitions = &ir.model.product_definitions;
-            let extent =
-                |bodies: &'a [BodyId]| reach.reached_from(bodies.iter().map(BodyId::as_str));
             let reached = workers.when(scopes.len() + definitions.len() >= 4).map(
                 scopes.len() + definitions.len(),
                 |at| match at.checked_sub(scopes.len()) {
                     None => {
                         let scope = &scopes[at];
                         Reached::Scope(
-                            extent(&scope.unproduced),
+                            reach.reached_from(&scope.unproduced),
                             scope
                                 .current
                                 .iter()
@@ -158,7 +156,7 @@ impl<'a> States<'a> {
                                     Arc::new(Extent {
                                         scope: scope.definition.as_str(),
                                         state,
-                                        records: extent(&state.bodies),
+                                        records: reach.reached_from(&state.bodies),
                                     })
                                 })
                                 .collect(),
@@ -170,7 +168,7 @@ impl<'a> States<'a> {
                             .iter()
                             .map(|entry| Instance {
                                 path: &entry.occurrence,
-                                records: extent(&entry.bodies).into_iter().collect(),
+                                records: reach.reached_from(&entry.bodies).into_iter().collect(),
                             })
                             .collect(),
                     ),
@@ -549,9 +547,9 @@ impl<'a> Reach<'a> {
         Self { children }
     }
 
-    fn reached_from(&self, bodies: impl Iterator<Item = &'a str>) -> FastSet<&'a str> {
+    fn reached_from(&self, bodies: impl IntoIterator<Item = &'a BodyId>) -> FastSet<&'a str> {
         let mut found = FastSet::with_hasher(FastBuildHasher::default());
-        let mut stack: Vec<&'a str> = bodies.collect();
+        let mut stack: Vec<&'a str> = bodies.into_iter().map(BodyId::as_str).collect();
         while let Some(record) = stack.pop() {
             if found.insert(record) {
                 stack.extend(self.children.get(record).into_iter().flatten().copied());

@@ -886,8 +886,9 @@ fn build_computed_keys<'a>(
     annotations: &'a Annotations,
     workers: usize,
 ) -> HashSet<&'a str, FastBuildHasher> {
-    let computed =
-        |(key, note): (&'a String, &ExactnessNote)| note_is_computed(note).then_some(key.as_str());
+    let computed = |(key, note): (&'a AnnotationKey, &ExactnessNote)| {
+        note_is_computed(note).then_some(key.as_str())
+    };
     let exactness = annotations.exactness();
     if workers <= 1 || exactness.len() < 1024 {
         return exactness.iter().filter_map(computed).collect();
