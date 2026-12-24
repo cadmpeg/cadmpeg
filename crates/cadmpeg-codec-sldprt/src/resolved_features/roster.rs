@@ -17,7 +17,7 @@ use super::typed_relations::sketch_entity_contains_point;
 use crate::design_read::sketches::SketchEntity;
 use crate::sole::{only_match, only_pair};
 
-/// Points closer than one cell of this size are one point.
+/// Points in one cell of this size are one point.
 const POINT_QUANTUM: f64 = 1.0e-8;
 
 /// A point of a sketch and its position.
