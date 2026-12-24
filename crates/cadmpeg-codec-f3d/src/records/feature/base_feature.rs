@@ -200,7 +200,8 @@ pub(crate) enum DesignBaseFeatureConstruction {
     },
 }
 
-/// Kind and family-local ordinal of a timeline object, with their offsets.
+/// Kind, family-local ordinal and custom label of a timeline object, with their
+/// offsets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignTimelineName {
@@ -208,7 +209,20 @@ pub(crate) struct DesignTimelineName {
     pub(crate) kind: crate::records::identity::Located<String>,
     /// Family-local ordinal after the kind.
     pub(crate) ordinal: crate::records::identity::Located<u32>,
+    /// Custom label after the ordinal.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_timeline_label"
+    )]
+    pub(crate) label: Option<crate::records::identity::Located<String>>,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_timeline_label,
+    crate::records::identity::Located<String>,
+    "label"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_owner_timeline_name,
@@ -878,7 +892,7 @@ enum DesignBaseFeatureConstructionWire {
         /// `copy_source_entity_suffixes`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         copy_source_node_guid_offsets: Vec<u64>,
-        /// Kind and ordinal that the owning paste object stores.
+        /// Kind, ordinal and label that the owning object stores.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1574,7 +1588,7 @@ impl DesignBaseFeatureConstruction {
         }
     }
 
-    /// Kind and ordinal that the owning paste object stores.
+    /// Kind, ordinal and label that the owning object stores.
     pub(crate) fn owner_timeline_name(&self) -> Option<&DesignTimelineName> {
         match self {
             Self::TimelineOwnedBodies {

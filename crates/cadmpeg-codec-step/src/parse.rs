@@ -6,6 +6,8 @@
 //! A statement that cannot be read is given up as one part, and the records
 //! that need it are named as dropped by that part.
 
+use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -1033,13 +1035,9 @@ struct PartialNameList<'a>(&'a partials::RecordPartials);
 
 impl fmt::Display for PartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, part) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(&part.name)?;
-        }
-        Ok(())
+        write_separated(output, self.0.iter(), ", ", |output, part| {
+            output.write_str(&part.name)
+        })
     }
 }
 
@@ -1047,13 +1045,7 @@ struct SortedPartialNameList<'a>(&'a [&'a str]);
 
 impl fmt::Display for SortedPartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, name) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(name)?;
-        }
-        Ok(())
+        write_separated(output, self.0, ", ", |output, name| output.write_str(name))
     }
 }
 
@@ -2530,22 +2522,17 @@ fn is_decodable_string(value: &Value, implementation_level: ImplementationLevel)
     decoded_string(value, implementation_level).is_some()
 }
 
+fn is_nonempty_list_of(value: Option<&Value>, accepts: impl Fn(&Value) -> bool) -> bool {
+    matches!(value, Some(Value::List(values)) if !values.is_empty() && values.iter().all(accepts))
+}
+
 fn is_decodable_string_list(
     value: Option<&Value>,
     implementation_level: ImplementationLevel,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !is_decodable_string(value, implementation_level) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        is_decodable_string(value, implementation_level)
+    })
 }
 
 fn is_decodable_string_or_omitted(
@@ -2571,18 +2558,9 @@ fn string_list_within_limit(
     implementation_level: ImplementationLevel,
     limit: usize,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !string_within_limit(value, implementation_level, limit) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        string_within_limit(value, implementation_level, limit)
+    })
 }
 
 fn string_or_omitted_within_limit(
@@ -3491,7 +3469,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             )));
         }
         let Some(anchor) = self.anchors.get(fragment) else {
-            return if is_uuid_fragment(fragment) {
+            return if is_guid_hyphenated(fragment) {
                 self.clone_leaf(original)
             } else {
                 self.clone_leaf(&Value::Omitted)
@@ -3608,15 +3586,6 @@ fn reference_target_matches(name: ReferenceName, value: &Value) -> bool {
             Value::Reference(_) | Value::ConstantEntity(_) | Value::Resource(_)
         ),
     }
-}
-
-fn is_uuid_fragment(fragment: &str) -> bool {
-    fragment.len() == 36
-        && fragment.as_bytes().iter().enumerate().all(|(index, byte)| {
-            matches!(index, 8 | 13 | 18 | 23)
-                .then_some(*byte == b'-')
-                .unwrap_or_else(|| byte.is_ascii_hexdigit())
-        })
 }
 
 /// Count the value nodes of `value` before anchor expansion copies it. A

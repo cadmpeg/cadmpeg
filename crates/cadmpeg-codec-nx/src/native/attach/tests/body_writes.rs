@@ -11,14 +11,13 @@ use crate::native::attach::operation_body_image_outputs_by_write;
 use crate::native::attach::operation_body_write_result_group_members;
 use crate::native::attach::BodyId;
 use crate::native::parasolid::group_member::{GroupMemberTarget, GroupNodeFamily};
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
-use crate::NxCodec;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
-use std::io::Cursor;
 
 fn body_write(group: u8, image: u8) -> Vec<u8> {
     vec![
@@ -462,9 +461,7 @@ fn repeated_body_identity_builds_output_lineage() {
         &[],
     );
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("body-write fixture");
+    let result = decode_prt(file);
 
     let features = &result.ir().design.features;
     let block = features
@@ -489,11 +486,10 @@ fn repeated_body_identity_builds_output_lineage() {
         PickTarget::Feature(extrude.id.clone())
     );
     let namespace = result.ir().native.namespace_any("nx").unwrap();
-    let writes = namespace
-        .arena_as::<crate::native::features::FeatureOperationBodyWrite>(
-            "feature_operation_body_writes",
-        )
-        .unwrap();
+    let writes = nx_arena::<crate::native::features::FeatureOperationBodyWrite>(
+        result.ir(),
+        "feature_operation_body_writes",
+    );
     assert_eq!(writes.len(), 2);
     assert_eq!(
         writes[0].frame.body_identity(),

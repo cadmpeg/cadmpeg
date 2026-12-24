@@ -1,15 +1,7 @@
 use super::super::M12345;
-use crate::carchive::reader::{Reader, Stop};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
-
-/// A class declaration of `name`.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend(u16::try_from(name.len()).expect("length").to_le_bytes());
-    bytes.extend(name.as_bytes());
-    bytes
-}
+use crate::carchive::reader::Stop;
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with;
 
 /// The handle block of three i32 `-12345`, u32 `0`, `version`, 12 zero bytes and i32 `-1`.
 fn long_block(version: u32) -> Vec<u8> {
@@ -64,12 +56,10 @@ fn plane_geometry(block: &[u8], flag: u8, identifier: u32) -> Vec<u8> {
 
 /// The result of reading the object at the start of `bytes` and the offset the read ended at.
 fn read(bytes: &[u8]) -> (Result<(), Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    let result = reader.ptr(None).map(|_| ());
-    (result, reader.p)
+    read_with(bytes, None, |reader| {
+        let result = reader.ptr(None).map(|_| ());
+        (result, reader.p)
+    })
 }
 
 #[test]
@@ -117,12 +107,10 @@ fn a_handle_block_that_starts_with_one_sentinel_is_refused() {
 
 /// [`read`] in a file of `swVersion` `version`.
 fn read_at(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let result = reader.ptr(None).map(|_| ());
-    (result, reader.p)
+    read_with(bytes, Some(version), |reader| {
+        let result = reader.ptr(None).map(|_| ());
+        (result, reader.p)
+    })
 }
 
 /// The handle block of two i32 `-12345`, u32 `0` and `version`, with no zero bytes after it.

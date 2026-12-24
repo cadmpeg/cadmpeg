@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{AxisValue, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -19,7 +20,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{construction, input, Source, MM_PER_CM};
+use super::body::{input, Source, MM_PER_CM};
 use super::read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
@@ -35,6 +36,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
+const COMBINE: &str = "whether each mirrored body merges with its seed";
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -187,7 +189,7 @@ pub(super) fn circular(
             (
                 seeds,
                 CircularLayout {
-                    axis: construction(vec![input(axis, None)], None),
+                    axis: Construction::new(vec![input(axis, None)], None),
                     angular: PatternRun {
                         spacing: Spacing::Span {
                             count: None,
@@ -220,7 +222,7 @@ pub(super) fn mirror(
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
         .and_then(|reference| source.read.scope(scope, reference.value))
         .and_then(|seed| source.read.feature(seed));
-    let seeds = match (feature, stored) {
+    let mut seeds = match (feature, stored) {
         (Some(feature), _) => PatternSeeds::Features {
             features: source.selection(vec![feature], SEEDS),
             method: None,
@@ -236,6 +238,14 @@ pub(super) fn mirror(
         }
         (None, None) => read_seeds(source)?,
     };
+    if let PatternSeeds::Bodies { join, .. } = &mut seeds {
+        *join = stored
+            .and_then(|stored| stored.combine)
+            .map(|combine| combine.value);
+        if join.is_none() {
+            source.unstated(COMBINE);
+        }
+    }
     let layout = match stored {
         Some(stored) => reflection(stored, source),
         None => {
@@ -243,7 +253,7 @@ pub(super) fn mirror(
             let plane = source.members(plane, MIRROR_PLANE);
             source.unstated(STITCH_TOLERANCE);
             MirrorLayout {
-                plane: construction(
+                plane: Construction::new(
                     vec![input(plane, Some((Subject::Whole, Relation::Coincident)))],
                     None,
                 ),
@@ -270,12 +280,16 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
-/// Whether the read payload settles equal spacing: a one-sided full turn
-/// whose placements do not depend on the axis separator byte.
+/// Whether the read payload settles equal spacing: a one-sided full turn or a
+/// symmetric partial turn whose placements do not depend on the axis separator
+/// byte.
 fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
-    full && !separator_decides(stored, full)
+    !separator_decides(stored, full)
         && stored.suppressed.is_some()
-        && stored.symmetric.as_ref().is_some_and(|value| !value.value)
+        && stored
+            .symmetric
+            .as_ref()
+            .is_some_and(|symmetric| symmetric.value != full)
 }
 
 fn circle(
@@ -367,7 +381,7 @@ fn circle(
     let span = Angle::new(angle)
         .map(|literal| source.owned(literal, angle, Quantity::ANGLE, stored.angle_record_index));
     CircularLayout {
-        axis: construction(inputs, resolved),
+        axis: Construction::new(inputs, resolved),
         angular: PatternRun {
             spacing: Spacing::Span {
                 count: Some(
@@ -455,7 +469,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         source.unstated(STITCH_TOLERANCE);
     }
     MirrorLayout {
-        plane: construction(
+        plane: Construction::new(
             vec![input(
                 selection,
                 Some((Subject::Whole, Relation::Coincident)),

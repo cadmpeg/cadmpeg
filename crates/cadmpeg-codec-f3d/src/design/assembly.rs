@@ -3,6 +3,7 @@
 mod motion_link;
 pub(crate) mod operand_keys;
 pub(crate) mod rigid_group_poses;
+pub(crate) mod separate_joint;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -357,6 +358,7 @@ impl RigidGroupLocatorLayout {
         use crate::layout::assembly_ordinary_rigid_group_identity_locator as ordinary_identity;
         use crate::layout::assembly_typed_rigid_group_identity_locator as typed_identity;
         use crate::layout::assembly_typed_rigid_group_matrix_locator as typed_matrix;
+        use crate::layout::assembly_wide_null_identity_87 as wide_null_identity;
         use crate::layout::assembly_wide_null_matrix_locator as wide_null;
         use crate::layout::assembly_wide_operand_path_identity_locator as wide_identity;
         use crate::layout::assembly_wide_operand_path_locator as wide;
@@ -464,6 +466,16 @@ impl RigidGroupLocatorLayout {
                 wide_null::WRAPPER_REFERENCE,
                 wide_null::DISCRIMINATOR,
                 wide_null::ZERO_TAIL,
+            ),
+            (5, wide_null_identity::LEN) if assemble => (
+                false,
+                None,
+                wide_null_identity::IDENTITY_FLAG,
+                None,
+                wide_null_identity::SCOPE_BACKLINK,
+                wide_null_identity::WRAPPER_REFERENCE,
+                wide_null_identity::DISCRIMINATOR,
+                wide_null_identity::ZERO_TAIL,
             ),
             (5, wide_identity::LEN) => (
                 false,
@@ -1340,18 +1352,18 @@ pub(crate) fn scope_joint_motion<'a>(
     }
 }
 
-/// The decoded motions that bind to an `Assemble` scope's joint: the joint
-/// record's index is one less than the scope's.
+/// The decoded motions that bind to an `Assemble` scope's joint: those of its
+/// [`separate_joint::joint_record`].
 pub(crate) fn scope_joint_motions<'a>(
     scope: &DesignParameterScope,
     stream: &str,
     motions: &'a [crate::records::feature::joint_motion::DesignJointMotion],
 ) -> Vec<&'a crate::records::feature::joint_motion::DesignJointMotion> {
+    let joint = separate_joint::joint_record(scope);
     motions
         .iter()
         .filter(|motion| {
-            native_stream(&motion.id) == Some(stream)
-                && motion.joint_record_index.checked_add(1) == Some(scope.record_index)
+            native_stream(&motion.id) == Some(stream) && Some(motion.joint_record_index) == joint
         })
         .collect()
 }
@@ -1745,11 +1757,13 @@ fn project_assembly_joint(
                 operand: first_operand,
                 frame: first_frame,
                 member_root: None,
+                origin: None,
             },
             Connector {
                 operand: second_operand,
                 frame: second_frame,
                 member_root: None,
+                origin: None,
             },
         ],
         sense: None,
@@ -1833,11 +1847,13 @@ fn rigid_group_member_joints(
                     operand: first_operand,
                     frame: first_frame,
                     member_root: None,
+                    origin: None,
                 },
                 Connector {
                     operand: member_operand,
                     frame: member_frame,
                     member_root: None,
+                    origin: None,
                 },
             ],
             sense: projected_frame_sense(scope),
@@ -2085,6 +2101,13 @@ mod tests {
         assert_eq!(layout.transform, Some(58));
         assert!(layout.null_construction);
         assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 214).is_none());
+        assert!(super::RigidGroupLocatorLayout::admit(registered, 87).is_none());
+        let identity = super::RigidGroupLocatorLayout::admit_assemble(registered, 87).unwrap();
+        assert_eq!(identity.offsets(), (87, 59, 70, 81, 85));
+        assert_eq!((identity.identity_flag, identity.transform), (57, None));
+        assert!(identity.null_construction);
+        assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 77).is_none());
+        assert!(super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 87).is_none());
         assert_eq!(
             super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215)
                 .unwrap()

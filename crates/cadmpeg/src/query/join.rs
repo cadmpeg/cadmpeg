@@ -171,7 +171,7 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
         match spec.mode {
             JoinMode::Unmatched => {
                 if !keys.iter().any(|key| index.contains_key(key)) {
-                    rows.push(row_pair(spec, left, None));
+                    rows.push(row(spec, left, None, Value::Null));
                 }
             }
             JoinMode::Matched => {
@@ -192,7 +192,7 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
                     pairs.truncate(remaining);
                 }
                 for (ri, key) in pairs {
-                    rows.push(row_pair(spec, left, Some((&spec.right[ri], key))));
+                    rows.push(row(spec, left, Some(key), spec.right[ri].clone()));
                 }
             }
             JoinMode::All => {
@@ -202,14 +202,8 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
                     .flatten()
                     .copied()
                     .collect();
-                rows.push(row_all(
-                    spec,
-                    left,
-                    rights
-                        .into_iter()
-                        .map(|ri| spec.right[ri].clone())
-                        .collect(),
-                ));
+                let rights = rights.into_iter().map(|ri| spec.right[ri].clone());
+                rows.push(row(spec, left, None, Value::Array(rights.collect())));
             }
         }
         if Some(rows.len()) == spec.head {
@@ -219,7 +213,8 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
     rows
 }
 
-fn row_pair(spec: &JoinSpec<'_>, left: &Value, matched: Option<(&Value, &str)>) -> Value {
+/// One output row. `key` is the key that a matched pair shares.
+fn row(spec: &JoinSpec<'_>, left: &Value, key: Option<&str>, right: Value) -> Value {
     #[cfg(test)]
     ROWS_BUILT.with(|count| count.set(count.get() + 1));
     let mut map = Map::new();
@@ -231,33 +226,11 @@ fn row_pair(spec: &JoinSpec<'_>, left: &Value, matched: Option<(&Value, &str)>) 
         "right_arena".to_owned(),
         Value::String(spec.right_arena.to_owned()),
     );
-    let right = match matched {
-        Some((right, key)) => {
-            map.insert("key".to_owned(), Value::String(key.to_owned()));
-            right.clone()
-        }
-        None => Value::Null,
-    };
+    if let Some(key) = key {
+        map.insert("key".to_owned(), Value::String(key.to_owned()));
+    }
     map.insert("left".to_owned(), left.clone());
     map.insert("right".to_owned(), right);
-    attach_files(&mut map, spec);
-    Value::Object(map)
-}
-
-fn row_all(spec: &JoinSpec<'_>, left: &Value, rights: Vec<Value>) -> Value {
-    #[cfg(test)]
-    ROWS_BUILT.with(|count| count.set(count.get() + 1));
-    let mut map = Map::new();
-    map.insert(
-        "left_arena".to_owned(),
-        Value::String(spec.left_arena.to_owned()),
-    );
-    map.insert(
-        "right_arena".to_owned(),
-        Value::String(spec.right_arena.to_owned()),
-    );
-    map.insert("left".to_owned(), left.clone());
-    map.insert("right".to_owned(), Value::Array(rights));
     attach_files(&mut map, spec);
     Value::Object(map)
 }

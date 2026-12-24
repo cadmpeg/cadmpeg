@@ -24,6 +24,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 mod tests;
 
 pub(crate) mod reader;
+pub(crate) mod references;
 pub(crate) mod rules;
 
 /// The first map index that a class tag states in its long form.
@@ -72,6 +73,8 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// What each component of a reference names, with the position after it, in stream order.
+    pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// The edge references whose every entry has a list, by the place of their marker.
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
@@ -80,6 +83,12 @@ pub(crate) struct Walk {
     pub(crate) contexts: Vec<usize>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
+    /// Where each thin wall spec starts, and its wall type.
+    pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The counted lists of references read, in stream order.
+    pub(crate) reference_lists: Vec<references::ReferenceList>,
+    /// The chamfers read.
+    pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
@@ -416,6 +425,7 @@ fn read<'b>(
             status = Status::Stop(refusal);
         }
     }
+    let reference_lists = references::lists(&r);
     let known_tags = r
         .known
         .iter()
@@ -444,8 +454,12 @@ fn read<'b>(
         face_refs: r.face_refs,
         end_specs: r.end_specs,
         edge_refs: r.edge_refs,
+        entities: r.entity_reads,
         contexts: r.contexts.iter().map(|context| context.at).collect(),
         threads: r.threads,
+        reference_lists,
+        thin_walls: r.thin_walls,
+        chamfers: r.chamfers,
         starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,

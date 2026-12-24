@@ -8,9 +8,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NameKind, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::{
-    Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Kept, MoveFaces, ReplaceFaces, Retention,
-    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies, TransformMode,
-    TransformStep, Transformation,
+    Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Kept, MoveFaces, PieceForm, ReplaceFaces,
+    Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies,
+    TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
@@ -23,10 +23,11 @@ use cadmpeg_ir::units::UnitVector3;
 use super::super::names::body_copies;
 use super::super::operation::principal;
 use super::super::sketch::pick;
-use super::picks::{named, text};
+use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::carchive::reader::ScaleCenter;
+use crate::carchive::reader::{ScaleCenter, WalkedEntity};
+use crate::carchive::references::ReferenceList;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
@@ -71,6 +72,23 @@ impl Reader<'_> {
         Some(selection)
     }
 
+    /// `bodies`, which the object of the record names, with the text `stored`
+    /// of the bodies that the record also stores as its native text.
+    fn beside<O: MemberOrder>(
+        &mut self,
+        mut bodies: Selection<O>,
+        stored: Option<String>,
+    ) -> Selection<O> {
+        if let Some(stored) = stored {
+            bodies.native = vec![stored].try_into().ok();
+            let feature = &self.feature.id;
+            if self.out.named_bodies.last() != Some(feature) {
+                self.out.named_bodies.push(feature.clone());
+            }
+        }
+        bodies
+    }
+
     /// The body selection the record stores, where its lanes hold one.
     fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
         let mut selections = self
@@ -97,6 +115,16 @@ impl Reader<'_> {
                 })
                 .collect()
         });
+        if let Some(bodies) = self.walked_bodies() {
+            let ids = selection.map(|selection| {
+                let ids = selection.local_body_ids.iter().map(u32::to_string);
+                format!(
+                    "sldprt:feature-input:local-body-ids:{}",
+                    ids.collect::<Vec<_>>().join(",")
+                )
+            });
+            return self.beside(bodies, ids);
+        }
         match picks.map(Members::new) {
             Some(Ok(picks)) => self.selection(Picks::Named(picks)),
             _ => self.unread_picks("the bodies"),
@@ -106,13 +134,23 @@ impl Reader<'_> {
 
 pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.objects.combines.get(&reader.record.id);
+    let (target, tools) = reader
+        .walked_combine()
+        .map_or((None, None), |(target, tools)| {
+            let paths = stored.map(|stored| (stored.target.clone(), stored.tools.clone()));
+            let (first, others) = paths.unzip();
+            (
+                Some(reader.beside(target, first)),
+                tools.map(|tools| reader.beside(tools, others)),
+            )
+        });
     let target = Some(
-        stored
-            .and_then(|stored| reader.body(&stored.target))
+        target
+            .or_else(|| reader.body(&stored?.target))
             .unwrap_or_else(|| reader.unread_picks("the target body of a combine")),
     );
-    let tools = stored
-        .and_then(|stored| reader.body(&stored.tools))
+    let tools = tools
+        .or_else(|| reader.body(&stored?.tools))
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = match super::swept::source_boolean(reader.record) {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
@@ -132,6 +170,27 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The operands in the object of a body split.
+struct BodySplit<'a> {
+    tools: &'a [Option<WalkedEntity>],
+    targets: &'a [Option<WalkedEntity>],
+}
+
+impl<'a> BodySplit<'a> {
+    /// The operands of the object that holds `lists`: its tools, the bodies
+    /// that they cut, and a list of bodies after the pieces.
+    fn of(lists: &'a [ReferenceList]) -> Option<Self> {
+        let [tools, targets, bodies] = lists else {
+            return None;
+        };
+        let targets = targets.items.as_deref()?;
+        let body = |item: &Option<WalkedEntity>| matches!(item, Some(WalkedEntity::Body(_)));
+        let shaped = targets.iter().chain(bodies.items.as_deref()?).all(body);
+        let tools = tools.items.as_deref()?;
+        shaped.then_some(Self { tools, targets })
+    }
+}
+
 pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     let read = reader.context.read;
     let body_split =
@@ -141,15 +200,50 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let mode = match classify(reader.record) {
         _ if body_split => {
-            reader.unread("the pieces of a body split");
+            let walked = BodySplit::of(read.reference_lists(reader.record));
+            let [tools, targets] = walked.as_ref().map_or([None, None], |walked| {
+                [walked.tools, walked.targets].map(|items| {
+                    let picks = items.iter().map(|item| reader.entity(item.as_ref()?));
+                    picks.collect::<Option<Vec<_>>>()
+                })
+            });
+            let plane = walked
+                .as_ref()
+                .is_some_and(|walked| matches!(walked.tools, [Some(WalkedEntity::Datum(_))]));
+            let tools = match tools {
+                Some(tools) if plane => named(tools.into_iter().map(Some))
+                    .map(|picks| SplitTool::Plane(Box::new(coincident(reader.selection(picks))))),
+                Some(tools) => {
+                    named(tools.into_iter().map(Some)).map(|picks| SplitTool::Geometry {
+                        tools: reader.selection(picks),
+                        extend: None,
+                    })
+                }
+                None => None,
+            };
+            let tools = tools.unwrap_or_else(|| SplitTool::Geometry {
+                tools: reader.unread_picks("the tools of a body split"),
+                extend: None,
+            });
+            let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
+            let targets = match targets {
+                Some(picks) => reader.selection(picks),
+                None => reader.unread_picks("the bodies of a body split"),
+            };
+            let kept = if walked.is_some() {
+                reader.out.split_pieces.push(reader.feature.id.clone());
+                Some(Kept::All {
+                    form: Some(PieceForm::Bodies),
+                })
+            } else {
+                reader.unread("the pieces of a body split");
+                None
+            };
             SplitMode::ByTools {
-                targets: Some(reader.unread_picks("the bodies of a body split")),
-                tools: SplitTool::Geometry {
-                    tools: reader.unread_picks("the tools of a body split"),
-                    extend: None,
-                },
+                targets: Some(targets),
+                tools,
                 method: None,
-                kept: None,
+                kept,
             }
         }
         Some(FeatureClass::SplitFace) => {

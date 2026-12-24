@@ -25,6 +25,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::sole::sole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use std::collections::{HashMap, HashSet};
@@ -1544,7 +1545,7 @@ pub(crate) fn enrich_history_sweep_profiles(
             let profile = if ambiguous_source || ambiguous_offset {
                 None
             } else if let Some(source) = source {
-                sweep_source_feature(source, feature, histories)
+                sweep_source_feature(source, feature, histories, |_| true)
                     .map(|target| target.id.clone())
                     .or_else(retained)
             } else {
@@ -1682,20 +1683,21 @@ fn sweep_object_end(
     (start < end && end <= lane.native_payload.len()).then_some(end)
 }
 
-fn sweep_source_feature<'a>(
+/// The one feature that `source` names among those `admits` allows, when it
+/// precedes `consumer` in its component.
+pub(super) fn sweep_source_feature<'a>(
     source: u32,
     consumer: &crate::records::Feature,
     histories: &'a [crate::records::FeatureHistory],
+    admits: impl Fn(&crate::records::Feature) -> bool,
 ) -> Option<&'a crate::records::Feature> {
-    let mut matches = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter(|feature| feature.source_value() == Some(source));
-    let producer = matches.next()?;
-    if matches.next().is_some() || !component_feature_precedes(producer.into(), consumer.into()) {
-        return None;
-    }
-    Some(producer)
+    sole(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .filter(|feature| feature.source_value() == Some(source) && admits(feature)),
+    )
+    .filter(|&producer| component_feature_precedes(producer.into(), consumer.into()))
 }
 
 fn history_object_offsets(
@@ -1717,16 +1719,22 @@ fn history_object_offsets(
 
 fn component_local_ids(components: &[FeatureInputComponentPathEntry]) -> String {
     let mut local_id = String::new();
+    push_component_local_ids(&mut local_id, components);
+    local_id
+}
+
+/// Append the local identifier of each component to `value`, `_` for one
+/// without, with commas between them.
+fn push_component_local_ids(value: &mut String, components: &[FeatureInputComponentPathEntry]) {
     for (index, component) in components.iter().enumerate() {
         if index != 0 {
-            local_id.push(',');
+            value.push(',');
         }
         match component.local_id {
-            Some(id) => local_id.push_str(&id.to_string()),
-            None => local_id.push('_'),
+            Some(local_id) => value.push_str(&local_id.to_string()),
+            None => value.push('_'),
         }
     }
-    local_id
 }
 
 /// A compact combine body's source path and the earlier history records it names.
@@ -1904,7 +1912,9 @@ pub(crate) fn sweep_reference_paths(
                         return None;
                     }
                     if let Some(source) = component_profile_source_at(payload, prefix) {
-                        if let Some(producer) = sweep_source_feature(source, feature, histories) {
+                        if let Some(producer) =
+                            sweep_source_feature(source, feature, histories, |_| true)
+                        {
                             let records = vec![producer.id.clone()];
                             let native = format!(
                                 "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
@@ -3244,15 +3254,7 @@ pub(crate) fn compact_surface_selection_value(
 ) -> String {
     const PREFIX: &str = "sldprt:feature-input:surface-component-ids:";
     let mut value = String::from(PREFIX);
-    for (index, component) in components.iter().enumerate() {
-        if index != 0 {
-            value.push(',');
-        }
-        match component.local_id {
-            Some(local_id) => value.push_str(&local_id.to_string()),
-            None => value.push('_'),
-        }
-    }
+    push_component_local_ids(&mut value, components);
     value
 }
 

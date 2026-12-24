@@ -4,15 +4,18 @@ use super::{chart_ending_on_edge_vertices, sample, Approximator, Axis, FitBudget
 use crate::eval::admission::EvaluationAdmission;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::nurbs::NurbsCurve;
-use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PlacedPcurve};
+use crate::geometry::pcurve::{
+    LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
+};
 use crate::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, MAX_GEOMETRY_NESTING,
 };
-use crate::ids::{CurveId, ProceduralCurveId};
+use crate::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use crate::math::{Point2, Point3};
 use crate::transform::Transform2;
+use crate::units::FinitePoint2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
@@ -92,13 +95,80 @@ fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     assert_eq!(poles[2].distance(middle), 0.0);
 }
 
+/// A degree-`degree` polynomial spline pcurve through the parameter-space poles `uv`.
+fn nurbs_pcurve(degree: u32, knots: Vec<f64>, uv: &[(f64, f64)]) -> PcurveGeometry {
+    let points = uv
+        .iter()
+        .map(|&(u, v)| FinitePoint2::new(Point2::new(u, v)).unwrap())
+        .collect();
+    let nurbs = PcurveNurbs::new(
+        degree,
+        knots,
+        PcurveNurbsPoles::Polynomial { points },
+        false,
+    )
+    .unwrap();
+    PcurveGeometry::Nurbs { nurbs }
+}
+
+/// Adds the procedural curve that `pcurve` traces on `surface` and returns its identity.
+fn push_surface_curve(
+    ir: &mut crate::CadIr,
+    name: &str,
+    surface: SurfaceId,
+    pcurve: PcurveGeometry,
+) -> CurveId {
+    let curve = CurveId::mint(format!("test:approximation:curve#{name}")).unwrap();
+    let construction =
+        ProceduralCurveId::mint(format!("test:approximation:construction#{name}")).unwrap();
+    let context = IntcurveSupportContext::try_new(
+        [
+            IntcurveSupportSide {
+                surface: Some(surface),
+                pcurve: Some(SupportPcurve::new(pcurve, None)),
+            },
+            IntcurveSupportSide {
+                surface: None,
+                pcurve: None,
+            },
+        ],
+        [0.0, 1.0],
+        [Vec::new(), Vec::new(), Vec::new()],
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: None,
+        },
+    ));
+    ir.geometry.curves.push(Curve {
+        id: curve.clone(),
+        geometry: CurveGeometry::Procedural {
+            construction,
+            cache: None,
+        },
+        parameter_range: None,
+        source_object: None,
+    });
+    curve
+}
+
+/// The carrier a fresh approximator over `ir` gives `curve`.
+fn approximate(ir: &crate::CadIr, curve: &CurveId) -> Option<SolvedCurveGeometry> {
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    Approximator::new(ir, &context).curve(curve.as_str())
+}
+
 #[test]
 fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
     use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use crate::ids::SurfaceId;
-    use crate::units::FinitePoint2;
 
     let mut ir = crate::examples::unit_cube().unwrap();
     let rows = [(0.0, 0.0), (1.0, 2.0), (2.0, -1.0), (3.0, 0.0)];
@@ -131,7 +201,7 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
         (0.7, 0.1),
     ];
     let corner_parameter = 3.0 / 7.0;
-    let nurbs = PcurveNurbs::new(
+    let pcurve = nurbs_pcurve(
         2,
         vec![
             0.0,
@@ -145,57 +215,11 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
             1.0,
             1.0,
         ],
-        PcurveNurbsPoles::Polynomial {
-            points: uv
-                .iter()
-                .map(|&(u, v)| FinitePoint2::new(Point2::new(u, v)).unwrap())
-                .collect(),
-        },
-        false,
-    )
-    .unwrap();
-    let curve = CurveId::mint("test:approximation:curve#cornered").unwrap();
-    let construction = ProceduralCurveId::mint("test:approximation:construction#cornered").unwrap();
-    let context = IntcurveSupportContext::try_new(
-        [
-            IntcurveSupportSide {
-                surface: Some(surface.clone()),
-                pcurve: Some(SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)),
-            },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction.clone(),
-        ProceduralCurveDefinition::SurfaceCurve {
-            family: SurfaceCurveFamily::Parametric {
-                context,
-                tail: None,
-            },
+        &uv,
+    );
+    let curve = push_surface_curve(&mut ir, "cornered", surface.clone(), pcurve);
 
-            fit_tolerance: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        parameter_range: None,
-        source_object: None,
-    });
-
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut approximator = Approximator::new(&ir, &context);
-    let Some(SolvedCurveGeometry::Nurbs(fitted)) = approximator.curve(curve.as_str()) else {
+    let Some(SolvedCurveGeometry::Nurbs(fitted)) = approximate(&ir, &curve) else {
         panic!("a cornered curve is fitted one smooth stretch at a time");
     };
 
@@ -220,10 +244,7 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
 #[test]
 fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve() {
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
     use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use crate::ids::SurfaceId;
-    use crate::units::FinitePoint2;
 
     let mut ir = crate::examples::unit_cube().unwrap();
     let u_knots = vec![0.0, 0.0, 0.0, 0.25, 1.0, 1.0, 1.0];
@@ -252,60 +273,10 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
         source_object: None,
     });
-    let nurbs = PcurveNurbs::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        PcurveNurbsPoles::Polynomial {
-            points: vec![
-                FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
-                FinitePoint2::new(Point2::new(0.0, 1.0)).unwrap(),
-            ],
-        },
-        false,
-    )
-    .unwrap();
-    let curve = CurveId::mint("test:approximation:curve#isocurve").unwrap();
-    let construction = ProceduralCurveId::mint("test:approximation:construction#isocurve").unwrap();
-    let context = IntcurveSupportContext::try_new(
-        [
-            IntcurveSupportSide {
-                surface: Some(surface),
-                pcurve: Some(SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)),
-            },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction.clone(),
-        ProceduralCurveDefinition::SurfaceCurve {
-            family: SurfaceCurveFamily::Parametric {
-                context,
-                tail: None,
-            },
+    let pcurve = nurbs_pcurve(1, vec![0.0, 0.0, 1.0, 1.0], &[(1.0, 1.0), (0.0, 1.0)]);
+    let curve = push_surface_curve(&mut ir, "isocurve", surface, pcurve);
 
-            fit_tolerance: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        parameter_range: None,
-        source_object: None,
-    });
-
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut approximator = Approximator::new(&ir, &context);
-    let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
+    let Some(SolvedCurveGeometry::Nurbs(exact)) = approximate(&ir, &curve) else {
         panic!("a constant-parameter curve on a spline surface has an exact spline form");
     };
 
@@ -323,13 +294,11 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
 
 #[test]
 fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix() {
-    use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::geometry::surface_payloads::LinearSweepSurfaceConstruction;
     use crate::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
-    use crate::ids::{ProceduralSurfaceId, SurfaceId};
+    use crate::ids::ProceduralSurfaceId;
     use crate::math::Vector3;
-    use crate::units::FinitePoint2;
 
     let mut ir = crate::examples::unit_cube().unwrap();
     let knots = vec![0.0, 0.0, 0.0, 0.25, 1.0, 1.0, 1.0];
@@ -366,61 +335,10 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         ),
         None,
     ));
-    let nurbs = PcurveNurbs::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        PcurveNurbsPoles::Polynomial {
-            points: vec![
-                FinitePoint2::new(Point2::new(1.0, 0.5)).unwrap(),
-                FinitePoint2::new(Point2::new(0.0, 0.5)).unwrap(),
-            ],
-        },
-        false,
-    )
-    .unwrap();
-    let curve = CurveId::mint("test:approximation:curve#across-sweep").unwrap();
-    let construction =
-        ProceduralCurveId::mint("test:approximation:construction#across-sweep").unwrap();
-    let context = IntcurveSupportContext::try_new(
-        [
-            IntcurveSupportSide {
-                surface: Some(surface),
-                pcurve: Some(SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)),
-            },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction.clone(),
-        ProceduralCurveDefinition::SurfaceCurve {
-            family: SurfaceCurveFamily::Parametric {
-                context,
-                tail: None,
-            },
+    let pcurve = nurbs_pcurve(1, vec![0.0, 0.0, 1.0, 1.0], &[(1.0, 0.5), (0.0, 0.5)]);
+    let curve = push_surface_curve(&mut ir, "across-sweep", surface, pcurve);
 
-            fit_tolerance: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        parameter_range: None,
-        source_object: None,
-    });
-
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut approximator = Approximator::new(&ir, &context);
-    let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
+    let Some(SolvedCurveGeometry::Nurbs(exact)) = approximate(&ir, &curve) else {
         panic!("a constant-parameter curve on a linear sweep has an exact spline form");
     };
 
@@ -437,9 +355,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
 
 #[test]
 fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
-    use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-    use crate::units::FinitePoint2;
-
     let mut ir = crate::examples::unit_cube().unwrap();
     let plane = ir.geometry.faces[0].surface.clone();
     let uv = [
@@ -451,11 +366,7 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
         (0.5, 0.45),
         (0.6, 0.4),
     ];
-    let points = uv
-        .iter()
-        .map(|&(u, v)| FinitePoint2::new(Point2::new(u, v)).unwrap())
-        .collect::<Vec<_>>();
-    let nurbs = PcurveNurbs::new(
+    let pcurve = nurbs_pcurve(
         2,
         vec![
             0.0,
@@ -469,52 +380,11 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
             1.0,
             1.0,
         ],
-        PcurveNurbsPoles::Polynomial { points },
-        false,
-    )
-    .unwrap();
-    let curve = CurveId::mint("test:approximation:curve#kinked").unwrap();
-    let construction = ProceduralCurveId::mint("test:approximation:construction#kinked").unwrap();
-    let context = IntcurveSupportContext::try_new(
-        [
-            IntcurveSupportSide {
-                surface: Some(plane.clone()),
-                pcurve: Some(SupportPcurve::new(PcurveGeometry::Nurbs { nurbs }, None)),
-            },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction.clone(),
-        ProceduralCurveDefinition::SurfaceCurve {
-            family: SurfaceCurveFamily::Parametric {
-                context,
-                tail: None,
-            },
+        &uv,
+    );
+    let curve = push_surface_curve(&mut ir, "kinked", plane.clone(), pcurve);
 
-            fit_tolerance: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        parameter_range: None,
-        source_object: None,
-    });
-
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut approximator = Approximator::new(&ir, &context);
-    let Some(SolvedCurveGeometry::Nurbs(exact)) = approximator.curve(curve.as_str()) else {
+    let Some(SolvedCurveGeometry::Nurbs(exact)) = approximate(&ir, &curve) else {
         panic!("a spline on a plane has an exact spline form");
     };
 
@@ -546,43 +416,8 @@ fn fitting_retains_an_evaluation_resource_refusal() {
             PlacedPcurve::try_new(Box::new(pcurve), Transform2::identity()).unwrap(),
         );
     }
-    let curve = CurveId::mint("test:approximation:curve#deep").unwrap();
-    let construction = ProceduralCurveId::mint("test:approximation:construction#deep").unwrap();
-    let context = IntcurveSupportContext::try_new(
-        [
-            IntcurveSupportSide {
-                surface: Some(ir.geometry.faces[0].surface.clone()),
-                pcurve: Some(SupportPcurve::new(pcurve, None)),
-            },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction.clone(),
-        ProceduralCurveDefinition::SurfaceCurve {
-            family: SurfaceCurveFamily::Parametric {
-                context,
-                tail: None,
-            },
-
-            fit_tolerance: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        parameter_range: None,
-        source_object: None,
-    });
+    let surface = ir.geometry.faces[0].surface.clone();
+    let curve = push_surface_curve(&mut ir, "deep", surface, pcurve);
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
@@ -726,7 +561,6 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
     use crate::geometry::intersection_curves::IntcurveSupportSide;
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use crate::ids::SurfaceId;
 
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.tolerances.linear = crate::scalar::PositiveLength::new(linear).unwrap();
@@ -909,10 +743,7 @@ fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
                 .unwrap(),
             ),
         ));
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-        Approximator::new(&ir, &context).curve(owner.as_str())
+        approximate(&ir, &owner)
     };
 
     assert!(fit([0.0, 0.5]).is_none());
@@ -1033,6 +864,41 @@ fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance(
     }
 }
 
+/// Fails unless `actual` and `expected` hold bit-identical spline carriers curve by curve.
+#[track_caller]
+fn assert_same_carriers(
+    actual: &[Option<SolvedCurveGeometry>],
+    expected: &[Option<SolvedCurveGeometry>],
+    case: &str,
+) {
+    for (idx, (a, b)) in actual.iter().zip(expected).enumerate() {
+        match (a, b) {
+            (Some(SolvedCurveGeometry::Nurbs(na)), Some(SolvedCurveGeometry::Nurbs(nb))) => {
+                assert_eq!(na.degree(), nb.degree(), "{case}curve {idx} degree");
+                assert_eq!(
+                    na.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    nb.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    "{case}curve {idx} knots"
+                );
+                assert_eq!(
+                    na.pole_rows()
+                        .raw_points()
+                        .iter()
+                        .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                        .collect::<Vec<_>>(),
+                    nb.pole_rows()
+                        .raw_points()
+                        .iter()
+                        .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                        .collect::<Vec<_>>(),
+                    "{case}curve {idx} poles"
+                );
+            }
+            _ => assert_eq!(a, b, "{case}curve {idx}"),
+        }
+    }
+}
+
 #[test]
 fn ahead_strict_curve_exhaustion_matches_serial() {
     let linear = 1.0e-5;
@@ -1123,32 +989,7 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
             .collect();
         assert!(ahead.exact_ahead.is_empty());
         assert_eq!(actual.len(), expected.len());
-        for (idx, (a, b)) in actual.iter().zip(&expected).enumerate() {
-            match (a, b) {
-                (Some(SolvedCurveGeometry::Nurbs(na)), Some(SolvedCurveGeometry::Nurbs(nb))) => {
-                    assert_eq!(na.degree(), nb.degree(), "curve {idx} degree");
-                    assert_eq!(
-                        na.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                        nb.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                        "curve {idx} knots"
-                    );
-                    assert_eq!(
-                        na.pole_rows()
-                            .raw_points()
-                            .iter()
-                            .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
-                            .collect::<Vec<_>>(),
-                        nb.pole_rows()
-                            .raw_points()
-                            .iter()
-                            .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
-                            .collect::<Vec<_>>(),
-                        "curve {idx} poles"
-                    );
-                }
-                _ => assert_eq!(a, b, "curve {idx}"),
-            }
-        }
+        assert_same_carriers(&actual, &expected, "");
         assert_eq!(
             ahead.evaluation.counters().map(WorkBudget::consumed),
             exp_work,
@@ -1308,35 +1149,7 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
                 .map(|c| ahead.exact_intersection(c))
                 .collect();
             assert_eq!(actual.len(), expected.len());
-            for (idx, (a, b)) in actual.iter().zip(&expected).enumerate() {
-                match (a, b) {
-                    (
-                        Some(SolvedCurveGeometry::Nurbs(na)),
-                        Some(SolvedCurveGeometry::Nurbs(nb)),
-                    ) => {
-                        assert_eq!(na.degree(), nb.degree(), "{label} w={workers} curve {idx}");
-                        assert_eq!(
-                            na.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                            nb.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                            "{label} w={workers} curve {idx} knots"
-                        );
-                        assert_eq!(
-                            na.pole_rows()
-                                .raw_points()
-                                .iter()
-                                .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
-                                .collect::<Vec<_>>(),
-                            nb.pole_rows()
-                                .raw_points()
-                                .iter()
-                                .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
-                                .collect::<Vec<_>>(),
-                            "{label} w={workers} curve {idx} poles"
-                        );
-                    }
-                    _ => assert_eq!(a, b, "{label} w={workers} curve {idx}"),
-                }
-            }
+            assert_same_carriers(&actual, &expected, &format!("{label} w={workers} "));
             assert_eq!(
                 ahead.evaluation.counters().map(WorkBudget::consumed),
                 serial.evaluation.counters().map(WorkBudget::consumed),

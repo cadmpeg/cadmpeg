@@ -15,16 +15,16 @@ fn both_dialects_keep_reference_roles_and_full_width_selectors() {
             body.extend(&tail);
             let field = parse(&body).expect("complete strict inline field");
             assert_eq!(
-                field.self_field,
+                field.owner_field,
                 FieldReference {
-                    identity: 819,
+                    identity: 818,
                     offset: 2
                 }
             );
-            assert_eq!(field.anchor_field.identity, 254);
+            assert_eq!(field.anchor_field.identity, 253);
             assert_eq!(
                 field.value_field.map(|value| value.identity),
-                (tail[0] == 0x82).then_some(821)
+                (tail[0] == 0x82).then_some(820)
             );
             if tuple.len() == 12 {
                 assert_eq!(
@@ -47,9 +47,9 @@ fn both_dialects_keep_reference_roles_and_full_width_selectors() {
 #[test]
 fn counts_and_delimiters_do_not_become_entity_references() {
     let body = [0x10, 0xfe, 0x82, 0x82, 0xf2, 0xf0, 0x82, 0x83, 0x81, 0x06];
-    let field = parse(&body).expect("reference identity two in self slot");
-    assert_eq!(field.self_field.identity, 2);
-    assert_eq!(field.anchor_field.identity, 3);
+    let field = parse(&body).expect("owner, anchor, and no value");
+    assert_eq!(field.owner_field.identity, 1);
+    assert_eq!(field.anchor_field.identity, 2);
     assert_eq!(field.value_field, None);
     for index in [0, 1, 3, 4, 5, 6, 8, 9] {
         let mut damaged = body;

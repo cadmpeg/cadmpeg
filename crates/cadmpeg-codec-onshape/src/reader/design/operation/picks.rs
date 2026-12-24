@@ -42,13 +42,7 @@ pub(super) fn pick(target: PickTarget) -> Picked {
 }
 
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Mapping<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the selection is empty or repeats a pick")?,
-        ),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).map_err(|_| "the selection is empty or repeats a pick")
 }
 
 pub(in crate::reader::design) fn support(
@@ -151,12 +145,28 @@ pub(super) fn edge_picks(
     ids: &[&str],
     state: Option<&InputState>,
 ) -> Mapping<Vec<Picked>> {
+    witnessed_picks(source, key, ids, |id| {
+        state
+            .and_then(|state| state.samples.iter().find(|sample| sample.edge == id))
+            .map(witness)
+    })
+}
+
+/// A native pick of `id` under the feature that produces it, if one is known.
+fn produced(source: &Source<'_>, key: &str, id: &str) -> Mapping<Picked> {
+    native(id, source.producer(key, id).map(NativeOwner::Feature))
+}
+
+fn witnessed_picks(
+    source: &Source<'_>,
+    key: &str,
+    ids: &[&str],
+    witness_of: impl Fn(&str) -> Option<Witness>,
+) -> Mapping<Vec<Picked>> {
     ids.iter()
         .map(|id| {
-            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
-            picked.witness = state
-                .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
-                .map(witness);
+            let mut picked = produced(source, key, id)?;
+            picked.witness = witness_of(id);
             Ok(picked)
         })
         .collect()
@@ -292,15 +302,11 @@ pub(super) fn face_picks(
     ids: &[&str],
     state: Option<&InputState>,
 ) -> Mapping<Vec<Picked>> {
-    ids.iter()
-        .map(|id| {
-            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
-            picked.witness = state
-                .and_then(|state| state.faces.iter().find(|sample| sample.face == *id))
-                .and_then(face_witness);
-            Ok(picked)
-        })
-        .collect()
+    witnessed_picks(source, key, ids, |id| {
+        state
+            .and_then(|state| state.faces.iter().find(|sample| sample.face == id))
+            .and_then(face_witness)
+    })
 }
 
 fn face_witness(sample: &FaceSample) -> Option<Witness> {
@@ -404,7 +410,7 @@ pub(super) fn owned_ids<O: MemberOrder>(
 ) -> Mapping<Selection<O>> {
     selection(
         ids.into_iter()
-            .map(|id| native(id, source.producer(key, id).map(NativeOwner::Feature)))
+            .map(|id| produced(source, key, id))
             .collect::<Mapping<_>>()?,
     )
 }

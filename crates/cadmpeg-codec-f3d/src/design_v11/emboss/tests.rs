@@ -1,45 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, noted_with, scope, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use crate::records::identity::ReferenceRun;
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::test_support::read_emboss_construction;
 use crate::test_support::real;
-use cadmpeg_core::serde_erase::json;
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 
 /// An emboss whose profile group is 41 and whose face group is 48, where its
 /// construction is read.
 fn document(read: bool) -> Document {
-    let construction = json::from_value(cadmpeg_core::json!({
-        "control_words": [1, 0],
-        "native_pair": [17, 23],
-        "depth_owner": {"value": 60, "offset": 29},
-        "auxiliary_group": {"value": 72, "offset": 40},
-        "horizontal_owner": {"value": 63, "offset": 51},
-        "rotation_owner": {"value": 69, "offset": 82},
-        "face_group": {"value": 48, "offset": 93},
-        "vertical_owner": {"value": 66, "offset": 104},
-        "profile_group": {"value": 41, "offset": 119},
-    }))
-    .unwrap();
     let mut scope = scope(DesignFeatureKind::Emboss);
     if read {
-        scope
-            .try_edit(|draft| {
-                draft.frame_length = 430;
-                draft.paired_byte_offset = 430;
-                draft.reference_count_offset = 235;
-                draft.reference_members =
-                    ReferenceRun::unlocated(vec![41, 44, 48, 51, 60, 63, 66, 69, 72]);
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
-                draft.payload = DesignScopePayload::Emboss(Some(construction));
-            })
-            .unwrap();
+        read_emboss_construction(&mut scope, [1, 0]);
     }
     Document::new([scope]).groups([
         group(0, 41, &[44], DesignOperandRole::PROFILE),
@@ -192,13 +168,6 @@ fn place(mut document: Document, record: u32) -> Document {
         },
     );
     document
-}
-
-fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
-    stated
-        .losses
-        .iter()
-        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
 }
 
 #[test]

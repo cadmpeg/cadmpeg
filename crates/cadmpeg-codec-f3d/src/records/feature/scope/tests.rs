@@ -2,6 +2,8 @@
 //! Absence spellings of the flattened scope-record readers, and the
 //! suppression a scope tail states.
 
+use crate::records::feature::test_support::absent_after_refusing_null_keys;
+use crate::test_support::read_emboss_construction;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -93,25 +95,15 @@ fn sketch_entity_binding_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn sketch_entity_binding_native_retained_limit_refuses_before_record_clone() {
-    #[derive(serde::Serialize)]
-    struct NativeRecord<'a> {
-        id: &'static str,
-        binding: &'a super::DesignSketchEntityBinding,
-    }
-
     let binding: super::DesignSketchEntityBinding = serde_json::from_str(
         r#"{"entity_id":"0_35","entity_suffix":35,"entity_reference_offset":12}"#,
     )
     .unwrap();
-    let record = NativeRecord {
-        id: "f3d:native:sketch-binding#0",
-        binding: &binding,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:sketch-binding#0",
+        &binding,
         "design_parameter_scopes",
-        || super::SKETCH_ENTITY_BINDING_CLONE_COUNT.with(|count| count.set(0)),
-        || super::SKETCH_ENTITY_BINDING_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::SKETCH_ENTITY_BINDING_CLONE_COUNT,
     );
 }
 
@@ -216,7 +208,7 @@ fn work_plane_frame_wire_refuses_a_null_key() {
         #[serde(flatten, deserialize_with = "super::deserialize_work_plane_frame")]
         frame: Option<super::DesignWorkPlaneTransform>,
     }
-    for key in [
+    let absent: Probe = absent_after_refusing_null_keys(&[
         "work_plane_transform",
         "work_plane_transform_offset",
         "work_plane_reference",
@@ -224,12 +216,7 @@ fn work_plane_frame_wire_refuses_a_null_key() {
         "work_plane_construction",
         "work_plane_input_selections",
         "work_plane_entity",
-    ] {
-        let mut wire = cadmpeg_core::json!({});
-        wire[key] = serde_json::Value::Null;
-        assert!(json::from_value::<Probe>(wire.clone()).is_err(), "{wire}");
-    }
-    let absent: Probe = json::from_value(cadmpeg_core::json!({})).unwrap();
+    ]);
     assert!(absent.frame.is_none());
 }
 
@@ -308,17 +295,12 @@ fn joint_origin_frame_wire_refuses_a_null_key() {
         #[serde(flatten, deserialize_with = "super::deserialize_joint_origin_frame")]
         frame: Option<super::DesignJointOriginTransform>,
     }
-    for key in [
+    let absent: Probe = absent_after_refusing_null_keys(&[
         "joint_origin_transform",
         "joint_origin_transform_offset",
         "joint_origin_reference",
         "joint_origin_reference_offset",
-    ] {
-        let mut wire = cadmpeg_core::json!({});
-        wire[key] = serde_json::Value::Null;
-        assert!(json::from_value::<Probe>(wire.clone()).is_err(), "{wire}");
-    }
-    let absent: Probe = json::from_value(cadmpeg_core::json!({})).unwrap();
+    ]);
     assert!(absent.frame.is_none());
 }
 
@@ -329,12 +311,8 @@ fn sketch_entity_wire_refuses_a_null_key() {
         #[serde(flatten, deserialize_with = "super::deserialize_sketch_entity")]
         entity: Option<super::DesignSketchEntityBinding>,
     }
-    for key in ["entity_id", "entity_suffix", "entity_reference_offset"] {
-        let mut wire = cadmpeg_core::json!({});
-        wire[key] = serde_json::Value::Null;
-        assert!(json::from_value::<Probe>(wire.clone()).is_err(), "{wire}");
-    }
-    let absent: Probe = json::from_value(cadmpeg_core::json!({})).unwrap();
+    let absent: Probe =
+        absent_after_refusing_null_keys(&["entity_id", "entity_suffix", "entity_reference_offset"]);
     assert!(absent.entity.is_none());
 }
 
@@ -621,31 +599,7 @@ fn emboss_scope() -> super::DesignParameterScope {
         super::DesignFeatureKind::Emboss,
         40,
     );
-    let construction = json::from_value(cadmpeg_core::json!({
-        "control_words": [7, 9],
-        "native_pair": [17, 23],
-        "depth_owner": {"value": 60, "offset": 29},
-        "auxiliary_group": {"value": 72, "offset": 40},
-        "horizontal_owner": {"value": 63, "offset": 51},
-        "rotation_owner": {"value": 69, "offset": 82},
-        "face_group": {"value": 48, "offset": 93},
-        "vertical_owner": {"value": 66, "offset": 104},
-        "profile_group": {"value": 41, "offset": 119}
-    }))
-    .unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 430;
-            draft.paired_byte_offset = 430;
-            draft.reference_count_offset = 235;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                41, 44, 48, 51, 60, 63, 66, 69, 72,
-            ]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-            draft.payload = super::DesignScopePayload::Emboss(Some(construction));
-        })
-        .unwrap();
+    read_emboss_construction(&mut scope, [7, 9]);
     scope
 }
 
@@ -924,6 +878,9 @@ fn work_plane_scope_display_name_wire_validates_bounds_and_kind() {
     let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
     scope.display_name = Some("Body Split".into());
     scope.configured_suppression = Some(true);
+    scope.linked_scopes = vec![74, 75];
+    scope.result_sketches = vec![76];
+    scope.identity_history = Some("body.smbh".into());
     let wire = json::to_value(&scope).unwrap();
     let owned = json::to_value(DesignParameterScopeSerde::from(scope.clone())).unwrap();
     assert_eq!(wire, owned);
@@ -1043,4 +1000,38 @@ fn a_chamfer_scope_with_fixed_lanes_and_a_set_list_round_trips_as_one_payload() 
         .unwrap_err()
         .to_string();
     assert!(error.contains("more than one payload family: fixed_fillet_parameters, chamfer"));
+}
+
+#[test]
+fn the_name_of_an_assembly_item_belongs_to_a_scope_of_its_family() {
+    let mut wire = json::to_value(super::DesignParameterScope::empty(
+        "f3d:scope#1",
+        super::DesignScopePayload::Assemble(None),
+        1,
+    ))
+    .unwrap();
+    let ordinal = cadmpeg_core::json!({"value": 2, "offset": 40});
+    let numbered = |relation: &str, ordinal: &serde_json::Value| cadmpeg_core::json!({"numbered": {"relation": relation, "ordinal": ordinal}});
+    let mut admits = |name: serde_json::Value| {
+        wire["item_name"] = name.clone();
+        match json::from_value::<super::DesignParameterScope>(wire.clone()) {
+            Ok(scope) => {
+                assert_eq!(json::to_value(scope).unwrap()["item_name"], name);
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    assert!(admits(numbered("rigid", &ordinal)));
+    assert!(admits(
+        cadmpeg_core::json!({"stored": {"value": "Hinge", "offset": 40}})
+    ));
+    for refused in [
+        numbered("motion_link", &ordinal),
+        numbered("rigid", &cadmpeg_core::json!({"value": 0, "offset": 40})),
+        cadmpeg_core::json!({"stored": {"value": " ", "offset": 40}}),
+        serde_json::Value::Null,
+    ] {
+        assert!(!admits(refused.clone()), "{refused}");
+    }
 }

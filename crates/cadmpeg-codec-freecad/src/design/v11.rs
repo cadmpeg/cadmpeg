@@ -7,10 +7,10 @@
 //! `MultiTransform` lists, which are its layout (§6.5). Each design object
 //! outside every Body is one feature, a member of the scope's root unordered
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
-//! `App::Link` is a `Place` feature in that `Group` (§6.7). Each
-//! `Spreadsheet::Sheet` is a `Spreadsheet` feature whose cells are its
-//! parameters (§5.12). A document with
-//! no design object, no link, and no parameter has no scope (§5.1).
+//! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
+//! that `Group` (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
+//! whose cells are its parameters (§5.12). A document with no design object,
+//! no link, and no parameter has no scope (§5.1).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -51,6 +51,8 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
+mod component_mirror;
 mod joints;
 mod native_values;
 pub(crate) mod omissions;
@@ -82,6 +84,10 @@ pub(crate) struct Document<'a> {
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
 ///
+/// Returns the loss of each object with a binding that no design parameter
+/// holds, by the object. The caller charges it where the process records do not
+/// read the object's bindings either.
+///
 /// # Errors
 ///
 /// A resource refusal while the restatements are stated.
@@ -93,7 +99,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<(String, LossNote)>, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -133,6 +139,7 @@ pub(crate) fn project(
     );
     grouped.extend(joints.loose);
     features.extend(joints.features);
+    let mirrors = component_mirror::project(ir, &definition, assembly.nodes);
     let mut containers = Vec::new();
     let mut body_containers = BTreeMap::new();
     let mut body_objects = HashMap::new();
@@ -218,6 +225,11 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let unheld = bindings::unheld(
+        [&document.read.parameters, &joints.parameters],
+        objects,
+        properties,
+    );
     let design_scope = |current| DesignScope {
         definition,
         roots,
@@ -230,13 +242,13 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(());
+            return Ok(unheld);
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(());
+        return Ok(unheld);
     }
     let bodies = objects
         .iter()
@@ -281,7 +293,7 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(());
+        return Ok(unheld);
     }
     let scope = sketches::Scope {
         ctx,
@@ -348,11 +360,17 @@ pub(crate) fn project(
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
+        geometry: &ir.geometry,
     };
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
             continue;
         };
+        if let Some(operation) = mirrors.get(read.object.as_str()) {
+            feature.definition.operation = operation.clone();
+            feature.placement = None;
+            continue;
+        }
         if let Some((operation, unstated)) = operations::project(
             read,
             history.contained.contains(&feature.id),
@@ -401,7 +419,7 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(())
+    Ok(unheld)
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
@@ -417,33 +435,7 @@ pub(crate) fn state_unproduced(ir: &mut CadIr) {
         &ir.model.occurrences,
         &scope.definition,
     );
-    let current = scope
-        .current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<BTreeSet<_>>();
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<BTreeSet<_>>();
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(&definition.id))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| bodies.contains(body) && !current.contains(body))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let unproduced = ir.unproduced_bodies(scope, |definition| spanned.contains(definition));
     ir.design.scopes[0].unproduced = unproduced;
 }
 
@@ -498,9 +490,10 @@ fn spanned_definitions<'a>(
     spanned
 }
 
-/// The `Place` or `PlaceSet` feature of each `App::Link` of `nodes` (§6.7):
-/// the feature places the occurrences of the link that a definition of the
-/// scope of `definition` owns.
+/// The `Place` or `PlaceSet` feature of each `App::Link` and each array of
+/// `nodes` (§6.7): the feature places the occurrences of the link, or the
+/// copies of the array, that a definition of the scope of `definition` owns. A
+/// mirrored product has its own feature.
 fn places(
     ir: &CadIr,
     definition: &ProductDefinitionId,
@@ -538,11 +531,14 @@ fn places(
         .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
-    for link in nodes
-        .records
-        .iter()
-        .filter(|link| matches!(link.node, ProductNode::Occurrence(_)))
-    {
+    for link in nodes.records.iter().filter(|link| match link.node {
+        ProductNode::Occurrence(_) => true,
+        ProductNode::Array(_) => !nodes
+            .mirrors
+            .iter()
+            .any(|mirror| mirror.object == link.object),
+        ProductNode::Group(_) | ProductNode::Part(_) | ProductNode::LinkGroup { .. } => false,
+    }) {
         let container = crate::native::model_id("occurrence", &link.object, "container");
         // The occurrences of the link in its other containers repeat these.
         let placed = by_object
@@ -962,13 +958,10 @@ fn feature(
 }
 
 fn native(kind: &str) -> FeatureOperation {
-    FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
+    FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
             .unwrap_or_else(|| cadmpeg_ir::codec_name!("fcstd:feature")),
-        marker: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }
+    )
 }
 
 /// The feature's operation before its operands are stated: its family where
@@ -984,7 +977,11 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
                 source_settings: BTreeMap::new(),
             };
         }
-        ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
+        ReadOperation::Native(_)
+        | ReadOperation::Spreadsheet
+        | ReadOperation::Body(_)
+        | ReadOperation::BaseWall(_)
+        | ReadOperation::Fold(_) => {
             return native(&read.kind);
         }
         ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
@@ -1012,6 +1009,8 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         | ReadOperation::Helix(_)
         | ReadOperation::Section(_)
         | ReadOperation::Projection(_) => OperationFamily::Curve,
+        ReadOperation::BendWall(wall) if wall.wall.is_err() => return native(&read.kind),
+        ReadOperation::BendWall(_) => OperationFamily::SheetMetal,
     };
     FeatureOperation::unresolved(family)
 }

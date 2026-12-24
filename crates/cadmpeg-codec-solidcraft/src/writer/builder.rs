@@ -1501,7 +1501,9 @@ fn independent_import(
     match operation {
         FeatureOperation::Primitive(p) if p.output.boolean == Some(Boolean::NewBody) => Ok(None),
         FeatureOperation::Extrude(e) if e.output.boolean == Some(Boolean::NewBody) => Ok(None),
-        FeatureOperation::Native { marker: None, .. } | FeatureOperation::Unresolved { .. }
+        FeatureOperation::Native { marker: None, .. }
+        | FeatureOperation::ReverseBodies(_)
+        | FeatureOperation::Unresolved { .. }
             if !operation.cannot_change_state() && !operation.places_occurrences() =>
         {
             *imports += 1;
@@ -2693,11 +2695,15 @@ pub(super) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{run_eval, solidcraft_cli, with_expr};
     use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
     use cadmpeg_ir::design::ops::body::Combine;
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions};
     use cadmpeg_ir::design::refs::{EntityRef, Evaluated, RecordRef};
+    use cadmpeg_test_support::design::construction;
+    use cadmpeg_test_support::design::unread_offset;
+    use cadmpeg_test_support::solidcraft::feature;
     use std::collections::BTreeMap;
 
     use cadmpeg_ir::design::construction::{
@@ -3102,25 +3108,6 @@ mod tests {
         }
     }
 
-    fn ordered_pick(target: PickTarget) -> Selection<Ordered> {
-        Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target,
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
-                .unwrap(),
-            ),
-            native: None,
-        }
-    }
-
     fn plane_input(
         relation: Relation,
         target: PickTarget,
@@ -3132,23 +3119,11 @@ mod tests {
                 subject: Subject::Whole,
                 relation,
             }),
-            reference: Some(InputReference::Picks(ordered_pick(target))),
+            reference: Some(InputReference::Picks(cadmpeg_test_support::design::picked(
+                target,
+            ))),
             value,
             reversed,
-        }
-    }
-
-    fn constructed_plane(
-        inputs: Vec<ConstructionInput>,
-        resolved: Option<PlaneValue>,
-    ) -> Construction<kinds::Plane> {
-        Construction {
-            inputs,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved,
-            resolved_in: BTreeMap::new(),
         }
     }
 
@@ -3185,7 +3160,7 @@ mod tests {
         let mut ir = design::cube();
         push_plane(
             &mut ir,
-            constructed_plane(
+            construction(
                 Vec::new(),
                 Some(plane_value(
                     [1.0, 2.0, 3.0],
@@ -3209,7 +3184,7 @@ mod tests {
         let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
         push_plane(
             &mut ir,
-            constructed_plane(
+            construction(
                 vec![plane_input(
                     Relation::Offset,
                     xz_origin(),
@@ -3232,22 +3207,6 @@ mod tests {
 
     fn yz_frame(x: f64) -> PlaneValue {
         plane_value([x, 0.0, 0.0], UnitVector3::X_AXIS, UnitVector3::Y_AXIS)
-    }
-
-    fn unread_offset(distance: Dimension<Length>, reversed: Option<bool>) -> ConstructionInput {
-        ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Offset,
-            }),
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            value: Some(ScalarDimension::Length(distance)),
-            reversed,
-        }
     }
 
     fn f3d_native(record: i64) -> cadmpeg_ir::design::names::NativeName {
@@ -3275,7 +3234,7 @@ mod tests {
         let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
         push_plane(
             &mut ir,
-            constructed_plane(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
+            construction(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
         );
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
         assert!(losses.is_empty());
@@ -3288,7 +3247,7 @@ mod tests {
         let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
         push_plane(
             &mut ir,
-            constructed_plane(
+            construction(
                 vec![unread_offset(distance, Some(true))],
                 Some(yz_frame(-30.0)),
             ),
@@ -3307,7 +3266,7 @@ mod tests {
         let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
         push_plane(
             &mut ir,
-            constructed_plane(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
+            construction(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
         );
         assert!(refusal(document(&ir, Encoding::Json, None)).contains("named pick"));
     }
@@ -3326,10 +3285,7 @@ mod tests {
             None,
         );
         stamp_native(&mut input, 4);
-        push_plane(
-            &mut ir,
-            constructed_plane(vec![input], Some(yz_frame(30.0))),
-        );
+        push_plane(&mut ir, construction(vec![input], Some(yz_frame(30.0))));
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
         assert!(losses.is_empty());
         assert_eq!(
@@ -3344,7 +3300,7 @@ mod tests {
         let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
         push_plane(
             &mut ir,
-            constructed_plane(
+            construction(
                 vec![plane_input(
                     Relation::Offset,
                     xz_origin(),
@@ -3364,7 +3320,7 @@ mod tests {
         let mut ir = design::cube();
         push_plane(
             &mut ir,
-            constructed_plane(
+            construction(
                 vec![plane_input(
                     Relation::Coincident,
                     PickTarget::Principal {
@@ -3392,7 +3348,7 @@ mod tests {
     fn parameterized_datum_inputs_are_refused() {
         let mut ir = design::cube();
         let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
-        let mut plane = constructed_plane(
+        let mut plane = construction(
             vec![plane_input(
                 Relation::Offset,
                 xz_origin(),
@@ -3419,7 +3375,7 @@ mod tests {
         );
         push_plane(
             &mut ir,
-            constructed_plane(
+            construction(
                 vec![input.clone(), input],
                 Some(plane_value(
                     [0.0, 10.0, 0.0],
@@ -3433,7 +3389,7 @@ mod tests {
         let mut ir = design::cube();
         push_plane(
             &mut ir,
-            constructed_plane(
+            construction(
                 vec![plane_input(Relation::Parallel, xz_origin(), None, None)],
                 Some(plane_value(
                     [0.0, 0.0, 0.0],
@@ -3488,7 +3444,7 @@ mod tests {
             &mut ir,
             "SplitPlane",
             FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(constructed_plane(
+                element: DatumElement::Plane(construction(
                     vec![plane_input(
                         Relation::Offset,
                         xz_origin(),
@@ -3529,7 +3485,7 @@ mod tests {
                         ),
                         native: None,
                     }),
-                    tools: SplitTool::Plane(Box::new(constructed_plane(
+                    tools: SplitTool::Plane(Box::new(construction(
                         vec![plane_input(
                             Relation::Coincident,
                             PickTarget::Datum {
@@ -3601,15 +3557,6 @@ mod tests {
         });
         design::push_feature(&mut ir, "Cut1", FeatureOperation::Extrude(Box::new(cut)));
         ir
-    }
-
-    fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-        document["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|feature| feature["name"] == name)
-            .unwrap()
     }
 
     #[test]
@@ -3786,34 +3733,45 @@ mod tests {
         use cadmpeg_ir::design::ops::body::{
             Pattern, PatternInstances, PatternMethod, PatternSeeds,
         };
-        use cadmpeg_ir::design::ops::shared::{
-            LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
-        };
         FeatureOperation::Pattern(Box::new(Pattern {
             seeds: PatternSeeds::Features {
                 features: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
                 method: Some(PatternMethod::Identical),
             },
-            layout: PatternLayout::Linear(LinearLayout {
-                first: LinearRun {
-                    direction: along(UnitVector3::X_AXIS),
-                    run: PatternRun {
-                        spacing: Spacing::Pitch {
-                            count: Some(count),
-                            pitch: Some(Dimension::Literal(Length::new(pitch).expect("pitch"))),
-                        },
-                        sides: None,
-                        seed: None,
-                        increments: Vec::new(),
-                    },
-                },
-                second: None,
-                seed_only: None,
-            }),
+            layout: x_layout(
+                count,
+                Dimension::Literal(Length::new(pitch).expect("pitch")),
+            ),
             instances: PatternInstances::Implicit(Vec::new()),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }))
+    }
+
+    /// A one-run linear layout along X with `count` instances at `pitch`.
+    fn x_layout(
+        count: Dimension<u32>,
+        pitch: Dimension<Length>,
+    ) -> cadmpeg_ir::design::ops::shared::PatternLayout {
+        use cadmpeg_ir::design::ops::shared::{
+            LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
+        };
+        PatternLayout::Linear(LinearLayout {
+            first: LinearRun {
+                direction: along(UnitVector3::X_AXIS),
+                run: PatternRun {
+                    spacing: Spacing::Pitch {
+                        count: Some(count),
+                        pitch: Some(pitch),
+                    },
+                    sides: None,
+                    seed: None,
+                    increments: Vec::new(),
+                },
+            },
+            second: None,
+            seed_only: None,
+        })
     }
 
     fn translate(seed: &str) -> FeatureOperation {
@@ -3889,45 +3847,14 @@ mod tests {
         assert!(features.iter().all(|feature| feature["type"] != "import"));
     }
 
-    fn solidcraft_cli_path() -> Option<std::path::PathBuf> {
-        if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
-            let path = std::path::PathBuf::from(explicit);
-            assert!(
-                path.is_file(),
-                "SOLIDCRAFT_CLI not found: {}",
-                path.display()
-            );
-            return Some(path);
-        }
-        std::env::var_os("HOME")
-            .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-            .filter(|path| path.is_file())
+    fn eval_cli(name: &str, document: &Value) -> Option<Value> {
+        eval_bytes(name, &serde_json::to_vec(document).unwrap())
     }
 
-    fn eval_cli(name: &str, document: &Value) -> Option<Value> {
-        let cli = solidcraft_cli_path()?;
-        let path =
-            std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
-        let report =
-            std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
-        std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
-        let output = std::process::Command::new(cli)
-            .args([
-                "eval",
-                &path.to_string_lossy(),
-                "--json-out",
-                &report.to_string_lossy(),
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{name} eval failed {}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let parsed: Value =
-            cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    fn eval_bytes(name: &str, bytes: &[u8]) -> Option<Value> {
+        let cli = solidcraft_cli()?;
+        let (report, _) = run_eval(&cli, name, bytes);
+        let parsed: Value = cadmpeg_core::serde_erase::json::from_slice(&report).unwrap();
         for item in parsed["timeline"].as_array().expect("timeline") {
             assert!(item["error"].is_null(), "{item}");
             assert_eq!(item["rolled_back"], false, "{item}");

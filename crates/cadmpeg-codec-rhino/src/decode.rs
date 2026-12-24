@@ -3,7 +3,9 @@
 
 use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -21,8 +23,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
@@ -317,12 +318,9 @@ struct InstanceKey<'a> {
 
 impl std::fmt::Display for InstanceKey<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, segment) in self.path.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str(".")?;
-            }
-            formatter.write_str(segment)?;
-        }
+        write_separated(formatter, self.path, ".", |formatter, segment| {
+            formatter.write_str(segment)
+        })?;
         write!(formatter, ".{}", self.member)
     }
 }
@@ -1005,26 +1003,14 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let mut hatch = match crate::hatch::decode(
+        let decoded = crate::hatch::decode(
             self.expand,
             object.class_data_range.clone(),
             scale,
             self.archive(),
-        ) {
-            Ok(hatch) => hatch,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("hatch retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("hatch failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(mut hatch) = self.decoded_payload(source_order, "hatch", decoded)? else {
+            return Ok(());
         };
         let duplicate_count =
             duplicate_userdata_count(&object.userdata, crate::hatch::V5_HATCH_EXTRA);
@@ -1136,6 +1122,31 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
+    /// The decoded payload of a retained object, or `None` after its failure is
+    /// recorded on the object.
+    fn decoded_payload<T>(
+        &mut self,
+        source_order: usize,
+        label: &str,
+        decoded: Result<T, crate::curves::GeometryError>,
+    ) -> Result<Option<T>, cadmpeg_core::CodecError> {
+        match decoded {
+            Ok(value) => return Ok(Some(value)),
+            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
+            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
+                self.scan_warning(source_order, format_args!("{label} retained: {error}"));
+            }
+            Err(error) => {
+                self.mark_failed(
+                    source_order,
+                    error.cause(),
+                    format_args!("{label} failed: {error}"),
+                );
+            }
+        }
+        Ok(None)
+    }
+
     fn decode_polyedge(
         &mut self,
         source_order: usize,
@@ -1191,26 +1202,14 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let cage = match crate::cage::decode(
+        let decoded = crate::cage::decode(
             self.expand,
             object.class_data_range.clone(),
             scale,
             self.archive(),
-        ) {
-            Ok(cage) => cage,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("NURBS cage retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("NURBS cage failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(cage) = self.decoded_payload(source_order, "NURBS cage", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
@@ -1235,29 +1234,14 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let morph = match crate::morph::decode(
+        let decoded = crate::morph::decode(
             self.expand,
             object.class_data_range.clone(),
             scale,
             self.archive(),
-        ) {
-            Ok(morph) => morph,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(
-                    source_order,
-                    format_args!("morph control retained: {error}"),
-                );
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("morph control failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(morph) = self.decoded_payload(source_order, "morph control", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
@@ -1287,31 +1271,17 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let construction = match crate::curve_on_surface::decode(
+        let decoded = crate::curve_on_surface::decode(
             self.expand.ctx(),
             self.scan.data,
             object.class_data_range.clone(),
             scale,
             self.archive(),
             0,
-        ) {
-            Ok(value) => value,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(
-                    source_order,
-                    format_args!("curve-on-surface retained: {error}"),
-                );
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("curve-on-surface failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(construction) = self.decoded_payload(source_order, "curve-on-surface", decoded)?
+        else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
@@ -1968,34 +1938,10 @@ impl<'a> DecodeContext<'a> {
                     .checked_add(mesh.triangle_count())
                     .ok_or_else(|| COPY_ELEMENT_BUDGET_EXCEEDED.to_owned())?,
             )?;
-            mesh.edit_vertices(|vertex| {
-                *vertex = transform
-                    .apply_point(*vertex)
-                    .ok_or_else(|| {
-                        cadmpeg_ir::tessellation::TessellationError::EditRefused(
-                            "instance mesh vertex transform produced a non-finite coordinate"
-                                .to_string(),
-                        )
-                    })?
-                    .get();
-                Ok(())
-            })
-            .map_err(|error| error.to_string())?;
-            if !mesh.vertex_normals().is_empty() {
-                mesh.edit_normals(|value| {
-                    *value = transform
-                        .apply_normal(*value)
-                        .map(cadmpeg_ir::math::Vector3::from)
-                        .ok_or_else(|| {
-                            cadmpeg_ir::tessellation::TessellationError::EditRefused(
-                                "mesh normal transform could not produce a finite unit normal"
-                                    .to_string(),
-                            )
-                        })?;
-                    Ok(())
-                })
+            *mesh = mesh
+                .clone()
+                .placed(transform)
                 .map_err(|error| error.to_string())?;
-            }
 
             let id = mesh.id.as_str().to_string();
             links.push(id);
@@ -3441,7 +3387,7 @@ impl<'a> DecodeContext<'a> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        let parsed = crate::brep::parse(
+        let decoded = crate::brep::parse(
             self.expand.ctx(),
             self.scan.data,
             object.class_data_range.clone(),
@@ -3449,21 +3395,8 @@ impl<'a> DecodeContext<'a> {
             self.scan.metadata.properties.writer_version,
             &object.userdata,
         );
-        let parsed = match parsed {
-            Ok(value) => value,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("Brep retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("Brep failed: {error}"),
-                );
-                return Ok(());
-            }
+        let Some(parsed) = self.decoded_payload(source_order, "Brep", decoded)? else {
+            return Ok(());
         };
         let raw = match &parsed {
             crate::brep::BrepParse::Valid(value) => value.raw(),
@@ -5466,14 +5399,12 @@ fn face_components(
             *face = resolved.loops[resolved.trims[*trim].loop_index].face;
         }
         for pair in faces.windows(2) {
-            let left = disjoint_root(&mut parent, pair[0]);
-            let right = disjoint_root(&mut parent, pair[1]);
-            parent[left] = right;
+            disjoint_set::union(&mut parent, pair[1], pair[0]);
         }
     }
     let mut roots = ctx.alloc_filled(parent.len(), 0usize, "Rhino Brep face roots")?;
     for (index, root) in roots.iter_mut().enumerate() {
-        *root = disjoint_root(&mut parent, index);
+        *root = disjoint_set::root(&mut parent, index);
     }
     let mut labels = ctx.alloc_filled(parent.len(), None, "Rhino Brep face labels")?;
     let mut components = ctx.alloc_filled(parent.len(), 0usize, "Rhino Brep face components")?;
@@ -5641,14 +5572,6 @@ fn ordered_group_faces<K: Ord>(groups: HashMap<K, Vec<usize>>) -> Vec<(K, Vec<us
     let mut ordered: Vec<_> = groups.into_iter().collect();
     ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     ordered
-}
-
-fn disjoint_root(parent: &mut [usize], mut value: usize) -> usize {
-    while parent[value] != value {
-        parent[value] = parent[parent[value]];
-        value = parent[value];
-    }
-    value
 }
 
 fn append_curve_warnings<P: std::fmt::Display + Copy>(

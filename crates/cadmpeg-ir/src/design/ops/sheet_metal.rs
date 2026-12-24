@@ -1773,6 +1773,9 @@ pub enum BendPosition {
     /// The side face is the reference plane, with the bend tangent to it where
     /// the angle is 90° or more.
     TangentToSide,
+    /// The bend starts one outside bend radius, the inside radius plus the
+    /// thickness, inside the selected edge, at any angle.
+    OuterRadiusInside,
 }
 
 /// How a connect's faces meet its bend.

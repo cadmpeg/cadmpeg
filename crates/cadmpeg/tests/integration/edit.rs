@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg edit`: parameter and configuration edits, and the write gates.
 
+use cadmpeg_test_support::design::length_parameter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use assert_cmd::Command;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::configuration::{
-    DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
-};
+use cadmpeg_ir::design::configuration::{FeatureStateOverride, ParameterOverride};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{
@@ -22,7 +20,6 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
@@ -30,6 +27,10 @@ use cadmpeg_ir::{CadIr, ReadOptions};
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
+use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
+use crate::support::configuration;
+#[cfg(feature = "step")]
+use crate::support::cube_fixture;
 use crate::support::fixture;
 
 fn identity<T>(text: &str) -> T
@@ -58,44 +59,7 @@ fn parameter(
     definition: ParameterDefinition,
     value: f64,
 ) -> DesignParameter {
-    DesignParameter {
-        id,
-        scope: scope.clone(),
-        owner: None,
-        position: None,
-        name: NonBlankString::new(name.to_owned()),
-        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: None,
-        definition,
-        value: Some(ParameterValue::Number(real(value))),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }
-}
-
-fn configuration(
-    id: ConfigurationId,
-    scope: &cadmpeg_ir::ids::ProductDefinitionId,
-    name: &str,
-) -> DesignConfiguration {
-    DesignConfiguration {
-        id,
-        scope: scope.clone(),
-        name: NonBlankString::new(name.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    }
+    length_parameter(id, scope.clone(), name, definition, Some(value))
 }
 
 /// A cube whose width parameter `w` is 20 mm and whose driven parameter `d`
@@ -233,19 +197,6 @@ fn prepared() -> tempfile::TempDir {
     dir
 }
 
-fn run(dir: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
-    Command::cargo_bin("cadmpeg")
-        .expect("cadmpeg binary")
-        .current_dir(dir)
-        .args(args)
-        .assert()
-}
-
-fn report_on_stdout(asserted: &assert_cmd::assert::Assert) -> serde_json::Value {
-    cadmpeg_core::serde_erase::json::from_slice(&asserted.get_output().stdout)
-        .expect("stdout is a JSON command report")
-}
-
 fn number(value: &serde_json::Value) -> f64 {
     value
         .as_f64()
@@ -287,11 +238,26 @@ fn entry<'a>(entries: &'a serde_json::Value, field: &str, suffix: &str) -> &'a s
         .unwrap_or_else(|| panic!("no {field} ending in {suffix}: {entries}"))
 }
 
+/// Runs `edit CHANGE -o OUTPUT --report -` on the [`prepared`] document, which
+/// must refuse with `code`, state `message` and write nothing.
+#[track_caller]
+fn assert_edit_refused(change: &[&str], output: &str, code: &str, message: &str) {
+    let dir = prepared();
+    let mut args = vec!["edit", "input.cadir.json"];
+    args.extend_from_slice(change);
+    args.extend_from_slice(&["-o", output, "--report", "-"]);
+    let asserted = run_in(dir.path(), &args)
+        .code(1)
+        .stderr(predicate::str::contains(message));
+    assert_eq!(report_on_stdout(&asserted)["refusal"]["code"], code);
+    assert!(!dir.path().join(output).exists());
+}
+
 #[test]
 fn set_recomputes_the_driven_parameter_and_reports_the_impact() {
     let dir = prepared();
     let output = dir.path().join("out.cadir.json");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -354,7 +320,7 @@ fn set_recomputes_the_driven_parameter_and_reports_the_impact() {
 fn config_switches_the_active_configuration() {
     let dir = prepared();
     let output = dir.path().join("out.cadir.json");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -387,63 +353,24 @@ fn config_switches_the_active_configuration() {
 
 #[test]
 fn a_driven_parameter_refuses_the_whole_edit() {
-    let dir = prepared();
-    let output = dir.path().join("out.cadir.json");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "--set",
-            "d=50mm",
-            "-o",
-            "out.cadir.json",
-            "--report",
-            "-",
-        ],
-    )
-    .code(1)
-    .stderr(predicate::str::contains(
+    assert_edit_refused(
+        &["--set", "w=30mm", "--set", "d=50mm"],
+        "out.cadir.json",
+        "edit_rejected",
         "--set d=50mm: d is an expression of w; set w instead",
-    ));
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["refusal"]["code"], "edit_rejected");
-    assert!(!output.exists());
+    );
 }
 
 #[test]
 fn a_bare_number_on_a_length_is_a_kind_mismatch() {
-    let dir = prepared();
-    let output = dir.path().join("out.cadir.json");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30",
-            "-o",
-            "out.cadir.json",
-            "--report",
-            "-",
-        ],
-    )
-    .code(1)
-    .stderr(predicate::str::contains(
-        "--set w=30: w has the kind length; pass a number with a unit of that quantity, such as 30mm",
-    ));
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["refusal"]["code"], "edit_rejected");
-    assert!(!output.exists());
+    assert_edit_refused(&["--set", "w=30"], "out.cadir.json", "edit_rejected", "--set w=30: w has the kind length; pass a number with a unit of that quantity, such as 30mm");
 }
 
 #[test]
 fn a_set_without_an_equals_is_an_operational_error() {
     let dir = prepared();
     let output = dir.path().join("out.cadir.json");
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -461,7 +388,7 @@ fn a_set_without_an_equals_is_an_operational_error() {
 #[test]
 fn set_and_config_conflict() {
     let dir = prepared();
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -478,7 +405,7 @@ fn set_and_config_conflict() {
 
 #[test]
 fn json_is_a_teaching_error() {
-    run(
+    run_in(
         tempdir().expect("temporary directory").path(),
         &["edit", "--json"],
     )
@@ -493,7 +420,7 @@ fn json_is_a_teaching_error() {
 fn dry_run_reports_the_edit_and_writes_nothing() {
     let dir = prepared();
     let output = dir.path().join("out.cadir.json");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -524,28 +451,12 @@ fn dry_run_reports_the_edit_and_writes_nothing() {
 #[cfg(feature = "step")]
 #[test]
 fn step_refuses_a_parameter_edit() {
-    let dir = prepared();
-    let output = dir.path().join("out.step");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "-o",
-            "out.step",
-            "--report",
-            "-",
-        ],
-    )
-    .code(1)
-    .stderr(predicate::str::contains(
+    assert_edit_refused(
+        &["--set", "w=30mm"],
+        "out.step",
+        "edit_requires_history",
         "step writes evaluated geometry only and cannot keep the edit of w",
-    ));
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["refusal"]["code"], "edit_requires_history");
-    assert!(!output.exists());
+    );
 }
 
 #[cfg(feature = "step")]
@@ -553,7 +464,7 @@ fn step_refuses_a_parameter_edit() {
 fn step_writes_a_configuration_with_a_current_evaluation() {
     let dir = prepared();
     let output = dir.path().join("out.step");
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -574,80 +485,34 @@ fn step_writes_a_configuration_with_a_current_evaluation() {
 #[cfg(feature = "step")]
 #[test]
 fn step_refuses_a_configuration_that_leaves_a_state_stale() {
-    let dir = prepared();
-    let output = dir.path().join("out.step");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--config",
-            "cfg_stale",
-            "-o",
-            "out.step",
-            "--report",
-            "-",
-        ],
-    )
-    .code(1)
-    .stderr(predicate::str::contains("export:evaluation.stale"));
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["refusal"]["code"], "strict_export_rejected");
-    assert!(!output.exists());
+    assert_edit_refused(
+        &["--config", "cfg_stale"],
+        "out.step",
+        "strict_export_rejected",
+        "export:evaluation.stale",
+    );
 }
 
 #[cfg(feature = "f3d")]
 #[test]
 fn f3d_refuses_a_parameter_edit() {
-    let dir = prepared();
-    let output = dir.path().join("out.f3d");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "-o",
-            "out.f3d",
-            "--report",
-            "-",
-        ],
-    )
-    .code(1)
-    .stderr(predicate::str::contains(
+    assert_edit_refused(
+        &["--set", "w=30mm"],
+        "out.f3d",
+        "edit_target_unverified",
         "f3d output is not verified to rebuild the edit of w",
-    ));
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["refusal"]["code"], "edit_target_unverified");
-    assert!(!output.exists());
+    );
 }
 
 #[cfg(feature = "f3d")]
 #[test]
 fn f3d_refuses_a_configuration_edit() {
-    let dir = prepared();
-    let output = dir.path().join("out.f3d");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--config",
-            "cfg2",
-            "-o",
-            "out.f3d",
-            "--report",
-            "-",
-        ],
-    )
-    .code(1)
-    .stderr(predicate::str::contains(
+    assert_edit_refused(
+        &["--config", "cfg2"],
+        "out.f3d",
+        "edit_target_unverified",
         "f3d output is not verified to rebuild the switch to configuration cfg2",
-    ));
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["refusal"]["code"], "edit_target_unverified");
-    assert!(!output.exists());
+    );
 }
 
 fn selector_cube() -> CadIr {
@@ -681,6 +546,29 @@ fn selector_cube() -> CadIr {
     }
     document.finalize();
     document
+}
+
+/// Applies `--set SET` to the selector cube: the command report and the edited
+/// document.
+fn set_on_selector_cube(set: &str) -> (serde_json::Value, CadIr) {
+    let dir = tempdir().expect("temporary directory");
+    fixture(dir.path(), "input.cadir.json", &selector_cube());
+    let asserted = run_in(
+        dir.path(),
+        &[
+            "edit",
+            "input.cadir.json",
+            "--set",
+            set,
+            "-o",
+            "out.cadir.json",
+            "--report",
+            "-",
+        ],
+    )
+    .success();
+    let document = read_output(&dir.path().join("out.cadir.json"));
+    (report_on_stdout(&asserted), document)
 }
 
 fn stale_active_cube() -> CadIr {
@@ -726,51 +614,16 @@ fn parameter_override_cube() -> CadIr {
 
 #[test]
 fn set_by_name_edits_w_when_another_id_ends_in_w() {
-    let dir = tempdir().expect("temporary directory");
-    fixture(dir.path(), "input.cadir.json", &selector_cube());
-    let output = dir.path().join("out.cadir.json");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=99mm",
-            "-o",
-            "out.cadir.json",
-            "--report",
-            "-",
-        ],
-    )
-    .success();
-    let report = report_on_stdout(&asserted);
+    let (report, document) = set_on_selector_cube("w=99mm");
     let applied = entry(&report["edit"]["applied_edits"], "parameter", "#p1");
     assert_eq!(number(&applied["new_value"]["value"]), 99.0);
-    let document = read_output(&output);
     assert_eq!(cached_number(&document, "w"), 99.0);
     assert_eq!(cached_number(&document, "offset"), 1.0);
 }
 
 #[test]
 fn set_by_name_edits_width_when_inner_width_shares_the_suffix() {
-    let dir = tempdir().expect("temporary directory");
-    fixture(dir.path(), "input.cadir.json", &selector_cube());
-    let output = dir.path().join("out.cadir.json");
-    let asserted = run(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "width=99mm",
-            "-o",
-            "out.cadir.json",
-            "--report",
-            "-",
-        ],
-    )
-    .success();
-    let report = report_on_stdout(&asserted);
+    let (report, document) = set_on_selector_cube("width=99mm");
     let applied = entry(&report["edit"]["applied_edits"], "parameter", "#width");
     assert!(
         applied["parameter"]
@@ -779,7 +632,6 @@ fn set_by_name_edits_width_when_inner_width_shares_the_suffix() {
         "{applied}"
     );
     assert_eq!(number(&applied["new_value"]["value"]), 99.0);
-    let document = read_output(&output);
     assert_eq!(cached_number(&document, "width"), 99.0);
     assert_eq!(cached_number(&document, "inner_width"), 4.0);
 }
@@ -788,7 +640,7 @@ fn set_by_name_edits_width_when_inner_width_shares_the_suffix() {
 fn an_empty_config_and_scope_are_rejected() {
     let dir = prepared();
     let output = dir.path().join("out.cadir.json");
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -801,7 +653,7 @@ fn an_empty_config_and_scope_are_rejected() {
     )
     .code(2)
     .stderr(predicate::str::contains("is empty"));
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -824,7 +676,7 @@ fn a_repeated_set_of_one_parameter_is_rejected() {
     let dir = tempdir().expect("temporary directory");
     fixture(dir.path(), "input.cadir.json", &selector_cube());
     let output = dir.path().join("out.cadir.json");
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -847,7 +699,7 @@ fn restoring_a_current_configuration_reports_no_invalidated_state() {
     let dir = tempdir().expect("temporary directory");
     fixture(dir.path(), "input.cadir.json", &stale_active_cube());
     let output = dir.path().join("out.cadir.json");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -883,7 +735,7 @@ fn restoring_a_current_configuration_reports_no_invalidated_state() {
 fn a_configuration_override_reports_the_parameter_and_its_feature() {
     let dir = tempdir().expect("temporary directory");
     fixture(dir.path(), "input.cadir.json", &parameter_override_cube());
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -916,13 +768,9 @@ fn a_configuration_override_reports_the_parameter_and_its_feature() {
 #[test]
 fn step_refuses_a_parameter_edit_before_the_document_is_resolved() {
     let dir = tempdir().expect("temporary directory");
-    fixture(
-        dir.path(),
-        "noparam.cadir.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    cube_fixture(dir.path(), "noparam.cadir.json");
     let output = dir.path().join("out.step");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -946,7 +794,7 @@ fn step_refuses_a_parameter_edit_before_the_document_is_resolved() {
 fn colliding_output_and_report_paths_are_rejected_before_target_refusal() {
     let dir = prepared();
     let same = dir.path().join("same.step");
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -971,7 +819,7 @@ fn set_reports_base_values_even_when_active_configuration_overrides_or_is_unstat
     overridden.design.scopes[0].active_configuration = Some(cfg2.clone());
     overridden.finalize();
     fixture(dir.path(), "overridden.cadir.json", &overridden);
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1001,7 +849,7 @@ fn set_reports_base_values_even_when_active_configuration_overrides_or_is_unstat
     unstated.design.scopes[0].active_configuration = Some(cfg2);
     unstated.finalize();
     fixture(dir.path(), "unstated.cadir.json", &unstated);
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -1041,7 +889,7 @@ fn config_from_none_reports_newly_suppressed_features_in_affected_features() {
         );
     document.finalize();
     fixture(dir.path(), "none_active.cadir.json", &document);
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1071,7 +919,7 @@ fn config_from_none_reports_newly_suppressed_features_in_affected_features() {
 fn set_reports_the_configuration_override_it_removes() {
     let dir = tempdir().expect("temporary directory");
     fixture(dir.path(), "input.cadir.json", &parameter_override_cube());
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1099,7 +947,7 @@ fn set_reports_the_configuration_override_it_removes() {
 #[test]
 fn an_operational_edit_failure_writes_a_failed_report() {
     let dir = prepared();
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1129,7 +977,7 @@ fn an_operational_edit_failure_writes_a_failed_report() {
 #[test]
 fn scope_with_set_is_rejected() {
     let dir = prepared();
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -1150,7 +998,7 @@ fn scope_with_set_is_rejected() {
 #[test]
 fn an_expression_value_names_the_unit_it_does_not_know() {
     let dir = prepared();
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -1171,7 +1019,7 @@ fn an_expression_value_names_the_unit_it_does_not_know() {
 #[test]
 fn edit_takes_the_write_policy_flags_of_convert() {
     let dir = prepared();
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1212,7 +1060,7 @@ fn corpus(name: &str) -> std::path::PathBuf {
 fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
     let dir = tempdir().expect("temporary directory");
     let input = corpus("extrude_sign_user_parameter.f3d");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1259,7 +1107,7 @@ fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
 fn set_to_the_current_value_changes_nothing() {
     let dir = tempdir().expect("temporary directory");
     let input = corpus("join_absorbs_new_body.f3d");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1300,7 +1148,7 @@ fn set_to_the_current_value_changes_nothing() {
 fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
     let dir = tempdir().expect("temporary directory");
     let input = corpus("join_absorbs_new_body.f3d");
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "edit",
@@ -1326,7 +1174,7 @@ fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
 fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
     let dir = tempdir().expect("temporary directory");
     let input = corpus("extrude_sign_user_parameter.f3d");
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -1338,7 +1186,7 @@ fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
         ],
     )
     .success();
-    let asserted = run(
+    let asserted = run_in(
         dir.path(),
         &[
             "convert",
@@ -1357,7 +1205,7 @@ fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
     assert_eq!(report["status"], "refused");
     assert_eq!(report["refusal"]["code"], "edit_target_unverified");
     assert!(!dir.path().join("back.f3d").exists());
-    run(
+    run_in(
         dir.path(),
         &["convert", "edited.cadir.json", "-o", "back.cadir.json"],
     )
@@ -1370,7 +1218,7 @@ fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
 fn convert_writes_an_unedited_cadir_to_f3d() {
     let dir = tempdir().expect("temporary directory");
     let input = corpus("extrude_sign_user_parameter.f3d");
-    run(
+    run_in(
         dir.path(),
         &[
             "convert",
@@ -1380,7 +1228,7 @@ fn convert_writes_an_unedited_cadir_to_f3d() {
         ],
     )
     .success();
-    run(
+    run_in(
         dir.path(),
         &["convert", "plain.cadir.json", "-o", "back.f3d"],
     )
@@ -1393,7 +1241,7 @@ fn convert_writes_an_unedited_cadir_to_f3d() {
 fn step_refusal_names_the_target_and_the_parameter() {
     let dir = tempdir().expect("temporary directory");
     let input = corpus("join_absorbs_new_body.f3d");
-    run(
+    run_in(
         dir.path(),
         &[
             "edit",
@@ -1413,8 +1261,7 @@ fn step_refusal_names_the_target_and_the_parameter() {
 
 #[test]
 fn edit_without_a_change_names_one_missing_choice() {
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args(["edit", "input.cadir.json", "--scope", "cfg2"])
         .output()
         .expect("cadmpeg runs");

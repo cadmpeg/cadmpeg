@@ -31,7 +31,7 @@ fn decoded_unknown_limit_error(
         false,
     ));
 
-    crate::test_support::with_decode_context_over(&[], adjust, |ctx| {
+    cadmpeg_core::decode::test_support::with_decode_context_over(&[], adjust, |ctx| {
         match super::super::decoded(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
@@ -188,7 +188,7 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
 fn om_entry_charge(length: usize) -> String {
     use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
     let bytes = vec![0x5a; length];
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| policy.limits.max_retained_bytes = 4096,
         |ctx| {

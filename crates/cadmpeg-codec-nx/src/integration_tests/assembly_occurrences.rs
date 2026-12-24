@@ -2,16 +2,19 @@
 //! End-to-end contracts for NX assembly placement frames and their neutral
 //! occurrences.
 
-use std::io::Cursor;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use crate::loss::NxLossCode;
 use crate::test_support::test_om::offset_only_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
-use crate::NxCodec;
 
 const FRAME_UUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const PROTOTYPE: &str = "pin";
@@ -51,13 +54,20 @@ fn placement_atom(value: f64) -> Vec<u8> {
 }
 
 fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
-    let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    let mut rows = Vec::new();
     for (row, value) in translation.into_iter().enumerate() {
         for column in 0..3 {
-            frame.push(u8::from(row == column));
+            rows.push(u8::from(row == column));
         }
-        frame.extend(placement_atom(value));
+        rows.extend(placement_atom(value));
     }
+    placement_with_rows(uuid, &rows)
+}
+
+/// The placement frame of the atoms of the first three matrix rows.
+fn placement_with_rows(uuid: &str, rows: &[u8]) -> Vec<u8> {
+    let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    frame.extend(rows);
     frame.extend([0, 0, 0, 1, 1, 0xf0, 0, 0, 0]);
     append_fastload_string(&mut frame, 3, "instance");
     append_fastload_string(&mut frame, 3, uuid);
@@ -65,9 +75,7 @@ fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
 }
 
 fn decode(file: Vec<u8>) -> DecodeResult {
-    NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
+    decode_prt(file)
 }
 
 fn has_loss(result: &DecodeResult, code: NxLossCode) -> bool {
@@ -101,11 +109,8 @@ fn prototype_document<'r>(
 }
 
 fn native_counts(result: &DecodeResult) -> (usize, usize) {
-    let namespace = result.ir().native.namespace_any("nx").unwrap();
-    let placements: Vec<Value> = namespace.arena_as("assembly_placements").unwrap();
-    let uses: Vec<Value> = namespace
-        .arena_as("fast_load_component_occurrences")
-        .unwrap();
+    let placements: Vec<Value> = nx_arena(result.ir(), "assembly_placements");
+    let uses: Vec<Value> = nx_arena(result.ir(), "fast_load_component_occurrences");
     (placements.len(), uses.len())
 }
 
@@ -118,6 +123,10 @@ fn two_placement_file(om_section: Option<Vec<u8>>, placement_count: usize) -> Ve
             [12.5 + offset, -3.25, 40.0],
         ));
     }
+    file_with_part(part)
+}
+
+fn file_with_part(part: Vec<u8>) -> Vec<u8> {
     prt_with_named_payloads(&[
         ("/Root/UG_PART/UG_PART", part),
         (
@@ -125,6 +134,41 @@ fn two_placement_file(om_section: Option<Vec<u8>>, placement_count: usize) -> Ve
             fastload_structure_with_two_same_prototype_uses(FRAME_UUID),
         ),
     ])
+}
+
+#[test]
+fn a_frame_rotation_within_the_limit_gives_a_rigid_occurrence() {
+    const HALF: [u8; 4] = [0x50, 0, 0, 0];
+    const MINUS_HALF: [u8; 4] = [0xd0, 0, 0, 0];
+    /// A made-up entry: the cosine of a twelfth of a turn, larger by about
+    /// `3e-5`.
+    const COSINE: [u8; 4] = [0x50, 0x0b, 0xb6, 0xb6];
+    let rows = [
+        &COSINE[..],
+        &MINUS_HALF,
+        &[0, 0],
+        &HALF,
+        &COSINE,
+        &[0, 0],
+        &[0, 0, 1, 0],
+    ]
+    .concat();
+    let mut part = offset_only_indexed_om_section();
+    for _ in 0..2 {
+        part.extend(placement_with_rows(FRAME_UUID, &rows));
+    }
+    let result = decode(file_with_part(part));
+
+    let exact = Turn::new(UnitVector3::Z_AXIS, std::f64::consts::FRAC_PI_6)
+        .transform(Point3::new(0.0, 0.0, 0.0))
+        .expect("a rotation");
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 2);
+    for occurrence in occurrences {
+        let placement = occurrence.transform.expect("a placement");
+        assert!(placement.is_proper_rigid());
+        assert!(placement.agrees_with(exact.into(), 0.0, 5.0e-5));
+    }
 }
 
 #[test]

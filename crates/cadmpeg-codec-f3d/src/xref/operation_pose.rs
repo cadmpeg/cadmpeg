@@ -442,19 +442,7 @@ fn matches_pose(pose: &crate::records::xref::XrefOperationPose, target: u64) -> 
 }
 
 pub(crate) fn agree(a: Transform, b: Transform) -> bool {
-    a.rows()
-        .iter()
-        .flatten()
-        .zip(b.rows().iter().flatten())
-        .enumerate()
-        .all(|(i, (a, b))| {
-            (a - b).abs()
-                <= if i % 4 == 3 {
-                    POSE_TRANSLATION_MM
-                } else {
-                    POSE_ROTATION
-                }
-        })
+    a.agrees_with(b, POSE_TRANSLATION_MM, POSE_ROTATION)
 }
 
 #[cfg(test)]

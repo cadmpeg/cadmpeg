@@ -531,12 +531,9 @@ impl Companions for Beside {
 }
 
 fn losses_of(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

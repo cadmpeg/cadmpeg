@@ -8,6 +8,7 @@
 #![deny(clippy::disallowed_methods)]
 
 use crate::scalar;
+use cadmpeg_core::decode::View;
 
 /// Structural token bytes ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#22-structural-tokens)).
 pub(crate) mod token {
@@ -23,6 +24,42 @@ pub(crate) mod token {
     pub(crate) const ARRAY_CLOSE: u8 = 0xfb;
     /// Compound-record close.
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
+}
+
+/// Pass over `byte`, where the field has it.
+pub(crate) fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
+    if view.unread().first() == Some(&byte) {
+        view.skip(1)?;
+    }
+    Some(())
+}
+
+/// Pass over the framing byte `f1`, where the field has one.
+pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
+    optional(view, 0xf1)
+}
+
+/// Read one compact integer and advance past it.
+pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
+    let local = view.read_len();
+    let (value, end) = packed_compact_int(view.window(), local)?;
+    view.seek(view.start().checked_add(end)?)?;
+    Some(value)
+}
+
+/// Read one [`complete_compact_int`] and advance past it.
+pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
+    let (value, end) = complete_compact_int(view.window(), view.position())?;
+    view.seek(end)?;
+    Some(value)
+}
+
+/// The offset of `needle`, when `region` holds it exactly once.
+pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
+    let first = cadmpeg_core::bytes::find(region, needle)?;
+    cadmpeg_core::bytes::find_from(region, needle, first + 1)
+        .is_none()
+        .then_some(first)
 }
 
 /// One structurally framed PSB token.

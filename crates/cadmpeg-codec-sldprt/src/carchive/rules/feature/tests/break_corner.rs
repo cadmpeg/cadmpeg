@@ -1,11 +1,12 @@
+use super::corner_relief::assert_broken_fields_refused;
 use super::corner_relief::{
-    known, named_object, relief_with_gap, tail, FIRST_INDEX, OBJECT_CLASS, ONE_OFFSETS, TAIL_LEN,
-    UNKNOWN_CLASS, ZERO_RANGES,
+    known, named_object, relief_with_gap, tail, FIRST_INDEX, OBJECT_CLASS, TAIL_LEN, UNKNOWN_CLASS,
 };
 use super::{declaration, feature_bytes, name_and_id};
 use crate::carchive::reader::{Reader, Stop};
 use crate::carchive::rules::feature::{break_corner, corner_relief, feature};
 use crate::test_support::carchive::flange_display;
+use crate::test_support::carchive::read_with_classes;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// The most bytes that lie between the display objects of a break corner and its named object in these inputs.
@@ -20,17 +21,15 @@ const RELIEF_BEYOND: usize = 8000;
 /// Reads the corner feature at the start of `bytes` with the rule of the break corner (`relief` false) or the corner
 /// relief: the result, the position and the map counter after it.
 fn read(bytes: &[u8], version: u32, relief: bool) -> (Result<(), Stop>, usize, u32) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_INDEX, Some(version));
-    reader.depth = 1;
-    let result = if relief {
-        corner_relief(&mut reader)
-    } else {
-        break_corner(&mut reader)
-    };
-    (result.map(|_| ()), reader.p, reader.counter)
+    read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
+        reader.depth = 1;
+        let result = if relief {
+            corner_relief(reader)
+        } else {
+            break_corner(reader)
+        };
+        (result.map(|_| ()), reader.p, reader.counter)
+    })
 }
 
 /// The refusal that reading `bytes` as a break corner gives.
@@ -138,26 +137,7 @@ fn the_object_in_a_break_corner_tail_takes_one_map_index() {
 #[test]
 fn a_break_corner_tail_with_a_broken_fixed_field_is_refused() {
     let good = tail(58, OBJECT_CLASS, [20, 1, 1]);
-    for (start, length) in ZERO_RANGES {
-        for at in [start, start + length - 1] {
-            let mut broken = good.clone();
-            broken[at] = 1;
-            let (bytes, _) = corner(17000, &broken, 90);
-            assert!(
-                matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))),
-                "zero at {at}"
-            );
-        }
-    }
-    for at in ONE_OFFSETS {
-        let mut broken = good.clone();
-        broken[at] = 2;
-        let (bytes, _) = corner(17000, &broken, 90);
-        assert!(
-            matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))),
-            "one at {at}"
-        );
-    }
+    assert_broken_fields_refused(&good, |broken| refusal(&corner(17000, broken, 90).0, 17000));
 }
 
 #[test]
@@ -191,17 +171,44 @@ fn a_break_corner_tail_cut_short_by_the_stream_end_is_refused() {
 }
 
 #[test]
+fn break_corner_reads_its_object_array_and_keeps_the_uninterpreted_word() {
+    for word in [58_u32, 59] {
+        let mut bytes = feature_bytes(17000);
+        bytes.extend([0; 4]);
+        bytes.extend(tail(word, OBJECT_CLASS, [20, 1, 1]));
+        bytes.extend(flange_display());
+        bytes.extend(declaration("suObArray"));
+        bytes.extend(0_u16.to_le_bytes());
+        let end = bytes.len();
+        bytes.extend(named_object(93));
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, 0, known(), FIRST_INDEX, Some(17000));
+        reader.depth = 1;
+        let value = break_corner(&mut reader).unwrap();
+        assert_eq!(
+            value.get("break_corner_word").as_int(),
+            Some(i64::from(word))
+        );
+        assert_eq!(
+            value.get("corner_objects_complete"),
+            &crate::carchive::reader::V::Bool(true)
+        );
+        assert_eq!(reader.p, end);
+    }
+}
+
+#[test]
 fn the_mark_record_of_a_break_corner_can_open_with_an_identifier_of_any_size() {
     let mut known = known();
     let ids = [0x29ed, 0x001f_5440, 0x0055_c886];
     let (bytes, named) = corner(17000, &tail(190, OBJECT_CLASS, ids), 90);
     let read = |known| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, known, FIRST_INDEX, Some(17000));
-        reader.depth = 1;
-        break_corner(&mut reader).map(|_| reader.p)
+        read_with_classes(&bytes, known, FIRST_INDEX, Some(17000), |reader| {
+            reader.depth = 1;
+            break_corner(reader).map(|_| reader.p)
+        })
     };
     assert!(read(known.clone()).is_err());
     known.insert(u32::from(OBJECT_CLASS), "moPMarkRecord_c".into());

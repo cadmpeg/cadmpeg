@@ -41,17 +41,10 @@ fn decode_thread_owner(
     meta.extend_from_slice(&44u64.to_le_bytes());
     meta.extend_from_slice(&paired_at.to_le_bytes());
     meta.extend_from_slice(&[0; 16]);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, bytes) in [
-        ("FusionAssetName[Active]/Design1/MetaStream.dat", meta),
-        ("FusionAssetName[Active]/Design1/BulkStream.dat", bulk),
-    ] {
-        zip.start_file(name, stored).unwrap();
-        zip.write_all(&bytes).unwrap();
-    }
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = crate::test_support::zip_fixture::manifest_archive(&[
+        ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+        ("FusionAssetName[Active]/Design1/BulkStream.dat", &bulk),
+    ]);
     with_scan(&archive, |scan| {
         super::super::decode_parameter_owners(scan, &[], &[])
     })

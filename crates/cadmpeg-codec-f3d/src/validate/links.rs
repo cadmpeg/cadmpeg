@@ -94,7 +94,13 @@ pub(super) fn validate_subentity_tags(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
             );
             continue;
         };
-        subentity_tags.entry(target_key).or_default().push(tag);
+        // A target can carry several tag attributes, and each numbers its own
+        // groups. The identity names the attribute before the ordinal.
+        let attribute = tag.id.rsplit_once(':').map(|(attribute, _)| attribute);
+        subentity_tags
+            .entry((target_key, attribute))
+            .or_default()
+            .push(tag);
     }
     for tags in subentity_tags.values_mut() {
         tags.sort_by_key(|left| left.ordinal);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the values of a sheet-metal rule record.
 
+use super::scopes::shared_frames::zeros;
 use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
@@ -26,6 +27,8 @@ pub(super) struct RuleValues {
     /// Whether the places of the bend radius and the K factor are taken from
     /// the version-1 form.
     pub(super) assumed: bool,
+    /// The display name of the rule.
+    pub(super) name: Option<String>,
 }
 
 /// Read a rule record of `version` whose primary frame is `view`.
@@ -45,16 +48,12 @@ pub(super) fn read<'a>(
         rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11,
     )?;
     if version == 0 {
-        let count = view.u32_le()?;
-        let count = view.counted(u64::from(count), 11)?;
-        for _ in 0..count.get() {
-            settings_reference(&mut view, types)?;
-        }
+        settings_references(&mut view, types)?;
     }
     view.u32_le()?;
     entry(&mut view)?;
-    if version == 0 {
-        zeros(&mut view, 1)?;
+    if version == 0 && !matches!(view.u8()?, 0 | 1) {
+        return None;
     }
     let bend_radius = nonnegative(entry(&mut view)?);
     entry(&mut view)?;
@@ -69,7 +68,7 @@ pub(super) fn read<'a>(
     view.u32_le()?;
     view.u32_le()?;
     entry(&mut view)?;
-    let (thickness, k_factor) = if version == 0 {
+    let (thickness, k_factor, name) = if version == 0 {
         text(&mut view)?;
         let k_factor = Located {
             offset: u64_from_index(view.position()),
@@ -77,32 +76,68 @@ pub(super) fn read<'a>(
         };
         text(&mut view)?;
         entry(&mut view)?;
-        text(&mut view)?;
+        let name = text(&mut view)?;
         let thickness = entry(&mut view)?;
         reference(&mut view)?;
-        (thickness, finite(k_factor))
+        (thickness, finite(k_factor), Some(name))
     } else {
         text(&mut view)?;
-        text(&mut view)?;
-        entry(&mut view)?;
-        let thickness = entry(&mut view)?;
-        reference(&mut view)?;
-        let target = reference(&mut view)?;
-        (thickness, allowance(target, types, frame))
+        if let Some((thickness, name)) = inline_factor_tail(view, types) {
+            (thickness, None, Some(name))
+        } else {
+            text(&mut view)?;
+            entry(&mut view)?;
+            let thickness = entry(&mut view)?;
+            reference(&mut view)?;
+            let target = reference(&mut view)?;
+            let name = closing(view, types).map(|(_, name)| name);
+            (thickness, allowance(target, types, frame), name)
+        }
     };
     Some(RuleValues {
         bend_radius,
         thickness: positive(thickness),
         k_factor,
         assumed: version == 0,
+        name,
     })
 }
 
-fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
+/// The thickness and the name of a version-1 rule that stores an f64 before
+/// its material name and its settings references at its end. `view` starts at
+/// that f64.
+fn inline_factor_tail(
+    mut view: View<'_>,
+    types: &HashMap<u64, (&str, u32)>,
+) -> Option<(Located<f64>, String)> {
+    view.f64_le()?;
+    text(&mut view)?;
+    entry(&mut view)?;
+    let thickness = entry(&mut view)?;
+    reference(&mut view)?;
+    let (flag, name) = closing(view, types)?;
+    (flag == 1).then_some((thickness, name))
+}
+
+/// The byte `0` or `1` and the display name of a version-1 rule, whose record
+/// closes with the settings records that name it. `view` starts at the unit.
+fn closing(mut view: View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<(u8, String)> {
+    text(&mut view)?;
+    let flag = view.u8()?;
+    text(&mut view)?;
+    let name = text(&mut view)?;
+    settings_references(&mut view, types)?;
+    (flag <= 1 && view.remaining() == 0).then_some((flag, name))
+}
+
+/// A u32 count and that many references to settings records.
+fn settings_references(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<()> {
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), 11)?;
+    for _ in 0..count.get() {
+        settings_reference(view, types)?;
+    }
+    Some(())
 }
 
 fn positive(value: Located<f64>) -> Option<Located<PositiveReal>> {
@@ -148,7 +183,7 @@ fn typed_reference<'a>(view: &mut View<'a>) -> Option<(u32, Option<&'a str>)> {
     Some((target, inline))
 }
 
-/// A reference of the run of a version-0 rule. A type that the reference
+/// A reference of a settings run. A type that the reference
 /// carries, or that is registered for its target, is the settings type.
 fn settings_reference(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<()> {
     let (target, inline) = typed_reference(view)?;

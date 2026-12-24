@@ -1291,6 +1291,26 @@ fn require_colors(
     }
 }
 
+/// Claims in `memberships` each triangle of `triangles`, which must rise
+/// strictly and name no triangle that is already claimed.
+fn claim_triangles(triangles: &[u32], memberships: &mut [bool]) -> bool {
+    triangles
+        .windows(2)
+        .all(|ordinals| ordinals[0] < ordinals[1])
+        && triangles.iter().all(|ordinal| {
+            usize::try_from(*ordinal)
+                .ok()
+                .and_then(|ordinal| memberships.get_mut(ordinal))
+                .is_some_and(|visited| {
+                    if *visited {
+                        return false;
+                    }
+                    *visited = true;
+                    true
+                })
+        })
+}
+
 fn require_triangle_groups(
     triangle_count: usize,
     triangle_groups: &[TessellationTriangleGroup],
@@ -1305,22 +1325,7 @@ fn require_triangle_groups(
     let mut faces = std::collections::BTreeSet::new();
     let valid = triangle_groups.iter().all(|group| {
         !group.triangles.is_empty()
-            && group
-                .triangles
-                .windows(2)
-                .all(|ordinals| ordinals[0] < ordinals[1])
-            && group.triangles.iter().all(|ordinal| {
-                usize::try_from(*ordinal)
-                    .ok()
-                    .and_then(|ordinal| memberships.get_mut(ordinal))
-                    .is_some_and(|visited| {
-                        if *visited {
-                            return false;
-                        }
-                        *visited = true;
-                        true
-                    })
-            })
+            && claim_triangles(&group.triangles, &mut memberships)
             && group.source_id.as_ref().is_none_or(|source_id| {
                 !source_id.is_empty() && source_ids.insert(source_id.as_str())
             })
@@ -1352,22 +1357,7 @@ fn require_texture_assignments(
                 Some(source_id) => !source_id.is_empty() && source_ids.insert(source_id),
                 None => anonymous_textures.insert(&assignment.texture),
             }
-            && assignment
-                .triangles
-                .windows(2)
-                .all(|ordinals| ordinals[0] < ordinals[1])
-            && assignment.triangles.iter().all(|ordinal| {
-                usize::try_from(*ordinal)
-                    .ok()
-                    .and_then(|ordinal| memberships.get_mut(ordinal))
-                    .is_some_and(|visited| {
-                        if *visited {
-                            return false;
-                        }
-                        *visited = true;
-                        true
-                    })
-            })
+            && claim_triangles(&assignment.triangles, &mut memberships)
     });
     if !valid {
         return Err(tessellation_error(
@@ -1882,5 +1872,8 @@ cadmpeg_core::named_optional_field!(deserialize_channel_flags, u32, "flags");
 cadmpeg_core::named_optional_field!(deserialize_colors, MeshColors, "colors");
 
 mod identity_rewrite;
+
+mod placement;
+pub use placement::MeshPlacementError;
 
 mod serialization;

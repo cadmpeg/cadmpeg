@@ -144,6 +144,52 @@ fn assert_f64_array<const N: usize>(actual: [f64; N], expected: [f64; N]) {
     }
 }
 
+/// The fields that every hole point stream states, in any point record version.
+#[track_caller]
+fn assert_hole_point_carrier(
+    construction: &crate::records::feature::hole::DesignHoleConstruction,
+    position_at: usize,
+    input_reference_at: usize,
+) {
+    assert_eq!(construction.point_record_index, 55);
+    assert_f64_array(
+        construction
+            .position
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        [1.25, -2.5, 3.75],
+    );
+    assert_eq!(construction.position_offset, u64_from_index(position_at));
+    assert_f64_array(
+        construction
+            .direction
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        [0.0, 0.0, 1.0],
+    );
+    assert_f64_array(
+        construction
+            .point_parameters
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        [0.125, -0.25],
+    );
+    assert_eq!(construction.reference_type, 19);
+    assert_eq!(
+        construction
+            .input_records
+            .iter()
+            .map(|reference| reference.value)
+            .collect::<Vec<_>>(),
+        [378]
+    );
+    assert_eq!(
+        construction
+            .input_records
+            .iter()
+            .map(|reference| reference.offset)
+            .collect::<Vec<_>>(),
+        [u64_from_index(input_reference_at + 1)]
+    );
+}
+
 fn hole_point_stream() -> (Vec<u8>, DesignParameterScope, usize, usize) {
     hole_point_stream_version(4)
 }
@@ -204,10 +250,7 @@ fn hole_point_stream_tail(
                 values.push(55);
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     (bytes, scope, position_at, input_reference_at)
@@ -225,32 +268,12 @@ fn hole_construction_reads_the_versioned_point_and_direction_carrier() {
     )
     .expect("hole point carrier");
 
-    assert_eq!(construction.point_record_index, 55);
     assert_eq!(construction.point_record_byte_offset, 0);
-    assert_f64_array(
-        construction
-            .position
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [1.25, -2.5, 3.75],
-    );
-    assert_eq!(construction.position_offset, u64_from_index(position_at));
-    assert_f64_array(
-        construction
-            .direction
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [0.0, 0.0, 1.0],
-    );
+    assert_hole_point_carrier(&construction, position_at, input_reference_at);
     assert_eq!(
         construction.direction_offset,
         u64_from_index(position_at + 24)
     );
-    assert_f64_array(
-        construction
-            .point_parameters
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [0.125, -0.25],
-    );
-    assert_eq!(construction.reference_type, 19);
     assert_eq!(
         construction
             .tangent_point_data
@@ -266,22 +289,6 @@ fn hole_construction_reads_the_versioned_point_and_direction_carrier() {
             .expect("version-four tangent point data"),
         [-1.0, -1.0, -1.0],
     );
-    assert_eq!(
-        construction
-            .input_records
-            .iter()
-            .map(|reference| reference.value)
-            .collect::<Vec<_>>(),
-        [378]
-    );
-    assert_eq!(
-        construction
-            .input_records
-            .iter()
-            .map(|reference| reference.offset)
-            .collect::<Vec<_>>(),
-        [u64_from_index(input_reference_at + 1)]
-    );
 }
 
 #[test]
@@ -296,27 +303,7 @@ fn hole_construction_reads_the_legacy_point_and_direction_carrier_without_tangen
     )
     .expect("legacy hole point carrier");
 
-    assert_eq!(construction.point_record_index, 55);
-    assert_f64_array(
-        construction
-            .position
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [1.25, -2.5, 3.75],
-    );
-    assert_eq!(construction.position_offset, u64_from_index(position_at));
-    assert_f64_array(
-        construction
-            .direction
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [0.0, 0.0, 1.0],
-    );
-    assert_f64_array(
-        construction
-            .point_parameters
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [0.125, -0.25],
-    );
-    assert_eq!(construction.reference_type, 19);
+    assert_hole_point_carrier(&construction, position_at, input_reference_at);
     assert_eq!(
         construction
             .tangent_point_data
@@ -331,22 +318,6 @@ fn hole_construction_reads_the_legacy_point_and_direction_carrier_without_tangen
             .as_ref()
             .map(|tangent| tangent.data.offset),
         None
-    );
-    assert_eq!(
-        construction
-            .input_records
-            .iter()
-            .map(|reference| reference.value)
-            .collect::<Vec<_>>(),
-        [378]
-    );
-    assert_eq!(
-        construction
-            .input_records
-            .iter()
-            .map(|reference| reference.offset)
-            .collect::<Vec<_>>(),
-        [u64_from_index(input_reference_at + 1)]
     );
 }
 
@@ -431,10 +402,7 @@ fn with_point_records(
             let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
             values.extend(frames.iter().map(|frame| frame.0));
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(values);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 }
@@ -511,6 +479,54 @@ fn hole_locations_keep_the_sole_input_of_a_vertex_rule_record() {
         })
         .collect();
     assert_eq!(inputs, [Some((90, true)), None]);
+}
+
+#[test]
+fn hole_locations_read_the_edge_of_a_center_and_of_a_point_on_an_edge() {
+    let (mut bytes, mut scope, _, _) = hole_point_stream();
+    let position = [1.0, 1.5, 2.0];
+    with_point_records(
+        &mut scope,
+        &mut bytes,
+        &[(70, position, 5), (71, position, 11), (72, position, 17)],
+    );
+    let read = |bytes: &[u8]| {
+        let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+        exact_hole_construction(
+            bytes,
+            &records,
+            &scope,
+            &HashMap::from([
+                (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
+                (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+                (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+                (72_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+            ]),
+        )
+        .expect("hole carrier with its point records")
+        .locations
+    };
+    // The two f64 parameters end one null reference before the position.
+    let fraction_at = usize::try_from(read(&bytes)[1].position_offset).unwrap() - 17;
+    bytes[fraction_at..fraction_at + 8].copy_from_slice(&0.5_f64.to_le_bytes());
+    let edges: Vec<_> = read(&bytes)
+        .into_iter()
+        .map(|location| {
+            let edge = location.edge?;
+            let fraction = edge
+                .fraction
+                .map(|fraction| (fraction.value.get(), fraction.offset));
+            Some((edge.record_index, fraction))
+        })
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            Some((90, None)),
+            Some((90, Some((0.5, u64_from_index(fraction_at))))),
+            None
+        ]
+    );
 }
 
 /// One reconstructed plane record, which has one indexed header: an empty
@@ -629,10 +645,7 @@ fn hole_locations_drop_the_run_when_one_point_record_does_not_read() {
             let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
             values.push(71);
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(values);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -695,10 +708,7 @@ fn hole_face_selection_reads_the_direct_persistent_identity_envelope() {
                 values.push(100);
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let selection = exact_hole_face_selection(

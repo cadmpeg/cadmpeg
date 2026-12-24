@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
 use super::link_path;
 use crate::layout::file_moniker;
+use crate::test_support::decode;
 use crate::test_support::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_names,
     assembly_document_with_structure, assembly_document_with_table,
@@ -17,19 +16,12 @@ use crate::test_support::{
     structure_node, structure_stream, visibility_stream, words_bytes, MemberSpec, MirrorSpec,
     OccurrenceSpec, RecordSpec, SiteSpec,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const ABSOLUTE: &str = "C:\\x\\a.par";
 const RELATIVE: &str = "a.par";
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
@@ -194,6 +186,18 @@ fn state_word_states_no_suppression() {
         assert_eq!(occurrences(&result).len(), 1);
         assert_eq!(occurrences(&result)[0].suppressed, None);
     }
+}
+
+#[test]
+fn a_rotation_within_the_limit_gives_a_rigid_placement() {
+    // A made-up rotation with one entry off by `4e-8`.
+    let result = single(|spec| {
+        spec.rotation = [0.6, 0.8, 0.0, -0.800_000_04, 0.6, 0.0, 0.0, 0.0, 1.0];
+    });
+    let occurrence = &occurrences(&result)[0];
+    assert!(occurrence.transform.unwrap().is_proper_rigid());
+    let [x, y, z] = place(occurrence, [10.0, 0.0, 0.0]);
+    assert!((x - 6.0).abs() < 1e-6 && (y - 8.0).abs() < 1e-6 && z.abs() < 1e-6);
 }
 
 #[test]
@@ -570,13 +574,13 @@ fn family_places_the_occurrences_the_active_member_lists() {
 /// The notes of the occurrences on which the member record and the member
 /// storage disagree.
 fn mismatches(result: &DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "family.occurrence-mismatch")
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "family.occurrence-mismatch",
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[test]

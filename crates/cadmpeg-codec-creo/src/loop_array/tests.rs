@@ -2,45 +2,11 @@
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::container;
-use crate::test_support::build_prt;
-use crate::CreoCodec;
-
-fn prototype() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (name, value) in [
-        (b"lo_id".as_slice(), 1),
-        (b"lo_type".as_slice(), 2),
-        (b"lo_subtype".as_slice(), 3),
-        (b"feat_id".as_slice(), 4),
-        (b"attributes".as_slice(), 5),
-        (b"direction".as_slice(), 6),
-        (b"next_lo_ptr".as_slice(), 7),
-        (b"object_data".as_slice(), 8),
-    ] {
-        bytes.extend_from_slice(&[0xe0, 0x01]);
-        bytes.extend_from_slice(name);
-        bytes.extend_from_slice(&[0, value]);
-    }
-    bytes.extend_from_slice(&[0xf1, 0xf7, 0x2a, 0xe3]);
-    bytes
-}
-
-fn frame(count: u8, rows: &[u8]) -> Vec<u8> {
-    let mut bytes = b"lo_array\0\xf3\xf8".to_vec();
-    bytes.extend_from_slice(&[count, 0xf7, 0x2a, 0xfb, 0xe3]);
-    bytes.extend(prototype());
-    bytes.extend_from_slice(rows);
-    bytes.extend_from_slice(b"srf_array\0");
-    bytes
-}
+use crate::test_support::{build_prt, loop_array_frame};
 
 fn bare_frame(count: u8, rows: &[u8]) -> Vec<u8> {
-    let mut bytes = frame(count, rows);
+    let mut bytes = loop_array_frame(count, rows);
     bytes.remove(b"lo_array\0".len());
     bytes
 }
@@ -55,7 +21,7 @@ use super::scan;
 
 #[test]
 fn retains_bounded_rows_and_frame_header() {
-    let payload = frame(
+    let payload = loop_array_frame(
         2,
         &[
             row(1, &[0xe2, 0x10]).as_slice(),
@@ -82,7 +48,7 @@ fn retains_bounded_rows_and_frame_header() {
 
 #[test]
 fn retains_realistic_nested_row_body() {
-    let payload = frame(
+    let payload = loop_array_frame(
         1,
         &row(
             1,
@@ -106,7 +72,7 @@ fn retains_bare_frame_header_variant() {
 
 #[test]
 fn keeps_materialized_rows_when_slots_are_sparse() {
-    let payload = frame(3, &row(1, &[0xe2, 0x10]));
+    let payload = loop_array_frame(3, &row(1, &[0xe2, 0x10]));
     let parsed = scan(&payload);
 
     assert_eq!(parsed.frames[0].declared_count, 3);
@@ -121,7 +87,7 @@ fn withholds_an_overfull_frame() {
         row(8, &[0xe2, 0x11]).as_slice(),
     ]
     .concat();
-    let parsed = scan(&frame(1, &rows));
+    let parsed = scan(&loop_array_frame(1, &rows));
 
     assert_eq!(parsed.frames.len(), 1);
     assert!(parsed.frames[0].overfull);
@@ -130,18 +96,18 @@ fn withholds_an_overfull_frame() {
 
 #[test]
 fn rejects_truncated_prototype_and_row() {
-    let mut missing_prototype = frame(1, &row(1, &[0xe2, 0x10]));
+    let mut missing_prototype = loop_array_frame(1, &row(1, &[0xe2, 0x10]));
     missing_prototype.drain(20..27);
     assert!(scan(&missing_prototype).frames.is_empty());
 
-    let mut truncated_row = frame(1, &[1, 2, 3, 4, 5, 6, 7, 0xe2]);
+    let mut truncated_row = loop_array_frame(1, &[1, 2, 3, 4, 5, 6, 7, 0xe2]);
     truncated_row.truncate(truncated_row.len() - b"srf_array\0".len());
     assert!(scan(&truncated_row).records.is_empty());
 }
 
 #[test]
 fn container_and_native_arenas_retain_loop_roster() {
-    let payload = frame(1, &row(1, &[0xe2, 0x10]));
+    let payload = loop_array_frame(1, &row(1, &[0xe2, 0x10]));
     let data = build_prt("c", &[("VisibGeom", payload)]);
     let scan = container::scan_bytes_ok(data.clone());
 
@@ -149,11 +115,7 @@ fn container_and_native_arenas_retain_loop_roster() {
     assert_eq!(scan.loop_arrays.records.len(), 1);
     assert_eq!(scan.loop_arrays.records[0].lo_id, 1);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let namespace = result.ir().native.namespace_any("creo").unwrap();
     assert_eq!(namespace.arenas()["loop_array_frames"].len(), 1);
     let records = &namespace.arenas()["loop_array_records"];
@@ -170,7 +132,7 @@ fn container_and_native_arenas_retain_loop_roster() {
 
 #[test]
 fn impossible_loop_extent_is_incomplete_not_overfull() {
-    let bytes = frame(100, &[1, 1, 1, 1, 0, 1, 0, 0xe3]);
+    let bytes = loop_array_frame(100, &[1, 1, 1, 1, 0, 1, 0, 0xe3]);
     let result = scan(&bytes);
     assert_eq!(result.frames.len(), 1);
     assert!(!result.frames[0].overfull);
@@ -180,7 +142,7 @@ fn impossible_loop_extent_is_incomplete_not_overfull() {
 
 #[test]
 fn loop_array_framing_reads_one_frame_and_row() {
-    let bytes = frame(1, &row(1, &[0xe4]));
+    let bytes = loop_array_frame(1, &row(1, &[0xe4]));
     let parsed = scan(&bytes);
     assert_eq!(parsed.frames.len(), 1);
     assert_eq!(parsed.records.len(), 1);
@@ -207,7 +169,7 @@ fn compact_attributes_keep_the_owned_source_prefix_aligned() {
 fn compact_attributes_preserve_the_following_bounded_row() {
     let first = [1, 2, 3, 4, 0x82, 0x01, 6, 7, 0xe2, 0x10, 0xe3];
     let second = row(8, &[0xe2, 0x11]);
-    let parsed = scan(&frame(2, &[first.as_slice(), &second].concat()));
+    let parsed = scan(&loop_array_frame(2, &[first.as_slice(), &second].concat()));
     assert_eq!(parsed.records.len(), 2);
     assert_eq!(u64::from(parsed.records[0].attributes), 513);
     assert_eq!(parsed.records[0].direction, 6);
@@ -225,6 +187,6 @@ fn compact_attributes_require_a_complete_prefix_within_its_bound() {
     assert!(super::row_prefix(&[1, 2, 3, 4, 0xe3, 6, 7], 0, 7).is_none());
     assert!(super::row_prefix(&bytes, 0, 5).is_none());
     let rows = [1, 2, 3, 4, 0xbf, 0xff, 6, 7, 0xe3];
-    let parsed = scan(&frame(1, &rows));
+    let parsed = scan(&loop_array_frame(1, &rows));
     assert_eq!(u64::from(parsed.records[0].attributes), 16383);
 }

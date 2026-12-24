@@ -16,6 +16,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 
+use super::parameter_scope::tail_label;
 use super::shared_frames::marked_record_reference;
 
 mod owned_body_runs;
@@ -869,9 +870,9 @@ pub(super) struct TimelineBodyOwner {
     /// The paste object stores a null removal key: it pastes copies and keeps
     /// its source bodies.
     keeps_sources: bool,
-    /// For a paste object that keeps its sources, the offset of the byte
-    /// after its null removal key and the end of its frame.
-    after_key: Option<(usize, usize)>,
+    /// The bytes from the owned-scope reference of a paired object to the end
+    /// of its frame, which hold its kind and ordinal.
+    tail: Option<(usize, usize)>,
 }
 
 impl TimelineBodyOwner {
@@ -883,27 +884,43 @@ impl TimelineBodyOwner {
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const GUID_CODE_UNITS: usize = 36;
 
-/// The offset after an LP-UTF16 null-GUID key that ends inside `envelope`,
-/// when `envelope` is zero from `at` up to it.
-fn null_removal_key_end(envelope: &[u8], at: usize) -> Option<usize> {
-    let key_at = envelope
+/// Whether an LP-UTF16 null-GUID key ends inside `envelope`, which is zero from
+/// `at` up to it.
+fn names_null_removal_key(envelope: &[u8], at: usize) -> bool {
+    envelope
         .get(at..)
-        .and_then(|rest| rest.iter().position(|byte| *byte != 0))?;
-    crate::bytes::lp_utf16_bounded(envelope, at + key_at, GUID_CODE_UNITS..=GUID_CODE_UNITS)
-        .filter(|(key, _)| key == NULL_GUID)
-        .map(|(_, after)| after)
+        .and_then(|rest| rest.iter().position(|byte| *byte != 0))
+        .and_then(|key_at| {
+            crate::bytes::lp_utf16_bounded(envelope, at + key_at, GUID_CODE_UNITS..=GUID_CODE_UNITS)
+        })
+        .is_some_and(|(key, _)| key == NULL_GUID)
 }
 
-/// The kind and family-local ordinal that a paste object stores after its
-/// null removal key: three zero bytes, a u32 reference count, that many
-/// same-segment references, u32 `0xffffffff`, the LP-UTF16 kind, and the
-/// u32 ordinal, all before `frame_end`.
-fn paste_owner_timeline_name(
+/// The name of the timeline object whose bytes after the owned-scope reference
+/// are `at..frame_end`: the only one that [`name_after_key`] reads after an
+/// LP-UTF16 removal key in them.
+fn owner_timeline_name(
     bytes: &[u8],
-    after_key: usize,
-    frame_end: usize,
+    (at, frame_end): (usize, usize),
 ) -> Option<crate::records::feature::base_feature::DesignTimelineName> {
     let bytes = bytes.get(..frame_end)?;
+    let mut names = (at..frame_end).filter_map(|key_at| {
+        let (_, after_key) =
+            crate::bytes::lp_utf16_bounded_view(bytes, key_at, GUID_CODE_UNITS..=GUID_CODE_UNITS)?;
+        name_after_key(bytes, after_key)
+    });
+    let name = names.next()?;
+    names.next().is_none().then_some(name)
+}
+
+/// The kind and family-local ordinal that a timeline object stores after its
+/// removal key: three zero bytes, a u32 reference count, that many
+/// same-segment references, u32 `0xffffffff`, the LP-UTF16 kind, the u32
+/// ordinal, and a custom label.
+fn name_after_key(
+    bytes: &[u8],
+    after_key: usize,
+) -> Option<crate::records::feature::base_feature::DesignTimelineName> {
     if bytes.get(after_key + name_prefix::ZERO_RUN_3..after_key + name_prefix::REFERENCE_COUNT)?
         != [0; 3]
     {
@@ -936,6 +953,13 @@ fn paste_owner_timeline_name(
             value: ordinal,
             offset: u64::try_from(after_kind).ok()?,
         },
+        label: tail_label(bytes, after_kind).and_then(|(value, end)| {
+            let units = value.encode_utf16().count();
+            Some(Located {
+                offset: u64::try_from(after_kind + end - 2 * units).ok()?,
+                value,
+            })
+        }),
     })
 }
 
@@ -1011,9 +1035,7 @@ fn parse_timeline_body_owner(
     }
     let reference_offset = u64::try_from(cursor.checked_add(1)?).ok()?;
     let (scope, _) = crate::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
-    let after_key = end
-        .filter(|_| pastes)
-        .and_then(|end| Some((null_removal_key_end(bytes, cursor)?, end)));
+    let keeps_sources = pastes && end.is_some() && names_null_removal_key(bytes, cursor);
     Some((
         u32::try_from(scope).ok()?,
         TimelineBodyOwner {
@@ -1022,8 +1044,8 @@ fn parse_timeline_body_owner(
             reference_offset,
             paired: end.is_some(),
             pastes,
-            keeps_sources: after_key.is_some(),
-            after_key,
+            keeps_sources,
+            tail: end.map(|end| (cursor, end)),
         },
     ))
 }
@@ -1234,9 +1256,9 @@ pub(super) fn exact_timeline_owned_base_feature(
             owner_record: owner.record,
             owner_reference_offset: owner.reference_offset,
             copy_sources,
-            owner_timeline_name: owner.after_key.and_then(|(at, frame_end)| {
-                paste_owner_timeline_name(stream.window(), at, frame_end)
-            }),
+            owner_timeline_name: owner
+                .tail
+                .and_then(|tail| owner_timeline_name(stream.window(), tail)),
         },
         source_losses,
     )))

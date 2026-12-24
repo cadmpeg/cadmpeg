@@ -1265,7 +1265,6 @@ fn write_plan_pipelined(
 #[allow(clippy::default_trait_access)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
     use std::fs::File;
     #[cfg(feature = "nx")]
@@ -1282,7 +1281,7 @@ mod tests {
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::source_fidelity::sidecar_stale_kind;
     use cadmpeg_ir::{decode_sidecar_path, DecodeSidecar};
-    use cadmpeg_ir::{report::decode::DecodeReport, CadIr, SourceFidelity};
+    use cadmpeg_ir::{CadIr, SourceFidelity};
     use cadmpeg_registry::DETECTION_PREFIX_LEN;
     #[cfg(feature = "nx")]
     use cadmpeg_registry::{
@@ -1291,6 +1290,8 @@ mod tests {
     };
     #[cfg(feature = "nx")]
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
+    #[cfg(feature = "nx")]
+    use cadmpeg_test_support::compound::directory_entry;
 
     fn read_detection_input(
         path: &Path,
@@ -1629,25 +1630,7 @@ mod tests {
         let path = directory.path().join("part.cadir.json");
         let text = CadIr::empty().to_canonical_json().unwrap();
         std::fs::write(&path, &text).unwrap();
-        let report: DecodeReport = json::from_value(cadmpeg_core::json!({
-            "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "design", "geometry_transferred": false},
-            "coverage": {},
-            "losses": [],
-            "notes": [],
-            "transfer_ledger": {"entries": []},
-        }))
-        .unwrap();
-        let sidecar = DecodeSidecar::bind_sha256(
-            cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
-            report,
-            SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source")),
-        );
-        std::fs::write(
-            decode_sidecar_path(&path).unwrap(),
-            sidecar.to_canonical_json().unwrap(),
-        )
-        .unwrap();
+        crate::test_support::write_sidecar(&path, &text, crate::test_support::source_fidelity(&[]));
 
         let loaded = load_matching_sidecar(&path, text.as_bytes(), 1024 * 1024).unwrap();
         assert!(matches!(loaded, SidecarLoad::Matching(..)));
@@ -1815,54 +1798,28 @@ mod tests {
             0,
             "Root Entry",
             5,
-            FREE,
             1,
+            FREE,
+            0,
         );
         directory_entry(
             &mut file[directory..directory + SECTOR],
             1,
             "UG_PART",
             1,
-            FREE,
             2,
+            FREE,
+            0,
         );
         directory_entry(
             &mut file[directory..directory + SECTOR],
             2,
             "UG_PART",
             2,
+            FREE,
             END,
-            FREE,
+            0,
         );
         file
-    }
-
-    #[cfg(feature = "nx")]
-    fn directory_entry(
-        directory: &mut [u8],
-        index: usize,
-        name: &str,
-        kind: u8,
-        start: u32,
-        child: u32,
-    ) {
-        const FREE: u32 = 0xffff_ffff;
-        let entry = &mut directory[index * 128..(index + 1) * 128];
-        let mut encoded = name.encode_utf16().collect::<Vec<_>>();
-        encoded.push(0);
-        for (offset, word) in encoded.iter().enumerate() {
-            put_u16(entry, offset * 2, *word);
-        }
-        put_u16(
-            entry,
-            64,
-            u16::try_from(encoded.len() * 2).expect("test name length fits u16"),
-        );
-        entry[66] = kind;
-        entry[67] = 1;
-        put_u32(entry, 68, FREE);
-        put_u32(entry, 72, FREE);
-        put_u32(entry, 76, child);
-        put_u32(entry, 116, start);
     }
 }
