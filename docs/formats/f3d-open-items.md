@@ -4053,11 +4053,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Question.** Which faces does each value of the face-extend option select as the end of an `Extrude` that ends at a face or at a body? Which side does the option belong to in an `Extrude` with two sides?
 
-**Known.** `f3d.md` §3.1 "A one-sided `Extrude` that ends at a face or at a body" gives the place of the option and its values. A face target occurs with `1` and with `2`. Each of these ends lies within the bounds of its target face, where the extended face and the face with its adjoining faces give the same body.
+**Known.** `f3d.md` §3.1 "A one-sided `Extrude` that ends at a face or at a body" gives the place of the option and its values. A face target occurs with `1` and with `2`. The group of the target face can have role `0x0000001100000000` with value `1` and role `0x0000001200000000` with value `2`. Each of these ends lies within the bounds of its target face, where the extended face and the face with its adjoining faces give the same body.
 
 **Need.** Two one-sided Extrudes to the same face that differ in the option alone. The profile passes the bounds of the face, and a face that is not coplanar adjoins it there. A two-sided Extrude to two such faces with a different choice for each side. A one-sided Extrude to a body for each value.
 
-**Note.** The decoder keeps the value as the native option `f3d:extent_word`.
+**Note.** Fusion offers two ends at a face, the selected face alone and the face with the faces that adjoin it; its public API names the choice `isChained`. For a one-sided Extrude whose target group names one face operand, the decoder reads value `1` as the selected face alone, extended past its bounds, and value `2` as the selected face with the faces that adjoin it, and reports `feature.extrude-face-extend-assumed`. It keeps every other value, and the value of a body target and of an Extrude with two sides, as the native option `f3d:extent_word`.
 
 **Conflict.** None.
 

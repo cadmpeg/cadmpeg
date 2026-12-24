@@ -1086,6 +1086,9 @@ pub(crate) enum F3dLossCode {
     /// The place that a nonzero target word selects on a target other than one
     /// plane face is unstated (DR-329).
     FeatureExtrudeTargetWordAssumed,
+    /// The faces that the face-extend option selects as the end of an Extrude
+    /// are assumed (DR-4774).
+    FeatureExtrudeFaceExtendAssumed,
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
@@ -2409,6 +2412,7 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeFaceControlAssumed => "feature.extrude-face-control-assumed",
             Self::FeatureExtrudeTargetWordAssumed => "feature.extrude-target-word-assumed",
+            Self::FeatureExtrudeFaceExtendAssumed => "feature.extrude-face-extend-assumed",
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
@@ -3413,6 +3417,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetWordAssumed
+            | Self::FeatureExtrudeFaceExtendAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
@@ -4131,6 +4136,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetWordAssumed
+            | Self::FeatureExtrudeFaceExtendAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
