@@ -2272,7 +2272,9 @@ Strict decode does not refuse this warning, because the relation transfers the
 source data with its verification status. A finite sample set can miss a
 divergent interval or a lower-residual basin. A stale
 finite trim therefore keeps a recovered interval only on the coedge use, and an
-unbounded candidate uses the same witness rule.
+unbounded candidate uses the same witness rule. The coedge use also states the
+recovered interval of an untrimmed carrier when the ends of the carrier's knot
+domain, in the `curve_3d` direction, miss the vertices by more than that bound.
 
 Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.

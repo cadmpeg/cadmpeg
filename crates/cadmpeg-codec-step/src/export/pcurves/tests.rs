@@ -524,9 +524,91 @@ fn spline_pcurve_uses_the_active_edge_interval_at_a_tolerant_vertex() {
     }
 }
 
+/// A use of a closed edge is directed by a point inside its interval: a pcurve
+/// that runs around its circle against the edge curve takes the opposite
+/// interval, whichever way the use states it.
 #[test]
-fn a_closed_edge_directs_only_an_increasing_use_interval() {
+fn a_closed_edge_directs_a_use_interval_by_a_point_inside_it() {
+    use cadmpeg_ir::geometry::pcurve::CirclePcurve;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    let (mut ir, _, surface, mut edge) = cube_edge_with_pcurve(0.0, 1.0);
+    let frame = match ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|carrier| carrier.id.as_str() == surface)
+        .and_then(|carrier| carrier.geometry.solved())
+    {
+        Some(SolvedSurfaceGeometry::Plane(plane)) => *plane,
+        other => panic!("the face lies on a plane, not on {other:?}"),
+    };
+    let radius = 2.0;
+    let circle = CircleCurve::new(
+        frame.origin(),
+        *frame.frame(),
+        cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap(),
+    );
+    let ends = edge.ends.as_mut().unwrap();
+    ends.end = ends.start.clone();
+    let start = ends.start.clone();
+    edge.set_param_range(Some(ParameterInterval::new([0.0, TAU]).unwrap()));
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| Some(&curve.id) == edge.curve())
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let point = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|vertex| vertex.id == start)
+        .unwrap()
+        .point
+        .clone();
+    let on_circle = frame.point(Point2::new(radius, 0.0));
+    ir.geometry
+        .points
+        .iter_mut()
+        .find(|stored| stored.id == point)
+        .unwrap()
+        .set_position(cadmpeg_ir::units::FinitePoint3::new(on_circle).unwrap());
+    ir.geometry.edges[0] = edge.clone();
+    let builder = super::super::Builder::new(
+        &ir,
+        crate::StepSchema::Ap214,
+        HashSet::new(),
+        crate::test_support::write_context(),
+    )
+    .unwrap();
+    for (v_axis, expected) in [(1.0, [0.0, TAU]), (-1.0, [TAU, 0.0])] {
+        let pcurve = PcurveGeometry::Circle(
+            CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, v_axis),
+                radius,
+            )
+            .unwrap(),
+        );
+        for stored in [[0.0, TAU], [TAU, 0.0]] {
+            let directed = builder
+                .directed_use_range(
+                    &pcurve,
+                    Some(DirectedParameterRange::new(stored).unwrap()),
+                    &surface,
+                    &edge,
+                )
+                .unwrap();
+            assert_eq!(directed, Some(expected), "v axis {v_axis}, use {stored:?}");
+        }
+    }
+}
+
+#[test]
+fn a_closed_edge_without_an_interval_directs_only_an_increasing_use_interval() {
     let (mut ir, pcurve, surface, mut edge) = cube_edge_with_pcurve(0.0, 0.0);
+    edge.set_param_range(None);
     edge.ends.as_mut().unwrap().end = edge.ends.as_ref().unwrap().start.clone();
     ir.geometry.edges[0] = edge.clone();
     let builder = super::super::Builder::new(

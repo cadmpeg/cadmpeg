@@ -12,7 +12,10 @@
 //! the domain normal.
 
 use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::Sense;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::WorkBudget;
@@ -527,20 +530,22 @@ fn coincident_partners(
                 break 'edges;
             }
             let other_shape = &shapes[other];
-            let [other_start, other_end] = other_shape.ends;
-            let forward = distance(start, other_start).max(distance(end, other_end));
-            let backward = distance(start, other_end).max(distance(end, other_start));
-            if forward.min(backward) > ENDPOINT_TOLERANCE {
-                continue;
-            }
-            let same = if forward.max(backward) <= ENDPOINT_TOLERANCE {
-                let [early, .., late] = other_shape.interior.as_slice() else {
-                    continue;
-                };
-                let probe = shape.interior[0];
-                distance(probe, *early) <= distance(probe, *late)
-            } else {
-                forward <= backward
+            let misses = EndMisses::new(
+                shape.ends.map(Point3::from),
+                other_shape.ends.map(Point3::from),
+            );
+            let same = match misses.within(ENDPOINT_TOLERANCE) {
+                None => continue,
+                Some(EndOrder::Along) => true,
+                Some(EndOrder::Against) => false,
+                Some(EndOrder::Either) => {
+                    let [early, .., late] = other_shape.interior.as_slice() else {
+                        continue;
+                    };
+                    let probe = shape.interior[0].into();
+                    sense_from_inside(probe, [(*early).into(), (*late).into()])
+                        != Some(Sense::Reversed)
+                }
             };
             let matched = shape
                 .interior

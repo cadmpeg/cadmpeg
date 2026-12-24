@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter-preserving sampled carriers for finite procedural domains.
 
+use crate::eval::end_order::EndMisses;
 use crate::eval::nurbs_projection::SupportFeet;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -1928,9 +1929,9 @@ fn keep_refusal<T, R>(
     }
 }
 
-/// Whether every trim endpoint of these faces lies in the sampled
-/// domain and maps onto one of its edge vertices. A pcurve the evaluator
-/// cannot place at an endpoint, of any kind, fails the check.
+/// Whether every trim of these faces has both ends in the sampled domain and
+/// maps them onto the two vertices of its edge, in either order. A pcurve the
+/// evaluator cannot place at an endpoint, of any kind, fails the check.
 fn trims_meet_vertices(
     ir: &CadIr,
     index: &ModelIndex<'_>,
@@ -1996,7 +1997,7 @@ fn trims_meet_vertices(
                     let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
                         return false;
                     };
-                    for t in range.endpoints() {
+                    let mut place = |t: f64| {
                         let uv = keep_refusal(
                             &evaluation.refusal,
                             evaluation
@@ -2004,20 +2005,19 @@ fn trims_meet_vertices(
                                 .within_work_slice(&evaluation.work, |admission| {
                                     pcurve_uv(admission, &pcurve.geometry, t)
                                 }),
-                        );
-                        let Some(uv) = uv else {
-                            return false;
-                        };
-                        let uv = uv.get();
-                        if !inside(uv) {
-                            return false;
-                        }
-                        let Some(point) = evaluate(uv.u, uv.v) else {
-                            return false;
-                        };
-                        if point.distance(start).min(point.distance(end)) > allowance {
-                            return false;
-                        }
+                        )?
+                        .get();
+                        inside(uv).then(|| evaluate(uv.u, uv.v)).flatten()
+                    };
+                    let [first, second] = range.endpoints();
+                    let (Some(first), Some(second)) = (place(first), place(second)) else {
+                        return false;
+                    };
+                    if EndMisses::new([first, second], [start, end])
+                        .within(allowance)
+                        .is_none()
+                    {
+                        return false;
                     }
                 }
             }

@@ -24,6 +24,7 @@ mod construction;
 pub mod evaluator;
 pub mod image;
 mod scaling_admitted;
+pub mod trace;
 
 fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
     let axis = axis.get();

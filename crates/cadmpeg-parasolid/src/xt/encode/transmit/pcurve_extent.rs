@@ -20,6 +20,7 @@ use std::f64::consts::TAU;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -127,10 +128,9 @@ impl<'a> ExtentModel<'a> {
             ) else {
                 return Ok(false);
             };
-            Ok((Point3::distance(first, start) <= allowance
-                && Point3::distance(second, end) <= allowance)
-                || (Point3::distance(first, end) <= allowance
-                    && Point3::distance(second, start) <= allowance))
+            Ok(EndMisses::new([first, second], [start, end])
+                .within(allowance)
+                .is_some())
         };
         if let EdgeCarrier::Bounded(_, interval) = &edge.carrier {
             if let Some(interval) = ascending(interval.endpoints()) {

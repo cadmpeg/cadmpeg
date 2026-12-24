@@ -22,6 +22,7 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions, WritePath,
 };
 use cadmpeg_ir::display::DisplayIndex;
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -5412,37 +5413,26 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         } else {
             (self.natural_end, self.natural_start)
         };
-        let along = pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance);
-        let against = pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance);
-        if along && against {
-            if let Some(natural) = self.closed_chain_runs_along(uses)? {
-                return Ok(if natural {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                });
-            }
+        match EndOrder::of(
+            pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance),
+            pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance),
+        ) {
+            Some(EndOrder::Along) => Ok(traversal),
+            Some(EndOrder::Against) => Ok(traversal.reversed()),
+            Some(EndOrder::Either) => Ok(self.closed_chain_direction(uses)?.unwrap_or(traversal)),
+            None => Err(CodecError::malformed(format_args!(
+                "IGES {} pcurve chain endpoints disagree with its directed support edge",
+                self.owner
+            ))),
         }
-        if along {
-            return Ok(traversal);
-        }
-        if against {
-            return Ok(traversal.reversed());
-        }
-        Err(CodecError::malformed(format_args!(
-            "IGES {} pcurve chain endpoints disagree with its directed support edge",
-            self.owner
-        )))
     }
 
-    /// Whether the one use of a coedge's chain runs along the natural
-    /// direction of its edge, where both ends of the chain meet both ends of
-    /// the edge: whether the chain's model-space point a millionth of its
-    /// range from its start lies nearer the edge's point a millionth of its
-    /// span from its start than the one a millionth of its span from its end.
+    /// The direction of the one use of a coedge's chain relative to the
+    /// natural direction of its edge, where both ends of the chain meet both
+    /// ends of the edge, by a point [`CLOSED_CHAIN_STEP`] inside the chain.
     /// `None` for the uses at a pole, a chain of another number of uses, a
-    /// point that cannot be evaluated, or a point as near both.
-    fn closed_chain_runs_along(&self, uses: &[PcurveUse]) -> Result<Option<bool>, CodecError> {
+    /// point that cannot be evaluated, or a point as near both ends.
+    fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
         let ([pcurve_use], Some(coedge)) = (uses, self.coedge) else {
             return Ok(None);
         };
@@ -5500,11 +5490,10 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         else {
             return Ok(None);
         };
-        let (along, against) = (
-            probe.distance(forward.get()),
-            probe.distance(backward.get()),
-        );
-        Ok((along != against).then_some(along < against))
+        Ok(sense_from_inside(
+            probe.get(),
+            [forward.get(), backward.get()],
+        ))
     }
 
     fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
