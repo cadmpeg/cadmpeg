@@ -29,6 +29,16 @@ const CLASSES: &[&str] = &[
     "CLSID_JAlignVt2d",
     "CLSID_JIntersect2d",
     "CLSID_JMTopologyProxy",
+    "CLSID_JHoriz2d",
+    "CLSID_JVert2d",
+    "CLSID_JPerpendicular2d",
+    "CLSID_JTangent2d",
+    "CLSID_JEqual2d",
+    "CLSID_JConcentric2d",
+    "CLSID_JParallel2d",
+    "CLSID_JFix2d",
+    "CLSID_JFilletCns2d",
+    "CLSID_JOffsetCns2d",
 ];
 
 fn form(name: &str) -> u16 {
@@ -327,4 +337,133 @@ fn proxy_and_unknown_selector_stay_unread_by_class_without_orphan_points() {
         unread,
         vec!["2 profile member(s) of class CLSID_JKeyPoint2d are not read"]
     );
+}
+
+#[test]
+fn orientation_and_pair_constraints_emit_expected_relations() {
+    let orient = |id: u32, dx: f64, dy: f64| {
+        let mut b = vec![0_u8; 38 - 8];
+        put_u32(&mut b, 8, id);
+        put_f64(&mut b, 22, dx);
+        put_f64(&mut b, 30, dy);
+        b
+    };
+    let pair = |a: u32, c: u32| {
+        let mut b = vec![0_u8; 22 - 8];
+        put_u32(&mut b, 8, a);
+        put_u32(&mut b, 12, c);
+        b
+    };
+    let mut fix = vec![0_u8; 30 - 8];
+    put_u32(&mut fix, 8, 200);
+    fix[12 - 8..30 - 8].copy_from_slice(&[
+        0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
+        0x40, 0x00, 0x00,
+    ]);
+    let rotated = orient(
+        200,
+        std::f64::consts::FRAC_1_SQRT_2,
+        std::f64::consts::FRAC_1_SQRT_2,
+    );
+    let doc = build_doc(
+        &[
+            200, 201, 202, 203, 204, 300, 301, 302, 303, 304, 305, 306, 307, 308,
+        ],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.01, 0.01)),
+            (202, "CLSID_JLine2d", line_body(0.0, 0.02, 0.01, 0.02)),
+            (203, "CLSID_JCircle2d", circle_body(0.01, 0.01, 0.005)),
+            (204, "CLSID_JCircle2d", circle_body(0.01, 0.01, 0.008)),
+            (300, "CLSID_JHoriz2d", orient(200, 1.0, 0.0)),
+            (301, "CLSID_JVert2d", orient(201, 1.0, 0.0)),
+            (302, "CLSID_JPerpendicular2d", pair(200, 201)),
+            (303, "CLSID_JTangent2d", pair(201, 203)),
+            (304, "CLSID_JEqual2d", pair(200, 202)),
+            (305, "CLSID_JConcentric2d", pair(203, 204)),
+            (306, "CLSID_JParallel2d", pair(200, 202)),
+            (307, "CLSID_JFix2d", fix),
+            (308, "CLSID_JHoriz2d", rotated),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    assert_eq!(result.ir().design.sketch_constraints.len(), 8);
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JHoriz2d are not read"]
+    );
+}
+
+#[test]
+fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
+    let mut fillet = vec![0_u8; 62 - 8];
+    put_u32(&mut fillet, 8, 200);
+    put_u32(&mut fillet, 12, 201);
+    put_u32(&mut fillet, 16, 202);
+    let mut offset = vec![0_u8; 42 + 12 * 2 - 8];
+    put_u32(&mut offset, 8, 2);
+    put_u32(&mut offset, 40, 203);
+    put_u32(&mut offset, 44, 204);
+    put_u32(&mut offset, 52, 205);
+    put_u32(&mut offset, 56, 206);
+    let mut bad_offset = vec![0_u8; 42 + 12 * 2 - 8];
+    put_u32(&mut bad_offset, 8, 2);
+    put_u32(&mut bad_offset, 40, 203);
+    put_u32(&mut bad_offset, 44, 204);
+    put_u32(&mut bad_offset, 52, 206);
+    put_u32(&mut bad_offset, 56, 205);
+
+    let doc = build_doc(
+        &[200, 201, 202, 203, 204, 205, 206, 300, 301, 302],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (
+                201,
+                "CLSID_JArc2d",
+                arc_body(0.01, 0.005, 0.005, 0, 0.0, -FRAC_PI_2),
+            ),
+            (202, "CLSID_JLine2d", line_body(0.015, 0.005, 0.015, 0.02)),
+            (203, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (204, "CLSID_JLine2d", line_body(0.0, 0.005, 0.01, 0.005)),
+            (205, "CLSID_JLine2d", line_body(0.01, 0.0, 0.01, 0.01)),
+            (206, "CLSID_JLine2d", line_body(0.005, 0.0, 0.005, 0.01)),
+            (300, "CLSID_JFilletCns2d", fillet),
+            (301, "CLSID_JOffsetCns2d", offset),
+            (302, "CLSID_JOffsetCns2d", bad_offset),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JOffsetCns2d are not read"]
+    );
+    let rels = &result.ir().design.sketch_constraints;
+    let tangents: Vec<_> = rels
+        .iter()
+        .filter(|c| matches!(c.relation, SketchRelation::Tangent { .. }))
+        .collect();
+    assert_eq!(tangents.len(), 2);
+    for t in tangents {
+        assert!(matches!(
+            t.relation,
+            SketchRelation::Tangent {
+                contact: Some(cadmpeg_ir::design::ops::sketch::Contact::Ends(_)),
+                ..
+            }
+        ));
+    }
+    let off = rels
+        .iter()
+        .find_map(|c| match &c.relation {
+            SketchRelation::Offset(off) => Some(off),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(off.pairs.len(), 2);
+    let cadmpeg_ir::design::dimension::Dimension::Literal(dist) = off.distance else {
+        panic!("expected literal offset distance");
+    };
+    assert!((dist.get() - 5.0).abs() < 1e-6);
 }

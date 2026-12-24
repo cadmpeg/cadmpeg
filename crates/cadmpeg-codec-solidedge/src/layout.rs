@@ -367,6 +367,66 @@ pub(crate) mod intersect_2d {
     pub(crate) const TARGET_SELECTOR: usize = 34;
 }
 
+/// Byte offsets for the `orientation_2d` record.
+///
+/// Spec §5.5. Record length 38 B.
+pub(crate) mod orientation_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 38;
+    /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const ENTITY: usize = 8;
+    /// Offset of `ref_entity` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const REF_ENTITY: usize = 12;
+    /// Offset of `dir_x` (`f64`, little-endian). Spec §5.5.
+    pub(crate) const DIR_X: usize = 22;
+    /// Offset of `dir_y` (`f64`, little-endian). Spec §5.5.
+    pub(crate) const DIR_Y: usize = 30;
+}
+
+/// Byte offsets for the `pair_relation_2d` record.
+///
+/// Spec §5.5. Record length 22 B.
+pub(crate) mod pair_relation_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `first` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST: usize = 8;
+    /// Offset of `second` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND: usize = 12;
+}
+
+/// Byte offsets for the `fix_2d` record.
+///
+/// Spec §5.5. Record length 30 B.
+pub(crate) mod fix_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 30;
+    /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const ENTITY: usize = 8;
+}
+
+/// Byte offsets for the `fillet_cns_2d` record.
+///
+/// Spec §5.5. Record length 62 B.
+pub(crate) mod fillet_cns_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 62;
+    /// Offset of `first` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST: usize = 8;
+    /// Offset of `arc` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const ARC: usize = 12;
+    /// Offset of `second` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND: usize = 16;
+}
+
+/// Byte offsets for the `offset_cns_2d` record.
+///
+/// Spec §5.5. Record length 12 B.
+pub(crate) mod offset_cns_2d {
+    /// Offset of `count` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const COUNT: usize = 8;
+}
+
 /// Byte offsets for the `double_value` record.
 ///
 /// Spec §6.1. Record length 16 B.

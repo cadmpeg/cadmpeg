@@ -1094,6 +1094,168 @@ source = "spec"
 anchor = "| 34 | `u32` keypoint selector on the curve at offset 8 |"
 
 [[record]]
+name = "orientation_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "A `CLSID_JHoriz2d` or `CLSID_JVert2d` object has 38 bytes:"
+size = 38
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "entity"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the line |"
+
+[[record.field]]
+name = "ref_entity"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` reference entity identifier (`0` for the sketch axes) |"
+
+[[record.gap]]
+offset = 16
+size = 6
+note = "Flags before the reference direction vector."
+
+[[record.field]]
+name = "dir_x"
+offset = 22
+type = "f64"
+source = "spec"
+anchor = "| 22 | `f64` reference direction x |"
+
+[[record.field]]
+name = "dir_y"
+offset = 30
+type = "f64"
+source = "spec"
+anchor = "| 30 | `f64` reference direction y |"
+
+[[record]]
+name = "pair_relation_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "`CLSID_JPerpendicular2d`, `CLSID_JTangent2d`, `CLSID_JEqual2d`,"
+size = 22
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the first curve |"
+
+[[record.field]]
+name = "second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the second curve |"
+
+[[record.gap]]
+offset = 16
+size = 6
+note = "Flags after the two curve identifiers."
+
+[[record]]
+name = "fix_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "A `CLSID_JFix2d` object has 30 bytes:"
+size = 30
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "entity"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the fixed curve |"
+
+[[record.gap]]
+offset = 12
+size = 18
+note = "Whole-entity selector matched directly by the parser."
+
+[[record]]
+name = "fillet_cns_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "A `CLSID_JFilletCns2d` object has 62 bytes"
+size = 62
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the first curve |"
+
+[[record.field]]
+name = "arc"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the fillet arc |"
+
+[[record.field]]
+name = "second"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` identifier of the second curve |"
+
+[[record.gap]]
+offset = 20
+size = 42
+note = "Flags and endpoint selectors after the three curve identifiers."
+
+[[record]]
+name = "offset_cns_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "A `CLSID_JOffsetCns2d` object has `42 + 12 * N` bytes"
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "where `N` is the pair"
+
+[[record]]
 name = "double_value"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"

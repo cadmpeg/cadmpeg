@@ -928,6 +928,50 @@ intersection of two curves:
 | 16 | `u32` identifier of the second intersecting curve |
 | 34 | `u32` keypoint selector on the curve at offset 8 |
 
+A `CLSID_JHoriz2d` or `CLSID_JVert2d` object has 38 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the line |
+| 12 | `u32` reference entity identifier (`0` for the sketch axes) |
+| 22 | `f64` reference direction x |
+| 30 | `f64` reference direction y |
+
+When the reference entity is `0` and the reference direction is a unit vector
+parallel to the sketch x axis, `CLSID_JHoriz2d` states a horizontal line and
+`CLSID_JVert2d` states a vertical line.
+
+`CLSID_JPerpendicular2d`, `CLSID_JTangent2d`, `CLSID_JEqual2d`,
+`CLSID_JConcentric2d` and `CLSID_JParallel2d` share a 22-byte layout:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+
+A `CLSID_JFix2d` object has 30 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the fixed curve |
+| 12 | 18-byte whole-entity selector |
+
+A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
+tangent arc:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the fillet arc |
+| 16 | `u32` identifier of the second curve |
+
+A `CLSID_JOffsetCns2d` object has `42 + 12 * N` bytes, where `N` is the pair
+count at offset 8. `N` entries of 12 bytes follow at offset 40; each entry
+holds a source curve identifier, a result curve identifier and a zero word.
+For parallel lines, the signed offset is measured along the source line's left
+normal. For concentric circles or arcs, the signed offset is the source radius
+minus the result radius.
+
 Each unread profile member is counted by class in `sketch.relations-unread`.
 A member whose operand is not a stated curve of the same sketch, or whose
 selector or reference direction is outside the settled values, stays unread.

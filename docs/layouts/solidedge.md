@@ -452,6 +452,91 @@ Unstated regions:
 - `0..8` (8 B): The object frame (§3.1).
 - `20..34` (14 B): Sub-indices and flags before the keypoint selector.
 
+## `orientation_2d`
+
+Spec §5.5 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `entity` | `u32` | little | spec | \| 8 \| `u32` identifier of the line \| |
+| 12 | 4 | `ref_entity` | `u32` | little | spec | \| 12 \| `u32` reference entity identifier (`0` for the sketch axes) \| |
+| 22 | 8 | `dir_x` | `f64` | little | spec | \| 22 \| `f64` reference direction x \| |
+| 30 | 8 | `dir_y` | `f64` | little | spec | \| 30 \| `f64` reference direction y \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `16..22` (6 B): Flags before the reference direction vector.
+
+## `pair_relation_2d`
+
+Spec §5.5 · layout: byte offsets · size: 22 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first curve \| |
+| 12 | 4 | `second` | `u32` | little | spec | \| 12 \| `u32` identifier of the second curve \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `16..22` (6 B): Flags after the two curve identifiers.
+
+## `fix_2d`
+
+Spec §5.5 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `entity` | `u32` | little | spec | \| 8 \| `u32` identifier of the fixed curve \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `12..30` (18 B): Whole-entity selector matched directly by the parser.
+
+## `fillet_cns_2d`
+
+Spec §5.5 · layout: byte offsets · size: 62 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first curve \| |
+| 12 | 4 | `arc` | `u32` | little | spec | \| 12 \| `u32` identifier of the fillet arc \| |
+| 16 | 4 | `second` | `u32` | little | spec | \| 16 \| `u32` identifier of the second curve \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `20..62` (42 B): Flags and endpoint selectors after the three curve identifiers.
+
+## `offset_cns_2d`
+
+Spec §5.5 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `count` | `u32` | little | spec | where `N` is the pair |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
 ## `double_value`
 
 Spec §6.1 · layout: byte offsets · size: 16 B

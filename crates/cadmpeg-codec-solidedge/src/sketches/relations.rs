@@ -25,6 +25,8 @@ use super::KEYPOINT_CLASS;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
 use crate::psm::{Cluster, Object, TypeTable};
 
+mod geometric;
+
 const POINT_ON_CLASS: &str = "CLSID_JPointOn2d";
 const ALIGN_HZ_CLASS: &str = "CLSID_JAlignHz2d";
 const ALIGN_VT_CLASS: &str = "CLSID_JAlignVt2d";
@@ -55,7 +57,7 @@ pub(super) struct SketchContext {
 
 /// Point kind minted once per curve member inside one sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum PointKind {
+pub(super) enum PointKind {
     Start,
     End,
     Center,
@@ -83,7 +85,7 @@ impl PointKind {
 }
 
 /// A resolved keypoint target before mutating output arenas.
-enum PointPlan {
+pub(super) enum PointPlan {
     Existing(SketchEntityId),
     Mint {
         member: u32,
@@ -94,7 +96,7 @@ enum PointPlan {
 }
 
 /// Tracks minted keypoint entities so each `(member, kind)` emits at most once.
-struct Keypoints {
+pub(super) struct Keypoints {
     profile: u32,
     sketch: SketchId,
     minted: BTreeMap<(u32, PointKind), SketchEntityId>,
@@ -126,6 +128,17 @@ impl Keypoints {
             SEL_MIDPOINT => PointKind::Midpoint,
             _ => return None,
         };
+        self.plan_canonical(sketch, member, kind)
+    }
+
+    /// Resolve a canonical curve point kind without clockwise arc swapping.
+    pub(super) fn plan_canonical(
+        &self,
+        sketch: &SketchContext,
+        member: u32,
+        kind: PointKind,
+    ) -> Option<PointPlan> {
+        let (curve_id, curve) = sketch.curves.get(&member)?;
         let key = (member, kind);
         if let Some(id) = self.minted.get(&key) {
             return Some(PointPlan::Existing(id.clone()));
@@ -145,7 +158,7 @@ impl Keypoints {
 
     /// Realize a validated [`PointPlan`], minting its entity (and `Midpoint`
     /// constraint when needed) on first use.
-    fn realize(
+    pub(super) fn realize(
         &mut self,
         ctx: &DecodeContext<'_>,
         plan: PointPlan,
@@ -261,12 +274,12 @@ fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f64, f64)> {
     }
 }
 
-fn constraint_id(profile: u32, member: u32) -> SketchConstraintId {
+pub(super) fn constraint_id(profile: u32, member: u32) -> SketchConstraintId {
     let ns = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_constraint");
     SketchConstraintId::compose(&ns, IdentityKey::from(profile).dash(member))
 }
 
-fn constraint_id_indexed(profile: u32, member: u32, index: u32) -> SketchConstraintId {
+pub(super) fn constraint_id_indexed(profile: u32, member: u32, index: u32) -> SketchConstraintId {
     let ns = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_constraint");
     SketchConstraintId::compose(&ns, IdentityKey::from(profile).dash(member).dash(index))
 }
@@ -276,7 +289,7 @@ fn constraint_id_tagged(profile: u32, member: u32, tag: IdentityKey) -> SketchCo
     SketchConstraintId::compose(&ns, IdentityKey::from(profile).dash(member).dash(tag))
 }
 
-fn make_constraint(
+pub(super) fn make_constraint(
     id: SketchConstraintId,
     sketch: SketchId,
     relation: SketchRelation<Planar>,
@@ -294,7 +307,7 @@ fn make_constraint(
 }
 
 /// Whether `(dx, dy)` is a unit vector parallel to the sketch x axis.
-fn aligned_to_x(dx: f64, dy: f64) -> bool {
+pub(super) fn aligned_to_x(dx: f64, dy: f64) -> bool {
     dx.is_finite() && dy.is_finite() && (dx.hypot(dy) - 1.0).abs() <= EPS_DIR && dy.abs() <= EPS_DIR
 }
 
@@ -368,7 +381,9 @@ fn project_member(
         ALIGN_HZ_CLASS => project_align(ctx, sketch, keypoints, object, false, out),
         ALIGN_VT_CLASS => project_align(ctx, sketch, keypoints, object, true, out),
         INTERSECT_CLASS => project_intersect(ctx, sketch, keypoints, object, out),
-        _ => Ok(false),
+        _ => Ok(
+            geometric::project_member(ctx, sketch, keypoints, class, object, out)?.unwrap_or(false),
+        ),
     }
 }
 
