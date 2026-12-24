@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A loop on a periodic surface whose pcurves state no interval, and whose
-//! trims do not meet in the surface parameters as stated, is written with
-//! each such pcurve run from its coedge's start and moved by whole periods to
-//! start where the trim before it ends.
+//! A pcurve whose use states no interval is written from its coedge's start.
+//! A loop on a periodic surface whose trims then do not meet in the surface
+//! parameters is written with each trim moved by whole periods to start where
+//! the trim before it ends.
 
 use std::f64::consts::TAU;
 
@@ -10,13 +10,13 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT};
 
-use super::written;
+use super::{make_planar_nurbs_trimmed_face, polygon_sheet, written};
 
 /// Distance in the surface parameters within which two written trims meet.
 const TRIM_JOIN: f64 = 1e-9;
@@ -166,6 +166,46 @@ fn assert_loops_meet(label: &str, ir: &CadIr) {
                 loop_.id
             );
         }
+    }
+}
+
+/// A pcurve that runs against its coedge, with no interval on its use, is
+/// written the coedge's way on a plane and on a spline patch.
+#[test]
+fn a_pcurve_against_its_coedge_is_written_the_way_of_the_coedge() {
+    let sheet = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(3.0, 0.0, 0.0),
+        Point3::new(3.0, 2.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+    ]);
+    let plane = sheet.geometry.surfaces[0].geometry.clone();
+    let mut patch = sheet;
+    make_planar_nurbs_trimmed_face(&mut patch);
+    let pcurve = &mut patch.geometry.pcurves[1];
+    let [low, high] = pcurve.parameter_range().expect("a stated range").get();
+    let PcurveGeometry::Line(line) = &pcurve.geometry else {
+        panic!("the fixture states lines");
+    };
+    let (origin, direction) = (line.origin().get(), line.direction().get());
+    let turned = LinePcurve::try_new(
+        Point2::new(
+            origin.u + (low + high) * direction.u,
+            origin.v + (low + high) * direction.v,
+        ),
+        Point2::new(-direction.u, -direction.v),
+    );
+    pcurve.geometry = PcurveGeometry::Line(turned.expect("the turned line"));
+    let mut planar = patch.clone();
+    planar.geometry.surfaces[0].geometry = plane;
+    for (label, ir) in [("plane", planar), ("patch", patch)] {
+        let (decoded, losses) = written(&ir);
+        assert!(
+            !losses.iter().any(|loss| loss.contains("misses")),
+            "{label}: {losses:#?}"
+        );
+        assert_eq!(decoded.geometry.coedges.len(), 4, "{label}: {losses:#?}");
+        assert_loops_meet(label, &decoded);
     }
 }
 
