@@ -15,7 +15,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{ReadLinePick, ReadSelection};
 use super::sketch_curve::SketchCurve;
-use super::{placed, DesignReferenceGraph, PropertyRecord};
+use super::{DesignReferenceGraph, PropertyRecord};
 use crate::brep::ShapePayloadMeta;
 use crate::native::ObjectRecord;
 use crate::product::ParentMap;
@@ -195,7 +195,7 @@ impl<'a> Shapes<'a> {
             .edge_records
             .get((*self.edges.get(&(property, number))?)?)?;
         let curve = self.curve_records.get(edge.curve()?.as_str())?;
-        let (origin, direction, circle) = match placed::curve(curve)?.as_ref() {
+        let (origin, direction, circle) = match curve.geometry.solved()?.flattened()?.as_ref() {
             SolvedCurveGeometry::Line(line) => {
                 (line.origin().get(), *line.direction().as_raw(), false)
             }

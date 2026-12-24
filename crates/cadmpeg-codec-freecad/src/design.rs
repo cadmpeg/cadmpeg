@@ -265,7 +265,7 @@ pub(crate) fn transfer(
         payloads,
         topology,
         &parent_map,
-        (&feature_ordinals, &cycle_affected),
+        (&feature_ordinals, &in_cycle),
     );
     let reference_graph = DesignReferenceGraph {
         objects: &by_id,
