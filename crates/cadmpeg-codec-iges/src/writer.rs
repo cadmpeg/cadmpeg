@@ -733,11 +733,7 @@ fn synthesize(
     let covered = covered_uses::covered_pcurve_uses(bounded.ir.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
-    let formed = if brep {
-        unwritable_uses::omit_formless_uses(covered.as_ref())
-    } else {
-        unwritable_uses::WritableUses::unchanged(covered.as_ref())
-    };
+    let formed = unwritable_uses::omit_formless_uses(covered.as_ref(), brep);
     let covered = formed.ir;
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
     let signed = signed_supports(covered.as_ref());

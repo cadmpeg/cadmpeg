@@ -14,10 +14,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::{CoedgeId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,8 +27,7 @@ use cadmpeg_ir::CadIr;
 
 use super::covered_uses::{over, referenced_pcurves};
 use super::records::TopologyIndex;
-use super::{effective_topology_tolerance, topology_edge_explicit_tolerance};
-use crate::entities::curve_conversion::TURN_ARCS;
+use super::{effective_topology_tolerance, spline_pcurve, topology_edge_explicit_tolerance};
 use crate::loss::IgesLossCode;
 
 /// The range of `pcurve`, used by `coedge` on `edge` with no interval, whose ends
@@ -58,7 +57,7 @@ pub(super) struct WritableUses<'ir> {
 }
 
 impl<'ir> WritableUses<'ir> {
-    pub(super) fn unchanged(ir: &'ir CadIr) -> Self {
+    fn unchanged(ir: &'ir CadIr) -> Self {
         Self {
             ir: Cow::Borrowed(ir),
             losses: Vec::new(),
@@ -113,23 +112,23 @@ fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coed
         .collect()
 }
 
-/// Whether `pcurve` has no spline over its interval: its kind has none, or a
-/// conic makes more than a turn.
+/// Whether the writer has no spline for `pcurve` over its interval: its kind has
+/// none, or a conic makes more than a turn.
 fn lacks_spline_form(pcurve: &Pcurve) -> bool {
-    if matches!(pcurve.geometry, PcurveGeometry::Nurbs { .. }) {
-        return false;
-    }
     pcurve.parameter_range().is_some_and(|range| {
         matches!(
-            pcurve.geometry.to_nurbs(range.get(), TURN_ARCS),
-            Err(SplineFormError::Kind | SplineFormError::Arcs { .. })
+            spline_pcurve(pcurve, range),
+            Err(CodecError::NotImplemented(_))
         )
     })
 }
 
-/// The B-rep `ir`, whose curves state their intervals, without each curve that
-/// has no spline form, where its face uses the edge once.
-pub(super) fn omit_formless_uses(ir: &CadIr) -> WritableUses<'_> {
+/// `ir`, whose curves state their intervals. Where `brep`, each curve that has no
+/// spline form is left out if its face uses the edge once.
+pub(super) fn omit_formless_uses(ir: &CadIr, brep: bool) -> WritableUses<'_> {
+    if !brep {
+        return WritableUses::unchanged(ir);
+    }
     let geometry = &ir.geometry;
     let formless = geometry
         .pcurves
