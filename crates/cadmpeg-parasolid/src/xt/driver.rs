@@ -4353,7 +4353,7 @@ fn support_uv_validation_memo_key(
     fit_tolerance: f64,
     linear_tolerance: f64,
 ) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
-    use crate::xt::emitted::replay_solves::CompactInputKey;
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
     let mut key = CompactInputKey::default();
     key.numbers(&[fit_tolerance, linear_tolerance])?;
     for support_xmt in [

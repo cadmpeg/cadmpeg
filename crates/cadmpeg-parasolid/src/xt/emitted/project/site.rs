@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::replay_solves::{
-    CompactInputKey, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
+    CompactInputKey, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
 };
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
