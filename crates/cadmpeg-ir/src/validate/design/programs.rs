@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::parameters::node_references;
 use super::records::{DesignRecords, MemberKey};
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::parameter::ParameterDefinition;
@@ -141,7 +140,7 @@ fn check_external_references(id: &str, statements: &[Statement], findings: &mut 
                         ),
                     );
                 }
-                ("an assigned value", node_references(&value.0))
+                ("an assigned value", value.0.references())
             }
             Statement::If {
                 condition,
@@ -150,7 +149,7 @@ fn check_external_references(id: &str, statements: &[Statement], findings: &mut 
             } => {
                 pending.extend(otherwise.iter().rev());
                 pending.extend(then.iter().rev());
-                ("a condition", node_references(&condition.0))
+                ("a condition", condition.0.references())
             }
         };
         for reference in references {

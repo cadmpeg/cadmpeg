@@ -10,6 +10,68 @@ use cadmpeg_asm::test_support::sab::record;
 
 mod native;
 
+/// The content header of a `PmDc` record that carries `source`.
+fn header(source: u32) -> Vec<u8> {
+    let mut bytes = 0_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    for word in [0_u32, 0, 0x8000_0003, source] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+/// The edge inventory and its issues for a part whose record 1 is `selector`
+/// and whose record 0 has `type_id` and the source index 3. The records at
+/// ordinals 3, 7 and 9 are the context, item and body that the selector names.
+fn selector_inventory(type_id: [u8; 16], selector: Vec<u8>) -> (EdgeInventory, usize) {
+    let mut design = vec![([0; 16], Vec::new()); 10];
+    design[0] = (type_id, header(3));
+    design[1] = (SELECTOR_TYPE, selector);
+    design[3] = (crate::feature::face_selection::CONTEXT_TYPE, header(0));
+    design[7] = (crate::feature::EDGE_ITEM_TYPE, header(0));
+    design[9] = (crate::feature::face_selection::BODY_TYPE, header(2));
+    let envelope = crate::test_support::test_fixtures::primary_envelope_fixture_with_design(
+        &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
+        &design,
+    );
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &envelope,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context");
+    let mut container =
+        crate::container::InventorContainer::open(&ctx, root).expect("framed envelope");
+    let ActiveCarrierState::Selected(carrier) = &mut container.rse.active_carrier else {
+        panic!("a selected carrier")
+    };
+    carrier.schema = 44;
+    let mut issues = Vec::new();
+    let edges = inventory(&ctx, &container.rse, &mut issues).expect("edge inventory");
+    (edges, issues.len())
+}
+
+#[test]
+fn a_secondary_name_may_be_the_source_of_a_circular_pattern() {
+    let selector = crate::test_support::selector::DirectSelector::new().bytes(18);
+    let (edges, _) = selector_inventory(
+        crate::feature::CIRCULAR_PATTERN_FEATURE_TYPE,
+        selector.clone(),
+    );
+    assert!(!matches!(edges.unavailable, Some(Unavailable::Selectors)));
+    let (edges, _) = selector_inventory(crate::feature::BOOLEAN_TYPE, selector);
+    assert!(matches!(edges.unavailable, Some(Unavailable::Selectors)));
+}
+
+#[test]
+fn a_selector_that_does_not_parse_is_recorded() {
+    let mut selector = crate::test_support::selector::DirectSelector::new().bytes(18);
+    selector.push(0);
+    let (_, issues) = selector_inventory(crate::feature::BOOLEAN_TYPE, selector);
+    assert_eq!(issues, 1);
+}
+
 /// The records of an edge on a straight carrier with its two vertices.
 pub(super) fn line_edge_records() -> Vec<Record> {
     vec![

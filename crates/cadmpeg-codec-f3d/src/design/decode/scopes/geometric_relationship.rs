@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The constraints of a `GeometricRelationship` scope.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
 
@@ -81,7 +81,7 @@ const ANGULAR: RelationOffsets = RelationOffsets {
 struct Reader<'a, 't> {
     source: View<'a>,
     records: &'t IndexedRecordOffsets,
-    types: &'t HashMap<u64, (&'t str, u32)>,
+    types: &'t crate::design::decode::meta::StreamTypes<'t>,
 }
 
 /// A point-data record read from its frame.
@@ -330,7 +330,7 @@ pub(super) fn read(
     source: View<'_>,
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignGeometricRelationship> {
     let reader = Reader {
         source,

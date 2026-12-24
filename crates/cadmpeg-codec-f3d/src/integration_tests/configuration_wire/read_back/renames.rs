@@ -49,8 +49,7 @@ fn generator_renames_references_in_a_retained_design_record() {
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     let height = parameters
         .iter()
         .find(|value| value.id == neutral_parameter_id(height))

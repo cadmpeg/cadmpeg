@@ -10,6 +10,7 @@ pub(crate) mod boundary_fill;
 pub(crate) mod chamfer_set;
 pub(crate) mod coil;
 pub(crate) mod combine;
+pub(crate) mod component_item;
 pub(crate) mod datum_input;
 pub(crate) mod deleted_members;
 pub(crate) mod derived_base;

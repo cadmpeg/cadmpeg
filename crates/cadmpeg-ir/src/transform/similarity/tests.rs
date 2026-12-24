@@ -122,12 +122,58 @@ fn the_nearest_rotation_of_a_symmetric_stretch_is_the_identity() {
 }
 
 #[test]
+fn a_uniformly_scaled_rotation_factors_into_rotation_and_scale() {
+    let scaled = map([[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]]);
+    let (rigid, scale) = scaled.scaled_rigid(1.0e-9).expect("a scaled rotation");
+    let quarter = map([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+    assert_eq!(scale.get(), 2.0);
+    assert_eq!(Transform::from(rigid), quarter);
+    let stretched = map([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 1.0]]);
+    assert!(stretched.scaled_rigid(1.0e-9).is_none());
+}
+
+#[test]
+fn a_rounded_scaled_rotation_gives_the_nearest_rotation() {
+    let rounded = map(turned(25.4).map(|row| row.map(|value| (value * 1.0e4).round() / 1.0e4)));
+    assert!(rounded.scaled_rigid(1.0e-9).is_none());
+    let (rigid, scale) = rounded.scaled_rigid(1.0e-4).expect("a rounded rotation");
+    assert!((scale.get() - 25.4).abs() <= 1.0e-4);
+    assert!(rigid.rigid_deviation() <= 1.0e-15);
+    assert!(rigid.agrees_with(
+        map(turned(1.0)).with_translation(rounded.translation()),
+        0.0,
+        1.0e-5
+    ));
+}
+
+#[test]
+fn a_component_placement_is_a_rounded_similarity() {
+    let rounded = map(turned(1.0).map(|row| row.map(|value| (value * 1.0e8).round() / 1.0e8)));
+    assert!(!rounded.is_proper_rigid());
+    let placement = rounded
+        .component_placement(1.0e-6)
+        .expect("a rounded rotation");
+    assert!(placement.is_proper_rigid());
+    for kept in [map(turned(-1.0)), map(turned(2.0)), map(turned(-2.0))] {
+        assert_eq!(kept.component_placement(1.0e-6), Some(kept));
+    }
+    for refused in [
+        [[1.0, 0.1, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[0.0; 3]; 3],
+    ] {
+        assert!(map(refused).component_placement(1.0e-6).is_none());
+    }
+}
+
+#[test]
 fn a_mirrored_map_has_no_nearest_rigid_transform() {
     assert_eq!(
         map(turned(-1.0)).rigid_deviation(),
         map(turned(1.0)).rigid_deviation()
     );
     assert!(map(turned(-1.0)).nearest_rigid(1.0e-4).is_none());
+    assert!(map(turned(-2.0)).scaled_rigid(1.0e-4).is_none());
 }
 
 #[test]

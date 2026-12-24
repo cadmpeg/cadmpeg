@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
@@ -273,7 +271,7 @@ impl DirectJointOriginCarrier {
     pub(crate) fn has_registered_types(
         &self,
         scope: &DesignParameterScope,
-        types: &HashMap<u64, (&str, u32)>,
+        types: &std::collections::HashMap<u64, (&str, u32), cadmpeg_ir::index::FastBuildHasher>,
     ) -> bool {
         let matches = |record_index, expected_guid: &str, expected_version| {
             types

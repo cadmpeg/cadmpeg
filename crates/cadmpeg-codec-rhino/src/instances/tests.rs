@@ -1250,6 +1250,65 @@ fn a_mirrored_instance_keeps_each_triangle_on_the_side_of_its_normals() {
 }
 
 #[test]
+fn a_mirrored_instance_keeps_the_front_of_each_subd_face() {
+    let archive = ArchiveVersion::V5;
+    let subd_id = [0x55; 16];
+    let definition_id = [0x65; 16];
+    let front = |mirror: f64| {
+        let rows = [
+            [mirror, 0.0, 0.0, 5.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let mut scan = scan_with_objects(&[
+            object_record_with_payload(
+                archive,
+                0x0004_0000,
+                SUBD_CLASS,
+                &crate::subd::tests::quad_payload(archive),
+            ),
+            object_record_with_payload(
+                archive,
+                0x1000,
+                INSTANCE_REFERENCE_CLASS,
+                &instance_reference_payload(definition_id, rows),
+            ),
+        ]);
+        set_identity(&mut scan, 0, subd_id, "subd", None, true);
+        set_identity(&mut scan, 1, [0x76; 16], "reference", None, true);
+        install_definitions(
+            &mut scan,
+            vec![static_definition(definition_id, &[subd_id])],
+        );
+        let result = crate::decode::decode_for_test(&scan);
+        let cage = &result.ir().geometry.subds[0].cage;
+        let point = |at| {
+            cage.vertices()[usize::try_from(at).expect("an index")]
+                .point()
+                .get()
+        };
+        let corners = cage.faces()[0]
+            .edge_uses()
+            .map(|used| {
+                let edge = &cage.edges()[usize::try_from(used.edge).expect("an index")];
+                point(edge.vertices()[usize::from(used.reversed)])
+            })
+            .collect::<Vec<_>>();
+        corners[1]
+            .vector_from(corners[0])
+            .cross(corners[2].vector_from(corners[0]))
+            .unit()
+            .expect("a face with an area")
+    };
+    let [kept, mirrored] = [front(1.0), front(-1.0)];
+    assert_eq!(
+        [mirrored.x, mirrored.y, mirrored.z],
+        [-kept.x, kept.y, kept.z]
+    );
+}
+
+#[test]
 fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     let archive = ArchiveVersion::V5;
     let mesh_id = [0x54; 16];

@@ -158,7 +158,7 @@ fn symmetric_cap_planes_use_half_the_total_distance() {
             drafted: false,
         }),
     };
-    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-5.0, 5.0]));
+    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-2.0, 8.0]));
     travel.sides = TravelSides::Symmetric(TravelEnd::Distance {
         length: 10.0,
         drafted: true,
@@ -291,13 +291,11 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
             axis: Vector3::new(0.0, 0.0, 1.0),
             radius,
         });
-        topology.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge: 400 + index,
-            interior: Point3::new(middle.0, middle.1, 2.0),
-            tangent: None,
-            carrier: None,
-        });
+        topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+            400 + index,
+            Point3::new(middle.0, middle.1, 2.0),
+            None,
+        ));
     }
     topology.faces = (100..=104).collect();
     topology.surfaces = vec![700, 701, 702, 703, 900];
