@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -66,6 +67,8 @@ pub(super) struct Losses {
     /// The revolves whose stored axis lies outside the plane of their
     /// profile sketch.
     off_plane: Vec<(FeatureId, Option<String>)>,
+    /// The revolves whose second angle alone tells that they turn both ways.
+    both_ways: Vec<(FeatureId, Option<String>)>,
 }
 
 impl Losses {
@@ -133,6 +136,18 @@ impl Losses {
                 ),
             ))
         });
+        let both_ways = (!self.both_ways.is_empty()).then(|| {
+            SldprtLossCode::DesignRevolveSecondAngleAssumed.note(format!(
+                "{} revolves state a second angle and no end condition; the decoder takes them \
+                 to turn both ways, by the second angle against the first: {}",
+                self.both_ways.len(),
+                listed(
+                    self.both_ways
+                        .iter()
+                        .map(|(feature, name)| named(feature, name.as_deref()))
+                ),
+            ))
+        });
         [
             inferred,
             disagrees,
@@ -142,6 +157,7 @@ impl Losses {
             unchecked,
             sense,
             off_plane,
+            both_ways,
         ]
         .into_iter()
         .flatten()
@@ -228,32 +244,22 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         .properties
         .get("EndCondition")
         .is_some_and(|condition| condition.eq_ignore_ascii_case("Symmetric"));
+    let unstated = has_second && !record.properties.contains_key("EndCondition");
     let span = if symmetric {
         reader.unread("the symmetric extent of a revolve");
         None
-    } else if two_sided && sensed {
+    } else if (two_sided || unstated) && sensed {
+        if unstated {
+            let revolve = (reader.feature.id.clone(), reader.feature.name.clone());
+            reader.out.revolves.both_ways.push(revolve);
+        }
         let second = reader
-            .named_size("Angle2", &ANGLE, |value| {
-                PositiveAngle::new(value).map(Angle::from)
-            })
-            .or_else(|| {
-                reader.named_size("D2", &ANGLE, |value| {
-                    PositiveAngle::new(value).map(Angle::from)
-                })
-            });
+            .named_size("Angle2", &ANGLE, side_angle)
+            .or_else(|| reader.named_size("D2", &ANGLE, side_angle));
         if second.is_none() {
             reader.unread("the second direction of a revolve");
         }
-        let end = if record.parameters.contains_key("Angle") || record.parameters.contains_key("D1")
-        {
-            match reader.turn(sensed) {
-                Some(Span::Between { end, .. }) => end,
-                _ => Box::new(Limit::Unread),
-            }
-        } else {
-            reader.unread("the angle of a revolve");
-            Box::new(Limit::Unread)
-        };
+        let end = reader.first_side(sensed);
         Some(Span::Between {
             start: Box::new(second.map_or(Limit::Unread, Limit::Amount)),
             end,
@@ -293,15 +299,44 @@ pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
     angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
 }
 
+/// The angle of one side of a two-way revolve. A side can turn by zero.
+fn side_angle(value: f64) -> Option<Angle> {
+    Angle::new(value).filter(|angle| angle.get() >= 0.0)
+}
+
 impl<'a> Reader<'a> {
+    /// The first side of a two-way revolve: its dimension `Angle` or `D1`,
+    /// never that of the second side. A first side of zero leaves the turn of
+    /// the second, which has the same sense.
+    fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
+        // An expression whose value is not read can still hold a turn.
+        let turns = |name| self.value(name, &ANGLE, PositiveAngle::new).is_some();
+        if ["Angle", "D1"].into_iter().any(turns) {
+            if let Some(Span::Between { end, .. }) = self.turn(sensed) {
+                return end;
+            }
+        } else if let Some(zero) = self.zero_angle() {
+            let revolve = (self.feature.id.clone(), self.feature.name.clone());
+            self.out.revolves.sense.push(revolve);
+            self.inferred("definition.operation.value.span");
+            return Box::new(Limit::Amount(zero));
+        } else {
+            self.unread("the angle of a revolve");
+        }
+        Box::new(Limit::Unread)
+    }
+
     /// The span of a revolve, whose record stores its turn sense where it is
     /// `sensed`. A full turn is the same solid in either sense.
     fn turn(&mut self, sensed: bool) -> Option<Span<Angle>> {
         let Some((name, angle)) = self.angle() else {
-            self.unread("the angle of a revolve");
+            let end = self.zero_angle();
+            if end.is_none() {
+                self.unread("the angle of a revolve");
+            }
             return Some(Span::Between {
                 start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Unread),
+                end: Box::new(end.map_or(Limit::Unread, Limit::Amount)),
             });
         };
         if !full_turn(angle) {
@@ -318,6 +353,18 @@ impl<'a> Reader<'a> {
             start: Box::new(Limit::AtOrigin),
             end: Box::new(end.map_or(Limit::Unread, Limit::Amount)),
         })
+    }
+
+    /// The dimension of an angle of zero. A configuration can set the angle of
+    /// a revolve to zero, and the revolve then makes no body.
+    fn zero_angle(&mut self) -> Option<Dimension<Angle>> {
+        let zero = |name: &&str| {
+            let value = self.value(name, &ANGLE, Angle::new);
+            let value = value.and_then(|value| value.0);
+            value.is_some_and(|value| value.get().abs() <= 0.0)
+        };
+        let name = ["Angle", "D1"].into_iter().find(zero)?;
+        self.bind(name, &ANGLE, Angle::new(0.0))
     }
 
     /// The dimension of the angle, `Angle` or `D1`, else the first that holds
