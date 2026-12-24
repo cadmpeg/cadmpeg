@@ -741,6 +741,41 @@ fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
     }
 }
 
+/// A profile group that stays native states the curves that its Sketch lost.
+#[test]
+fn an_unread_curve_selection_names_its_lost_curves() {
+    let bound = bind(Case {
+        form: Form::CurveSelection,
+        tracked: Vec::new(),
+        ..Case::default()
+    });
+    bound.assert_native();
+    assert_eq!(bound.codes(), [false]);
+    let message = &bound.losses[0].message;
+    assert!(message.contains("curve identities {115}"), "{message}");
+}
+
+/// The Sketch holds every curve, but the divider has another piece count.
+#[test]
+fn an_unread_curve_selection_of_held_curves_states_that_no_region_matches() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((DIVIDER, (8.0, 0.0), (8.0, 10.0)));
+    segments.push((SECOND, (0.0, 5.0), (8.0, 5.0)));
+    let mut part = LEFT_PART;
+    part[2].2 = [1, 3];
+    let bound = bind(Case {
+        form: Form::CurveSelection,
+        segments: &segments,
+        loops: &[(true, &part)],
+        tracked: Vec::new(),
+        ..Case::default()
+    });
+    bound.assert_native();
+    assert_eq!(bound.codes(), [false]);
+    let message = &bound.losses[0].message;
+    assert!(message.contains("no unique region"), "{message}");
+}
+
 /// A hole loop states no direction for a tracked curve.
 #[test]
 fn a_hole_loop_with_a_lost_curve_keeps_the_native_profile() {
