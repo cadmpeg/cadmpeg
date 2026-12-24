@@ -363,24 +363,30 @@ pub(crate) enum Bevel<'a> {
 }
 
 impl<'a> Bevel<'a> {
-    /// The form with the fixed scalars of `lanes` that its records name, where
-    /// it names one for each of its scalars.
-    fn in_lanes(self, lanes: &[Scalar<'a>]) -> Option<Self> {
-        let lane = |scalar| {
-            let Scalar::Owner(owner) = scalar else {
-                return Some(scalar);
-            };
-            lanes
+    /// The form with each scalar that names a record of `lanes` read as that
+    /// fixed scalar.
+    fn in_lanes(self, lanes: &[Scalar<'a>]) -> Self {
+        let lane = |scalar: Scalar<'a>| match scalar {
+            Scalar::Owner(owner) => lanes
                 .iter()
                 .copied()
                 .find(|lane| matches!(lane, Scalar::Lane { record, .. } if *record == owner))
+                .unwrap_or(scalar),
+            Scalar::Lane { .. } | Scalar::Parameter(_) => scalar,
         };
-        let pair = |[first, second]: [Scalar<'a>; 2]| Some([lane(first)?, lane(second)?]);
         match self {
-            Self::Distance(distance) => lane(distance).map(Self::Distance),
-            Self::Distances(distances) => pair(distances).map(Self::Distances),
-            Self::DistanceAngle(scalars) => pair(scalars).map(Self::DistanceAngle),
-            Self::Unread => None,
+            Self::Distance(distance) => Self::Distance(lane(distance)),
+            Self::Distances(distances) => Self::Distances(distances.map(lane)),
+            Self::DistanceAngle(scalars) => Self::DistanceAngle(scalars.map(lane)),
+            Self::Unread => Self::Unread,
+        }
+    }
+
+    fn scalars(&self) -> &[Scalar<'a>] {
+        match self {
+            Self::Distance(distance) => std::slice::from_ref(distance),
+            Self::Distances(scalars) | Self::DistanceAngle(scalars) => scalars,
+            Self::Unread => &[],
         }
     }
 
@@ -393,14 +399,11 @@ impl<'a> Bevel<'a> {
         )
     }
 
-    /// Whether the size is a fixed scalar.
+    /// Whether a scalar of the size is a fixed scalar.
     pub(crate) fn is_fixed(&self) -> bool {
-        matches!(
-            self,
-            Self::Distance(Scalar::Lane { .. })
-                | Self::Distances([Scalar::Lane { .. }, _])
-                | Self::DistanceAngle([Scalar::Lane { .. }, _])
-        )
+        self.scalars()
+            .iter()
+            .any(|scalar| matches!(scalar, Scalar::Lane { .. }))
     }
 }
 
@@ -468,25 +471,24 @@ fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
 }
 
 /// The named `sets` of a scope with scalar lanes: a set takes the lanes that
-/// its records name, else the size of its form that its group has without the
-/// list.
+/// its records name. When they do not name all of its scalars, the size of its
+/// form that its group has without the list replaces them.
 fn in_fixed_lanes<'a>(
     mut sets: Vec<BevelSet<'a>>,
     fixed: &DesignFixedChamferParameters,
     groups: &[&'a Group],
 ) -> Vec<BevelSet<'a>> {
     let size = fixed_bevel(fixed);
-    let lanes: &[Scalar<'a>] = match &size {
-        Bevel::Distance(distance) => std::slice::from_ref(distance),
-        Bevel::Distances(distances) | Bevel::DistanceAngle(distances) => distances,
-        Bevel::Unread => &[],
-    };
+    let lanes = size.scalars();
     let unlisted = paired(&[size], groups);
     let record = |set: &BevelSet<'_>| set.group.map(|group| group.record_index);
     for set in &mut sets {
-        if let Some(bevel) = set.bevel.in_lanes(lanes) {
-            set.bevel = bevel;
-        } else if let Some(other) = unlisted
+        set.bevel = set.bevel.in_lanes(lanes);
+        let owner = |scalar: &Scalar<'_>| matches!(scalar, Scalar::Owner(_));
+        if !set.bevel.scalars().is_empty() && !set.bevel.scalars().iter().any(owner) {
+            continue;
+        }
+        if let Some(other) = unlisted
             .iter()
             .find(|other| record(other) == record(set) && set.bevel.admits(&other.bevel))
         {

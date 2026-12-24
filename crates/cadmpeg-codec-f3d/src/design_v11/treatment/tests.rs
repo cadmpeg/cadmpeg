@@ -989,6 +989,37 @@ fn a_set_list_does_not_hide_the_fixed_distance_of_its_scope() {
 }
 
 #[test]
+fn a_set_keeps_the_one_fixed_scalar_that_it_names() {
+    let angle = cadmpeg_core::json!({
+        "kind": "distance_angle",
+        "distance_owner_record_index": 20, "angle_owner_record_index": 24
+    });
+    let mut scope = chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, &angle)]));
+    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+        panic!("chamfer scope")
+    };
+    slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
+        distance: DesignFixedChamferDistance {
+            value: PositiveReal::new(0.2).unwrap(),
+            record_index: 20,
+            value_offset: 0,
+        },
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES)])
+        .stated();
+    assert!(stated.marked);
+    assert!(matches!(
+        chamfer(&stated).sets[0].size,
+        Some(ChamferSize::DistanceAngle {
+            distance: Some(Dimension::Literal(_)),
+            angle: None
+        })
+    ));
+    assert!(!stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed));
+}
+
+#[test]
 fn the_fixed_distance_of_a_scope_does_not_replace_another_stored_form() {
     let equal = cadmpeg_core::json!({
         "kind": "equal_distance", "distance_owner_record_index": 21
