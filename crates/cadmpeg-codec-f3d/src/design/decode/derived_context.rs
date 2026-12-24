@@ -14,6 +14,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{
     external_element, BODY_TYPE, EXTERNAL_DERIVE_TYPE, SKETCH_TYPE,
 };
+use crate::layout::indexed_design_record_header;
 use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::derived_context::{
@@ -25,7 +26,6 @@ use crate::records::feature::derived_context::{
 pub(crate) const CONTEXT_TYPE: &str = "428956BD-1956-4BAF-A4F8-D01D0C465FF1";
 const CONTEXT_VERSION: u32 = 2;
 const KIND: &str = "DerivedContext";
-const HEADER_LEN: usize = 11;
 /// The fewest bytes of a local reference.
 const REFERENCE_LEN: usize = 11;
 const TEXT_UNITS: std::ops::RangeInclusive<usize> = 1..=1024;
@@ -191,7 +191,7 @@ struct Parsed {
 fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Parsed> {
     let mut fields = Fields {
         frame,
-        at: HEADER_LEN,
+        at: indexed_design_record_header::LEN,
     };
     fields.zeros(10)?;
     fields.guid()?;

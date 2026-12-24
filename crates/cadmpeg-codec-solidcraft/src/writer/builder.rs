@@ -43,7 +43,7 @@ use serde_json::{Map, Value};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, System, ZipWriter};
 
-use super::assembly::{held_definitions, strings, AssemblyPlan};
+use super::assembly::{strings, AssemblyPlan};
 use super::lower::{LoweredDesign, LoweredFeature};
 use crate::dialect::CURRENT_FORMAT;
 use crate::loss::SolidcraftLossCode;
@@ -690,7 +690,7 @@ fn omit_marker(
 struct Omissions {
     occurrences: bool,
     components: bool,
-    external_documents: bool,
+    links: bool,
     sketches: BTreeSet<cadmpeg_ir::design::ids::SketchId>,
 }
 
@@ -1531,12 +1531,13 @@ fn independent_bodies<'a>(
         .map(|occurrence| &occurrence.prototype)
         .collect();
     if scopes.len() != design.scopes.len()
-        || scopes.len() != held_definitions(ir).count()
-        || held_definitions(ir).any(|product| {
-            product.unstated.is_some()
-                || !scopes.contains(&product.id)
-                || (!product.is_root()
-                    && (!placed.contains(&product.id) || !product.occurrences.is_empty()))
+        || scopes.len() + assembly.unplaced_documents.len() != ir.model.product_definitions.len()
+        || ir.model.product_definitions.iter().any(|product| {
+            !assembly.unplaced_documents.contains(&product.id)
+                && (product.unstated.is_some()
+                    || !scopes.contains(&product.id)
+                    || (!product.is_root()
+                        && (!placed.contains(&product.id) || !product.occurrences.is_empty())))
         })
         || ir
             .model
@@ -1763,13 +1764,40 @@ fn independent_histories<'a>(
     ))
 }
 
-/// The document and cut boundary of `ir`.
+/// The document and cut boundary of `ir`. Beside a single part, the empty
+/// components of external documents change no feature. Where the features of
+/// that part have no form, the document imports its bodies as an assembly does,
+/// and an error names the first of the two refusals.
 fn build_document(
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<BuiltDocument, CodecError> {
     let assembly = AssemblyPlan::build(ir)?;
+    let part = !assembly.is_assembly() && !assembly.unplaced_documents.is_empty();
+    match build_planned(ir, encoding, step_exporter, &assembly, part) {
+        Err(refusal @ CodecError::NotImplemented(_)) if part => {
+            build_planned(ir, encoding, step_exporter, &assembly, false).map_err(
+                |error| match error {
+                    CodecError::NotImplemented(_) => refusal,
+                    other => other,
+                },
+            )
+        }
+        built => built,
+    }
+}
+
+/// The document of `ir` by `assembly`. A `part` is a single part beside the
+/// components of external documents, whose history is written as that of a
+/// document without components.
+fn build_planned(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+    assembly: &AssemblyPlan,
+    part: bool,
+) -> Result<BuiltDocument, CodecError> {
     let mut joints = Vec::new();
     let mut body_components = BTreeMap::new();
     let (mut lowered, independent) = match super::lower::lower(ir) {
@@ -1783,7 +1811,7 @@ fn build_document(
                     .any(|c| matches!(c, Container::Unordered { .. })) =>
         {
             let (lowered, results) =
-                independent_histories(ir, &assembly).map_err(|error| match error {
+                independent_histories(ir, assembly).map_err(|error| match error {
                     CodecError::NotImplemented(detail) => refuse(format!("{reason}; {detail}")),
                     other => other,
                 })?;
@@ -1877,17 +1905,14 @@ fn build_document(
             stored_imports: 0,
             feature_outcomes: None,
             sketches: std::collections::BTreeSet::new(),
-            omissions: Omissions {
-                external_documents: assembly.omits_external_document(ir),
-                ..Omissions::default()
-            },
+            omissions: Omissions::default(),
             losses,
             lowering,
         });
     }
     let is_joint =
         |feature: &Feature| matches!(feature.definition.operation, FeatureOperation::Joint(_));
-    let suppressed = omit_suppressed_features(&assembly, &mut lowered)?;
+    let suppressed = omit_suppressed_features(assembly, &mut lowered)?;
     let has_joints = ir
         .design
         .features
@@ -1900,14 +1925,14 @@ fn build_document(
         if suppressed.contains(&item.feature.id) {
             continue;
         }
-        if is_omitted_timeline_marker(ir, item, &lowered.lineage.parameters, &assembly, has_joints)?
+        if is_omitted_timeline_marker(ir, item, &lowered.lineage.parameters, assembly, has_joints)?
         {
-            omit_marker(item, &mut lowered.lineage, &assembly);
+            omit_marker(item, &mut lowered.lineage, assembly);
             omitted.insert(item.feature.id.clone());
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
             let name = item.feature.name.as_deref().unwrap_or("Joint");
-            let mut record = super::assembly::joint_record(joint, item.id, name, &assembly)?;
+            let mut record = super::assembly::joint_record(joint, item.id, name, assembly)?;
             record["suppressed"] = json!(item.suppressed);
             joints.push(record);
             joint_targets
@@ -1944,7 +1969,7 @@ fn build_document(
         exporter: step_exporter,
     };
     let initial_losses = lowered.lineage.losses.borrow().len();
-    let serialized = serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components);
+    let serialized = serialize_features(ir, &mut lowered, &write, assembly, &mut body_components);
     let holds_no_body = assembly.has_omissions() && !assembly.holds_bodies(ir);
     let needs_import = !holds_no_body
         && (lowered.features.is_empty()
@@ -1956,7 +1981,10 @@ fn build_document(
     let mut freeze = Vec::new();
     let (records, blob, frozen_imports, cut, stored_imports) = match serialized {
         Err(error) if write.independent.is_some() => return Err(error),
-        result if has_assembly && (result.is_err() || needs_import) => {
+        Ok(_) if part && needs_import => {
+            return build_planned(ir, encoding, step_exporter, assembly, false);
+        }
+        result if has_assembly && !part && (result.is_err() || needs_import) => {
             let failure = match result {
                 Err(error @ CodecError::NotImplemented(_))
                     if step_exporter.is_some()
@@ -1974,7 +2002,7 @@ fn build_document(
             lowered.lineage.losses.borrow_mut().truncate(initial_losses);
             let done = assembly_imports(
                 ir,
-                written_body_groups(ir, &assembly)?,
+                written_body_groups(ir, assembly)?,
                 &mut lowered,
                 &write,
                 &mut body_components,
@@ -2007,13 +2035,13 @@ fn build_document(
             (done.records, done.blobs, count, lowered.features.len(), 0)
         }
         Ok(done) => {
-            if has_assembly && !ir.geometry.bodies.is_empty() {
+            if has_assembly && !part && !ir.geometry.bodies.is_empty() {
                 let mut produced = BTreeMap::<u64, usize>::new();
                 for body in &lowered.lineage.active_bodies {
                     let component = body_components.get(body).copied().unwrap_or(0);
                     *produced.entry(component).or_default() += 1;
                 }
-                let groups = written_body_groups(ir, &assembly)?;
+                let groups = written_body_groups(ir, assembly)?;
                 if assembly.has_omissions() {
                     let surplus = produced.iter().find(|(component, count)| {
                         groups
@@ -2138,6 +2166,8 @@ fn build_document(
                     for (body, name) in topology.bodies.iter().zip(&names) {
                         trial.lineage.body_ids.insert(body.id.clone(), name.clone());
                     }
+                    let omissions = assembly.omission_losses(ir, &trial.features);
+                    trial.lineage.losses.borrow_mut().extend(omissions);
                     for (index, item) in trial.features.iter_mut().enumerate().skip(cut + 1) {
                         item.id = cadmpeg_core::decode::u64_from_index(index - cut + 1);
                         trial
@@ -2147,13 +2177,13 @@ fn build_document(
                     }
                     for item in &trial.features {
                         if write.omitted.contains(&item.feature.id) {
-                            omit_marker(item, &mut trial.lineage, &assembly);
+                            omit_marker(item, &mut trial.lineage, assembly);
                         }
                     }
                     body_components.clear();
                     write.start = cut + 1;
                     if let Ok(downstream) =
-                        serialize_features(ir, &mut trial, &write, &assembly, &mut body_components)
+                        serialize_features(ir, &mut trial, &write, assembly, &mut body_components)
                     {
                         let boundary = super::import::boundary_ir(ir, topology, scope);
                         let Ok((import, blob)) = super::import::record(
@@ -2292,7 +2322,7 @@ fn build_document(
         omissions: Omissions {
             occurrences: assembly.has_omissions(),
             components: !assembly.omitted_components.is_empty(),
-            external_documents: assembly.omits_external_document(ir),
+            links: !assembly.unplaced_documents.is_empty(),
             sketches: ir
                 .design
                 .sketches
@@ -2361,14 +2391,10 @@ fn coverage(
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Omitted,
-        product_definitions: if omissions.components {
+        product_definitions: if omissions.components || omissions.links {
             Reported
-        } else if assembly_written || held_definitions(ir).count() <= 1 {
-            if omissions.external_documents {
-                Reported
-            } else {
-                Written
-            }
+        } else if assembly_written || ir.model.product_definitions.len() <= 1 {
+            Written
         } else {
             Omitted
         },

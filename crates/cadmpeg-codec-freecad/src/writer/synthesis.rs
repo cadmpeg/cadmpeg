@@ -260,21 +260,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         .enumerate()
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
-    let placed = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect::<BTreeSet<_>>();
     for definition in &ir.model.product_definitions {
-        if matches!(definition.storage, Storage::External(_)) && !placed.contains(&definition.id) {
-            dropped(
-                &mut losses,
-                definition.id.as_str(),
-                "external document that no occurrence places",
-            );
-            continue;
-        }
         let name = &definitions[&definition.id];
         builder.add_object(name, "App::Part")?;
         label(
@@ -298,11 +284,16 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
             )
             .collect::<Vec<_>>();
         group(&mut builder, name, &children)?;
-        dropped(
-            &mut losses,
-            definition.id.as_str(),
-            "product fields other than label, body membership and occurrence membership",
-        );
+        let fields = "product fields other than label, body membership and occurrence membership";
+        if matches!(definition.storage, Storage::External(_)) {
+            // The id can hold the folders of a stored path.
+            let label = definition.label.as_deref();
+            let part = label.map_or_else(|| name.clone(), |label| format!("{name} ({label})"));
+            let reason = format!("the link to the external document, and {fields}");
+            dropped(&mut losses, &part, &reason);
+        } else {
+            dropped(&mut losses, definition.id.as_str(), fields);
+        }
     }
     for occurrence in &ir.model.occurrences {
         let name = &occurrences[&occurrence.id];

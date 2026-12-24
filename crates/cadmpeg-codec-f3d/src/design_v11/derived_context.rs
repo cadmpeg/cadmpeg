@@ -499,7 +499,7 @@ fn is_derive_document(definition: &ProductDefinition) -> bool {
 /// §8.1), and remove the definition of the derive. A loss names that
 /// definition with the others at the version, or the document that keeps its own
 /// definition, which a member of an `archive` can hold. It names a document by
-/// the file name of its path. Returns the removed definitions.
+/// the file name of its path, or by its label. Returns the removed definitions.
 pub(crate) fn unite(
     ir: &mut CadIr,
     archive: bool,
@@ -527,7 +527,10 @@ pub(crate) fn unite(
                 let name = message_name(path.as_str(), known.iter().copied());
                 format!("{kind} {name}")
             }
-            None => format!("{kind} {}", row.id),
+            None => match &row.label {
+                Some(label) => format!("{kind} {label}"),
+                None => format!("{kind} without a name"),
+            },
         }
     };
     let mut by_version = BTreeMap::<_, Vec<_>>::new();
@@ -573,8 +576,7 @@ pub(crate) fn unite(
                     ""
                 };
                 format!(
-                    "no other definition is read as the derive source `{name}`, and {} states it as an external document{member}. The decoder does not compare the derived references that no other derive links",
-                    definition.id
+                    "no other definition is read as the derive source `{name}`, which stays an external document of its own{member}. The decoder does not compare the derived references that no other derive links"
                 )
             }
         };

@@ -151,7 +151,7 @@ fn assumed(result: &DecodeResult) -> (usize, Vec<&str>) {
 /// Whether each other loss of `result` names the derive source that keeps its
 /// own definition, and whether it names an archive.
 fn apart(result: &DecodeResult) -> Vec<bool> {
-    let start = format!("no other definition is read as the derive source `{NAME}`, and ");
+    let start = format!("no other definition is read as the derive source `{NAME}`, which stays ");
     let (_, others) = assumed(result);
     others
         .iter()

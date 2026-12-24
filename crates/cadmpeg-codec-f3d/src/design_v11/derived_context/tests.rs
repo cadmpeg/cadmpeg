@@ -616,7 +616,9 @@ fn held(key: &str, version: Option<&str>, read: bool) -> ProductDefinition {
         Storage::External(document)
     };
     let id = ProductDefinitionId::mint(format!("f3d:model:product-definition#{key}")).unwrap();
-    ProductDefinition::new(id, storage)
+    let mut definition = ProductDefinition::new(id, storage);
+    definition.label = Some(format!("Label {key}"));
+    definition
 }
 
 /// Two linked records of one document, one of which picks two bodies.
@@ -651,6 +653,7 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
     let external = held("external", Some(VERSION), false);
     let mut unnamed = external.clone();
     identity(&mut unnamed, None);
+    unnamed.label = None;
     let mut other = external.clone();
     identity(&mut other, Some("urn:adsk.wipprod:dm.lineage:OtherKey"));
     let newer = held("newer", Some(&VERSION.replace("17", "18")), true);
@@ -662,12 +665,12 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             ""
         };
         F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "no other definition is read as the derive source `Source v17`, and {own} states it as an external document{tail}. The decoder does not compare the derived references that no other derive links (DR-4509)."
+            "no other definition is read as the derive source `Source v17`, which stays an external document of its own{tail}. The decoder does not compare the derived references that no other derive links (DR-4509)."
         ))
     };
-    let by_version = |id: &ProductDefinitionId| {
+    let by_version = |shown: &str| {
         F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "the derive links the external document {id} as the source `Source v17` by its stored version URN alone (DR-4509)."
+            "the derive links the external document {shown} as the source `Source v17` by its stored version URN alone (DR-4509)."
         ))
     };
     for (rows, archive, target, expected) in [
@@ -675,19 +678,19 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             vec![external.clone()],
             false,
             &external.id,
-            by_version(&external.id),
+            by_version("Label external"),
         ),
         (
             vec![external.clone()],
             true,
             &external.id,
-            by_version(&external.id),
+            by_version("Label external"),
         ),
         (
             vec![unnamed.clone()],
             false,
             &unnamed.id,
-            by_version(&unnamed.id),
+            by_version("without a name"),
         ),
         (vec![other], false, &own, apart(false)),
         (vec![held("latest", None, false)], false, &own, apart(false)),
@@ -728,7 +731,7 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
             } else {
                 "external document"
             };
-            format!("{kind} {}", ids[at])
+            format!("{kind} Label {at}")
         });
         assert_eq!(
             losses,

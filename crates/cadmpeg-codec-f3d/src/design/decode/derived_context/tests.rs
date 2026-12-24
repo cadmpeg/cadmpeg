@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    base_form, parse, Parsed, BODY_TYPE, COMPONENT_GUID, CONTEXT_TYPE, HEADER_LEN, KIND,
-    SKETCH_TYPE,
-};
+use super::{base_form, parse, Parsed, BODY_TYPE, COMPONENT_GUID, CONTEXT_TYPE, KIND, SKETCH_TYPE};
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::design::test_support::design_type;
+use crate::layout::indexed_design_record_header;
 use crate::records::feature::derived_context::{
     DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
     DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
@@ -96,7 +94,7 @@ fn frame(
         fixed: Vec::new(),
     };
     indexed_header(&mut frame.bytes, TAG, RECORD);
-    assert_eq!(frame.bytes.len(), HEADER_LEN);
+    assert_eq!(frame.bytes.len(), indexed_design_record_header::LEN);
     frame.fixed(&[0; 10]);
     frame.guid();
     frame.reference(482);
@@ -566,7 +564,7 @@ fn a_record_that_ends_early_or_late_stays_unread() {
         &[486],
         &[(490, &[Some((855, true))])],
     );
-    for end in HEADER_LEN..frame.bytes.len() {
+    for end in indexed_design_record_header::LEN..frame.bytes.len() {
         assert_eq!(
             parse(&frame.bytes[..end], RECORD, DerivedContextForm::Key),
             None,
