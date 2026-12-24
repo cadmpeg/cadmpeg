@@ -168,7 +168,7 @@ struct Design {
 /// The operation of the fixture feature `name`: a joint, the placement of the
 /// occurrence that the name gives up to a `.`, a body move, a body removal, a
 /// rigid group, a new component, the `Remove` of a component (`unplace`), a
-/// derive, or a mesh import where its name starts with that word, else an
+/// derive (one that links no scope where the name is `derive`), or a mesh import where its name starts with that word, else an
 /// extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
@@ -526,7 +526,11 @@ fn walk_deleting<'d>(
                     .expect("a definition")
                     .operation,
             )
-            .settled(!matches!(kind, Kind::NoState | Kind::Tailless));
+            .settled(match kind {
+                Kind::NoState => Some(false),
+                Kind::Tailless => (*feature == feature_id("derive")).then_some(false),
+                _ => Some(true),
+            });
             Entry {
                 feature,
                 stream,
@@ -1503,8 +1507,9 @@ fn a_grounding_and_a_rigid_group_change_no_state() {
     }
     assert_eq!(role(&operation("group")), Role::Inert);
     let frame = role(&native("CoordinateSystem"));
-    assert_eq!(frame.settled(false), Role::Inert);
-    assert_eq!(frame.settled(true), Role::Geometry);
+    assert_eq!(frame.settled(None), Role::Inert);
+    assert_eq!(frame.settled(Some(false)), Role::Inert);
+    assert_eq!(frame.settled(Some(true)), Role::Geometry);
     assert_eq!(role(&native("NewComponent")), Role::Assembly);
     assert_eq!(role(&operation("joint")), Role::Assembly);
     assert_eq!(role(&operation("move")), Role::Move);

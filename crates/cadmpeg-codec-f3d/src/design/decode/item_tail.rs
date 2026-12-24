@@ -8,9 +8,12 @@ use cadmpeg_core::decode::{u64_from_index, View};
 
 use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
+use crate::design::decode::scopes::parameter_scope::tail_label;
+use crate::layout::named_parameter_scope_tail as tail;
 use crate::metastream::{primary_record_frames, MetaStream};
 use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
+use crate::records::feature::derived_base::CONTEXT_TYPE_GUID;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
 mod pin;
@@ -96,9 +99,41 @@ impl<'a> ItemTails<'a> {
                     record_index: item.value,
                     flags,
                     parameter_owner_record_indices: self.parameter_owners(item.value),
+                    unlinked_derive: self.registers(item.value, CONTEXT_TYPE_GUID)
+                        && self.links_nothing(item.value, flags.state_offset),
                 })
             })
             .collect()
+    }
+
+    /// Whether the associated-reference list before the state bytes at
+    /// `state` of `item` is empty: the ordinal, the zero word and the label
+    /// after an LP-UTF16 kind, and a zero count.
+    fn links_nothing(&self, item: u64, state: u64) -> bool {
+        let Some(&(start, _)) = self.frames.get(&item) else {
+            return false;
+        };
+        let Some(count) = usize::try_from(state)
+            .ok()
+            .and_then(|state| state.checked_sub(tail::STATE_BYTES - tail::ASSOCIATED_COUNT))
+        else {
+            return false;
+        };
+        View::u32_le_at(self.bytes, count) == Some(0)
+            && (start..count)
+                .filter_map(|at| lp_utf16_bounded_view_no_control(self.bytes, at, 1..=KIND_UNITS))
+                .any(|(_, kind_end)| self.count_at(kind_end) == Some(count))
+    }
+
+    /// The offset of the associated count in the tail after the kind that
+    /// ends at `kind_end`.
+    fn count_at(&self, kind_end: usize) -> Option<usize> {
+        if let Some((_, label_end)) = tail_label(self.bytes, kind_end) {
+            return kind_end.checked_add(label_end);
+        }
+        let word = |field: usize| View::u32_le_at(self.bytes, kind_end.checked_add(field)?);
+        (word(0)? != 0 && word(tail::ZERO_WORD)? == 0 && word(tail::LABEL_LENGTH)? == 0)
+            .then(|| kind_end.checked_add(tail::ASSOCIATED_COUNT))?
     }
 
     /// The parameter owners that the ordered reference table of `item` names:

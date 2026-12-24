@@ -236,10 +236,78 @@ fn the_one_component_remove_in_a_gap_of_a_history_takes_the_gap() {
     );
 }
 
+/// The items of the timeline `names` with no kind in `kinds` have no scope tail.
+/// None of them takes or holds a state, and a loss names each before the current
+/// position.
+#[track_caller]
+fn unplaced_in_a_gap(names: &[&str], kinds: [Option<Kind>; 4]) {
+    let design = design(names, names[names.len() - 1], Vec::new());
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[1, 2, 3],
+    }];
+    let open = kinds.each_ref().map(Option::is_none);
+    let kinds = kinds.map(|kind| kind.unwrap_or(Kind::Tailless)).to_vec();
+    let (entries, inferred) = walk(&design, kinds, &stored);
+    assert!(inferred.is_empty(), "{inferred:#?}");
+    let losses = unresolved(&design.scope.definition, &entries, &histories(&stored));
+    for (index, name) in names.iter().enumerate().filter(|(index, _)| open[*index]) {
+        assert_eq!(entries[index].kind, Kind::Tailless, "{name}");
+        assert_ne!(entries[index].moves, Moves::Holds, "{name}");
+        assert!(plan_of(&entries, &stored)
+            .planned
+            .iter()
+            .all(|item| item.entry != index));
+        if !entries[index].current {
+            assert!(
+                losses.iter().any(|loss| {
+                    loss.code == F3dLossCode::HistoryStateUnread.kind()
+                        && loss.message.contains(feature_id(name).as_str())
+                }),
+                "{losses:#?}"
+            );
+        }
+    }
+}
+
 #[test]
-fn two_component_removes_in_a_gap_hold_the_state_before_the_later_item() {
-    let names = ["a", "unplace1", "unplace2", "c"];
-    let design = design(&names, "c", Vec::new());
+fn several_items_with_no_scope_tail_in_one_gap_hold_no_state() {
+    for others in [
+        ["unplace1", "unplace2"],
+        ["unplace", "derive"],
+        ["holes", "unplace"],
+    ] {
+        let [first, second] = others;
+        unplaced_in_a_gap(
+            &["a", first, second, "c"],
+            [
+                Some(bound(0, 1, None)),
+                None,
+                None,
+                Some(bound(0, 3, Some(2))),
+            ],
+        );
+        unplaced_in_a_gap(
+            &["a", "c", first, second],
+            [
+                Some(bound(0, 1, None)),
+                Some(bound(0, 2, Some(1))),
+                None,
+                None,
+            ],
+        );
+    }
+}
+
+/// The state 3 of the history lies after `c`, and one of the items after it
+/// can store it. The `Remove` before `c` lies in no gap.
+#[test]
+fn a_component_remove_outside_the_gap_of_two_others_holds_the_state() {
+    let design = design(
+        &["a", "unplace1", "c", "unplace2", "unplace3"],
+        "c",
+        Vec::new(),
+    );
     let stored = [Stored {
         name: "BREP.x",
         states: &[1, 2, 3],
@@ -247,24 +315,15 @@ fn two_component_removes_in_a_gap_hold_the_state_before_the_later_item() {
     let kinds = vec![
         bound(0, 1, None),
         Kind::Tailless,
+        bound(0, 2, Some(1)),
         Kind::Tailless,
-        bound(0, 3, Some(2)),
+        Kind::Tailless,
     ];
-    let (entries, inferred) = walk(&design, kinds, &stored);
-    assert!(inferred.is_empty());
-    let Plan { planned, gaps, .. } = plan_of(&entries, &stored);
-    let targets = planned
-        .iter()
-        .map(|item| (names[item.entry], item.targets[0]))
-        .collect::<Vec<_>>();
+    let (entries, _) = walk(&design, kinds, &stored);
     assert_eq!(
-        targets,
-        [("unplace2", Some(2)), ("unplace1", Some(2)), ("a", Some(1))]
+        [1, 3, 4].map(|index| entries[index].kind.clone()),
+        [Kind::NoState, Kind::Tailless, Kind::Tailless]
     );
-    let [gap] = gaps.as_slice() else {
-        panic!("one gap: {gaps:#?}");
-    };
-    assert_eq!(gap.features, ["unplace2", "unplace1"].map(feature_id));
 }
 
 #[test]
@@ -294,10 +353,11 @@ fn a_component_remove_in_a_scope_with_no_history_has_no_evaluation() {
     );
 }
 
-/// The model holds two bodies, and each of the states 2 and 3 of its history
-/// adds one. The items of these states stand around a `Remove` of a component.
-#[test]
-fn a_component_remove_holds_the_bodies_of_the_stored_history() {
+/// A design of two bodies, where each of the states 2 and 3 of its history adds
+/// one, whose items `a` and `c` store these states around `item`. The tail of
+/// `item` stores no state id where `read` holds, and is unread elsewhere.
+/// Returns the design with its evaluations, and its losses.
+fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     let smbh = crate::test_support::history_stream::DesignScale {
         states: 2,
         bodies: 2,
@@ -307,42 +367,76 @@ fn a_component_remove_holds_the_bodies_of_the_stored_history() {
     .history_smbh();
     let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
     let geometry = decoded.ir().geometry.clone();
-    let mut design = design(&["a", "unplace", "c"], "c", geometry.bodies.clone());
+    let mut design = design(&["a", item, "c"], "c", geometry.bodies.clone());
     design.ir.geometry = geometry;
     let tail = |state, previous| Tail {
-        state: Some(state),
+        state,
         previous,
         flags: None,
         history: None,
         linked: &[],
     };
-    let tails = Tails::from([
-        ((STREAM, 10), tail(2, None)),
-        ((STREAM, 12), tail(3, Some(2))),
+    let mut tails = Tails::from([
+        ((STREAM, 10), tail(Some(2), None)),
+        ((STREAM, 12), tail(Some(3), Some(2))),
     ]);
+    if read {
+        tails.insert((STREAM, 11), tail(None, None));
+    }
     let losses = project_blob(&mut design, &tails, &smbh, &[]);
-    let removed = |name: &str| {
-        let evaluation = design
-            .ir
-            .design
-            .evaluations
-            .iter()
-            .find(|evaluation| evaluation.of == after(name))
-            .expect("an evaluation");
+    (design, losses)
+}
+
+/// The count of bodies that the evaluation after `name` removes from its base,
+/// or `None` where the item has no evaluation.
+fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
+    let evaluation = design
+        .ir
+        .design
+        .evaluations
+        .iter()
+        .find(|evaluation| evaluation.of == after(name))?;
+    Some(
         content(evaluation)
             .1
             .removed
             .iter()
             .filter(|record| matches!(record, RecordRef::Body(_)))
-            .count()
-    };
-    assert_eq!((removed("unplace"), removed("a")), (1, 0));
-    assert!(
-        losses
-            .iter()
-            .all(|loss| loss.code != F3dLossCode::HistoryStateUnread.kind()),
-        "{losses:#?}"
-    );
+            .count(),
+    )
+}
+
+#[test]
+fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history() {
+    for (item, read) in [("unplace", false), ("derive", true)] {
+        let (design, losses) = between_two_bodies(item, read);
+        assert_eq!(
+            [item, "a"].map(|name| removed_bodies(&design, name)),
+            [Some(1), Some(0)]
+        );
+        assert!(
+            losses
+                .iter()
+                .all(|loss| loss.code != F3dLossCode::HistoryStateUnread.kind()),
+            "{item}: {losses:#?}"
+        );
+    }
+}
+
+/// The tail of the context links a scope, or is not read, so the item can
+/// change a history.
+#[test]
+fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
+    let (design, losses) = between_two_bodies("derive", false);
+    assert_eq!(removed_bodies(&design, "derive"), None);
+    let derive = feature_id("derive");
+    assert!(losses.iter().any(|loss| {
+        loss.code == F3dLossCode::HistoryStateUnread.kind()
+            && loss.message.contains(derive.as_str())
+    }));
+    assert!(losses.iter().all(|loss| {
+        loss.code != F3dLossCode::HistoryStateHeld.kind() || !loss.message.contains(derive.as_str())
+    }));
 }
 
 #[test]
@@ -350,7 +444,7 @@ fn a_record_type_with_no_scope_gives_the_role_of_its_item() {
     use crate::design_v11::operation::{type_family, Family};
     for (guid, expected) in [
         ("D3DC9613-9714-4DBE-99C4-0A76DB3327F1", Role::Removal),
-        ("428956bd-1956-4baf-a4f8-d01d0c465ff1", Role::Outside),
+        ("428956bd-1956-4baf-a4f8-d01d0c465ff1", Role::Context),
         ("99F6967E-ED35-4222-B906-5CCF0AC70B53", Role::Outside),
         ("29EF07D3-7BAF-4FA1-A28A-43A36279EA6E", Role::Geometry),
     ] {
@@ -380,4 +474,6 @@ fn a_stored_feature_of_meshes_alone_is_outside_the_histories() {
     assert_eq!(role(&stored(&["1"], &mesh)), Role::Geometry);
     assert_eq!(role(&stored(&[], &[])), Role::Geometry);
     assert!(!Role::Outside.moves(&bound(0, 1, None)));
+    assert_eq!(Role::Context.settled(Some(false)), Role::Outside);
+    assert_eq!(Role::Context.settled(None), Role::Geometry);
 }

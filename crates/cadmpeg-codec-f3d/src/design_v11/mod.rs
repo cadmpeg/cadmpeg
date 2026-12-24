@@ -104,6 +104,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
@@ -1138,6 +1139,28 @@ pub(crate) struct StateTailsIndex<'a> {
     derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
+    contexts: states::Tails<'a>,
+}
+
+/// The tail of each derive context that links no scope: it stores no state.
+fn unlinked_derive_tails(
+    timelines: &[DesignFeatureTimeline],
+) -> impl Iterator<Item = ((&str, u64), states::Tail<'_>)> {
+    timelines.iter().flat_map(|timeline| {
+        let stream = crate::ids::native_stream(timeline.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
+        timeline.unlinked_derives().map(move |record| {
+            (
+                (stream, record),
+                states::Tail {
+                    state: None,
+                    previous: None,
+                    flags: None,
+                    history: None,
+                    linked: &[],
+                },
+            )
+        })
+    })
 }
 
 impl<'a> StateTailsIndex<'a> {
@@ -1185,11 +1208,13 @@ impl<'a> StateTailsIndex<'a> {
             derived,
             thread_results,
             entries,
+            contexts: unlinked_derive_tails(&records.design_feature_timelines).collect(),
         }
     }
 
     pub(crate) fn tails(&self, histories: &'a HashMap<String, String>) -> states::Tails<'a> {
-        let mut out = states::Tails::with_capacity(self.entries.len());
+        let mut out = self.contexts.clone();
+        out.reserve(self.entries.len());
         for &(stream, record_index, scope) in &self.entries {
             let key = (stream, u64::from(record_index));
             let result = self
@@ -1227,7 +1252,20 @@ impl<'a> StateTailsIndex<'a> {
     }
 }
 
+/// The stored tail of each design scope record and of each derive context that
+/// links no scope.
 pub(crate) fn state_tails<'a>(
+    records: &'a Records,
+    histories: Option<&'a HashMap<String, String>>,
+) -> states::Tails<'a> {
+    let mut tails = scope_tails(records, histories);
+    for (key, tail) in unlinked_derive_tails(&records.design_feature_timelines) {
+        tails.entry(key).or_insert(tail);
+    }
+    tails
+}
+
+fn scope_tails<'a>(
     records: &'a Records,
     histories: Option<&'a HashMap<String, String>>,
 ) -> states::Tails<'a> {

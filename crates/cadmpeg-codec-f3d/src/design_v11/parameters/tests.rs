@@ -519,6 +519,7 @@ fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_i
                 envelope_offset: None,
             },
             parameter_owner_record_indices: vec![216],
+            unlinked_derive: false,
         }])
         .unwrap();
     let items = BTreeMap::from([(FeatureId::mint(ITEM).unwrap(), (STREAM.to_owned(), 215))]);

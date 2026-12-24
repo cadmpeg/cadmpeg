@@ -195,3 +195,58 @@ fn a_reference_outside_one_reference_table_names_no_parameter_owner() {
     let two = [table(&[first], "PCB"), table(&[second], "PCB")];
     assert!(owners(&item(&two)).is_empty());
 }
+
+const LINKED: u64 = 45;
+
+/// The kind, the ordinal, the label, and the associated-reference list `linked`
+/// before the tail of [`record`].
+fn context_record(label: &str, linked: &[u64]) -> Vec<u8> {
+    let mut bytes = vec![0; 19];
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    for text in ["DerivedContext", label] {
+        let units = text.encode_utf16().collect::<Vec<_>>();
+        bytes.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+        bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+        if text != label {
+            bytes.extend_from_slice(&3_u32.to_le_bytes());
+            bytes.extend_from_slice(&[0; 4]);
+        }
+    }
+    bytes.extend_from_slice(&u32::try_from(linked.len()).unwrap().to_le_bytes());
+    for target in linked {
+        local(&mut bytes, *target);
+    }
+    bytes.extend_from_slice(&record([0; 3], true, [0, 0], Some(ITEM))[30..]);
+    bytes
+}
+
+#[test]
+fn a_derive_context_with_an_empty_associated_list_is_unlinked() {
+    let unlinked = |label: &str, linked: &[u64], type_guid: &'static str| {
+        let bytes = context_record(label, linked);
+        let types = HashMap::from([
+            (ITEM, vec![type_guid]),
+            (RESULTS, vec![RESULTS_TYPE_GUID]),
+            (COMPANION, vec![COMPANION_TYPE_GUID]),
+            (TIMESTAMPS, vec![TIMESTAMPS_TYPE_GUID]),
+        ]);
+        let tails = ItemTails {
+            bytes: &bytes,
+            types: &types,
+            frames: HashMap::from([(ITEM, (0, bytes.len()))]),
+        }
+        .of(&crate::design::test_support::timeline_of(&[ITEM]));
+        let [tail] = tails.as_slice() else {
+            panic!("one tail: {tails:?}");
+        };
+        tail.unlinked_derive
+    };
+    for label in ["", "a derive"] {
+        assert!(unlinked(label, &[], CONTEXT_TYPE_GUID), "{label:?}");
+        assert!(
+            !unlinked(label, &[ITEM, LINKED], CONTEXT_TYPE_GUID),
+            "{label:?}"
+        );
+        assert!(!unlinked(label, &[], OWNER_GUID), "{label:?}");
+    }
+}

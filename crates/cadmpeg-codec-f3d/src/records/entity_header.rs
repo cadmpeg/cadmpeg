@@ -511,6 +511,10 @@ pub(crate) struct DesignTimelineItemTail {
     /// item names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) parameter_owner_record_indices: Vec<u64>,
+    /// The item is the context of a derive, and its associated-reference list
+    /// is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unlinked_derive: bool,
 }
 
 #[cfg(test)]
@@ -625,6 +629,14 @@ impl DesignFeatureTimeline {
                 .iter()
                 .map(move |owner| (tail.record_index, *owner))
         })
+    }
+
+    /// The derive contexts that link no scope, in item order.
+    pub(crate) fn unlinked_derives(&self) -> impl Iterator<Item = u64> + '_ {
+        self.item_tails
+            .iter()
+            .filter(|tail| tail.unlinked_derive)
+            .map(|tail| tail.record_index)
     }
 
     /// The stored state of the item `record`, where its parameter scope
