@@ -29,4 +29,9 @@ S06a: S02a with a round relief that no gap cuts.
 S09a: S02a with a contour sketch.
 S11a: S02a in its unfolded state.
 
+Appearance:
+
+F11b: box pad 20 x 30 x 10 in red with one blue face.
+A10a: assembly of two links to an external box part; the first link has its own blue material. The part file is not included.
+
 Source: cad-fixture-recipes-creo/generated/freecad-<version>/<recipe>.FCStd.

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of `GuiDocument.xml` object appearance into neutral presentation records.
 
+pub(crate) mod link_override;
+mod material;
+mod physical_material;
 mod schema;
+mod tip_colors;
 
 use cadmpeg_ir::index::FastBuildHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -26,6 +30,7 @@ use crate::native::{
 };
 use crate::topology_transfer::TopologyOccurrence;
 
+use material::MaterialElement;
 use schema::Admission as GuiSchemaAdmission;
 
 #[derive(Default)]
@@ -493,9 +498,16 @@ fn transfer_schema_one(
                 // A legacy material list can prefix the count with a negative version.
                 matches!(view.i32_le(), Some(n) if n > 1 || (n < 0 && view.u32_le().is_some_and(|count| count > 1)))
             });
+            let primitive = [
+                "LineColor",
+                "LineMaterial",
+                "LineWidth",
+                "PointColor",
+                "PointMaterial",
+                "PointSize",
+            ];
             if indexed
-                || values.contains_key("LineColor")
-                || values.contains_key("PointColor")
+                || primitive.iter().any(|name| values.contains_key(name))
                 || lists[..3].iter().any(|name| values.contains_key(name))
             {
                 let counts = match unbound_topology(ctx, sources, shape, indexed) {
@@ -542,7 +554,9 @@ fn transfer_schema_one(
             .and_then(|value| value.attribute("value"))
             .and_then(|value| value.parse::<u32>().ok())
             .map(|value| convert_packed_alpha(value, requires_alpha_conversion));
-        let material = values.get("ShapeMaterial");
+        let material = values
+            .get("ShapeMaterial")
+            .map(|node| MaterialElement::new(*node, requires_alpha_conversion));
         let shape_payloads = payloads_by_owner
             .get(object_id)
             .into_iter()
@@ -582,15 +596,18 @@ fn transfer_schema_one(
                 &mut losses,
             )?;
         }
-        if let Some(color) = values
-            .get("LineColor")
-            .and_then(|value| value.attribute("value"))
-            .and_then(|value| value.parse::<u32>().ok())
-            .map(|value| convert_packed_alpha(value, requires_alpha_conversion))
-        {
-            let width = values
+        let line_color = material::primitive_color(
+            &values,
+            "LineColor",
+            "LineMaterial",
+            requires_alpha_conversion,
+        );
+        let line_width = PrimitiveSize::from_source(
+            values
                 .get("LineWidth")
-                .and_then(|value| value.attribute("value"));
+                .and_then(|value| value.attribute("value")),
+        );
+        if line_color.is_some() || !matches!(line_width, PrimitiveSize::Absent) {
             transfer_primitive_appearance(
                 ir,
                 &lookups,
@@ -599,12 +616,26 @@ fn transfer_schema_one(
                 PrimitiveAppearanceSource {
                     provider_name: name,
                     object_id,
-                    packed_color: color,
-                    style: PrimitiveStyle::Line(PrimitiveSize::from_source(width)),
+                    packed_color: line_color,
+                    style: PrimitiveStyle::Line(line_width),
                     payload_ids: &shape_payloads,
                     provenance: property_provenance("LineWidth", "App::PropertyFloatConstraint"),
                 },
             )?;
+        }
+        if let Some(style) = values
+            .get("DrawStyle")
+            .and_then(|value| value.attribute("value"))
+            .filter(|style| *style != "0")
+        {
+            push_gui_appearance_loss(
+                &mut losses,
+                FreecadLossCode::AppearanceLineStyleNotTransferred,
+                format_args!(
+                    "FCStd provider {name} stores DrawStyle {style}; the neutral line appearance states no line pattern"
+                ),
+                property_provenance("DrawStyle", "App::PropertyEnumeration"),
+            );
         }
         if let Some(file) = values
             .get("LineColorArray")
@@ -627,15 +658,18 @@ fn transfer_schema_one(
                 &mut losses,
             )?;
         }
-        if let Some(color) = values
-            .get("PointColor")
-            .and_then(|value| value.attribute("value"))
-            .and_then(|value| value.parse::<u32>().ok())
-            .map(|value| convert_packed_alpha(value, requires_alpha_conversion))
-        {
-            let size = values
+        let point_color = material::primitive_color(
+            &values,
+            "PointColor",
+            "PointMaterial",
+            requires_alpha_conversion,
+        );
+        let point_size = PrimitiveSize::from_source(
+            values
                 .get("PointSize")
-                .and_then(|value| value.attribute("value"));
+                .and_then(|value| value.attribute("value")),
+        );
+        if point_color.is_some() || !matches!(point_size, PrimitiveSize::Absent) {
             transfer_primitive_appearance(
                 ir,
                 &lookups,
@@ -644,8 +678,8 @@ fn transfer_schema_one(
                 PrimitiveAppearanceSource {
                     provider_name: name,
                     object_id,
-                    packed_color: color,
-                    style: PrimitiveStyle::Point(PrimitiveSize::from_source(size)),
+                    packed_color: point_color,
+                    style: PrimitiveStyle::Point(point_size),
                     payload_ids: &shape_payloads,
                     provenance: property_provenance("PointSize", "App::PropertyFloatConstraint"),
                 },
@@ -676,28 +710,19 @@ fn transfer_schema_one(
             continue;
         };
         let appearance_id = object_appearance_id(&provider_key)?;
-        let mut material_properties = BTreeMap::new();
-        if let Some(material) = material {
-            for (source, target) in [
-                ("shininess", cadmpeg_core::nonblank_literal!("shininess")),
-                (
-                    "transparency",
-                    cadmpeg_core::nonblank_literal!("material_transparency"),
-                ),
-            ] {
-                if let Some(value) = material
-                    .attribute(source)
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .and_then(cadmpeg_ir::scalar::FiniteReal::new)
-                {
-                    material_properties.insert(target, value);
-                }
-            }
+        if material.as_ref().is_some_and(MaterialElement::has_image) {
+            material::charge_images(
+                &mut losses,
+                name,
+                "ShapeMaterial",
+                1,
+                property_provenance("ShapeMaterial", "App::PropertyMaterial"),
+            );
         }
         plan.appearances.push(Appearance {
             id: appearance_id.clone(),
             name: Some(format!("{name} shape appearance")),
-            asset_guid: None,
+            asset_guid: material.as_ref().and_then(MaterialElement::uuid),
             library_id: None,
             visual_guid: None,
             physical_token: None,
@@ -705,7 +730,10 @@ fn transfer_schema_one(
             category: None,
             base_color: Some(decode_color(packed_color, transparency)?),
             textures: Vec::new(),
-            properties: material_properties,
+            properties: material
+                .as_ref()
+                .map(MaterialElement::properties)
+                .unwrap_or_default(),
         });
         for (index, body) in body_ids.into_iter().enumerate() {
             plan.bindings.push(AppearanceBinding {
@@ -740,8 +768,31 @@ fn transfer_schema_one(
         &lookups,
         &mut material_losses,
     )?;
+    tip_colors::bind(
+        ctx,
+        ir,
+        &mut plan,
+        &tip_colors::Request {
+            graph: &graph,
+            material_lists: &material_lists,
+            sources,
+            lookups: &lookups,
+        },
+        &mut material_losses,
+    )?;
+    physical_material::assign(&mut plan, &graph, properties);
     append_graph_losses(&mut graph, material_losses);
     Ok((graph, plan))
+}
+
+/// The provenance of a stored view-provider property.
+fn property_record_provenance(property: &GuiPropertyRecord) -> SourceProvenance {
+    SourceProvenance::in_stream(
+        "fcstd",
+        cadmpeg_ir::stream_name!("GuiDocument.xml"),
+        property.xml.start(),
+    )
+    .with_tag(property.id.clone())
 }
 
 fn append_graph_losses(graph: &mut Graph, losses: Vec<LossNote>) {
@@ -770,10 +821,10 @@ fn gui_provider_property_provenance(
 fn presentation_property_type(name: &str) -> Option<&'static str> {
     match name {
         "Visibility" => Some("App::PropertyBool"),
-        "DisplayMode" | "SelectionStyle" => Some("App::PropertyEnumeration"),
+        "DisplayMode" | "DrawStyle" | "SelectionStyle" => Some("App::PropertyEnumeration"),
         "Transparency" => Some("App::PropertyPercent"),
         "ShapeColor" | "LineColor" | "PointColor" => Some("App::PropertyColor"),
-        "ShapeMaterial" => Some("App::PropertyMaterial"),
+        "ShapeMaterial" | "LineMaterial" | "PointMaterial" => Some("App::PropertyMaterial"),
         "DiffuseColor" | "LineColorArray" | "PointColorArray" => Some("App::PropertyColorList"),
         "ShapeAppearance" => Some("App::PropertyMaterialList"),
         "LineWidth" | "PointSize" => Some("App::PropertyFloatConstraint"),
@@ -808,7 +859,8 @@ impl PrimitiveSize {
 struct PrimitiveAppearanceSource<'a> {
     provider_name: &'a str,
     object_id: &'a str,
-    packed_color: u32,
+    /// Absent where the provider stores a size and no color.
+    packed_color: Option<u32>,
     style: PrimitiveStyle,
     payload_ids: &'a [&'a str],
     provenance: SourceProvenance,
@@ -873,17 +925,24 @@ fn transfer_primitive_appearance(
         PrimitiveSize::Admitted(value) if value.get() >= 0.0 => Some(value),
         PrimitiveSize::Absent | PrimitiveSize::Admitted(_) | PrimitiveSize::NonFinite => None,
     };
-    if matches!(size, PrimitiveSize::NonFinite | PrimitiveSize::Admitted(_))
-        && admitted_size.is_none()
-    {
+    let refused_size = match size {
+        PrimitiveSize::Absent => None,
+        PrimitiveSize::NonFinite => Some("a non-finite value".to_owned()),
+        PrimitiveSize::Admitted(value) => Some(value.get().to_string()),
+    }
+    .filter(|_| admitted_size.is_none());
+    if let Some(refused) = refused_size {
         push_gui_appearance_loss(
             losses,
             FreecadLossCode::AppearancePrimitiveSizeNotTransferred,
             format_args!(
-                "FCStd provider {provider_name} {label} size cannot enter the neutral appearance"
+                "FCStd provider {provider_name} {label} size {refused} cannot enter the neutral appearance"
             ),
             provenance,
         );
+    }
+    if packed_color.is_none() && admitted_size.is_none() {
+        return Ok(());
     }
     plan.appearances.push(Appearance {
         id: appearance_id.clone(),
@@ -894,20 +953,9 @@ fn transfer_primitive_appearance(
         physical_token: None,
         schema: Some(format!("FCStd ViewProvider {label} style")),
         category: None,
-        base_color: Some(Color::from_rgba8(
-            u8::try_from((packed_color >> 24) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-            u8::try_from((packed_color >> 16) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-            u8::try_from((packed_color >> 8) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-            u8::try_from(packed_color & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-        )),
+        base_color: packed_color
+            .map(|packed| decode_color(packed, None))
+            .transpose()?,
         textures: Vec::new(),
         properties: admitted_size
             .map(|width| [(property, width)].into())
@@ -3378,6 +3426,16 @@ fn transfer_shape_appearances(
         let Some(materials) = material_lists.get(&property.id) else {
             continue;
         };
+        material::charge_images(
+            losses,
+            &provider.name,
+            &property.name,
+            materials
+                .iter()
+                .filter(|material| !material.image.is_empty() || !material.image_path.is_empty())
+                .count(),
+            property_record_provenance(property),
+        );
         let body_ids = match displayed_shape_payload(object_id, &lookups.shapes)? {
             Some(payload) => bodies_under(
                 &lookups.topology.bodies,
@@ -3391,7 +3449,9 @@ fn transfer_shape_appearances(
         if materials.len() == 1 {
             retired.retire(object_appearance_id(&provider_key)?);
         } else {
-            if mapped_count == 0 {
+            if mapped_count == 0
+                && (materials.is_empty() || !lookups.shapes.holds_payload(object_id)?)
+            {
                 continue;
             }
             if materials.len() != mapped_count {
@@ -3404,12 +3464,7 @@ fn transfer_shape_appearances(
                         materials.len(),
                         mapped_count
                     ),
-                    SourceProvenance::in_stream(
-                        "fcstd",
-                        cadmpeg_ir::stream_name!("GuiDocument.xml"),
-                        property.xml.start(),
-                    )
-                    .with_tag(property.id.clone()),
+                    property_record_provenance(property),
                 );
                 continue;
             }
@@ -3614,6 +3669,11 @@ impl<'s> ShapeIndex<'s> {
                 .push(occurrence);
         }
         index
+    }
+
+    /// Whether the displayed `Shape` of `object_id` has a parsed payload.
+    fn holds_payload(&self, object_id: &str) -> Result<bool, CodecError> {
+        Ok(displayed_shape_payload(object_id, self)?.is_some())
     }
 }
 
@@ -3914,7 +3974,7 @@ fn transfer_topology_colors(
     let group = displayed_shape_topology(object_id, &lookups.shapes, kind.name())?;
     let unbound = lookups.unbound_count(object_id, kind.name());
     let mapped_count = group.len().max(unbound);
-    if mapped_count == 0 {
+    if mapped_count == 0 && (count == 1 || !lookups.shapes.holds_payload(object_id)?) {
         return Ok(());
     }
     if count != 1 && mapped_count != count {

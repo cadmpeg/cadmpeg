@@ -1299,7 +1299,20 @@ impl CodecBackend for FcstdCodec {
                 ));
                 }
             }
-            visibility::project(&mut ir, &gui_graph, &products.parents);
+            gui::link_override::project(
+                &mut ir,
+                &mut gui_graph,
+                &graph.objects,
+                &products.parents,
+                gui::requires_alpha_conversion(document.program_version.as_deref()),
+            )?;
+            visibility::project(
+                &mut ir,
+                &gui_graph,
+                &graph.properties,
+                &shape_payloads,
+                &products.parents,
+            );
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
                 design_beyond_depth = true;
