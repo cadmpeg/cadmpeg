@@ -739,12 +739,9 @@ mod tests {
         tangent: [f64; 3],
         result: SketchGeometry,
     ) -> ResultPick {
-        let faces = [
-            (BOTTOM, HashSet::from_iter([100])),
-            (FRONT, HashSet::from_iter([100])),
-        ]
-        .into_iter()
-        .collect();
+        let faces = [(BOTTOM, vec![100]), (FRONT, vec![100])]
+            .into_iter()
+            .collect();
         SolvedResults::new(&ground(), &[result]).unwrap().edge(
             &[vec![BOTTOM], vec![FRONT]],
             &[],

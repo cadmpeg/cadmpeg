@@ -189,7 +189,7 @@ pub(super) fn treatment_face_supports(
     let preceding_surfaces = preceding.surfaces.iter().copied().collect::<FastSet<_>>();
     let result_carriers = unique_face_carriers(result);
     let mut candidates = Vec::new();
-    let mut candidate_edges = FastSet::default();
+    let mut candidate_edges = FastSet::<i64>::default();
     for &inserted in inserted_faces {
         let Some(carrier) = result_carriers.get(&inserted).copied().flatten() else {
             continue;

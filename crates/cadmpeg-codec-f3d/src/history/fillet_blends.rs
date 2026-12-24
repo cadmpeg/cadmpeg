@@ -226,14 +226,14 @@ impl<'a> BlendRows<'a> {
             low,
             high,
         };
-        let mut pool = BTreeSet::new();
+        let mut pool = BTreeSet::<i64>::new();
         for support in supports {
             pool.extend(self.input_boundaries.get(*support)?);
         }
         let mut along = BTreeMap::new();
         for edge in pool {
-            if blend.runs_along(self.edges.geometry(*edge))? {
-                along.insert(*edge, self.input_points.get(edge).copied().flatten()?);
+            if blend.runs_along(self.edges.geometry(edge))? {
+                along.insert(edge, self.input_points.get(&edge).copied().flatten()?);
             }
         }
         let mut candidates = Vec::new();
