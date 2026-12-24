@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{PipeIndex, PipeRoleAssessment};
+use super::PipeIndex;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::test_support::pipe::{Config, Fixture};
 use cadmpeg_core::serde_erase::json;
@@ -38,18 +39,10 @@ fn pipe_native_admits_known_roles_and_keeps_role8() {
                 &native.design_parameter_owners,
                 &native.design_construction_operand_groups,
             );
-            let assessment = index.check_relation(scope, pipe);
-            assert_eq!(
-                assessment,
-                Some(if operation == 3 {
-                    PipeRoleAssessment::UnassignedIntersect
-                } else {
-                    PipeRoleAssessment::Assigned
-                })
-            );
+            assert!(index.check_relation(scope, pipe).is_some());
             let loaded = reopened(&native);
             assert_eq!(native, loaded);
-            if operation == 1 || operation == 2 {
+            if operation != 4 {
                 assert_eq!(
                     loaded.design_construction_operand_groups[0].role().raw(),
                     u64::from(body_role) << 32
@@ -198,6 +191,32 @@ fn pipe_native_load_rejects_cross_record_tampering() {
     reject_mutation("design_parameter_owners", |rows| {
         rows[0]["id"] = "f3d:Foreign/Design1/BulkStream.dat:design-parameter-owner#0".into();
     });
+}
+
+#[test]
+fn a_pipe_that_acts_on_bodies_needs_its_existing_body_group() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let native = Fixture::new(Config::default()).decode(&ctx).unwrap();
+    let scope = &native.design_parameter_scopes[0];
+    let DesignScopePayload::Pipe(Some(pipe)) = scope.payload() else {
+        panic!("complete native fixture")
+    };
+    let index = PipeIndex::new(
+        &native.design_types,
+        &native.design_record_headers,
+        &native.design_parameter_owners,
+        &native.design_construction_operand_groups,
+    );
+    let mut pipe = pipe.clone();
+    for (operation, admitted) in [
+        (DesignExtrudeOperation::NewBody, true),
+        (DesignExtrudeOperation::Join, false),
+        (DesignExtrudeOperation::Cut, false),
+        (DesignExtrudeOperation::Intersect, false),
+    ] {
+        pipe.operation = operation;
+        assert_eq!(index.check_relation(scope, &pipe).is_some(), admitted);
+    }
 }
 
 #[test]

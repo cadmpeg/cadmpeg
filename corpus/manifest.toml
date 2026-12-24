@@ -4799,6 +4799,18 @@ sha256 = "580e4b9a0ab41667215827fca9c00a67c12c7f77eb3e03e52be3951180ef345e"
 notes = "CC0 Fusion API save. Pipe with a circular 6 mm section along a straight 30 mm path through a 40 x 30 x 10 mm block, cut; 11717.2567 mm3."
 
 [[file]]
+filename = "f3d/pipe_intersect.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "18802930cf34ec5c3df79a1b19b1d99359d161db8ef4740879ff585bc8738b43"
+notes = "CC0 Fusion API save. Pipe with a circular 6 mm section along a straight 30 mm path through a 40 x 30 x 10 mm block, intersect; 282.7433 mm3."
+
+[[file]]
 filename = "f3d/cyl_cut.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
