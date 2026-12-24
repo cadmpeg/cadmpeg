@@ -30,6 +30,7 @@ mod radius_law;
 mod robustness;
 mod selections;
 mod step_twins;
+mod stored_shape;
 
 pub(crate) mod assembly;
 mod corpus;
