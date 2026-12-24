@@ -62,12 +62,8 @@ struct Totals {
     open_bodies: Vec<String>,
     open_edges: usize,
     dropped: usize,
-    dropped_zero: usize,
-    dropped_thin: usize,
-    dropped_component_triangles: usize,
-    dropped_sliver: usize,
+    deduped_double_sided: usize,
     collapsed_faces: usize,
-    dropped_flat_shells: usize,
     t_junction_splits: usize,
     crack_merged_points: usize,
     fine_weld_bodies: usize,
@@ -75,8 +71,9 @@ struct Totals {
     reversed_components: usize,
 }
 
-/// The note for dropped triangles and dropped closed components; each clause
-/// is present only when its count is not zero.
+/// The note for dropped degenerate triangles, deduplicated double-sided
+/// back-side triangles, and collapsed digon faces; each clause is present only
+/// when its count is not zero.
 fn dropped_message(totals: &Totals) -> Option<String> {
     let mut clauses = Vec::new();
     if totals.dropped > 0 {
@@ -85,31 +82,10 @@ fn dropped_message(totals: &Totals) -> Option<String> {
             totals.dropped
         ));
     }
-    let components = totals.dropped_zero + totals.dropped_thin;
-    if components > 0 {
-        let mut kinds = Vec::new();
-        if totals.dropped_thin > 0 {
-            kinds.push(format!("{} thin cavities", totals.dropped_thin));
-        }
-        if totals.dropped_zero > 0 {
-            kinds.push(format!("{} zero-volume pieces", totals.dropped_zero));
-        }
+    if totals.deduped_double_sided > 0 {
         clauses.push(format!(
-            "{components} closed components without a usable volume were dropped ({}; {} triangles)",
-            kinds.join(", "),
-            totals.dropped_component_triangles
-        ));
-    }
-    if totals.dropped_sliver > 0 {
-        clauses.push(format!(
-            "{} open slivers below the part size were dropped",
-            totals.dropped_sliver
-        ));
-    }
-    if totals.dropped_flat_shells > 0 {
-        clauses.push(format!(
-            "{} closed shells of fewer than four faces without a volume were dropped",
-            totals.dropped_flat_shells
+            "{} duplicate back-side triangles were removed from double-sided surfaces",
+            totals.deduped_double_sided
         ));
     }
     if totals.collapsed_faces > 0 {
@@ -508,12 +484,8 @@ pub(super) fn emit(
                 totals.faces += summary.faces;
                 totals.triangles += summary.triangles;
                 totals.dropped += summary.dropped_degenerate_triangles;
-                totals.dropped_zero += summary.dropped_zero_components;
-                totals.dropped_thin += summary.dropped_thin_components;
-                totals.dropped_component_triangles += summary.dropped_component_triangles;
-                totals.dropped_sliver += summary.dropped_sliver_components;
+                totals.deduped_double_sided += summary.deduped_double_sided_triangles;
                 totals.collapsed_faces += summary.collapsed_faces;
-                totals.dropped_flat_shells += summary.dropped_flat_shells;
                 totals.t_junction_splits += summary.t_junction_splits;
                 totals.crack_merged_points += summary.crack_merged_points;
                 totals.fine_weld_bodies += usize::from(summary.fine_weld);

@@ -6,11 +6,13 @@
 //! depth). Triangles wind counter-clockwise seen from outside the material, so
 //! an outer component has a positive signed volume and a void a negative one.
 
-use super::geom::{dot, sub, Slot, NONE, V3};
+use std::collections::HashMap;
+
+use super::geom::{dot, sub, to_u32, to_usize, FastBuildHasher, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{
-    MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, MIN_SHEET_AREA_MM2,
-    NESTING_BBOX_SLACK_MM, PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
+    MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, NESTING_BBOX_SLACK_MM,
+    PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
 };
 use cadmpeg_ir::math::array::cross;
 
@@ -24,7 +26,8 @@ const RAY_DIRECTIONS: [V3; 3] = [
 /// Edge-connected triangles.
 pub(super) struct Component {
     /// A triangle of the component.
-    pub(super) first: usize,
+    pub(super) first: u32,
+    #[cfg(test)]
     pub(super) triangles: usize,
     /// Every half-edge has a twin.
     pub(super) closed: bool,
@@ -41,19 +44,14 @@ pub(super) struct Component {
 
 impl Component {
     /// A closed component whose volume is too small to give it an orientation.
-    pub(super) fn degenerate(&self) -> bool {
+    pub(super) fn zero_volume(&self) -> bool {
         self.closed && self.volume.abs() < MIN_REVERSAL_VOLUME_MM3
-    }
-
-    /// An open component too small to be a part: a flap of a few tiny
-    /// triangles.
-    pub(super) fn sliver(&self) -> bool {
-        !self.closed && self.area < MIN_SHEET_AREA_MM2
     }
 
     /// A void whose volume is below what merging its triangles into planes of
     /// `PLANE_DISTANCE_TOLERANCE_MM` can move on both sides of its surface; the
-    /// merged faces then give the void no reliable volume sign.
+    /// merged faces then give the void no reliable volume sign, so reversal is
+    /// skipped while keeping the geometry.
     fn thin_void(&self) -> bool {
         self.closed
             && !self.depth.is_multiple_of(2)
@@ -62,7 +60,7 @@ impl Component {
 
     /// A closed component that takes part in containment.
     fn solid(&self) -> bool {
-        self.closed && !self.degenerate()
+        self.closed && !self.zero_volume()
     }
 
     /// The sign of the volume that the depth requires.
@@ -72,32 +70,29 @@ impl Component {
 }
 
 pub(super) struct Nesting {
-    pub(super) component_of: Vec<usize>,
+    pub(super) component_of: Vec<u32>,
     pub(super) components: Vec<Component>,
 }
 
-/// The triangles after dropping degenerate components and reversing components
-/// of the wrong sign.
+/// The triangles after deduplicating double-sided zero-volume components and
+/// reversing components of the wrong sign.
 pub(super) struct Rewrite {
-    pub(super) tris: Vec<[usize; 3]>,
+    pub(super) tris: Vec<[u32; 3]>,
     /// Old triangle index of every new triangle.
-    pub(super) old_of_new: Vec<usize>,
-    pub(super) dropped_triangles: usize,
-    pub(super) dropped_zero_components: usize,
-    pub(super) dropped_thin_components: usize,
-    pub(super) dropped_sliver_components: usize,
+    pub(super) old_of_new: Vec<u32>,
+    pub(super) deduped_double_sided: usize,
     pub(super) reversed_components: usize,
 }
 
-fn find(parent: &mut [usize], item: usize) -> Result<usize, MeshBrepError> {
+fn find(parent: &mut [u32], item: u32) -> Result<u32, MeshBrepError> {
     let mut root = item;
-    while *parent.slot(root)? != root {
-        root = *parent.slot(root)?;
+    while *parent.slot(to_usize(root)?)? != root {
+        root = *parent.slot(to_usize(root)?)?;
     }
     let mut walk = item;
-    while *parent.slot(walk)? != root {
-        let next = *parent.slot(walk)?;
-        *parent.slot_mut(walk)? = root;
+    while *parent.slot(to_usize(walk)?)? != root {
+        let next = *parent.slot(to_usize(walk)?)?;
+        *parent.slot_mut(to_usize(walk)?)? = root;
         walk = next;
     }
     Ok(root)
@@ -105,27 +100,31 @@ fn find(parent: &mut [usize], item: usize) -> Result<usize, MeshBrepError> {
 
 /// Split the triangles into components joined by twin half-edges and measure
 /// each one.
-pub(super) fn components(mesh: &Mesh, twin: &[Option<usize>]) -> Result<Nesting, MeshBrepError> {
+pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepError> {
     let count = mesh.tris.len();
-    let mut parent: Vec<usize> = (0..count).collect();
-    for (he, other) in twin.iter().enumerate() {
-        if let Some(other) = other {
-            let (a, b) = (find(&mut parent, he / 3)?, find(&mut parent, other / 3)?);
+    let mut parent: Vec<u32> = (0..count).map(to_u32).collect::<Result<_, _>>()?;
+    for (he, &other) in twin.iter().enumerate() {
+        if other != NONE {
+            let (a, b) = (
+                find(&mut parent, to_u32(he / 3)?)?,
+                find(&mut parent, to_u32(to_usize(other)? / 3)?)?,
+            );
             if a != b {
-                *parent.slot_mut(a.max(b))? = a.min(b);
+                *parent.slot_mut(to_usize(a.max(b))?)? = a.min(b);
             }
         }
     }
-    let mut component_of = mesh.tris.iter().map(|_| NONE).collect::<Vec<_>>();
-    let mut index_of_root = component_of.clone();
+    let mut component_of: Vec<u32> = (0..count).map(|_| NONE).collect();
+    let mut index_of_root: Vec<u32> = (0..count).map(|_| NONE).collect();
     let mut list: Vec<Component> = Vec::new();
     for t in 0..count {
-        let root = find(&mut parent, t)?;
+        let root = to_usize(find(&mut parent, to_u32(t)?)?)?;
         let slot = index_of_root.slot_mut(root)?;
         if *slot == NONE {
-            *slot = list.len();
+            *slot = to_u32(list.len())?;
             list.push(Component {
-                first: t,
+                first: to_u32(t)?,
+                #[cfg(test)]
                 triangles: 0,
                 closed: true,
                 volume: 0.0,
@@ -135,20 +134,28 @@ pub(super) fn components(mesh: &Mesh, twin: &[Option<usize>]) -> Result<Nesting,
                 parent: None,
             });
         }
-        let index = *slot;
-        *component_of.slot_mut(t)? = index;
+        let index_u32 = *slot;
+        *component_of.slot_mut(t)? = index_u32;
+        let index = to_usize(index_u32)?;
         let tri = *mesh.tris.slot(t)?;
         let origin = {
-            let first = list.slot(index)?.first;
+            let first = to_usize(list.slot(index)?.first)?;
             *mesh
                 .pos
-                .slot(super::geom::corner(mesh.tris.slot(first)?, 0)?)?
+                .slot(to_usize(super::geom::corner(mesh.tris.slot(first)?, 0)?)?)?
         };
         let component = list.slot_mut(index)?;
-        component.triangles += 1;
+        #[cfg(test)]
+        {
+            component.triangles += 1;
+        }
         component.area += *mesh.area.slot(t)?;
         let [a, b, c] = tri;
-        let (pa, pb, pc) = (*mesh.pos.slot(a)?, *mesh.pos.slot(b)?, *mesh.pos.slot(c)?);
+        let (pa, pb, pc) = (
+            *mesh.pos.slot(to_usize(a)?)?,
+            *mesh.pos.slot(to_usize(b)?)?,
+            *mesh.pos.slot(to_usize(c)?)?,
+        );
         component.volume += dot(sub(pa, origin), cross(sub(pb, origin), sub(pc, origin))) / 6.0;
         for p in [pa, pb, pc] {
             for k in 0..3 {
@@ -159,7 +166,7 @@ pub(super) fn components(mesh: &Mesh, twin: &[Option<usize>]) -> Result<Nesting,
             }
         }
         for k in 0..3 {
-            if twin.slot(3 * t + k)?.is_none() {
+            if *twin.slot(3 * t + k)? == NONE {
                 component.closed = false;
             }
         }
@@ -168,6 +175,24 @@ pub(super) fn components(mesh: &Mesh, twin: &[Option<usize>]) -> Result<Nesting,
         component_of,
         components: list,
     })
+}
+
+/// Canonical vertex triple (sorted ascending) and whether its winding is even.
+fn canonical_tri([mut a, mut b, mut c]: [u32; 3]) -> ([u32; 3], bool) {
+    let mut even = true;
+    if a > b {
+        std::mem::swap(&mut a, &mut b);
+        even = !even;
+    }
+    if b > c {
+        std::mem::swap(&mut b, &mut c);
+        even = !even;
+    }
+    if a > b {
+        std::mem::swap(&mut a, &mut b);
+        even = !even;
+    }
+    ([a, b, c], even)
 }
 
 /// Whether the ray `origin + s * direction`, `s > 0`, crosses the triangle.
@@ -302,13 +327,14 @@ impl BoxTree {
         Self::new(items, BOX_TREE_LEAF)
     }
 
-    fn of_triangles(mesh: &Mesh, triangles: &[usize]) -> Result<Self, MeshBrepError> {
+    fn of_triangles(mesh: &Mesh, triangles: &[u32]) -> Result<Self, MeshBrepError> {
         let mut items = Vec::with_capacity(triangles.len());
-        for &t in triangles {
+        for &t_u32 in triangles {
+            let t = to_usize(t_u32)?;
             let mut lo = [f64::INFINITY; 3];
             let mut hi = [f64::NEG_INFINITY; 3];
             for &v in mesh.tris.slot(t)? {
-                let p = *mesh.pos.slot(v)?;
+                let p = *mesh.pos.slot(to_usize(v)?)?;
                 for (dst, src) in lo.iter_mut().zip(p) {
                     *dst = dst.min(src);
                 }
@@ -380,7 +406,11 @@ impl BoxTree {
                 }
                 *budget -= 1;
                 let [a, b, c] = *mesh.tris.slot(t)?;
-                let tri = [*mesh.pos.slot(a)?, *mesh.pos.slot(b)?, *mesh.pos.slot(c)?];
+                let tri = [
+                    *mesh.pos.slot(to_usize(a)?)?,
+                    *mesh.pos.slot(to_usize(b)?)?,
+                    *mesh.pos.slot(to_usize(c)?)?,
+                ];
                 if ray_hits(probe, direction, tri) {
                     hits += 1;
                 }
@@ -414,7 +444,7 @@ impl Nesting {
     fn inside(
         mesh: &Mesh,
         probe: V3,
-        triangles: &[usize],
+        triangles: &[u32],
         tree: Option<&BoxTree>,
         budget: &mut usize,
     ) -> Result<Option<bool>, MeshBrepError> {
@@ -436,9 +466,13 @@ impl Nesting {
                 },
                 None => {
                     let mut crossings = 0_usize;
-                    for &t in triangles {
-                        let [a, b, c] = *mesh.tris.slot(t)?;
-                        let tri = [*mesh.pos.slot(a)?, *mesh.pos.slot(b)?, *mesh.pos.slot(c)?];
+                    for &t_u32 in triangles {
+                        let [a, b, c] = *mesh.tris.slot(to_usize(t_u32)?)?;
+                        let tri = [
+                            *mesh.pos.slot(to_usize(a)?)?,
+                            *mesh.pos.slot(to_usize(b)?)?,
+                            *mesh.pos.slot(to_usize(c)?)?,
+                        ];
                         if ray_hits(probe, direction, tri) {
                             crossings += 1;
                         }
@@ -454,7 +488,7 @@ impl Nesting {
         Ok(Some(votes * 2 > RAY_DIRECTIONS.len()))
     }
 
-    /// Fill in depth and parent of every closed component.
+    /// Fill in depth and parent of every closed component with usable volume.
     ///
     /// A component is inside another when its bounding box lies within the
     /// other's and a point of its largest triangle has an odd number of ray
@@ -475,23 +509,54 @@ impl Nesting {
         if solids.len() < 2 {
             return Ok(());
         }
-        let mut groups = vec![Vec::new(); self.components.len()];
-        let mut largest = vec![NONE; self.components.len()];
+        let mut solid_slot: Vec<u32> = (0..self.components.len()).map(|_| NONE).collect();
+        for (pos, &id) in solids.iter().enumerate() {
+            *solid_slot.slot_mut(id)? = to_u32(pos)?;
+        }
+        // Build flat CSR triangle lists only for solid components.
+        let mut counts: Vec<u32> = (0..solids.len()).map(|_| 0).collect();
+        let mut largest: Vec<u32> = (0..solids.len()).map(|_| NONE).collect();
         for (t, &component) in self.component_of.iter().enumerate() {
-            groups.slot_mut(component)?.push(t);
-            let best = largest.slot_mut(component)?;
-            if *best == NONE || *mesh.area.slot(t)? > *mesh.area.slot(*best)? {
-                *best = t;
+            let s = *solid_slot.slot(to_usize(component)?)?;
+            if s == NONE {
+                continue;
+            }
+            let s_u = to_usize(s)?;
+            *counts.slot_mut(s_u)? += 1;
+            let best = largest.slot_mut(s_u)?;
+            if *best == NONE || *mesh.area.slot(t)? > *mesh.area.slot(to_usize(*best)?)? {
+                *best = to_u32(t)?;
             }
         }
+        let mut starts: Vec<u32> = Vec::with_capacity(solids.len() + 1);
+        let mut total = 0_u32;
+        for &c in &counts {
+            starts.push(total);
+            total += c;
+        }
+        starts.push(total);
+        let mut write_at = starts[..solids.len()].to_vec();
+        let mut solid_tris: Vec<u32> = (0..to_usize(total)?).map(|_| 0).collect();
+        for (t, &component) in self.component_of.iter().enumerate() {
+            let s = *solid_slot.slot(to_usize(component)?)?;
+            if s == NONE {
+                continue;
+            }
+            let pos = write_at.slot_mut(to_usize(s)?)?;
+            *solid_tris.slot_mut(to_usize(*pos)?)? = to_u32(t)?;
+            *pos += 1;
+        }
+        drop(counts);
+        drop(write_at);
+
         let boxes = BoxTree::of_components(&self.components, &solids)?;
-        let mut trees: Vec<Option<BoxTree>> = (0..self.components.len()).map(|_| None).collect();
+        let mut trees: Vec<Option<BoxTree>> = (0..solids.len()).map(|_| None).collect();
         let mut outers = Vec::new();
-        for &inner in &solids {
-            let tri = *mesh.tris.slot(*largest.slot(inner)?)?;
+        for (inner_slot, &inner) in solids.iter().enumerate() {
+            let tri = *mesh.tris.slot(to_usize(*largest.slot(inner_slot)?)?)?;
             let mut probe = [0.0; 3];
             for corner in tri {
-                let p = *mesh.pos.slot(corner)?;
+                let p = *mesh.pos.slot(to_usize(corner)?)?;
                 for (sum, value) in probe.iter_mut().zip(p) {
                     *sum += value / 3.0;
                 }
@@ -504,18 +569,22 @@ impl Nesting {
             for &outer in &outers {
                 let candidate = self.components.slot(outer)?;
                 let volume = candidate.volume.abs();
-                let bigger = volume > inner_volume;
-                if outer == inner || !bigger {
+                if outer == inner || volume <= inner_volume {
                     continue;
                 }
-                let outer_tris = groups.slot(outer)?;
+                let outer_slot = to_usize(*solid_slot.slot(outer)?)?;
+                let start = to_usize(*starts.slot(outer_slot)?)?;
+                let end = to_usize(*starts.slot(outer_slot + 1)?)?;
+                let outer_tris = solid_tris
+                    .get(start..end)
+                    .ok_or(MeshBrepError::Internal("solid triangle slice"))?;
                 if budget > 0
                     && outer_tris.len() > TRI_TREE_THRESHOLD
-                    && trees.slot(outer)?.is_none()
+                    && trees.slot(outer_slot)?.is_none()
                 {
-                    *trees.slot_mut(outer)? = Some(BoxTree::of_triangles(mesh, outer_tris)?);
+                    *trees.slot_mut(outer_slot)? = Some(BoxTree::of_triangles(mesh, outer_tris)?);
                 }
-                let tree = trees.slot(outer)?.as_ref();
+                let tree = trees.slot(outer_slot)?.as_ref();
                 let enclosed = if budget == 0 {
                     true
                 } else {
@@ -536,84 +605,134 @@ impl Nesting {
         Ok(())
     }
 
-    /// Triangles after dropping degenerate components and reversing components
-    /// whose volume sign contradicts their depth; `None` when nothing changes.
+    /// Triangles after deduplicating exact opposite-winding pairs in
+    /// zero-volume components and reversing components whose volume sign
+    /// contradicts their depth; `None` when nothing changes.
     pub(super) fn rewrite(&self, mesh: &Mesh) -> Result<Option<Rewrite>, MeshBrepError> {
-        // A mesh made only of slivers keeps them: dropping them leaves no body.
-        let drop_slivers = self.components.iter().any(|c| !c.sliver());
-        let dropped =
-            |c: &Component| c.degenerate() || c.thin_void() || (drop_slivers && c.sliver());
-        let changes = self.components.iter().any(|c| dropped(c) || c.wrong_sign());
-        if !changes {
+        let has_zero = self
+            .components
+            .iter()
+            .any(|c| c.volume.abs() < MIN_REVERSAL_VOLUME_MM3);
+        let has_wrong = self.components.iter().any(Component::wrong_sign);
+        if !has_zero && !has_wrong {
+            return Ok(None);
+        }
+        let mut drop_tri: Vec<bool> = if has_zero {
+            (0..mesh.tris.len()).map(|_| false).collect()
+        } else {
+            Vec::new()
+        };
+        let mut deduped_double_sided = 0_usize;
+        if has_zero {
+            type TriSideMap = HashMap<(u32, [u32; 3]), (Vec<usize>, Vec<usize>), FastBuildHasher>;
+            let mut by_key: TriSideMap = HashMap::with_hasher(FastBuildHasher);
+            let mut comp_tris: Vec<usize> = (0..self.components.len()).map(|_| 0).collect();
+            for (t, &component) in self.component_of.iter().enumerate() {
+                let comp_u = to_usize(component)?;
+                if self.components.slot(comp_u)?.volume.abs() >= MIN_REVERSAL_VOLUME_MM3 {
+                    continue;
+                }
+                *comp_tris.slot_mut(comp_u)? += 1;
+                let (key, even) = canonical_tri(*mesh.tris.slot(t)?);
+                let entry = by_key.entry((component, key)).or_default();
+                if even {
+                    entry.0.push(t);
+                } else {
+                    entry.1.push(t);
+                }
+            }
+            let mut matched_tris: Vec<usize> = (0..self.components.len()).map(|_| 0).collect();
+            for (&(component, _), (evens, odds)) in &by_key {
+                *matched_tris.slot_mut(to_usize(component)?)? += evens.len().min(odds.len()) * 2;
+            }
+            for ((component, _), (evens, odds)) in by_key {
+                let comp_u = to_usize(component)?;
+                let c = self.components.slot(comp_u)?;
+                let all_paired = *matched_tris.slot(comp_u)? == *comp_tris.slot(comp_u)?;
+                if !c.closed && !all_paired {
+                    continue;
+                }
+                // Keep one side of each exact opposite-winding pair so the
+                // double-sided surface survives once as an open sheet.
+                for (&t_even, &t_odd) in evens.iter().zip(odds.iter()) {
+                    let dropped = t_even.max(t_odd);
+                    *drop_tri.slot_mut(dropped)? = true;
+                    deduped_double_sided += 1;
+                }
+            }
+        }
+        if deduped_double_sided == 0 && !has_wrong {
             return Ok(None);
         }
         let mut rewrite = Rewrite {
-            tris: Vec::with_capacity(mesh.tris.len()),
-            old_of_new: Vec::with_capacity(mesh.tris.len()),
-            dropped_triangles: 0,
-            dropped_zero_components: 0,
-            dropped_thin_components: 0,
-            dropped_sliver_components: 0,
-            reversed_components: 0,
+            tris: Vec::with_capacity(mesh.tris.len() - deduped_double_sided),
+            old_of_new: Vec::with_capacity(mesh.tris.len() - deduped_double_sided),
+            deduped_double_sided,
+            reversed_components: self.components.iter().filter(|c| c.wrong_sign()).count(),
         };
-        for c in &self.components {
-            if c.wrong_sign() {
-                rewrite.reversed_components += 1;
-            }
-            if c.degenerate() {
-                rewrite.dropped_zero_components += 1;
-            } else if c.thin_void() {
-                rewrite.dropped_thin_components += 1;
-            } else if dropped(c) {
-                rewrite.dropped_sliver_components += 1;
-            }
-        }
         for (t, &component) in self.component_of.iter().enumerate() {
-            let c = self.components.slot(component)?;
-            let [a, b, d] = *mesh.tris.slot(t)?;
-            if dropped(c) {
-                rewrite.dropped_triangles += 1;
+            if has_zero && *drop_tri.slot(t)? {
                 continue;
             }
+            let c = self.components.slot(to_usize(component)?)?;
+            let [a, b, d] = *mesh.tris.slot(t)?;
             rewrite
                 .tris
                 .push(if c.wrong_sign() { [a, d, b] } else { [a, b, d] });
-            rewrite.old_of_new.push(t);
+            rewrite.old_of_new.push(to_u32(t)?);
         }
         Ok(Some(rewrite))
+    }
+
+    /// Whether any component is closed with zero volume (and therefore cannot
+    /// be classified as a solid region).
+    pub(super) fn has_zero_volume(&self) -> bool {
+        self.components.iter().any(Component::zero_volume)
     }
 }
 
 /// For every component of `current`, the component of `current` that holds it
-/// as a void; `None` for an outer component. `old` is the nesting of the mesh
-/// before `rewrite`, and `old_of_new` maps the triangles of `current` to it.
+/// as a void; `None` for an outer component.
 pub(super) fn void_parents(
     old: &Nesting,
     current: &Nesting,
-    old_of_new: Option<&[usize]>,
+    old_of_new: Option<&[u32]>,
 ) -> Result<Vec<Option<usize>>, MeshBrepError> {
-    let mut new_of_old = vec![NONE; old.component_of.len()];
-    if let Some(map) = old_of_new {
-        for (new, &previous) in map.iter().enumerate() {
-            *new_of_old.slot_mut(previous)? = new;
-        }
-    } else {
-        for (t, slot) in new_of_old.iter_mut().enumerate() {
-            *slot = t;
-        }
+    if old_of_new.is_none() {
+        return Ok(old
+            .components
+            .iter()
+            .map(|c| c.parent.filter(|_| !c.depth.is_multiple_of(2)))
+            .collect());
+    }
+    let has_void = old
+        .components
+        .iter()
+        .any(|c| c.parent.is_some() && !c.depth.is_multiple_of(2));
+    if !has_void {
+        return Ok((0..current.components.len()).map(|_| None).collect());
+    }
+    let map = old_of_new.ok_or(MeshBrepError::Internal("missing triangle map"))?;
+    let mut new_of_old: Vec<u32> = (0..old.component_of.len()).map(|_| NONE).collect();
+    for (new, &previous) in map.iter().enumerate() {
+        *new_of_old.slot_mut(to_usize(previous)?)? = to_u32(new)?;
     }
     let mut result = Vec::with_capacity(current.components.len());
     for component in &current.components {
-        let previous = match old_of_new {
-            Some(map) => *map.slot(component.first)?,
-            None => component.first,
-        };
-        let before = old.components.slot(*old.component_of.slot(previous)?)?;
+        let previous = to_usize(*map.slot(to_usize(component.first)?)?)?;
+        let before = old
+            .components
+            .slot(to_usize(*old.component_of.slot(previous)?)?)?;
         let parent = match before.parent {
             Some(p) if !before.depth.is_multiple_of(2) => {
-                let moved = *new_of_old.slot(old.components.slot(p)?.first)?;
+                let moved = *new_of_old.slot(to_usize(old.components.slot(p)?.first)?)?;
                 (moved != NONE)
-                    .then(|| current.component_of.get(moved).copied())
+                    .then(|| {
+                        usize::try_from(moved)
+                            .ok()
+                            .and_then(|m| current.component_of.get(m).copied())
+                            .and_then(|c| usize::try_from(c).ok())
+                    })
                     .flatten()
             }
             _ => None,

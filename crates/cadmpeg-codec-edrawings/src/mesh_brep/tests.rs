@@ -692,15 +692,15 @@ fn repair_stops_at_the_probe_budget() {
     // Long edges next to many short ones: sampling the long edges exceeds the
     // budget before the last one, which holds a T-junction vertex.
     let mut positions: Vec<[f64; 3]> = Vec::new();
-    let mut triangles: Vec<[usize; 3]> = Vec::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
     let long = 2000_u32;
     for k in 0..long {
         let y = f64::from(k);
-        let base = positions.len();
+        let base = index(positions.len());
         positions.extend([[0.0, y, 0.0], [1.0e5, y, 0.0], [0.0, y, 1.0]]);
         triangles.push([base, base + 1, base + 2]);
     }
-    let on_last = positions.len();
+    let on_last = index(positions.len());
     positions.extend([
         [5.0e4, f64::from(long - 1), 0.0],
         [5.0e4, 5.0e3, 0.0],
@@ -709,13 +709,32 @@ fn repair_stops_at_the_probe_budget() {
     triangles.push([on_last, on_last + 1, on_last + 2]);
     for k in 0..4000 {
         let x = 2.0e6 + f64::from(k) * 0.1;
-        let base = positions.len();
+        let base = index(positions.len());
         positions.extend([[x, 0.0, 0.0], [x + 0.05, 0.0, 0.0], [x, 0.05, 0.0]]);
         triangles.push([base, base + 1, base + 2]);
     }
     let repaired = repair::split_t_junctions(&positions, &triangles, 0.01).unwrap();
     assert_eq!(repaired.splits, 0);
     assert_eq!(repaired.tris, triangles);
+}
+
+#[test]
+fn double_sided_quad_becomes_single_sided_sheet_with_open_edges() {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [0.0, 10.0, 0.0],
+    ];
+    let triangles = [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]];
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert_eq!(summary.deduped_double_sided_triangles, 2);
+    assert_eq!(summary.triangles, 2);
+    assert_eq!(summary.faces, 1);
+    assert_eq!(summary.open_edges, 4);
+    assert!(!summary.closed);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
 }
 
 #[test]
@@ -877,15 +896,16 @@ fn solid_inside_a_cavity_is_a_second_region() {
 }
 
 #[test]
-fn closed_component_without_volume_is_dropped() {
+fn double_sided_zero_volume_component_becomes_single_sided_sheet() {
     let (mut positions, mut triangles) = cube();
     let base = index(positions.len());
     positions.extend([[50.0, 0.0, 0.0], [51.0, 0.0, 0.0], [50.0, 1.0, 0.0]]);
     triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 1]]);
     let (ir, summary) = convert(&positions, &triangles).unwrap();
-    assert_eq!(summary.dropped_component_triangles, 2);
-    assert_eq!((summary.faces, ir.geometry.regions.len()), (6, 1));
-    assert!(summary.closed);
+    assert_eq!(summary.deduped_double_sided_triangles, 1);
+    assert_eq!((summary.faces, ir.geometry.regions.len()), (7, 2));
+    assert!(!summary.closed);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
     assert_valid(&ir);
 }
 
@@ -920,15 +940,16 @@ fn region_without_a_unique_outer_loop_splits_into_triangles() {
 }
 
 #[test]
-fn cavity_thinner_than_the_plane_tolerance_is_dropped() {
+fn cavity_thinner_than_the_plane_tolerance_is_kept() {
     let (mut positions, mut triangles) = (Vec::new(), Vec::new());
     add_cube(&mut positions, &mut triangles, [0.0; 3], 10.0, false);
     // A cube of 10 micrometres: its volume is below twice the plane tolerance
-    // times its area, so merging into planes can change its sign.
+    // times its area, so it keeps its geometry and skips reversal.
     add_cube(&mut positions, &mut triangles, [3.0; 3], 0.01, true);
     let (ir, summary) = convert(&positions, &triangles).unwrap();
-    assert_eq!(summary.dropped_component_triangles, 12);
-    assert_eq!(shells_of_regions(&ir), [1]);
+    assert_eq!(summary.triangles, 24);
+    assert_eq!(shells_of_regions(&ir), [2]);
+    assert!(!summary.reversed);
     assert_valid(&ir);
 }
 
@@ -1016,7 +1037,7 @@ fn collapsing_a_digon_pairs_the_coedges_across_it() {
 }
 
 #[test]
-fn closed_shell_of_two_faces_has_no_volume_and_is_dropped() {
+fn closed_shell_of_two_faces_is_kept_as_a_sheet() {
     use super::runs::{Run, RunSet};
     let run = |start, end, partner| Run {
         start,
@@ -1030,7 +1051,7 @@ fn closed_shell_of_two_faces_has_no_volume_and_is_dropped() {
     for k in 0..4 {
         runs.push(run(2 + k, 3 + k, if k % 2 == 0 { 3 + k } else { 1 + k }));
     }
-    let mut set = RunSet {
+    let set = RunSet {
         runs,
         rings: vec![
             vec![vec![0]],
@@ -1041,9 +1062,8 @@ fn closed_shell_of_two_faces_has_no_volume_and_is_dropped() {
             vec![vec![5]],
         ],
     };
-    assert_eq!(set.drop_flat_shells(&[0, 0, 1, 1, 1, 1]).unwrap(), 1);
-    assert!(set.rings[0].is_empty() && set.rings[1].is_empty());
-    assert!(set.rings[2..].iter().all(|r| !r.is_empty()));
+    assert!(set.has_flat_closed_shell(&[0, 0, 1, 1, 1, 1]).unwrap());
+    assert!(set.rings.iter().all(|r| !r.is_empty()));
 }
 
 /// Component analysis of `triangles` over `positions`, without the repair
@@ -1060,27 +1080,32 @@ fn nesting_of(
 }
 
 #[test]
-fn open_sliver_beside_a_solid_is_dropped_and_counted() {
+fn open_sliver_beside_a_solid_is_kept() {
     let (mut positions, mut triangles) = cube();
     let base = index(positions.len());
     positions.extend([[30.0, 0.0, 0.0], [30.01, 0.0, 0.0], [30.0, 0.01, 0.0]]);
     triangles.push([base, base + 1, base + 2]);
     let (mesh, nesting) = nesting_of(&positions, &triangles);
-    assert_eq!(nesting.components.iter().filter(|c| c.sliver()).count(), 1);
-    let rewrite = nesting.rewrite(&mesh).unwrap().unwrap();
-    assert_eq!(rewrite.dropped_sliver_components, 1);
-    assert_eq!(rewrite.dropped_triangles, 1);
-    assert_eq!(rewrite.tris.len(), 12);
+    assert!(nesting.rewrite(&mesh).unwrap().is_none());
+
+    // A narrow open sliver (5e-5 mm^2) whose edges exceed the crack tolerance
+    // survives end to end.
+    let (mut positions, mut triangles) = cube();
+    let base = index(positions.len());
+    positions.extend([[30.0, 0.0, 0.0], [30.05, 0.0, 0.0], [30.025, 0.002, 0.0]]);
+    triangles.push([base, base + 1, base + 2]);
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert_eq!(summary.triangles, 13);
+    assert_eq!(summary.faces, 7);
+    assert!(!summary.closed);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
 }
 
 #[test]
 fn a_mesh_of_only_slivers_keeps_them() {
     let positions = vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]];
     let (mesh, nesting) = nesting_of(&positions, &[[0, 1, 2]]);
-    assert!(nesting
-        .components
-        .iter()
-        .all(super::nesting::Component::sliver));
     assert!(nesting.rewrite(&mesh).unwrap().is_none());
 }
 
@@ -1091,7 +1116,6 @@ fn open_part_larger_than_a_sliver_is_kept() {
     positions.extend([[30.0, 0.0, 0.0], [31.0, 0.0, 0.0], [30.0, 1.0, 0.0]]);
     triangles.push([base, base + 1, base + 2]);
     let (mesh, nesting) = nesting_of(&positions, &triangles);
-    assert!(nesting.components.iter().all(|c| !c.sliver()));
     assert!(nesting.rewrite(&mesh).unwrap().is_none());
 }
 

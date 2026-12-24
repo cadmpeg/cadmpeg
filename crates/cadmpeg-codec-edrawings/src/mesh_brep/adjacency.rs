@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Half-edge pairing.
 
-use super::geom::{corner, dot, norm, sub, Slot};
+use super::geom::{corner, dot, norm, sub, to_u32, to_usize, Slot, NONE};
 use super::mesh::Mesh;
 use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
 use cadmpeg_ir::math::array::cross;
 
 /// Twin table and edge statistics.
-#[derive(Clone)]
 pub(super) struct Adjacency {
-    /// Opposite half-edge of a manifold, oppositely oriented pair.
-    pub(super) twin: Vec<Option<usize>>,
+    /// Opposite half-edge of a manifold, oppositely oriented pair, or [`NONE`].
+    pub(super) twin: Vec<u32>,
     /// Half-edges whose undirected edge is used by exactly one triangle.
-    pub(super) open_he: Vec<usize>,
+    pub(super) open_he: Vec<u32>,
     /// Undirected edges used by exactly one triangle.
     pub(super) open_edges: usize,
     /// Undirected edges used by more than two triangles or by a pair with
@@ -22,50 +21,59 @@ pub(super) struct Adjacency {
 
 /// Pair the half-edges of `tris`; half-edge `3 * t + k` runs from corner `k`
 /// of triangle `t` to corner `(k + 1) % 3`.
-pub(super) fn build(tris: &[[usize; 3]]) -> Result<Adjacency, MeshBrepError> {
-    let half_edges = tris.len() * 3;
+pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
+    let half_edges = tris
+        .len()
+        .checked_mul(3)
+        .ok_or(MeshBrepError::Internal("half-edge count overflow"))?;
+    to_u32(half_edges)?;
     let from = |he: usize| corner(tris.slot(he / 3)?, he % 3);
     let to = |he: usize| corner(tris.slot(he / 3)?, (he % 3 + 1) % 3);
     let mut max_lo = 0_usize;
     for tri in tris {
         for k in 0..3 {
             let (a, b) = (corner(tri, k)?, corner(tri, (k + 1) % 3)?);
-            max_lo = max_lo.max(a.min(b));
+            max_lo = max_lo.max(to_usize(a.min(b))?);
         }
     }
     let buckets = max_lo
         .checked_add(1)
         .ok_or(MeshBrepError::Internal("vertex bucket overflow"))?;
-    let mut counts: Vec<usize> = (0..buckets).map(|_| 0).collect();
+    let mut counts: Vec<u32> = (0..buckets).map(|_| 0).collect();
     for he in 0..half_edges {
-        let lo = from(he)?.min(to(he)?);
-        *counts.slot_mut(lo)? += 1;
+        let lo = to_usize(from(he)?.min(to(he)?))?;
+        let slot = counts.slot_mut(lo)?;
+        *slot = slot
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("bucket count overflow"))?;
     }
-    let mut offsets = Vec::with_capacity(buckets + 1);
-    let mut total = 0_usize;
-    for &c in &counts {
-        offsets.push(total);
-        total += c;
+    // Convert counts to starting offsets in place; after scattering, `write_at[lo]`
+    // holds the end offset of bucket `lo`.
+    let mut total = 0_u32;
+    for slot in &mut counts {
+        let count = *slot;
+        *slot = total;
+        total = total
+            .checked_add(count)
+            .ok_or(MeshBrepError::Internal("bucket offset overflow"))?;
     }
-    offsets.push(total);
-    let mut write_at = offsets[..buckets].to_vec();
-    let mut entries: Vec<(usize, usize)> = (0..half_edges).map(|_| (0, 0)).collect();
+    let mut entries: Vec<(u32, u32)> = (0..half_edges).map(|_| (0, 0)).collect();
     for he in 0..half_edges {
         let (a, b) = (from(he)?, to(he)?);
-        let (lo, hi) = (a.min(b), a.max(b));
-        let pos = write_at.slot_mut(lo)?;
-        *entries.slot_mut(*pos)? = (hi, he);
+        let (lo, hi) = (to_usize(a.min(b))?, a.max(b));
+        let pos = counts.slot_mut(lo)?;
+        *entries.slot_mut(to_usize(*pos)?)? = (hi, to_u32(he)?);
         *pos += 1;
     }
     let mut adjacency = Adjacency {
-        twin: (0..half_edges).map(|_| None).collect::<Vec<_>>(),
+        twin: (0..half_edges).map(|_| NONE).collect(),
         open_he: Vec::new(),
         open_edges: 0,
         non_manifold_edges: 0,
     };
-    for lo in 0..buckets {
-        let start = *offsets.slot(lo)?;
-        let end = *offsets.slot(lo + 1)?;
+    let mut start = 0_usize;
+    for &end_u32 in &counts {
+        let end = to_usize(end_u32)?;
         if start == end {
             continue;
         }
@@ -91,9 +99,10 @@ pub(super) fn build(tris: &[[usize; 3]]) -> Result<Adjacency, MeshBrepError> {
                     adjacency.open_he.push(*he);
                 }
                 [(_, first), (_, second)] => {
-                    if from(*first)? == to(*second)? {
-                        *adjacency.twin.slot_mut(*first)? = Some(*second);
-                        *adjacency.twin.slot_mut(*second)? = Some(*first);
+                    let (first_u, second_u) = (to_usize(*first)?, to_usize(*second)?);
+                    if from(first_u)? == to(second_u)? {
+                        *adjacency.twin.slot_mut(first_u)? = *second;
+                        *adjacency.twin.slot_mut(second_u)? = *first;
                     } else {
                         adjacency.non_manifold_edges += 1;
                     }
@@ -102,6 +111,7 @@ pub(super) fn build(tris: &[[usize; 3]]) -> Result<Adjacency, MeshBrepError> {
             }
             cursor = group_end;
         }
+        start = end;
     }
     Ok(adjacency)
 }
@@ -118,14 +128,15 @@ pub(super) fn build(tris: &[[usize; 3]]) -> Result<Adjacency, MeshBrepError> {
 /// same angle may pair to restore alternating directions.
 pub(super) fn pair_around_edges(
     mesh: &Mesh,
-    adjacency: &mut Adjacency,
+    twin: &mut [u32],
+    non_manifold_edges: &mut usize,
     allow_coincident: bool,
 ) -> Result<usize, MeshBrepError> {
-    let mut entries: Vec<(usize, usize, usize)> = Vec::new();
-    for (he, twin) in adjacency.twin.iter().enumerate() {
-        if twin.is_none() {
+    let mut entries: Vec<(u32, u32, u32)> = Vec::new();
+    for (he, &other) in twin.iter().enumerate() {
+        if other == NONE {
             let (a, b) = (mesh.from(he)?, mesh.to(he)?);
-            entries.push((a.min(b), a.max(b), he));
+            entries.push((a.min(b), a.max(b), to_u32(he)?));
         }
     }
     entries.sort_unstable();
@@ -155,12 +166,11 @@ pub(super) fn pair_around_edges(
                 .get((i + 1) % order.len())
                 .ok_or(MeshBrepError::Internal("angular order"))?;
             if !forward && next_forward {
-                *adjacency.twin.slot_mut(he)? = Some(next);
-                *adjacency.twin.slot_mut(next)? = Some(he);
+                *twin.slot_mut(to_usize(he)?)? = next;
+                *twin.slot_mut(to_usize(next)?)? = he;
             }
         }
-        adjacency.non_manifold_edges = adjacency
-            .non_manifold_edges
+        *non_manifold_edges = non_manifold_edges
             .checked_sub(1)
             .ok_or(MeshBrepError::Internal("non-manifold count"))?;
         paired += 1;
@@ -174,12 +184,15 @@ pub(super) fn pair_around_edges(
 /// a tied opposite-direction pair).
 fn angular_order(
     mesh: &Mesh,
-    lo: usize,
-    hi: usize,
-    group: &[(usize, usize, usize)],
+    lo: u32,
+    hi: u32,
+    group: &[(u32, u32, u32)],
     allow_coincident: bool,
-) -> Result<Option<Vec<(usize, bool)>>, MeshBrepError> {
-    let (p_lo, p_hi) = (*mesh.pos.slot(lo)?, *mesh.pos.slot(hi)?);
+) -> Result<Option<Vec<(u32, bool)>>, MeshBrepError> {
+    let (p_lo, p_hi) = (
+        *mesh.pos.slot(to_usize(lo)?)?,
+        *mesh.pos.slot(to_usize(hi)?)?,
+    );
     let axis = sub(p_hi, p_lo);
     let length = norm(axis);
     if length <= 0.0 {
@@ -199,15 +212,16 @@ fn angular_order(
         e1_raw[2] / e1_norm,
     ];
     let e2 = cross(d, e1);
-    let mut items: Vec<(f64, usize, bool)> = Vec::new();
+    let mut items: Vec<(f64, u32, bool)> = Vec::with_capacity(group.len());
     let mut forward_count = 0;
     for &(_, _, he) in group {
-        let forward = mesh.from(he)? == lo;
+        let he_u = to_usize(he)?;
+        let forward = mesh.from(he_u)? == lo;
         if forward {
             forward_count += 1;
         }
-        let tri = mesh.tris.slot(he / 3)?;
-        let apex = *mesh.pos.slot(corner(tri, (he % 3 + 2) % 3)?)?;
+        let tri = mesh.tris.slot(he_u / 3)?;
+        let apex = *mesh.pos.slot(to_usize(corner(tri, (he_u % 3 + 2) % 3)?)?)?;
         let mut n = sub(apex, p_lo);
         let along = dot(n, d);
         n = [
@@ -276,7 +290,7 @@ fn angular_order(
     ))
 }
 
-fn ordered_alternates(items: &[(f64, usize, bool)]) -> bool {
+fn ordered_alternates(items: &[(f64, u32, bool)]) -> bool {
     items.iter().enumerate().all(|(i, item)| {
         items
             .get((i + 1) % items.len())

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coplanar region growing.
 
-use super::geom::{dot, sub, Slot, NONE, V3};
+use std::collections::HashMap;
+
+use super::geom::{dot, sub, to_u32, to_usize, FastBuildHasher, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
 
@@ -16,15 +18,15 @@ pub(super) struct Region {
 /// Region table and triangle membership.
 pub(super) struct Regions {
     pub(super) list: Vec<Region>,
-    /// Region index per triangle.
-    pub(super) region_of: Vec<usize>,
+    /// Region index per triangle, or [`NONE`].
+    pub(super) region_of: Vec<u32>,
 }
 
 struct Grower<'a> {
     mesh: &'a Mesh,
-    twin: &'a [Option<usize>],
-    mark: Vec<u64>,
-    stamp: u64,
+    twin: &'a [u32],
+    mark: Vec<u32>,
+    stamp: u32,
 }
 
 impl Grower<'_> {
@@ -35,7 +37,7 @@ impl Grower<'_> {
             return Ok(false);
         }
         for &vertex in self.mesh.tris.slot(t)? {
-            let offset = dot(normal, sub(*self.mesh.pos.slot(vertex)?, origin));
+            let offset = dot(normal, sub(*self.mesh.pos.slot(to_usize(vertex)?)?, origin));
             if offset.abs() > PLANE_DISTANCE_TOLERANCE_MM {
                 return Ok(false);
             }
@@ -47,29 +49,35 @@ impl Grower<'_> {
     /// edges that all fit the plane. `start` is accepted without a test.
     fn grow(
         &mut self,
-        region_of: &[usize],
+        region_of: &[u32],
         start: usize,
         origin: V3,
         normal: V3,
-    ) -> Result<Vec<usize>, MeshBrepError> {
+    ) -> Result<Vec<u32>, MeshBrepError> {
+        if self.stamp == u32::MAX {
+            self.mark.fill(0);
+            self.stamp = 0;
+        }
         self.stamp += 1;
         let stamp = self.stamp;
         *self.mark.slot_mut(start)? = stamp;
-        let mut stack = vec![start];
+        let mut stack = vec![to_u32(start)?];
         let mut members = Vec::new();
-        while let Some(t) = stack.pop() {
-            members.push(t);
+        while let Some(t_u32) = stack.pop() {
+            members.push(t_u32);
+            let t = to_usize(t_u32)?;
             for k in 0..3 {
-                let Some(neighbour) = *self.twin.slot(3 * t + k)? else {
+                let neighbour = *self.twin.slot(3 * t + k)?;
+                if neighbour == NONE {
                     continue;
-                };
-                let u = neighbour / 3;
+                }
+                let u = to_usize(neighbour)? / 3;
                 if *region_of.slot(u)? != NONE || *self.mark.slot(u)? == stamp {
                     continue;
                 }
                 *self.mark.slot_mut(u)? = stamp;
                 if self.fits(u, origin, normal)? {
-                    stack.push(u);
+                    stack.push(to_u32(u)?);
                 }
             }
         }
@@ -88,10 +96,14 @@ impl Regions {
         if split.is_empty() {
             return Ok(());
         }
-        let mut groups: std::collections::HashMap<usize, Vec<usize>> =
-            split.iter().map(|&r| (r, Vec::new())).collect();
-        for (t, r) in self.region_of.iter().enumerate() {
-            if let Some(group) = groups.get_mut(r) {
+        let mut groups: HashMap<usize, Vec<usize>, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(split.len(), FastBuildHasher);
+        for &r in split {
+            groups.insert(r, Vec::new());
+        }
+        for (t, &r_u32) in self.region_of.iter().enumerate() {
+            let r = to_usize(r_u32)?;
+            if let Some(group) = groups.get_mut(&r) {
                 group.push(t);
             }
         }
@@ -107,7 +119,7 @@ impl Regions {
                 if position == 0 {
                     *self.list.slot_mut(region)? = plane;
                 } else {
-                    *self.region_of.slot_mut(t)? = self.list.len();
+                    *self.region_of.slot_mut(t)? = to_u32(self.list.len())?;
                     self.list.push(plane);
                 }
             }
@@ -119,7 +131,7 @@ impl Regions {
 fn centroid(mesh: &Mesh, t: usize) -> Result<V3, MeshBrepError> {
     let mut sum = [0.0; 3];
     for &vertex in mesh.tris.slot(t)? {
-        let p = *mesh.pos.slot(vertex)?;
+        let p = *mesh.pos.slot(to_usize(vertex)?)?;
         sum = [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]];
     }
     Ok([sum[0] / 3.0, sum[1] / 3.0, sum[2] / 3.0])
@@ -133,17 +145,17 @@ fn centroid(mesh: &Mesh, t: usize) -> Result<V3, MeshBrepError> {
 /// conditioned than a sliver's. Every triangle is tested against the region
 /// plane itself, never against its neighbour, so a finely tessellated
 /// cylinder cannot drift into one region.
-pub(super) fn build(mesh: &Mesh, twin: &[Option<usize>]) -> Result<Regions, MeshBrepError> {
+pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError> {
     let count = mesh.tris.len();
     let mut grower = Grower {
         mesh,
         twin,
-        mark: (0..count).map(|_| 0).collect::<Vec<_>>(),
+        mark: (0..count).map(|_| 0).collect(),
         stamp: 0,
     };
     let mut regions = Regions {
         list: Vec::new(),
-        region_of: (0..count).map(|_| NONE).collect::<Vec<_>>(),
+        region_of: (0..count).map(|_| NONE).collect(),
     };
     for seed in 0..count {
         // The seed stays unassigned when it misses the plane of the largest
@@ -166,7 +178,8 @@ fn grow_region(
     let first = grower.grow(&regions.region_of, seed, centroid(mesh, seed)?, seed_normal)?;
     let mut largest = seed;
     let mut best_area = *mesh.area.slot(seed)?;
-    for &t in &first {
+    for &t_u32 in &first {
+        let t = to_usize(t_u32)?;
         let area = *mesh.area.slot(t)?;
         if area > best_area || (area == best_area && t < largest) {
             largest = t;
@@ -176,6 +189,7 @@ fn grow_region(
     let (members, reference) = if largest == seed {
         (first, seed)
     } else {
+        drop(first);
         let origin = centroid(mesh, largest)?;
         let normal = *mesh.normal.slot(largest)?;
         (
@@ -183,9 +197,9 @@ fn grow_region(
             largest,
         )
     };
-    let index = regions.list.len();
+    let index = to_u32(regions.list.len())?;
     for &t in &members {
-        *regions.region_of.slot_mut(t)? = index;
+        *regions.region_of.slot_mut(to_usize(t)?)? = index;
     }
     regions.list.push(Region {
         origin: centroid(mesh, reference)?,
