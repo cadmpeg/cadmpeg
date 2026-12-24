@@ -3,8 +3,9 @@
 //! boundary of a planar face.
 
 use crate::model::{id, push_edge, push_vertex};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedCurve, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -21,6 +22,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
+use std::f64::consts::TAU;
 
 /// Radius of the circle of an [`Arc`] in millimeters.
 pub const ARC_RADIUS: f64 = 10.0;
@@ -49,6 +51,11 @@ pub enum ArcCurve {
     Placed,
     /// A whole circle. The edge states its range.
     Ranged,
+    /// The whole circle as a periodic spline whose seam is the middle of the
+    /// arc.
+    Seam,
+    /// An ellipse under a placement that makes it the circle.
+    Squeezed,
 }
 
 /// A circular arc about the origin of the plane `z = 0`, from the angle 0
@@ -70,7 +77,8 @@ pub struct Arc {
 
 impl Arc {
     /// Each arc of [`ARC_SWEEPS`] on a trimmed circle, in each direction of the
-    /// curve and of the edge on it, and on a placed circle in each direction.
+    /// curve and of the edge on it, and on a placed circle, on a spline that
+    /// closes in the arc and on a squeezed ellipse in each direction.
     pub fn all() -> impl Iterator<Item = Self> {
         ARC_SWEEPS.into_iter().flat_map(|sweep| {
             [
@@ -80,6 +88,10 @@ impl Arc {
                 (ArcCurve::Trimmed, true, true),
                 (ArcCurve::Placed, false, false),
                 (ArcCurve::Placed, true, false),
+                (ArcCurve::Seam, false, false),
+                (ArcCurve::Seam, true, false),
+                (ArcCurve::Squeezed, false, false),
+                (ArcCurve::Squeezed, true, false),
             ]
             .map(|(curve, clockwise, against)| Self {
                 sweep,
@@ -183,6 +195,20 @@ impl Arc {
         ir
     }
 
+    /// `-1.0` for a curve that runs clockwise, else `1.0`.
+    fn turn(&self) -> f64 {
+        if self.clockwise {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
+    /// The axis that the curve runs counterclockwise about.
+    fn axis(&self) -> Vector3 {
+        up().scale(self.turn())
+    }
+
     /// Whether the edge runs clockwise.
     fn runs_clockwise(&self) -> bool {
         self.clockwise != self.against
@@ -227,15 +253,49 @@ impl Arc {
                     .expect("the trim defines the curve");
             }
             ArcCurve::Placed => {
-                let axis = up().scale(if self.clockwise { -1.0 } else { 1.0 });
-                let placed = PlacedCurve::try_new(Box::new(circle(axis)), Transform::identity())
-                    .expect("a placed circle");
+                let placed = placed(circle(self.axis()), Transform::identity());
+                push_curve(&mut ir, curve.clone(), placed, None);
+            }
+            ArcCurve::Seam => {
+                let seam = 0.5 * self.turn() * self.sweep;
+                let turn = circle(self.axis())
+                    .to_nurbs([seam, seam + TAU], 8)
+                    .expect("one turn of the circle");
+                let points = turn.control_points().iter().map(|point| point.get());
+                let weights = turn
+                    .weights()
+                    .map(|weights| weights.iter().map(|weight| weight.get()).collect());
+                let periodic = NurbsCurve::from_lanes(
+                    turn.degree(),
+                    turn.knots().as_slice().to_vec(),
+                    points.collect(),
+                    weights,
+                    true,
+                )
+                .expect("a spline that closes");
                 push_curve(
                     &mut ir,
                     curve.clone(),
-                    SolvedCurveGeometry::Transformed(placed),
+                    SolvedCurveGeometry::Nurbs(periodic),
                     None,
                 );
+            }
+            ArcCurve::Squeezed => {
+                let ellipse =
+                    EllipseCurve::try_new(origin(), up(), along_x(), 2.0 * ARC_RADIUS, ARC_RADIUS)
+                        .expect("an ellipse");
+                // The placement takes the angle `t` of the ellipse to the
+                // angle `turn * t - TRIM_START` of the circle.
+                let (sin, cos) = (-TRIM_START).sin_cos();
+                let turn = self.turn();
+                let squeeze = Transform::affine([
+                    [0.5 * cos, -turn * sin, 0.0, 0.0],
+                    [0.5 * sin, turn * cos, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ])
+                .expect("an invertible map");
+                let squeezed = placed(SolvedCurveGeometry::Ellipse(ellipse), squeeze);
+                push_curve(&mut ir, curve.clone(), squeezed, None);
             }
         }
         let ends = if self.runs_clockwise() {
@@ -285,6 +345,12 @@ fn circle(axis: Vector3) -> SolvedCurveGeometry {
 fn circle_from(axis: Vector3, reference: Vector3) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Circle(
         CircleCurve::try_new(origin(), axis, reference, ARC_RADIUS).expect("a circle"),
+    )
+}
+
+fn placed(basis: SolvedCurveGeometry, placement: Transform) -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(basis), placement).expect("a placed curve"),
     )
 }
 

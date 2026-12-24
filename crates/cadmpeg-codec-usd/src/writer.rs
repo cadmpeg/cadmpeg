@@ -488,6 +488,28 @@ struct WireCurve {
     whole: bool,
 }
 
+impl WireCurve {
+    /// `record` over `range`.
+    fn from_record(
+        record: crate::brep::NurbsCurveRecord<3>,
+        range: [f64; 2],
+        whole: bool,
+    ) -> Option<Self> {
+        Some(Self {
+            points: record
+                .points
+                .iter()
+                .map(|[x, y, z]| cadmpeg_ir::math::Point3::new(*x, *y, *z))
+                .collect(),
+            knots: record.knots,
+            weights: record.weights,
+            degree: u32::try_from(record.order.checked_sub(1)?).ok()?,
+            range,
+            whole,
+        })
+    }
+}
+
 /// `point` in scene units, and rounded to binary32. Records the point
 /// when binary32 rounds it.
 fn scene_point(
@@ -3373,7 +3395,8 @@ impl<'ir> Writer<'ir, '_> {
         if unwritten.whole_curves > 0 {
             losses.push(UsdLossCode::ExportCurveRangeNotWritten.note(format!(
                 "{} wire edges and free curves were written over the whole of their NURBS curve: \
-                 their vertices fix no range on it, or their range crosses its seam",
+                 their vertices fix no range on it, or their range crosses its seam and the \
+                 curve is open there",
                 unwritten.whole_curves
             )));
         }
@@ -3543,9 +3566,9 @@ impl<'ir> Writer<'ir, '_> {
 }
 
 /// The NURBS form of a curve carrier over `range`. A line can run between its
-/// end points `ends` in place of a range. A range across the seam of a periodic
-/// NURBS curve leaves its knot domain, which the prim does not hold; the curve
-/// is then written whole.
+/// end points `ends` in place of a range. A range that crosses the seam of a
+/// periodic NURBS curve gets the part of the curve on it; where the curve does
+/// not close at its seam, it is written whole.
 fn curve_nurbs(
     curve: &cadmpeg_ir::geometry::Curve,
     range: Option<[f64; 2]>,
@@ -3555,11 +3578,11 @@ fn curve_nurbs(
         CurveGeometry::Solved(geometry) => geometry,
         CurveGeometry::Procedural { cache, .. } => cache.as_ref()?,
     };
-    let mut basis = geometry;
-    while let SolvedCurveGeometry::Transformed(placed) = basis {
-        basis = placed.basis();
+    let part = range.and_then(|range| Some((records::part_record(geometry, range)?, range)));
+    if let Some((part, range)) = part {
+        return WireCurve::from_record(part, range, false);
     }
-    let across_seam = match (basis, range) {
+    let across_seam = match (geometry.unplaced(), range) {
         (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
             .period()
             .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
@@ -3616,18 +3639,7 @@ fn curve_nurbs(
         }
         other => {
             let (nurbs, range) = records::wire_nurbs(other, range?)?;
-            Some(WireCurve {
-                points: nurbs
-                    .points
-                    .iter()
-                    .map(|[x, y, z]| cadmpeg_ir::math::Point3::new(*x, *y, *z))
-                    .collect(),
-                knots: nurbs.knots,
-                weights: nurbs.weights,
-                degree: u32::try_from(nurbs.order.checked_sub(1)?).ok()?,
-                range,
-                whole,
-            })
+            WireCurve::from_record(nurbs, range, whole)
         }
     }
 }

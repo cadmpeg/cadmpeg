@@ -27,6 +27,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SurfaceParameterAxis,
 };
@@ -4965,23 +4966,40 @@ fn oriented_pcurve_entity(
     Ok(entity)
 }
 
+/// `nurbs` where its knot domain holds `range`, and its clamped part over
+/// `range` where the range crosses the seam of a periodic curve.
+fn nurbs_over<'a>(
+    nurbs: &'a NurbsCurve,
+    range: FiniteVector<2>,
+) -> Result<Cow<'a, NurbsCurve>, CodecError> {
+    let [start, end] = nurbs_domain(nurbs)?;
+    let [range_start, range_end] = range.finite_components();
+    if start <= range_start && range_start <= range_end && range_end <= end {
+        return Ok(Cow::Borrowed(nurbs));
+    }
+    nurbs
+        .restricted(range.get(), RANGE_ROUNDING)
+        .map(Cow::Owned)
+        .map_err(|error| {
+            CodecError::malformed(format_args!(
+                "IGES NURBS parameter range is not on its curve: {error}"
+            ))
+        })
+}
+
 fn reverse_nurbs(
     nurbs: &NurbsCurve,
     range: FiniteVector<2>,
 ) -> Result<(NurbsCurve, FiniteVector<2>), CodecError> {
-    let [start, end] = nurbs_domain(nurbs)?;
-    let invalid =
-        || CodecError::Malformed("IGES reversed NURBS domain or parameter range is invalid".into());
+    let nurbs = nurbs_over(nurbs, range)?;
+    let [start, end] = nurbs_domain(&nurbs)?;
     let [range_start, range_end] = range.finite_components();
-    if range_start > range_end || range_start < start || range_end > end {
-        return Err(invalid());
-    }
     let non_finite =
         || CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite");
     let reflect = |parameter| {
         cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
     };
-    let mut reversed = nurbs.clone();
+    let mut reversed = nurbs.into_owned();
     reversed
         .reverse_parameterization_in_range(start, end)
         .ok_or_else(non_finite)?;
@@ -8121,20 +8139,9 @@ fn encode_nurbs(
     range: FiniteVector<2>,
     label: &'static str,
 ) -> Result<Entity, CodecError> {
+    let part = nurbs_over(nurbs, range)?;
+    let nurbs = part.as_ref();
     let control_count = nurbs.control_points().len();
-    let degree = usize::try_from(nurbs.degree())
-        .map_err(|_| CodecError::Malformed("IGES NURBS degree overflows usize".into()))?;
-    if range[0] > range[1] {
-        return Err(CodecError::Malformed(
-            "IGES NURBS parameter range is invalid".into(),
-        ));
-    }
-    let domain = [nurbs.knots()[degree], nurbs.knots()[control_count]];
-    if range[0] < domain[0] || range[1] > domain[1] {
-        return Err(CodecError::Malformed(
-            "IGES NURBS parameter range lies outside its knot domain".into(),
-        ));
-    }
     let weights = match nurbs.weights() {
         Some(weights) => {
             if weights.iter().any(|weight| weight.get() <= 0.0) {
