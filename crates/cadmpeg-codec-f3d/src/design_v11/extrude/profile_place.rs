@@ -62,13 +62,16 @@ pub(super) fn state(
     {
         return;
     }
-    source
-        .unread
-        .push("the stored placement of the component of the profile");
     let rigid = reach.picked.is_proper_rigid();
     let Some(placement) = rigid.then(|| frame(reach.picked)).flatten() else {
+        source
+            .unread
+            .push("the component that holds the profile selection");
         return;
     };
+    source
+        .unread
+        .push("the placement of the component of the profile at the pick, which f3d:ProfilePlacement holds");
     native_options.insert(
         cadmpeg_ir::codec_name!("f3d:ProfilePlacement"),
         NativeOption::Frame(placement),

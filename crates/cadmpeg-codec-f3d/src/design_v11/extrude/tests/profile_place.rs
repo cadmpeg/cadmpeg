@@ -14,7 +14,7 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 
 const PLACEMENT: &str = "f3d:ProfilePlacement";
 const HOLDER: &str = "the component that holds the profile selection";
-const STORED: &str = "the stored placement of the component of the profile";
+const STORED: &str = "the placement of the component of the profile at the pick";
 
 fn component(name: &str) -> ProductDefinitionId {
     ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap()

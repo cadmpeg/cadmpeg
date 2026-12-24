@@ -3934,6 +3934,30 @@ sha256 = "219f5281149e2df22adfd9fd50986f584c95752e673ca21ac13d51a025530329"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then a two-sided New Body Extrude of a 10 x 10 mm rectangle on its top face: side one 3 mm along +Z, side two to the bottom face of the box. The new body spans z 0 to z 13, 1300 mm³."
 
 [[file]]
+filename = "f3d/extrude_root_sketch_nested_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "b7d11db41803f894128db835ae10b1a986515c1aada6bdb3a537302fd7afe17e"
+notes = "CC0 Fusion API save. Component B, a 10 mm box, stands at (5, 3, 0) mm in component S, which is turned 90 degrees about Z. An Extrude in B cuts a 3 x 4 mm rectangle of a root Sketch 5 mm deep, 940 mm³ left. A captured position then moves S from (0, 40, 0) to (20, 60, 0) mm."
+
+[[file]]
+filename = "f3d/extrude_root_sketch_pasted_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "d2ca72ebd6ac958d60c4bd6ac02f7e4906d15d4a693e171a7d65a1132cd79190"
+notes = "CC0 Fusion API save. An Extrude in component B, a 10 mm box at (50, 0, 0) mm, cuts a 4 x 4 mm rectangle of a root Sketch 5 mm deep, 920 mm³ left. B is then cut and pasted into component A, and a captured position turns A 90 degrees about Z and moves it to (10, 20, 0) mm."
+
+[[file]]
 filename = "f3d/extrude_sketch_redefined.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

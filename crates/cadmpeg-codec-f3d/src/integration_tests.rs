@@ -53,6 +53,7 @@ mod fusion_edge_recipe_nodes;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_face_side;
 mod fusion_extrude_other_component;
+mod fusion_extrude_root_sketch;
 mod fusion_extrude_start_offset;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;

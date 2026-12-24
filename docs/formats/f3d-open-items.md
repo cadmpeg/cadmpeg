@@ -4250,18 +4250,6 @@ The selected historical slots of an extent group can have zero or several model 
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
-### DR-4687. Placements in the locators of an Extrude target or profile
-
-**Question.** In which frame does a locator of an `Extrude` termination or profile group place a component below another occurrence, and does a later move of the component change the matrix that the locator stores?
-
-**Known.** `f3d.md` §3.1 "**Extrude targets in another component.**" and "**Extrude profiles in another component.**" give the locators. The decoder reads each matrix as the placement of the component in the root component when the target or the profile was picked, whatever the depth of the path. Where a stored end cap lies in the plane of the target that these placements give, they hold for the state of the `Extrude`. A target without such a cap reports `feature.face-recipe-own-name-assumed`. Placements that differ from the present ones stay a native option under `feature.design-operand-omitted`.
-
-**Need.** An `Extrude` of a Sketch of the root component in another component that a captured position moves after the `Extrude`, with the result body. An `Extrude` in one component to a face of another component whose parent occurrence stands away from identity. The same design with the target component moved by a second captured position after the `Extrude`, saved before and after the move.
-
-**Conflict.** None.
-
-**Note.** None.
-
 ### DR-359. Region selections with curve identities absent from their Sketch
 
 **Question.** When a counted region selection names a curve identity that its Sketch no longer owns, do the atomic regions that the stored Cut transition removes equal the selected regions?
