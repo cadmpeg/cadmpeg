@@ -3611,6 +3611,11 @@
           "description": "The side face is the reference plane, with the bend tangent to it where\nthe angle is 90° or more.",
           "type": "string",
           "const": "tangent_to_side"
+        },
+        {
+          "description": "The bend starts one outside bend radius, the inside radius plus the\nthickness, inside the selected edge, at any angle.",
+          "type": "string",
+          "const": "outer_radius_inside"
         }
       ]
     },
@@ -18973,6 +18978,24 @@
             },
             "value": {
               "$ref": "#/$defs/DeleteBodies"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A reversal of surface bodies (§6.5).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reverse_bodies"
+            },
+            "value": {
+              "$ref": "#/$defs/ReverseBodies"
             }
           },
           "required": [
@@ -35639,6 +35662,11 @@
           "const": "delete_bodies"
         },
         {
+          "description": "A reversal of surface bodies.",
+          "type": "string",
+          "const": "reverse_bodies"
+        },
+        {
           "description": "An extraction.",
           "type": "string",
           "const": "extract"
@@ -50039,6 +50067,42 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "ReverseBodies": {
+      "description": "A reversal of surface bodies in place: every face normal of each picked body\nchanges direction. The bodies keep their identity, and no copy is made.",
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "description": "The picked surface bodies.",
+          "$ref": "#/$defs/UnorderedSelection"
+        },
+        "native_options": {
+          "description": "Source options whose meaning is not established, and the values of\ntyped facts whose carrier is unread.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options with no design meaning.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bodies",
+        "native_options",
+        "source_settings"
       ]
     },
     "RevisionCacheForm_CacheFirstCurveParameterization": {
@@ -64838,6 +64902,10 @@
         "thickness": {
           "description": "The thickness. `Outside` is along the face normal and `Inside`\nagainst it; `Offsets` holds both offsets.",
           "$ref": "#/$defs/Thickness"
+        },
+        "join": {
+          "description": "The corner law between the offset faces of adjacent faces.",
+          "$ref": "#/$defs/OffsetJoin"
         },
         "boolean": {
           "description": "How the thickened body combines with existing bodies.",
