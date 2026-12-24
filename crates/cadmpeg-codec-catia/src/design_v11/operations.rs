@@ -287,6 +287,7 @@ fn feature_operation(
                 side: None,
                 rule: None,
             },
+            allowance: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),

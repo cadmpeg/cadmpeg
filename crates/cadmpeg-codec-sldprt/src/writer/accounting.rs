@@ -6,15 +6,31 @@ use std::collections::BTreeMap;
 use crate::loss::{NamedCount, SldprtLossCode};
 use cadmpeg_ir::{
     appearance::AppearanceTarget,
+    display::DisplayIndex,
     geometry::{CurveGeometry, SolvedCurveGeometry},
     report::loss::LossNote,
     schema::EntityKind,
+    tessellation::MeshProperty,
     CadIr,
 };
 
+/// The face appearance bindings that no written face colour holds: one whose
+/// appearance is missing or states no base colour, one whose colour the face
+/// does not show, and one that names one instance or state of the face.
+fn unwritten_face_bindings(ir: &CadIr) -> Vec<&str> {
+    let display = DisplayIndex::of(ir);
+    ir.model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
+        .filter(|binding| !display.shows(binding))
+        .map(|binding| binding.id.as_str())
+        .collect()
+}
+
 pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
     let unwritten_bindings = if regenerated_brep {
-        super::face_colors_and_unwritten_bindings(ir).1
+        unwritten_face_bindings(ir)
     } else {
         Vec::new()
     };
@@ -141,65 +157,50 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
         SldprtLossCode::WriterTessellationMetadataOmitted,
         "tessellation face binding",
     );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .filter(|mesh| mesh.chordal_deflection().is_some())
-            .count(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation chordal deflection",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.triangle_groups().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation triangle group",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.texture_assignments().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation texture assignment",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.texture_coordinates().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation texture coordinate set",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .filter(|mesh| mesh.colors().is_some())
-            .count(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation colour set",
-    );
-    charge(
-        ir.model
-            .tessellations
-            .iter()
-            .map(|mesh| mesh.feature_edges().len())
-            .sum(),
-        SldprtLossCode::WriterTessellationMetadataOmitted,
-        "tessellation feature edge",
-    );
+    let mut unwritten_properties = BTreeMap::new();
+    for mesh in &ir.model.tessellations {
+        for property in mesh.stated_properties() {
+            let (count, record) = match property {
+                MeshProperty::ChordalDeflection => (1, "tessellation chordal deflection"),
+                MeshProperty::FeatureEdges => {
+                    (mesh.feature_edges().len(), "tessellation feature edge")
+                }
+                MeshProperty::TriangleGroups => {
+                    (mesh.triangle_groups().len(), "tessellation triangle group")
+                }
+                MeshProperty::TextureAssignments => (
+                    mesh.texture_assignments().len(),
+                    "tessellation texture assignment",
+                ),
+                MeshProperty::TextureCoordinates => (
+                    mesh.texture_coordinates().len(),
+                    "tessellation texture coordinate set",
+                ),
+                MeshProperty::Colors => (1, "tessellation colour set"),
+                MeshProperty::SourceObject
+                | MeshProperty::Strips
+                | MeshProperty::CornerNormals
+                | MeshProperty::Channels => continue,
+            };
+            unwritten_properties
+                .entry(property)
+                .or_insert((0, record))
+                .0 += count;
+        }
+    }
+    for (count, record) in unwritten_properties.into_values() {
+        charge(
+            count,
+            SldprtLossCode::WriterTessellationMetadataOmitted,
+            record,
+        );
+    }
     if !unwritten_bindings.is_empty() {
         losses.push(
             SldprtLossCode::WriterAppearanceBindingsOmitted.note(format!(
-                "{} face appearance binding(s) state no colour, or a colour other than the one \
-             the face already has; the face is written with that one: {}",
+                "{} face appearance binding(s) state no colour, a colour other than the one the \
+             face shows, or the colour of one instance or state; the face is written with the \
+             one it shows: {}",
                 unwritten_bindings.len(),
                 unwritten_bindings.join(", ")
             )),

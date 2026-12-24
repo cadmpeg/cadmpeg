@@ -1439,7 +1439,7 @@ fn projection_layout_walks_both_tail_forms_at_both_widths() {
                                     flag: false,
                                     parameter_range: [-1.0, 1.0],
                                     role: cadmpeg_ir::geometry::surface_curves::ProjectionRole::Surf1,
-                                }).unwrap());
+                                }, None).unwrap());
                         let before = malformed.clone();
                         assert!(matches!(
                             edits.patch_procedural_curve_definition(

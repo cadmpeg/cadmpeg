@@ -33,6 +33,15 @@ use crate::scalar::{
 pub struct SheetMetal {
     /// What the feature does.
     pub kind: SheetMetalKind,
+    /// How the flat length of each bend that the feature makes, flattens, or
+    /// cuts is found, where the feature states its own. It holds for this
+    /// feature in place of the governing rule's.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_allowance"
+    )]
+    pub allowance: Option<BendAllowance>,
     /// Source options whose effect is not established.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub native_options: NativeOptions,
@@ -90,7 +99,7 @@ pub struct SheetMetalRule {
     pub native_ref: Option<Identity>,
 }
 
-/// How the flat length of a governed bend is found.
+/// How the flat length of a bend is found.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -649,6 +658,15 @@ pub enum SheetMetalKind {
         )]
         rule: Option<SheetMetalRuleId>,
     },
+    /// A relief cut where the bends of two walls meet, with the walls left as
+    /// they are.
+    CornerRelief {
+        /// The corners, each a pair of sheet edges, one at the bend of each
+        /// wall, that meet at the corner.
+        corners: Vec<[SetSelection; 2]>,
+        /// The relief.
+        relief: CornerRelief,
+    },
     /// An existing wall carried on from an edge, in the wall's own surface,
     /// until it meets a plane.
     ExtendWall {
@@ -1028,7 +1046,7 @@ pub enum CornerBreak {
     Native(NonBlankString),
 }
 
-/// How the two walls of a corner seam meet.
+/// How two walls meet at a corner.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -1071,13 +1089,26 @@ pub enum CornerSeamForm {
         )]
         over: Option<PairElement>,
     },
+    /// Neither wall extended past the other: the end face of each wall is
+    /// parallel to the other wall's inner face and lies `gap` short of the
+    /// plane of that face.
+    Open {
+        /// The distance from each wall's end face to the plane of the other
+        /// wall's inner face.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_gap"
+        )]
+        gap: Option<Dimension<NonNegativeLength>>,
+    },
     /// A source seam form whose meaning is not established.
     Native(NonBlankString),
 }
 
-/// The relief a corner seam cuts through the sheet where the two walls' bends
-/// meet. Its centre is the corner point: in the flat state, the point where the
-/// centre lines of the two bends' developed zones meet.
+/// The relief cut through the sheet where the bends of two walls meet. Its
+/// centre is the corner point: in the flat state, the point where the centre
+/// lines of the two bends' developed zones meet.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -1625,6 +1656,14 @@ pub struct Flange {
         deserialize_with = "deserialize_position"
     )]
     pub position: Option<BendPosition>,
+    /// How the walls of two of `edges` that have a common end meet at that
+    /// corner. `None` does not state it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_corner"
+    )]
+    pub corner: Option<CornerSeamForm>,
     /// The wall's outline, an open chain sketched in the wall's own plane, on
     /// the face `height_datum` names, its two free ends on that sharp. It gives
     /// the wall's height, width, and sweep, so a flange with an outline states
@@ -2080,6 +2119,7 @@ cadmpeg_core::named_optional_field!(deserialize_allowance<T>, T, "allowance");
 cadmpeg_core::named_optional_field!(deserialize_angle<T>, T, "angle");
 cadmpeg_core::named_optional_field!(deserialize_bends<T>, T, "bends");
 cadmpeg_core::named_optional_field!(deserialize_bodies<T>, T, "bodies");
+cadmpeg_core::named_optional_field!(deserialize_corner<T>, T, "corner");
 cadmpeg_core::named_optional_field!(deserialize_depth<T>, T, "depth");
 cadmpeg_core::named_optional_field!(deserialize_double<T>, T, "double");
 cadmpeg_core::named_optional_field!(deserialize_edges<T>, T, "edges");

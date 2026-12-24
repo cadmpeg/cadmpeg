@@ -89,6 +89,21 @@ pub(crate) fn document_with_replaced_member(
     document_of(function, words, extra, patterns, &[])
 }
 
+/// As [`document`], but the first source profile stores only its first member
+/// table containing `first`.
+pub(crate) fn document_with_single_table_source(
+    function: &str,
+    words: &[(usize, u32)],
+    sources: &[&[Member2d]],
+    patterns: &[Pattern<'_>],
+    first: &[u32],
+) -> Vec<u8> {
+    let mut extra = source_groups(sources);
+    let list = extra.iter_mut().find(|object| object.id == 102).unwrap();
+    list.body = profile_2d_body(first);
+    document_of(function, words, extra, patterns, &[])
+}
+
 /// The profile groups of `sources`.
 fn source_groups(sources: &[&[Member2d]]) -> Vec<Object> {
     let xy = ProfileFrame {

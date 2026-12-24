@@ -27,7 +27,11 @@ fn curve_dependencies(definition: &ProceduralCurveDefinition) -> Vec<&str> {
             .iter()
             .map(crate::ids::SurfaceId::as_str)
             .collect::<Vec<_>>(),
-        _ => Vec::new(),
+        _ => definition
+            .plane_offset()
+            .map(|offset| offset.source.as_str())
+            .into_iter()
+            .collect(),
     }
 }
 

@@ -11,6 +11,7 @@ fn member(kind: MemberKind, name: &str, family_name: &str) -> Member {
         name: name.to_owned(),
         family_name: family_name.to_owned(),
         frame: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        config_name: None,
     }
 }
 

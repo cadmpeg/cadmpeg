@@ -81,7 +81,7 @@ use std::collections::BTreeMap;
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::{
-    FORMAT, SLDPRT_SW_VERSION_12000_PLUS, SLDPRT_SW_VERSION_PRE_12000, SLDPRT_UNKNOWN,
+    SLDPRT_SW_VERSION_12000_PLUS, SLDPRT_SW_VERSION_PRE_12000, SLDPRT_UNKNOWN,
 };
 
 #[cfg(test)]
@@ -146,14 +146,8 @@ impl LayerClassification {
     }
 
     pub(crate) fn append_losses(&self, losses: &mut Vec<LossNote>) {
-        losses.extend(
-            self.layers
-                .iter()
-                .filter_map(|matched| dialect_loss(matched, &self.unread_envelopes)),
-        );
-        for loss in &self.losses {
-            losses.push(loss.clone());
-        }
+        losses.extend(host_loss(self.layers.primary(), &self.unread_envelopes));
+        losses.extend(self.losses.iter().cloned());
     }
 }
 
@@ -197,11 +191,19 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             .flatten()
     }));
     let mut layers = DialectLayers::of(host.matched(declaration, storage));
-    let extra =
-        cadmpeg_parasolid::extra_layers(kernels, crate::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS);
-    let mut losses = storage_disagreements(scan);
+    let report = cadmpeg_parasolid::add_layers(
+        &mut layers,
+        kernels,
+        crate::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
+    );
+    let mut losses: Vec<_> = report
+        .unverified
+        .into_iter()
+        .map(|message| SldprtLossCode::KernelDialectUnverified.note(message))
+        .collect();
+    losses.extend(storage_disagreements(scan));
     losses.extend(outer_version_loss(scan));
-    for message in cadmpeg_parasolid::push_extras(&mut layers, extra) {
+    for message in report.collisions {
         losses.push(SldprtLossCode::DialectLayerCollision.note(message));
     }
     Ok(LayerClassification {
@@ -351,9 +353,9 @@ fn unread_envelopes(scan: &ContainerScan<'_>) -> Vec<String> {
     sections
 }
 
-/// Report an unchecked identity or a storage-based layout assumption.
-fn dialect_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<LossNote> {
-    if matched.format() == FORMAT && !unread_envelopes.is_empty() {
+/// Report an unchecked document identity or a storage-based layout assumption.
+fn host_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<LossNote> {
+    if !unread_envelopes.is_empty() {
         if let Some(version) = matched
             .declared()
             .get(DECLARED_STORAGE_VERSION)
@@ -367,12 +369,6 @@ fn dialect_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<L
     match matched.admission() {
         Admission::Admitted | Admission::Refused => None,
         Admission::Unverified { .. } | Admission::Residual => {
-            if let Some(message) = cadmpeg_parasolid::unverified_message(matched) {
-                return Some(SldprtLossCode::KernelDialectUnverified.note(message));
-            }
-            if matched.format() != FORMAT {
-                return None;
-            }
             let message = match matched.declared().get(DECLARED_SW_VERSION) {
                 Some(value) => format!("the swSolidWorks swVersion declaration {value:?} does not read as a version \
                  above zero, so no declared identity was verified. The document is read on \

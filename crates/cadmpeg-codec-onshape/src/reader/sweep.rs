@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -304,54 +306,19 @@ fn order_path(
             .copied()
             .map(f64::abs)
             .fold(1.0_f64, f64::max);
-    let close =
-        |a: [f64; 3], b: [f64; 3]| (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]) <= tolerance;
-    let mut vertices: Vec<[f64; 3]> = Vec::new();
-    let mut edges = Vec::new();
-    let mut degree = Vec::new();
-    for pair in ends {
-        let mut edge = [0; 2];
-        for (side, point) in pair.into_iter().enumerate() {
-            let vertex = vertices
-                .iter()
-                .position(|p| close(*p, point))
-                .unwrap_or_else(|| {
-                    vertices.push(point);
-                    degree.push(0);
-                    vertices.len() - 1
-                });
-            edge[side] = vertex;
-            degree[vertex] += 1;
-        }
-        edges.push(edge);
-    }
-    let terminals: Vec<_> = degree
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| **d == 1)
-        .map(|(i, _)| i)
+    let mut joints = PointGrid::<[f64; 3], 3>::new(tolerance);
+    let joints: Vec<_> = ends
+        .into_iter()
+        .map(|pair| pair.map(|point| joints.weld(point)))
         .collect();
-    if degree.iter().any(|d| *d > 2) || !matches!(terminals.len(), 0 | 2) {
-        return Err("the sweep path curves do not form one open or closed chain".into());
-    }
-    let mut vertex = terminals
-        .first()
-        .copied()
-        .or_else(|| edges.first().map(|e| e[0]))
-        .ok_or("the sweep path is empty")?;
-    let mut used = BTreeSet::new();
-    let mut ordered = Vec::new();
-    for _ in 0..edges.len() {
-        let (index, edge) = edges
+    match chains(&joints).as_slice() {
+        [] => Err("the sweep path is empty".into()),
+        [Chain::Open(links) | Chain::Closed(links)] => Ok(links
             .iter()
-            .enumerate()
-            .find(|(i, e)| !used.contains(i) && e.contains(&vertex))
-            .ok_or("the sweep path curves do not form one open or closed chain")?;
-        used.insert(index);
-        ordered.push(entities[index].clone());
-        vertex = if edge[0] == vertex { edge[1] } else { edge[0] };
+            .map(|link| entities[link.curve].clone())
+            .collect()),
+        _ => Err("the sweep path curves do not form one open or closed chain".into()),
     }
-    Ok(ordered)
 }
 
 #[cfg(test)]

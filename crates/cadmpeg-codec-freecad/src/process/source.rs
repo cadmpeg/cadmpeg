@@ -10,6 +10,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
+use crate::design::names::Names;
 use crate::native::{id_key, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
 use crate::placement::placement_matrix_unreported;
 
@@ -50,10 +51,8 @@ pub(super) fn proxy_class(proxy: &PropertyRecord) -> Option<Class<'_>> {
 /// The document's objects, their properties, and the design records made of
 /// them.
 pub(super) struct Graph<'a> {
-    objects: HashMap<&'a str, &'a ObjectRecord>,
-    names: HashMap<&'a str, &'a ObjectRecord>,
-    /// Each object by its label, where no other object has the label.
-    labels: HashMap<&'a str, Option<&'a ObjectRecord>>,
+    pub(super) names: Names<'a>,
+    /// The properties of each object, by the object's id.
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: HashMap<&'a str, &'a EntryRecord<'a>>,
     /// The feature or container of each object, by the object's key.
@@ -68,9 +67,7 @@ impl<'a> Graph<'a> {
         entries: &'a [EntryRecord<'a>],
     ) -> Self {
         let mut graph = Self {
-            objects: HashMap::new(),
-            names: HashMap::new(),
-            labels: HashMap::new(),
+            names: Names::new(objects, properties),
             properties: HashMap::new(),
             entries: entries
                 .iter()
@@ -85,20 +82,6 @@ impl<'a> Graph<'a> {
                 .entry(property.owner.as_str())
                 .or_default()
                 .push(property);
-        }
-        for object in objects {
-            graph.objects.insert(object.id(), object);
-            graph.names.insert(object.name(), object);
-            if let Some(label) = graph
-                .property(object, "Label")
-                .and_then(PropertyRecord::label)
-            {
-                graph
-                    .labels
-                    .entry(label)
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(object));
-            }
         }
         for container in &ir.design.containers {
             graph.design.insert(
@@ -115,29 +98,10 @@ impl<'a> Graph<'a> {
         graph
     }
 
-    pub(super) fn object(&self, id: &str) -> Option<&'a ObjectRecord> {
-        self.objects.get(id).copied()
-    }
-
-    pub(super) fn named(&self, name: &str) -> Option<&'a ObjectRecord> {
-        self.names.get(name).copied()
-    }
-
-    pub(super) fn labelled(&self, label: &str) -> Option<&'a ObjectRecord> {
-        self.labels.get(label).copied().flatten()
-    }
-
     pub(super) fn properties(&self, object: &ObjectRecord) -> &[&'a PropertyRecord] {
         self.properties
             .get(object.id().as_str())
             .map_or(&[], Vec::as_slice)
-    }
-
-    pub(super) fn property(&self, object: &ObjectRecord, name: &str) -> Option<&'a PropertyRecord> {
-        self.properties(object)
-            .iter()
-            .copied()
-            .find(|property| property.name == name)
     }
 
     /// The design feature or container made of the object.
@@ -147,7 +111,7 @@ impl<'a> Graph<'a> {
 
     /// The class of a Python object.
     pub(super) fn class(&self, object: &ObjectRecord) -> Option<Class<'a>> {
-        proxy_class(self.property(object, "Proxy")?)
+        proxy_class(self.names.property(object, "Proxy")?)
     }
 
     /// The class of an object of a CAM type.
@@ -157,7 +121,8 @@ impl<'a> Graph<'a> {
 
     /// The object's label, or its name where it stores no label.
     pub(super) fn label(&self, object: &'a ObjectRecord) -> &'a str {
-        self.property(object, "Label")
+        self.names
+            .property(object, "Label")
             .and_then(PropertyRecord::label)
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| object.name())
@@ -165,12 +130,13 @@ impl<'a> Graph<'a> {
 
     /// The objects that a link property names.
     pub(super) fn links(&self, object: &ObjectRecord, name: &str) -> Vec<&'a ObjectRecord> {
-        self.property(object, name)
+        self.names
+            .property(object, name)
             .into_iter()
             .flat_map(PropertyRecord::links)
             .flatten()
             .filter(|target| target.document().is_none())
-            .filter_map(|target| self.object(target.object()?))
+            .filter_map(|target| self.names.object(target.object()?))
             .collect()
     }
 

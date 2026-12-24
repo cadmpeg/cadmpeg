@@ -5,7 +5,7 @@ use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use cadmpeg_asm::acis_header;
 use cadmpeg_asm::asm_header;
-use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
+use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 use cadmpeg_asm::sat;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -13,25 +13,20 @@ use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::ContainerSummary;
 use std::collections::BTreeMap;
 
-use crate::dialect::{terminator_line, Family, StreamEvidence, TextEvidence};
+use crate::dialect::{RecordStreamStart, StreamEvidence, TextEvidence};
 
 /// The stream encoding a byte prefix selects.
 #[derive(Debug)]
 pub(crate) enum StreamKind {
-    /// `ASM BinaryFile4`/`ASM BinaryFile8` SAB.
-    AsmBinary(BinaryHeader),
-    /// `ACIS BinaryFile` 32-bit SAB.
-    AcisBinary(BinaryHeader),
+    /// An `ASM BinaryFile4`, `ASM BinaryFile8` or `ACIS BinaryFile` SAB.
+    Binary(BinaryHeader),
     /// Text header lines.
     Text,
 }
 
 pub(crate) fn classify(prefix: &[u8]) -> Option<StreamKind> {
-    if let Some(header) = asm_header::parse(prefix) {
-        return Some(StreamKind::AsmBinary(header));
-    }
-    if let Some(header) = acis_header::parse(prefix) {
-        return Some(StreamKind::AcisBinary(header));
+    if let Some(header) = BinaryHeader::parse(prefix) {
+        return Some(StreamKind::Binary(header));
     }
     if looks_like_text_stream(prefix) {
         return Some(StreamKind::Text);
@@ -82,7 +77,7 @@ pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
 
 pub(crate) fn header_attributes(
     header: &KernelHeader,
-    family: Family,
+    family: KernelFamily,
     attributes: &mut BTreeMap<String, String>,
 ) {
     for (key, value) in [
@@ -101,7 +96,7 @@ pub(crate) fn header_attributes(
         ("product_family", header.product_family.as_deref()),
         ("product_version", header.product_version.as_deref()),
         ("save_date", header.save_date.as_deref()),
-        ("kernel_family", Some(family.as_str())),
+        ("kernel_family", Some(family.token())),
     ] {
         if let Some(value) = value {
             attributes.insert(key.to_owned(), value.to_owned());
@@ -125,41 +120,20 @@ pub(crate) fn inspect(
     // Inspect classifies from the same evidence decode would read, so the two
     // report the same `sat:` row and the same admission for the same bytes.
     let (matched, kernel) = match &kind {
-        StreamKind::AsmBinary(header) => {
+        StreamKind::Binary(header) => {
             crate::loss::binary_header_losses(&header.metadata, &mut losses);
-            let stream = crate::dialect::record_stream_start(bytes, Family::Asm, header);
-            header_attributes(&header.metadata, Family::Asm, &mut attributes);
+            header_attributes(&header.metadata, header.family, &mut attributes);
             if header.metadata.has_history_partition() {
                 notes.push(
                     "the stream declares a construction-history partition; decode reads \
                          the solved partition"
-                        .to_string(),
+                        .to_owned(),
                 );
             }
-            let evidence = StreamEvidence::Binary {
-                family: Family::Asm,
+            crate::dialect::layers(&StreamEvidence::Binary {
                 header,
-                stream,
-            };
-            crate::dialect::layers(&evidence)
-        }
-        StreamKind::AcisBinary(header) => {
-            crate::loss::binary_header_losses(&header.metadata, &mut losses);
-            let stream = crate::dialect::record_stream_start(bytes, Family::Acis, header);
-            let evidence = StreamEvidence::Binary {
-                family: Family::Acis,
-                header,
-                stream,
-            };
-            header_attributes(&header.metadata, Family::Acis, &mut attributes);
-            if header.metadata.has_history_partition() {
-                notes.push(
-                    "the stream declares a construction-history partition; decode reads \
-                         the solved partition"
-                        .into(),
-                );
-            }
-            crate::dialect::layers(&evidence)
+                stream: RecordStreamStart::find(bytes, header),
+            })
         }
         StreamKind::Text => {
             // The kernel header is bound here so the evidence can borrow it
@@ -185,13 +159,13 @@ pub(crate) fn inspect(
                             .map(|span| span.start),
                         &mut losses,
                     );
-                    header_attributes(kernel, stream.terminator.into(), &mut attributes);
+                    header_attributes(kernel, stream.terminator, &mut attributes);
                     let scale = match stream.header.units() {
                         sat::TextUnits::Declared(scale) => Some(scale.get().to_string()),
                         sat::TextUnits::Unspecified => None,
                     };
                     let terminator = if stream.has_terminator_line {
-                        Some(terminator_line(stream.terminator).to_string())
+                        Some(stream.terminator.end_record().to_owned())
                     } else {
                         None
                     };
@@ -224,17 +198,15 @@ pub(crate) fn inspect(
         losses.push(loss);
     }
     Ok(ContainerSummary::classified(
-        cadmpeg_core::dialect::DialectLayers::of(matched)
-            .with(kernel)
-            .map_err(|cadmpeg_core::dialect::DuplicateDialectLayer(layer)| {
-                CodecError::malformed(format_args!("SAT repeated dialect layer key: {layer:?}"))
-            })?,
+        cadmpeg_core::dialect::DialectLayers::of(matched).with(kernel)?,
         cadmpeg_ir::ContainerKind::Stream,
         vec![ContainerEntry {
             name: "stream".to_string(),
             role: match kind {
-                StreamKind::AsmBinary(_) => ContainerRole::Brep,
-                StreamKind::AcisBinary(_) => ContainerRole::AcisBinary,
+                StreamKind::Binary(header) => match header.family {
+                    KernelFamily::Asm => ContainerRole::Brep,
+                    KernelFamily::Acis => ContainerRole::AcisBinary,
+                },
                 StreamKind::Text => ContainerRole::BrepText,
             },
             storage: EntryStorage::verbatim(
