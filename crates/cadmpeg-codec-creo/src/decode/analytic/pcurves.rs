@@ -2,17 +2,15 @@
 //! Analytic pcurve carrier transfer and native pcurve helpers.
 
 use crate::vecmath::normalize;
-use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    pcurve::{PcurveGeometry, PcurveNurbs},
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
@@ -28,14 +26,15 @@ use super::super::surfaces::intersection_resolve::{
 use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
-    nurbs_control_extent, nurbs_intrinsic_parameter_range, orient_periodic_conic_edge_carrier,
-    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
-    point_pair_alignments,
+    orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
+    periodic_conic_edge_parameter_range_containing, point_pair_alignments,
 };
 use super::equations::{CarrierEquation, PlaneEquation};
+use super::pcurve_geometry::revolved_curve_pcurve;
 use super::planes::point_on_carrier;
+use super::stored_samples::{chart_point, paired_points, EPS_STORED_SAMPLE};
 use super::vertices::{finite_model_point, model_points_agree, model_points_agree_within};
-use crate::vecmath::dot;
+use crate::vecmath::{dot, points_agree_within};
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -51,7 +50,6 @@ const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
 const EPS_ANGULAR_SAMPLE: f64 = 1.0e-5;
-const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
 const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
 const PCURVE_MISMATCH_SAMPLE_LIMIT: usize = 4;
@@ -347,7 +345,6 @@ fn map_two_chart_endpoint_sets(
     let missing_surface_paths = usize::from(!mapped[0]) + usize::from(!mapped[1]);
     let mut unevaluable_paths = 0;
     let mut mismatch = false;
-    let agreement_tolerance = EPS_STORED_SAMPLE;
     // A sample that leaves the finite range is a mapped sample; it agrees
     // with no sample on the other chart.
     for sample in &pcurve.samples {
@@ -378,7 +375,7 @@ fn map_two_chart_endpoint_sets(
         if let [Some(first), Some(second)] = &points {
             mismatch |= match (first, second) {
                 (Ok(first), Ok(second)) => {
-                    !model_points_agree_within(*first, *second, agreement_tolerance)
+                    !model_points_agree_within(*first, *second, EPS_STORED_SAMPLE)
                 }
                 _ => true,
             };
@@ -1921,15 +1918,10 @@ fn sampled_pcurve_carrier_matches(
     tolerance: f64,
 ) -> Result<SampledCarrierMatch, cadmpeg_core::CodecError> {
     for sample in &samples.samples {
-        let [u, v] = sample[face_index];
-        let Some(point) =
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
-            )?)?
-        else {
+        let Some(point) = chart_point(ctx, surface, sample[face_index])? else {
             return Ok(SampledCarrierMatch::Unevaluable);
         };
-        if !curve_contains_stored_sample(carrier, [[point.x, point.y, point.z]; 2], tolerance) {
+        if !curve_contains_stored_sample(carrier, [point; 2], tolerance) {
             return Ok(SampledCarrierMatch::Disagrees);
         }
     }
@@ -2632,9 +2624,7 @@ pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = surface else {
             continue;
         };
-        if super::pcurve_geometry::surface_of_revolution_parallel_pcurve(surface, geometry)
-            .is_none()
-        {
+        if revolved_curve_pcurve(surface, geometry, 0.0).is_none() {
             continue;
         }
         let origin = <[f64; 3]>::from(cylinder.origin().get());
@@ -2810,40 +2800,19 @@ pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
         return Ok(None);
     }
     let sample = record.samples[record.samples.len() / 2];
-    let mut interior: Option<[f64; 3]> = None;
-    for (face, uv) in record.faces.into_iter().zip(sample) {
-        let Some(surface) = unique_model_surface(surfaces, face) else {
-            return Ok(None);
-        };
-        let geometry_surface = source_carriers.surface_geometry(surface);
-        let Some(point) =
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::surface_point(ctx, geometry_surface, uv[0], uv[1]),
-            )?)?
-        else {
-            return Ok(None);
-        };
-        let point = [point.get().x, point.get().y, point.get().z];
-        if let Some(previous) = interior {
-            let scale = point
-                .into_iter()
-                .chain(previous)
-                .map(f64::abs)
-                .fold(1.0, f64::max);
-            if point
-                .into_iter()
-                .zip(previous)
-                .any(|(a, b)| (a - b).abs() > EPS_STORED_SAMPLE * scale)
-            {
-                return Ok(None);
-            }
-        } else {
-            interior = Some(point);
-        }
-    }
-    let Some(interior) = interior else {
+    let [Some(first), Some(second)] = record
+        .faces
+        .map(|face| unique_model_surface(surfaces, face))
+    else {
         return Ok(None);
     };
+    let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
+    let Some([interior, twin]) = paired_points(ctx, charts, sample)? else {
+        return Ok(None);
+    };
+    if !points_agree_within(interior, twin, EPS_STORED_SAMPLE) {
+        return Ok(None);
+    }
     let Some(candidate) = periodic_conic_edge_parameter_range_containing(
         geometry,
         points,
@@ -2915,207 +2884,6 @@ pub(in crate::decode) fn unique_oriented_native_pcurve(
         }
     }
     Ok(selected)
-}
-
-pub(in crate::decode) fn planar_curve_pcurve(
-    surface: &SurfaceGeometry,
-    geometry: &CurveGeometry,
-    record: &dyn std::fmt::Display,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Option<PcurveGeometry> {
-    (|| -> Option<PcurveGeometry> {
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) = surface else {
-            return None;
-        };
-        let origin = plane_surface.origin().get();
-        let origin = [origin.x, origin.y, origin.z];
-        let normal = unit_length(*plane_surface.frame().axis());
-        let u_axis = unit_length(*plane_surface.frame().reference());
-        (dot(normal, u_axis).abs() <= EPS_ORTHO).then_some(())?;
-        let v_axis = normalize(<[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-        ))?;
-        let project_point = |point: [f64; 3], tolerance: f64| {
-            let relative: [f64; 3] = std::array::from_fn(|index| point[index] - origin[index]);
-            (dot(relative, normal).abs() <= tolerance)
-                .then_some(Point2::new(dot(relative, u_axis), dot(relative, v_axis)))
-        };
-        let project_direction = |direction: [f64; 3]| {
-            let length = dot(direction, direction).sqrt();
-            (length.is_finite()
-                && length > 0.0
-                && dot(direction, normal).abs() <= EPS_ORTHO * length)
-                .then_some(Point2::new(dot(direction, u_axis), dot(direction, v_axis)))
-        };
-        let conic_frame = |center: [f64; 3], frame: &OrthonormalFrame3, scale: f64| {
-            let axis = unit_length(*frame.axis());
-            let x_axis = unit_length(*frame.reference());
-            ((dot(axis, normal).abs() - 1.0).abs() <= EPS_ORTHO
-                && dot(axis, x_axis).abs() <= EPS_ORTHO)
-                .then_some(())?;
-            let y_axis = normalize(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axis)
-                    .cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-            ))?;
-            Some((
-                project_point(center, EPS_AGREE * scale.max(1.0))?,
-                project_direction(x_axis)?,
-                project_direction(y_axis)?,
-            ))
-        };
-
-        match geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-                let origin = line_curve.origin().get();
-                let direction = *line_curve.direction().as_raw();
-                let direction = [direction.x, direction.y, direction.z];
-                Some(PcurveGeometry::Line(
-                    cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        project_point([origin.x, origin.y, origin.z], EPS_AGREE)?,
-                        project_direction(direction)?,
-                    )
-                    .ok()?,
-                ))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-                let center = circle_curve.center().get();
-                let radius = circle_curve.radius().get();
-                let (center, x_axis, y_axis) =
-                    conic_frame([center.x, center.y, center.z], circle_curve.frame(), radius)?;
-                Some(PcurveGeometry::Circle(
-                    cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
-                        center, x_axis, y_axis, radius,
-                    )
-                    .ok()?,
-                ))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-                let center = ellipse_curve.center().get();
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                let (center, x_axis, y_axis) = conic_frame(
-                    [center.x, center.y, center.z],
-                    ellipse_curve.frame(),
-                    major_radius.max(minor_radius),
-                )?;
-                Some(PcurveGeometry::Ellipse(
-                    cadmpeg_ir::geometry::pcurve::EllipsePcurve::try_new(
-                        center,
-                        x_axis,
-                        y_axis,
-                        major_radius,
-                        minor_radius,
-                    )
-                    .ok()?,
-                ))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola_curve)) => {
-                let vertex = parabola_curve.vertex().get();
-                let focal_distance = parabola_curve.focal_distance().get();
-                let (vertex, x_axis, y_axis) = conic_frame(
-                    [vertex.x, vertex.y, vertex.z],
-                    parabola_curve.frame(),
-                    focal_distance,
-                )?;
-                Some(PcurveGeometry::Parabola(
-                    cadmpeg_ir::geometry::pcurve::ParabolaPcurve::try_new(
-                        vertex,
-                        x_axis,
-                        y_axis,
-                        focal_distance,
-                    )
-                    .ok()?,
-                ))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) => {
-                let center = hyperbola_curve.center().get();
-                let major_radius = hyperbola_curve.major_radius().get();
-                let minor_radius = hyperbola_curve.minor_radius().get();
-                let (center, x_axis, y_axis) = conic_frame(
-                    [center.x, center.y, center.z],
-                    hyperbola_curve.frame(),
-                    major_radius.max(minor_radius),
-                )?;
-                Some(PcurveGeometry::Hyperbola(
-                    cadmpeg_ir::geometry::pcurve::HyperbolaPcurve::try_new(
-                        center,
-                        x_axis,
-                        y_axis,
-                        major_radius,
-                        minor_radius,
-                    )
-                    .ok()?,
-                ))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                nurbs_intrinsic_parameter_range(nurbs)?;
-                let tolerance = EPS_AGREE * nurbs_control_extent(nurbs);
-                let poles = match nurbs.pole_rows() {
-                    cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-                        let mut projected = Vec::new();
-                        for point in points {
-                            let point = point.get();
-                            let projected_point =
-                                project_point([point.x, point.y, point.z], tolerance)?;
-                            let Some(projected_point) =
-                                cadmpeg_ir::units::FinitePoint2::new(projected_point)
-                            else {
-                                refusal.note(
-                                    format_args!("creo planar-curve pcurve record for {record}"),
-                                    &cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                                        "control_points contains a non-finite point".to_owned(),
-                                    ),
-                                );
-                                return None;
-                            };
-                            projected.push(projected_point);
-                        }
-                        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial {
-                            points: projected,
-                        }
-                    }
-                    cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                        let mut projected = Vec::new();
-                        for pole in points {
-                            let point = pole.point.get();
-                            let projected_point =
-                                project_point([point.x, point.y, point.z], tolerance)?;
-                            let Some(projected_point) =
-                                cadmpeg_ir::units::FinitePoint2::new(projected_point)
-                            else {
-                                refusal.note(
-                                    format_args!("creo planar-curve pcurve record for {record}"),
-                                    &cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                                        "control_points contains a non-finite point".to_owned(),
-                                    ),
-                                );
-                                return None;
-                            };
-                            projected.push(cadmpeg_ir::geometry::pcurve::WeightedPole2 {
-                                point: projected_point,
-                                weight: pole.weight,
-                            });
-                        }
-                        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational {
-                            points: projected,
-                        }
-                    }
-                };
-                let knots = nurbs.knots().clone();
-                match PcurveNurbs::new(nurbs.degree(), knots, poles, nurbs.periodic()) {
-                    Ok(nurbs) => Some(PcurveGeometry::Nurbs { nurbs }),
-                    Err(error) => {
-                        refusal.note(
-                            format_args!("creo planar-curve pcurve record for {record}"),
-                            &error,
-                        );
-                        None
-                    }
-                }
-            }
-            _ => None,
-        }
-    })()
 }
 
 #[cfg(test)]

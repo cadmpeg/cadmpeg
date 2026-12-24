@@ -114,50 +114,50 @@ impl StateCounterMap {
 
     /// Decode the contiguous operation-state counter-map suffix of a bounded area.
     ///
-    /// The map is selected by the longest run of complete `05, row_kind, index,
-    /// state, state, 4e` rows whose remaining bounded tail is small enough to be
-    /// an area footer. This end anchor prevents a syntactically valid short lane in
-    /// an operation payload from becoming a state map.
+    /// The map is the longest run of complete `05, row_kind, index, state,
+    /// state, 4e` rows whose remaining bounded tail is small enough to be an
+    /// area footer, and the earliest of equal runs. This end anchor prevents a
+    /// syntactically valid short lane in an operation payload from becoming a
+    /// state map.
     pub(super) fn read(bytes: &[u8], base_offset: usize) -> Option<Self> {
         // resource-cap: MAX_COUNTER_TAIL_BYTES = 1
         const MAX_COUNTER_TAIL_BYTES: usize = 64;
 
-        let mut best: Option<(usize, usize, usize)> = None;
-        let mut run_start = 0;
-        let mut run_end = 0;
-        let mut run_len = 0;
-        for at in bytes
-            .len()
-            .checked_sub(2)
-            .into_iter()
-            .flat_map(|last| 0..last)
-        {
-            if bytes.get(at) != Some(&0x05) || !matches!(bytes.get(at + 1), Some(0x01 | 0x02)) {
-                continue;
-            }
-            let Some(row) = StateCounter::read(bytes, at, base_offset) else {
+        /// The bytes of a row with the widest object token.
+        const WIDEST_ROW: usize = 8;
+
+        /// The contiguous rows from one byte on.
+        #[derive(Clone, Copy)]
+        struct Run {
+            rows: usize,
+            end: usize,
+        }
+
+        // Any byte can be a state, so a row can hold the shape of another row:
+        // each start has its own run. A slot keeps the run of a start until no
+        // row can end there.
+        let mut runs = [None::<Run>; WIDEST_ROW + 1];
+        let mut best: Option<(usize, Run)> = None;
+        for at in (0..bytes.len()).rev() {
+            let run = StateCounter::read(bytes, at, base_offset).map(|row| {
+                let end = at + row.byte_len();
+                runs[end % runs.len()].map_or(Run { rows: 1, end }, |next| Run {
+                    rows: next.rows + 1,
+                    end: next.end,
+                })
+            });
+            runs[at % runs.len()] = run;
+            let Some(run) = run else {
                 continue;
             };
-            let row_end = at.checked_add(row.byte_len())?;
-            if at == run_end {
-                run_end = row_end;
-                run_len += 1;
-            } else {
-                run_start = at;
-                run_end = row_end;
-                run_len = 1;
-            }
-            if run_len >= 2
-                && bytes
-                    .len()
-                    .checked_sub(run_end)
-                    .is_some_and(|tail| tail <= MAX_COUNTER_TAIL_BYTES)
-                && best.is_none_or(|(_, _, current_len)| run_len > current_len)
+            if run.rows >= 2
+                && bytes.len() - run.end <= MAX_COUNTER_TAIL_BYTES
+                && best.is_none_or(|(_, longest)| run.rows >= longest.rows)
             {
-                best = Some((run_start, run_end, run_len));
+                best = Some((at, run));
             }
         }
-        let (start, end, _) = best?;
+        let (start, Run { end, .. }) = best?;
         let first = StateCounter::read(bytes, start, base_offset)?;
         let second_at = start.checked_add(first.byte_len())?;
         let second = StateCounter::read(bytes, second_at, base_offset)?;
@@ -207,6 +207,45 @@ mod tests {
         assert_eq!(rows[1].introduced(), 0x2a);
         assert_eq!(rows[1].modified(), 0x2b);
         assert_eq!(rows[2].object().raw().len(), 1);
+    }
+
+    #[test]
+    fn a_row_shape_inside_a_row_does_not_break_the_counter_map() {
+        let rows = |bytes: &[u8]| {
+            crate::om::state_counter::StateCounterMap::read(bytes, 0)
+                .expect("counter-map suffix")
+                .into_rows()
+                .map(|row| {
+                    (
+                        row.offset(),
+                        row.object().value(),
+                        row.introduced(),
+                        row.modified(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // The states 05 01 and the first two bytes of the next row have the
+        // shape of a row for the object 4e.
+        assert_eq!(
+            rows(&[
+                0x05, 0x01, 0x4d, 0x05, 0x01, 0x4e, 0x05, 0x01, 0x4e, 0x01, 0x01, 0x4e, 0x05, 0x01,
+                0x4f, 0x01, 0x01, 0x4e,
+            ]),
+            [(0, 0x4d, 5, 1), (6, 0x4e, 1, 1), (12, 0x4f, 1, 1)]
+        );
+        // The same with word tokens, and with the shape in a middle row.
+        assert_eq!(
+            rows(&[
+                0x05, 0x02, 0x90, 0x4e, 0x04, 0x01, 0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x05, 0x01,
+                0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x06, 0x01, 0x90, 0x4e,
+            ]),
+            [
+                (0, 0x4e04, 1, 0x90),
+                (8, 0x4e05, 1, 0x90),
+                (16, 0x4e06, 1, 0x90)
+            ]
+        );
     }
 
     #[test]

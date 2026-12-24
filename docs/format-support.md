@@ -795,9 +795,9 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
-| `xt:kernel.schema-base-unestablished` | Text stream stops at a schema base with no established field lists. |
+| `xt:kernel.schema-base-unestablished` | Text or bare-binary stream stops at a schema base with no established field lists. |
 | `xt:kernel.text-reading-assumed` | Text stream token read with an assumed encoding. |
-| `xt:source.bare-stream-unframed` | `FORMAT=binary` bare-binary node sequence stops converting to neutral-binary at the failing byte; nodes not transferred. |
+| `xt:source.bare-stream-unframed` | Bare-binary stream stops before its terminator; nodes from the failing byte on not transferred. |
 | `xt:source.text-stream-stopped` | Text stream stops before its terminator. |
 
 ### Write and round trip
@@ -836,7 +836,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.body-kind-restated` | Solid downgraded to sheet after losing a face, or mesh body kind changed between solid and sheet. |
 | `xt:writer.body-omitted` | Body with no remaining faces or no regions/meshes omitted. |
 | `xt:writer.open-mesh-assumed` | Open or non-manifold mesh written as a loopless `MESH` face. |
-| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels) omitted. |
+| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels, colors) omitted. |
 | `xt:writer.tessellation-omitted` | Tessellation with no `MESH` representation (such as a B-rep tessellation) omitted. |
 | `xt:writer.names-omitted` | Occurrence, definition, body, and face names omitted. |
 | `xt:writer.prototype-reference-omitted` | External or unresolved prototype written as an `INSTANCE` of a shared empty `ASSEMBLY`. |
