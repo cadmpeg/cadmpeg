@@ -37,6 +37,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -2776,22 +2777,8 @@ fn sampled_piece(
     }) {
         return None;
     }
-    let center = circumcenter(start, middle, end)?;
-    let radius = distance(center, start);
-    (radius > tolerance).then(|| arc_through(center, radius, start, middle, end))
-}
-
-/// The center of the circle through three points; `None` when they are
-/// collinear.
-fn circumcenter(a: Point2, b: Point2, c: Point2) -> Option<Point2> {
-    let (bu, bv, cu, cv) = (b.u - a.u, b.v - a.v, c.u - a.u, c.v - a.v);
-    let d = 2.0 * (bu * cv - bv * cu);
-    if d.abs() <= f64::EPSILON * (bu.hypot(bv) * cu.hypot(cv)).max(f64::MIN_POSITIVE) {
-        return None;
-    }
-    let (b2, c2) = (bu * bu + bv * bv, cu * cu + cv * cv);
-    let center = Point2::new(a.u + (cv * b2 - bv * c2) / d, a.v + (bu * c2 - cu * b2) / d);
-    (center.u.is_finite() && center.v.is_finite()).then_some(center)
+    let (center, radius) = circle::through(start, middle, end)?;
+    (radius > tolerance).then(|| arc_through(center.get(), radius, start, middle, end))
 }
 
 /// The whole circle about `center` from the angle of `start`.

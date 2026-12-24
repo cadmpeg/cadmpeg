@@ -613,7 +613,7 @@ fn finish_decode(
         display_stream = None;
     }
     if let Some(stream) = display_stream {
-        if crate::surfacic_mesh::attach(ctx, tables, stream, &mut ir, &mut report)? {
+        if crate::surfacic_mesh::attach(tables, stream, &mut ir, &mut report) {
             tables_unread = false;
         }
     }

@@ -1175,18 +1175,16 @@ fn surface_distance(
     let Some(solved) = surface.solved() else {
         return Ok(None);
     };
-    let parameters = match solved {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            crate::eval::nurbs_surface_closest_parameter_with_budget(
-                ctx,
-                nurbs,
-                point,
-                None,
-                &WorkBudget::new(SURFACE_PROJECTION_WORK),
-            )?
-        }
-        _ => crate::eval::analytic_surface_parameters_solved(solved, point),
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
+        return Ok(solved.signed_distance(point).map(f64::abs));
     };
+    let parameters = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        ctx,
+        nurbs,
+        point,
+        None,
+        &WorkBudget::new(SURFACE_PROJECTION_WORK),
+    )?;
     let Some(parameters) = parameters else {
         return Ok(None);
     };

@@ -2408,7 +2408,6 @@ fn exact_projection_or_offset(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
 ) -> Option<SolvedCurveGeometry> {
-    use crate::eval::projected_curve::project;
     use crate::geometry::analytic::LineCurve;
     match definition {
         ProceduralCurveDefinition::Projection(payload) => {
@@ -2436,7 +2435,9 @@ fn exact_projection_or_offset(
                 SolvedCurveGeometry::Nurbs(nurbs) => {
                     let mut result = nurbs.clone();
                     result
-                        .try_map_control_points(|_, point| project(surface, point.get()).ok_or(()))
+                        .try_map_control_points(|_, point| {
+                            surface.nearest_point(point.get()).ok_or(())
+                        })
                         .ok()?;
                     Some(SolvedCurveGeometry::Nurbs(result))
                 }
@@ -2455,9 +2456,8 @@ fn exact_projection_or_offset(
                     ellipse.minor_radius().get(),
                 ),
                 SolvedCurveGeometry::Line(line) => {
-                    let origin = project(surface, line.origin().get())?;
-                    let end = project(
-                        surface,
+                    let origin = surface.nearest_point(line.origin().get())?;
+                    let end = surface.nearest_point(
                         line.origin()
                             .get()
                             .translated(*line.direction().as_raw(), 1.0),
@@ -2468,13 +2468,13 @@ fn exact_projection_or_offset(
                         return Some(SolvedCurveGeometry::Line(line));
                     }
                     let points = range.map(|t| {
-                        project(
-                            surface,
-                            line.origin()
-                                .get()
-                                .translated(*line.direction().as_raw(), t),
-                        )
-                        .map(crate::units::FinitePoint3::get)
+                        surface
+                            .nearest_point(
+                                line.origin()
+                                    .get()
+                                    .translated(*line.direction().as_raw(), t),
+                            )
+                            .map(crate::units::FinitePoint3::get)
                     });
                     let [Some(first), Some(last)] = points else {
                         return None;

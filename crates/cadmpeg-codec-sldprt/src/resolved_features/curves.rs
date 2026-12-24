@@ -26,6 +26,7 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
+use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
@@ -1351,29 +1352,11 @@ pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<
     };
     for (second_index, second) in rest.iter().enumerate() {
         for third in &rest[second_index + 1..] {
-            let determinant = 2.0
-                * (first.u * (second.v - third.v)
-                    + second.u * (third.v - first.v)
-                    + third.u * (first.v - second.v));
-            if !determinant.is_finite() || determinant.abs() <= tolerance * tolerance {
+            let Some((center, radius)) = circle::through(*first, *second, *third) else {
                 continue;
-            }
-            let first_norm = first.u * first.u + first.v * first.v;
-            let second_norm = second.u * second.u + second.v * second.v;
-            let third_norm = third.u * third.u + third.v * third.v;
-            let center = Point2::new(
-                (first_norm * (second.v - third.v)
-                    + second_norm * (third.v - first.v)
-                    + third_norm * (first.v - second.v))
-                    / determinant,
-                (first_norm * (third.u - second.u)
-                    + second_norm * (first.u - third.u)
-                    + third_norm * (second.u - first.u))
-                    / determinant,
-            );
-            let radius = (first.u - center.u).hypot(first.v - center.v);
-            if radius.is_finite()
-                && radius > tolerance
+            };
+            let center = center.get();
+            if radius > tolerance
                 && points.iter().all(|point| {
                     same_dimension_length((point.u - center.u).hypot(point.v - center.v), radius)
                 })

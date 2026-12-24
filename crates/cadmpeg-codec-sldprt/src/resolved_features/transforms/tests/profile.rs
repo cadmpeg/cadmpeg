@@ -954,6 +954,16 @@ fn marker_circle_fit_requires_one_circle_through_every_endpoint() {
 }
 
 #[test]
+fn marker_circle_fit_reads_a_small_circle_far_from_the_origin() {
+    let center = Point2::new(1000.0, 700.0);
+    let points = [0.2_f64, 1.1, 2.9, 4.0]
+        .map(|angle| Point2::new(center.u + 0.01 * angle.cos(), center.v + 0.01 * angle.sin()));
+    let (found, radius) = fitted_marker_circle(&points, 1e-9).expect("circle");
+    assert!((found.u - center.u).hypot(found.v - center.v) <= 1e-10);
+    assert!((radius - 0.01).abs() <= 1e-10);
+}
+
+#[test]
 fn connected_marker_arcs_use_their_shared_endpoint_circle() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, position| {
