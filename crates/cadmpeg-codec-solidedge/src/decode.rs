@@ -16,7 +16,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
     assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, partition,
-    parts_lite, settings, sheet_metal,
+    parts_lite, settings, sheet_metal, variables,
 };
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_parasolid::precision;
@@ -232,6 +232,14 @@ pub(crate) fn decode(
                     cluster,
                     &definition,
                     &stored_bodies,
+                    &mut ir,
+                    &mut body.losses,
+                )?;
+                variables::project(
+                    ctx,
+                    &member,
+                    cluster,
+                    &definition,
                     &mut ir,
                     &mut body.losses,
                 )?;

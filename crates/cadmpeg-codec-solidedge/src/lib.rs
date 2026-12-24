@@ -45,6 +45,7 @@ mod sketches;
 mod sp_curve;
 mod sweeps;
 mod trace;
+mod variables;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;

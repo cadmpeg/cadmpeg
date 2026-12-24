@@ -555,3 +555,32 @@ with a draft angle. Save an intersection curve between selected faces of two
 surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
+
+### DR-9941. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
+
+**Question.** What layout does an older `Name Manager object` use? What do the
+remaining `CLSID_JDim` kind bytes, non-zero tail words, driving/driven flags,
+and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
+formula mean?
+
+**Known.** Section 16 of [solidedge.md](solidedge.md) describes the
+`Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
+and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
+implementation` (`0E` expressions and `0M` links). An older `Name Manager
+object` form uses a different header/entry framing without the owner-tag
+word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte
+`9`, a non-zero `f64` inside the 52-byte tail word-`2` block, or an older
+body without the `0x01 0x00` tail marker. A `1E`-prefixed relation text with
+no input ports (`%>i`) carries no neutral translation and emits
+`parameters.expression-unread`. Finite-depth `tag == 2, (2, 3)` parameters
+bind to `Extrude::span`; revolve angles, fillet radii, chamfer distances,
+hole dimensions, thin-wall thicknesses, and scale-body factors keep literal
+values on their feature operations while emitting their named parameters
+with feature ownership.
+
+**Need.** Save a part in an early release with one named variable and one
+driven formula. Save a part with a radial/diameter dimension and change only
+driving vs driven state and diameter vs radius display. Save a part with a
+constant `1E`-prefixed relation, a revolve angle, a fillet radius, and a
+chamfer distance bound to named variables, and compare the `Name Manager
+object`, `CLSID_JDim` header and tail bytes, and relation texts.

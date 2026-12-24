@@ -3711,3 +3711,84 @@ as native options. Each one that does not read adds
 `sheet-metal.corner-field-unread`.
 
 Lengths are metres.
+
+## 16. Document variables and formulas
+
+### 16.1 Name table
+
+Cluster 0 stores the document variable table in a `Name Manager object`
+(or `CLSID_JNameMgr`), distinct from the view-name manager
+(`CLSID_JNameManager`). After its 8-byte object frame it holds a `u32` entry
+count `N`, followed by `N` entries with no padding:
+
+| Field | Type |
+| --- | --- |
+| object identifier | `u32` |
+| name code-unit count `c` | `u32` |
+| variable name | `c` UTF-16LE code units |
+| owner tag | `u32` (`0`, `1`, `2`, or `3`) |
+| owner payload | depends on owner tag |
+
+The owner payload layout is:
+
+| Owner tag | Layout |
+| ---: | --- |
+| 0 | `u8` flag |
+| 1 | `u32` group, `u32` slot, `u8` flag |
+| 2 | `u32` ref count `r`, `r` × `u32` owner ids, `u32` `x`, `u32` `y`, `u8` flag |
+| 3 | `u32` ref count `r1`, `r1` × `u32` owner ids, `u32` sub count `r2`, `r2` × `u32` sub ids, `u32` `z`, `u8` flag |
+
+Owner-tag `1` groups are: `2` (flat-pattern cut sizes), `3`
+(physical-property density and accuracy), `4` (sheet-metal rule variables),
+`5` (weld-bead density), `7` (mass and inertia properties), and `8`
+(material thermal and mechanical properties). Owner tags `2` and `3` name the
+owning feature object in `refs[0]`. For `JMProtrusionFunction` and
+`JMCutoutFunction`, tag `2` with `(x, y) = (2, 3)` names the finite-depth
+parameter object stored at the §6.1 depth slot (shifted by `k` × 20 bytes
+for multi-profile runs).
+
+### 16.2 Variable value objects
+
+A named variable entry points to a `Double Value Object`
+(`CLSID_JDoubleValue`) or a `CLSID_JDim` (`JDim Object`).
+
+A `Double Value Object` stores its `f64` value in SI units at object offset
+`8`, a `u16` unit code at offset `16`, and a `u16` flag word at offset `18`.
+Unit codes are `1` length (m), `2` angle (rad), `3` mass (kg), `13` area
+(m²), `15` thermal expansion coefficient, `16` density (kg/m³), `27`
+pressure/stress, `30` specific heat, `43` moment of inertia, `53` thermal
+conductivity, `56` volume (m³), and `58` dimensionless. Flag bit `0x0100`
+marks an underscore-suffixed shadow copy when listed under owner tag `0`;
+flag bit `0x0200` marks a numeric sheet-metal quantity inside owner group
+`4`.
+
+A `CLSID_JDim` object stores a `u8` dimension kind at object offset `8`:
+`1` (linear), `2` (radius), `4` (radial/diameter), and `5` (circle diameter)
+are lengths in metres; `3` and `7` are angles in radians. When a §7.1
+header value is absent, the trailing record stores the `f64` value
+immediately before `0x01 0x00 <kind: 0x01|0x0F> <string_flags>`, followed by
+counted UTF-16LE strings for each set bit in order `0x10`, `0x04`, `0x02`,
+`0x01`, `0x08` (bit `0x10` is a comment string) and a zero-filled tail
+starting with a `u32` word in `0..=3`. When both header and tail carry a
+value, the §7.1 header value is authoritative.
+
+### 16.3 Relation formulas
+
+An `Assoc subsystem Standard Relation implementation` object encodes a
+directed relation between cluster-0 objects. After its header and class
+identifiers it holds a `u32` byte count and ASCII port signature starting
+with `%>` (for example `%>i%<i%<i\0`), a `u32` word, a `u16` word, a `u32`
+port count `P`, `P` port records of 28 bytes (each storing a `u16` port flag
+at offset `6` — `0x4000` for output port `0`, `0x8000` for input ports `1..`
+— and a `u32` object identifier at offset `8`), and a `u32` UTF-16LE
+code-unit count followed by the formula text.
+
+Formula texts prefixed with `0E` are variable expressions whose `$1`, `$2`,
+... tokens refer to input ports `1`, `2`, ... (an optional `=` follows
+`0E`). Texts prefixed with `0M` link synchronous or embassy objects outside
+variable equations.
+
+The decoder emits named entries from the `Name Manager object` and omits
+owner-tag `1` groups `3`, `5`, `7`, and `8`, owner-tag `0` `Double Value
+Object` shadow copies (flag `0x0100`), group-`4` dimensionless option codes
+without flag `0x0200`, and unnamed `Double Value Object` records.

@@ -53,6 +53,9 @@ pub(crate) enum SolidEdgeLossCode {
     SettingsNotTransferred,
     UnitCodeUnknown,
     UnitNotNeutral,
+    ParametersUnread,
+    ParameterValueUnread,
+    ParameterExpressionUnread,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -354,6 +357,15 @@ impl SolidEdgeLossCode {
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
             Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),
+            Self::ParametersUnread => ("parameters.unread", LossTaxonomy::MetadataNotTransferred),
+            Self::ParameterValueUnread => (
+                "parameters.value-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::ParameterExpressionUnread => (
+                "parameters.expression-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
