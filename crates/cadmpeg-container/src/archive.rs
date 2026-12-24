@@ -659,6 +659,22 @@ fn preflight_central_directory(
     }
 }
 
+/// The offsets in `tail`, the last bytes of a ZIP, of the end records whose
+/// comment ends the ZIP, last first.
+fn terminal_end_records(tail: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    use crate::layout::end_record;
+    tail.windows(4)
+        .enumerate()
+        .rev()
+        .filter(|(end, signature)| {
+            *signature == b"PK\x05\x06"
+                && View::u16_le_at(tail, end + end_record::COMMENT_LENGTH).is_some_and(|comment| {
+                    end.checked_add(end_record::LEN + usize::from(comment)) == Some(tail.len())
+                })
+        })
+        .map(|(end, _)| end)
+}
+
 fn directory_admission(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -668,18 +684,8 @@ fn directory_admission(
     // An end record occupies 22 bytes plus a u16-sized comment.
     // Keep absolute offsets for ZIP64 locator and directory validation.
     let start = bytes.len() - bytes.len().min(22 + usize::from(u16::MAX));
-    let candidates = bytes[start..]
-        .windows(4)
-        .enumerate()
-        .rev()
-        .map(|(offset, signature)| (start + offset, signature))
-        .filter(|(end, signature)| {
-            *signature == b"PK\x05\x06"
-                && View::u16_le_at(bytes, end + 20).is_some_and(|comment| {
-                    end.checked_add(22 + usize::from(comment)) == Some(bytes.len())
-                })
-        })
-        .map(|(end, _)| end)
+    let candidates = terminal_end_records(&bytes[start..])
+        .map(|offset| start + offset)
         .collect::<Vec<_>>();
     let mut search = DirectorySearch {
         zip64_records: probe::Zip64Records::new(

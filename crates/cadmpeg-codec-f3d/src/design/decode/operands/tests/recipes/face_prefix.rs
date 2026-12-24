@@ -122,3 +122,73 @@ fn a_face_recipe_program_ends_at_the_end_of_the_stream() {
     )
     .is_none());
 }
+
+#[test]
+fn topology_operand_ids_repeat_the_scope_of_an_escaped_stream() {
+    let stream = crate::ids::native_scope("Fusion Asset: 100%[Active]/Design1/BulkStream.dat");
+    let indexed = |name: &str, kind, program: &[i32]| {
+        let mut bytes = Vec::new();
+        for index in [700, 700, 701, 702, 703] {
+            indexed_header(&mut bytes, *b"317", index);
+        }
+        bytes.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        let name_at = bytes.len();
+        bytes.extend_from_slice(name.as_bytes());
+        for word in program {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        indexed_header(&mut bytes, *b"325", 704);
+        let recipe = ConstructionRecipe {
+            id: format!("{stream}:construction-recipe#{name_at}"),
+            byte_offset: u64::try_from(name_at).unwrap(),
+            kind,
+            design: None,
+            recipe_index: 0,
+            record_index: None,
+        };
+        (bytes, recipe)
+    };
+    let header = DesignRecordHeader {
+        id: format!("{stream}:design-record-header#0"),
+        byte_offset: 0,
+        class_tag: "317".to_owned().try_into().unwrap(),
+        record_index: 700,
+    };
+    let scope = |kind| {
+        DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#60"), kind, 60)
+    };
+
+    let (bytes, recipe) = indexed(
+        "bounded_face_recipe_data",
+        ConstructionRecipeKind::BoundedFace,
+        &[0, -1],
+    );
+    let face = super::parse_face_operand(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        &scope(DesignFeatureKind::OffsetFaces),
+        (0, None),
+        None,
+        &header,
+        &[recipe],
+    )
+    .expect("a face operand");
+    assert_eq!(face.id, format!("{stream}:design-face-operand#0"));
+
+    let (bytes, recipe) = indexed(
+        "edge_recipe_data",
+        ConstructionRecipeKind::Edge,
+        &[-1, -1, 2, 0, -1, 1, -1, 7],
+    );
+    let edge = super::parse_edge_operand(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        &scope(DesignFeatureKind::Fillet),
+        0,
+        &header,
+        &[recipe],
+        None,
+    )
+    .expect("an edge operand");
+    assert_eq!(edge.id, format!("{stream}:design-edge-operand#0"));
+}

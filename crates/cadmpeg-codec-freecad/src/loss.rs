@@ -30,6 +30,8 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     /// A synthesized document omits a record or a record field.
     WriterRecordOmitted,
+    /// The written document holds the evaluated bodies and no design history.
+    WriterHistoryOmitted,
     /// A closed conic edge has no stated parameter interval.
     WriterIntervalAssumed,
     /// A sketch with unread support uses the origin XY plane.
@@ -242,6 +244,7 @@ impl FreecadLossCode {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
@@ -362,6 +365,7 @@ impl FreecadLossCode {
             | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
+            | Self::WriterHistoryOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
             | Self::DrawingViewAxisNotTransferred
@@ -442,6 +446,7 @@ impl FreecadLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
+            Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
@@ -574,6 +579,7 @@ mod tests {
             [
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
+                "writer.history-omitted",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
                 "drawing.view-axis-not-transferred",
