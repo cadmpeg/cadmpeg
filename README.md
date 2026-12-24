@@ -132,7 +132,7 @@ Build and run the fast test suite from the repository root:
 
 ```sh
 cargo build --workspace
-cargo test-fast
+cargo test-workspace
 ```
 
 Run an end-to-end smoke test:
