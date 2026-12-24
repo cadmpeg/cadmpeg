@@ -49,27 +49,15 @@ pub(super) fn creations(
                 .or_insert(Some(carrier));
         }
     }
-    let sourced = crate::design::components::paths::sourced_instances(
-        &records.design_component_occurrences,
-        places.occurrences,
-        &places.parents,
-    );
-    let mut occurrences = HashMap::<_, Vec<_>>::new();
+    let mut occurrences = HashMap::new();
     for occurrence in places.occurrences {
         if let Some(native) = occurrence.native_ref.as_ref() {
             occurrences
                 .entry(native.as_str())
-                .or_default()
-                .push(occurrence);
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(occurrence));
         }
     }
-    let occurrences = occurrences
-        .into_iter()
-        .map(|(native, found)| {
-            let one = crate::xref::unique_instance(found.into_iter(), &sourced);
-            (native, one)
-        })
-        .collect::<HashMap<_, _>>();
     let mut groups = HashMap::new();
     for group in &records.design_new_components {
         if let Some(stream) = native_stream(&group.id) {

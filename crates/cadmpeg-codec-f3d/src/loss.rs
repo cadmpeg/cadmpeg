@@ -235,10 +235,11 @@ pub(crate) enum F3dLossCode {
     /// A local occurrence takes the instance name of its carrier frame
     /// as its occurrence name; the role of that name is assumed.
     LocalOccurrenceInstanceNameAssumed,
-    /// A fixed local occurrence frame with a source reference competes with
-    /// frames of other forms for an occurrence key, a role or an instance,
-    /// closes an owner cycle, or stands in the occurrence chain of a component
-    /// path. The other frames and the path are assumed to hold.
+    /// A fixed local occurrence frame with a source reference states the
+    /// occurrence key or places a component of a frame of another form, places
+    /// the owner of a posed external occurrence, or stands in the occurrence
+    /// chain of a component path. The other frame, the pose and the path are
+    /// assumed to hold.
     LocalOccurrenceCarrierAssumed,
     /// Fixed local occurrence frames are assumed to store a source reference
     /// before their repeated component reference.

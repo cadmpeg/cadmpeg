@@ -56,6 +56,7 @@ pub(crate) fn project_occurrences(
             .or_default()
             .push(&occurrence.id);
     }
+    let other_forms = superseded::placed_by_other_forms(sources);
     let mut projection = crate::xref::ExternalOccurrenceProjection {
         definitions: Vec::new(),
         occurrences: Vec::new(),
@@ -156,26 +157,37 @@ pub(crate) fn project_occurrences(
         let parents = instances
             .get(&(source.stream.as_str(), owner.target))
             .filter(|_| unique);
-        let Some(parents) = parents else {
-            let pose = selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses);
+        let assumed = parents.is_some()
+            && other_forms
+                .as_ref()
+                .is_some_and(|placed| !placed.contains(&(source.stream.as_str(), owner.target)));
+        let pose = if parents.is_none() || assumed {
+            selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses)
+        } else {
+            None
+        };
+        let Some(parents) = parents.filter(|_| pose.is_none()) else {
             if let Some(pose) = pose {
                 if reference.current_pose.is_some() && chain_poses(reference).next().is_some() {
                     native_poses += 1;
                 }
-                projection.losses.push(F3dLossCode::XrefOwnerUnresolved.note(format!(
-                    "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
-                    source.carrier_record_index, source.stream, owner.target
-                )));
+                projection.losses.push(if assumed {
+                    F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                        "external occurrence carrier {} in {}: only fixed local component-occurrence frames with a source reference place local owner {}; the decoded world carrier is assumed to hold, and it places the occurrence at the document root",
+                        source.carrier_record_index, source.stream, owner.target
+                    ))
+                } else {
+                    F3dLossCode::XrefOwnerUnresolved.note(format!(
+                        "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
+                        source.carrier_record_index, source.stream, owner.target
+                    ))
+                });
                 let occurrence = place_at(occurrence, Some(pose), &mut current_poses)?;
                 projection.placements.push((occurrence.id.clone(), None));
                 projection.occurrences.push(occurrence);
-            } else if let Some(owner_world) = crate::design::components::owners::placement(
-                sources,
-                &source.stream,
-                owner.target,
-                source.carrier_record_index,
-                &mut projection.losses,
-            ) {
+            } else if let Some(owner_world) =
+                crate::design::components::owners::placement(sources, &source.stream, owner.target)
+            {
                 let mut occurrence = occurrence;
                 occurrence.transform = Some(
                     owner_world

@@ -133,63 +133,6 @@ fn instance(carriers: &[DesignComponentOccurrence], chain: &[u32]) -> Occurrence
     id
 }
 
-/// Two modules hold one leaf. A frame with a source reference that places one of
-/// them leaves the leaf of the other one what a path, a copy and a native
-/// record name; two frames of one form leave none.
-#[test]
-fn a_sourced_frame_takes_no_instance_from_another_frame_form() {
-    use super::super::paths::LocalOccurrencePaths;
-    use crate::xref::unique_instance;
-    let (mut carriers, components) = fixture(2);
-    let rows = pose(EYE, [2.0, 3.0, 4.0]);
-    let path = path(
-        900,
-        &[(159, Kind::Component), (600, Kind::Occurrence)],
-        rows,
-    );
-    let read = |carriers: &[DesignComponentOccurrence]| {
-        let projection = project(carriers, &components, std::slice::from_ref(&path));
-        let id = instance(carriers, &[100, 500, 600]);
-        let posed = world(&projection, &id);
-        let assumed = has(&projection, F3dLossCode::LocalOccurrenceCarrierAssumed);
-        let mut expanded = cadmpeg_ir::CadIr::empty().model;
-        crate::tree::assemble(&mut expanded, projection.into(), None);
-        let paths = LocalOccurrencePaths::new(
-            carriers,
-            &[],
-            &expanded.product_definitions,
-            &expanded.occurrences,
-            &[],
-        );
-        let leaf = by_record(carriers, 600);
-        let named = crate::record_ids::neutral_component_occurrence_id(&leaf.occurrence_guid);
-        let copied = paths.expanded(STREAM, &named);
-        let native = unique_instance(
-            expanded.occurrences.iter().filter(|occurrence| {
-                occurrence
-                    .native_ref
-                    .as_ref()
-                    .is_some_and(|native| native.as_str() == leaf.id)
-            }),
-            paths.sourced(),
-        )
-        .map(|occurrence| occurrence.id.clone());
-        (posed, assumed, copied, native, id)
-    };
-    let (_, assumed, copied, native, _) = read(&carriers);
-    assert!(!assumed);
-    assert_eq!((copied, native), (None, None));
-
-    let source = std::num::NonZeroU64::new(90).unwrap();
-    let second = carriers.pop().unwrap();
-    assert_eq!(second.record_index, 400);
-    carriers.push(second.with_source_record(source).unwrap());
-    let (posed, assumed, copied, native, id) = read(&carriers);
-    assert_close(posed, millimetres(rows));
-    assert!(assumed);
-    assert_eq!((copied, native), (Some(id.clone()), Some(id)));
-}
-
 /// The world placement of the projected instance `id`: its placement under
 /// each instance it sits in, outermost first.
 fn world(projection: &super::super::LocalComponentProjection, id: &OccurrenceId) -> [[f64; 4]; 4] {

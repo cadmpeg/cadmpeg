@@ -1469,7 +1469,6 @@ fn decode_header_chunk(
                 records,
                 &scope,
                 component_occurrences,
-                losses,
             )?;
             if let scope::DesignScopePayloadMut::CopyPaste(slot) = scope.payload_mut() {
                 *slot = construction;
@@ -1487,7 +1486,7 @@ fn decode_header_chunk(
             &scope,
             stream_types,
         );
-        bind_component_pattern_occurrences(&mut scope, component_occurrences, losses)?;
+        bind_component_pattern_occurrences(&mut scope, component_occurrences)?;
         {
             let construction = exact_copy_paste_bodies_operation(bytes, records, &scope);
             if let scope::DesignScopePayloadMut::CopyPasteBodies(slot) = scope.payload_mut() {

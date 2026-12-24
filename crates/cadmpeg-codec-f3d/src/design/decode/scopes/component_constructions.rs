@@ -1533,7 +1533,6 @@ pub(super) fn exact_copy_paste_component_operation(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     occurrences: &[DesignComponentOccurrence],
-    losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignCopyPasteComponentOperation>, CodecError> {
     if !matches!(
         scope.kind(),
@@ -1584,7 +1583,7 @@ pub(super) fn exact_copy_paste_component_operation(
         if copied_candidates.next().is_some() {
             return None;
         }
-        let source_candidates = occurrences.iter().filter(|occurrence| {
+        let mut source_candidates = occurrences.iter().filter(|occurrence| {
             native_stream(&occurrence.id) == Some(stream)
                 && occurrence.byte_offset() < copied.byte_offset()
                 && occurrence
@@ -1593,9 +1592,10 @@ pub(super) fn exact_copy_paste_component_operation(
                     .eq_ignore_ascii_case(copied.component_guid.as_str())
                 && occurrence.transform().is_none()
         });
-        let choice = assembly_features::unique_carrier(source_candidates)?;
-        losses.extend(choice.loss(&format!("the source of CopyPaste scope {}", scope.id)));
-        let source = choice.carrier;
+        let source = source_candidates.next()?;
+        if source_candidates.next().is_some() {
+            return None;
+        }
         Some(Ok(DesignCopyPasteComponentOperation {
             relation_record_index,
             source_occurrence_record_index: source.record_index,
@@ -1615,7 +1615,6 @@ pub(super) fn exact_copy_paste_component_operation(
 pub(super) fn bind_component_pattern_occurrences(
     scope: &mut DesignParameterScope,
     occurrences: &[DesignComponentOccurrence],
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(());
@@ -1653,7 +1652,7 @@ pub(super) fn bind_component_pattern_occurrences(
     let Some(component_guid) = component_guid else {
         return Ok(());
     };
-    let seed_candidates = occurrences.iter().filter(|occurrence| {
+    let mut seed_candidates = occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.byte_offset() < byte_offset
             && occurrence
@@ -1665,10 +1664,12 @@ pub(super) fn bind_component_pattern_occurrences(
                 assembly_features::DesignComponentOccurrencePlacement::Base
             )
     });
-    let Some(choice) = assembly_features::unique_carrier(seed_candidates) else {
+    let Some(seed) = seed_candidates.next() else {
         return Ok(());
     };
-    let seed = choice.carrier;
+    if seed_candidates.next().is_some() {
+        return Ok(());
+    }
     let Some(seed_frame) = instances.frames().next().copied() else {
         return Ok(());
     };
@@ -1699,7 +1700,6 @@ pub(super) fn bind_component_pattern_occurrences(
         construction
             .try_set_instances(Some(bound))
             .map_err(CodecError::malformed)?;
-        losses.extend(choice.loss(&format!("the seed of component pattern scope {}", scope.id)));
     }
     Ok(())
 }

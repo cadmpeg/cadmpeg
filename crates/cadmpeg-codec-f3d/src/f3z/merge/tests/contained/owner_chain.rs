@@ -615,8 +615,8 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
         }
     }
 
-    // A chain that leaves the containers of an owner that only a fixed frame
-    // with a source reference places is superseded by assumption.
+    // An owner that only a fixed frame with a source reference places gives no
+    // mark.
     let [outer, ..] = &carriers;
     let sourced_owner = [outer.clone(), sourced_inner];
     sources.occurrences = &sourced_owner;
@@ -630,13 +630,6 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     let mut references = [reference];
     let mut losses = Vec::new();
     crate::xref_compose::superseded::mark(&mut references, &sources, &instance, &mut losses);
-    assert!(references[0].owned_poses[0].superseded);
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()
-    );
-    assert!(loss.message.contains("assumed to be superseded"));
+    assert!(!references[0].owned_poses[0].superseded);
+    assert!(losses.is_empty());
 }

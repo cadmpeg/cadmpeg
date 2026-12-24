@@ -123,37 +123,16 @@ fn an_identity_owner_carrier_places_external_members_when_body_projection_is_def
 
 #[test]
 fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement() {
-    for case in [
-        "unique",
-        "sourced",
-        "ambiguous",
-        "two sourced",
-        "unreachable",
-        "cycle",
-    ] {
+    for case in ["unique", "ambiguous", "unreachable", "cycle"] {
         let (mut carriers, components) = nested_fixture();
-        if !["ambiguous", "two sourced"].contains(&case) {
-            let other = carriers.pop().unwrap();
-            if case == "sourced" {
-                let source = std::num::NonZeroU64::new(90).unwrap();
-                carriers.push(other.with_source_record(source).unwrap());
-            }
+        if case != "ambiguous" {
+            carriers.pop();
         }
         if case == "unreachable" {
             carriers[0].owner_entity = 999;
         }
         if case == "cycle" {
             carriers[0].owner_entity = COMPONENT_ROOT;
-        }
-        if case == "two sourced" {
-            // Without the frame that states no source, none of them is taken.
-            carriers = carriers
-                .into_iter()
-                .map(|carrier| {
-                    let source = std::num::NonZeroU64::new(90).unwrap();
-                    carrier.with_source_record(source).unwrap()
-                })
-                .collect();
         }
         let bodies = BTreeSet::new();
         let sources = super::super::LocalComponentSources {
@@ -172,22 +151,8 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
             &[],
         )
         .unwrap();
-        if ["unique", "sourced"].contains(&case) {
-            if case == "sourced" {
-                let [loss] = projection.losses.as_slice() else {
-                    panic!("one loss: {:?}", projection.losses);
-                };
-                assert_eq!(
-                    loss.code,
-                    crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()
-                );
-                assert!(loss
-                    .message
-                    .contains(&format!("to be local occurrence {};", carriers[1].id)));
-                assert!(loss.message.ends_with(&format!(": {}.", carriers[2].id)));
-            } else {
-                assert!(projection.losses.is_empty());
-            }
+        if case == "unique" {
+            assert!(projection.losses.is_empty());
             assert_eq!(projection.occurrences.len(), 1);
             assert_eq!(
                 projection.occurrences[0].transform.unwrap().rows(),
@@ -293,6 +258,76 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
         );
         let codes = projection.losses.into_iter().map(|loss| loss.code);
         assert_eq!(codes.collect::<Vec<_>>(), losses, "{case}");
+    }
+}
+
+/// A component that only a frame with a source reference places holds an
+/// external occurrence. A component path that poses the occurrence in the
+/// document still places it there; without one the occurrence sits in the
+/// component.
+#[test]
+fn a_component_path_outranks_an_owner_that_only_a_sourced_frame_places() {
+    use crate::loss::F3dLossCode;
+    let components = two_component_stream(Some(276));
+    let bodies = BTreeSet::new();
+    let plain = carrier(
+        225,
+        "00000000-0000-4000-8000-000000000225",
+        DesignComponentOccurrencePlacement::Base,
+        DOCUMENT_ROOT,
+    );
+    let source = std::num::NonZeroU64::new(90).unwrap();
+    let sourced = plain.clone().with_source_record(source).unwrap();
+    let mut rows = crate::xref::IDENTITY_ROWS;
+    rows[0][3] = 6.0;
+    for (owner, posed, nested, x, losses) in [
+        (&plain, false, true, 20.0, vec![]),
+        (
+            &plain,
+            true,
+            true,
+            20.0,
+            vec![F3dLossCode::XrefCurrentPoseNative.kind()],
+        ),
+        (&sourced, false, true, 20.0, vec![]),
+        (
+            &sourced,
+            true,
+            false,
+            60.0,
+            vec![
+                F3dLossCode::LocalOccurrenceCarrierAssumed.kind(),
+                F3dLossCode::XrefPlacementCurrentPose.kind(),
+            ],
+        ),
+    ] {
+        let sources = super::super::LocalComponentSources {
+            hidden_bodies: None,
+            scopes: &[],
+            occurrences: std::slice::from_ref(owner),
+            paths: &[],
+            components: &components,
+            body_bindings: &[],
+            bodies: Some(&bodies),
+            limits: cadmpeg_core::decode::ResourceLimits::default(),
+        };
+        let local = super::super::project_local_components(&sources).unwrap();
+        let mut table = external_owner_table(COMPONENT_ROOT);
+        table.references[0].current_pose = posed.then(|| crate::records::xref::XrefCurrentPose {
+            carrier_record_index: 98,
+            frame_bytes: Vec::new().into(),
+            transform: Some(rows.try_into().unwrap()),
+            superseded: false,
+        });
+        let projection =
+            crate::xref_compose::project_occurrences(&table, &sources, &local.occurrences).unwrap();
+        let [(_, parent)] = projection.placements.as_slice() else {
+            panic!("one placement: {:?}", projection.placements)
+        };
+        assert_eq!(parent.is_some(), nested);
+        assert_eq!(projection.occurrences[0].transform.unwrap().rows()[0][3], x);
+        let codes = projection.losses.into_iter().map(|loss| loss.code);
+        assert_eq!(codes.collect::<Vec<_>>(), losses);
     }
 }
 
@@ -584,95 +619,6 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
     assert_eq!(
         no_comp_owners[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
         Some(doc_root)
-    );
-}
-
-#[test]
-fn a_cycle_cuts_the_link_of_a_sourced_frame_before_any_other_link() {
-    const EMPTY: (u64, u64) = (100, 101);
-    let mut components = two_component_stream(Some(276));
-    components.get_mut(super::STREAM).unwrap().roots.insert(
-        EMPTY.0,
-        crate::design::decode::components::ComponentDefinition {
-            root_entity: EMPTY.1,
-            context_uuid: super::guid("00000000-0000-4000-8000-000000000010"),
-            name: None,
-        },
-    );
-    let link = |record: u64, component: u64, owner: u64, sourced: bool| {
-        let mut link = carrier(
-            record,
-            &format!("00000000-0000-4000-8000-{record:012}"),
-            DesignComponentOccurrencePlacement::Base,
-            owner,
-        );
-        link.component_record_index = component;
-        if sourced {
-            link = link
-                .with_source_record(std::num::NonZeroU64::new(90).unwrap())
-                .unwrap();
-        }
-        link
-    };
-    let placed = |carriers: &[_]| {
-        let projection = super::project_carriers(carriers, &components, &[super::COMPONENT_BODY]);
-        let cycle = crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.kind();
-        (
-            projection
-                .occurrences
-                .iter()
-                .filter_map(|occurrence| occurrence.native_ref.as_ref())
-                .filter_map(|id| id.as_str().rsplit('#').next()?.parse::<u64>().ok())
-                .collect::<BTreeSet<_>>(),
-            [
-                cycle,
-                crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind(),
-            ]
-            .map(|code| projection.losses.iter().any(|loss| loss.code == code)),
-        )
-    };
-    let bracket = link(400, 159, DOCUMENT_ROOT, false);
-    // The walk starts at the bracket, so the sourced link leads it to the
-    // document and then back through the plain link.
-    let back = link(401, 276, COMPONENT_ROOT, true);
-    let outside = link(402, EMPTY.0, DOCUMENT_ROOT, true);
-    assert_eq!(
-        placed(&[bracket.clone(), back, outside]),
-        (BTreeSet::from([400, 402]), [true, true])
-    );
-    // A cycle of three links.
-    let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
-    let closing = link(404, 276, EMPTY.1, false);
-    assert_eq!(
-        placed(&[bracket.clone(), nested, closing]),
-        (BTreeSet::from([400]), [true, true])
-    );
-    // A cycle of plain links is cut where it is cut without the sourced link,
-    // which leads a walk from the first component into the cycle elsewhere.
-    let closing = link(405, 276, COMPONENT_ROOT, false);
-    let beside = link(406, 276, EMPTY.1, true);
-    let alone = placed(&[bracket.clone(), closing.clone()]);
-    assert_eq!(alone, (BTreeSet::new(), [true, false]));
-    assert_eq!(placed(&[bracket.clone(), closing, beside]), alone);
-    // The cut of a plain cycle also opens the cycle of a sourced link beside it.
-    let closing = link(405, 276, COMPONENT_ROOT, false);
-    let beside = link(401, 276, COMPONENT_ROOT, true);
-    let project = |carriers: &[_]| {
-        let cycle = crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.kind();
-        super::project_carriers(carriers, &components, &[super::COMPONENT_BODY])
-            .losses
-            .into_iter()
-            .filter(|loss| loss.code == cycle)
-            .map(|loss| loss.message)
-            .collect::<Vec<_>>()
-    };
-    let alone = project(&[bracket.clone(), closing.clone()]);
-    assert_eq!(project(&[bracket.clone(), closing, beside]), alone);
-    // Links without a cycle stay.
-    let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
-    assert_eq!(
-        placed(&[bracket, nested]),
-        (BTreeSet::from([400, 403]), [false, false])
     );
 }
 

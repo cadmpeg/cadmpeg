@@ -38,7 +38,7 @@ fn component_pattern_keeps_seed_and_generated_instances() {
         })
         .unwrap()
     };
-    let mut occurrences = vec![
+    let occurrences = [
         occurrence(100, 500, SEED, DesignComponentOccurrencePlacement::Base),
         occurrence(
             101,
@@ -97,44 +97,7 @@ fn component_pattern_keeps_seed_and_generated_instances() {
     if let DesignScopePayloadMut::RectangularPattern(slot) = scope.payload_mut() {
         *slot = Some(construction);
     }
-    let other = || {
-        occurrence(
-            99,
-            400,
-            "aaaaaaaa-bbbb-4ccc-8ddd-dddddddddddd",
-            DesignComponentOccurrencePlacement::Base,
-        )
-    };
-    let source = std::num::NonZeroU64::new(90).unwrap();
-    let sourced = other().with_source_record(source).unwrap();
-    let sourced_seed = occurrences[0].clone().with_source_record(source).unwrap();
-    let placed = occurrences[1].clone();
-    for candidates in [
-        vec![occurrences[0].clone(), other()],
-        vec![sourced_seed.clone(), sourced.clone()],
-    ] {
-        let occurrences = [&candidates[..], &[placed.clone()]].concat();
-        let mut refused = scope.clone();
-        let mut losses = Vec::new();
-        bind_component_pattern_occurrences(&mut refused, &occurrences, &mut losses).unwrap();
-        assert_eq!(refused, scope);
-        assert!(losses.is_empty());
-    }
-    let mut alone = scope.clone();
-    let mut losses = Vec::new();
-    bind_component_pattern_occurrences(&mut alone, &[sourced_seed, placed], &mut losses).unwrap();
-    assert!(losses.is_empty());
-    occurrences.push(sourced);
-    bind_component_pattern_occurrences(&mut scope, &occurrences, &mut losses).unwrap();
-    assert_eq!(alone, scope);
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()
-    );
-    assert!(loss.message.ends_with(&format!(": {}.", occurrences[2].id)));
+    bind_component_pattern_occurrences(&mut scope, &occurrences).unwrap();
     let Some(DesignRectangularPatternInstances::Components {
         component_guid,
         seed,

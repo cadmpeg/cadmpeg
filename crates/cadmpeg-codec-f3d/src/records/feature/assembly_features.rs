@@ -772,54 +772,6 @@ pub(crate) struct DesignComponentOccurrence {
     fixed_source_record_index: Option<NonZeroU64>,
 }
 
-/// The carrier that a reader takes from several candidates.
-pub(crate) struct CarrierChoice<'a> {
-    pub(crate) carrier: &'a DesignComponentOccurrence,
-    /// The fixed frames with a source reference that the choice leaves out.
-    passed_over: Vec<&'a DesignComponentOccurrence>,
-}
-
-impl CarrierChoice<'_> {
-    /// The loss that names the frames left out, for the `role` that the
-    /// carrier takes.
-    pub(crate) fn loss(&self, role: &str) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        if self.passed_over.is_empty() {
-            return None;
-        }
-        let ids = self
-            .passed_over
-            .iter()
-            .map(|carrier| carrier.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        Some(
-            crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
-                "{role} is assumed to be local occurrence {}; {} fixed local component-occurrence frame(s) with a source reference place the same component and are passed over: {ids}.",
-                self.carrier.id,
-                self.passed_over.len(),
-            )),
-        )
-    }
-}
-
-/// The one carrier of `candidates`. Among several, the one that is no fixed
-/// frame with a source reference.
-pub(crate) fn unique_carrier<'a>(
-    candidates: impl Iterator<Item = &'a DesignComponentOccurrence>,
-) -> Option<CarrierChoice<'a>> {
-    let (mut sourced, others) =
-        candidates.partition::<Vec<_>, _>(|carrier| carrier.has_fixed_source_record());
-    let carrier = match (others.as_slice(), sourced.len()) {
-        ([carrier], _) => *carrier,
-        ([], 1) => sourced.pop()?,
-        _ => return None,
-    };
-    Some(CarrierChoice {
-        carrier,
-        passed_over: sourced,
-    })
-}
-
 pub(crate) const OCCURRENCE_OWNER_TYPE_GUID: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";
 /// Registered type of the record that an occurrence's source reference names.
 pub(crate) const OCCURRENCE_SOURCE_TYPE_GUID: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
