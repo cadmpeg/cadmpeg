@@ -286,9 +286,10 @@ impl DesignFaceOperand {
             .recipe_record_byte_offset
             .checked_add(11)
             .ok_or("recipe_prefix_offset overflows")?;
-        let recipe_index_delta = match draft.recipe_record_index.checked_sub(draft.record_index) {
-            Some(delta @ (2 | 3)) => delta,
-            _ => return Err("recipe_record_index disagrees with frame layout".into()),
+        let Some(recipe_index_delta @ (2 | 3)) =
+            draft.recipe_record_index.checked_sub(draft.record_index)
+        else {
+            return Err("recipe_record_index disagrees with frame layout".into());
         };
         let frame = crate::records::frame_chain::RecordFrameChain::try_new(
             draft.record_index,
