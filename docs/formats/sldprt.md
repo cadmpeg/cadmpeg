@@ -2646,7 +2646,7 @@ Contact, direction, compound-profile and loft-synchronization objects follow.
 
 #### Extrusion feature objects
 
-A blind extrusion's feature block holds one input, a back-reference to the `moProfileFeature_c` of the sketch it extrudes (where the history names no profile, the one profile feature among the block's inputs of an extrusion, cut or revolve is its profile, also when other feature objects stand between the sketch and the feature in the stream); its feature body head (*h* `1`) holds one input, a back-reference to the part's `moAtom_c` in `Config-N`, and its identifier list holds the identifier of the body it makes or changes. After its feature body head (*x* `1`), an extrusion feature writes a little-endian u16 and then one or more per-body units. A unit is a `moPerBodyChooserData_c` object (a little-endian u16 count and that many face references, a little-endian u16 count and that many edge references, and u16 `1`) followed by a `moBBoxCenterData_c` object. The u32 at +8 of each such face reference's header is its hop count.
+A blind extrusion's feature block holds one input, a back-reference to the `moProfileFeature_c` of the sketch it extrudes (where the history names no profile, the one profile feature among the block's inputs of an extrusion, cut or revolve, also of one that makes a wall or a surface, is its profile, also when other feature objects stand between the sketch and the feature in the stream); its feature body head (*h* `1`) holds one input, a back-reference to the part's `moAtom_c` in `Config-N`, and its identifier list holds the identifier of the body it makes or changes. After its feature body head (*x* `1`), an extrusion feature writes a little-endian u16 and then one or more per-body units. A unit is a `moPerBodyChooserData_c` object (a little-endian u16 count and that many face references, a little-endian u16 count and that many edge references, and u16 `1`) followed by a `moBBoxCenterData_c` object. The u32 at +8 of each such face reference's header is its hop count.
 
 A blind extrusion's chooser holds two face references, whose hops name the extrusion or are null pointers: a `moEndFaceSurfIdRep_c` hop names one of its ends (`0` or `1`) and a region, and a `moFromSktEntSurfIdRep_c` hop names a curve identifier of the sketch it extrudes (EV-17); a `moPerBodyChooserDataWithFileName_c` has the same layout, and its box writes, after its flag word, u16 `0`, a GUID `CString` and u32 `0`. A unit can instead refer to an earlier chooser: a reference, u16 `1`, u32 `1` and the reference again, with no box; it is the last unit.
 
@@ -3188,6 +3188,8 @@ A circular body pattern can write a counted end after its display objects. The e
 - `moCompSolidBody_c` and `moCompSurfaceBody_c` name a body by the first hop of its `moFaceRef_c`, the list of a face of the body. The design states the body of the feature that the producer of that list names, with the list as its native name.
 
 The bodies that a feature selects are the first run of body components in its object, each body once. In a `moMirrorSolid_c` they are the mirrored bodies, before the reference of the mirror plane. In a `moMoveCopyBody_c`, a `moScale_c` and a `moDeleteBody_c` they are the moved, scaled and selected bodies. A `moCombineBodies_c` writes one body component, the target, and then one `moSolidRef_w` for each tool. Where the record also stores feature-local body identifiers or a component path for a body, the design keeps that text as the native text of the selection, and `design.body-selection-assumed` names the assumption that both name the same bodies.
+
+A mesh add-in feature (`moMacroFeature_c` of type `Mesh`, `Sub-mesh` or `Salient Sub-mesh`) names the feature whose mesh it takes by one `moCompFeature_c` component in its object: its u32 feature number is the source identifier of that feature. The feature that holds the mesh names none. Its object writes the features that take its mesh first, and its own vertices and faces after the last of them. The design states the mesh that a feature takes as a native pick within the feature that holds it, as no pick target names a mesh, and no mesh for the feature that holds it.
 
 A component in an assembly context names an entity of another document. An edge or face selection whose own hop tags do not settle takes the lists that the walk read at the same marker.
 
@@ -3957,6 +3959,15 @@ A list of one of these classes that another feature writes, and a list of
 another wrapping class, gives no name. The body that a `moMirrorSolid_c` makes
 and the body that it mirrors hold faces whose wrapped lists are equal, so the
 list without the wrapping hop names the face of the other body.
+
+A face of a body that a feature holds from another document (`moMirrorStock_c`,
+`moSavedExtBody_c`, `moStock_c`) has a code-55 list with the producer of that
+feature. The list that it wraps names features of the other document, whose
+numbers can be equal to numbers of this part, so the design joins none of them.
+The face is `Generated` by the feature, with the role `Other` of the code and
+the wrapped list, for example `sldprt:55:83,2886,1778639348,0,4,0,1`. A
+`FACE_ID_2001` list can leave out the word of code 55 that a reference stores
+before the wrapped list.
 
 A code-83 list stores the local identifier and two further integers. Two lists
 can store one local identifier and differ in those integers, for example
