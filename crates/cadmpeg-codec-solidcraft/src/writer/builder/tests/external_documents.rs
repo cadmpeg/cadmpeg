@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A part beside an external document that no occurrence places.
 
-use super::stored_base::{append_body, box_geometry};
+use super::stored_base::{append_body, box_geometry, remember_records, retarget};
 use super::*;
-use crate::integration_tests::sketch_writer::dependency_cut_ir;
 use crate::writer::import::test_step_exporter;
+use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::CurrentState;
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
 /// `base` with an external document that no occurrence places.
@@ -24,13 +25,9 @@ fn build(ir: &CadIr) -> Result<BuiltDocument, CodecError> {
     build_document(ir, Encoding::Json, Some(test_step_exporter))
 }
 
-/// The document of `built` without its components and without the text of an
-/// imported STEP file, which has a time.
+/// The document of `built` without its components.
 fn part(built: &BuiltDocument) -> Value {
     let mut document = built.document.clone();
-    for feature in document["features"].as_array_mut().unwrap() {
-        feature.as_object_mut().unwrap().remove("step");
-    }
     document.as_object_mut().unwrap().remove("components");
     document
 }
@@ -40,35 +37,70 @@ fn source_component() -> Value {
 }
 
 /// States that the geometry of `ir` is current after its last feature.
-fn state_current(mut ir: CadIr) -> CadIr {
+fn state_current(ir: CadIr) -> CadIr {
     let last = ir.design.features.last().unwrap().id.clone();
+    state_after(ir, last, EvaluationStatus::Current)
+}
+
+fn state_after(mut ir: CadIr, feature: FeatureId, status: EvaluationStatus) -> CadIr {
     ir.design.scopes[0].current = vec![CurrentState {
-        at: Position::After(Member::Feature(last)),
+        at: Position::After(Member::Feature(feature)),
         bodies: ir.model.product_definitions[0].bodies.clone(),
         poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
+        status,
         native_ref: None,
     }];
     ir
 }
 
-/// An extrusion and a box that no state states.
-fn extrusion_and_box() -> CadIr {
-    let mut ir = design::cube_with_extrusion();
-    append_second(&mut ir, box_geometry([5.0, 5.0, 5.0], [30.0, 0.0, 0.0]));
+/// An extrusion of two rectangles, which makes two bodies.
+fn two_rectangles() -> CadIr {
+    let square =
+        |x: f64| design::polygon(&[[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]]);
+    let mut ir = design::cube();
+    append_body(&mut ir, second_box());
+    design::push_sketch(
+        &mut ir,
+        "Rectangles",
+        design::frame(UnitVector3::Z_AXIS),
+        [square(0.0), square(30.0)].concat(),
+    );
+    design::push_extrusion(&mut ir, "Boss", "Rectangles", Boolean::NewBody, 10.0);
     ir
 }
 
-/// A cut without a form, and a cube that no state states.
-fn cut_and_cube() -> CadIr {
-    let mut ir = dependency_cut_ir();
-    append_second(&mut ir, design::cube().geometry);
-    ir
+/// [`two_rectangles`] rolled back to before a later sketch.
+fn rolled_back() -> CadIr {
+    let mut ir = two_rectangles();
+    design::push_sketch(
+        &mut ir,
+        "Later",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]]),
+    );
+    let root = ir.design.scopes[0].roots[0].clone();
+    for container in &mut ir.design.containers {
+        if container.id() == &root {
+            let Container::Ordered { rollback, .. } = container else {
+                panic!("ordered root");
+            };
+            *rollback = Some(Rollback::Before(Member::Feature(design::feature_id(
+                "Later",
+            ))));
+        }
+    }
+    state_after(ir, design::feature_id("Boss"), EvaluationStatus::Current)
 }
 
-fn append_second(ir: &mut CadIr, geometry: cadmpeg_ir::document::Topology) {
-    let first = ir.geometry.bodies[0].id.clone();
-    assert_ne!(append_body(ir, geometry), first);
+fn second_box() -> Topology {
+    box_geometry([10.0, 10.0, 10.0], [30.0, 0.0, 0.0])
+}
+
+fn third_box() -> Topology {
+    let mut geometry = box_geometry([5.0, 5.0, 5.0], [60.0, 0.0, 0.0]);
+    let body = "synthetic:test:body#third".try_into().unwrap();
+    retarget(&mut geometry, &body);
+    geometry
 }
 
 /// States that no feature makes the last body of `ir`.
@@ -79,98 +111,87 @@ fn unproduced_last(ir: CadIr) -> CadIr {
     ir
 }
 
-/// The features of a part, and the import at a feature without a form, do not
-/// depend on an external document that no occurrence places.
+/// [`two_rectangles`] and an extrusion of one square after it.
+fn two_rectangles_and_a_square() -> CadIr {
+    let mut ir = two_rectangles();
+    design::push_sketch(
+        &mut ir,
+        "Square",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[60.0, 0.0], [65.0, 0.0], [65.0, 5.0], [60.0, 5.0]]),
+    );
+    design::push_extrusion(&mut ir, "Pad", "Square", Boolean::NewBody, 5.0);
+    append_body(&mut ir, third_box());
+    ir
+}
+
+fn assert_refused(ir: &CadIr) {
+    let Err(CodecError::NotImplemented(reason)) = build(ir) else {
+        panic!("a feature makes more bodies than the writer counts")
+    };
+    let expected = "has bodies without a producing feature";
+    assert!(reason.ends_with(expected), "{reason}");
+}
+
+/// An external document that no occurrence places changes no feature of these
+/// parts.
 #[test]
 fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
-    for (base, imports) in [
-        (design::cube_with_extrusion(), 0),
-        (state_current(extrusion_and_box()), 0),
-        (dependency_cut_ir(), 1),
+    let edited = state_after(
+        two_rectangles(),
+        design::feature_id("Boss"),
+        EvaluationStatus::Stale,
+    );
+    for base in [
+        state_current(design::cube_with_extrusion()),
+        state_current(two_rectangles()),
+        edited,
+        rolled_back(),
     ] {
         let expected = build(&base).unwrap();
-        assert_eq!(expected.frozen_imports, imports);
         assert!(expected.document.get("components").is_none());
         let built = build(&with_source(&base)).unwrap();
-        assert_eq!(built.frozen_imports, imports);
+        assert_eq!(built.frozen_imports, 0);
         assert_eq!(built.document["components"], source_component());
         assert_eq!(part(&built), part(&expected));
         assert_eq!(built.losses, expected.losses);
     }
 }
 
-/// A part whose features make no body is imported beside its external document.
-#[test]
-fn a_part_that_no_feature_makes_is_imported_beside_an_external_document() {
-    let mut marked = design::cube();
-    design::push_feature(
-        &mut marked,
-        "Canvas",
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::codec_name!("test:canvas"),
-            marker: Some(TimelineMarker::ReferenceImage),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        },
-    );
-    for base in [design::cube(), state_current(marked)] {
-        let built = build(&with_source(&base)).unwrap();
-        assert_eq!(built.frozen_imports, 1);
-        assert_eq!(built.document["features"][0]["type"], "import");
-        assert_eq!(built.document["body_components"], json!({"Body1": 0}));
-        assert_eq!(built.document["components"], source_component());
-    }
-}
-
 /// A body that no feature makes is not left out: the document is refused.
 #[test]
 fn a_part_with_an_unproduced_body_is_refused_beside_an_external_document() {
-    for (base, refusal) in [
-        (
-            extrusion_and_box(),
-            "has bodies without a producing feature",
-        ),
-        (cut_and_cube(), "requires the final current body set"),
-    ] {
-        let ir = unproduced_last(base);
-        let Err(CodecError::NotImplemented(reason)) = build(&with_source(&ir)) else {
-            panic!("no feature makes a body")
-        };
-        assert!(reason.ends_with(refusal), "{reason}");
-    }
+    assert_refused(&with_source(&unproduced_last(two_rectangles())));
 }
 
-/// The import at a feature without a form replaces the features up to it only
-/// where it has each body of the part.
+/// A definition of the design itself is a component, and its owner is no part.
 #[test]
-fn an_import_without_each_body_is_not_used_beside_an_external_document() {
-    let ir = state_current(cut_and_cube());
-    let built = build(&with_source(&ir)).unwrap();
-    let [import] = built.document["features"].as_array().unwrap().as_slice() else {
-        panic!("one import: {}", built.document)
-    };
-    assert_eq!(import["body_names"], json!(["Body1", "Body2"]));
+fn an_embedded_definition_keeps_the_body_count_of_a_component() {
+    let mut ir = with_source(&state_current(two_rectangles()));
+    ir.model.product_definitions[1].storage = Storage::Embedded;
+    assert_refused(&ir);
 }
 
-/// The import of each component takes only the points that its bodies use, and
-/// the import of a part takes every point.
+/// Only the last feature that changes a body can make more bodies than the
+/// writer counts. The state after each earlier one is stated and has the bodies
+/// that the writer counts.
 #[test]
-fn a_part_that_is_refused_is_imported_beside_an_external_document() {
-    fn without_free_points(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
-        if ir.geometry.points.len() > ir.geometry.vertices.len() {
-            return Err(refuse("a point without a vertex"));
+fn only_the_last_feature_of_a_part_makes_several_bodies_beside_an_external_document() {
+    let base = with_source(&state_current(two_rectangles_and_a_square()));
+    assert_refused(&base);
+    let after_boss = |bodies: &[Topology]| {
+        let mut ir = base.clone();
+        let mut stated = design::cube();
+        stated.geometry = bodies[0].clone();
+        for body in &bodies[1..] {
+            append_body(&mut stated, body.clone());
         }
-        test_step_exporter(ir)
-    }
-    let mut base = dependency_cut_ir();
-    base.design.evaluations.clear();
-    let mut free = base.geometry.points[0].clone();
-    free.id = "synthetic:test:point#free".try_into().unwrap();
-    base.geometry.points.push(free);
-    let base = state_current(base);
-    let build = |ir: &CadIr| build_document(ir, Encoding::Json, Some(without_free_points));
-    assert!(matches!(build(&base), Err(CodecError::NotImplemented(_))));
-    let built = build(&with_source(&base)).unwrap();
-    assert_eq!(built.frozen_imports, 1);
-    assert_eq!(built.document["features"][0]["type"], "import");
+        remember_records(&mut ir, "Boss", stated.geometry);
+        ir
+    };
+    let first = design::cube().geometry;
+    assert_refused(&after_boss(&[first.clone(), second_box()]));
+    let built = build(&after_boss(&[first])).unwrap();
+    assert_eq!(built.frozen_imports, 0);
+    assert_eq!(built.document["features"].as_array().unwrap().len(), 4);
 }

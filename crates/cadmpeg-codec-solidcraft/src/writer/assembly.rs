@@ -314,13 +314,6 @@ impl AssemblyPlan {
         })
     }
 
-    /// Whether the document has a component, an occurrence, or an omission of one.
-    pub(super) fn is_assembly(&self) -> bool {
-        !self.component_records.is_empty()
-            || !self.occurrence_records.is_empty()
-            || self.has_omissions()
-    }
-
     /// Whether the design is one part: each definition but the root is an
     /// external document that no occurrence places.
     pub(super) fn is_part(&self, ir: &CadIr) -> bool {

@@ -710,6 +710,9 @@ struct SerializedFeatures {
     sources: Vec<FeatureId>,
     blobs: Vec<super::import::Blob>,
     stored_imports: usize,
+    /// Each written feature that can make or change a body, with the number of
+    /// bodies that the writer counts after it.
+    body_counts: Vec<(FeatureId, usize)>,
 }
 
 /// One freeze the writer committed, in timeline order of `frozen`.
@@ -827,6 +830,7 @@ fn serialize_features(
     let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
+    let mut body_counts = Vec::new();
     let records = lowered
         .features
         .iter()
@@ -1261,6 +1265,9 @@ fn serialize_features(
                         }
                     }
                 }
+                if !makes_no_body(&item.feature.definition.operation) {
+                    body_counts.push((source.clone(), lowered.lineage.active_bodies.len()));
+                }
                 sources.push(source);
                 record
             }))
@@ -1271,6 +1278,7 @@ fn serialize_features(
         sources,
         blobs,
         stored_imports,
+        body_counts,
     })
 }
 
@@ -1373,6 +1381,35 @@ fn assembly_body_groups<'a>(
     }
 
     Ok(groups)
+}
+
+/// Whether the current states of the design have each body of `ir`. A body that
+/// no feature makes is `unproduced`, and no current state has it.
+fn history_makes_each_body(ir: &CadIr) -> bool {
+    let current = ir.design.scopes.iter().flat_map(|scope| &scope.current);
+    let made: BTreeSet<_> = current.flat_map(|state| &state.bodies).collect();
+    ir.geometry
+        .bodies
+        .iter()
+        .all(|body| made.contains(&body.id))
+}
+
+/// Whether each state before the last of `counts` has the number of bodies that
+/// the writer counts there. The writer gives one name to all the bodies that one
+/// feature makes, so a feature after them can name the wrong body.
+fn states_have_the_counted_bodies(
+    ir: &CadIr,
+    lowered: &LoweredDesign,
+    counts: &[(FeatureId, usize)],
+) -> bool {
+    let (Some(scope), Some((_, earlier))) = (&lowered.scope, counts.split_last()) else {
+        return false;
+    };
+    earlier.iter().all(|(feature, count)| {
+        let position = Position::After(Member::Feature(feature.clone()));
+        super::lower::identity_state(ir, scope, lowered.configuration.as_ref(), &position)
+            .is_some_and(|state| state.records().bodies.len() == *count)
+    })
 }
 
 /// The groups of the components that the document holds.
@@ -1484,6 +1521,7 @@ fn assembly_imports(
         sources: Vec::new(),
         blobs,
         stored_imports: 0,
+        body_counts: Vec::new(),
     })
 }
 
@@ -1762,48 +1800,13 @@ fn independent_histories<'a>(
     ))
 }
 
-/// Whether `topology` holds each body of `ir`.
-fn holds_each_body(ir: &CadIr, topology: &cadmpeg_ir::document::Topology) -> bool {
-    let held: BTreeSet<_> = topology.bodies.iter().map(|body| &body.id).collect();
-    ir.geometry
-        .bodies
-        .iter()
-        .all(|body| held.contains(&body.id))
-}
-
-/// The document and cut boundary of `ir`. A part beside external documents has
-/// the document that it has without them, where its history holds each body.
+/// The document and cut boundary of `ir`.
 fn build_document(
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<BuiltDocument, CodecError> {
     let assembly = AssemblyPlan::build(ir)?;
-    if assembly.is_assembly() && assembly.is_part(ir) {
-        match build_planned(ir, encoding, step_exporter, &assembly, false) {
-            Err(CodecError::NotImplemented(_)) => {}
-            built => return built,
-        }
-    }
-    build_planned(
-        ir,
-        encoding,
-        step_exporter,
-        &assembly,
-        assembly.is_assembly(),
-    )
-}
-
-/// The document of `ir` by `assembly`. Without `has_assembly`, the design is
-/// one part, and the components of `assembly` change no feature of it. Such a
-/// part is refused where a state of its history does not hold each body.
-fn build_planned(
-    ir: &CadIr,
-    encoding: Encoding,
-    step_exporter: Option<crate::StepExporter>,
-    assembly: &AssemblyPlan,
-    has_assembly: bool,
-) -> Result<BuiltDocument, CodecError> {
     let mut joints = Vec::new();
     let mut body_components = BTreeMap::new();
     let (mut lowered, independent) = match super::lower::lower(ir) {
@@ -1817,7 +1820,7 @@ fn build_planned(
                     .any(|c| matches!(c, Container::Unordered { .. })) =>
         {
             let (lowered, results) =
-                independent_histories(ir, assembly).map_err(|error| match error {
+                independent_histories(ir, &assembly).map_err(|error| match error {
                     CodecError::NotImplemented(detail) => refuse(format!("{reason}; {detail}")),
                     other => other,
                 })?;
@@ -1860,12 +1863,15 @@ fn build_planned(
             record
         })
         .collect();
+    let has_assembly = !assembly.component_records.is_empty()
+        || !assembly.occurrence_records.is_empty()
+        || assembly.has_omissions();
     lowered
         .lineage
         .losses
         .borrow_mut()
         .extend(assembly.omission_losses(ir, &lowered.features));
-    if lowered.features.is_empty() && !assembly.is_assembly() {
+    if lowered.features.is_empty() && !has_assembly {
         if ir.geometry.bodies.is_empty()
             || ir
                 .geometry
@@ -1915,7 +1921,7 @@ fn build_planned(
     }
     let is_joint =
         |feature: &Feature| matches!(feature.definition.operation, FeatureOperation::Joint(_));
-    let suppressed = omit_suppressed_features(assembly, &mut lowered)?;
+    let suppressed = omit_suppressed_features(&assembly, &mut lowered)?;
     let has_joints = ir
         .design
         .features
@@ -1928,14 +1934,14 @@ fn build_planned(
         if suppressed.contains(&item.feature.id) {
             continue;
         }
-        if is_omitted_timeline_marker(ir, item, &lowered.lineage.parameters, assembly, has_joints)?
+        if is_omitted_timeline_marker(ir, item, &lowered.lineage.parameters, &assembly, has_joints)?
         {
-            omit_marker(item, &mut lowered.lineage, assembly);
+            omit_marker(item, &mut lowered.lineage, &assembly);
             omitted.insert(item.feature.id.clone());
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
             let name = item.feature.name.as_deref().unwrap_or("Joint");
-            let mut record = super::assembly::joint_record(joint, item.id, name, assembly)?;
+            let mut record = super::assembly::joint_record(joint, item.id, name, &assembly)?;
             record["suppressed"] = json!(item.suppressed);
             joints.push(record);
             joint_targets
@@ -1972,7 +1978,7 @@ fn build_planned(
         exporter: step_exporter,
     };
     let initial_losses = lowered.lineage.losses.borrow().len();
-    let serialized = serialize_features(ir, &mut lowered, &write, assembly, &mut body_components);
+    let serialized = serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components);
     let holds_no_body = assembly.has_omissions() && !assembly.holds_bodies(ir);
     let needs_import = !holds_no_body
         && (lowered.features.is_empty()
@@ -1982,16 +1988,8 @@ fn build_planned(
                     .is_ok_and(|done| done.records.is_empty())));
     let mut emitted: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
     let mut freeze = Vec::new();
-    let beside_documents = !has_assembly && assembly.is_assembly();
-    let history_holds_bodies = lowered.features.last().is_some_and(|last| {
-        let end = Position::After(Member::Feature(last.feature.id.clone()));
-        final_current(ir, &lowered, &end)
-    });
     let (records, blob, frozen_imports, cut, stored_imports) = match serialized {
         Err(error) if write.independent.is_some() => return Err(error),
-        Ok(_) if beside_documents && (needs_import || !history_holds_bodies) => {
-            return Err(refuse("the history of the part does not hold each body"));
-        }
         result if has_assembly && (result.is_err() || needs_import) => {
             let failure = match result {
                 Err(error @ CodecError::NotImplemented(_))
@@ -2010,7 +2008,7 @@ fn build_planned(
             lowered.lineage.losses.borrow_mut().truncate(initial_losses);
             let done = assembly_imports(
                 ir,
-                written_body_groups(ir, assembly)?,
+                written_body_groups(ir, &assembly)?,
                 &mut lowered,
                 &write,
                 &mut body_components,
@@ -2049,7 +2047,7 @@ fn build_planned(
                     let component = body_components.get(body).copied().unwrap_or(0);
                     *produced.entry(component).or_default() += 1;
                 }
-                let groups = written_body_groups(ir, assembly)?;
+                let groups = written_body_groups(ir, &assembly)?;
                 if assembly.has_omissions() {
                     let surplus = produced.iter().find(|(component, count)| {
                         groups
@@ -2064,7 +2062,11 @@ fn build_planned(
                     }
                 }
                 for (component, product) in groups {
-                    if produced.get(&component).copied().unwrap_or(0) < product.bodies.len() {
+                    if produced.get(&component).copied().unwrap_or(0) < product.bodies.len()
+                        && !(assembly.is_part(ir)
+                            && history_makes_each_body(ir)
+                            && states_have_the_counted_bodies(ir, &lowered, &done.body_counts))
+                    {
                         return Err(refuse(format!(
                             "component {} has bodies without a producing feature",
                             product.id
@@ -2151,7 +2153,6 @@ fn build_planned(
                 for topology in admitted
                     .into_iter()
                     .chain(use_current.then_some(&ir.geometry))
-                    .filter(|topology| !beside_documents || holds_each_body(ir, topology))
                 {
                     let names: Vec<_> = (1..=topology.bodies.len())
                         .map(|i| format!("Body{i}"))
@@ -2184,13 +2185,13 @@ fn build_planned(
                     }
                     for item in &trial.features {
                         if write.omitted.contains(&item.feature.id) {
-                            omit_marker(item, &mut trial.lineage, assembly);
+                            omit_marker(item, &mut trial.lineage, &assembly);
                         }
                     }
                     body_components.clear();
                     write.start = cut + 1;
                     if let Ok(downstream) =
-                        serialize_features(ir, &mut trial, &write, assembly, &mut body_components)
+                        serialize_features(ir, &mut trial, &write, &assembly, &mut body_components)
                     {
                         let boundary = super::import::boundary_ir(ir, topology, scope);
                         let Ok((import, blob)) = super::import::record(
@@ -4220,7 +4221,6 @@ mod tests {
     }
 
     mod assembly_unlock;
-    mod external_documents;
     mod lowering;
     mod native_unlock;
     mod profile_correctness;
