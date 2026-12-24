@@ -240,6 +240,7 @@ pub(crate) fn stated_parameters<'l>(
         })
         .collect::<Vec<_>>();
     let tokens = token_classes(
+        payload,
         configuration,
         resolved_count(payload).or(configuration.map(|map| map.end)),
         compound_opening(payload) && configuration.is_none(),
@@ -679,6 +680,22 @@ fn slot<'a>(payload: &[u8], declarations: &HashMap<u64, &'a str>, name: u64) -> 
     is_class_token(token).then_some(Slot::Token(token & 0x7fff))
 }
 
+/// Whether the parameter-class token before the name record at `name` follows
+/// the head of a feature dimension's display object (§2): that object's class
+/// token at prefix +0 and the u32 `1` or `2` at prefix +2.
+fn follows_feature_display(payload: &[u8], name: u64) -> bool {
+    let start = usize::try_from(name)
+        .ok()
+        .and_then(|name| name.checked_sub(prefix::LEN));
+    let field = |offset: usize| start.and_then(|start| start.checked_add(offset));
+    field(prefix::RELATION_CLASS_TOKEN)
+        .and_then(|at| View::u16_le_at(payload, at))
+        .is_some_and(is_class_token)
+        && field(prefix::ZERO)
+            .and_then(|at| View::u32_le_at(payload, at))
+            .is_some_and(|word| matches!(word, 1 | 2))
+}
+
 /// The value of `scalar` in the cell of `class`.
 fn stated(
     payload: &[u8],
@@ -779,6 +796,7 @@ pub(super) fn count_trailer(payload: &[u8], at: usize) -> bool {
 /// token joins the order rule over its declarations as the lane's own; a
 /// token only that rule names has its class by that assumption.
 fn token_classes(
+    payload: &[u8],
     configuration: Option<&ConfigurationMap>,
     stated: Option<u32>,
     compound: bool,
@@ -804,7 +822,7 @@ fn token_classes(
         .flat_map(|configuration| &configuration.classes)
         .filter(|&(&index, _)| used.contains(&index))
         .map(|(&index, &class)| (index, class, false));
-    let ordered = declared_token_classes(classes, &own)
+    let ordered = declared_token_classes(payload, classes, &own)
         .into_iter()
         .map(|(index, class)| (index, Some(class), compound));
     let related = related
@@ -837,12 +855,14 @@ fn token_classes(
 /// The parameter class the lane's declarations give each class-token index
 /// of `slots`. Declarations take ascending indices in stream order, and a
 /// token follows its class's declaration. The tokens of driving and display
-/// scalars, ascending, are given the lane's parameter-class declarations, in
-/// stream order, such that both orders agree and each token is first used
-/// after its declaration. A token to which every such assignment gives one
-/// class has that class; a token the assignments disagree on, or that no
-/// assignment exists for, is not named.
+/// scalars and of the scalars of feature dimensions (see
+/// [`follows_feature_display`]), ascending, are given the lane's
+/// parameter-class declarations, in stream order, such that both orders agree
+/// and each token is first used after its declaration. A token to which every
+/// such assignment gives one class has that class; a token the assignments
+/// disagree on, or that no assignment exists for, is not named.
 fn declared_token_classes(
+    payload: &[u8],
     classes: &[FeatureInputClass],
     slots: &[(&FeatureInputScalar, u64, Slot<'_>)],
 ) -> HashMap<u16, ArchiveParameterClass> {
@@ -859,7 +879,8 @@ fn declared_token_classes(
         if matches!(
             scalar.role,
             FeatureInputScalarRole::Driving | FeatureInputScalarRole::Display
-        ) {
+        ) || (scalar.object_id.is_some() && follows_feature_display(payload, name))
+        {
             framed.insert(index);
         }
     }
