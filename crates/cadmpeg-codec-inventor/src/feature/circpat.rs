@@ -255,14 +255,7 @@ pub(super) fn project(
     let mut distinct = HashSet::new();
     for reference in source.participants.references() {
         let ordinal = reference.record_ordinal()?;
-        let seed = history.placement(ordinal)?;
-        if !matches!(
-            seed.kind,
-            history::HistoryNodeKind::Feature | history::HistoryNodeKind::Pattern
-        ) || !seed.model_history
-            || seed.ordinal >= placement.ordinal
-            || !distinct.insert(ordinal)
-        {
+        if !history.seed(ordinal, placement)?.model_history || !distinct.insert(ordinal) {
             return None;
         }
         let mut identity = source.identity.clone();
