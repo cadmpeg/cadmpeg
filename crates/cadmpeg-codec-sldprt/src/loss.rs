@@ -894,8 +894,8 @@ pub(crate) enum SldprtLossCode {
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
     /// Extrudes whose Boolean operation is the subtraction that form code 1
-    /// of their `moICE_c` object states on most objects; objects that add
-    /// material also store that code.
+    /// or 5 of their `moICE_c` object states on most objects; objects that
+    /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
@@ -934,6 +934,9 @@ pub(crate) enum SldprtLossCode {
     /// Features whose object names their bodies and stores feature-local body
     /// identifiers or body paths beside them, read as naming the same bodies.
     DesignBodySelectionAssumed,
+    /// Body deletions without a compact mode field that are taken to delete
+    /// their selected bodies, as no other field states whether they keep them.
+    DesignBodyRetentionAssumed,
     /// Extrudes of two directions whose second direction is blind and has no
     /// dimension, read as ending on the start plane.
     DesignExtrudeSecondDepthAssumed,
@@ -969,6 +972,8 @@ pub(crate) enum SldprtLossCode {
     /// References to another document that read the configuration name of their chain as the
     /// configuration of the assembly.
     DesignInContextConfigurationAssumed,
+    /// A body split is taken to keep every piece.
+    DesignSplitPiecesAssumed,
     /// A fillet that names no `D1` among its dimensions states its radius in
     /// its one dimension that is not the conic ratio.
     DesignFilletRadiusFromRemaining,
@@ -1142,6 +1147,8 @@ pub(crate) enum SldprtLossCode {
     /// direction their record stores, reversed where their record's reverse
     /// byte is `1`.
     DesignRevolveSenseAssumed,
+    /// Revolves with a second angle and no end condition that are taken to turn both ways.
+    DesignRevolveSecondAngleAssumed,
     /// Typed reference planes whose frame comes from their mid-plane
     /// constraint: their origin and x axis are a frame the decoder
     /// constructs on the plane.
@@ -1533,6 +1540,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
@@ -1548,6 +1556,7 @@ impl SldprtLossCode {
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
+            Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1572,6 +1581,7 @@ impl SldprtLossCode {
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
+            Self::DesignRevolveSecondAngleAssumed => "design.revolve-second-angle-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
             Self::DesignDatumSupportAssumed => "design.datum-support-assumed",
@@ -1903,6 +1913,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -1917,6 +1928,7 @@ impl SldprtLossCode {
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
+            | Self::DesignSplitPiecesAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1957,6 +1969,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2127,6 +2140,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -2141,6 +2155,7 @@ impl SldprtLossCode {
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
+            | Self::DesignSplitPiecesAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2181,6 +2196,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2868,6 +2884,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",
@@ -2882,6 +2899,7 @@ mod tests {
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
                 "design.in-context-configuration-assumed",
+                "design.split-pieces-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
@@ -2922,6 +2940,7 @@ mod tests {
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
+                "design.revolve-second-angle-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",

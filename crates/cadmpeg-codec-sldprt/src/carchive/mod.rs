@@ -23,8 +23,11 @@ use cadmpeg_core::decode::{DecodeContext, View};
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod declaration;
 pub(crate) mod reader;
+pub(crate) mod references;
 pub(crate) mod rules;
+pub(crate) mod word;
 
 /// The first map index that a class tag states in its long form.
 const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
@@ -79,13 +82,18 @@ pub(crate) struct Walk {
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     /// Where each component in an assembly context stands.
-    pub(crate) contexts: Vec<usize>,
+    pub(crate) contexts: Vec<reader::WalkedContext>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The counted lists of references read, in stream order.
+    pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    /// The macro features that take the mesh of another feature, with the number of that feature,
+    /// and those that hold a mesh of their own.
+    pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
@@ -422,6 +430,7 @@ fn read<'b>(
             status = Status::Stop(refusal);
         }
     }
+    let reference_lists = references::lists(&r);
     let known_tags = r
         .known
         .iter()
@@ -451,10 +460,12 @@ fn read<'b>(
         end_specs: r.end_specs,
         edge_refs: r.edge_refs,
         entities: r.entity_reads,
-        contexts: r.contexts.iter().map(|context| context.at).collect(),
+        contexts: r.contexts,
         threads: r.threads,
+        reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
+        mesh_sources: r.mesh_sources,
         starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,

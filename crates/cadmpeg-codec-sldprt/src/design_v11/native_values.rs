@@ -132,27 +132,22 @@ pub(super) fn project(
                 | FeatureOperation::Curve(_)
                 | FeatureOperation::Mesh(_)
         );
-        let native_options = match &mut feature.definition.operation {
-            FeatureOperation::Native { native_options, .. }
-            | FeatureOperation::Stored { native_options, .. } => native_options,
-            FeatureOperation::SheetMetal(sheet)
-                if matches!(
-                    sheet.kind,
-                    SheetMetalKind::ApplyRule { .. }
-                        | SheetMetalKind::FlatPattern { .. }
-                        | SheetMetalKind::Native(_)
-                ) =>
-            {
-                &mut sheet.native_options
-            }
-            FeatureOperation::Loft(loft) => &mut loft.native_options,
-            FeatureOperation::Revolve(revolve) => &mut revolve.native_options,
-            FeatureOperation::ImplicitSweep(sweep) => &mut sweep.native_options,
-            FeatureOperation::BoundaryFill(fill) => &mut fill.native_options,
-            FeatureOperation::MoveFaces(moved) => &mut moved.native_options,
-            FeatureOperation::Curve(curve) => &mut curve.native_options,
-            FeatureOperation::Mesh(mesh) => &mut mesh.native_options,
-            _ => continue,
+        let operation = &mut feature.definition.operation;
+        let holds = match operation {
+            FeatureOperation::SheetMetal(sheet) => matches!(
+                sheet.kind,
+                SheetMetalKind::ApplyRule { .. }
+                    | SheetMetalKind::FlatPattern { .. }
+                    | SheetMetalKind::Native(_)
+            ),
+            FeatureOperation::Native { .. }
+            | FeatureOperation::Stored { .. }
+            | FeatureOperation::Loft(_)
+            | FeatureOperation::Revolve(_) => true,
+            _ => open_form,
+        };
+        let Some(native_options) = operation.native_options_mut().filter(|_| holds) else {
+            continue;
         };
         let record = feature
             .native_ref

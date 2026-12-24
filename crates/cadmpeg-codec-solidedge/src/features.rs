@@ -1546,14 +1546,6 @@ pub(crate) fn project<'a>(
     if types.has_legacy_feature_storage() || holds_assumed_class(&cluster, &types, |_| true) {
         charge_legacy_operands(losses);
     }
-    if listed.iter().any(
-        |entry| matches!(&entry.kind, Kind::Function(Some(name)) if name == SHEET_CUTOUT_FUNCTION),
-    ) {
-        losses.push(SolidEdgeLossCode::FeatureSheetCutoutAssumed.note(
-            "a sheet-metal cutout is read with the profile and extent slots of a cutout; the cut \
-             runs along the profile normal and the other cutout options are not read",
-        ));
-    }
     unlisted::charge(&cluster, &types, &listed, &apart, stored.design, losses);
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed

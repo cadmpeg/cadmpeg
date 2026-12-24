@@ -161,19 +161,11 @@ pub(super) fn exact_coil_placement(
                         scope.record_index,
                     ) =>
             {
-                let values = f64s_at::<16>(
-                    bytes,
-                    transform_start.checked_add(coil_modern_matrix::MATRIX)?,
-                )?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.into_iter().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
                 Some(crate::records::identity::Located {
-                    value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(
-                        transform,
-                    )
-                    .ok()?,
+                    value: rigid_transform_at(
+                        bytes,
+                        transform_start.checked_add(coil_modern_matrix::MATRIX)?,
+                    )?,
                     offset: u64::try_from(transform_start.checked_add(coil_modern_matrix::MATRIX)?)
                         .ok()?,
                 })
@@ -221,17 +213,11 @@ pub(super) fn exact_coil_placement(
                     && bytes.get(transform_start + coil_matrix::EXPLICIT_FORM_MARKER)
                         == Some(&0) =>
             {
-                let values =
-                    f64s_at::<16>(bytes, transform_start.checked_add(coil_matrix::MATRIX)?)?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.into_iter().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
                 Some(crate::records::identity::Located {
-                    value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(
-                        transform,
-                    )
-                    .ok()?,
+                    value: rigid_transform_at(
+                        bytes,
+                        transform_start.checked_add(coil_matrix::MATRIX)?,
+                    )?,
                     offset: u64::try_from(transform_start.checked_add(coil_matrix::MATRIX)?)
                         .ok()?,
                 })

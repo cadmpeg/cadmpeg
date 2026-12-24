@@ -10,7 +10,6 @@ use crate::objects::UserdataDescriptor;
 use crate::objects::USER_STRING_LIST;
 use crate::presentation::class_data_prefix;
 use crate::presentation::component;
-use crate::presentation::disambiguate_group_ids;
 use crate::presentation::first_user_string_records;
 use crate::presentation::legacy_rdk_material_instance_id;
 use crate::presentation::parse_dimension_style;
@@ -28,6 +27,7 @@ use crate::presentation::parse_v5_dimension_style;
 use crate::presentation::parse_v5_dimension_style_extra;
 use crate::presentation::parse_windows_bitmap;
 use crate::presentation::rendering_attributes;
+use crate::presentation::separate_repeated_ids;
 use crate::presentation::texture_array;
 use crate::presentation::DimensionControlEntries;
 use crate::presentation::DimensionStyleDetails;
@@ -1287,8 +1287,18 @@ fn duplicate_group_source_ids_are_disambiguated_without_rewriting_source_fields(
         240,
     )
     .expect("second group");
-    let mut groups = vec![first, second];
-    assert_eq!(disambiguate_group_ids(&mut groups), 2);
+    let mut groups = [first, second];
+    let mut losses = Vec::new();
+    separate_repeated_ids(
+        &mut losses,
+        "group",
+        groups
+            .iter_mut()
+            .map(|group| (&mut group.id, group.source_offset))
+            .collect(),
+    );
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.starts_with("2 group source identities"));
     assert_ne!(groups[0].id, groups[1].id);
     assert_eq!(groups[0].archive_index, 7);
     assert_eq!(groups[1].archive_index, 7);

@@ -29,7 +29,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::key;
 use crate::xt::emitted::chart_refine::REFINED_CHORD_TOLERANCE_MM;
 use crate::xt::emitted::project::site::{refine_intersection_charts, restate_refined_chart_edges};
-use crate::xt::emitted::project::ProjectedBrep;
+use crate::xt::emitted::project::{BoundedChart, ProjectedBrep};
 
 const RADIUS: f64 = 10.0;
 /// The chordal error the chart states: above the sag of a chord over a
@@ -406,4 +406,79 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     );
 
     assert_pcurve_refined_onto_chart(&ctx, &mut brep);
+}
+
+#[test]
+fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = charted_quarter_circle();
+    // A trim past the end of the chart: one more stored point on the circle.
+    let past = std::f64::consts::FRAC_PI_2 + 0.1;
+    let angles: Vec<f64> = (0..=8)
+        .map(|index| std::f64::consts::FRAC_PI_2 * f64::from(index) / 8.0)
+        .chain([past])
+        .collect();
+    let mut knots = vec![0.0];
+    knots.extend(angles.iter().map(|angle| angle * RADIUS));
+    knots.push(past * RADIUS);
+    let chart = NurbsCurve::from_lanes(
+        1,
+        knots,
+        angles.iter().map(|angle| on_circle(*angle)).collect(),
+        None,
+        false,
+    )
+    .unwrap();
+    let stored = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart));
+    for name in ["copy", "unsupported", "plain"] {
+        brep.curves.push(Curve {
+            id: CurveId::mint(key(name)).unwrap(),
+            parameter_range: None,
+            source_object: None,
+            geometry: stored.clone(),
+        });
+    }
+    let bounded = |second: &str| BoundedChart {
+        supports: [
+            SurfaceId::mint(key("floor")).unwrap(),
+            SurfaceId::mint(key(second)).unwrap(),
+        ],
+        fit_tolerance: STATED_FIT_TOLERANCE,
+    };
+    brep.bounded_charts = [
+        (CurveId::mint(key("copy")).unwrap(), bounded("tube")),
+        (
+            CurveId::mint(key("unsupported")).unwrap(),
+            bounded("absent"),
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+
+    // The chart itself and its copy.
+    assert_eq!(refined.len(), 2);
+    assert_eq!(brep.curves[2].geometry, stored);
+    assert_eq!(brep.curves[3].geometry, stored);
+    let copy = &brep.curves[1].geometry;
+    for sample in 0..=64 {
+        let parameter = past * RADIUS * f64::from(sample) / 64.0;
+        let point = crate::xt::emitted::evaluate::curve_point(&ctx, copy, parameter)
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(point.z.abs() <= REFINED_CHORD_TOLERANCE_MM, "{point:?}");
+        assert!(
+            (point.x.hypot(point.y) - RADIUS).abs() <= 2.0 * REFINED_CHORD_TOLERANCE_MM,
+            "{point:?}"
+        );
+    }
+    let end = crate::xt::emitted::evaluate::curve_point(&ctx, copy, past * RADIUS)
+        .unwrap()
+        .unwrap()
+        .get();
+    assert!(end.distance(on_circle(past)) <= REFINED_CHORD_TOLERANCE_MM);
 }

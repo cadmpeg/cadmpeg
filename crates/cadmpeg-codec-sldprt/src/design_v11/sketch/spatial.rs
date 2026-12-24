@@ -46,6 +46,26 @@ pub(in crate::design_v11) struct Restated {
         std::collections::HashMap<SpatialSketchEntityId, crate::design_read::sketches::Helper>,
 }
 
+impl Restated {
+    /// The points of the sketch that are positions of a hole, each with its
+    /// place in model space: no construction points and no helper points.
+    pub(in crate::design_v11) fn position_points(
+        &self,
+    ) -> impl Iterator<Item = (&SketchEntity<Spatial>, [f64; 3])> {
+        self.entities
+            .iter()
+            .filter(|entity| entity.construction != Some(true))
+            .filter(|entity| !self.helper_points.contains_key(&entity.id))
+            .filter_map(|entity| match entity.definition.solved_curve()? {
+                SpatialCurve::Point(point) => {
+                    let at = point.get();
+                    Some((entity, [at.x, at.y, at.z]))
+                }
+                SpatialCurve::Bounded(_) => None,
+            })
+    }
+}
+
 /// State `read` as the sketch of `owner`, whose selections anchor at `at`. Its
 /// dimensions bind the parameters of the tree.
 pub(super) fn restate(

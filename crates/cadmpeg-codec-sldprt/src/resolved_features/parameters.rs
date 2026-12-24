@@ -1,11 +1,12 @@
 //! Design parameter enrichment and scalar synchronisation.
 
-use super::scalars::{value_only_value_offset, FeatureObjectNames};
+use super::scalars::{value_only_value_offset, FeatureObjects};
 use super::{NAME_MARKER, VALUE_ONLY_SCALAR_HEADER};
 use crate::records::{
-    FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputRelationFamily,
-    FeatureInputScalar, FeatureInputScalarRole,
+    indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName,
+    FeatureInputRelationFamily, FeatureInputScalar, FeatureInputScalarRole,
 };
+use cadmpeg_core::decode::u64_from_index;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,13 +185,13 @@ pub(crate) fn enrich_parameters<'a>(
                 scalar_units.insert(scalar.as_str(), unit);
             }
         }
-        let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = object_names.feature_offsets(histories);
-        starts.sort_by_key(|left| left.0);
+        let objects = FeatureObjects::new(histories, lane);
         let owners = ScalarOwners::new(&lane.scalars);
-        for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
-            let end = starts.get(index + 1).map(|next| next.0);
-            let feature = &histories[history_index].features[feature_index];
+        for ((history_index, feature_index), feature) in indexed_features(histories) {
+            let Some((start, end)) = objects.interval(feature) else {
+                continue;
+            };
+            let (start, end) = (u64_from_index(start), end.map(u64_from_index));
             let mut owned = BTreeMap::<&str, Vec<&FeatureInputScalar>>::new();
             for scalar in owners
                 .owned(&feature.id, start, end)

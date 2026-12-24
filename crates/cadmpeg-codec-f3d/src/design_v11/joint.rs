@@ -48,6 +48,7 @@ use crate::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
 };
 use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion};
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
 };
@@ -198,6 +199,33 @@ impl<'a> Places<'a> {
         Some((occurrence, keys))
     }
 
+    /// The occurrences below `start` that the leading keys of `keys` name,
+    /// outermost first, while exactly one child matches. The walk goes down
+    /// through the definition each occurrence places, so the keys pick an
+    /// occurrence of a definition that several occurrences place.
+    pub(super) fn below(
+        &self,
+        start: &'a Occurrence,
+        keys: &[impl AsRef<str>],
+    ) -> Vec<&'a Occurrence> {
+        let mut at = start;
+        let mut below = Vec::new();
+        for key in keys {
+            let mut named = self
+                .children
+                .get(&at.prototype)
+                .into_iter()
+                .flatten()
+                .filter(|child| self.keys.names(child, key.as_ref()));
+            let (Some(child), None) = (named.next(), named.next()) else {
+                break;
+            };
+            at = *child;
+            below.push(at);
+        }
+        below
+    }
+
     /// The path from `owner` to the occurrence that a rigid-group connector
     /// names, or to the definition `home` whose origin it names. `None` where a
     /// key names no single child.
@@ -275,23 +303,17 @@ impl<'a> Places<'a> {
             return None;
         };
         let keys = occurrence_path.iter().chain(subelements);
-        let mut at = self
+        let start_at = self
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == *start)?;
-        let mut chain = vec![at];
-        for key in keys {
-            let mut named = self
-                .children
-                .get(&at.prototype)?
-                .iter()
-                .filter(|child| self.keys.names(child, key));
-            let (Some(child), None) = (named.next(), named.next()) else {
-                return None;
-            };
-            at = *child;
-            chain.push(at);
+        let keys = keys.collect::<Vec<_>>();
+        let named = self.below(start_at, &keys);
+        if named.len() != keys.len() {
+            return None;
         }
+        let mut chain = vec![start_at];
+        chain.extend(named);
         let listed = chain
             .iter()
             .rposition(|occurrence| self.owners.get(&occurrence.id) == Some(&owner));
@@ -422,16 +444,22 @@ pub(super) fn project(
     let mut assumed_ranges = Vec::new();
     let mut driven = Vec::new();
     for feature in features.iter_mut() {
-        if !matches!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Joint,
-                ..
-            }
-        ) {
+        let link = is_motion_link(&feature.definition.operation);
+        if !link
+            && !matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved {
+                    family: OperationFamily::Joint,
+                    ..
+                }
+            )
+        {
             continue;
         }
         let Some(joint) = inputs.bound(feature) else {
+            if link {
+                continue;
+            }
             if let Some(scope) = inputs.geometric.scope(feature) {
                 match geometric_relationship::project_feature(
                     feature,
@@ -663,6 +691,15 @@ pub(super) fn motion_suppression(
     }
 }
 
+/// Whether `operation` is a motion link that no coupling states yet.
+fn is_motion_link(operation: &FeatureOperation) -> bool {
+    matches!(
+        operation,
+        FeatureOperation::Native { kind, .. }
+            if kind.as_str().strip_prefix("f3d:") == Some(DesignFeatureKind::MotionLink.as_str())
+    )
+}
+
 /// The loss that names each of `joints` whose scope has no joint feature in
 /// `design`, the design's features.
 pub(super) fn unbound<'a>(
@@ -879,6 +916,18 @@ impl<'a> Site<'_, 'a> {
                     coupling: Coupling::Gear {
                         ratio: Some(Dimension::Literal(*ratio)),
                         radii: [None, None],
+                    },
+                    joints: Some(self.coupled(joints)?),
+                },
+                Unturn::None,
+                NativeOptions::new(),
+                NativeOptions::new(),
+            ),
+            JointForm::RackPinion { ratio, joints } => (
+                JointKind::Coupling {
+                    coupling: Coupling::RackPinion {
+                        ratio: Some(Dimension::Literal(*ratio)),
+                        pitch_radius: None,
                     },
                     joints: Some(self.coupled(joints)?),
                 },
@@ -1311,7 +1360,7 @@ fn offset(form: &JointForm) -> JointOffset {
         JointForm::Slider { offset } => (*offset, zero),
         JointForm::Cylindrical { angle, offset } => (*offset, *angle),
         JointForm::Ball => ([zero; 3], zero),
-        JointForm::Gears { .. } => {
+        JointForm::Gears { .. } | JointForm::RackPinion { .. } => {
             return JointOffset {
                 x: None,
                 y: None,
@@ -1754,7 +1803,7 @@ fn stored_parts(operand: &Operand) -> Vec<&str> {
 }
 
 /// A native name of `parts` joined by `/`.
-fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
+pub(super) fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
     Some(NativeName {
         codec: cadmpeg_ir::codec_id!("f3d"),
         value: NativeNameValue::Text(NonBlankString::new(
@@ -1763,7 +1812,7 @@ fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeNam
     })
 }
 
-fn codec_name(name: &str) -> Option<CodecName> {
+pub(super) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)
 }
 

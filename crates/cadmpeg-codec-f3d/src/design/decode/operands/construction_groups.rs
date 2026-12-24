@@ -5,14 +5,16 @@ use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_fac
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::indexed_operand_headers;
-use crate::bytes::{lp_ascii_filtered_view, matrix_rows_at, take_reference};
+use crate::bytes::{lp_ascii_filtered_view, take_reference};
 use crate::container::ContainerScan;
+use crate::design::decode::mesh::MESH_OPERATION_GROUP_TYPE_GUID;
 use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::extrude::{
     extrude_marked_reference_slots, is_class_296_two_sided_to_faces_scope,
 };
 use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
@@ -30,6 +32,7 @@ use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
 };
+use crate::records::feature::mesh_operation::PLANE_CUT_KIND;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::references::LostEdgeReference;
 use crate::records::topology::construction::{
@@ -114,6 +117,7 @@ pub(crate) fn decode_construction_operand_groups(
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::PathPattern
             || scope.mesh_face_groups().is_some()
+            || scope.kind_name() == PLANE_CUT_KIND
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Scale)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::RectangularPattern)
@@ -177,6 +181,15 @@ pub(crate) fn decode_construction_operand_groups(
                 continue;
             }
             if scope.emboss_operand_construction().is_some() && !matches!(ordinal, 0 | 2) {
+                continue;
+            }
+            if scope.kind_name() == PLANE_CUT_KIND
+                && registered
+                    .get(&u64::from(record_index))
+                    .is_none_or(|(type_guid, _)| {
+                        type_guid.eq_ignore_ascii_case(MESH_OPERATION_GROUP_TYPE_GUID)
+                    })
+            {
                 continue;
             }
             let (Ok(ordinal), Some(header)) =
@@ -1133,13 +1146,6 @@ pub(super) fn parse_construction_operand_dual_transform(
             second_transform_offset: u64::try_from(second_at).ok()?,
         },
     )
-}
-
-pub(super) fn rigid_transform_at(
-    bytes: &[u8],
-    at: usize,
-) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
 /// Take one reference naming a record of the same segment, advancing `at` past

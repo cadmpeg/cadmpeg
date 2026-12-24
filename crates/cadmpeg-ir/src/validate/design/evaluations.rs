@@ -770,7 +770,7 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         .iter()
         .map(|tessellation| (tessellation.id.as_str(), &tessellation.of))
         .collect();
-    for (holder, feature, definition) in index.feature_definitions() {
+    for (holder, feature, definition) in ir.design.feature_definitions() {
         let FeatureOperation::Stored {
             tessellations: named,
             ..

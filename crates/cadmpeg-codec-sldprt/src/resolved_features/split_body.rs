@@ -10,7 +10,9 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
+use super::scalars::FeatureObjects;
+use crate::carchive::word::CLASS_TAG_BIT;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::split_body_single_input_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputClass, FeatureInputLane};
@@ -20,8 +22,6 @@ mod tests;
 
 const DOCUMENT_CLASS: &str = "moExtObject_c";
 const STRING_HANDLE_CLASS: &str = "moCStringHandle_c";
-const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-const CLASS_TAG_BIT: u16 = 0x8000;
 /// A class declaration takes one map index and the object it opens the next.
 const DECLARATION_INDICES: u16 = 2;
 /// Map index at which a confirmation read numbers its own objects, above every
@@ -89,8 +89,8 @@ fn tagged_pair(payload: &[u8], at: usize) -> Option<u16> {
         return None;
     }
     let handle = View::u16_le_at(payload, at.checked_add(2)?)?;
-    let marker = payload.get(at.checked_add(4)?..at.checked_add(4 + CSTRING_MARKER.len())?)?;
-    (handle == tag + DECLARATION_INDICES && marker == CSTRING_MARKER).then_some(tag)
+    let marker = payload.get(at.checked_add(4)?..at.checked_add(4 + STRING_MARKER.len())?)?;
+    (handle == tag + DECLARATION_INDICES && marker == STRING_MARKER).then_some(tag)
 }
 
 /// Whether a `moExtObject_c` object tagged `tag` reads completely at `at`.
@@ -254,8 +254,7 @@ fn read_lanes(
 ) -> Result<BTreeMap<String, Reading>, CodecError> {
     let mut readings = BTreeMap::<String, Reading>::new();
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let starts = FeatureObjectStarts::new(histories, &names);
+        let objects = FeatureObjects::new(histories, lane);
         let mut lane_tag = None;
         let mut seen = HashSet::new();
         for feature in histories.iter().flat_map(|history| &history.features) {
@@ -263,26 +262,27 @@ fn read_lanes(
             {
                 continue;
             }
-            let Some(name) = names.of(feature) else {
-                continue;
-            };
-            let Ok(start) = usize::try_from(name.offset) else {
+            let Some(std::ops::Range { start, end }) = objects.span(feature) else {
                 continue;
             };
             seen.insert(feature.id.clone());
             let reading = readings.entry(feature.id.clone()).or_default();
-            let end = starts.next(name.offset).or_else(|| {
+            // The last feature object ends at the next name of any object. A
+            // lane with no later name proves no end.
+            let end = if objects.next_start(start).is_none() {
                 lane.names
                     .iter()
-                    .filter(|other| other.offset > name.offset)
                     .filter_map(|other| usize::try_from(other.offset).ok())
+                    .filter(|other| (start + 1..end).contains(other))
                     .min()
-            });
-            let Some(bytes) = end.and_then(|end| lane.native_payload.get(start..end)) else {
+            } else {
+                Some(end)
+            };
+            let Some(end) = end else {
                 reading.unbounded = true;
                 continue;
             };
-            let end = start + bytes.len();
+            let bytes = &lane.native_payload[start..end];
             let tag = match lane_tag {
                 Some(tag) => tag,
                 None => *lane_tag.insert(document_tag(ctx, &lane.native_payload, &lane.classes)?),

@@ -141,7 +141,7 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             let point = coordinates(*point);
             for role in &entity.roles {
                 let expected = match (&role.role, sketch.curves.get(role.of.as_str())) {
-                    (_, Some(curve)) => role_position(curve, &role.role),
+                    (_, Some(curve)) => curve.role_point(&role.role).map(|at| [at.u, at.v]),
                     (DefiningRole::Insertion, None) => block_instances
                         .get(role.of.as_str())
                         .and_then(|block| block.placement)
@@ -221,40 +221,6 @@ fn solved(entity: &SketchEntity<Planar>) -> Option<&PlanarCurve> {
 fn coordinates(point: crate::units::FinitePoint2) -> [f64; 2] {
     let point = point.get();
     [point.u, point.v]
-}
-
-/// The position of `role` on `curve`: a segment's or an arc's ends, and a
-/// circle's or an arc's center.
-fn role_position(curve: &PlanarCurve, role: &DefiningRole) -> Option<[f64; 2]> {
-    match (curve, role) {
-        (PlanarCurve::Line { start, .. }, DefiningRole::Start) => Some(coordinates(*start)),
-        (PlanarCurve::Line { end, .. }, DefiningRole::End) => Some(coordinates(*end)),
-        (
-            PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
-            DefiningRole::Center,
-        ) => Some(coordinates(*center)),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            },
-            DefiningRole::Start | DefiningRole::End,
-        ) => {
-            let angle = if matches!(role, DefiningRole::Start) {
-                start.get()
-            } else {
-                end.get()
-            };
-            let [x, y] = coordinates(*center);
-            Some([
-                radius.get().mul_add(angle.portable_cos(), x),
-                radius.get().mul_add(angle.portable_sin(), y),
-            ])
-        }
-        _ => None,
-    }
 }
 
 impl Sketch<'_, '_> {
