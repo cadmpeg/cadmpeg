@@ -65,7 +65,7 @@ fn hold(limits: Vec<DesignExtrudeLimitFace>, usage: DesignExtrudeFaceRole) -> bo
     group.frame.auxiliary_records = [100, 103]
         .map(|value| Located { value, offset: 0 })
         .to_vec();
-    extrude_limit_faces_hold(&scope, std::iter::once(&group))
+    extrude_limit_faces_hold(&scope, &std::iter::once(&group))
 }
 
 #[test]

@@ -52,7 +52,7 @@ use std::collections::{HashMap, HashSet};
 /// differ in their occurrences.
 pub(super) fn extrude_limit_faces_hold<'a>(
     scope: &DesignParameterScope,
-    groups: impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
 ) -> bool {
     let mut held = HashSet::new();
     scope.extrude_limit_faces().iter().all(|limit| {
@@ -2708,7 +2708,7 @@ pub(super) fn validate_parameter_scopes(
                     .extrude_prologue()
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
-            && extrude_limit_faces_hold(scope, scope_groups.clone())
+            && extrude_limit_faces_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(
