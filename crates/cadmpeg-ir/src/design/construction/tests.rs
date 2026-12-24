@@ -1,4 +1,4 @@
-use super::{Construction, ConstructionKind};
+use super::{Construction, ConstructionKind, ConstructionView, Kind};
 use cadmpeg_core::serde_erase::json;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -28,6 +28,12 @@ impl Clone for CountedValue {
 impl super::sealed::Sealed for CountedKind {}
 impl ConstructionKind for CountedKind {
     type Value = CountedValue;
+
+    const KIND: Kind = Kind::Point;
+
+    fn view(_: &Construction<Self>) -> ConstructionView<'_> {
+        panic!("the test only serializes a construction of this kind")
+    }
 }
 
 #[test]

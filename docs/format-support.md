@@ -702,7 +702,7 @@ Placed analytic and NURBS carriers under a root product definition establish L2.
 
 ### Read profile
 
-- **Container, geometry, and topology (Partial):** Detects part, sheet-metal, assembly, and family-of-assemblies compound files, enumerates streams, and decodes primary Parasolid partitions into connected B-rep topology (including void regions with faces), analytic carriers, and NURBS. Primary-state selection records an assumption loss; unreadable partitions and incomplete shells report losses. Feature history, display attributes, and assembly placements remain open.
+- **Container, geometry, and topology (Partial):** Detects part, sheet-metal, assembly, and family-of-assemblies compound files, enumerates streams, and decodes primary Parasolid partitions into connected B-rep topology (including void regions with faces), analytic carriers, and NURBS. Primary-state selection records an assumption loss; unreadable partitions and incomplete shells report losses. States the material name and density of a part on its design bodies and keeps the other material properties as attributes. Feature history, display attributes, and assembly placements remain open.
 - **Write:** None.
 
 See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-items.md`](formats/solidedge-open-items.md).

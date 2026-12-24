@@ -32,6 +32,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
@@ -1689,16 +1690,13 @@ fn attach_standalone_wires(
         )?;
         edge_ids.push(id);
     }
-    let shell_owner_id = shell_id.clone();
-    let shell_region_id = region_id.clone();
     if edge_ids.is_empty() {
         return Ok(false);
     }
-    let shell = Shell::with_members(shell_id, shell_region_id, edge_ids, Vec::new());
     for key in [
         cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&shell_owner_id),
+        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
     ] {
         annotate(
             annotations,
@@ -1780,24 +1778,18 @@ fn attach_standalone_wires(
             tolerance: None,
         });
     }
-    admission.charge()?;
-    let region_body_id = body_id.clone();
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    admission.charge()?;
-    let region_shells = vec![shell_owner_id];
-    ir.geometry
-        .regions
-        .push(Region::new(region_id, region_body_id, region_shells));
-    admission.charge()?;
-    ir.geometry.shells.push(shell);
+    for _ in 0..3 {
+        admission.charge()?;
+    }
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
+        edge_ids,
+        Vec::new(),
+    );
     Ok(true)
 }
 
@@ -2647,22 +2639,25 @@ fn attach_closed_two_edge_face(
             geometry: closed.edges[index].geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
+        let against = (index == 0 || !same_order) == reverse_loop;
+        let pcurve_use = PcurveUse::over(
+            pcurve_ids[index].clone(),
+            closed.edges[index].range,
+            against,
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?;
         admission.charge()?;
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
             owner_loop: loop_id.clone(),
             edge: edge_ids[index].clone(),
             radial_next: coedge_ids[index].clone(),
-            sense: if (index == 0 || !same_order) == reverse_loop {
+            sense: if against {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            pcurves: vec![PcurveUse {
-                pcurve: pcurve_ids[index].clone(),
-                isoparametric: None,
-                parameter_range: None,
-            }],
+            pcurves: vec![pcurve_use],
             use_curve: None,
         });
     }
@@ -3981,6 +3976,7 @@ fn append_resolved_consolidated_surface_curves(
                     binding_counts.partner_face_pcurve_pairs += 1;
                 }
                 binding_counts.standard_face_pcurves += partner_pcurves.coedges.len();
+                // Each geometry already runs in the direction of its coedge.
                 for (coedge_index, geometry) in partner_pcurves.coedges {
                     let pcurve_id = crate::resource::compose_index_id(
                         &cadmpeg_ir::identity_namespace!(
@@ -4013,11 +4009,12 @@ fn append_resolved_consolidated_surface_curves(
                         ),
                     });
                     ir.geometry.coedges[coedge_index].pcurves.push(
-                        cadmpeg_ir::topology::PcurveUse {
-                            pcurve: pcurve_id,
-                            isoparametric: None,
-                            parameter_range: None,
-                        },
+                        PcurveUse::over(
+                            pcurve_id,
+                            resolved.block.parameters.range.endpoints(),
+                            false,
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
                     );
                     annotations.derived(&ir.geometry.coedges[coedge_index].id, "pcurves")?;
                 }

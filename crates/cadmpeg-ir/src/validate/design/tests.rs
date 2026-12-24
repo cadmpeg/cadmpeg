@@ -19,7 +19,7 @@ use crate::design::names::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::scope::DesignScope;
-use crate::design::selection::{Anchor, PickTarget, Picked, Witness};
+use crate::design::selection::{Anchor, PickDomain, PickTarget, Picked, SketchRegion, Witness};
 use crate::document::{CadIr, Topology};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -1034,6 +1034,31 @@ fn a_publication_states_a_pick_or_no_target() {
 }
 
 #[test]
+fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
+    let limited = |start: PickTarget| {
+        let mut target = current_pick(PickTarget::Entity(generated("face", "a")));
+        target.domain = Some(PickDomain::Limits {
+            start: Some(Box::new(current_pick(start))),
+            end: None,
+        });
+        publishing(Some(target))
+    };
+    assert_clean(&limited(PickTarget::Entity(generated("face", "a"))));
+    assert_finding(
+        &limited(PickTarget::SketchRegion {
+            sketch: id("sketch", "profile"),
+            region: SketchRegion {
+                outer: Vec::new(),
+                holes: Vec::new(),
+            },
+        }),
+        Check::Design,
+        Severity::Error,
+        "a SketchRegion's outer boundary is empty",
+    );
+}
+
+#[test]
 fn a_publication_without_a_target_omits_the_member() {
     let ir = publishing(None);
     let mut wire = json::to_value(&ir.design.publications[0]).unwrap();
@@ -1241,15 +1266,14 @@ fn the_walk_reaches_a_selection_inside_an_operation() {
             "source_settings": {}
         }}),
     );
-    let mut into = super::walk::Collect::new(&ctx);
-    super::walk::Walk::walk(&feature, &mut into).unwrap();
+    let mut into = super::walk::Collect::default();
+    crate::design::walk::Walk::walk(&feature, &ctx, &mut into).unwrap();
     assert_eq!(into.selections.len(), 1);
     assert!(matches!(into.selections[0].at, Anchor::Current));
     assert!(matches!(
         into.selections[0].picks,
         super::walk::PicksView::Unread
     ));
-    drop(into);
     ctx.finish_session().unwrap();
 }
 

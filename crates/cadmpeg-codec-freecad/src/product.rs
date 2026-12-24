@@ -23,7 +23,7 @@ use crate::native::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -32,6 +32,7 @@ use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
+pub(crate) mod array_layout;
 pub(crate) mod copies;
 
 /// Elements one restored link array may contain. A larger count is malformed.
@@ -62,6 +63,8 @@ pub(crate) struct ProductNodes {
     pub(crate) deferred: Vec<Deferred>,
     /// The mirrors [`copies::transfer`] states as reflected products.
     pub(crate) mirrors: Vec<copies::ComponentMirror>,
+    /// The arrays whose numbers give the placement of each of their copies.
+    pub(crate) patterns: Vec<array_layout::CopyPattern>,
 }
 
 /// A link with no product record, and the placement it stores.
@@ -483,6 +486,7 @@ pub(crate) fn transfer(
         dropped_elements,
         deferred,
         mirrors: Vec::new(),
+        patterns: Vec::new(),
     })
 }
 
@@ -1651,21 +1655,30 @@ pub(crate) fn localize_definition_bodies(
     occurrences: &[Occurrence],
     bodies: &mut [Body],
 ) {
-    let used = occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect::<HashSet<_>>();
-    let localized = definitions
-        .iter()
-        .filter(|definition| used.contains(&definition.id))
-        .flat_map(|definition| definition.bodies.iter())
-        .collect::<HashSet<_>>();
+    let localized = localized_bodies(definitions, occurrences);
     for body in bodies
         .iter_mut()
         .filter(|body| localized.contains(&body.id))
     {
         body.transform = None;
     }
+}
+
+/// The bodies of each product definition that an occurrence uses, whose
+/// placement the occurrences carry.
+pub(crate) fn localized_bodies<'a>(
+    definitions: &'a [ProductDefinition],
+    occurrences: &[Occurrence],
+) -> HashSet<&'a BodyId> {
+    let used = occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect::<HashSet<_>>();
+    definitions
+        .iter()
+        .filter(|definition| used.contains(&definition.id))
+        .flat_map(|definition| definition.bodies.iter())
+        .collect()
 }
 
 /// The placements of the objects of a document, and the objects whose

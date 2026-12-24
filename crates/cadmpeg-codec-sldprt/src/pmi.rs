@@ -518,23 +518,38 @@ pub(crate) fn apply_to_parameters(
             // annotation and source identity. A bare number Keywords shows
             // for a length is the record's value in the document's unit, so
             // the record supplies the length.
-            if matches!(
+            let round = matches!(
                 semantic.subtype,
-                PmiDimensionSubtype::Linear | PmiDimensionSubtype::Ordinate
-            ) && (matches!(
-                parameter.value,
-                None | Some(ParameterValue::Real(_) | ParameterValue::Integer(_))
-            ) || typed_from_bare_display(parameter))
+                PmiDimensionSubtype::Diameter | PmiDimensionSubtype::Radial
+            );
+            let text = if round {
+                crate::design_v11::display_body(&parameter.expression)
+            } else {
+                parameter.expression.as_str()
+            };
+            if (round
+                || matches!(
+                    semantic.subtype,
+                    PmiDimensionSubtype::Linear | PmiDimensionSubtype::Ordinate
+                ))
+                && (matches!(
+                    parameter.value,
+                    None | Some(ParameterValue::Real(_) | ParameterValue::Integer(_))
+                ) || typed_from_bare_display(parameter))
             {
                 if let Some((displayed, length)) = crate::design_v11::displayed_length(
-                    &parameter.expression,
+                    text,
                     record.value.get(),
                     length_unit,
                     length_places,
                 )
                 .zip(Length::new(millimetres))
                 {
-                    parameter.expression = crate::history::literals::format_length_mm(length);
+                    parameter.expression = if round {
+                        expression
+                    } else {
+                        crate::history::literals::format_length_mm(length)
+                    };
                     parameter.value = Some(ParameterValue::Length(length));
                     refined.push(RefinedLength {
                         parameter: parameter.id.clone(),
