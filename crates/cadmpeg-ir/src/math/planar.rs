@@ -10,6 +10,7 @@ use crate::scalar::FiniteReal;
 use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 
+pub mod circle;
 /// Bounded lines and circular arcs.
 pub mod segment;
 
@@ -523,6 +524,85 @@ pub fn line_line_parameters(a: Point2, b: Point2, c: Point2, d: Point2) -> Optio
     ])
 }
 
+/// The crossing of the infinite lines through `a` and `b` and through `c` and
+/// `d`. `None` where the sine of the angle between them is at most `sine`.
+pub fn line_crossing(
+    a: Point2,
+    b: Point2,
+    c: Point2,
+    d: Point2,
+    sine: f64,
+) -> Option<FinitePoint2> {
+    let (ab, cd) = ([b.u - a.u, b.v - a.v], [d.u - c.u, d.v - c.v]);
+    let cross = ab[0] * cd[1] - ab[1] * cd[0];
+    if cross.abs() <= sine * ab[0].portable_hypot(ab[1]) * cd[0].portable_hypot(cd[1]) {
+        return None;
+    }
+    let along = line_line_parameters(a, b, c, d)?[0].get();
+    FinitePoint2::new(Point2::new(
+        along.mul_add(ab[0], a.u),
+        along.mul_add(ab[1], a.v),
+    ))
+}
+
+/// Where the infinite line through `start` and `end` touches a circle: the
+/// parameter and the point of the line nearest to `center`, if its distance
+/// from the center is `radius` to within `contact`.
+///
+/// Call it before [`line_circle_intersections`] to read two crossings of so
+/// shallow a chord as one contact, or after it to admit only a line that
+/// misses the circle.
+pub fn line_circle_touch(
+    start: Point2,
+    end: Point2,
+    center: Point2,
+    radius: f64,
+    contact: f64,
+) -> Option<(FiniteReal, FinitePoint2)> {
+    let parameter = line_projection_parameter(start, end, center)?;
+    let foot = Point2::new(
+        parameter.get().mul_add(end.u - start.u, start.u),
+        parameter.get().mul_add(end.v - start.v, start.v),
+    );
+    let distance = (foot.u - center.u).portable_hypot(foot.v - center.v);
+    ((distance - radius).abs() <= contact).then_some((parameter, FinitePoint2::new(foot)?))
+}
+
+/// Where two circles touch, from the outside or from the inside, to within
+/// `contact`: the point of their line of centers midway between them.
+///
+/// Call it before or after [`circle_intersections`], as
+/// [`line_circle_touch`] states. `None` for centers at most `contact` apart:
+/// such circles run along each other.
+pub fn circle_touch(
+    first: Point2,
+    first_radius: f64,
+    second: Point2,
+    second_radius: f64,
+    contact: f64,
+) -> Option<FinitePoint2> {
+    let (du, dv) = (second.u - first.u, second.v - first.v);
+    let distance = du.portable_hypot(dv);
+    if distance <= contact {
+        return None;
+    }
+    // Where each circle passes the line of centers, measured from the first
+    // center: outside of each other, the second in the first, the first in the
+    // second.
+    let [own, other] = [
+        [first_radius, distance - second_radius],
+        [first_radius, distance + second_radius],
+        [-first_radius, distance - second_radius],
+    ]
+    .into_iter()
+    .find(|[own, other]| (own - other).abs() <= contact)?;
+    let along = f64::midpoint(own, other);
+    FinitePoint2::new(Point2::new(
+        along.mul_add(du / distance, first.u),
+        along.mul_add(dv / distance, first.v),
+    ))
+}
+
 /// The finite intersections of two positive-radius circles.
 /// Coincident circles and invalid or unrepresentable results return `None`.
 /// Disjoint circles return two empty slots; a tangent returns one point.
@@ -935,6 +1015,74 @@ mod tests {
                 assert_eq!(hits.map(|(_, point)| point), [expected; 2]);
             }
         }
+    }
+
+    #[test]
+    fn a_line_touches_a_circle_from_either_side_within_the_contact() {
+        let touch = |height: f64| {
+            super::line_circle_touch(
+                Point2::new(-3.0, height),
+                Point2::new(1.0, height),
+                Point2::new(0.0, 0.0),
+                2.0,
+                1e-3,
+            )
+        };
+        for height in [2.0 - 5e-4, 2.0, 2.0 + 5e-4] {
+            let (parameter, point) = touch(height).expect("contact");
+            assert!((parameter.get() - 0.75).abs() <= 1e-15);
+            assert_eq!(point.get(), Point2::new(0.0, height));
+        }
+        assert_eq!(touch(2.0 - 2e-3), None);
+        assert_eq!(touch(2.0 + 2e-3), None);
+    }
+
+    #[test]
+    fn circles_touch_midway_between_them_from_outside_and_inside() {
+        const GAP: f64 = 5e-4;
+        let touch = |first_radius: f64, distance: f64, second_radius: f64| {
+            super::circle_touch(
+                Point2::new(1.0, -2.0),
+                first_radius,
+                Point2::new(1.0, -2.0 + distance),
+                second_radius,
+                1e-3,
+            )
+            .map(|point| point.get().v + 2.0)
+        };
+        for (first, distance, second, expected) in [
+            (3.0, 5.0 + GAP, 2.0, 3.0 + 0.5 * GAP),
+            (3.0, 5.0 - GAP, 2.0, 3.0 - 0.5 * GAP),
+            (3.0, 1.0 - GAP, 2.0, 3.0 - 0.5 * GAP),
+            (2.0, 1.0 - GAP, 3.0, -2.0 - 0.5 * GAP),
+            // The radical line of these circles is far from both.
+            (3.0, 0.01 - GAP, 2.99, 3.0 - 0.5 * GAP),
+        ] {
+            let along = touch(first, distance, second).expect("contact");
+            assert!((along - expected).abs() <= 1e-14, "{along} {expected}");
+        }
+        assert_eq!(touch(3.0, 5.0 + 4.0 * GAP, 2.0), None);
+        assert_eq!(touch(3.0, 3.0, 2.0), None);
+        assert_eq!(touch(3.0, 1e-3, 3.0), None);
+        // The rounding of the large radius hides the small circle.
+        assert_eq!(touch(1.0, 1e200, 1e200), None);
+    }
+
+    #[test]
+    fn lines_cross_only_past_the_least_sine() {
+        let crossing = |rise: f64, sine: f64| {
+            super::line_crossing(
+                Point2::new(0.0, 0.0),
+                Point2::new(2.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(2.0, rise),
+                sine,
+            )
+            .map(FinitePoint2::get)
+        };
+        assert_eq!(crossing(1e-6, 1e-7), Some(Point2::new(1.0, 0.0)));
+        assert_eq!(crossing(1e-6, 1e-5), None);
+        assert_eq!(crossing(0.0, 0.0), None);
     }
 
     #[test]

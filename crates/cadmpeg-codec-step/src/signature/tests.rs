@@ -196,7 +196,7 @@ fn parser_does_not_treat_unseparated_endsec_text_as_a_signature_boundary() {
 
     assert!(matches!(
         error,
-        crate::parse::ParseError::Lex(crate::lex::LexError { message, .. })
+        crate::parse::ParseError::Lex(cadmpeg_ir::part21::lex::LexError { message, .. })
             if message == "invalid SIGNATURE base64 padding"
     ));
 }
@@ -368,7 +368,7 @@ fn parser_rejects_invalid_signature_base64() {
                 .expect_err("invalid signature");
         assert!(matches!(
             error,
-            crate::parse::ParseError::Lex(crate::lex::LexError { message, .. })
+            crate::parse::ParseError::Lex(cadmpeg_ir::part21::lex::LexError { message, .. })
                 if message == expected_message
         ));
     }

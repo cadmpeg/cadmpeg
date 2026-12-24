@@ -30,18 +30,16 @@ impl TreatmentIndex {
             .into_iter()
             .map(|(face, carrier, supports, _)| (face, (carrier, supports)))
             .collect::<FastMap<_, _>>();
-        let mut radii = FastMap::default();
-        for radius in &result.surface_radii {
-            radii
-                .entry(radius.surface)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(radius.radius));
-        }
         Self {
             result_boundaries,
             preceding_boundaries,
             supports,
-            radii,
+            radii: super::topology_rows::unique_rows(
+                result
+                    .surface_radii
+                    .iter()
+                    .map(|row| (row.surface, row.radius)),
+            ),
             spines: super::blend_spine::blend_spines(result),
             preceding_edges: super::blend_spine::edge_geometry(preceding),
         }

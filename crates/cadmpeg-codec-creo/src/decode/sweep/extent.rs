@@ -5,6 +5,7 @@ use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
 use super::planes::{
     feature_plane_equations, generated_arc_cylinder_extent, generated_cap_plane_extent,
+    start_cap_lies_on_section,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
@@ -24,6 +25,8 @@ use cadmpeg_ir::scalar::NonZeroLength;
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
 /// Threshold for degenerate sweep-extent configurations.
 const EPS_SWEEP_EXTENT_DEGENERATE: f64 = 1.0e-10;
+/// Agreement of independently inferred sweep travel directions.
+const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(in super::super) struct ExtrusionCarrierSpan {
     pub(in super::super) starts: Vec<[f64; 3]>,
@@ -1039,17 +1042,136 @@ fn feature_id_for_section_transform(
     }
 }
 
-fn derived_blind_extrusion_span(
-    transform: &crate::placement::FeatureSectionTransform,
-    extent: &ExtrudeExtent,
-    direction: [f64; 3],
-) -> Option<ExtrusionSpan> {
-    let ExtrudeExtent::OneSided(length) = extent else {
-        return None;
-    };
-    directed_blind_extrusion_span(transform.normal(), direction, length.get())
+/// Where the section of a feature lies in the model.
+#[derive(Clone, Copy)]
+pub(in super::super) enum SectionPlacement<'a> {
+    Placed(&'a crate::placement::FeatureSectionTransform),
+    Unplaced,
+    /// Several section transforms name the feature.
+    Ambiguous,
 }
 
+/// What the generated surfaces of a linear extrusion prove about its travel.
+pub(in super::super) enum GeneratedTravel {
+    /// The interval about the section plane along the section normal.
+    Interval {
+        span: ExtrusionSpan,
+        normal: [f64; 3],
+    },
+    Extent {
+        extent: ExtrudeExtent,
+        direction: [f64; 3],
+        /// Whether the extent starts on the section plane.
+        from_section: bool,
+    },
+    /// The caps fix the direction, and no surface that agrees with it fixes the
+    /// extent.
+    Direction([f64; 3]),
+}
+
+/// Reads the travel of a linear extrusion from its generated surfaces.
+///
+/// The first proof that gives an extent decides: arc cylinders of the placed
+/// section, planes normal to it, the ordered caps, then bounded cylinder or
+/// translated spline sides. Caps can prove a direction without an extent. An
+/// extent of a later proof must follow that direction.
+pub(in super::super) fn generated_extrusion_travel(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    definition: Option<&crate::feature::definitions::FeatureDefinition>,
+    placement: SectionPlacement<'_>,
+) -> Result<Option<GeneratedTravel>, CodecError> {
+    if let (SectionPlacement::Placed(transform), Some(definition)) = (placement, definition) {
+        if let Some((extent, direction)) =
+            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
+        {
+            return Ok(Some(GeneratedTravel::Extent {
+                extent,
+                direction,
+                from_section: true,
+            }));
+        }
+        let normal = transform.normal();
+        if let Some(span) =
+            feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
+                extrusion_span(
+                    transform.origin(),
+                    normal,
+                    planes.into_iter().map(|plane| (plane.origin, plane.normal)),
+                )
+            })
+        {
+            return Ok(Some(GeneratedTravel::Interval { span, normal }));
+        }
+    }
+    let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    if let Some((Some(extent), direction)) = caps {
+        let from_section = matches!(placement, SectionPlacement::Placed(transform)
+            if start_cap_lies_on_section(scan, feature_id, transform, direction));
+        return Ok(Some(GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section,
+        }));
+    }
+    let sides = match placement {
+        SectionPlacement::Placed(transform) => {
+            generated_side_extent(scan, ir, source_carriers, feature_id, Some(transform))?
+        }
+        SectionPlacement::Unplaced => {
+            match generated_side_extent(scan, ir, source_carriers, feature_id, None)? {
+                Some(extent) => Some(extent),
+                None => generated_rectilinear_plane_extent(
+                    scan,
+                    ir,
+                    source_carriers,
+                    feature_id,
+                    definition.and_then(|definition| definition.section_3d.as_ref()),
+                )?,
+            }
+        }
+        SectionPlacement::Ambiguous => None,
+    };
+    let from_section = matches!(placement, SectionPlacement::Placed(_));
+    Ok(match (caps, sides) {
+        (Some((_, caps)), Some((extent, direction)))
+            if dot(caps, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
+        {
+            Some(GeneratedTravel::Extent {
+                extent,
+                direction,
+                from_section,
+            })
+        }
+        (Some((_, caps)), _) => Some(GeneratedTravel::Direction(caps)),
+        (None, Some((extent, direction))) => Some(GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section,
+        }),
+        (None, None) => None,
+    })
+}
+
+/// The extent of the bounded cylinder sides, or of the translated spline sides.
+fn generated_side_extent(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    transform: Option<&crate::placement::FeatureSectionTransform>,
+) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
+    let cylinders =
+        generated_bounded_cylinder_extent(scan, ir, source_carriers, feature_id, transform)?;
+    if cylinders.is_some() {
+        return Ok(cylinders);
+    }
+    generated_nurbs_translation_extent(scan, ir, source_carriers, feature_id, transform)
+}
+
+/// The interval of a linear extrusion about its placed section plane.
 pub(in super::super) fn resolved_feature_extrusion_span(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1060,52 +1182,23 @@ pub(in super::super) fn resolved_feature_extrusion_span(
     let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
         return Ok(None);
     };
-    let mut span = generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    if span.is_none() {
-        span = feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
-            extrusion_span(
-                transform.origin(),
-                transform.normal(),
-                planes.into_iter().map(|plane| (plane.origin, plane.normal)),
-            )
-        });
-    }
-    if span.is_none() {
-        span = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?.and_then(
-            |(extent, direction)| {
-                extent
-                    .and_then(|extent| derived_blind_extrusion_span(transform, &extent, direction))
-            },
-        );
-    }
-    if span.is_none() {
-        span = generated_bounded_cylinder_extent(
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            Some(transform),
-        )?
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    }
-    if span.is_none() {
-        span = generated_nurbs_translation_extent(
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            Some(transform),
-        )?
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    }
-    Ok(span)
+    let travel = generated_extrusion_travel(
+        scan,
+        ir,
+        source_carriers,
+        feature_id,
+        Some(definition),
+        SectionPlacement::Placed(transform),
+    )?;
+    Ok(travel.and_then(|travel| match travel {
+        GeneratedTravel::Interval { span, .. } => Some(span),
+        GeneratedTravel::Extent {
+            extent: ExtrudeExtent::OneSided(length),
+            direction,
+            ..
+        } => directed_blind_extrusion_span(transform.normal(), direction, length.get()),
+        GeneratedTravel::Extent { .. } | GeneratedTravel::Direction(_) => None,
+    }))
 }
 
 #[cfg(test)]

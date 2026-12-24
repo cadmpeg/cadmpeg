@@ -75,39 +75,8 @@ not charged.
 ### 1.4 Document properties
 
 The streams `\x05SummaryInformation` and `\x05DocumentSummaryInformation` each
-hold one OLE property-set stream. The fields are little-endian. The stream
-starts with a 28-byte header:
-
-| Offset | Size | Field | Meaning |
-|---|---|---|---|
-| 0 | 2 | `byte_order` | `FFFE`. |
-| 2 | 2 | `version` | |
-| 4 | 4 | `system_identifier` | |
-| 8 | 16 | `clsid` | |
-| 24 | 4 | `section_count` | The number of section entries after the header. |
-
-Each section entry is 20 bytes: the 16-byte format identifier (FMTID) of the
-section, then the `u32` offset of the section from the start of the stream. A
-section starts with an 8-byte header: its `u32` byte size and its `u32`
-property count. One 8-byte property entry follows for each property: the `u32`
-property identifier, then the `u32` offset of the value from the start of the
-section. A value starts with a 4-byte header: its `u16` type and two padding
-bytes. The value follows the header:
-
-| Type | Name | Value |
-|---|---|---|
-| `0x0002` | `VT_I2` | `i16`. |
-| `0x0013` | `VT_UI4` | `u32`. |
-| `0x001f` | `VT_LPWSTR` | A `u32` count of UTF-16LE code units, the terminating NUL included, then the code units. |
-| `0x0040` | `VT_FILETIME` | `u64`, stored as two `u32` words, low word first. |
-
-Property `1` is the code page of the section, a `VT_I2`. Under code page
-`1200`, the dictionary names are UTF-16LE. Property `0` is the dictionary of
-the section: a `u32` entry count, then one entry for each
-named property. A dictionary entry starts with an 8-byte prefix: the `u32`
-property identifier and the `u32` name length in code units, the terminating
-NUL included. The UTF-16LE name follows, padded with zero bytes to a multiple
-of four bytes.
+hold one property-set stream (see [OLE property sets](property_set.md)).
+`FMTID` is the format identifier of a section.
 
 The decoder states these properties as source attributes:
 

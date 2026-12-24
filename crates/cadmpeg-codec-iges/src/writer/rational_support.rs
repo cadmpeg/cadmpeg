@@ -1085,9 +1085,6 @@ fn restated_support(
             )
         }
         RevolvedProfile::Circular { offset, radius } => {
-            if radius <= 0.0 {
-                return None;
-            }
             let arc = turn_arc([v_start, v_end])?;
             (
                 VProfile {

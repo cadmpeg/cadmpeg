@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body intersection, touching, and closure walks.
 
-use super::topology_rows::{KeyedRows, ShellRanks};
+use super::topology_rows::ShellRanks;
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation, AsmHistoricalRowDelta,

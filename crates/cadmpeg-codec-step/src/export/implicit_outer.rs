@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::topology::{Face, LoopBoundaryRole, Sense};
 
-use super::face_emit::ModelTables;
+use super::face_emit::{map_sharing_feet, ModelTables};
 use super::natural_bound::{NaturalBound, PatchSides};
 use super::{Builder, FastMap};
 
@@ -69,42 +69,17 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let mut committed = 0usize;
-        if workers >= 2 && rect_jobs.len() >= 2 && self.context.resource_refusal().is_none() {
-            let forks =
-                self.context
-                    .fork_each(workers, &rect_jobs, |fork_ctx, &(_, face, nurbs)| {
-                        support_feet
-                            .scope(|| {
-                                cadmpeg_ir::eval::with_section_memo(|| {
-                                    parameter_rectangle(fork_ctx, face, nurbs, tolerance)
-                                })
-                            })
-                            .ok()
-                    });
-            for (&(id, _, _), forked) in rect_jobs.iter().zip(forks) {
-                if !self.context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                if let Some(bound) = forked.value {
-                    bounds.insert(id, bound);
-                }
+        let rectangles = map_sharing_feet(
+            self.context,
+            workers,
+            support_feet,
+            &rect_jobs,
+            |ctx, &(_, face, nurbs)| parameter_rectangle(ctx, face, nurbs, tolerance),
+        )?;
+        for ((id, _, _), rectangle) in rect_jobs.into_iter().zip(rectangles) {
+            if let Some(bound) = rectangle {
+                bounds.insert(id, bound);
             }
-        }
-        if committed < rect_jobs.len() {
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(id, face, nurbs) in &rect_jobs[committed..] {
-                        if let Some(bound) =
-                            parameter_rectangle(self.context, face, nurbs, tolerance)?
-                        {
-                            bounds.insert(id, bound);
-                        }
-                    }
-                    Ok(())
-                })
-            })?;
         }
         Ok(bounds)
     }

@@ -49,6 +49,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
+use self::representation_bodies::RepresentationBodies;
 use super::claims::Claims;
 use super::groups::NonemptyGroup;
 use super::index::CarrierIndex;
@@ -58,6 +59,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(super) mod representation_bodies;
 pub(crate) mod roots;
 pub(super) mod tolerances;
 
@@ -209,80 +211,6 @@ fn settle_lost_members(
             .lost()
             .drop_record_with(member, record(member), owner);
     }
-}
-
-/// Resolve the bodies represented by a representation item graph.
-///
-/// A representation can contain a body root directly or contain mapped items
-/// whose representation map points at another representation. Keep this
-/// traversal shared by topology classification and product placement so both
-/// consumers apply the same graph and cycle rules.
-pub(super) fn representation_bodies(
-    representation: u64,
-    exchange: &Exchange,
-    topology: &TopologyData,
-    cache: &mut BTreeMap<u64, Vec<BodyId>>,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<BodyId>, cadmpeg_core::CodecError> {
-    if let Some(bodies) = cache.get(&representation) {
-        return Ok(bodies.clone());
-    }
-    let _depth_guard = ctx.enter_nested("step_representation_body_walk")?;
-    if let Some(bodies) = topology.body_by_root.get(&representation) {
-        cache.insert(representation, bodies.clone());
-        return Ok(bodies.clone());
-    }
-    if active.contains(&representation) {
-        return Ok(Vec::new());
-    }
-    active.insert(representation);
-    let mut body_ids = BTreeSet::new();
-    if let Some(items) = exchange
-        .records()
-        .get(representation)
-        .and_then(representation_item_values)
-    {
-        for item in items.iter().filter_map(ValueExt::reference) {
-            let Some(record) = exchange.records().get(item) else {
-                continue;
-            };
-            if let Some(bodies) = topology.body_by_root.get(&item) {
-                body_ids.extend(bodies.iter().cloned());
-                continue;
-            }
-            if record.partial("MAPPED_ITEM").is_none() {
-                continue;
-            }
-            let Some(mapped_representation) = mapped_representation(record, exchange) else {
-                continue;
-            };
-            let nested = representation_bodies(
-                mapped_representation,
-                exchange,
-                topology,
-                cache,
-                active,
-                ctx,
-            )?;
-            body_ids.extend(nested);
-        }
-    }
-    for related in topology
-        .shape_representation_relationships
-        .get(&representation)
-        .into_iter()
-        .flatten()
-        .copied()
-    {
-        let nested = representation_bodies(related, exchange, topology, cache, active, ctx)?;
-        body_ids.extend(nested);
-    }
-
-    let bodies = body_ids.into_iter().collect::<Vec<_>>();
-    active.remove(&representation);
-    cache.insert(representation, bodies.clone());
-    Ok(bodies)
 }
 
 /// Which representation of an assembly placement is the PARENT's and which the CHILD's.
@@ -725,7 +653,6 @@ pub(super) fn decode(
     }
     let scope_distinct_roots = root_sources.len() > 1;
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
-    let mut representation_cache = BTreeMap::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
     // Pcurve evaluation uses the geometry fixed before topology drafting.
     // Build each distinct root against one index, then admit its draft through
@@ -1013,6 +940,7 @@ pub(super) fn decode(
         }
         mark_standalone_geometric_set(id, record, exchange, carrier_index, &mut result.claims);
     }
+    let mut represented = RepresentationBodies::default();
     for (id, record) in exchange.entities_any(&[
         "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
@@ -1032,16 +960,7 @@ pub(super) fn decode(
         {
             continue;
         }
-        let has_body = !representation_bodies(
-            id,
-            exchange,
-            &result,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?
-        .is_empty();
-        if has_body {
+        if !represented.of(id, exchange, &result, ctx)?.is_empty() {
             result.claims.insert(id);
         }
     }

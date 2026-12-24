@@ -13,7 +13,7 @@ use super::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
-use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::geometry::nurbs::sides::{NaturalBoundary, SIDE_CORNERS};
 use cadmpeg_ir::geometry::periods::LoopWalk;
@@ -2232,17 +2232,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         Ok((written, record, false))
     };
     let mut degenerate = Vec::new();
-    let edge_results: Vec<_> = if brep.edges.len() >= 256 {
-        let Ordered { serial, parallel } = Schedule::default().ordered(
-            brep.edges.len(),
-            convert_edge,
-            || Some(()),
-            |(), at| convert_edge(at),
-        );
-        serial.into_iter().chain(parallel).collect()
-    } else {
-        (0..brep.edges.len()).map(convert_edge).collect()
-    };
+    let edge_results = Schedule::default()
+        .when(brep.edges.len() >= 256)
+        .map(brep.edges.len(), convert_edge);
     for (index, item) in edge_results.into_iter().enumerate() {
         let (written, record, is_degenerate) = item?;
         out.edges.push(written);
@@ -2283,17 +2275,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         written.surface = (Catalog::Nurbs, index);
         Ok((written, surface, face.surface, joined))
     };
-    let face_results: Vec<_> = if brep.faces.len() >= 128 {
-        let Ordered { serial, parallel } = Schedule::default().ordered(
-            brep.faces.len(),
-            convert_face,
-            || Some(()),
-            |(), at| convert_face(at),
-        );
-        serial.into_iter().chain(parallel).collect()
-    } else {
-        (0..brep.faces.len()).map(convert_face).collect()
-    };
+    let face_results = Schedule::default()
+        .when(brep.faces.len() >= 128)
+        .map(brep.faces.len(), convert_face);
     for item in face_results {
         let (written, surface, orig_surface, joined) = item?;
         for (oriented, shift) in joined {
@@ -2367,10 +2351,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     };
     // A large body's pcurves run on idle workers once the calling thread
     // has spent the serial span on them.
-    let Ordered { serial, parallel } =
-        Schedule::default().ordered(owners.len(), pcurve, || Some(()), |(), at| pcurve(at));
+    let mapped = Schedule::default().map(owners.len(), pcurve);
     let mut untrimmed = None;
-    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
+    for (oriented, mapped) in mapped.into_iter().enumerate() {
         match mapped {
             Some(curve) => pcurves.push(curve),
             None => {

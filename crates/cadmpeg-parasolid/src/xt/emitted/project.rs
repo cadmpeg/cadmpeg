@@ -12,6 +12,7 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuil
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -30,6 +31,7 @@ use cadmpeg_ir::topology::{Loop as IrLoop, LoopBoundary as IrLoopBoundary, Pcurv
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::Exactness;
 
+use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::evaluate;
 use crate::xt::emitted::lane_refusal::LaneRefusals;
@@ -816,9 +818,8 @@ fn ordered_derive<I: Sync, T: Send>(
 }
 
 /// The results of `evaluate` over `inputs` in input order, on at most
-/// `max_workers` threads. Commits the longest accepted prefix of the forked
-/// evaluations, then repeats the first refused one and its suffix in serial
-/// order.
+/// `max_workers` threads that `solves` leases, with the projections of the
+/// calling thread.
 fn ordered_on_workers<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -829,25 +830,14 @@ fn ordered_on_workers<I: Sync, T: Send>(
     let workers = cadmpeg_core::parallelism()
         .min(max_workers)
         .min(inputs.len());
-    let mut results = Vec::new();
-    if workers > 1 {
-        let permit = solves.map(|shared| shared.blend_workers(workers));
-        let workers = permit.as_ref().map_or(workers, |lease| lease.count);
-        if workers > 1 {
-            let shared = crate::xt::carrier::geometry_work::projections::Projections::current();
-            results = ctx.fork_prefix(workers, inputs, |ctx, input| {
-                crate::xt::carrier::geometry_work::projections::Projections::scoped(
-                    shared.as_ref(),
-                    || evaluate(ctx, input),
-                )
-                .ok()
-            });
-        }
-    }
-    for input in inputs.iter().skip(results.len()) {
-        results.push(evaluate(ctx, input)?);
-    }
-    Ok(results)
+    let permit = solves
+        .filter(|_| workers > 1)
+        .map(|shared| shared.blend_workers(workers));
+    let workers = permit.as_ref().map_or(workers, |lease| lease.count);
+    let shared = Projections::current();
+    ctx.try_map_ordered_with(Schedule::at_once(workers), inputs, |ctx, input| {
+        Projections::scoped(shared.as_ref(), || evaluate(ctx, input))
+    })
 }
 
 /// Angle in radians within which a full-turn range starts at its vertex.

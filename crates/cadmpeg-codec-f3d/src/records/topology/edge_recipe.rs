@@ -197,6 +197,26 @@ pub(crate) struct DesignEdgeRecipeStructure {
     pub(crate) sides: Vec<DesignTopologyRecipeSide>,
 }
 
+impl DesignEdgeRecipeStructure {
+    /// The sides of a recipe that has root 2 and two sides.
+    pub(crate) fn two_sides(&self) -> Option<[&DesignTopologyRecipeSide; 2]> {
+        match (self.root, self.sides.as_slice()) {
+            (2, [first, second]) => Some([first, second]),
+            _ => None,
+        }
+    }
+
+    /// The sides of a two-sided recipe that hold three reference values each
+    /// and no topology entry.
+    pub(crate) fn two_bare_sides(&self) -> Option<[&DesignTopologyRecipeSide; 2]> {
+        self.two_sides().filter(|sides| {
+            sides.iter().all(|side| {
+                side.scalars.len() == 2 && side.payload_prefix == [0] && side.entries.is_empty()
+            })
+        })
+    }
+}
+
 /// The alternate two-clause structure of a `SurfacePatch` or `SurfaceExtend`
 /// edge recipe.
 #[derive(Debug, PartialEq, Deserialize)]
@@ -378,14 +398,23 @@ pub(crate) struct DesignTopologyRecipeSide {
 }
 
 impl DesignTopologyRecipeSide {
-    /// The zero-based reference ordinal of each nonzero value in the header
-    /// and the scalars, in stored order. An item is `None` when its value is
-    /// not an ordinal.
-    pub(crate) fn reference_ordinals(&self) -> impl Iterator<Item = Option<usize>> + '_ {
-        std::iter::once(self.header_value)
-            .chain(self.scalars.iter().copied())
+    /// The header value and the scalars, in stored order.
+    pub(crate) fn values(&self) -> impl Iterator<Item = i32> + '_ {
+        std::iter::once(self.header_value).chain(self.scalars.iter().copied())
+    }
+
+    /// The zero-based ordinals of the references that the side names, ascending
+    /// and once each. A value is one more than its ordinal, and zero names no
+    /// reference. `None` when a value is negative.
+    pub(crate) fn reference_ordinals(&self) -> Option<Vec<usize>> {
+        let mut ordinals = self
+            .values()
             .filter(|value| *value != 0)
             .map(|value| usize::try_from(value).ok()?.checked_sub(1))
+            .collect::<Option<Vec<_>>>()?;
+        ordinals.sort_unstable();
+        ordinals.dedup();
+        Some(ordinals)
     }
 }
 

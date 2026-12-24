@@ -104,7 +104,7 @@ impl<'ir> Carrier<'ir> {
                 }
             }
         }
-        if matches!(definition, Some(ProceduralSurfaceDefinition::Offset(_))) {
+        if definition.is_some_and(|definition| definition.uniform_offset().is_some()) {
             if let Some(carrier) = Self::resolve_offset(owners, surface, body)? {
                 return Ok(carrier);
             }
@@ -162,18 +162,18 @@ impl<'ir> Carrier<'ir> {
             let SurfaceGeometry::Procedural { construction, .. } = &support.geometry else {
                 break;
             };
-            let Some(ProceduralSurfaceDefinition::Offset(offset)) = owners
+            let Some((offset_support, offset_distance)) = owners
                 .procedural_surface(construction.as_str())
-                .map(ProceduralSurface::definition)
+                .and_then(|procedural| procedural.definition().uniform_offset())
             else {
                 break;
             };
-            reach += offset.distance().get().abs() * body.scale;
-            distance = offset.distance().get();
+            distance = offset_distance.get();
+            reach += distance.abs() * body.scale;
             if !reach.is_finite() {
                 return Ok(None);
             }
-            let Some(next) = owners.surface(offset.support().as_str()) else {
+            let Some(next) = owners.surface(offset_support.as_str()) else {
                 return Ok(None);
             };
             support = next;
@@ -186,13 +186,17 @@ impl<'ir> Carrier<'ir> {
             Chart::Nurbs(nurbs) => {
                 nurbs.evaluation = Some(&surface.id);
                 nurbs.offset_reach = reach;
-                if seen.len() == 2
-                    && matches!(
-                        support.geometry,
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-                    )
+                if let (2, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(net))) =
+                    (seen.len(), &support.geometry)
                 {
-                    nurbs.column_offset = Some(distance);
+                    // The column offsets along the cross product of the
+                    // support's partials, the construction along its oriented
+                    // normal.
+                    nurbs.column_offset = Some(if net.normal_reversed() {
+                        -distance
+                    } else {
+                        distance
+                    });
                 }
             }
             Chart::Procedural(procedural) => procedural.surface = &surface.id,
@@ -397,19 +401,22 @@ fn offsets_a_blend(owners: &Owners<'_, '_>, surface: &Surface) -> bool {
         let SurfaceGeometry::Procedural { construction, .. } = &current.geometry else {
             return false;
         };
-        match owners
+        let Some(definition) = owners
             .procedural_surface(construction.as_str())
             .map(ProceduralSurface::definition)
-        {
-            Some(ProceduralSurfaceDefinition::Offset(offset)) => {
-                match owners.surface(offset.support().as_str()) {
-                    Some(next) => current = next,
-                    None => return false,
-                }
-            }
-            Some(ProceduralSurfaceDefinition::Blend(_)) => return seen.len() > 1,
-            _ => return false,
+        else {
+            return false;
+        };
+        if matches!(definition, ProceduralSurfaceDefinition::Blend(_)) {
+            return seen.len() > 1;
         }
+        let Some(next) = definition
+            .uniform_offset()
+            .and_then(|(support, _)| owners.surface(support.as_str()))
+        else {
+            return false;
+        };
+        current = next;
     }
 }
 

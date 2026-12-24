@@ -9307,7 +9307,12 @@
     "codec_digests": {},
     "content_digest": "911d088ad1ec13900418a7d51cd0ea2a5e32f856af54d7ae21b4a552eba0a11f",
     "decode_digest": "e71d533bcaf22eefc813ae6348b0723263450dcd4e595a14abbc7f90f244cbcc",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:m1@xref:product-definition#m1/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",
+      "alibre:m1@xref:product-definition#m1/m1": "02d37143c4f702dc0abc11a2bfd0c9cae0efbaf91797a2063043c98e4915411f",
+      "alibre:xref:product-definition#m0": "02d37143c4f702dc0abc11a2bfd0c9cae0efbaf91797a2063043c98e4915411f",
+      "alibre:xref:product-definition#m1": "30c1986989047bfb06a16990a47ebcc6add85ae072d668e9955567e65c7be860"
+    },
     "retained_records": {},
     "unrepresented": []
   }

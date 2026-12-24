@@ -63,6 +63,26 @@ pub(super) fn name(entry: &mut [u8], value: &str) {
     put_u16(entry, 64, u16::try_from((value.len() + 1) * 2).unwrap());
 }
 
+/// Serializes a `PSMclustertable` stream assigning `cids` to `PSMcluster0`.
+pub(crate) fn cluster_table(cids: &[u32]) -> Vec<u8> {
+    let mut out = b"clst".to_vec();
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    let mut name: Vec<u16> = "PSMcluster0".encode_utf16().collect();
+    name.push(0);
+    out.extend_from_slice(&u32::try_from(name.len() * 2).unwrap().to_le_bytes());
+    out.push(1);
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(cids.len()).unwrap().to_le_bytes());
+    for &cid in cids {
+        out.extend_from_slice(&cid.to_le_bytes());
+    }
+    for unit in name {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
 /// A Solid Edge directory whose `PSMcluster0` stream holds `cluster`,
 /// zero-padded to the 4096-byte regular-stream cutoff.
 pub(crate) fn with_cluster(cluster: &[u8]) -> Vec<u8> {

@@ -801,8 +801,8 @@ fn encode_source_less_curves(
             }
             None => {
                 if !native_cacheless_procedural_curve(records, owners, &carrier.id)? {
-                    return Err(CodecError::malformed(format_args!(
-                        "procedural curve carrier {} has no construction",
+                    return Err(CodecError::NotImplemented(format!(
+                        "source-less F3D cannot serialize cacheless procedural curve {}",
                         carrier.id
                     )));
                 }

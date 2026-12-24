@@ -1,13 +1,12 @@
 //! Sketch entity projection from B-rep edges.
 
-use crate::design_read::relations::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
-};
+use crate::design_read::relations::{SketchConstraint, SketchConstraintDefinitionInput};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::period::nearest_turn;

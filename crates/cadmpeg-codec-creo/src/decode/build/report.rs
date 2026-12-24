@@ -33,16 +33,16 @@ pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section
         || !geometry.regions.is_empty()
         || !geometry.bodies.is_empty()
         || geometry.surfaces.iter().any(|surface| {
-            !matches!(
-                surface.geometry.solved(),
-                Some(SolvedSurfaceGeometry::Unknown { .. })
-            )
+            surface
+                .geometry
+                .solved()
+                .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
         })
         || geometry.curves.iter().any(|curve| {
-            !matches!(
-                curve.geometry.solved(),
-                Some(SolvedCurveGeometry::Unknown { .. })
-            )
+            curve
+                .geometry
+                .solved()
+                .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
         })
         || !geometry.subds.is_empty()
         || !geometry.pcurves.is_empty()

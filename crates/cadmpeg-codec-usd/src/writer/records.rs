@@ -11,6 +11,7 @@ use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
+use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::LoopWalk;
@@ -98,16 +99,26 @@ impl Chart {
     }
 }
 
+impl From<UnsignedChart> for Chart {
+    fn from(chart: UnsignedChart) -> Self {
+        let [u, v] = [0, 1].map(|axis| Affine1 {
+            scale: chart.sign()[axis],
+            offset: chart.offset()[axis],
+        });
+        Self {
+            u,
+            v,
+            normal_flipped: chart.reverses_normal(),
+        }
+    }
+}
+
 fn raw(vector: &Vector3) -> [f64; 3] {
     [vector.x, vector.y, vector.z]
 }
 
 fn point(point: Point3) -> [f64; 3] {
     [point.x, point.y, point.z]
-}
-
-fn negated(a: [f64; 3]) -> [f64; 3] {
-    a.map(|value| -value)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -424,8 +435,9 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             profile: None,
         })
     };
-    let pi = std::f64::consts::PI;
-    match geometry {
+    let (geometry, chart) = geometry.unsigned();
+    let mut chart = chart.map_or(Chart::IDENTITY, Chart::from);
+    match geometry.as_ref() {
         SolvedSurfaceGeometry::Plane(plane) => Some((
             analytic(
                 SurfaceKind::Plane,
@@ -450,18 +462,9 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             if cone.ratio().get() != 1.0 {
                 return None;
             }
-            let mut axis = raw(cone.frame().axis().as_raw());
+            let axis = raw(cone.frame().axis().as_raw());
             let reference = raw(cone.frame().reference().as_raw());
-            let mut angle = cone.half_angle().get();
-            let mut chart = Chart::IDENTITY;
-            if angle < 0.0 {
-                // (half_angle, axis) and (−half_angle, −axis) carry one locus
-                // under (u, v) → (−u, −v), which keeps the normal.
-                angle = -angle;
-                axis = negated(axis);
-                chart.u.scale = -1.0;
-                chart.v.scale = -1.0;
-            }
+            let angle = cone.half_angle().get();
             let mut origin = point(cone.origin().get());
             let mut radius = cone.radius().get();
             if angle == 0.0 {
@@ -502,35 +505,18 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             ))
         }
         SolvedSurfaceGeometry::Sphere(sphere) => {
-            let radius = sphere.radius().get();
             let record = analytic(
                 SurfaceKind::Sphere,
                 sphere.center().get(),
                 sphere.frame().axis().as_raw(),
                 sphere.frame().reference().as_raw(),
-                vec![radius.abs()],
+                vec![sphere.radius().get()],
             );
-            let chart = if radius < 0.0 {
-                // S(u, v) at −R is S(u + π, −v) at R, with the normal reversed.
-                Chart {
-                    u: Affine1 {
-                        scale: 1.0,
-                        offset: pi,
-                    },
-                    v: Affine1 {
-                        scale: -1.0,
-                        offset: 0.0,
-                    },
-                    normal_flipped: true,
-                }
-            } else {
-                Chart::IDENTITY
-            };
             Some((record, chart))
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get());
-            if major <= minor.abs() {
+            if major <= minor {
                 return None;
             }
             let record = analytic(
@@ -538,36 +524,8 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
                 torus.center().get(),
                 torus.frame().axis().as_raw(),
                 torus.frame().reference().as_raw(),
-                vec![major, minor.abs()],
+                vec![major, minor],
             );
-            // S(u, v) at −r is S(u, v + π) at r.
-            let latitude = if minor < 0.0 { pi } else { 0.0 };
-            let chart = if torus.parameter_frame_reversed() {
-                // S(u, v) in the reversed frame is S(u + π, π − v) in the
-                // standard frame, with the normal reversed.
-                Chart {
-                    u: Affine1 {
-                        scale: 1.0,
-                        offset: pi,
-                    },
-                    v: Affine1 {
-                        scale: -1.0,
-                        offset: pi + latitude,
-                    },
-                    normal_flipped: true,
-                }
-            } else if minor < 0.0 {
-                Chart {
-                    u: Affine1::IDENTITY,
-                    v: Affine1 {
-                        scale: 1.0,
-                        offset: latitude,
-                    },
-                    normal_flipped: false,
-                }
-            } else {
-                Chart::IDENTITY
-            };
             Some((record, chart))
         }
         SolvedSurfaceGeometry::Nurbs(nurbs) => Some((
@@ -578,7 +536,7 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             },
         )),
         SolvedSurfaceGeometry::Transformed(placed) => {
-            let (record, chart) = solved_surface(placed.basis())?;
+            let (record, mut chart) = solved_surface(placed.basis())?;
             let transform = placed.transform();
             match record {
                 SurfaceRecord::Nurbs(mut nurbs) => {
@@ -597,7 +555,6 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
                 SurfaceRecord::Analytic(mut analytic) => {
                     let scale = similarity(transform)?;
                     analytic.frame = place_frame(transform, &analytic.frame)?;
-                    let mut chart = chart;
                     match analytic.kind {
                         SurfaceKind::Plane => {
                             chart.u = chart.u.then(Affine1 { scale, offset: 0.0 });
@@ -1145,7 +1102,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 }
                 SolvedSurfaceGeometry::Cone(cone) => {
                     return (cone.ratio().get() == 1.0
-                        && cone.half_angle().get().abs() < std::f64::consts::FRAC_PI_2)
+                        && cone.principal_half_angle().abs() < std::f64::consts::FRAC_PI_2)
                         .then_some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {

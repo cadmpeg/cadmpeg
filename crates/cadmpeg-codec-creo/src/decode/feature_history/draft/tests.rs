@@ -492,6 +492,28 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
         Some(((None, [0.0, 0.0, 1.0]), false))
     );
+    // The generated body follows the caps as the stated feature does.
+    let definition = crate::test_support::blank_definition(7, Some(7));
+    let transform = crate::placement::FeatureSectionTransform::new(
+        7,
+        Some(7),
+        [0.0, 0.0, 7.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        0,
+    )
+    .expect("section frame");
+    assert_eq!(
+        crate::decode::sweep::extent::resolved_feature_extrusion_span(
+            &scan,
+            &ir,
+            &sources,
+            &definition,
+            &transform,
+        )
+        .expect("admitted"),
+        None
+    );
     scan.planes.envelopes.clear();
     let (parameter, surface) = cylinder(-6.0, 1.0);
     scan.surfaces.parameters[0] = parameter;
@@ -611,6 +633,22 @@ fn shell_removed_faces_use_the_affected_surface_producer() {
             assert!(matches!(faces, Operand::Native(_)));
         }
     }
+    let row = FeatureRow {
+        feature_id: 17,
+        root_schema_class: Some(SchemaClass::Shell),
+        stream_offset: 0,
+        body: FeatureRowBody::try_from(
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x02\x0b\x63".to_vec(),
+        )
+        .expect("synthetic row"),
+        body_offset: 0,
+        offset: 0,
+    };
+    scan.features.affected_ids = crate::feature::rows::affected_ids(&[row], &[]);
+    assert!(matches!(
+        feature_face_selection(&scan, 17).expect("selection"),
+        Operand::Partial { ids, .. } if ids == [11, 99]
+    ));
     scan.features.affected_ids.clear();
     assert_eq!(
         feature_face_selection(&scan, 17).expect("selection"),

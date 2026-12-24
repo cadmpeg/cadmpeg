@@ -56,8 +56,8 @@ pub(crate) enum StepLossCode {
     ImplementationLevelUnverified,
     /// Header metadata deviates from the format without preventing decoding.
     HeaderMetadataNoncanonical,
-    /// A header string attribute omits the control characters that its
-    /// escapes encode.
+    /// A source attribute omits the control characters that the escapes of its
+    /// string encode.
     HeaderControlsOmitted,
     /// The declared `FILE_SCHEMA` identifier satisfies no declared dialect.
     SourceDialectUnverified,
@@ -273,7 +273,7 @@ pub(crate) enum StepLossCode {
     TopologyMetadataNotRepresented,
     /// Subdivision surfaces were omitted.
     SubdOmitted,
-    /// Parametric or design records were not represented.
+    /// Design features other than joints were not represented.
     ParametricDesignRecordsOmitted,
     /// Drawing records were not written.
     DrawingPresentationRecordsOmitted,

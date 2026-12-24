@@ -412,6 +412,36 @@ fn recovery_pipeline_keeps_malformed_records_atomic_and_later_objects_decodable(
 }
 
 #[test]
+fn application_text_states_no_control_character_and_no_blank_attribute() {
+    let archive = ArchiveVersion::V8;
+    let mut application = vec![0x10];
+    for text in ["ap\u{1}p", "", "details"] {
+        application.extend(utf16_bytes(text));
+    }
+    let result = decode(minimal_document(
+        "80",
+        &[
+            table(
+                archive,
+                0x1000_0014,
+                &[crc_chunk(archive, 0x2000_8024, &application)],
+            ),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &[]),
+        ],
+    ));
+    let source = result.ir().source.as_ref().expect("source metadata");
+    assert_eq!(source.attributes["application_name"], "app");
+    assert_eq!(source.attributes.get("application_url"), None);
+    assert_eq!(source.attributes["application_details"], "details");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::HeaderControlsOmitted.kind()));
+}
+
+#[test]
 fn registered_future_object_major_is_retained_without_known_prefix() {
     let mut future_point = support::point_payload([1.0, 2.0, 3.0]);
     future_point[0] = 0x20;

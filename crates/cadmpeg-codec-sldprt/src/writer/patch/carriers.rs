@@ -20,12 +20,11 @@ use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
 use crate::design_read::configurations::Configuration;
 use crate::design_v11::parameters::typed_cache;
+use crate::equation;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
-use crate::history::parameters::{
-    evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
-};
+use crate::history::parameters::{evaluate_parameters, rewrite_parameter_expression};
 use crate::native::SldprtNative;
 use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::suppression;
@@ -390,12 +389,12 @@ impl Patcher<'_> {
             if !refers {
                 continue;
             }
-            let aliases = expression_identifier_tokens(text)
-                .unwrap_or_default()
+            let aliases = equation::names(text)
                 .into_iter()
-                .filter_map(|token| {
-                    let base = token.value().strip_suffix(&format!("@{old}"))?;
-                    Some((token.value().to_owned(), format!("{base}@{new}")))
+                .flatten()
+                .filter_map(|name| {
+                    let renamed = format!("{}@{new}", name.text.strip_suffix(&format!("@{old}"))?);
+                    Some((name.text.into_owned(), renamed))
                 })
                 .collect::<HashMap<_, _>>();
             if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {

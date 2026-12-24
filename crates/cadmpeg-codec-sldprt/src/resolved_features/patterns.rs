@@ -10,9 +10,9 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
-    circular_pattern_axes, compact_line_reference_directions, declared_line_reference_directions,
-    line_blocks, linear_pattern_display_directions, temporary_axis_reference,
-    typed_linear_pattern_dimensions, without_rounding, TypedRun,
+    circular_pattern_axes, line_blocks, linear_pattern_display_directions,
+    temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, LineBlock,
+    TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
@@ -507,12 +507,10 @@ impl<'a> Object<'a> {
         heads.next().is_none().then_some(flags)
     }
 
-    /// The one or two directions of the linear pattern. One or two line
-    /// blocks in the interval, with the reverse flags and the head of the
-    /// first direction's reference before the first block, give the lines of
-    /// the directions in order, their segments and their flags. Otherwise the
-    /// framed line references or the display dimensions give the directions
-    /// without a segment or a flag.
+    /// The one or two directions of the linear pattern. Each line block of the
+    /// interval gives a line and its segment, and one or two of them have the
+    /// reverse flags. Without the flags, parallel lines are one direction. An
+    /// interval without a line block has the lines of the display dimensions.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
         let blocks = line_blocks(payload, self.start, self.end, self.part_version);
@@ -525,67 +523,56 @@ impl<'a> Object<'a> {
                 .iter()
                 .zip(flags)
                 .map(|(block, reversed)| PatternDirection {
-                    line: without_rounding(block.line.direction),
                     reversed: Some(reversed),
-                    segment: Some((block.line.origin, block.line.end)),
+                    ..block_direction(block)
                 })
                 .collect();
         }
-        let interval = u64_from_index(self.start)..u64_from_index(self.end);
-        let declarations = self.lane.classes.iter().filter(|class| {
-            class.name == "moLineRef_w"
-                && class.offset > interval.start
-                && class.offset < interval.end
-        });
-        let mut directions = Vec::new();
-        let mut excluded_handles = Vec::new();
-        for class in declarations {
-            let declared = declared_line_reference_directions(payload, class.offset, self.end);
-            directions.extend(declared);
-            if let Ok(offset) = usize::try_from(class.offset) {
-                excluded_handles.extend([offset + 136, offset + 144]);
-            }
-        }
-        directions.extend(compact_line_reference_directions(
-            payload,
-            self.start,
-            self.end,
-            &excluded_handles,
-        ));
-        if directions.is_empty() {
+        let stated = if blocks.is_empty() {
             let spacing = |name: &str| {
                 let text = self.record.parameters.get(name)?;
                 parse_positive_dimension_length_mm(text).map(|value| value.get() / 1000.0)
             };
-            directions.extend(linear_pattern_display_directions(
+            linear_pattern_display_directions(
                 payload,
                 self.start,
                 self.end,
                 &self.lane.names,
                 [spacing("D3"), spacing("D4")],
-            ));
-        }
-        let mut unique = Vec::<UnitVector3>::new();
-        for direction in directions {
-            let direction = without_rounding(direction);
-            let parallel = |known: &UnitVector3| {
-                (known.as_raw().dot(*direction.as_raw()).abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
+            )
+            .into_iter()
+            .map(|line| PatternDirection {
+                line: without_rounding(line),
+                reversed: None,
+                segment: None,
+            })
+            .collect::<Vec<_>>()
+        } else {
+            blocks.iter().map(block_direction).collect()
+        };
+        let mut unique = Vec::<PatternDirection>::new();
+        for direction in stated {
+            let parallel = |known: &PatternDirection| {
+                let cosine = known.line.as_raw().dot(*direction.line.as_raw());
+                (cosine.abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
             };
             if !unique.iter().any(parallel) {
                 unique.push(direction);
             }
         }
-        if !matches!(unique.len(), 1 | 2) {
+        if unique.len() > 2 {
             unique.clear();
         }
         unique
-            .into_iter()
-            .map(|line| PatternDirection {
-                line,
-                reversed: None,
-                segment: None,
-            })
-            .collect()
+    }
+}
+
+/// The line that `block` states, with its sense unread.
+fn block_direction(block: &LineBlock) -> PatternDirection {
+    PatternDirection {
+        line: without_rounding(block.line.direction),
+        reversed: None,
+        segment: Some((block.line.origin, block.line.end)),
     }
 }
 

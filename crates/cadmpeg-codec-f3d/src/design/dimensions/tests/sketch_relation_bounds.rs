@@ -17,10 +17,11 @@ use crate::design::dimensions::{
     spatial_state_zero_group_relation,
 };
 use crate::design::sketches::{
-    SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchLocus,
-    SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
+    SketchConstraintDefinition, SketchEntity, SketchGeometry, SpatialSketchConstraintDefinition,
+    SpatialSketchEntity, SpatialSketchGeometry,
 };
 use crate::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 const TEST_TOL: f64 = 1.0e-5;
 
@@ -298,6 +299,38 @@ fn reflected_nurbs_matches_forward_and_reversed_poles_and_rejects_mismatches() {
         &axis_end,
         TEST_TOL
     ));
+}
+
+#[test]
+fn a_mirror_image_run_backwards_has_the_knots_reflected() {
+    let spline = |knots: [f64; 7], poles: [[f64; 2]; 4]| {
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
+            cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
+                2,
+                knots.to_vec(),
+                cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial {
+                    points: poles.map(|[u, v]| Point2::new(u, v)).to_vec(),
+                },
+                false,
+            )
+            .unwrap(),
+        ))
+    };
+    let uneven = [0.0, 0.0, 0.0, 1.0, 3.0, 3.0, 3.0];
+    let reflected = [0.0, 0.0, 0.0, 2.0, 3.0, 3.0, 3.0];
+    let first = spline(uneven, [[2.0, 0.0], [4.0, 2.0], [5.0, 6.0], [3.0, 8.0]]);
+    let backwards = [[-3.0, 8.0], [-5.0, 6.0], [-4.0, 2.0], [-2.0, 0.0]];
+    let mirrors = |second: &SketchGeometry| {
+        reflected_geometry_matches_at_tolerance(
+            &first,
+            second,
+            &Point2::new(0.0, 0.0),
+            &Point2::new(0.0, 10.0),
+            TEST_TOL,
+        )
+    };
+    assert!(mirrors(&spline(reflected, backwards)));
+    assert!(!mirrors(&spline(uneven, backwards)));
 }
 
 #[test]
