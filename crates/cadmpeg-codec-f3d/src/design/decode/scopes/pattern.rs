@@ -175,6 +175,37 @@ pub(super) fn linked_direction_losses(
     }).collect()
 }
 
+/// The assumption that the only direction record of `scope` belongs to
+/// direction two, when only direction two is active and no pattern payload
+/// assigns the record.
+pub(super) fn lone_direction_two_record_loss(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    construction: &DesignRectangularPatternConstruction,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let [record] = construction.directions() else {
+        return None;
+    };
+    // At count one, a block without a payload V direction reads only when it
+    // names the record as the record of direction two.
+    let assigned = construction.secondary_direction().is_some()
+        || (construction.u_count() == 1 && construction.distribution().is_some());
+    if construction.active_directions() != [false, true]
+        || assigned
+        || exact_rectangular_pattern_directions(bytes, records, scope, stream_types).len() != 1
+    {
+        return None;
+    }
+    Some(
+        crate::loss::F3dLossCode::FeatureRectangularPatternDirectionTwoRecordAssumed.note(format!(
+            "scope {} stores one direction record {} that no pattern payload assigns, and it is read as the record of active direction two",
+            scope.id, record.record_index
+        )),
+    )
+}
+
 /// The direction records of the active directions. A scope that stores both
 /// direction slots, direction one first, keeps the record of an inactive
 /// direction; every other record list is returned whole.
@@ -687,6 +718,45 @@ fn exact_rectangular_pattern_secondary_direction(
     found
 }
 
+/// Whether `references`, the instance references of the pattern payload
+/// `payload`, name one instance record for each grid position except the seed.
+fn instance_references_omit_only_the_seed(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    payload: u32,
+    references: &[u32],
+    counts: [u32; 2],
+) -> bool {
+    use crate::layout::rectangular_pattern_instance_record as instance;
+
+    let position = |record_index: u32| {
+        let &[start] = records.offsets(record_index) else {
+            return None;
+        };
+        let zeros = bytes.get(start + instance::ZERO_RUN..start + instance::KEY)?;
+        if zeros.iter().any(|byte| *byte != 0)
+            || marked_record_reference(bytes, start + instance::PAYLOAD) != Some(payload)
+            || next_indexed_record_offset(bytes, start + instance::ZERO_RUN)
+                != Some(start + instance::LEN)
+        {
+            return None;
+        }
+        let key = View::u32_le_at(bytes, start + instance::KEY)?;
+        patterns::suppressed_instance_position(key)
+            .filter(|&[u, v]| [u, v] != [0, 0] && u < counts[0] && v < counts[1])
+    };
+    let positions = references
+        .iter()
+        .map(|record_index| position(*record_index))
+        .collect::<Option<std::collections::BTreeSet<_>>>();
+    let others = u64::from(counts[0]) * u64::from(counts[1]) - 1;
+    positions.is_some_and(|positions| {
+        others > 0
+            && positions.len() == references.len()
+            && u64::try_from(positions.len()) == Ok(others)
+    })
+}
+
 /// The distribution bytes of the one pattern payload linked to `scope`. The
 /// block reads only when its entry and instance runs end at the suffix.
 fn exact_rectangular_pattern_distribution(
@@ -706,7 +776,8 @@ fn exact_rectangular_pattern_distribution(
     /// Bytes a four-byte zero run after one body reference moves the fixed fields back.
     const FOUR_ZERO_SHIFT: usize = 4;
 
-    // With direction one at count one, the block names the direction-two record.
+    // With direction one at count one, the block names the direction-two record,
+    // or the payload states direction two by its V displacement alone.
     let first = directions.first().map(|direction| direction.record_index);
     let v_direction = first.filter(|_| {
         directions.len() == 1 && construction.u_count() == 1 && construction.v_count() > 1
@@ -727,7 +798,9 @@ fn exact_rectangular_pattern_distribution(
     let reference_len = form.reference_len();
     let after_prefix = start + form.prefix(prefix::LEN);
     let head = match bytes.get(after_prefix)? {
-        0 if v_direction.is_none() => after_prefix + 1,
+        0 if v_direction.is_none() || construction.secondary_direction().is_some() => {
+            after_prefix + 1
+        }
         1 => {
             let named = form.reference(bytes, after_prefix)?;
             if v_direction.is_some_and(|v_direction| v_direction != named) {
@@ -786,16 +859,29 @@ fn exact_rectangular_pattern_distribution(
         .checked_mul(ENTRY_LEN)?
         .checked_add(at + form.block(block::LEN))?;
     let instances = View::u32_le_at(bytes, instance_count_at)?;
-    if u64::from(instances) != u64::from(construction.u_count()) * u64::from(construction.v_count())
-    {
-        return None;
-    }
+    let instances_at = instance_count_at + 4;
     let suffix_at = usize::try_from(instances)
         .ok()?
         .checked_mul(reference_len)?
-        .checked_add(instance_count_at + 4)?;
+        .checked_add(instances_at)?;
     if suffix_at != *tail {
         return None;
+    }
+    let counts = [construction.u_count(), construction.v_count()];
+    if u64::from(instances) != u64::from(counts[0]) * u64::from(counts[1]) {
+        let references = (instances_at..suffix_at)
+            .step_by(reference_len)
+            .map(|at| form.reference(bytes, at))
+            .collect::<Option<Vec<_>>>()?;
+        if !instance_references_omit_only_the_seed(
+            bytes,
+            records,
+            *record_index,
+            &references,
+            counts,
+        ) {
+            return None;
+        }
     }
     let suppressed_at = tail + form.suffix(suffix::SUPPRESSED_COUNT);
     let keys_at = suppressed_at + 4;

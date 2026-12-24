@@ -238,6 +238,113 @@ pub(super) fn bind_recipe_updating(
     (operand, notes)
 }
 
+/// The edges that a recipe without endpoint clauses over the prefix references
+/// `references` binds across a transition from `before`, the edge that it
+/// selects, and the notes of the reading.
+fn bind_without_clauses(
+    references: &[Names<'_>],
+    before: &AsmHistoricalTopology,
+) -> (Vec<i64>, Option<i64>, Vec<String>) {
+    let read = |kind| {
+        let (operand, notes) = bind_recipe(
+            kind,
+            &[-1, -1, 2, 0, -1, 1, -1, 0, -1],
+            references,
+            before.clone(),
+            topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]),
+        );
+        assert_eq!(operand.recipe_structure, None);
+        assert!(operand.transition_deleted_edge_slots.contains(&TREATED));
+        assert_eq!(
+            crate::design::edge_resolve::resolved_edge_operand(&operand),
+            operand.resolved_edge_slot
+        );
+        (operand.clause_edge_slots, operand.resolved_edge_slot, notes)
+    };
+    let fillet = read(DesignFeatureKind::Fillet);
+    assert_eq!(read(DesignFeatureKind::Chamfer), fillet);
+    fillet
+}
+
+/// One prefix reference for each face of [`FACES`].
+const ONE_NAME_EACH: [Names<'static>; 2] = [&[("first", &[50])], &[("second", &[50])]];
+
+#[test]
+fn a_recipe_without_clauses_binds_the_treated_closed_edge_of_its_two_faces() {
+    // Edge 30 stays, and edge 34 bounds one named face.
+    let before = topology(&[
+        (30, &FACES, 6, 6),
+        (TREATED, &FACES, 5, 5),
+        (34, &[10], 8, 8),
+    ]);
+    // No face joins the Design reference 60 or the name `lost`.
+    let with_unbound_reference: [Names<'_>; 2] = [
+        &[("first", &[50, 60])],
+        &[("second", &[50]), ("lost", &[50])],
+    ];
+    for references in [ONE_NAME_EACH, with_unbound_reference] {
+        assert_eq!(
+            bind_without_clauses(&references, &before),
+            (vec![TREATED], Some(TREATED), Vec::new())
+        );
+    }
+}
+
+#[test]
+fn a_recipe_without_clauses_keeps_several_treated_closed_edges_as_candidates() {
+    let before = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
+    assert_eq!(
+        bind_without_clauses(&ONE_NAME_EACH, &before),
+        (vec![TREATED, 34], None, Vec::new())
+    );
+}
+
+#[test]
+fn a_recipe_without_clauses_binds_no_open_edge() {
+    let before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 8)]);
+    assert_eq!(
+        bind_without_clauses(&ONE_NAME_EACH, &before),
+        (Vec::new(), None, Vec::new())
+    );
+}
+
+const INFERRED: &str = "history.edge-selection-inferred";
+
+#[test]
+fn a_recipe_without_clauses_whose_names_join_different_faces_is_inferred() {
+    let references: [Names<'_>; 2] = [&[("first", &[50]), ("second", &[50])], &[("second", &[50])]];
+    let one = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
+    assert_eq!(
+        bind_without_clauses(&references, &one),
+        (vec![TREATED], Some(TREATED), vec![INFERRED.to_owned()])
+    );
+    // Each candidate of an operand without a selected edge has its note.
+    let two = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
+    assert_eq!(
+        bind_without_clauses(&references, &two),
+        (vec![TREATED, 34], None, vec![INFERRED.to_owned(); 2])
+    );
+}
+
+#[test]
+fn a_recipe_without_clauses_that_reads_the_faces_of_any_name_is_inferred() {
+    // Face 29 carries both names of the first reference and does not bound
+    // the treated edge. Face 10 carries one of them.
+    let mut before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
+    before.faces.push(29);
+    for token in ["first", "third"] {
+        let mut tag = before.persistent_subentity_tags[0].clone();
+        tag.entity_ref = 29;
+        tag.token = token.into();
+        before.persistent_subentity_tags.push(tag);
+    }
+    let references: [Names<'_>; 2] = [&[("first", &[50]), ("third", &[50])], &[("second", &[50])]];
+    assert_eq!(
+        bind_without_clauses(&references, &before),
+        (vec![TREATED], Some(TREATED), vec![INFERRED.to_owned()])
+    );
+}
+
 const ASSUMED: &str = "feature.edge-recipe-one-side-zero-based-assumed";
 
 #[test]

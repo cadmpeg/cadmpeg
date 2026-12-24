@@ -761,107 +761,118 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let geometry = if let Some([start, end]) = spline_segments
+        let segment = spline_segments
             .get(&(scope, curve.record_index))
             .copied()
-            .flatten()
-        {
-            let Some(geometry) = SpatialSketchGeometry::line(
+            .flatten();
+        // A curve that has no spatial geometry is still an entity of its
+        // sketch: the error names its source form.
+        let geometry = match (segment, curve.geometry.as_ref()) {
+            (Some([start, end]), _) => SpatialSketchGeometry::line(
                 transform_point(placement, &start),
                 transform_point(placement, &end),
-            ) else {
-                continue;
-            };
-            geometry
-        } else {
-            let Some(source) = curve.geometry.as_ref() else {
-                continue;
-            };
-            match source {
-                SketchCurveGeometry::Line { start, end, .. } => {
-                    let Some(geometry) = SpatialSketchGeometry::line(
-                        transform_point(placement, start.as_raw()),
-                        transform_point(placement, end.as_raw()),
-                    ) else {
-                        continue;
-                    };
-                    geometry
-                }
-                SketchCurveGeometry::Arc {
+            )
+            .ok_or("line"),
+            (None, None) => Err("curve"),
+            (None, Some(SketchCurveGeometry::Line { start, end, .. })) => {
+                SpatialSketchGeometry::line(
+                    transform_point(placement, start.as_raw()),
+                    transform_point(placement, end.as_raw()),
+                )
+                .ok_or("line")
+            }
+            (
+                None,
+                Some(SketchCurveGeometry::Arc {
                     center,
                     normal,
                     reference_direction,
                     radius,
                     start_angle,
                     end_angle,
-                } => {
-                    let center = transform_point(placement, center.as_raw());
-                    let normal = transform_vector(placement, normal.as_raw());
-                    let reference_direction =
-                        transform_vector(placement, reference_direction.as_raw());
-                    let radius = Length::from(*radius);
-                    let geometry = if (end_angle.get() - start_angle.get()).abs()
-                        >= std::f64::consts::TAU
-                            - EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9
-                    {
-                        SpatialSketchGeometry::circle(center, normal, reference_direction, radius)
-                    } else {
-                        SpatialSketchGeometry::arc(
-                            center,
-                            normal,
-                            reference_direction,
-                            radius,
-                            [*start_angle, *end_angle],
-                        )
-                    };
-                    let Some(geometry) = geometry else {
-                        continue;
-                    };
-                    geometry
-                }
-                SketchCurveGeometry::Ellipse { .. } => continue,
-                SketchCurveGeometry::Nurbs { geometry, .. } => {
-                    let poles = geometry.poles();
-                    let transformed_poles = poles
-                        .points()
-                        .map(|point| transform_point(placement, point))
-                        .collect::<Vec<_>>();
-                    let weights = poles
-                        .weights()
-                        .next()
-                        .is_some()
-                        .then(|| poles.weights().collect::<Vec<_>>());
-                    let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                        geometry.degree(),
-                        geometry.knots_copy(),
-                        transformed_poles,
-                        weights,
-                        false,
-                    )?;
-                    let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {
-                        continue;
-                    };
-                    geometry
-                }
-                SketchCurveGeometry::Conic { geometry, .. } => {
-                    let poles = geometry.poles();
-                    let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                        geometry.degree(),
-                        geometry.knots_copy(),
-                        poles
-                            .points()
-                            .map(|point| transform_point(placement, point))
-                            .collect(),
-                        Some(poles.weights().collect()),
-                        false,
-                    )?;
-                    let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {
-                        continue;
-                    };
-                    geometry
+                }),
+            ) => {
+                let center = transform_point(placement, center.as_raw());
+                let normal = transform_vector(placement, normal.as_raw());
+                let reference_direction = transform_vector(placement, reference_direction.as_raw());
+                let radius = Length::from(*radius);
+                if (end_angle.get() - start_angle.get()).abs()
+                    >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9
+                {
+                    SpatialSketchGeometry::circle(center, normal, reference_direction, radius)
+                        .ok_or("circle")
+                } else {
+                    SpatialSketchGeometry::arc(
+                        center,
+                        normal,
+                        reference_direction,
+                        radius,
+                        [*start_angle, *end_angle],
+                    )
+                    .ok_or("arc")
                 }
             }
+            (
+                None,
+                Some(SketchCurveGeometry::Ellipse {
+                    center,
+                    major_direction,
+                    minor_direction,
+                    major_radius,
+                    minor_radius,
+                    start_parameter,
+                    end_parameter,
+                }),
+            ) => {
+                let full = (end_parameter.get() - start_parameter.get()).abs()
+                    >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9;
+                SpatialSketchGeometry::ellipse(
+                    transform_point(placement, &center.get()),
+                    [
+                        transform_vector(placement, major_direction.as_raw()),
+                        transform_vector(placement, minor_direction.as_raw()),
+                    ],
+                    [*major_radius, *minor_radius],
+                    (!full).then_some([*start_parameter, *end_parameter]),
+                )
+                .ok_or("ellipse")
+            }
+            (None, Some(SketchCurveGeometry::Nurbs { geometry, .. })) => {
+                let poles = geometry.poles();
+                let transformed_poles = poles
+                    .points()
+                    .map(|point| transform_point(placement, point))
+                    .collect::<Vec<_>>();
+                let weights = poles
+                    .weights()
+                    .next()
+                    .is_some()
+                    .then(|| poles.weights().collect::<Vec<_>>());
+                let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                    geometry.degree(),
+                    geometry.knots_copy(),
+                    transformed_poles,
+                    weights,
+                    false,
+                )?;
+                SpatialSketchGeometry::nurbs(curve3d).ok_or("nurbs")
+            }
+            (None, Some(SketchCurveGeometry::Conic { geometry, .. })) => {
+                let poles = geometry.poles();
+                let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                    geometry.degree(),
+                    geometry.knots_copy(),
+                    poles
+                        .points()
+                        .map(|point| transform_point(placement, point))
+                        .collect(),
+                    Some(poles.weights().collect()),
+                    false,
+                )?;
+                SpatialSketchGeometry::nurbs(curve3d).ok_or("conic")
+            }
         };
+        let geometry = geometry.unwrap_or_else(|kind| SpatialSketchGeometry::Native { kind });
         let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let native_ref = curve.id.clone();
         let entity_id = if shared_identities.contains(&(
@@ -1201,16 +1212,7 @@ pub(crate) fn project_spatial_sketch_constraints(
                     let [first, second] = semantic_entities.as_slice() else {
                         return None;
                     };
-                    let curve = |geometry: &SpatialSketchGeometry| {
-                        matches!(
-                            geometry,
-                            SpatialSketchGeometry::Line { .. }
-                                | SpatialSketchGeometry::Circle { .. }
-                                | SpatialSketchGeometry::Arc { .. }
-                                | SpatialSketchGeometry::Nurbs { .. }
-                        )
-                    };
-                    if !curve(&first.geometry) || !curve(&second.geometry) {
+                    if !first.geometry.is_curve() || !second.geometry.is_curve() {
                         return None;
                     }
                     Definition::Tangent {

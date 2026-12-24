@@ -1,9 +1,10 @@
 use super::{read, RuleValues, ALLOWANCE_GUID};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
+use crate::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
 use crate::test_support::lp_utf16;
 use crate::test_support::sheet_metal_rule::Rule;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::FiniteReal;
 
 fn values(rule: Rule, allowance_version: u32) -> Option<RuleValues> {
     let mut bytes = Vec::new();
@@ -44,6 +45,55 @@ fn a_rule_that_closes_states_its_name() {
         assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
     }
     assert!(values(Rule::new(1), 0).unwrap().name.is_none());
+}
+
+/// A rule whose gap, relief and corner values differ.
+fn relieved(version: u32) -> Rule {
+    Rule {
+        three_bend_radius: Some(0.11),
+        relief_width: 0.13,
+        relief_words: [1, 2, 6, 3],
+        ..Rule::new(version)
+    }
+}
+
+fn assert_relieved(reliefs: Option<DesignRuleReliefs>) {
+    let reliefs = reliefs.expect("the relief values");
+    let words = [
+        reliefs.three_bend_shape,
+        reliefs.shape,
+        reliefs.two_bend_placement,
+        reliefs.two_bend_shape,
+    ];
+    assert_eq!(words, [1, 2, 6, 3]);
+    let lengths = [
+        reliefs.three_bend_radius,
+        reliefs.depth,
+        reliefs.remnant,
+        reliefs.width,
+        reliefs.two_bend_size,
+        reliefs.gap,
+    ];
+    assert_eq!(
+        lengths.map(FiniteReal::get),
+        [0.11, 0.0625, 0.25, 0.13, 0.5, 0.07]
+    );
+}
+
+#[test]
+fn a_rule_states_its_gap_relief_and_corner_values() {
+    for version in [0, 1] {
+        let reliefs = values(relieved(version), 0).unwrap().reliefs;
+        assert_relieved(reliefs);
+        assert!(!reliefs.unwrap().gap_assumed);
+        let unread = Rule {
+            gap: f64::NAN,
+            ..relieved(version)
+        };
+        let unread = values(unread, 0).unwrap();
+        assert!(unread.reliefs.is_none());
+        assert_eq!(unread.bend_radius.unwrap().value.get(), 0.5);
+    }
 }
 
 #[test]
@@ -186,7 +236,7 @@ fn inline_tail_body() -> Vec<u8> {
         bytes.extend([0, 0]);
     };
     let mut bytes = vec![0; 11];
-    bytes.extend(Rule::new(1).body());
+    bytes.extend(relieved(1).body());
     let mut name = Vec::new();
     lp_utf16(&mut name, "Alloy");
     let at = bytes.windows(name.len()).position(|part| part == name);
@@ -219,6 +269,8 @@ fn a_version_one_rule_with_an_inline_tail_states_its_radius_and_name() {
     assert!(values.k_factor.is_none());
     assert_eq!(values.name.as_deref(), Some("Alloy (mm)"));
     assert!(!values.assumed);
+    assert_relieved(values.reliefs);
+    assert!(values.reliefs.unwrap().gap_assumed);
 }
 
 #[test]
