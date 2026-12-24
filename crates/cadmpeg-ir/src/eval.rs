@@ -113,7 +113,9 @@ pub use basis::{differentiate_window_const, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
-use model_surface_point::{model_surface_jet, offset_surface_jet, SurfaceOrder};
+use model_surface_point::{
+    model_surface_jet, model_surface_with_base, offset_surface_jet, SurfaceOrder,
+};
 use near_point::{nurbs_surface_point_with_hint, refine_nurbs_surface_parameters};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
