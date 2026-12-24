@@ -105,7 +105,8 @@ impl<Q> Span<Q> {
         }
     }
 
-    /// To the limit that each side finds on its own, such as `ThroughAll`.
+    /// To the limit that each side finds on its own, such as `ThroughAll`. A
+    /// point or a face that one side reaches is the `limit` of a `Symmetric`.
     pub fn each_side(limit: Limit<Q>) -> Self
     where
         Q: Clone,

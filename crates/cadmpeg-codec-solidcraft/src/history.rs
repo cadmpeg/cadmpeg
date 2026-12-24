@@ -252,6 +252,9 @@ impl Tally {
     }
 }
 
+/// A revolve profile within this distance of its axis, in millimetres, is on it.
+pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
+
 /// How far past a full turn a revolve angle may round and still be one.
 const FULL_TURN_ROUNDING: f64 = 1.0e-12;
 
@@ -1262,7 +1265,8 @@ fn revolve(
         make::point3(origin)?.get(),
         *direction.as_raw(),
     );
-    let mut reversed = profile_centre(record, body, points, toward_normal)? < 0.0;
+    let ranges = profile_ranges(record, body, points, toward_normal)?;
+    let mut reversed = turns_from_normal(&ranges);
     let mut angle = scope.eval_json(record.get("angle")?, Kind::Angle)?;
     let second = record.get("angle2").filter(|value| !value.is_null());
     if angle < 0.0 && second.is_none() {
@@ -1297,15 +1301,23 @@ fn revolve(
     })))
 }
 
-/// The sum over the curves that bound the profiles of a revolve of the ends
-/// of the values that `form` has on each. Its sign is the side of the centre
-/// of the profile, which is the side of the profile where that has one.
-fn profile_centre(
+/// Whether a positive turn about an axis moves the centre of a profile against
+/// the normal of its sketch, where `ranges` holds the least and the greatest
+/// value of [`LinearForm::toward_normal`] on each curve that bounds the
+/// profile. The sum of these values has the sign of the side of the centre. A
+/// centre on the axis turns toward the normal.
+pub(crate) fn turns_from_normal(ranges: &[[f64; 2]]) -> bool {
+    ranges.iter().flatten().sum::<f64>() < -PROFILE_ON_AXIS_MM
+}
+
+/// The least and the greatest value that `form` has on each curve that bounds
+/// the profiles of a revolve. `None` where no curve has them.
+fn profile_ranges(
     record: &Value,
     sketch: &Value,
     points: &[Option<sketch::SketchPoint>],
     form: LinearForm,
-) -> Option<f64> {
+) -> Option<Vec<[f64; 2]>> {
     let loops = record.pointer("/profiles/loops").and_then(Value::as_array);
     let chosen = loops.map(|loops| {
         loops
@@ -1325,9 +1337,8 @@ fn profile_centre(
             None => !flag("construction") && !flag("centerline") && !flag("infinite"),
         }
     };
-    sketch
-        .get("curves")?
-        .as_array()?
+    let curves = sketch.get("curves")?.as_array()?;
+    let ranges = curves
         .iter()
         .filter(|curve| bounds(curve))
         .filter_map(|curve| {
@@ -1339,8 +1350,8 @@ fn profile_centre(
                     form.hull(points.into_iter().map(|[u, v]| Point2 { u, v }))
                 })
         })
-        .map(|[low, high]| low + high)
-        .reduce(|sum, ends| sum + ends)
+        .collect::<Vec<_>>();
+    (!ranges.is_empty()).then_some(ranges)
 }
 
 /// A placement whose z axis is `axis` and whose origin is `origin`.

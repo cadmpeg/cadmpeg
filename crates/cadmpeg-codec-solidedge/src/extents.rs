@@ -732,7 +732,12 @@ fn extrude(
     } else if is(kind, KIND_KEY_POINT) {
         let limit = key_point_limit(cluster, types, object, end)?;
         if both {
-            Span::each_side(limit)
+            // One stored point, and its mirror image on the other side.
+            Span::Symmetric {
+                amount: None,
+                measure: None,
+                limit: Some(Box::new(limit)),
+            }
         } else {
             Span::one_side(limit)
         }

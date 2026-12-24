@@ -2,6 +2,7 @@
 //! Lower sketch revolutions.
 
 use super::lower::Lineage;
+use crate::history::{self, PROFILE_ON_AXIS_MM};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{InputReference, PostStep};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -9,14 +10,12 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
-use cadmpeg_ir::design::regions::linear_form::LinearForm;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use serde_json::Value;
-
-const PROFILE_AXIS_SIGN_TOLERANCE: f64 = 1e-9;
 
 fn refuse(message: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft revolve {message}"))
@@ -41,8 +40,7 @@ fn world_point(frame: &cadmpeg_ir::design::construction::FrameValue, p: [f64; 2]
 }
 
 /// Whether a positive turn about the axis moves the centre of the profile
-/// against the sketch normal. The sum of the ends of the distances that its
-/// curves have from the axis has the sign of the side of the centre.
+/// against the sketch normal. The outer curves of its regions bound it.
 fn turns_from_normal(
     ir: &CadIr,
     sketch: &Sketch,
@@ -67,7 +65,7 @@ fn turns_from_normal(
         .rev()
         .map(|e| (&e.id, e))
         .collect();
-    let mut centre = 0.0;
+    let mut ranges = Vec::new();
     for index in taken.into_iter().flatten() {
         let face = faces
             .faces()
@@ -85,15 +83,16 @@ fn turns_from_normal(
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
             };
-            if let Some([low, high]) = geometry.and_then(|curve| toward_normal.range(curve)) {
-                centre += low + high;
-            }
+            ranges.extend(geometry.and_then(|curve| toward_normal.range(curve)));
         }
     }
-    if centre.abs() < PROFILE_AXIS_SIGN_TOLERANCE {
+    if ranges
+        .iter()
+        .all(|range| Side::of(*range, PROFILE_ON_AXIS_MM) == Side::On)
+    {
         return Err(refuse("profile has no usable point off the axis"));
     }
-    Ok(centre < 0.0)
+    Ok(history::turns_from_normal(&ranges))
 }
 
 pub(super) fn record(
