@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Central declarations and deferred admission of local member frames.
 
-use super::{
-    signature_at, u16_at, u32_at, u64_at, Admission, Declaration, EntryRecord, ZipCompression,
-};
-use crate::layout::{central_header, local_header};
-use cadmpeg_core::decode::ByteRange;
+use super::locate::bytes_at;
+use super::records::LocalHeader;
+use super::{central_header_at, Admission, Declaration, EntryRecord, ZipCompression};
+use cadmpeg_core::decode::{u64_from_index, ByteRange};
 use cadmpeg_core::CodecError;
 
 pub(super) fn read(
@@ -15,111 +14,35 @@ pub(super) fn read(
     archive_offset: u64,
     directory_start: u64,
 ) -> Result<Admission<(EntryRecord, u64)>, CodecError> {
-    let flags = u16_at(
-        bytes,
-        central + cadmpeg_core::decode::u64_from_index(central_header::FLAGS),
-    )?;
-    let method = u16_at(
-        bytes,
-        central + cadmpeg_core::decode::u64_from_index(central_header::COMPRESSION),
-    )?;
-    let mut compressed = u64::from(u32_at(
-        bytes,
-        central + cadmpeg_core::decode::u64_from_index(central_header::COMPRESSED_LENGTH),
-    )?);
-    let mut expanded = u64::from(u32_at(
-        bytes,
-        central + cadmpeg_core::decode::u64_from_index(central_header::EXPANDED_LENGTH),
-    )?);
-    let mut local = u64::from(u32_at(
-        bytes,
-        central + cadmpeg_core::decode::u64_from_index(central_header::LOCAL_HEADER_POSITION),
-    )?);
-    let name_end = central
-        + cadmpeg_core::decode::u64_from_index(central_header::LEN)
-        + u64::from(u16_at(
-            bytes,
-            central + cadmpeg_core::decode::u64_from_index(central_header::NAME_LENGTH),
-        )?);
-    let extra_end = name_end
-        + u64::from(u16_at(
-            bytes,
-            central + cadmpeg_core::decode::u64_from_index(central_header::EXTRA_LENGTH),
-        )?);
-    let next = extra_end
-        + u64::from(u16_at(
-            bytes,
-            central + cadmpeg_core::decode::u64_from_index(central_header::COMMENT_LENGTH),
-        )?);
-    if next > cadmpeg_core::decode::u64_from_index(bytes.len()) {
-        return Ok(Admission::Unreadable(CodecError::malformed(
-            "ZIP central entry is truncated",
-        )));
-    }
-    if [compressed, expanded, local].contains(&u64::from(u32::MAX)) {
-        let mut extra = name_end;
-        let mut found = false;
-        while extra < extra_end {
-            let tag = u16_at(bytes, extra)?;
-            let end = extra + 4 + u64::from(u16_at(bytes, extra + 2)?);
-            if end > extra_end {
-                return Ok(Admission::Unreadable(CodecError::malformed(
-                    "ZIP central extra is truncated",
-                )));
-            }
-            if tag == 1 {
-                if found {
-                    return Ok(Admission::Unreadable(CodecError::malformed(
-                        "duplicate ZIP64 central extra",
-                    )));
-                }
-                found = true;
-                let mut value = extra + 4;
-                for target in [&mut expanded, &mut compressed, &mut local] {
-                    if *target == u64::from(u32::MAX) {
-                        if value + 8 > end {
-                            return Ok(Admission::Unreadable(CodecError::malformed(
-                                "ZIP64 central value is truncated",
-                            )));
-                        }
-                        *target = u64_at(bytes, value)?;
-                        value += 8;
-                    }
-                }
-            }
-            extra = end;
-        }
-        if !found {
-            return Ok(Admission::Unreadable(CodecError::malformed(
-                "ZIP64 central sizes have no extra field",
-            )));
-        }
-    }
-    let header_start = local
+    let unreadable = |message: &str| Ok(Admission::Unreadable(CodecError::malformed(message)));
+    let Some((header, next)) = central_header_at(bytes, central) else {
+        return unreadable("ZIP central entry is truncated");
+    };
+    let Some(record) = bytes_at(bytes, central).get(..header.len()) else {
+        return unreadable("ZIP central entry is truncated");
+    };
+    let extent = match header.extent(record.get(header.extra()).unwrap_or_default()) {
+        Ok(extent) => extent,
+        Err(message) => return unreadable(message),
+    };
+    let header_start = extent
+        .local
         .checked_add(archive_offset)
         .filter(|offset| *offset < directory_start)
         .ok_or_else(|| CodecError::malformed("ZIP local-header declaration escapes member area"))?;
     let (data_start, local_header_error) =
-        match local_data_start(bytes, header_start, directory_start, compressed) {
+        match local_data_start(bytes, header_start, directory_start, extent.compressed) {
             Ok(offset) => (Some(offset), None),
             Err(error) => (None, Some(error)),
         };
     Ok(Admission::Indexed((
         EntryRecord {
             name,
-            compression: match method {
-                0 => ZipCompression::Stored,
-                8 => ZipCompression::Deflate,
-                20 | 93 => ZipCompression::Zstd,
-                method => ZipCompression::Unsupported(method),
-            },
-            encrypted: flags & 1 != 0,
-            crc32: u32_at(
-                bytes,
-                central + cadmpeg_core::decode::u64_from_index(central_header::CRC32),
-            )?,
-            compressed_size: compressed,
-            uncompressed_size: expanded,
+            compression: ZipCompression::of(header.method),
+            encrypted: header.flags & 1 != 0,
+            crc32: header.crc32,
+            compressed_size: extent.compressed,
+            uncompressed_size: extent.expanded,
             header_start,
             data_start,
             central_start: central,
@@ -127,7 +50,7 @@ pub(super) fn read(
                 start: central,
                 end: next,
             }),
-            utf8_name: flags & 0x800 != 0,
+            utf8_name: header.flags & 0x800 != 0,
             local_header_error,
             metadata_error: None,
             unreadable_range: None,
@@ -142,26 +65,10 @@ fn local_data_start(
     directory: u64,
     compressed: u64,
 ) -> Result<u64, &'static str> {
-    if signature_at(bytes, start) != Some(*b"PK\x03\x04") {
-        return Err("invalid ZIP local header signature");
-    }
-    let fixed_end = start
-        .checked_add(cadmpeg_core::decode::u64_from_index(local_header::LEN))
-        .filter(|end| *end <= directory)
-        .ok_or("truncated ZIP local header")?;
-    let name = u16_at(
-        bytes,
-        start + cadmpeg_core::decode::u64_from_index(local_header::NAME_LENGTH),
-    )
-    .map_err(|_| "truncated ZIP local name length")?;
-    let extra = u16_at(
-        bytes,
-        start + cadmpeg_core::decode::u64_from_index(local_header::EXTRA_LENGTH),
-    )
-    .map_err(|_| "truncated ZIP local extra length")?;
-    let data = fixed_end
-        .checked_add(u64::from(name))
-        .and_then(|end| end.checked_add(u64::from(extra)))
+    let header =
+        LocalHeader::read(bytes_at(bytes, start)).ok_or("invalid ZIP local header signature")?;
+    let data = start
+        .checked_add(u64_from_index(header.len()))
         .filter(|end| *end <= directory)
         .ok_or("ZIP local header lengths escape member area")?;
     data.checked_add(compressed)

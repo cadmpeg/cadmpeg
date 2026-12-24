@@ -7,9 +7,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::convert::{f32_from_f64, truncate_f64_to_i64};
+use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -79,12 +80,10 @@ impl SpineRows {
 
 /// The distinct coordinates of a vertex table and the vertices at each.
 pub(super) struct StoredPositions {
-    points: Vec<PointBits>,
     pub(super) vertices: Vec<Vec<usize>>,
     by_point: HashMap<PointBits, usize>,
-    /// The positions in each cell of a grid with the relaxed tolerance as its
-    /// pitch.
-    grid: HashMap<[i64; 3], Vec<usize>>,
+    /// The coordinates, near each other within the relaxed tolerance.
+    grid: PointGrid<[f64; 3], 3>,
 }
 
 /// How a table entry selects a stored position.
@@ -97,19 +96,16 @@ enum Selection {
 impl StoredPositions {
     pub(super) fn new(points: &[PointBits]) -> Self {
         let mut stored = Self {
-            points: Vec::new(),
             vertices: Vec::new(),
             by_point: HashMap::new(),
-            grid: HashMap::new(),
+            grid: PointGrid::new(RELAXED_POSITION_TOLERANCE),
         };
         for (vertex, point) in points.iter().enumerate() {
-            let position = *stored.by_point.entry(*point).or_insert(stored.points.len());
-            if position == stored.points.len() {
-                stored.points.push(*point);
+            let next = stored.vertices.len();
+            let position = *stored.by_point.entry(*point).or_insert(next);
+            if position == next {
+                stored.grid.push(coordinates(*point));
                 stored.vertices.push(Vec::new());
-                if let Some(cell) = grid_cell(coordinates(*point)) {
-                    stored.grid.entry(cell).or_default().push(position);
-                }
             }
             stored.vertices[position].push(vertex);
         }
@@ -119,24 +115,11 @@ impl StoredPositions {
     /// The one position within the incidence tolerance of `point`, or else the
     /// one within the relaxed tolerance.
     fn near(&self, point: PointBits) -> Option<Selection> {
-        let [x, y, z] = coordinates(point);
-        let cell = grid_cell([x, y, z])?;
-        let mut close = Vec::new();
-        for index in 0..27 {
-            let step = [index / 9 - 1, index / 3 % 3 - 1, index % 3 - 1];
-            let near = [
-                cell[0].checked_add(step[0])?,
-                cell[1].checked_add(step[1])?,
-                cell[2].checked_add(step[2])?,
-            ];
-            for &position in self.grid.get(&near).into_iter().flatten() {
-                let [sx, sy, sz] = coordinates(self.points[position]);
-                let distance = (x - sx).hypot(y - sy).hypot(z - sz);
-                if distance <= RELAXED_POSITION_TOLERANCE {
-                    close.push((position, distance <= STANDARD_SURFACE_POINT_TOLERANCE));
-                }
-            }
-        }
+        let close = self
+            .grid
+            .nearby(coordinates(point))
+            .map(|(position, distance)| (position, distance <= STANDARD_SURFACE_POINT_TOLERANCE))
+            .collect::<Vec<_>>();
         let mut within = close.iter().filter(|(_, within)| *within);
         match (within.next(), within.next(), close.as_slice()) {
             (Some((position, _)), None, _) => Some(Selection::WithinTolerance(*position)),
@@ -148,12 +131,6 @@ impl StoredPositions {
 
 fn coordinates(point: PointBits) -> [f64; 3] {
     point.map(|bits| f64::from(f32::from_bits(bits)))
-}
-
-fn grid_cell(point: [f64; 3]) -> Option<[i64; 3]> {
-    let [x, y, z] =
-        point.map(|value| truncate_f64_to_i64((value / RELAXED_POSITION_TOLERANCE).floor()));
-    Some([x?, y?, z?])
 }
 
 /// One point table whose terminal-handle entries all select a position.
@@ -203,7 +180,7 @@ impl<'a> BoundTable<'a> {
             position_by_entry,
             ends,
             relaxed_positions: relaxed.len(),
-            unselected_positions: positions.points.len() - selected.len(),
+            unselected_positions: positions.vertices.len() - selected.len(),
         })
     }
 

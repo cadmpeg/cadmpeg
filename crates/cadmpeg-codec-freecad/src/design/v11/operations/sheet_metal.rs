@@ -17,8 +17,9 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::NonNegativeLength;
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::sheet_metal::{ReadBaseWall, ReadFold, NEUTRAL_FACTOR};
 use crate::design::sketch_curve::ReadEntity;
@@ -95,7 +96,12 @@ fn contour_flange(
     let curves = profile_curves(sketch)?;
     let ends = curves
         .iter()
-        .map(|(_, curve)| curve_ends(curve))
+        .map(|(_, curve)| match curve {
+            PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } => {
+                Some(curve.ends()?.map(FinitePoint2::get))
+            }
+            _ => None,
+        })
         .collect::<Option<Vec<_>>>()
         .ok_or("a curve of its profile is neither a line nor an arc")?;
     if !is_open_chain(&ends) {
@@ -106,8 +112,8 @@ fn contour_flange(
     };
     let result = result(stating)?;
     let wall = Wall {
-        start: in_space(frame, start.get()),
-        end: in_space(frame, end.get()),
+        start: frame.model_point(start.get()),
+        end: frame.model_point(end.get()),
         normal: frame.z_axis,
         thickness: read.thickness.get(),
         radius: read.radius.get(),
@@ -172,8 +178,8 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
         return Err("its bend line sketch does not hold exactly one line");
     };
     let shown = result(stating)?.fold(&Fold {
-        start: in_space(frame, start.get()),
-        end: in_space(frame, end.get()),
+        start: frame.model_point(start.get()),
+        end: frame.model_point(end.get()),
         normal: frame.z_axis,
         angle: read.angle.get(),
         radius: read.radius.get(),
@@ -250,30 +256,6 @@ fn profile_curves(sketch: &StoredSketch) -> Result<Vec<(&ReadEntity, &PlanarCurv
     Ok(curves)
 }
 
-/// The two ends of a line or an arc.
-fn curve_ends(curve: &PlanarCurve) -> Option<[Point2; 2]> {
-    match curve {
-        PlanarCurve::Line { start, end } => Some([start.get(), end.get()]),
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let center = center.get();
-            let at = |angle: Angle| {
-                let (sin, cos) = angle.get().portable_sin_cos();
-                Point2::new(
-                    radius.get().mul_add(cos, center.u),
-                    radius.get().mul_add(sin, center.v),
-                )
-            };
-            Some([at(*start), at(*end)])
-        }
-        _ => None,
-    }
-}
-
 /// Whether the curves with these ends form one chain with two free ends.
 fn is_open_chain(curves: &[[Point2; 2]]) -> bool {
     let mut corners = Vec::<Point2>::new();
@@ -312,15 +294,6 @@ fn is_open_chain(curves: &[[Point2; 2]]) -> bool {
         }
     }
     seen.into_iter().all(|seen| seen)
-}
-
-/// The point of the sketch plane of `frame` at `point`.
-fn in_space(frame: &FrameValue, point: Point2) -> Point3 {
-    frame
-        .origin
-        .get()
-        .translated(Vector3::from(frame.x_axis), point.u)
-        .translated(Vector3::from(frame.y_axis), point.v)
 }
 
 /// The one body the feature stores, in the space of its sketch.

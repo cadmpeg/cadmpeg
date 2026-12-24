@@ -5,7 +5,6 @@ use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, FaceId, LoopId, PcurveId, ShellId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{
@@ -87,11 +86,9 @@ fn seam_ring(source: &mut CadIr, loop_id: &LoopId, reversed_u: f64) -> Vec<Coedg
             radial_next: next.clone(),
             sense,
             use_curve: None,
-            pcurves: vec![PcurveUse {
-                pcurve: pcurve.clone(),
-                isoparametric: None,
-                parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
-            }],
+            pcurves: vec![
+                PcurveUse::over(pcurve.clone(), [0.0, 1.0], sense == Sense::Reversed).unwrap(),
+            ],
         });
     }
     source.geometry.pcurves.extend([forward, reversed]);

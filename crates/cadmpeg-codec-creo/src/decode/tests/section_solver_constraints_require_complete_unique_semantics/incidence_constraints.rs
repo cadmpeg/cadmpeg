@@ -2,11 +2,12 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints};
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::BTreeMap;
@@ -75,11 +76,11 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
             .kind,
         SectionRelationKind::CoincidentLoci {
             loci: [
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                         .expect("valid test fixture")
                 ),
@@ -141,11 +142,11 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .kind,
         SectionRelationKind::CoincidentLoci {
             loci: [
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Center(
+                SketchLocus::Center(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
@@ -182,7 +183,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .0
         .kind,
         SectionRelationKind::PointOnObject {
-            point: SectionLocus::Entity(
+            point: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -217,7 +218,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .0
         .kind,
         SectionRelationKind::PointOnObject {
-            point: SectionLocus::Entity(
+            point: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -402,11 +403,11 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         inactive[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::End(
+                SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Center(
+                SketchLocus::Center(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
@@ -454,11 +455,11 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
             .kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::End(
+                SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
@@ -566,11 +567,11 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
             .0
             .kind,
         SectionRelationKind::TangentLoci {
-            first: SectionLocus::End(
+            first: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                     .expect("valid test fixture")
             ),
@@ -646,7 +647,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
             .0
             .kind,
         SectionRelationKind::PointOnObject {
-            point: SectionLocus::Center(
+            point: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                     .expect("valid test fixture")
             ),
@@ -674,7 +675,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
             .0
             .kind,
         SectionRelationKind::PointOnObject {
-            point: SectionLocus::Center(_),
+            point: SketchLocus::Center(_),
             ..
         }
     ));
@@ -739,15 +740,15 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
             .0
             .kind,
         SectionRelationKind::PointSymmetric {
-            first: SectionLocus::Center(
+            first: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:98".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Center(
+            second: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                     .expect("valid test fixture")
             ),
-            center: SectionLocus::Entity(
+            center: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:97".to_string())
                     .expect("valid test fixture")
             ),

@@ -144,25 +144,14 @@ The reader reads the kind for segment major versions 15 through 31. Segment majo
 
 ## 6. OLE properties and preview
 
-Root streams that contain an OLE Property Set self-identify through their byte-order marker, section directory, and FMTID. The name of an OLE property-set stream starts with U+0005. The document's summary fields, named properties, and display-unit codes come from a root stream whose name starts with U+0005. A property set stored in another storage stays on its property records and does not supply those fields or those codes. The storage `FBx` holds such a copy of the model-information set: its time-unit property holds an angle code, and its angle-unit property does not hold the document's angle code. Section offsets bound each property. Code-page properties select LPSTR decoding. LPWSTR values contain UTF-16LE code units. Scalar, vector, FILETIME, BLOB, and clipboard values retain their type code. A clipboard preview is emitted only when its payload has a recognized image signature.
+A stream that holds a property set self-identifies through its byte-order mark, section list, and FMTID (see [OLE property sets](property_set.md)). The name of an OLE property-set stream starts with U+0005. The document's summary fields, named properties, and display-unit codes come from a root stream whose name starts with U+0005. A property set stored in another storage stays on its property records and does not supply those fields or those codes. The storage `FBx` holds such a copy of the model-information set: its time-unit property holds an angle code, and its angle-unit property does not hold the document's angle code. Each value retains its type code. A clipboard preview is emitted only when its payload has a recognized image signature.
 
-A typed-property header contains a type u16 and a zero padding u16.
-A code-page property has this header with type VT_I2, followed by a code-page
-u16 and a zero value-padding u16. The
-[OLE property layouts](../layouts/inventor.md#ole_typed_property_header) define
-the fixed fields. The code-page property applies to its section. LPSTR and
-dictionary text use that code page.
-LPWSTR text uses UTF-16LE independently of the code-page property. A vector
-applies the section code page to each code-page string element.
-
-A dictionary entry is a property id, a counted name, and padding to a
-four-byte boundary. The padding bytes are zero. Code page 1200 counts the name
-in UTF-16 code units; every other admitted code page counts it in bytes. The
-Windows Summary Information section (FMTID `e0859ff2f94f6810ab9108002b27b3d9`)
-and the Windows Document Summary Information section (FMTID
-`02d5cdd59c2e1b10939708002b2cf9ae`) omit that padding when the section code
-page is 1252, so the next entry starts on the byte after the name. A nonzero
-padding byte leaves the property set unread.
+A dictionary fills each name with zero bytes to a multiple of four, also under
+a code page other than 1200. The Windows Summary Information section (FMTID
+`F29F85E0-4FF9-1068-AB91-08002B27B3D9`) and the Windows Document Summary
+Information section (FMTID `D5CDD502-2E9C-101B-9397-08002B2CF9AE`) do not fill
+the names when the section code page is 1252, so the next entry starts on the
+byte after the name. A nonzero padding byte leaves the property set unread.
 
 The model-information property set (FMTID `906958bb3eafd31195a900a0c9b6e37a`, stored name `_Private Model Information`) states the document's display units outside the design segment. Its property 8, Length Units, and property 9, Angle Units, hold signed integer codes. The length codes state the centimetre (11268), the millimetre (11269), and the inch (11272); the angle codes state the radian (11278) and the degree (11279). A code no rule maps states no display unit, and the centimetre code is not settled. A parameter or expression literal displays in the document's stated unit for its dimension as section 11 states. Properties 10 and 11 hold time and mass unit codes and properties 12 and 13 the length and angle display precisions; the decoder retains them uninterpreted.
 
@@ -2398,7 +2387,7 @@ The decoder gives up a part or a record (CADIR §3.3) in these cases:
 | `property-set` | An OLE property-set stream breaks its framing or grammar, or a root stream whose name starts with U+0005 does not open (§6). | `record.unreadable` |
 | `property-set` | A complete named OLE property-set stream exceeds the 2 MiB read limit. | `record.undecoded` |
 | `property-section` | The section extent or a property value breaks its framing or grammar (§6). | `record.unreadable` |
-| `property-section` | A section uses an unsupported code page or exceeds the 65536-entry decoder limit on a property, dictionary, or vector count (§6). | `record.undecoded` |
+| `property-section` | A section uses an unsupported code page or exceeds the 65536-entry decoder limit on a property or dictionary count (§6). | `record.undecoded` |
 | `protein-stream` | The `Protein` stream does not read as a package (§7). | `record.unreadable` |
 | Protein record | A Protein native record or asset record does not admit. The record is given up by its id. | `record.undecoded` |
 | `ufrx-stream` | A `UFRxDoc` stream of schema 9 or 11 through 15 breaks its framing or a value that §8 states. | `record.unreadable` |

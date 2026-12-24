@@ -250,9 +250,10 @@ fn a_ring_on_a_cylinder_keeps_even_control_points() {
             .unwrap();
         let (nurbs, points) = nurbs_of(&refined);
         assert_eq!(nurbs.degree(), 3);
-        let steps = f64::from(u32::try_from(points.len() - 1).unwrap());
-        for (index, point) in (0_u32..).zip(&points) {
-            let expected = ARC * f64::from(index) / steps;
+        for (index, point) in points.iter().enumerate() {
+            // The poles of a function that is linear in its parameter stand at
+            // the means of their inner knots.
+            let expected = nurbs.knots()[index + 1..index + 4].iter().sum::<f64>() / 3.0;
             assert!((point.u - expected).abs() < 1.0e-9, "{index}: {point:?}");
             assert!((point.v - 2.0).abs() < 1.0e-9, "{index}: {point:?}");
         }

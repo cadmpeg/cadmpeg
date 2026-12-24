@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -145,8 +145,8 @@ pub(super) struct Index<'a> {
     scope_histories: HashMap<String, String>,
 }
 
-/// Ordering of features across a scope's containers, matching the entering-state
-/// order rule used to validate feature-scoped pick targets.
+/// The order of the features in the containers of a design (cadir-v11.md
+/// §5.3).
 pub(super) struct FeatureOrder {
     /// `(container_index, member_index)` for each feature placed in a container.
     features: HashMap<FeatureId, (usize, usize)>,
@@ -157,7 +157,7 @@ pub(super) struct FeatureOrder {
 }
 
 enum ContainerOrder {
-    Ordered { before_rollback: usize },
+    Ordered { before_rollback: Option<usize> },
     Unordered,
     Unstated,
 }
@@ -173,48 +173,26 @@ impl FeatureOrder {
         let mut container_places = crate::history_records::fast_map::FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
-            let mut register = |member_index: usize, member: &Member| match member {
-                Member::Feature(feature) => {
-                    features
-                        .entry(feature.clone())
-                        .or_insert((index, member_index));
-                }
-                Member::Container(child) => {
-                    if let Some(&child_index) = id_to_index.get(child) {
-                        container_places
-                            .entry(child_index)
-                            .or_insert((index, member_index));
+            for (member_index, member) in container.members().into_iter().enumerate() {
+                let place = (index, member_index);
+                match member {
+                    Member::Feature(feature) => {
+                        features.entry(feature.clone()).or_insert(place);
+                    }
+                    Member::Container(child) => {
+                        if let Some(&child_index) = id_to_index.get(child) {
+                            container_places.entry(child_index).or_insert(place);
+                        }
                     }
                 }
-            };
-            let kind = match container {
-                Container::Ordered {
-                    members, rollback, ..
-                } => {
-                    let before_rollback = rollback
-                        .as_ref()
-                        .and_then(|rollback| rollback.built(members))
-                        .unwrap_or(members)
-                        .len();
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Ordered { before_rollback }
-                }
-                Container::Unordered { members, .. } => {
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Unordered
-                }
-                Container::Unstated { members, .. } => {
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Unstated
-                }
-            };
-            kinds.push(kind);
+            }
+            kinds.push(match container {
+                Container::Ordered { .. } => ContainerOrder::Ordered {
+                    before_rollback: container.built().map(<[Member]>::len),
+                },
+                Container::Unordered { .. } => ContainerOrder::Unordered,
+                Container::Unstated { .. } => ContainerOrder::Unstated,
+            });
         }
         Self {
             features,
@@ -223,16 +201,15 @@ impl FeatureOrder {
         }
     }
 
-    /// Whether `target` depend-orders before `holder`'s entering state, or
-    /// whether `holder` is unplaced or sits under an unstated container order.
-    pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
-        let Some(&(mut h_container, mut h_index)) = self.features.get(holder) else {
-            return true;
-        };
+    /// Whether the state that `holder` enters rests on `target`. `None` where
+    /// `holder` has no place, and where a container that decides states no
+    /// order.
+    pub(super) fn before(&self, target: &FeatureId, holder: &FeatureId) -> Option<bool> {
+        let &(mut h_container, mut h_index) = self.features.get(holder)?;
         let mut holder_chain = Vec::new();
         for _ in 0..=self.kinds.len() {
             if matches!(self.kinds[h_container], ContainerOrder::Unstated) {
-                return true;
+                return None;
             }
             holder_chain.push((h_container, h_index));
             let Some(&(parent, parent_index)) = self.containers.get(&h_container) else {
@@ -242,7 +219,7 @@ impl FeatureOrder {
             h_index = parent_index;
         }
         let Some(&(mut t_container, mut t_index)) = self.features.get(target) else {
-            return false;
+            return Some(false);
         };
         for _ in 0..=self.kinds.len() {
             if let Some(&(_, holder_index)) = holder_chain
@@ -250,27 +227,32 @@ impl FeatureOrder {
                 .find(|&&(container, _)| container == t_container)
             {
                 return match self.kinds[t_container] {
-                    ContainerOrder::Ordered { .. } => t_index < holder_index,
-                    ContainerOrder::Unordered => false,
-                    ContainerOrder::Unstated => true,
+                    ContainerOrder::Ordered { .. } => Some(t_index < holder_index),
+                    ContainerOrder::Unordered => Some(false),
+                    ContainerOrder::Unstated => None,
                 };
             }
             match self.kinds[t_container] {
                 ContainerOrder::Ordered { before_rollback } => {
-                    if t_index >= before_rollback {
-                        return false;
+                    if before_rollback.is_some_and(|bar| t_index >= bar) {
+                        return Some(false);
                     }
                 }
                 ContainerOrder::Unordered => {}
-                ContainerOrder::Unstated => return true,
+                ContainerOrder::Unstated => return None,
             }
             let Some(&(parent, parent_index)) = self.containers.get(&t_container) else {
-                return false;
+                return Some(false);
             };
             t_container = parent;
             t_index = parent_index;
         }
-        false
+        Some(false)
+    }
+
+    /// Whether nothing states that `target` is not before `holder`.
+    pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
+        self.before(target, holder).unwrap_or(true)
     }
 }
 
@@ -958,13 +940,18 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The form of every body that the feature of `scope` produces.
+    /// The form of every body that the feature of `scope` produces. Where it has
+    /// no current output body, the bodies that its history transition inserts
+    /// give the form.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         let mut kinds = scope
             .output_bodies
             .iter()
             .map(|output| self.index.bodies.get(output).map(|body| body.kind));
-        let kind = kinds.next()??;
+        let kind = match kinds.next() {
+            Some(kind) => kind?,
+            None => scope.inserted_body_kind?,
+        };
         kinds.all(|other| other == Some(kind)).then_some(())?;
         match kind {
             BodyKind::Solid => Some(BodyForm::Solid),
@@ -1777,6 +1764,14 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The one unit normal of the stored planes of the spatial sketches that
+    /// hold the curves `picks`.
+    pub(super) fn spatial_curves_normal(&self, picks: &[Picked]) -> Option<UnitVector3> {
+        let mut normals = picks.iter().map(|pick| self.spatial_curve_normal(pick));
+        let normal = normals.next()??;
+        normals.all(|other| other == Some(normal)).then_some(normal)
+    }
+
     /// The sketch curve whose own record is `identity`, when its owning sketch
     /// strictly precedes `holder`.
     pub(super) fn sketch_curve_record_target(
@@ -1800,7 +1795,7 @@ impl<'a> Read<'a> {
 
     /// The unit normal of the stored plane of the spatial sketch that holds the
     /// curve `pick`.
-    pub(super) fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
+    fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
         let PickTarget::SpatialSketchEntity(entity) = &pick.target else {
             return None;
         };
@@ -1968,7 +1963,7 @@ impl<'a> Read<'a> {
                     return None;
                 };
                 let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
-                FinitePoint3::new(in_frame(frame, pt2.get()))
+                FinitePoint3::new(frame.model_point(pt2.get()))
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
@@ -2446,7 +2441,9 @@ impl<'a> Read<'a> {
             return self.profile(scope, group, scope.extrude_profile());
         }
         if let Some(profile) = scope.extrude_profile() {
-            return self.sketch_profile(scope, profile);
+            return self
+                .sketch_profile(scope, profile)
+                .or_else(|| self.within_spatial_sketch(scope, profile));
         }
         let picks = match scope.extrude_native_profiles() {
             Some(profiles) => profiles
@@ -2644,7 +2641,7 @@ impl<'a> Read<'a> {
             match entity.definition.solved_curve()? {
                 PlanarCurve::Point(_) => {}
                 PlanarCurve::Line { start, end } => {
-                    discs.extend([start, end].map(|end| (in_frame(frame, end.get()), 0.0)));
+                    discs.extend([start, end].map(|end| (frame.model_point(end.get()), 0.0)));
                 }
                 PlanarCurve::Circle { center, radius }
                 | PlanarCurve::Arc { center, radius, .. }
@@ -2652,7 +2649,7 @@ impl<'a> Read<'a> {
                     center,
                     radii: [radius, _],
                     ..
-                } => discs.push((in_frame(frame, center.get()), radius.get())),
+                } => discs.push((frame.model_point(center.get()), radius.get())),
                 _ => return None,
             }
         }
@@ -2740,9 +2737,35 @@ impl<'a> Read<'a> {
                         return Some(selection);
                     }
                 }
-                self.group_selection(scope, group)
+                scope
+                    .extrude_profile()
+                    .filter(|profile| {
+                        matches!(group.members(), [member] if member.value == profile.record_index)
+                    })
+                    .and_then(|profile| self.within_spatial_sketch(scope, profile))
+                    .or_else(|| self.group_selection(scope, group))
             }
         }
+    }
+
+    /// A native pick of the Extrude operand `profile`, where it selects a part
+    /// of a spatial sketch.
+    fn within_spatial_sketch<O: MemberOrder>(
+        &self,
+        scope: &'a DesignParameterScope,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<Selection<O>> {
+        let within = self
+            .within(native_stream(&scope.id)?, profile.entity_id.suffix())
+            .filter(|target| {
+                matches!(
+                    target,
+                    PickTarget::Native {
+                        within: Some(NativeOwner::SpatialSketch(_)),
+                    }
+                )
+            })?;
+        selections::selection(vec![named(within, profile.record_index)]).ok()
     }
 
     pub(super) fn sketch_profile<O: MemberOrder>(
@@ -2802,17 +2825,6 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
-}
-
-/// The model-space place of `point` of the plane of `frame`.
-fn in_frame(frame: &FrameValue, point: Point2) -> Point3 {
-    let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
-    let origin = frame.origin.get();
-    Point3::new(
-        origin.x + point.u * x.x + point.v * y.x,
-        origin.y + point.u * x.y + point.v * y.y,
-        origin.z + point.u * x.z + point.v * y.z,
-    )
 }
 
 /// The lowercased component UUID of `scope`'s owning component, if it names one.
@@ -3256,5 +3268,64 @@ mod tests {
         // Features in an earlier ordered container precede members of a later unordered one.
         assert!(order.precedes(&a, &u1));
         assert!(order.precedes(&u1, &d));
+    }
+
+    #[test]
+    fn feature_order_is_strict_across_nested_and_unordered_containers() {
+        use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
+        use cadmpeg_ir::design::ids::ContainerId;
+
+        let fid = |name: &str| FeatureId::mint(format!("f3d:model:feature#{name}")).unwrap();
+        let cid = |name: &str| ContainerId::mint(format!("f3d:model:container#{name}")).unwrap();
+
+        let f_early = fid("early");
+        let f_nested_a = fid("nested_a");
+        let f_nested_b = fid("nested_b");
+        let f_late = fid("late");
+        let f_unordered = fid("unordered");
+
+        let containers = vec![
+            Container::Ordered {
+                id: cid("root"),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(f_early.clone()),
+                    Member::Container(cid("sub")),
+                    Member::Feature(f_late.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            },
+            Container::Ordered {
+                id: cid("sub"),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(f_nested_a.clone()),
+                    Member::Feature(f_nested_b.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            },
+            Container::Unordered {
+                id: cid("group"),
+                name: None,
+                kind: UnorderedKind::Group,
+                members: [Member::Feature(f_unordered.clone())].into_iter().collect(),
+            },
+        ];
+        let order = FeatureOrder::new(&containers);
+        let before = |target, holder| order.before(target, holder) == Some(true);
+        assert!(before(&f_early, &f_nested_a));
+        assert!(before(&f_nested_a, &f_nested_b));
+        assert!(before(&f_nested_b, &f_late));
+        assert!(!before(&f_early, &f_early));
+        assert!(!before(&f_late, &f_early));
+        assert!(!before(&f_nested_b, &f_nested_a));
+        assert!(!before(&f_unordered, &f_late));
+        assert!(!before(&f_early, &f_unordered));
     }
 }

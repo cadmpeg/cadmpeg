@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashMap;
+
 use super::{group, scope, Document, Stated};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -10,6 +12,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut, D
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::BodyForm;
+use cadmpeg_ir::topology::BodyKind;
 
 /// The output body kinds of a case.
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +27,10 @@ enum Made {
 /// A six-lane Sweep with `operation`, the solid flag `flag`, and an output
 /// bodies of the kinds `made`.
 fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Stated {
+    swept_document(operation, flag, made).stated()
+}
+
+fn swept_document(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Document {
     let mut scope = scope(DesignFeatureKind::Sweep);
     let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
         panic!("sweep scope")
@@ -66,7 +73,7 @@ fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Sta
             .push(body.id.clone());
         document.ir.geometry.bodies.push(body);
     }
-    document.stated()
+    document
 }
 
 fn body(stated: &Stated) -> Option<BodyForm> {
@@ -83,6 +90,149 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .iter()
         .find(|loss| loss.code == F3dLossCode::FeatureSweepResultModeInferred.kind())
         .map(|loss| loss.message.as_str())
+}
+
+/// `document` after the end of the history projection of a decode, which
+/// states the inserted kinds and then releases the rows that give them.
+fn projected(mut document: Document, scope_histories: &HashMap<String, String>) -> Document {
+    crate::history::feature_outputs::state_inserted_body_kinds(
+        &mut document.records.design_parameter_scopes,
+        &document.records.histories,
+        scope_histories,
+    );
+    crate::history::discard_projection_caches(&mut document.records.histories);
+    document
+}
+
+/// The form of the Sweep of `inserting_document`.
+fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
+    let document = inserting_document(operation, closed, read);
+    let stated = projected(document, &HashMap::new()).stated();
+    assert_eq!(inferred(&stated).is_some(), read);
+    body(&stated)
+}
+
+/// A Sweep with `operation` and without an output body, whose history transition inserts
+/// one body: closed when `closed`, and with its loops read when `read`.
+fn inserting_document(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Document {
+    use crate::test_support::history::edit;
+
+    let mut document = swept_document(operation, None, Made::Nothing);
+    let mut history = super::combine_transition(
+        &mut document.records.design_parameter_scopes[0],
+        true,
+        !read,
+    );
+    let before = history
+        .topology(&history.states()[1])
+        .expect("the topology before the transition");
+    edit(&mut history, 0, |topology, _| {
+        *topology = (*before).clone();
+        if !closed {
+            topology.edges.push(15);
+            let mut coedges = topology.coedge_topology.iter().cloned().collect::<Vec<_>>();
+            coedges[1].edge = 15;
+            topology.coedge_topology = coedges.into();
+        }
+    });
+    edit(&mut history, 1, |topology, _| {
+        *topology = crate::history_records::AsmHistoricalTopology::default();
+    });
+    document.records.histories.push(history);
+    document
+}
+
+#[test]
+fn a_state_pair_of_two_histories_gives_a_form_only_where_the_scope_binds_one() {
+    let form = |bound: bool| {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+        let first = document.records.histories[0].id.clone();
+        let mut second = document.records.histories[0].clone();
+        second.id = "f3d:asm-history#2".into();
+        document.records.histories.push(second);
+        let scope = document.records.design_parameter_scopes[0].id.clone();
+        let scope_histories = bound.then_some((scope, first)).into_iter().collect();
+        projected(document, &scope_histories).stated()
+    };
+    let bound = form(true);
+    assert_eq!(body(&bound), Some(BodyForm::Solid));
+    assert!(inferred(&bound).is_some());
+    let ambiguous = form(false);
+    assert_eq!(body(&ambiguous), None);
+    assert_eq!(inferred(&ambiguous), None);
+}
+
+#[test]
+fn a_solid_flag_that_states_the_form_leaves_the_inserted_kind_unstated() {
+    for (value, kind) in [
+        (None, Some(BodyKind::Solid)),
+        (Some(7), Some(BodyKind::Solid)),
+        (Some(0), None),
+        (Some(1), None),
+    ] {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+        let DesignScopePayloadMut::Sweep(Some(DesignSweepScope {
+            construction: Some(sweep),
+            ..
+        })) = document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("sweep scope")
+        };
+        sweep.solid_flag = value.map(|value| DesignStoredFlag { value, offset: 36 });
+        let document = projected(document, &HashMap::new());
+        let scope = &document.records.design_parameter_scopes[0];
+        assert_eq!(scope.inserted_body_kind, kind, "{value:?}");
+    }
+}
+
+#[test]
+fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
+    use DesignExtrudeOperation::{Cut, NewBody};
+    assert_eq!(inserted_form(NewBody, true, true), Some(BodyForm::Solid));
+    assert_eq!(inserted_form(NewBody, false, true), Some(BodyForm::Sheet));
+    assert_eq!(inserted_form(NewBody, true, false), None);
+    // A Cut keeps the form that its result operation implies.
+    assert_eq!(inserted_form(Cut, false, true), Some(BodyForm::Solid));
+}
+
+/// Gives the state after the transition of `inserting_document` the wire body
+/// 40 beside the inserted body, or alone.
+fn with_wire_body(mut document: Document, alone: bool) -> Document {
+    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    crate::test_support::history::edit(&mut document.records.histories[0], 0, |topology, _| {
+        if alone {
+            *topology = AsmHistoricalTopology::default();
+        }
+        topology.bodies.push(40);
+        topology.regions.push(41);
+        topology.shells.push(42);
+        topology.edges.push(43);
+        for (rows, row) in [
+            (&mut topology.body_regions, relation(40, vec![41])),
+            (&mut topology.region_shells, relation(41, vec![42])),
+            (&mut topology.shell_wire_edges, relation(42, vec![43])),
+        ] {
+            *rows = rows.iter().cloned().chain([row]).collect::<Vec<_>>().into();
+        }
+    });
+    document
+}
+
+#[test]
+fn an_inserted_wire_body_leaves_the_form_to_the_bodies_with_faces() {
+    let form = |closed, read, alone| {
+        let document = inserting_document(DesignExtrudeOperation::NewBody, closed, read);
+        body(&projected(with_wire_body(document, alone), &HashMap::new()).stated())
+    };
+    assert_eq!(form(true, true, false), Some(BodyForm::Solid));
+    assert_eq!(form(false, true, false), Some(BodyForm::Sheet));
+    assert_eq!(form(true, false, false), None);
+    assert_eq!(form(true, true, true), None);
 }
 
 #[test]

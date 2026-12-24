@@ -261,6 +261,21 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
             .map(|frame| Self(frame, PhantomData))
     }
 
+    /// Admits the frame of `axis` and `reference` when `transverse` is its
+    /// binormal by [`Self::right_handed`], or the reverse of its binormal. Returns
+    /// whether it is the reverse.
+    pub(crate) fn either_handed(
+        axis: UnitVector3<Tolerance, Measurement>,
+        reference: UnitVector3<Tolerance, Measurement>,
+        transverse: UnitVector3<Tolerance, Measurement>,
+    ) -> Option<(Self, bool)> {
+        if let Some(frame) = Self::right_handed(axis, reference, transverse) {
+            return Some((frame, false));
+        }
+        let binormal = UnitVector3::new(transverse.get().map(|component| -component))?;
+        Some((Self::right_handed(axis, reference, binormal)?, true))
+    }
+
     /// Returns the first direction.
     pub(crate) fn axis(self) -> UnitVector3<Tolerance, Measurement> {
         UnitVector3(*self.0.axis(), PhantomData)

@@ -332,19 +332,19 @@ fn property_edits_use_value_order_when_raw_xml_is_identical() {
 
 #[test]
 fn xml_serialization_preserves_normalized_whitespace() {
+    const TEXT: &str = "a\tb\nc\rd";
     let value = ValueRecord {
         tag: "String".into(),
         order: 0,
-        attributes: [("value".into(), "a\tb\nc\rd".into())].into(),
-        text: Some("a\tb\nc\rd".into()),
+        attributes: [("value".into(), TEXT.into())].into(),
+        text: Some(TEXT.into()),
         raw_xml: r#"<String value="old">old</String>"#.into(),
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let serialized = serialize_value(&ctx, &value).expect("required invariant");
-    assert!(serialized.contains("a&#9;b&#10;c&#13;d"));
-    assert_eq!(serialized.matches("&#9;").count(), 2);
-    assert_eq!(serialized.matches("&#10;").count(), 2);
-    assert_eq!(serialized.matches("&#13;").count(), 2);
+    let read = roxmltree::Document::parse(&serialized).expect("the value is well formed");
+    assert_eq!(read.root_element().attribute("value"), Some(TEXT));
+    assert_eq!(read.root_element().text(), Some(TEXT));
 }
 
 fn decoded_product() -> cadmpeg_ir::DecodeResult {

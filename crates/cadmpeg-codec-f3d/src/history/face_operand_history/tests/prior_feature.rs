@@ -172,7 +172,16 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
                 ordinal: 0,
             });
     }
-    let mut result = previous.clone();
+    let result = without_face(&previous, deleted);
+    (previous, result)
+}
+
+/// `topology` without face `deleted`.
+pub(super) fn without_face(
+    topology: &AsmHistoricalTopology,
+    deleted: i64,
+) -> AsmHistoricalTopology {
+    let mut result = topology.clone();
     result.faces.retain(|face| *face != deleted);
     result.face_loops.retain(|row| row.owner_ref != deleted);
     result
@@ -184,7 +193,7 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
     result
         .persistent_subentity_tags
         .retain(|tag| tag.entity_ref != deleted);
-    (previous, result)
+    result
 }
 
 /// [`deletion_case`] for an operand of `group`.

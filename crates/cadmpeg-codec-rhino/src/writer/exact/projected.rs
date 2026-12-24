@@ -346,11 +346,11 @@ impl Projection {
         (u, v)
     }
 
-    /// Moves every angle by `turns` whole turns.
-    pub(in crate::writer) fn shift(&mut self, turns: f64) {
+    /// Moves every angle by `turn`, a number of whole turns.
+    pub(in crate::writer) fn shift(&mut self, turn: f64) {
         for piece in &mut self.pieces {
-            piece.start += turns * TAU;
-            piece.end += turns * TAU;
+            piece.start += turn;
+            piece.end += turn;
         }
     }
 
