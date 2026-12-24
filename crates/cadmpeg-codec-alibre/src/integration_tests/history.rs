@@ -1863,5 +1863,14 @@ fn primary_length_unit_agrees_with_dimension_format() {
         .find_map(|definition| definition.units.as_ref())
         .unwrap();
     assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
-    assert!(units.angle.is_none());
+    assert_eq!(
+        units.angle,
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg)
+    );
+    assert!(result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .all(|parameter| parameter.unit.is_none()));
 }

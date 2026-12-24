@@ -491,6 +491,15 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     if part_of_sketch(&profile.picks) {
         source.unread.push("the regions of the profile selection");
     }
+    let whole = matches!(&profile.picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| {
+        matches!(pick.target, PickTarget::Sketch(_))
+    }));
+    if whole && source.read.selects_part_of_sketch(source.scope) {
+        source.assume(
+            F3dLossCode::FeatureProfileWholeSketchAssumed,
+            "its profile is assumed to be the whole Sketch, because no region is read from its stored selection (DR-780)",
+        );
+    }
     super::selections::profile_anchor(
         profile,
         &source.read.unordered_sketches,

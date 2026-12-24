@@ -445,14 +445,39 @@ pub(crate) mod operation_pose {
             losses: &mut Vec<LossNote>,
         ) -> Option<OperationPose> {
             let entries = self.by_target.get(&(stream.to_owned(), target))?;
-            let selected = self.select(id, entries, exact);
+            if let Some(superseded) = self.superseded(id, entries) {
+                losses.push(superseded);
+                return None;
+            }
             let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
+            let selected = self.select(id, entries, exact);
             if selected.is_none() && tables != 0 {
                 losses.push(F3dLossCode::OperationPoseNative.note(format!(
                     "occurrence {id}: {tables} operation table(s) name it and no one table fits every instance; the definition keeps its stored pose"
                 )));
             }
             selected.cloned()
+        }
+
+        /// Whether `path` names the innermost containing occurrences of an instance of
+        /// `id`, and the whole containing chain of none.
+        fn is_superseded(&self, id: &str, path: &[u64]) -> bool {
+            self.instance_paths.get(id).is_some_and(|chains| {
+                !chains.contains(path) && chains.iter().any(|chain| chain.ends_with(path))
+            })
+        }
+
+        /// The loss of the tables `entries` of the occurrence `id` where one of
+        /// them states a pose and the path of each is superseded.
+        fn superseded(&self, id: &str, entries: &[TargetPathEntry<'_>]) -> Option<LossNote> {
+            let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
+            (tables != 0 && entries.iter().all(|(path, _)| self.is_superseded(id, path))).then(
+                || {
+                    F3dLossCode::OperationPoseSuperseded.note(format!(
+                        "occurrence {id}: the path of each of {tables} operation table(s) omits an outer containing occurrence; the poses are assumed to be older than the present container and stay native (DR-1244)"
+                    ))
+                },
+            )
         }
 
         /// The table of an occurrence that its component-path record places.
@@ -464,6 +489,10 @@ pub(crate) mod operation_pose {
             losses: &mut Vec<LossNote>,
         ) -> Option<OperationPose> {
             let entries = self.by_target.get(&(stream.to_owned(), target))?;
+            if let Some(superseded) = self.superseded(id, entries) {
+                losses.push(superseded);
+                return None;
+            }
             losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {id}: its local component-path selector takes precedence over its operation table")));
             self.select(id, entries, false).map(|pose| OperationPose {
                 overruled: true,
@@ -637,39 +666,38 @@ pub(crate) mod operation_pose {
             unconfirmed
         }
 
-        /// The number of instances that stand at a record, have no table by
-        /// `has_table`, and lie below an occurrence that `tables` moves.
+        /// The number of instances that stand at a record, whose occurrence is not
+        /// `settled`, and whose nearest containing occurrence that an entry of `tables`
+        /// places is moved by its table.
         fn moved_away(
             &self,
             tables: &BTreeMap<String, OperationPose>,
             records: &BTreeMap<String, Transform>,
-            has_table: impl Fn(&(String, u64)) -> bool,
+            settled: impl Fn(&str) -> bool,
         ) -> Result<usize, CodecError> {
             let mut moved = 0;
-            for (stream, chain) in &self.followed_chains {
-                let Some((target, containers)) = chain.split_last() else {
-                    continue;
-                };
-                if has_table(&(stream.clone(), *target)) {
+            for key in &self.followed_chains {
+                let (stream, chain) = key;
+                if self.instances.get(key).is_none_or(|(id, _)| settled(id)) {
                     continue;
                 }
-                for depth in 1..=containers.len() {
-                    let container = (stream.clone(), containers[..depth].to_vec());
+                for depth in (1..chain.len()).rev() {
+                    let container = (stream.clone(), chain[..depth].to_vec());
                     let Some((id, world)) = self.instances.get(&container) else {
                         continue;
                     };
-                    let Some(table) = tables
-                        .get(id)
-                        .filter(|table| !table.overruled && table.overruling_record().is_none())
-                    else {
+                    let Some(table) = tables.get(id).filter(|table| !table.overruled) else {
                         continue;
                     };
-                    let placed =
-                        self.tabled_world((stream, &container.1), table, tables, records)?;
-                    if !agree(placed, *world) {
+                    if table.overruling_record().is_none()
+                        && !agree(
+                            self.tabled_world((stream, &container.1), table, tables, records)?,
+                            *world,
+                        )
+                    {
                         moved += 1;
-                        break;
                     }
+                    break;
                 }
             }
             Ok(moved)
@@ -801,6 +829,7 @@ pub(crate) mod operation_pose {
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         let mut result = BTreeMap::new();
         let mut matched = BTreeSet::new();
+        let mut overruled = BTreeSet::new();
         let root_records = roots
             .iter()
             .map(|(stream, root)| (stream.clone(), root.record))
@@ -938,12 +967,15 @@ pub(crate) mod operation_pose {
                 .iter()
                 .any(|pose| !contained_pose_is_nested(pose));
             if contained || selection.own_path_places(r) {
-                if r.placement_source.as_ref().is_some_and(|s| {
+                if let Some(entries) = r.placement_source.as_ref().and_then(|s| {
                     selection
                         .by_target
-                        .contains_key(&(s.stream.clone(), s.carrier_record_index))
+                        .get(&(s.stream.clone(), s.carrier_record_index))
                 }) {
-                    losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {}: component-path selectors take precedence over its operation table", r.id)));
+                    losses.push(selection.superseded(&r.id, entries).unwrap_or_else(|| {
+                        F3dLossCode::OperationPoseNative.note(format!("occurrence {}: component-path selectors take precedence over its operation table", r.id))
+                    }));
+                    overruled.insert(r.id.clone());
                 }
                 continue;
             }
@@ -982,6 +1014,8 @@ pub(crate) mod operation_pose {
                     .map_or(0, BTreeSet::len);
                 if let Some(pose) = path_records.decide(&r.id, pose, instances, losses)? {
                     result.insert(r.id.clone(), pose);
+                } else {
+                    overruled.insert(r.id.clone());
                 }
             }
         }
@@ -990,12 +1024,12 @@ pub(crate) mod operation_pose {
                 pose.container_unconfirmed = true;
             }
         }
-        let moved = path_records.moved_away(&result, &records, |target| {
-            selection.by_target.contains_key(target)
+        let moved = path_records.moved_away(&result, &records, |id| {
+            result.get(id).is_some_and(|table| !table.overruled) || overruled.contains(id)
         })?;
         if moved != 0 {
             losses.push(F3dLossCode::OperationPoseNative.note(format!(
-                "{moved} occurrence instance(s) stand at a component-path record and have no operation table; the table of a containing occurrence states another pose for it, and each instance moves with that occurrence away from its record (DR-1244)"
+                "{moved} occurrence instance(s) stand at a component-path record and take no pose from an operation table; the table of the nearest containing occurrence that has one states another pose for that occurrence, and where the table applies, each instance moves with that occurrence away from its record (DR-1244)"
             )));
         }
         let mut reported_unmatched = BTreeSet::new();
@@ -1842,6 +1876,49 @@ pub(crate) mod operation_pose {
             );
             // `read` and `bind_source_roots` charge a table without a pose.
             assert_eq!(select(vec![(&left[..], None)], &[&left], false), (None, 0));
+        }
+
+        #[test]
+        fn a_table_without_the_outer_container_is_superseded_in_every_version() {
+            let chain = [11_u64, 12, 10];
+            for version in 0..=4 {
+                let mut table = pose(20);
+                table.table_version = Some(version);
+                let present = pose(21);
+                let select = |tables: &[(&[u64], bool)], chains: &[&[u64]]| {
+                    let tables = tables
+                        .iter()
+                        .map(|(path, whole)| (*path, Some(if *whole { &present } else { &table })))
+                        .collect();
+                    let selection = PoseSelection {
+                        by_target: BTreeMap::from([(("s".to_owned(), 10), tables)]),
+                        instance_paths: BTreeMap::from([(
+                            "occurrence",
+                            chains.iter().map(|chain| chain.to_vec()).collect(),
+                        )]),
+                        ..Default::default()
+                    };
+                    let mut losses = Vec::new();
+                    let carrier = selection
+                        .pose("occurrence", ("s", 10), false, &mut losses)
+                        .map(|pose| pose.carrier);
+                    let superseded = F3dLossCode::OperationPoseSuperseded.kind();
+                    let codes = losses.iter().map(|loss| loss.code == superseded);
+                    (carrier, codes.collect::<Vec<_>>())
+                };
+                for path in [&chain[2..], &chain[1..]] {
+                    assert_eq!(select(&[(path, false)], &[&chain]), (None, vec![true]));
+                    assert_eq!(
+                        select(&[(path, false), (&chain, true)], &[&chain]),
+                        (Some(21), vec![])
+                    );
+                }
+                let older = [(&chain[2..], false), (&chain[1..], false)];
+                assert_eq!(select(&older, &[&chain]), (None, vec![true]));
+                let twice: [&[u64]; 2] = [&chain, &[13, 12, 10]];
+                assert_eq!(select(&older[1..], &twice), (None, vec![true]));
+                assert_eq!(select(&[(&chain, false)], &[&chain]), (Some(20), vec![]));
+            }
         }
     }
 }
