@@ -224,6 +224,18 @@ fn profile_plane(
     })
 }
 
+/// The cosine between the normal of the plane that `group` selects and the
+/// profile normal, where both are read in one frame and are not perpendicular.
+pub(super) fn facing(
+    group: &Group,
+    prologue: DesignExtrudePrologue,
+    source: &Source<'_>,
+) -> Option<f64> {
+    let (_, normal) = limit_plane(group, source)?;
+    let (_, profile) = profile_plane(prologue, source)?;
+    Some(normal.dot(profile)).filter(|cosine| cosine.abs() > EPS_PARALLEL)
+}
+
 /// The number of `role`: 0 where the extrusion does not hold it, and `None`
 /// where it holds one that does not read.
 fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) -> Option<f64> {

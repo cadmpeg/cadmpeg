@@ -2485,17 +2485,35 @@ impl<'a> Read<'a> {
     }
 
     /// Whether the component of the profile sketch, or of `scope` where no sketch
-    /// holds the profile, owns the scope `plane`.
+    /// holds the profile, owns the scope `plane`. A sketch without a known scope
+    /// has the component of `scope` only in a document of one component.
     pub(super) fn shares_profile_component(
         &self,
         scope: &'a DesignParameterScope,
         plane: &DesignParameterScope,
     ) -> bool {
-        let sketch = self
-            .profile_placement(scope)
-            .and_then(|placement| self.scope(scope, placement.scope_record_index?))
-            .unwrap_or(scope);
-        sketch.product_owner == plane.product_owner
+        let holder = match self.profile_placement(scope) {
+            None => Some(scope),
+            Some(placement) => placement
+                .scope_record_index
+                .and_then(|sketch| self.scope(scope, sketch))
+                .or_else(|| self.has_one_component(scope).then_some(scope)),
+        };
+        holder.is_some_and(|holder| holder.product_owner == plane.product_owner)
+    }
+
+    /// Whether the document of `scope` has one component.
+    fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
+        let stream = native_stream(&scope.id);
+        let mut components = self
+            .index
+            .records
+            .design_component_naming_spaces
+            .iter()
+            .filter(|space| native_stream(&space.id) == stream)
+            .map(|space| space.component_record_index);
+        let first = components.next();
+        self.scope.spanned.len() == 1 && components.all(|component| Some(component) == first)
     }
 
     fn profile_placement(

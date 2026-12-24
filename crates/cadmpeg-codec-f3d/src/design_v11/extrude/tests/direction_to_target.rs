@@ -8,6 +8,7 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::*;
 use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::recipes::DesignComponentNamingSpace;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 
@@ -105,19 +106,28 @@ fn a_target_behind_an_offset_start_reverses_the_direction() {
     assert!(unread.stated().noted(ASSUMED));
 }
 
+/// The offset of a start at a selected face or plane.
+fn start_offset(stated: &Stated) -> Option<Dimension<Length>> {
+    let Some(ExtrudeOrigin::Faces { offset, .. }) = &extrude(stated).origin else {
+        panic!("expected a selected start")
+    };
+    offset.clone()
+}
+
 /// A start face at z 8 and a target plane behind or ahead of it, also after the
-/// start offset along the outward normal of the face.
+/// start offset along the outward normal of the face. The neutral start offset
+/// runs along the direction.
 #[test]
 fn a_selected_start_face_starts_the_travel() {
     let form = Form {
         start: DesignExtrudeStart::FromFace,
         ..to_target(false)
     };
-    for (z, normal_reversed, offset, expected) in [
-        (5.0, false, 0.0, true),
-        (12.0, false, 0.0, false),
-        (12.0, false, 6.0, true),
-        (12.0, true, 6.0, false),
+    for (z, normal_reversed, offset, expected, origin) in [
+        (5.0, false, 0.0, true, None),
+        (12.0, false, 0.0, false, None),
+        (12.0, false, 6.0, true, Some(negated(0))),
+        (12.0, true, 6.0, false, Some(negated(0))),
     ] {
         let document = with_plane(over_face(form, UP, normal_reversed), z).groups([
             faces(1, 120, 121, DesignExtrudeFaceRole::Start),
@@ -126,7 +136,78 @@ fn a_selected_start_face_starts_the_travel() {
         let stated = length(document, "ProfileOffset", offset).stated();
         assert_eq!(reversed(&stated), Some(expected), "{z} {offset}");
         assert!(!stated.noted(ASSUMED), "{z} {offset}");
+        assert_eq!(start_offset(&stated), origin, "{z} {offset}");
     }
+}
+
+/// A start plane at z 5 with the offset 2 along its normal, which is +Z or, where
+/// it is turned, -Z. The target face at `z` gives the direction, and the neutral
+/// start offset runs along that direction. A plane of another component has no
+/// known normal in the frame of the profile, and its offset stays along the
+/// direction of the byte.
+#[test]
+fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..to_target(false)
+    };
+    for (z, turned, other, expected, origin) in [
+        (-10.0, false, false, true, negated(0)),
+        (12.0, false, false, false, parameter(0)),
+        (6.0, false, false, true, negated(0)),
+        (-10.0, true, false, true, parameter(0)),
+        (4.0, true, false, false, negated(0)),
+        (-10.0, false, true, false, parameter(0)),
+    ] {
+        let mut document = with_plane(over_face_at(z, form, UP, false), 5.0).groups([
+            faces(1, 130, 131, DesignExtrudeFaceRole::Start),
+            end(2, 120, 121),
+        ]);
+        let plane = document.records.design_parameter_scopes.last_mut().unwrap();
+        if turned {
+            plane.with_work_plane_transform(
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0, 0.5],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+                .try_into()
+                .unwrap(),
+            );
+        }
+        if other {
+            plane.product_owner = Some(DesignScopeOwner::Document);
+        }
+        let stated = length(document, "ProfileOffset", 2.0).stated();
+        let case = format!("{z} {turned} {other}");
+        assert_eq!(reversed(&stated), Some(expected), "{case}");
+        assert_eq!(stated.noted(ASSUMED), other, "{case}");
+        assert_eq!(start_offset(&stated), Some(origin), "{case}");
+        assert!(
+            stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed),
+            "{case}"
+        );
+    }
+}
+
+/// A start face at z 8 with the offset 2 along its outward normal +Z, a target
+/// plane at z 5, and a body face as the profile.
+#[test]
+fn a_start_face_of_a_face_profile_keeps_its_offset() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..to_target(false)
+    };
+    let document = with_plane(over_face(form, UP, false), 5.0).groups([
+        faces(1, 120, 121, DesignExtrudeFaceRole::Start),
+        end(2, 130, 131),
+    ]);
+    let stated = length(of_face(document, false, 28), "ProfileOffset", 2.0).stated();
+    assert_eq!(reversed(&stated), Some(true));
+    assert!(!stated.noted(ASSUMED));
+    assert_eq!(start_offset(&stated), Some(negated(0)));
+    assert!(!stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed));
 }
 
 /// A target that is no plane parallel to the profile plane, one in the start
@@ -205,6 +286,49 @@ fn a_target_face_gives_no_direction_to_a_sketch_of_another_component() {
         let stated = document.stated();
         assert_eq!(reversed(&stated), Some(expected));
         assert_eq!(stated.noted(ASSUMED), !shared);
+    }
+}
+
+/// A sketch without a known scope has the component of the extrusion where the
+/// document has one component. In a document of several, the target gives no
+/// direction.
+#[test]
+fn a_target_gives_no_direction_to_a_sketch_of_an_unknown_component() {
+    for (components, sketch, known) in [
+        (&[4][..], None, true),
+        (&[4, 9][..], None, false),
+        (&[4, 9][..], Some(50), false),
+    ] {
+        for plane in [false, true] {
+            let target = if plane {
+                end(1, 130, 131)
+            } else {
+                end(1, 120, 121)
+            };
+            let document = over_face_at(-8.0, to_target(false), UP, false);
+            let mut document = with_plane(document, -8.0).groups([target]);
+            document.records.design_sketch_placements[0].scope_record_index = sketch;
+            document.records.design_component_naming_spaces =
+                components.iter().copied().map(naming_space).collect();
+            let stated = document.stated();
+            assert_eq!(reversed(&stated), Some(known), "{components:?} {plane}");
+            assert_eq!(stated.noted(ASSUMED), !known, "{components:?} {plane}");
+        }
+    }
+}
+
+fn naming_space(component: u64) -> DesignComponentNamingSpace {
+    DesignComponentNamingSpace {
+        id: format!("{STREAM}:design-component-naming-space#{component}"),
+        byte_offset: 0,
+        component_record_index: component,
+        context_uuid: format!("aaaaaaaa-bbbb-4ccc-8ddd-00000000000{component}")
+            .try_into()
+            .unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: None,
     }
 }
 
