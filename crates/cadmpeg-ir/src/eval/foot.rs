@@ -50,14 +50,24 @@ impl FootAxis {
         }
     }
 
-    /// Whether a step from `parameter` leaves the interval at once.
-    fn holds(self, parameter: FiniteReal, step: FiniteReal) -> bool {
+    /// The step to the end of the interval, where `parameter` stands at that
+    /// end to rounding and `step` leads out of it.
+    #[inline]
+    fn rest(self, parameter: FiniteReal, step: FiniteReal) -> Option<FiniteReal> {
         let Self::Within(domain) = self else {
-            return false;
+            return None;
         };
         let [lower, upper] = domain.finite_endpoints();
-        (parameter == lower && step > FiniteReal::ZERO)
-            || (parameter == upper && step < FiniteReal::ZERO)
+        let end = if step > FiniteReal::ZERO {
+            lower
+        } else if step < FiniteReal::ZERO {
+            upper
+        } else {
+            return None;
+        };
+        let rest = parameter.get() - end.get();
+        let rounding = 4.0 * f64::EPSILON * lower.get().abs().max(upper.get().abs());
+        FiniteReal::new(rest).filter(|_| rest.abs() <= rounding)
     }
 
     fn admit(self, value: ExtendedReal) -> Option<FiniteReal> {
@@ -157,19 +167,16 @@ pub fn surface_foot<E>(
         |parameters, [du, dv], residual| {
             let (u, v) = fast_gauss_newton_step(du, dv, residual)?;
             let [u_axis, v_axis] = search.axes;
-            let held = [
-                u_axis.holds(parameters[0], u),
-                v_axis.holds(parameters[1], v),
-            ];
+            let rest = [u_axis.rest(parameters[0], u), v_axis.rest(parameters[1], v)];
             // The step on an edge is the one along that edge. At a corner at
             // most one of the two edges leads inside.
             let u_edge = || projection_step(du.get(), residual);
             let v_edge = || projection_step(dv.get(), residual);
-            match held {
-                [false, false] => Some([u, v]),
-                [true, false] => Some([FiniteReal::ZERO, v_edge()?]),
-                [false, true] => Some([u_edge()?, FiniteReal::ZERO]),
-                [true, true] => Some([u_edge()?, v_edge()?]),
+            match rest {
+                [None, None] => Some([u, v]),
+                [Some(u), None] => Some([u, v_edge()?]),
+                [None, Some(v)] => Some([u_edge()?, v]),
+                [Some(_), Some(_)] => Some([u_edge()?, v_edge()?]),
             }
         },
         jet,
@@ -399,23 +406,42 @@ fn stepped<const N: usize>(
     Some(candidate)
 }
 
-/// `step`, cut to the end of each bounded axis that it leaves. The halvings
-/// then divide the way to that end, not the way past it.
+/// `step`, cut as a whole at the first end of a bounded axis that it passes.
+/// The halvings then divide the way to that end, and the direction stays that
+/// of `step`: on a skew surface another direction can lead away from the
+/// target. An axis that stands at its end does not cut the others.
 #[inline]
 fn shortened<const N: usize>(
     axes: &[FootAxis; N],
     parameters: [FiniteReal; N],
     mut step: [FiniteReal; N],
 ) -> [FiniteReal; N] {
+    let mut part = 1.0;
+    let mut first = None;
     for (index, axis) in axes.iter().enumerate() {
+        if let Some(rest) = axis.rest(parameters[index], step[index]) {
+            step[index] = rest;
+            continue;
+        }
         let FootAxis::Within(domain) = axis else {
             continue;
         };
         let full = ExtendedReal::stepped(parameters[index], FiniteReal::ONE, step[index]);
         let reached = domain.project(full);
-        if full.finite() != Some(reached) {
-            let way = parameters[index].get() - reached.get();
-            step[index] = FiniteReal::new(way).unwrap_or(step[index]);
+        if full.finite() == Some(reached) {
+            continue;
+        }
+        let way = parameters[index].get() - reached.get();
+        let share = way / step[index].get();
+        if share < part {
+            part = share;
+            first = Some((index, way));
+        }
+    }
+    if let Some((end, way)) = first {
+        for (index, step) in step.iter_mut().enumerate() {
+            let cut = if index == end { way } else { step.get() * part };
+            *step = FiniteReal::new(cut).unwrap_or(*step);
         }
     }
     step
