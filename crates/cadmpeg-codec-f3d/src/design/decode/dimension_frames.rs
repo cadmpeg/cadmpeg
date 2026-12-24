@@ -861,17 +861,20 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 
 /// Keep tag order within a Design reference and count a repeated reference
 /// in a single tag only once.
-#[derive(Default)]
-pub(crate) struct RecipeTags<'a>(
-    crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
-);
+pub(crate) struct RecipeTags<'a> {
+    by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+    discriminated: crate::history_records::fast_map::FastSet<&'a str>,
+}
 
 impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            by_reference: crate::history_records::fast_map::FastMap::default(),
+            discriminated: crate::records::sketch_links::discriminated_attributes(tags),
+        };
         for tag in tags {
             for &id in &tag.design_references {
-                let group = index.0.entry(id).or_default();
+                let group = index.by_reference.entry(id).or_default();
                 if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
                     group.push(tag);
                 }
@@ -880,11 +883,41 @@ impl<'a> RecipeTags<'a> {
         index
     }
 
-    pub(crate) fn matching(
+    fn matching(&self, id: i64) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
+        self.by_reference.get(&id).into_iter().flatten().copied()
+    }
+
+    /// The active faces that the recipe of `owner` with the Design reference
+    /// `id` and the bound prefix `names` joins by that reference alone. The
+    /// attributes with a nonzero discriminator supply faces only where no
+    /// other attribute does, and then the faces that `names` select.
+    pub(crate) fn recipe_faces(
         &self,
         id: i64,
-    ) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
-        self.0.get(&id).into_iter().flatten().copied()
+        names: &[crate::records::dimensions::DesignRecipeReference],
+        owner: &str,
+    ) -> Vec<cadmpeg_ir::ids::FaceId> {
+        let mut faces = Vec::new();
+        let mut named = Vec::new();
+        for tag in self
+            .matching(id)
+            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, owner))
+        {
+            let cadmpeg_ir::attributes::AttributeTarget::Face(face) = &tag.target else {
+                continue;
+            };
+            if !self.discriminated.contains(tag.attribute_id()) {
+                faces.push(face.clone());
+            } else if names.iter().any(|name| name.candidate_faces.contains(face)) {
+                named.push(face.clone());
+            }
+        }
+        if faces.is_empty() {
+            faces = named;
+        }
+        faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        faces.dedup();
+        faces
     }
 
     pub(crate) fn bind(

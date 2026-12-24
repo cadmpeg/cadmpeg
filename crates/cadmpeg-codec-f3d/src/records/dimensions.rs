@@ -159,6 +159,28 @@ pub(crate) fn reference_lanes(
     lanes
 }
 
+/// Whether a name of the recipe prefix `references` stores a nonzero
+/// discriminator.
+pub(crate) fn stores_discriminator(references: &[DesignRecipeReference]) -> bool {
+    references
+        .iter()
+        .any(|reference| reference.discriminator != 0)
+}
+
+/// Whether the recipe prefix `references` selects nothing: it holds no name,
+/// or it stores a nonzero discriminator and none of its names joins a face or
+/// an edge.
+pub(crate) fn names_nothing(references: &[DesignRecipeReference]) -> bool {
+    references.is_empty()
+        || stores_discriminator(references)
+            && references.iter().all(|reference| {
+                reference.candidate_faces.is_empty()
+                    && reference.candidate_edges.is_empty()
+                    && reference.alternate_selector_faces.is_empty()
+                    && reference.alternate_selector_edges.is_empty()
+            })
+}
+
 impl DesignRecipeReference {
     /// Whether the token bytes follow the u32 selector field without a length
     /// prefix.

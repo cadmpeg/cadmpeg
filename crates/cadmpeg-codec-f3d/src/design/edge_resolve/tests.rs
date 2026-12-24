@@ -1958,6 +1958,8 @@ mod candidate_intersection;
 
 mod clause_edges;
 
+mod edge_flange;
+
 mod fillet_selection_evidence;
 
 mod first_side_pairs;

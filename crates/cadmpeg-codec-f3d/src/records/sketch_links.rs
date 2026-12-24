@@ -236,6 +236,29 @@ pub(crate) struct PersistentSubentityTag {
     pub(crate) ordinal: u32,
 }
 
+impl PersistentSubentityTag {
+    /// The part of `id` that all groups of one attribute share.
+    pub(crate) fn attribute_id(&self) -> &str {
+        match self.id.rsplit_once(':') {
+            Some((attribute, ordinal)) if ordinal.bytes().all(|byte| byte.is_ascii_digit()) => {
+                attribute
+            }
+            _ => &self.id,
+        }
+    }
+}
+
+/// The attributes of `tags` that hold a group with a nonzero discriminator. A
+/// join by a Design reference alone leaves out all groups of them.
+pub(crate) fn discriminated_attributes(
+    tags: &[PersistentSubentityTag],
+) -> crate::history_records::fast_map::FastSet<&str> {
+    tags.iter()
+        .filter(|tag| tag.discriminator != 0)
+        .map(PersistentSubentityTag::attribute_id)
+        .collect()
+}
+
 fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<cadmpeg_core::text::NonBlankString, D::Error> {

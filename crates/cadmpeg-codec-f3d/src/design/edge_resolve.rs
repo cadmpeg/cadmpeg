@@ -148,7 +148,8 @@ fn stable_edge_slot(edge: &cadmpeg_ir::ids::EdgeId) -> Option<i64> {
 ///
 /// An `EdgeFlange` operation preserves the selected source edge as an updated
 /// edge. This fallback is admitted only when each group member has exactly one
-/// such edge and carries no selector or reference-context evidence. A
+/// such edge and carries no selector evidence and no names that a zero
+/// discriminator closes. A member whose names select an edge keeps it. A
 /// multi-edge update therefore remains native instead of assigning every
 /// changed boundary edge to the group.
 fn edge_flange_edges(
@@ -167,9 +168,14 @@ fn edge_flange_edges(
         previous_state_id,
         ctx,
     )?;
-    if selection != GroupEdges::Unread {
-        return Ok(selection);
-    }
+    // The edges that the names select for fewer than all members.
+    let named: &[i64] = match &selection {
+        GroupEdges::Unread => &[],
+        GroupEdges::State {
+            slots, unresolved, ..
+        } if !unresolved.is_empty() || slots.len() < group.members().len() => slots,
+        _ => return Ok(selection),
+    };
     let Some(previous_state_id) = previous_state_id else {
         return Ok(selection);
     };
@@ -191,6 +197,11 @@ fn edge_flange_edges(
         if matching.next().is_some() {
             return Ok(selection);
         }
+        if !named.is_empty()
+            && !crate::records::dimensions::stores_discriminator(&operand.recipe_references)
+        {
+            return Ok(selection);
+        }
         let Some(candidate) = edge_flange_updated_edge_candidate(operand) else {
             return Ok(selection);
         };
@@ -199,18 +210,30 @@ fn edge_flange_edges(
     let Some(edges) = unique_bipartite_assignment(&candidate_sets, ctx)? else {
         return Ok(selection);
     };
-    if edges.is_empty() {
+    if edges.is_empty() || named.iter().any(|edge| !edges.contains(edge)) {
         return Ok(selection);
     }
     Ok(GroupEdges::state(previous_state_id, edges))
 }
 
+/// The edge of an `EdgeFlange` member: the one that its names select, else its
+/// one updated boundary edge. Names admit the updated edge where the prefix
+/// stores a nonzero discriminator and, where the names join faces, one of them
+/// bounds that edge.
 fn edge_flange_updated_edge_candidate(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
-    if !operand.recipe_references.is_empty()
-        || !operand.recipe_selectors.is_empty()
+    let discriminated =
+        crate::records::dimensions::stores_discriminator(&operand.recipe_references);
+    if discriminated {
+        if let Some(edge) = resolved_edge_operand(operand) {
+            return Some(vec![edge]);
+        }
+    } else if !operand.recipe_references.is_empty()
         || !operand.recipe_reference_contexts.is_empty()
         || operand.local_topology_references.is_some()
     {
+        return None;
+    }
+    if !operand.recipe_selectors.is_empty() {
         return None;
     }
     let [edge] = operand.updated_boundary_edge_slots.as_slice() else {
@@ -220,6 +243,16 @@ fn edge_flange_updated_edge_candidate(operand: &DesignEdgeOperand) -> Option<Vec
         || !operand.changed_boundary_edge_slots.contains(edge)
         || operand.deleted_boundary_edge_slots.contains(edge)
         || !operand.result_boundary_edge_slots.contains(edge)
+    {
+        return None;
+    }
+    let mut contexts = operand
+        .recipe_reference_contexts
+        .iter()
+        .filter(|context| !context.preceding_faces.is_empty())
+        .peekable();
+    if contexts.peek().is_some()
+        && !contexts.any(|context| context.changed_reference_edge_slots.contains(edge))
     {
         return None;
     }

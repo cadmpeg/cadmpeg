@@ -632,8 +632,12 @@ pub(crate) fn bind_body_recipe_operand_candidates(
             .or_default()
             .push(scope);
     }
+    let discriminated = crate::records::sketch_links::discriminated_attributes(tags);
     let mut tags_by_reference = HashMap::<i64, Vec<&PersistentSubentityTag>>::new();
-    for tag in tags {
+    for tag in tags
+        .iter()
+        .filter(|tag| !discriminated.contains(tag.attribute_id()))
+    {
         for &reference in &tag.design_references {
             let named = tags_by_reference.entry(reference).or_default();
             if !named.last().is_some_and(|last| std::ptr::eq(*last, tag)) {
