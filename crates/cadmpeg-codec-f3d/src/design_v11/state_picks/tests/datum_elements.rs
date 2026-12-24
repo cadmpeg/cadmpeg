@@ -607,7 +607,7 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
             .design_face_operands
             .push(face_operand(101, 0, vec![7]));
         let mut marks = vec![Mark {
-            feature: datum_id.clone(),
+            owner: MarkOwner::Feature(datum_id.clone()),
             field: "value.element.value.inputs.0.reference.value.picks.value.0.witness".to_owned(),
             exactness: Exactness::Inferred,
         }];
