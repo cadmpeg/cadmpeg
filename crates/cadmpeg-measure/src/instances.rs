@@ -9,11 +9,12 @@
 //! occurrence to `oⱼ`; where two occurrences above it state one, the outer
 //! one holds (`docs/cadir-v11.md` §8.1). Suppression resolves the same way,
 //! and a suppressed instance, or one of a definition whose `active` is
-//! `Some(false)`, places nothing. An instance shows the bodies of its
-//! prototype, or the bodies that a definition above it lists for its path
-//! in `instance_bodies`, the outermost such definition first. A root
-//! definition's bodies, and a body that no definition lists, are placed
-//! once at the identity.
+//! `Some(false)`, places nothing. Neither does an occurrence whose creating
+//! feature is after the rollback of its history (§6.7). An instance shows
+//! the bodies of its prototype, or the bodies that a definition above it
+//! lists for its path in `instance_bodies`, the outermost such definition
+//! first. A root definition's bodies, and a body that no definition lists,
+//! are placed once at the identity.
 
 use std::collections::BTreeSet;
 
@@ -67,7 +68,11 @@ pub(crate) fn enumerate_instances<'ir>(
     }
     let mut occurrences: FastMap<&'ir str, &'ir Occurrence> =
         fast_map_with_capacity(model.occurrences.len());
+    let absent = ir.rolled_back_occurrences();
     for occurrence in &model.occurrences {
+        if absent.contains(&occurrence.id) {
+            continue;
+        }
         occurrences.insert(occurrence.id.as_str(), occurrence);
     }
     let bodies: FastMap<&'ir str, &'ir BodyId> = ir

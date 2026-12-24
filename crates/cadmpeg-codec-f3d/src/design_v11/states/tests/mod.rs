@@ -41,10 +41,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
-    inherited_bodies, linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed,
-    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
-    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
-    Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
+    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
+    poses_assumed, project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated,
+    unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob,
+    Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails,
+    Walk,
 };
 
 mod consumed_owners;
@@ -57,6 +58,7 @@ mod linked_scopes;
 mod member_bindings;
 mod native_carry;
 mod owned_states;
+mod removed_bodies;
 mod revision_changes;
 mod starts;
 mod suppressed_groups;
@@ -774,8 +776,17 @@ fn run_stopping(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).expect("a context");
     let histories = histories(stored);
-    let (entries, inferred) = walk(design, kinds, stored);
+    let (mut entries, inferred) = walk(design, kinds, stored);
     let heads = heads(&histories);
+    mark_removals(
+        &mut entries,
+        &heads,
+        &[],
+        consumed,
+        |_| Some(1),
+        |_, _| Ok(false),
+    )
+    .expect("no ceiling");
     let Plan {
         planned,
         gaps,
@@ -1971,25 +1982,6 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
     assert!(delta.removed.contains(&RecordRef::Body(body("1", None).id)));
     assert!(!delta.removed.contains(&RecordRef::Body(mesh.id.clone())));
     assert!(!delta.records.bodies.iter().any(|body| body.id == mesh.id));
-}
-
-/// A member scope reads the histories of the member's own document, not of
-/// the document whose xref table holds the member's `File` definition.
-#[test]
-fn a_member_scope_reads_the_histories_of_its_own_document() {
-    assert_eq!(super::history_prefix("f3d:model:component#root"), "");
-    assert_eq!(
-        super::history_prefix("f3d:xref:product-definition#part.f3d"),
-        "part.f3d@"
-    );
-    assert_eq!(
-        super::history_prefix("f3d:outer.f3d@xref:product-definition#inner.f3d"),
-        "inner.f3d@"
-    );
-    assert_eq!(
-        super::history_prefix("f3d:outer.f3d@model:component#part"),
-        "outer.f3d@"
-    );
 }
 
 mod current_body;

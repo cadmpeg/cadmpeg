@@ -258,7 +258,7 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
                 if isclass(r, r.p + 6, &["moCompSolidBody_c"])? {
                     r.u32()?;
                     let bodies = bbox_bodies(r)?;
-                    r.native_body_lists.push(bodies);
+                    std::sync::Arc::make_mut(&mut r.native_body_lists).push(bodies);
                 } else {
                     r.skip(6);
                 }

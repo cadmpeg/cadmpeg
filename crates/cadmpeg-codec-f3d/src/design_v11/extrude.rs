@@ -116,7 +116,7 @@ pub(super) fn extrude(
     let prologue = stored.extrude_prologue?;
     let measures = measures(stored, source);
     let groups = source.read.groups(source.scope).iter().copied();
-    let faces = LimitGroups::read(prologue, groups);
+    let faces = LimitGroups::read(source.scope, prologue, groups);
     let mut native_options = NativeOptions::new();
     if crate::design::decode::scopes::extrude::is_tapered_through_all(prologue) {
         native_options.insert(
@@ -219,12 +219,11 @@ pub(super) fn extrude(
         )));
     }
     let targets = targets(prologue.operation(), source);
+    let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,
-        direction: reversed.map(|reversed| ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(reversed)),
-        }),
+        direction,
         origin,
         span,
         draft,
@@ -235,6 +234,29 @@ pub(super) fn extrude(
         native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The direction of an extrusion of `profile`, against the normal of the
+/// profile sketch where `reversed`. The curves of a spatial sketch have no
+/// profile normal of their own, so the vector along the normal of the stored
+/// sketch plane states the travel.
+fn travel(profile: &OrderedSelection, reversed: bool, read: &Read<'_>) -> ExtrudeDirection {
+    let normal = match &profile.picks {
+        Picks::Named(picks) => read.spatial_curves_normal(picks.as_slice()),
+        _ => None,
+    };
+    match normal {
+        Some(normal) => ExtrudeDirection::Along {
+            direction: Box::new(Construction::<kinds::Direction>::new(
+                Vec::new(),
+                Some(if reversed { normal.negated() } else { normal }),
+            )),
+            lengths_along_normal: None,
+        },
+        None => ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(reversed)),
+        },
+    }
 }
 
 /// Whether the result is a thin wall: the extrusion owns a wall-thickness
@@ -835,6 +857,7 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
 /// so starts at the offset profile plane (DR-322).
 fn absent_start_group(prologue: DesignExtrudePrologue, faces: &LimitGroups<'_>) -> bool {
     faces.start.is_empty()
+        && !faces.start_unclosed
         && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
         && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
 }

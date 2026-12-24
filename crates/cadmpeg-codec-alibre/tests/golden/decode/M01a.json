@@ -110,7 +110,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#193",
+                                "feature": "alibre:m0@step:feature#193",
                                 "kind": "face",
                                 "role": {
                                   "kind": "start"
@@ -154,7 +154,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#193",
+                                "feature": "alibre:m0@step:feature#193",
                                 "kind": "face",
                                 "role": {
                                   "kind": "end"
@@ -4629,7 +4629,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
         "severity": "warning"
       },
       {
@@ -5440,7 +5440,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e4d0566780e7e87c46d8c30a61ba31493938f32fb41b75f0ac53785d185ffabe",
+    "content_digest": "8019b14d882ca1a146e530c4ef1ae98a7830bacf49b561409eb153825b28f14b",
     "decode_digest": "a77d718d911a05cf8911a331ba59c05118d1d065a41df9ff8a8a87d479b2fb25",
     "file_digests": {},
     "retained_records": {},

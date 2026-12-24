@@ -692,27 +692,30 @@ pub(super) fn resolve_direct_face_recipe_clauses(
     resolved
 }
 
-/// The referenced candidate slots of the simple face recipe.
-pub(crate) fn datum_referenced_face_slots(
+/// The referenced candidate faces of the simple face recipe and the `past`
+/// ones, each with its slot.
+pub(crate) fn datum_referenced_faces<'a>(
     program: &[i32],
-    candidates: &[cadmpeg_ir::ids::FaceId],
+    candidates: &'a [cadmpeg_ir::ids::FaceId],
     unreferenced: &[cadmpeg_ir::ids::FaceId],
     alternate: &[cadmpeg_ir::ids::FaceId],
-) -> Option<Vec<i64>> {
+    past: &'a [cadmpeg_ir::ids::FaceId],
+) -> Option<Vec<(i64, &'a str)>> {
     if program != [0, -1] || !alternate.is_empty() {
         return None;
     }
-    let slots = candidates
+    let faces = candidates
         .iter()
         .filter(|face| !unreferenced.contains(face))
-        .map(|face| stable_ref(face.as_str()))
+        .chain(past)
+        .map(|face| Some((stable_ref(face.as_str())?, face.as_str())))
         .collect::<Option<BTreeSet<_>>>()?;
-    (!slots.is_empty()).then(|| slots.into_iter().collect())
+    (!faces.is_empty()).then(|| faces.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::datum_referenced_face_slots;
+    use super::datum_referenced_faces;
     use cadmpeg_ir::ids::FaceId;
 
     #[test]
@@ -721,15 +724,15 @@ mod tests {
         let b = FaceId::mint("f3d:brep:entity#8").unwrap();
         let candidates = [a, b.clone()];
         assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, std::slice::from_ref(&b), &[]),
-            Some(vec![7])
+            datum_referenced_faces(&[0, -1], &candidates, std::slice::from_ref(&b), &[], &[]),
+            Some(vec![(7, "f3d:brep:entity#7")])
         );
         assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[]),
-            Some(vec![7, 8])
+            datum_referenced_faces(&[0, -1], &candidates, &[], &[], &[]),
+            Some(vec![(7, "f3d:brep:entity#7"), (8, "f3d:brep:entity#8")])
         );
         assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[b]),
+            datum_referenced_faces(&[0, -1], &candidates, &[], &[b], &[]),
             None
         );
     }

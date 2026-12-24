@@ -221,6 +221,32 @@ fn decodes_canonical_and_positional_two_chart_sample_rows() {
 }
 
 #[test]
+fn uncounted_two_chart_row_reuses_last_explicit_sample_count() {
+    let samples = [
+        0x0f, 0xe4, 0x0d, 0x18, 0xe4, 0x0f, 0x18, 0x0d, 0x0d, 0x18, 0xe4, 0x0f,
+    ];
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 3]);
+    payload.extend_from_slice(&samples);
+    payload.extend_from_slice(&[10, 11, 8, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[8, 0, 4, 0xf6, 1]);
+    payload.extend_from_slice(&samples);
+    payload.extend_from_slice(&[10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[9, 0, 4, 1, 0xf6, 0xfc, 2]);
+    payload.extend_from_slice(&samples[..8]);
+    payload.extend_from_slice(&[10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
+
+    let decoded = two_chart_pcurve_samples(&payload, Some(&BTreeSet::from([10, 11])));
+    let row = decoded
+        .iter()
+        .find(|record| record.curve_id == 8)
+        .expect("uncounted row");
+    assert_eq!(row.samples.len(), 3);
+    assert_eq!(row.samples[0], [[1.0, 1.0], [-1.0, 0.0]]);
+    assert_eq!(row.samples[2], [[-1.0, 0.0], [0.0, 1.0]]);
+}
+
+#[test]
 fn two_chart_sample_rows_require_exact_counted_consumption() {
     let mut payload = b"topol_ref_data\0".to_vec();
     payload.extend_from_slice(&[
