@@ -10970,6 +10970,22 @@ pub(crate) mod base_feature_act_aspect_entry_prefix {
     pub(crate) const UNSTATED: [(usize, usize); 2] = [(0, 11), (21, 4)];
 }
 
+/// Byte offsets for the `component_record_with_item` record.
+///
+/// Spec §3.1. Record length 88 B.
+///
+/// ```text
+/// The typed-reference form and the form with three bytes after the aggregate store the fields after the aggregate reference at other offsets.
+/// ```
+pub(crate) mod component_record_with_item {
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 21;
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `aggregate_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const AGGREGATE_REFERENCE: usize = 22;
+}
+
 /// Byte offsets for the `derived_base_owner_reference` record.
 ///
 /// Spec §3.1. Record length 70 B.
