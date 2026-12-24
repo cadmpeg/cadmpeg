@@ -22,6 +22,7 @@ use crate::native::{
     PropertyRecord,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
@@ -2621,16 +2622,15 @@ pub(crate) fn product_cycle_nodes<'a>(
     nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
 ) -> HashSet<&'a str> {
     let given_up = followed_link_cycle_nodes(nodes);
-    cycle_nodes(nodes, |node| {
-        node.members()
-            .iter()
-            .map(String::as_str)
-            .chain(node.prototype().filter(|_| {
-                node.external_document().is_none() && !given_up.contains(node.object.as_str())
-            }))
-            .chain(node.element_objects().iter().map(String::as_str))
-            .collect()
-    })
+    let given_up = &given_up;
+    let placed = nodes.iter().map(|(&object, &node)| {
+        let prototype = node
+            .prototype()
+            .filter(|_| node.external_document().is_none() && !given_up.contains(object));
+        let named = node.members().iter().chain(node.element_objects());
+        (object, named.map(String::as_str).chain(prototype))
+    });
+    keyed_cycles(placed).members().collect()
 }
 
 /// The links on a cycle of links that follow their linked objects, which
@@ -2638,85 +2638,13 @@ pub(crate) fn product_cycle_nodes<'a>(
 fn followed_link_cycle_nodes<'a>(
     nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
 ) -> HashSet<&'a str> {
-    cycle_nodes(nodes, |node| {
-        node.prototype()
-            .filter(|_| node.link_transform() == Some(true) && node.external_document().is_none())
-            .into_iter()
-            .collect()
-    })
-}
-
-/// The records of `nodes` on a cycle of the edges `targets` gives.
-fn cycle_nodes<'a>(
-    nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
-    targets: impl Fn(&'a ProductNodeRecord) -> Vec<&'a str>,
-) -> HashSet<&'a str> {
-    let edges = |name: &'a str| {
-        nodes
-            .get(name)
-            .map(|node| targets(node))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|target| nodes.contains_key(target))
-    };
-    let mut reverse = HashMap::<&str, Vec<&str>>::new();
-    for &source in nodes.keys() {
-        reverse.insert(source, Vec::new());
-    }
-    for &source in nodes.keys() {
-        for target in edges(source) {
-            if let Some(sources) = reverse.get_mut(target) {
-                sources.push(source);
-            }
-        }
-    }
-
-    let mut visited = HashSet::new();
-    let mut finish = Vec::new();
-    for &root in nodes.keys() {
-        if !visited.insert(root) {
-            continue;
-        }
-        let mut stack = Vec::new();
-        stack.push((root, edges(root).collect::<Vec<_>>(), 0_usize));
-        while let Some((current, targets, next)) = stack.last_mut() {
-            if let Some(&target) = targets.get(*next) {
-                *next += 1;
-                if visited.insert(target) {
-                    stack.push((target, edges(target).collect(), 0));
-                }
-            } else {
-                finish.push(*current);
-                stack.pop();
-            }
-        }
-    }
-
-    let mut assigned = HashSet::new();
-    let mut cyclic = HashSet::new();
-    while let Some(root) = finish.pop() {
-        if !assigned.insert(root) {
-            continue;
-        }
-        let mut component = Vec::new();
-        let mut stack = Vec::new();
-        stack.push(root);
-        while let Some(current) = stack.pop() {
-            component.push(current);
-            for &source in reverse.get(current).into_iter().flatten() {
-                if assigned.insert(source) {
-                    stack.push(source);
-                }
-            }
-        }
-        let self_cycle = component.len() == 1 && edges(component[0]).any(|target| target == root);
-        if component.len() > 1 || self_cycle {
-            for member in component {
-                cyclic.insert(member);
-            }
-        }
-    }
-    cyclic
+    let followed = nodes.iter().map(|(&object, &node)| {
+        let prototype = node
+            .prototype()
+            .filter(|_| node.link_transform() == Some(true) && node.external_document().is_none());
+        (object, prototype)
+    });
+    keyed_cycles(followed).members().collect()
 }
 
 #[cfg(test)]

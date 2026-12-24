@@ -9,7 +9,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::{FIRST_CONDITION, LAST_CONDITION};
 use crate::design_v11::body::tests::{
-    group, names, reference, scope, Document, Stated, SCOPE, STREAM,
+    group, names, reference, scope, state, Document, Stated, SCOPE, STREAM,
 };
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
@@ -455,6 +455,22 @@ fn an_operand_of_a_loft_that_is_not_read_is_named() {
     assert!(stated.marked);
     assert!(stated.lost("a point between two sections"));
     assert_eq!(sections(&stated), [[101], [121]]);
+}
+
+/// The first feature of a design joins its bodies with an empty state.
+#[test]
+fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
+    let conditions = [Some(ended(0)), Some(ended(0))];
+    let sections = [
+        group(0, 100, &[101], PROFILE),
+        group(2, 110, &[111], PROFILE),
+    ];
+    let mut document = guided_document(&[109, 99], &[], None, conditions, sections);
+    assert!(document.stated().lost("the target bodies"));
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
+    let stated = document.stated();
+    assert!(stated.complete());
+    assert_eq!(loft(&stated).output.boolean, Some(Boolean::NewBody));
 }
 
 #[test]

@@ -22,7 +22,7 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::resolved_features::side_generators::LaneTagClasses;
-use crate::resolved_features::terminations::compact_surface_selection_value;
+use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -254,16 +254,7 @@ impl Read<'_> {
         let Some(sweep) = self.lane(|lane| walked(lane).is_some()).and_then(walked) else {
             return [None, None];
         };
-        [sweep.section, sweep.path].map(|source| {
-            let source = source?;
-            let mut named = self
-                .histories
-                .iter()
-                .filter(|history| history.id == record.parent)
-                .flat_map(|history| &history.features)
-                .filter(|other| other.source_value() == Some(source));
-            named.next().filter(|_| named.next().is_none())
-        })
+        [sweep.section, sweep.path].map(|source| self.record_beside(record, source?))
     }
 
     /// The modeled thread `record` that the archive walk read.
@@ -291,6 +282,17 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let lane = self.lane(|lane| exact.chamfer(&lane.id, &record.name).is_some())?;
         exact.chamfer(&lane.id, &record.name)
+    }
+
+    /// What the plane reference of the body mirror `record` names, as the
+    /// archive walk read it.
+    pub(in crate::design_v11) fn mirror_plane(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
+        exact.mirror_plane(&lane.id, &record.name)
     }
 
     /// The counted lists of references that the object of `record` holds, in
@@ -334,6 +336,17 @@ impl Read<'_> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.sole_face(&lane.id, &span)
+    }
+
+    /// The one face of another document that the object of the reference plane
+    /// `record` refers to.
+    pub(in crate::design_v11) fn plane_foreign_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<WalkedFace> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.sole_foreign_face(&lane.id, &span)
     }
 
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
@@ -392,6 +405,31 @@ impl Read<'_> {
             })
             .map(|length| (length.start, length.end))
             .collect()
+    }
+
+    /// The one value, in metres, that the lanes hold for the length dimension
+    /// `name` of `record`.
+    pub(in crate::design_v11) fn stored_length(
+        &self,
+        record: &records::Feature,
+        name: &str,
+    ) -> Option<f64> {
+        let mut values = self.lanes.iter().flat_map(|lane| {
+            let named = |scalar: &&records::FeatureInputScalar| {
+                let mut names = lane.names.iter();
+                names.any(|held| held.id == scalar.name && held.value == name)
+            };
+            let owned = |scalar: &&records::FeatureInputScalar| {
+                scalar.feature_ref.as_deref() == Some(record.id.as_str())
+                    && scalar.archive_class == Some(records::ArchiveParameterClass::Length)
+            };
+            let scalars = lane.scalars.iter().filter(owned).filter(named);
+            scalars.filter_map(|scalar| Some(scalar.value?.get()))
+        });
+        let first = values.next()?;
+        values
+            .all(|value| value.to_bits() == first.to_bits())
+            .then_some(first)
     }
 
     /// The lane that holds the edge vectors of `record`, and those vectors.
@@ -690,11 +728,13 @@ fn unique_walked_face_candidate(
     }
     let list = unique?;
     let owner = list.get(1).and_then(|&fid| {
-        histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.source_value() == Some(fid))
-            .map(|record| record.id.clone())
+        crate::sole::sole(
+            histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| record.source_value() == Some(fid)),
+        )
+        .map(|record| record.id.clone())
     });
     Some(HoleStartCandidate::Face {
         hops: vec![list],

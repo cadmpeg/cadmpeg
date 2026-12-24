@@ -265,19 +265,17 @@ fn decode_history_index(
     let headers = crate::history::map_headers(&breps, |brep| {
         if let Some(cached) = &brep.cached_history_header {
             return Ok(match cached {
-                container::CachedHistoryHeader::Decoded(header) => Some(
-                    crate::history::history_from_cached_header(header, &brep.name),
-                ),
+                container::CachedHistoryHeader::Decoded(index) => Some(index.history(&brep.name)),
                 container::CachedHistoryHeader::Absent => None,
             });
         }
         scan.with_entry_bytes(&brep.name, |bytes| {
-            Ok(crate::history::decode_header_index_from(
+            Ok(crate::history_records::framing::HistoryHeaderIndex::read(
                 bytes,
-                &brep.name,
                 history_ref_width(brep),
                 brep.history_boundary.unwrap_or(0),
-            ))
+            )
+            .map(|index| index.history(&brep.name)))
         })
     });
     let mut history_index = Vec::new();

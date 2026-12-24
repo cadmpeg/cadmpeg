@@ -2,7 +2,7 @@
 //! `DerivedContext` records: older derive operations (f3d.md §1.5, "An older
 //! derive operation is stored as one `DerivedContext` record").
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
@@ -15,6 +15,7 @@ use crate::design::decode::external_derive::{
     external_element, BODY_TYPE, EXTERNAL_DERIVE_TYPE, SKETCH_TYPE,
 };
 use crate::layout::indexed_design_record_header;
+use crate::metastream::RecordIndex;
 use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::derived_context::{
@@ -374,25 +375,17 @@ pub(crate) fn decode(
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let frames = match crate::metastream::primary_record_frames(&meta, bytes.len()) {
-            Ok(frames) => frames,
+        let records = match RecordIndex::new(bytes, &meta) {
+            Ok(records) => records,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => continue,
         };
-        let by_record = frames
-            .iter()
-            .map(|frame| (frame.entity_id, frame))
-            .collect::<HashMap<_, _>>();
-        for (tag, row) in rows {
+        for (ordinal, row) in rows {
             for entity in row.entities.values().copied().collect::<BTreeSet<_>>() {
-                let context = by_record.get(&entity).and_then(|frame| {
-                    let record = bytes.get(frame.start..frame.member_end)?;
-                    if !crate::metastream::indexed_header_selects(record, tag, entity) {
-                        return None;
-                    }
+                let context = records.record(entity, ordinal).and_then(|record| {
                     let record_index = u32::try_from(entity).ok()?;
-                    let parsed = parse(record, record_index, form)?;
-                    let byte_offset = u64::try_from(frame.start).ok()?;
+                    let parsed = parse(record.members, record_index, form)?;
+                    let byte_offset = u64::try_from(record.frame.start).ok()?;
                     DesignDerivedContext::try_from(Wire {
                         id: super::text::design_record_id(
                             &bulk_entry.name,

@@ -12,6 +12,7 @@
 //! design value with [`read::from_str`]; read a whole CADIR document with
 //! [`crate::CadIr::read`].
 
+pub mod anchored;
 pub mod configuration;
 pub mod construction;
 pub mod container;
@@ -40,4 +41,4 @@ pub mod units;
 pub mod walk;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
