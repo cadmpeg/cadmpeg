@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
     resolved_spatial_extrude_profile_selection, ExtrudeProfileResolution,
+    ScopedExtrudeProfileResolution,
 };
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
@@ -201,9 +202,11 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
                     &group,
                     std::slice::from_ref(&member),
                     &sketch,
-                    &entities,
                     &curves,
-                    scoped_resolution,
+                    ScopedExtrudeProfileResolution {
+                        spatial_entities: &entities,
+                        ..scoped_resolution
+                    },
                     None,
                     None,
                 )

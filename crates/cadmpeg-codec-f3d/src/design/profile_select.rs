@@ -4382,7 +4382,6 @@ fn spatial_group_profiles(
             group,
             members,
             sketch,
-            resolution.spatial_entities,
             curve_identities,
             resolution,
             history_state_id,
@@ -4402,7 +4401,6 @@ fn resolved_spatial_extrude_profile_selection(
     group: &DesignExtrudeSelectionGroup,
     members: &[DesignExtrudeSelectionMember],
     sketch: &crate::design::sketches::SpatialSketch,
-    entities: &[crate::design::sketches::SpatialSketchEntity],
     curve_identities: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     history_state_id: Option<i64>,
@@ -4474,7 +4472,7 @@ fn resolved_spatial_extrude_profile_selection(
             {
                 transition_spatial_profile_selection(
                     sketch,
-                    entities,
+                    resolution.spatial_entities,
                     resolution.histories,
                     state_id,
                     previous_state_id,
@@ -4488,7 +4486,7 @@ fn resolved_spatial_extrude_profile_selection(
             // profile is not proven to be the selection when one of them is
             // in no profile.
             let unprofiled = |curve: &SketchCurveIdentity| {
-                entities.iter().any(|entity| {
+                resolution.spatial_entities.iter().any(|entity| {
                     entity.sketch == sketch.id
                         && entity.native_ref.as_deref() == Some(curve.id.as_str())
                         && !sketch.profiles.iter().any(|profile| {

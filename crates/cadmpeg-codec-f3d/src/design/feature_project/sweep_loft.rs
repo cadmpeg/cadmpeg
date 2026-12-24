@@ -127,7 +127,7 @@ fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
         } => Some([start_angle.get(), end_angle.get()]),
         SpatialSketchGeometry::Ellipse {
             range: Some(range), ..
-        } => Some(range.map(|angle| angle.get())),
+        } => Some(range.map(cadmpeg_ir::scalar::Angle::get)),
         SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
             let degree = usize::try_from(curve.degree()).ok()?;
             Some([curve.knots()[degree], curve.knots()[curve.pole_count()]])
