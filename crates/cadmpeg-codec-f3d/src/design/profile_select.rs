@@ -290,24 +290,28 @@ pub(crate) fn bind_extrude_profile_selections(
                 ctx,
             } = resolution;
             let extrusion_keys: Vec<(Option<usize>, Option<usize>)> = if extrusions.len() >= 2 {
-                let history_indices: HashMap<&str, usize> = histories
-                    .iter()
-                    .enumerate()
-                    .map(|(i, history)| (history.id.as_str(), i))
-                    .collect();
-                let history_ranks: Vec<HashMap<i64, usize>> = histories
-                    .iter()
-                    .map(|history| {
-                        let Some(order) = history.states_oldest_first() else {
-                            return HashMap::new();
-                        };
-                        order
-                            .into_iter()
-                            .enumerate()
-                            .map(|(rank, state_idx)| (history.states()[state_idx].state_id, rank))
-                            .collect()
-                    })
-                    .collect();
+                let history_indices: crate::history_records::fast_map::FastMap<&str, usize> =
+                    histories
+                        .iter()
+                        .enumerate()
+                        .map(|(i, history)| (history.id.as_str(), i))
+                        .collect();
+                let history_ranks: Vec<crate::history_records::fast_map::FastMap<i64, usize>> =
+                    histories
+                        .iter()
+                        .map(|history| {
+                            let Some(order) = history.states_oldest_first() else {
+                                return crate::history_records::fast_map::FastMap::default();
+                            };
+                            order
+                                .into_iter()
+                                .enumerate()
+                                .map(|(rank, state_idx)| {
+                                    (history.states()[state_idx].state_id, rank)
+                                })
+                                .collect()
+                        })
+                        .collect();
                 extrusions
                     .iter()
                     .map(|extrusion| {
@@ -816,6 +820,9 @@ fn bind_one_extrude_profile_selection_indexed(
     let travel = &*travel;
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let is_to_termination = travel.sides.limited();
+    let picks_text = scope
+        .extrude_profile()
+        .is_some_and(|operand| operand.text_record_index.is_some());
     let absent_curves = absent_curves.as_ref();
     let charged_from = losses.len();
     {
@@ -1233,17 +1240,20 @@ fn bind_one_extrude_profile_selection_indexed(
                     break 'feature_edit;
                 };
                 planar_source = Some(sketch);
-                if let Some((selected, note)) = text_picks::text_glyph_selection(
-                    feature_id.as_str(),
-                    sketch,
-                    &matching_groups,
-                    members,
-                    scoped_resolution,
-                )? {
-                    *profile = ProfileRef::Planar(selected);
-                    *inferred = true;
-                    losses.push(note);
-                    break 'feature_edit;
+                // A text operand names its text by record.
+                if !picks_text {
+                    if let Some((selected, note)) = text_picks::text_glyph_selection(
+                        feature_id.as_str(),
+                        sketch,
+                        &matching_groups,
+                        members,
+                        scoped_resolution,
+                    )? {
+                        *profile = ProfileRef::Planar(selected);
+                        *inferred = true;
+                        losses.push(note);
+                        break 'feature_edit;
+                    }
                 }
                 if let (Some(state_id), Some(prev_state_id)) = (
                     scope.history_state_id(),
@@ -1258,6 +1268,10 @@ fn bind_one_extrude_profile_selection_indexed(
                             prev_state_id,
                         );
                     }
+                }
+                // The regions of the Sketch curves are no part of a text.
+                if picks_text {
+                    break 'feature_edit;
                 }
                 if unresolved_profile_group {
                     let sketch_key = sketch_id.clone();
@@ -1465,6 +1479,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 history_state_id: scope.history_state_id(),
                                 previous_history_state_id: effective_previous_history_state_id,
                                 cut,
+                                reach: travel.reach(),
                             },
                         )?;
                         selections.push(selection);
@@ -1761,7 +1776,7 @@ fn bind_one_extrude_profile_selection_indexed(
             ) => !transition_refused,
             _ => false,
         };
-        if needs_cap {
+        if needs_cap && !picks_text {
             if let (Some(sketch), Some(state), Some(offsets)) = (
                 planar_source,
                 scope.history_state_id(),
@@ -2690,6 +2705,8 @@ pub(super) struct ExtrudeTransition {
     pub(super) history_state_id: Option<i64>,
     pub(super) previous_history_state_id: Option<i64>,
     pub(super) cut: bool,
+    /// The distance from the plane of the profile that no side passes.
+    pub(super) reach: Option<f64>,
 }
 
 pub(super) fn resolved_extrude_profile_selection(
@@ -2706,6 +2723,7 @@ pub(super) fn resolved_extrude_profile_selection(
         history_state_id,
         previous_history_state_id,
         cut,
+        reach,
     } = transition;
 
     let member_run = member_run(group, members);
@@ -2750,7 +2768,7 @@ pub(super) fn resolved_extrude_profile_selection(
             resolution,
             (state_id, previous_state_id),
             resolved_profiles.as_ref(),
-            None,
+            cap_regions::CapPlane::Farthest { reach },
         )? {
             resolution
                 .profile_work
@@ -7174,6 +7192,18 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     continue;
                 };
                 ProfileRef::Planar(selected)
+            } else if let Some(record) = profile.text_record_index {
+                let text = resolution.sketch_entities.iter().find(|entity| {
+                    entity.sketch == sketch
+                        && matches!(&entity.geometry, SketchGeometry::Text(text)
+                            if text.record_index == record)
+                });
+                ProfileRef::Planar(
+                    text.and_then(|text| {
+                        PlanarProfileRef::sketch_entities(sketch, vec![text.id().clone()]).ok()
+                    })
+                    .unwrap_or_else(|| native_revolve_profile(group, Some(&profile), resolution)),
+                )
             } else {
                 ProfileRef::Planar(PlanarProfileRef::Sketch(sketch))
             }

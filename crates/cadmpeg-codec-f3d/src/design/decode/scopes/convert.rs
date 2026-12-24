@@ -20,7 +20,7 @@ const INDEXED_HEADER: usize = 11;
 
 fn is_type(types: &StreamTypes<'_>, index: u32, guid: &str) -> bool {
     types
-        .get(&u64::from(index))
+        .get(u64::from(index))
         .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
 }
 
@@ -31,7 +31,7 @@ fn recipe<'a>(
     types: &StreamTypes<'_>,
     selection: u32,
 ) -> Option<&'a [u8]> {
-    let (guid, version) = types.get(&u64::from(selection))?;
+    let (guid, version) = types.get(u64::from(selection))?;
     if !guid.eq_ignore_ascii_case(SELECTION_TYPE) {
         return None;
     }
@@ -92,7 +92,7 @@ fn rule(
         types
             .iter()
             .filter(move |(_, (guid, _))| guid.eq_ignore_ascii_case(expected))
-            .map(|(index, _)| *index)
+            .map(|(index, _)| index)
     };
     if of_type(CONVERT_GUID).count() != 1 {
         return None;

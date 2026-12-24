@@ -396,7 +396,7 @@ fn a_literal_is_the_shortest_decimal_at_fifteen_significant_digits() {
 }
 
 #[test]
-fn a_lone_text_or_boolean_reference_is_neutral_and_mixed_kinds_are_source_text() {
+fn a_text_and_a_boolean_reference_are_neutral_and_a_boolean_multiplies_as_a_number() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object name="Sheet" type="Spreadsheet::Sheet"/></Objects>
 <ObjectData Count="1">
@@ -416,8 +416,10 @@ fn a_lone_text_or_boolean_reference_is_neutral_and_mixed_kinds_are_source_text()
     assert_eq!(cell("B2").kind, Some(ValueKind::Text));
     assert_eq!(neutral(cell("B3")), ("$0".to_owned(), vec![id("A3")]));
     assert_eq!(cell("B3").kind, Some(ValueKind::Boolean));
-    let product = json::to_value(&cell("C3").definition).unwrap();
-    assert_eq!(product["value"]["kind"], "source", "{product}");
+    assert_eq!(
+        neutral(cell("C3")),
+        ("if($0, 1, 0) * 2".to_owned(), vec![id("A3")])
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::indexed_operand_headers;
-use super::operand_candidates::{sketch_profile_text_picks, sketch_profile_text_target};
+use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
 };
@@ -174,7 +174,7 @@ pub(crate) fn bind_sketch_profiles(
             if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
                 scope.payload_mut()
             {
-                match sketch_profile_text_picks(bytes, &profiles) {
+                match sketch_profile_text_picks(&profiles) {
                     Some(picks) => text_extrude_candidates.push(
                         crate::design::sketch_text_extrude::SketchTextExtrudeCandidate {
                             scope_id,
@@ -200,7 +200,7 @@ pub(crate) fn bind_sketch_profiles(
             continue;
         };
         if is_extrude {
-            if let Some(picks) = sketch_profile_text_picks(bytes, std::slice::from_ref(&profile)) {
+            if let Some(picks) = sketch_profile_text_picks(std::slice::from_ref(&profile)) {
                 text_extrude_candidates.push(
                     crate::design::sketch_text_extrude::SketchTextExtrudeCandidate {
                         scope_id: scope.id.clone(),
@@ -269,13 +269,7 @@ fn lacks_selection(bytes: &[u8], profile: &DesignSketchProfileOperand) -> bool {
             .ok()
             .and_then(|start| sketch_profile_selection_delta(bytes, start, profile.record_index))
             == Some(NESTED_WITHOUT_MARKER)
-        && sketch_profile_text_target(
-            bytes,
-            profile.record_index,
-            profile.paired_byte_offset(),
-            NESTED_WITHOUT_MARKER,
-        )
-        .is_none()
+        && profile.text_record_index.is_none()
 }
 
 type EntityIndex<'a> = (
@@ -428,6 +422,11 @@ fn parse_indexed_frame<'a>(
         paired_at,
         selection_delta,
     );
+    let (text_record_index, selection_unread) = if region_selection.is_some() {
+        (None, false)
+    } else {
+        sketch_profile_other_selection(bytes, header.record_index, paired_at, selection_delta)
+    };
     DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent,
@@ -441,6 +440,8 @@ fn parse_indexed_frame<'a>(
             entity_reference_offset: u64::try_from(after_asset_id + 4).ok()?,
             compact_tail_flags,
             region_selection,
+            text_record_index,
+            selection_unread,
             paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
                 .ok()?,
             paired_byte_offset: u64::try_from(paired_at).ok()?,
