@@ -3,8 +3,8 @@
 //! sets, and their features.
 
 use crate::test_support::test_object_graph::{
-    catalog_stream, entity_table_record_with_definition_and_value, object_graph_from_records,
-    object_graph_record, value_block_stream,
+    catalog_stream, entity_table_record_with_definition_and_value, inline_object_graph_record,
+    object_graph_from_records, object_graph_record, value_block_stream,
 };
 
 /// Zero-based catalog ordinals, so each compact tag is `ordinal + 0x34`.
@@ -195,6 +195,54 @@ pub(crate) fn part() -> Vec<(u32, Vec<u8>, Vec<u8>)> {
         (6, wide(0x08, 13), vec![0xfe]),
         (7, compact(0x08, MECHANICAL_TOOL), vec![0xfe]),
     ]
+}
+
+/// The tag of the class that [`part_with_inline_member`] appends to
+/// [`CATALOG`].
+pub(crate) const ANNOTATION_SET: u8 = 0x43;
+
+/// [`part`] whose root also lists entity 8, a record with the inline entity
+/// body `body`. The root owns that record.
+pub(crate) fn part_with_inline_member(body: &[u8]) -> Vec<u8> {
+    let mut records = part();
+    let root = &mut records[0].2;
+    root[1] += 1;
+    let listed = root
+        .iter()
+        .position(|byte| *byte == CURRENT_FEATURE)
+        .expect("the field after the list");
+    root.splice(listed..listed, [0x89].into_iter().chain(escaped(0x1002)));
+    let mut bytes = Vec::new();
+    let mut objects = Vec::new();
+    for (entity_id, prefix, payload) in &records {
+        bytes.extend(entity_table_record_with_definition_and_value(
+            *entity_id,
+            prefix,
+            &[],
+        ));
+        objects.push(object_graph_record(&[0x12, 0x85, 0x83], payload));
+    }
+    bytes.extend([0x7c, 0x05]);
+    let length = u32::try_from(6 + body.len()).expect("generated 7C05 length");
+    bytes.extend(length.to_le_bytes());
+    bytes.extend(body);
+    bytes.push(0xde);
+    objects.push(inline_object_graph_record(&[
+        0x10,
+        0xfe,
+        0x83,
+        0x82,
+        ANNOTATION_SET,
+        ANNOTATION_SET,
+        0x81,
+        0x81,
+        0x06,
+    ]));
+    bytes.extend(object_graph_from_records(&objects));
+    let mut catalog = CATALOG.to_vec();
+    catalog.push("CATTPSSet");
+    bytes.extend(catalog_stream(&catalog));
+    bytes
 }
 
 /// The value that a [`NamedEntity`] stores in its suffix.
