@@ -3,97 +3,91 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{unique_index, DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchEntity,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass, Place, SketchPlaces};
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::Incidence;
-use crate::design::sketches::{runs_clockwise, SketchEntity as Stored, SketchLocus};
+use crate::design::sketches::{runs_clockwise, SketchEntity as Stored};
 use crate::loss::F3dLossCode;
-use cadmpeg_core::decode::unique_index;
 
-/// A point of a curve, in the order of its roles on the curve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) enum CurvePoint {
-    Start,
-    End,
-    Center,
-}
-
-impl CurvePoint {
-    const ALL: [Self; 3] = [Self::Start, Self::End, Self::Center];
-
-    /// The role of this point on `curve` in the neutral model, which ends an
-    /// arc that runs clockwise where its record starts it.
-    fn role(self, curve: Option<&PlanarCurve>) -> DefiningRole {
-        match (self, curve.is_some_and(runs_clockwise)) {
-            (Self::Start, false) | (Self::End, true) => DefiningRole::Start,
-            (Self::End, false) | (Self::Start, true) => DefiningRole::End,
-            (Self::Center, _) => DefiningRole::Center,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::End => "end",
-            Self::Center => "center",
-        }
-    }
-
-    /// The position of this point on `curve`, where the curve has it.
-    fn on(
-        self,
-        ctx: &DecodeContext<'_>,
-        curve: &PlanarCurve,
-    ) -> Result<Option<FinitePoint2>, ResourceLimit> {
-        let PlanarCurve::Nurbs(curve) = curve else {
-            // The stored curve has its ends in the order of its record.
-            return Ok(curve
-                .role_point(&self.role(None))
-                .and_then(FinitePoint2::new));
-        };
-        let poles = curve.pole_rows();
-        let knots = curve.knots().as_slice();
-        let Some(domain) =
-            cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(curve.degree(), knots, poles.count())
-        else {
-            return Ok(None);
-        };
-        let [start, end] = domain.endpoints();
-        let parameter = match self {
-            Self::Start => start,
-            Self::End => end,
-            Self::Center => return Ok(None),
-        };
-        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-            ctx,
-            curve.degree(),
-            knots,
-            &poles.raw_points(),
-            poles.weights().as_deref(),
-            parameter,
-        ))
+/// The role of `point` of `curve` in the neutral model, which ends an arc
+/// that runs clockwise where its record starts it.
+fn role(point: CurvePoint, curve: Option<&PlanarCurve>) -> DefiningRole {
+    let clockwise = curve.is_some_and(runs_clockwise);
+    match point {
+        CurvePoint::Start if clockwise => DefiningRole::End,
+        CurvePoint::End if clockwise => DefiningRole::Start,
+        point => point.role(),
     }
 }
 
-/// An operand that a relation names: an entity, or a point of it.
-pub(super) type Named<'a> = (&'a SketchEntityId, Option<CurvePoint>);
-
-pub(super) fn named(locus: &SketchLocus) -> Named<'_> {
-    let point = match locus {
-        SketchLocus::Entity(_) => None,
-        SketchLocus::Start(_) => Some(CurvePoint::Start),
-        SketchLocus::End(_) => Some(CurvePoint::End),
-        SketchLocus::Center(_) => Some(CurvePoint::Center),
+/// The position of `point` on `curve`, where the curve has it.
+fn position_on(
+    ctx: &DecodeContext<'_>,
+    curve: &PlanarCurve,
+    point: CurvePoint,
+) -> Result<Option<FinitePoint2>, ResourceLimit> {
+    let end = |[start, end]: [f64; 2]| match point {
+        CurvePoint::Start => Some(start),
+        CurvePoint::End => Some(end),
+        CurvePoint::Center => None,
     };
-    (locus.entity(), point)
+    Ok(match (curve, point) {
+        (PlanarCurve::Line { start, .. }, CurvePoint::Start) => Some(*start),
+        (PlanarCurve::Line { end, .. }, CurvePoint::End) => Some(*end),
+        (
+            PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
+            CurvePoint::Center,
+        ) => Some(*center),
+        (
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end: stop,
+            },
+            _,
+        ) => end([start.get(), stop.get()]).and_then(|angle| {
+            let (sin, cos) = angle.portable_sin_cos();
+            FinitePoint2::new(Point2 {
+                u: center.u + radius.get() * cos,
+                v: center.v + radius.get() * sin,
+            })
+        }),
+        (PlanarCurve::Nurbs(curve), _) => {
+            let poles = curve.pole_rows();
+            let knots = curve.knots().as_slice();
+            let domain = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+                curve.degree(),
+                knots,
+                poles.count(),
+            );
+            match domain.and_then(|domain| end(domain.endpoints())) {
+                Some(parameter) => {
+                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
+                        ctx,
+                        curve.degree(),
+                        knots,
+                        &poles.raw_points(),
+                        poles.weights().as_deref(),
+                        parameter,
+                    ))?
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    })
 }
 
 /// The point that a relation names on a curve: the point entity there, and
@@ -170,7 +164,7 @@ impl<'a> Points<'a> {
                 continue;
             };
             for point in CurvePoint::ALL {
-                let Some(at) = point.on(ctx, geometry)? else {
+                let Some(at) = position_on(ctx, geometry, point)? else {
                     continue;
                 };
                 let start = points.partition_point(|(_, _, stored)| stored.u - at.u < -linear);
@@ -201,7 +195,7 @@ impl<'a> Points<'a> {
                         out.standing.insert((curve.id(), point), *hit);
                         out.roles.entry(*hit).or_default().push(EntityRole {
                             of: curve.id().clone(),
-                            role: point.role(Some(geometry)),
+                            role: role(point, Some(geometry)),
                         });
                     }
                     hits => losses.push(F3dLossCode::DesignSketchLocusAmbiguous.note(format!(
@@ -226,7 +220,7 @@ impl<'a> Points<'a> {
     pub(super) fn locate(
         &mut self,
         ctx: &DecodeContext<'_>,
-        operands: &[Named<'a>],
+        operands: &[Place<'a, SketchEntityId>],
     ) -> Result<(), ResourceLimit> {
         for &(curve, point) in operands {
             let Some(point) = point else {
@@ -268,7 +262,7 @@ impl<'a> Points<'a> {
             .and_then(|entity| entity.geometry.curve());
         let position = match geometry {
             Some(PlanarCurve::Point(_)) => return Ok(stored(curve)),
-            Some(geometry) => point.on(ctx, geometry)?,
+            Some(geometry) => position_on(ctx, geometry, point)?,
             None => None,
         };
         let entity = SketchEntityId::mint(format!("{curve}:{}", point.name()))
@@ -283,7 +277,7 @@ impl<'a> Points<'a> {
 
     /// Whether one of `operands` names a point that is not located. It is
     /// stated as its curve.
-    pub(super) fn unplaced(&self, operands: &[Named<'a>]) -> bool {
+    pub(super) fn unplaced(&self, operands: &[Place<'a, SketchEntityId>]) -> bool {
         operands.iter().any(|(curve, point)| {
             point.is_some_and(|point| matches!(self.located.get(&(*curve, point)), Some(None)))
         })
@@ -302,7 +296,7 @@ impl<'a> Points<'a> {
                     definition: EntityDefinition::Free(PlanarCurve::Point(located.position)),
                     roles: vec![EntityRole {
                         of: SketchEntityId::clone(curve),
-                        role: point.role(self.curve(curve)),
+                        role: role(*point, self.curve(curve)),
                     }],
                     construction: None,
                     centerline: None,
@@ -356,14 +350,6 @@ impl<'a> Points<'a> {
         self.entities.contains_key(id)
     }
 
-    pub(super) fn entity(&self, id: &SketchEntityId) -> Operand<Planar> {
-        if self.is_origin(id) {
-            Operand::Frame(PrincipalEntity::Origin)
-        } else {
-            Operand::Entity(id.clone())
-        }
-    }
-
     /// The entity that the record `native` states, where one does.
     pub(super) fn record(&self, native: &str) -> Option<Operand<Planar>> {
         let entity = self.records.get(native).copied().flatten()?;
@@ -373,20 +359,31 @@ impl<'a> Points<'a> {
     fn located<'s>(&'s self, curve: &'s SketchEntityId, point: CurvePoint) -> Option<&'s Located> {
         self.located.get(&(curve, point))?.as_ref()
     }
+}
 
-    /// The operand that names `operand`, where its curve has the point.
-    pub(super) fn operand(&self, (entity, point): Named<'_>) -> Option<Operand<Planar>> {
-        Some(match point {
-            None => self.entity(entity),
-            Some(point) => self.entity(&self.located(entity, point)?.entity),
-        })
+impl SketchPlaces<Planar> for Points<'_> {
+    fn entity(&self, id: &SketchEntityId) -> Operand<Planar> {
+        if self.is_origin(id) {
+            Operand::Frame(PrincipalEntity::Origin)
+        } else {
+            Operand::Entity(id.clone())
+        }
     }
 
-    pub(super) fn position(&self, (entity, point): Named<'_>) -> Option<FinitePoint2> {
-        match point {
-            None => position(self.entities.get(entity)?),
-            Some(point) => Some(self.located(entity, point)?.position),
-        }
+    fn point(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<Operand<Planar>> {
+        Some(self.entity(&self.located(curve, point)?.entity))
+    }
+
+    fn position(&mut self, (entity, point): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
+        let at = match point {
+            None => position(self.entities.get(entity)?)?,
+            Some(point) => self.located(entity, point)?.position,
+        };
+        Some([at.u, at.v])
+    }
+
+    fn class(&self, id: &SketchEntityId) -> Option<EntityClass> {
+        self.curve(id).map(EntityClass::from)
     }
 }
 

@@ -357,6 +357,76 @@ fn a_repeated_diameter_measures_its_first_circle_and_equals_its_circles() {
 }
 
 #[test]
+fn an_angle_to_an_axis_measures_from_the_axis_and_a_repeated_length_equals_its_lines() {
+    let mut model = model();
+    model.entities.push(drawn("twin", line_to(30.0)));
+    model.constraints = vec![
+        related(
+            "tilt",
+            SketchConstraintDefinition::AngleToAxis {
+                entity: eid("line"),
+                axis: SketchAxis::Vertical,
+                parameter: bind("tilt"),
+            },
+        ),
+        related(
+            "repeated",
+            SketchConstraintDefinition::RepeatedLength {
+                entities: vec![eid("line"), eid("twin")],
+                parameter: bind("width"),
+            },
+        ),
+    ];
+    let angle = std::f64::consts::FRAC_PI_2;
+    let tilt = super::super::super::tests::parameter("tilt", Some(OWNER), "90 deg", "deg", angle);
+    let stated = stated().into_iter().chain([tilt]).collect::<Vec<_>>();
+    let parameters = in_scope_of(&stated, &["width", "tilt"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = Sketches::default();
+    project(
+        &scope(&model, &BTreeSet::new(), &parameters),
+        &mut features,
+        &mut out,
+        &mut Vec::new(),
+    )
+    .expect("the session admits the evaluation");
+    let line = |key: &str| Operand::Entity(eid(key));
+    assert_eq!(
+        out.constraints
+            .iter()
+            .map(|held| (held.id.as_str(), &held.relation))
+            .collect::<Vec<_>>(),
+        [
+            (
+                constraint("tilt").as_str(),
+                &SketchRelation::Angle {
+                    between: AngleOperands::Between([
+                        Operand::Frame(PrincipalEntity::YAxis),
+                        line("line"),
+                    ]),
+                    sector: None,
+                    value: Dimension::Parameter(bind("tilt")),
+                }
+            ),
+            (
+                constraint("repeated").as_str(),
+                &SketchRelation::Length {
+                    of: vec![eid("line")],
+                    value: Dimension::Parameter(bind("width")),
+                }
+            ),
+            (
+                format!("{}/equal", constraint("repeated")).as_str(),
+                &SketchRelation::Equal {
+                    members: vec![line("line"), line("twin")],
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
 fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driven_one() {
     let mut model = model();
     model.constraints.push(related(

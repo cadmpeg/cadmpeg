@@ -591,7 +591,8 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
 #[test]
 fn a_relation_on_the_start_of_a_circle_states_the_circle_and_is_charged() {
     const ON: &str = "sldprt:model:sketch-constraint#test:on";
-    use crate::design_read::relations::{SketchConstraintDefinitionInput as Kind, SketchLocus};
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     let (mut ir, native, mut read) = sketch_and_extrude();
     add_constraint(
         &mut read,
@@ -902,21 +903,71 @@ fn an_arc_angle_a_coradial_pair_and_a_repeated_diameter_state_their_operands_and
         angle["value"]["value"],
         cadmpeg_core::json!({"kind": "literal", "value": std::f64::consts::FRAC_PI_2})
     );
-    let coradial = relation("coradial");
+    let concentric = relation("coradial");
+    assert_eq!(concentric["kind"], "concentric");
+    assert_eq!(concentric["value"]["a"], operand("hole"));
+    assert_eq!(concentric["value"]["b"], operand("quarter"));
+    let equal = relation("coradial/equal");
+    assert_eq!(equal["kind"], "equal");
     assert_eq!(
-        coradial["value"]["operands"],
+        equal["value"]["members"],
         cadmpeg_core::json!([operand("hole"), operand("quarter")])
     );
     let repeated = relation("4");
+    assert_eq!(repeated["kind"], "radial");
+    assert_eq!(repeated["value"]["of"], entity("hole"));
+    assert_eq!(repeated["value"]["measure"], "diameter");
     assert_eq!(
-        repeated["value"]["operands"],
-        cadmpeg_core::json!([operand("hole"), operand("other")])
-    );
-    assert_eq!(
-        repeated["value"]["values"][0]["value"],
+        repeated["value"]["value"],
         cadmpeg_core::json!({"kind": "parameter", "value": diameter})
     );
+    let equal = relation("4/equal");
+    assert_eq!(equal["kind"], "equal");
+    assert_eq!(
+        equal["value"]["members"],
+        cadmpeg_core::json!([operand("hole"), operand("other")])
+    );
     super::assert_no_design_findings(&ir);
+}
+
+#[test]
+fn a_point_at_an_intersection_lies_on_both_curves() {
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    use cadmpeg_ir::design::ops::sketch::SketchRelation;
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
+    const ID: &str = "sldprt:model:sketch-constraint#test:cross";
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    add_constraint(
+        &mut read,
+        ID,
+        Kind::AtIntersection {
+            point: SketchLocus::Center(entity_id("hole")),
+            first: entity_id("l0"),
+            second: entity_id("l1"),
+        },
+    );
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let constraints = &ir.design.sketch_constraints;
+    let operands = |id: &str| {
+        let held = constraints.iter().find(|held| held.id.as_str() == id);
+        match &held.unwrap().relation {
+            SketchRelation::Coincident { a, b } => (a.clone(), b.clone()),
+            other => panic!("a coincidence, not {other:?}"),
+        }
+    };
+    let (point, first) = operands(ID);
+    let (again, second) = operands(&format!("{ID}/coincident/1"));
+    assert_eq!(point, again);
+    assert_eq!(
+        [first, second],
+        ["l0", "l1"].map(|key| Operand::Entity(entity_id(key)))
+    );
 }
 
 /// A helper curve that the design still states is a curve the sketch's

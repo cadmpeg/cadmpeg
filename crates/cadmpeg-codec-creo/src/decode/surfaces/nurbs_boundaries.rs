@@ -4,10 +4,11 @@
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
 use cadmpeg_ir::geometry::{
-    nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
+    nurbs::{sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::decode::analytic::equations::PlaneEquation;
@@ -17,7 +18,7 @@ use crate::vecmath::dot;
 const EPS_CUBIC_PARAM: f64 = 1.0e-11;
 const EPS_BOUNDARY_EXTENT: f64 = 1.0e-9;
 const EPS_WEIGHT_SYMMETRY: f64 = 1.0e-12;
-const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-12;
+const EPS_SPLINE_AGREEMENT: f64 = 1.0e-12;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-12;
 
 fn report_cubic_generator_loss(
@@ -230,118 +231,6 @@ fn curve_point(curve: &NurbsCurve, index: usize) -> Option<FinitePoint3> {
     }
 }
 
-fn nurbs_curves_match(
-    left: &NurbsCurve,
-    right: &NurbsCurve,
-    reversed: bool,
-    point_tolerance: f64,
-) -> bool {
-    if left.degree() != right.degree()
-        || left.periodic() != right.periodic()
-        || left.pole_count() != right.pole_count()
-        || left.knots().len() != right.knots().len()
-        || matches!(left.pole_rows(), NurbsPoles3::Rational { .. })
-            != matches!(right.pole_rows(), NurbsPoles3::Rational { .. })
-    {
-        return false;
-    }
-    let points_match = |left: &FinitePoint3, right: &FinitePoint3| {
-        dot(
-            [left.x - right.x, left.y - right.y, left.z - right.z],
-            [left.x - right.x, left.y - right.y, left.z - right.z],
-        )
-        .sqrt()
-            <= point_tolerance
-    };
-    if !(0..left.pole_count()).all(|index| {
-        let right_index = if reversed {
-            right.pole_count() - 1 - index
-        } else {
-            index
-        };
-        curve_point(left, index)
-            .zip(curve_point(right, right_index))
-            .is_some_and(|(left, right)| points_match(&left, &right))
-    }) {
-        return false;
-    }
-    let Some((left_minimum, left_span)) = normalized_knot_bounds(left.knots()) else {
-        return false;
-    };
-    let Some((right_minimum, right_span)) = normalized_knot_bounds(right.knots()) else {
-        return false;
-    };
-    let normalized = |left: &f64, right: &f64| {
-        (
-            (*left - left_minimum) / left_span,
-            (*right - right_minimum) / right_span,
-        )
-    };
-    let knots_match = if reversed {
-        left.knots()
-            .iter()
-            .zip(right.knots().iter().rev())
-            .all(|(left, right)| {
-                let (left, right) = normalized(left, right);
-                scalar_near(left, 1.0 - right, EPS_WEIGHT_SYMMETRY)
-            })
-    } else {
-        left.knots()
-            .iter()
-            .zip(right.knots().iter())
-            .all(|(left, right)| {
-                let (left, right) = normalized(left, right);
-                scalar_near(left, right, EPS_WEIGHT_SYMMETRY)
-            })
-    };
-    if !knots_match {
-        return false;
-    }
-    match (left.pole_rows(), right.pole_rows()) {
-        (NurbsPoles3::Polynomial { .. }, NurbsPoles3::Polynomial { .. }) => true,
-        (NurbsPoles3::Rational { points: left }, NurbsPoles3::Rational { points: right }) => {
-            let right_first = if reversed {
-                right.last()
-            } else {
-                right.first()
-            };
-            let Some(scale) = left
-                .first()
-                .zip(right_first)
-                .map(|(left, right)| left.weight.get() / right.weight.get())
-            else {
-                return false;
-            };
-            scale.is_finite()
-                && scale > 0.0
-                && if reversed {
-                    left.iter().zip(right.iter().rev()).all(|(left, right)| {
-                        let left = left.weight.get();
-                        let right = right.weight.get();
-                        scalar_near(
-                            left,
-                            scale * right,
-                            EPS_PARAMETER_AGREEMENT
-                                * left.abs().max((scale * right).abs()).max(1.0),
-                        )
-                    })
-                } else {
-                    left.iter().zip(right.iter()).all(|(left, right)| {
-                        let left = left.weight.get();
-                        let right = right.weight.get();
-                        scalar_near(
-                            left,
-                            scale * right,
-                            EPS_PARAMETER_AGREEMENT
-                                * left.abs().max((scale * right).abs()).max(1.0),
-                        )
-                    })
-                }
-        }
-        _ => false,
-    }
-}
-
 fn control_net_on_side(
     surface: &NurbsSurface,
     boundary: &NurbsSurfaceBoundary,
@@ -471,12 +360,13 @@ pub(in super::super) fn shared_extrusion_generator_curve(
                 && !first_boundary.transverse_periodic
                 && !second_boundary.transverse_periodic
                 && first_boundary.curve.pole_count() == 2
-                && [false, true].into_iter().any(|reversed| {
-                    nurbs_curves_match(
-                        &first_boundary.curve,
+                && [Sense::Forward, Sense::Reversed].into_iter().any(|sense| {
+                    first_boundary.curve.is_same_curve(
                         &second_boundary.curve,
-                        reversed,
-                        tolerance,
+                        sense,
+                        ParameterRelation::Affine,
+                        EPS_SPLINE_AGREEMENT,
+                        |first, second| first.distance(second) <= tolerance,
                     )
                 })
                 && generator_separates_control_nets(first, first_boundary, second, second_boundary)

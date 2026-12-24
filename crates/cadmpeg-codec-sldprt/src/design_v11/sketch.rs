@@ -66,6 +66,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
+use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
@@ -1182,10 +1183,12 @@ fn restate(
         .into_iter()
         .chain(&endpoint_points)
         .collect::<Vec<_>>();
-    let kinds = relations
+    let stated = relations
         .iter()
-        .map(|constraint| constraint.definition.kind());
-    let points = Points::new(context.ctx, &stored, kinds, context.linear)?;
+        .map(|constraint| constraint.definition.kind().stated())
+        .collect::<Vec<_>>();
+    let named = stated.iter().flat_map(|(_, stated)| stated.places());
+    let points = Points::new(context.ctx, &stored, named, context.linear)?;
     out.ambiguous.extend(points.ambiguous());
     for ((entity, form), reading) in entities
         .iter()
@@ -1263,40 +1266,33 @@ fn restate(
         Holder::Ordered(_) => Anchor::Input,
         Holder::Unordered | Holder::Block => Anchor::Current,
     };
-    let statement =
-        Relations {
-            context,
-            owner,
-            points: &points,
-            positions: first(entities.iter().filter_map(
-                |entity| match entity.geometry.definition() {
-                    Geometry::Point { position } => Some((entity.id(), [position.u, position.v])),
-                    _ => None,
-                },
-            )),
-            records: only(
-                entities
-                    .iter()
-                    .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
-            ),
-            at: &at,
-        };
-    for constraint in relations {
-        let (relation, binding, unbound) = statement.relation(constraint, &minted);
-        if let SketchRelation::Coincident {
-            a: Operand::Entity(a),
-            b: Operand::Entity(b),
-        } = &relation
-        {
-            if a == b {
-                out.single_point.push(constraint.id.clone());
-                continue;
-            }
+    let mut held = Relations {
+        context,
+        owner,
+        points: &points,
+        curves: first(
+            entities
+                .iter()
+                .zip(&forms)
+                .filter_map(|(entity, form)| Some((entity.id(), form.as_ref()?))),
+        ),
+        records: only(
+            entities
+                .iter()
+                .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
+        ),
+        at: &at,
+    };
+    for (constraint, (name, stated)) in relations.iter().zip(&stated) {
+        let (statement, binding, unbound) = held.relation(constraint, (name, stated), &minted);
+        if statement == Statement::OnePoint {
+            out.single_point.push(constraint.id.clone());
+            continue;
         }
         if unbound {
             out.unbound.push(constraint.id.clone());
         }
-        if points.unplaced(constraint.definition.kind()) {
+        if points.unplaced(&stated.places()) {
             out.unplaced.push(constraint.id.clone());
         }
         if let Some((parameter, quantity, parameter_minted)) = binding {
@@ -1308,16 +1304,12 @@ fn restate(
                 minted.push(parameter);
             }
         }
-        constraints.push(SketchConstraint {
-            id: constraint.id.clone(),
-            sketch: record.id.clone(),
-            relation,
-            name: None,
-            active: None,
-            native_options: native_options(constraint.definition.kind()),
-            source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone().and_then(native_record_id),
-        });
+        constraints.extend(statement.constraints(
+            constraint.id.clone(),
+            &record.id,
+            native_options(constraint.definition.kind()),
+            constraint.native_ref.clone().and_then(native_record_id),
+        ));
     }
     out.bound.extend(bound);
     out.driven.extend(minted.parameters);
@@ -1878,12 +1870,20 @@ impl RelationNames {
 
 /// Whether `relation`, which names the built circle `entity`, moves to the
 /// stored curve `reading` gives: a radial dimension of the circle moves to
-/// either curve; a native relation with a value moves only to a curve the
+/// either curve, as does an equal radius with circles that are not that
+/// curve; a native relation with a value moves only to a curve the
 /// circle repeats. Such a relation measures from the circle's center, which
 /// a curve the center lies on does not share.
 fn moves(reading: &Reading, relation: &SketchRelation<Planar>, entity: &SketchEntityId) -> bool {
     match relation {
         SketchRelation::Radial { of, .. } => of == entity,
+        SketchRelation::Equal { members } => match reading {
+            Reading::Repeats(Candidate { curve, .. })
+            | Reading::OnCurve(Candidate { curve, .. }) => {
+                !members.contains(&Operand::Entity(curve.clone()))
+            }
+            _ => false,
+        },
         SketchRelation::Native {
             operands, values, ..
         } => {
@@ -1899,7 +1899,7 @@ fn moves(reading: &Reading, relation: &SketchRelation<Planar>, entity: &SketchEn
 fn redirect(relation: &mut SketchRelation<Planar>, from: &SketchEntityId, to: &SketchEntityId) {
     match relation {
         SketchRelation::Radial { of, .. } => *of = to.clone(),
-        SketchRelation::Native { operands, .. } => {
+        SketchRelation::Native { operands, .. } | SketchRelation::Equal { members: operands } => {
             let mut renamed = Vec::with_capacity(operands.len());
             for operand in operands.drain(..) {
                 let operand = match operand {

@@ -36,10 +36,11 @@ use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::NonZeroLength;
 
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
@@ -660,11 +661,11 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
         constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SectionLocus::End(
+                SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
@@ -700,11 +701,11 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
         function_two_constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SectionLocus::End(
+                SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
@@ -811,8 +812,8 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         &emitted
     ));
     let mut distance = SectionRelationKind::DistanceLoci {
-        first: SectionLocus::Start(first.clone()),
-        second: SectionLocus::Center(second.clone()),
+        first: SketchLocus::Start(first.clone()),
+        second: SketchLocus::Center(second.clone()),
         parameter: ParameterId::mint("synthetic:test:id#distance".to_string())
             .expect("identity grammar"),
     };

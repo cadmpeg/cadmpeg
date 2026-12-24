@@ -7,6 +7,8 @@ pub mod bezier;
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
 pub mod crossings;
+/// The test that two splines are one curve.
+pub mod sameness;
 
 pub(super) mod admitted;
 
