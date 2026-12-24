@@ -26,8 +26,8 @@ const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 /// Kind string that distinguishes a derive record from the other records of
 /// its type.
-const KIND: &str = "ExternalDerived";
-/// UTF-16 code units of [`KIND`].
+pub(crate) const EXTERNAL_DERIVE_KIND: &str = "ExternalDerived";
+/// UTF-16 code units of [`EXTERNAL_DERIVE_KIND`].
 const KIND_UNITS: u32 = 15;
 
 /// Bytes of the indexed header: the three-digit LP-ASCII class tag and the u32
@@ -175,7 +175,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
         }
         if derived_name.is_none() && View::u32_le_at(frame, at) == Some(KIND_UNITS) {
             if let Some((text, kind_end)) = lp_utf16(frame, at) {
-                if text == KIND {
+                if text == EXTERNAL_DERIVE_KIND {
                     derived_name =
                         name(frame, kind_end.checked_add(NAME_GAP)?).map(|(text, _)| text);
                 }

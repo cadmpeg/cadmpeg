@@ -31,6 +31,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             flags: None,
             history: None,
             linked: &[],
+            item: None,
         },
     );
     let fidelity = no_fidelity();
@@ -64,7 +65,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             .enumerate()
             .map(|(position, member)| {
                 reader
-                    .entry(member, position, &histories, None)
+                    .entry(member, (position, None), &histories, None)
                     .unwrap()
                     .unwrap()
             })

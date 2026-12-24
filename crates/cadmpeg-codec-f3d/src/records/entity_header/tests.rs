@@ -30,6 +30,45 @@ fn feature_timeline_borrowed_wire_matches_owned_wire_bytes() {
 }
 
 #[test]
+fn a_timeline_item_history_matches_its_owned_wire() {
+    let plain = json::to_vec(&timeline()).unwrap();
+    let with = |history: &str| {
+        let mut wire = String::from_utf8(plain.clone()).unwrap();
+        assert_eq!(wire.pop(), Some('}'));
+        let flags = r#"{"suppression":[false,false],"unevaluated":false,"state_offset":0,"no_result":false,"rolled_back":false,"no_result_offset":3}"#;
+        serde_json::from_str::<DesignFeatureTimeline>(&format!(
+            r#"{wire},"item_tails":[{{"record_index":101,"flags":{flags},"history":{history}}}]}}"#
+        ))
+    };
+    for stated in [
+        r#"{"operation_base_version":4,"associated_scopes":[7],"previous_state":4}"#,
+        r#"{"operation_base_version":3,"state":5,"other_references":true}"#,
+        r#"{"operation_base_version":1}"#,
+    ] {
+        let record = with(stated).unwrap();
+        assert!(record.item_tails()[0].history.is_some());
+        let bytes = json::to_vec(&record).unwrap();
+        assert!(String::from_utf8(bytes.clone())
+            .unwrap()
+            .contains(&format!(r#""history":{stated}"#)));
+        assert_eq!(
+            bytes,
+            json::to_vec(&DesignFeatureTimelineWire::from(record)).unwrap()
+        );
+    }
+    for refused in [
+        "null",
+        "{}",
+        r#"{"operation_base_version":4,"state":null}"#,
+        r#"{"operation_base_version":4,"previous_state":null}"#,
+        r#"{"operation_base_version":4,"next_state":5}"#,
+        r#"{"operation_base_version":2,"state":5}"#,
+    ] {
+        assert!(with(refused).is_err(), "{refused}");
+    }
+}
+
+#[test]
 fn feature_timeline_native_retained_limit_refuses_before_record_clone() {
     let record = timeline();
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(

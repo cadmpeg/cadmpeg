@@ -22,6 +22,13 @@ cadmpeg_core::named_optional_field!(
     "declared_reference_count"
 );
 cadmpeg_core::named_optional_field!(deserialize_module, String, "module");
+cadmpeg_core::named_optional_field!(
+    deserialize_item_history,
+    DesignTimelineItemHistory,
+    "history"
+);
+cadmpeg_core::named_optional_field!(deserialize_item_state, u32, "state");
+cadmpeg_core::named_optional_field!(deserialize_item_previous_state, u32, "previous_state");
 cadmpeg_core::named_optional_field!(deserialize_record_reference, u32, "record_reference");
 cadmpeg_core::named_optional_field!(
     deserialize_record_reference_offset,
@@ -507,10 +514,93 @@ pub(crate) struct DesignTimelineItemTail {
     /// Design record index of the item.
     pub(crate) record_index: u64,
     pub(crate) flags: DesignScopeTailFlags,
+    /// The history states of an item whose feature scope base block is read.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_history"
+    )]
+    pub(crate) history: Option<DesignTimelineItemHistory>,
     /// The parameter owner records that the ordered reference table of the
     /// item names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) parameter_owner_record_indices: Vec<u64>,
+}
+
+/// The operation base type, the base type of the feature scopes.
+pub(crate) const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
+
+/// The version of the operation base type, where `types` has one row for it.
+pub(crate) fn operation_base_version<'a>(
+    types: impl IntoIterator<Item = &'a SegmentTypeData>,
+) -> Option<u32> {
+    let mut rows = types.into_iter().filter(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
+    });
+    let version = rows.next()?.version;
+    rows.next().is_none().then_some(version)
+}
+
+/// The members of a feature scope base block that depend on the version of the
+/// operation base type (`f3d.md` §3.1, "Feature scope base block").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OperationBaseVersion {
+    pub(crate) version: u32,
+    /// The zero bytes between the occurrence key and the reference count.
+    pub(crate) key_zeros: usize,
+    /// The layout that the decoder assumes for the version (DR-4533).
+    pub(crate) assumed: Option<&'static str>,
+}
+
+impl OperationBaseVersion {
+    /// `None` for a version whose members are not known.
+    pub(crate) fn new(version: u32) -> Option<Self> {
+        let (key_zeros, assumed) = match version {
+            1 => (
+                1,
+                Some("the layout of version 4 with one zero byte after the occurrence key"),
+            ),
+            3 => (3, Some("the layout of version 4")),
+            4 => (3, None),
+            _ => return None,
+        };
+        Some(Self {
+            version,
+            key_zeros,
+            assumed,
+        })
+    }
+}
+
+/// The history states that the record of one timeline item stores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelineItemHistory {
+    /// The version of the operation base type, which selects the block layout.
+    pub(crate) operation_base_version: u32,
+    /// The state after the item, where the item commits one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_state"
+    )]
+    pub(crate) state: Option<u32>,
+    /// The other scope records that the block of the item associates with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) associated_scopes: Vec<u64>,
+    /// The state before the item.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_previous_state"
+    )]
+    pub(crate) previous_state: Option<u32>,
+    /// A reference list of the block holds a null reference or one with a
+    /// type GUID.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) other_references: bool,
 }
 
 #[cfg(test)]
@@ -587,6 +677,14 @@ impl DesignFeatureTimeline {
                     "timeline.item_tails must name items of the timeline in item order".into(),
                 );
             }
+            if tail.history.as_ref().is_some_and(|history| {
+                OperationBaseVersion::new(history.operation_base_version).is_none()
+            }) {
+                return Err(
+                    "timeline.item_tails must name a known version of the operation base type"
+                        .into(),
+                );
+            }
         }
         self.item_tails = item_tails;
         Ok(self)
@@ -615,6 +713,11 @@ impl DesignFeatureTimeline {
     /// Drop the stored state of each item that `stated` names.
     pub(crate) fn drop_item_tails(&mut self, stated: impl Fn(u64) -> bool) {
         self.item_tails.retain(|tail| !stated(tail.record_index));
+    }
+
+    /// The stored state of each item whose parameter scope states none.
+    pub(crate) fn item_tails(&self) -> &[DesignTimelineItemTail] {
+        &self.item_tails
     }
 
     /// The item record and the owner record of each parameter owner that an

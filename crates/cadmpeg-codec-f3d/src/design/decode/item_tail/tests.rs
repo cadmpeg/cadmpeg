@@ -77,8 +77,10 @@ fn read_with(bytes: &[u8], tables: &[u64]) -> Option<DesignScopeTailFlags> {
         bytes,
         types: &types,
         frames: HashMap::from([(ITEM, (0, bytes.len()))]),
+        blocks: super::history::ScopeBlocks::new(&[]),
     }
-    .flags(ITEM)
+    .tail(ITEM)
+    .map(|tail| tail.flags)
 }
 
 #[test]

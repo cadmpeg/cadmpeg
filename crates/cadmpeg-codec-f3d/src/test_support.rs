@@ -725,6 +725,7 @@ pub(crate) mod component_insert_fixture;
 pub(crate) mod component_insert_frames;
 pub(crate) mod repeated_target_placement;
 
+pub(crate) mod item_history;
 pub(crate) mod lost_edge_fixture;
 
 pub(crate) mod step_conversion;

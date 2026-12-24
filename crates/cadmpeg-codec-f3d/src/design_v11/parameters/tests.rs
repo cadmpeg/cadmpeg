@@ -508,6 +508,7 @@ fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_i
     let timeline = crate::design_v11::tests::timeline(STREAM, 0, &[215])
         .with_item_tails(vec![DesignTimelineItemTail {
             record_index: 215,
+            history: None,
             flags: crate::records::feature::scope::DesignScopeTailFlags {
                 suppression: [false; 2],
                 unevaluated: false,

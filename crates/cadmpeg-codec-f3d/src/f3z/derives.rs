@@ -10,7 +10,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
 };
@@ -22,7 +22,7 @@ use serde::Deserialize;
 
 use super::F3zSession;
 use crate::design::decode::external_derive::{
-    decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
+    decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_KIND,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::is_derived_base_kind;
@@ -315,6 +315,11 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
     found
 }
 
+/// Whether `kind` is the native kind of the timeline item of a derive record.
+fn is_derive_item(kind: &CodecName) -> bool {
+    kind.as_str().strip_prefix("f3d:") == Some(EXTERNAL_DERIVE_KIND)
+}
+
 /// Gives the native timeline item of the derive record `record_index` the
 /// stored operation of a derive link, and returns whether it did.
 fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetSelection) -> bool {
@@ -332,11 +337,7 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
         else {
             continue;
         };
-        if !kind
-            .as_str()
-            .strip_prefix("f3d:")
-            .is_some_and(|name| name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE))
-        {
+        if !is_derive_item(kind) {
             continue;
         }
         feature.definition.operation = FeatureOperation::Stored {
@@ -416,10 +417,7 @@ fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) 
             && feature.id.as_str().ends_with(&suffix)
             && matches!(
                 &feature.definition.operation,
-                FeatureOperation::Native { kind, .. }
-                    if kind.as_str().strip_prefix("f3d:").is_some_and(|name| {
-                        name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-                    })
+                FeatureOperation::Native { kind, .. } if is_derive_item(kind)
             )
     })
 }

@@ -577,7 +577,10 @@ fn position_suffix_can_end_with_one_zero_byte_for_operation_base_version_one() {
 
 #[test]
 fn the_operation_base_version_needs_one_type_row() {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::entity_header::{
+        operation_base_version, BaseTypeGuid, SegmentType, SegmentTypeData,
+        OPERATION_BASE_TYPE_GUID,
+    };
     let row = |version, offset| {
         SegmentType::try_new(
             format!("f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#{offset}"),
@@ -595,14 +598,9 @@ fn the_operation_base_version_needs_one_type_row() {
         .unwrap()
     };
     let [one, other] = [row(1, 0), row(4, 1)];
-    let rows = std::collections::HashMap::from([(256, &one)]);
-    assert_eq!(operation_base_version(&rows), Some(1));
-    let rows = std::collections::HashMap::from([(256, &one), (257, &other)]);
-    assert_eq!(operation_base_version(&rows), None);
-    assert_eq!(
-        operation_base_version(&std::collections::HashMap::new()),
-        None
-    );
+    assert_eq!(operation_base_version([&*one]), Some(1));
+    assert_eq!(operation_base_version([&*one, &*other]), None);
+    assert_eq!(operation_base_version([]), None);
 }
 
 #[test]

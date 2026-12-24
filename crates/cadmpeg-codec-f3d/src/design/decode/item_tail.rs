@@ -13,6 +13,7 @@ use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
 use crate::records::feature::scope::DesignScopeTailFlags;
 
+pub(crate) mod history;
 mod pin;
 
 const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
@@ -62,6 +63,15 @@ pub(super) struct ItemTails<'a> {
     types: &'a HashMap<u64, Vec<&'a str>>,
     /// The start and the member end of each primary record.
     frames: HashMap<u64, (usize, usize)>,
+    blocks: history::ScopeBlocks,
+}
+
+/// The members of one tail.
+struct Tail {
+    flags: DesignScopeTailFlags,
+    /// The offset of the first state byte.
+    state: usize,
+    previous_state: Option<u32>,
 }
 
 impl<'a> ItemTails<'a> {
@@ -80,6 +90,7 @@ impl<'a> ItemTails<'a> {
                 .into_iter()
                 .map(|frame| (frame.entity_id, (frame.start, frame.member_end)))
                 .collect(),
+            blocks: history::ScopeBlocks::new(&meta.types),
         }
     }
 
@@ -91,10 +102,14 @@ impl<'a> ItemTails<'a> {
             .items()
             .iter()
             .filter_map(|item| {
-                let flags = self.flags(item.value)?;
+                let tail = self.tail(item.value)?;
+                let (start, _) = *self.frames.get(&item.value)?;
                 Some(DesignTimelineItemTail {
                     record_index: item.value,
-                    flags,
+                    history: self.bytes.get(start..tail.state).and_then(|head| {
+                        self.blocks.history(item.value, head, tail.previous_state)
+                    }),
+                    flags: tail.flags,
                     parameter_owner_record_indices: self.parameter_owners(item.value),
                 })
             })
@@ -128,9 +143,9 @@ impl<'a> ItemTails<'a> {
         }
     }
 
-    /// The state of the only tail form that fits the end of the record. A
+    /// The only tail form that fits the end of the record. A
     /// record that fits two forms states nothing.
-    fn flags(&self, item: u64) -> Option<DesignScopeTailFlags> {
+    fn tail(&self, item: u64) -> Option<Tail> {
         let (start, end) = *self.frames.get(&item)?;
         let mut state = None;
         for slot in [1, LOCAL_REFERENCE_LEN] {
@@ -177,7 +192,7 @@ impl<'a> ItemTails<'a> {
         })
     }
 
-    /// The state of a tail of `form` with its companion reference at
+    /// The members of a tail of `form` with its companion reference at
     /// `companion` and its no-result flag at `lanes`.
     fn state(
         &self,
@@ -185,7 +200,7 @@ impl<'a> ItemTails<'a> {
         lanes: usize,
         companion: usize,
         form: ResultsForm,
-    ) -> Option<DesignScopeTailFlags> {
+    ) -> Option<Tail> {
         let preceding = companion.checked_sub(form.preceding_to_companion)?;
         let slot = preceding.checked_sub(form.slot)?;
         match form.slot {
@@ -206,7 +221,8 @@ impl<'a> ItemTails<'a> {
         if !no_result && stored != [0; 3] {
             return None;
         }
-        Some(DesignScopeTailFlags {
+        let previous_state = View::u32_le_at(self.bytes, preceding)?;
+        let flags = DesignScopeTailFlags {
             suppression: [stored[0] != 0, stored[1] != 0],
             unevaluated: stored[2] != 0,
             wide_state: stored
@@ -218,6 +234,11 @@ impl<'a> ItemTails<'a> {
             rolled_back: bit(lanes + 1)?,
             no_result_offset: u64_from_index(lanes),
             envelope_offset: None,
+        };
+        Some(Tail {
+            flags,
+            state,
+            previous_state: (previous_state != u32::MAX).then_some(previous_state),
         })
     }
 

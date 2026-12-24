@@ -38,7 +38,7 @@
 //! links other scopes stands after the states that those scopes store: each
 //! of them changes its history before the state after the item. An item that
 //! stores no state id
-//! and creates, moves, or re-owns occurrences changes no history: its
+//! and creates, removes, moves, or re-owns occurrences changes no history: its
 //! evaluation holds the state that each history has at it, and a loss
 //! names it. The evaluations before it take the current poses and
 //! membership, and a loss names them, unless the item only creates the
@@ -177,6 +177,166 @@ pub(crate) struct Tail<'a> {
     pub(crate) history: Option<&'a str>,
     /// The records of the scopes that the document links to the item.
     pub(crate) linked: &'a [u32],
+    /// Where the fields come from for an item without a parameter scope.
+    pub(crate) item: Option<ItemTail>,
+}
+
+/// How the record of an item without a parameter scope gives its history
+/// state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ItemTail {
+    /// The state is that of the one scope that the record associates with
+    /// the item, and not of the record.
+    pub(crate) associated: bool,
+}
+
+/// Why the walk does not use the state that the record of an item without a
+/// parameter scope gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The state is flagged as no current result.
+    NoResult,
+    /// No history stores it.
+    Unstored,
+    /// Several histories store it.
+    Ambiguous,
+    /// It does not follow or precede the bound states of its history.
+    Order,
+    /// Without the states so refused, other states of item records are out of
+    /// place.
+    Unsettled,
+}
+
+impl Refusal {
+    fn reason(self) -> &'static str {
+        match self {
+            Refusal::NoResult => "which is flagged as no current result",
+            Refusal::Unstored => "which no history stores",
+            Refusal::Ambiguous => {
+                "which several histories store, and the timeline does not establish a unique one"
+            }
+            Refusal::Order => {
+                "which is out of the order of the states that the other timeline items give its history"
+            }
+            Refusal::Unsettled => {
+                "whose place among the states of the other timeline items is not settled"
+            }
+        }
+    }
+}
+
+/// A state that the record of an item without a parameter scope gives and
+/// that the walk does not use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Unused {
+    state: i64,
+    /// The state is that of a scope that the record associates.
+    associated: bool,
+    refusal: Refusal,
+}
+
+/// The tail of an item of `role` among `tails` for a walk through
+/// `histories`. The record of an item without a parameter scope gives none
+/// where the walk `refused` its state, where no history stores that state or
+/// it is no current result, or where it stores no state and the operation of
+/// the item can commit one: the item then is one without a scope tail.
+fn usable<'t>(
+    tail: Option<&Tail<'t>>,
+    role: Role,
+    histories: &[History<'_>],
+    refused: Option<Refusal>,
+) -> Result<Tail<'t>, Option<Unused>> {
+    let tail = tail.copied().ok_or(None)?;
+    let Some(item) = tail.item else {
+        return Ok(tail);
+    };
+    let Some(state) = tail.state else {
+        return matches!(role, Role::Existence | Role::Derive)
+            .then_some(tail)
+            .ok_or(None);
+    };
+    let refusal = if tail.flags.is_some_and(|flags| flags.no_result) {
+        Some(Refusal::NoResult)
+    } else if matches!(bind(histories, &tail, state), Kind::Unresolved(_)) {
+        Some(Refusal::Unstored)
+    } else {
+        refused
+    };
+    match refusal {
+        Some(refusal) => Err(Some(Unused {
+            state,
+            associated: item.associated,
+            refusal,
+        })),
+        None => Ok(tail),
+    }
+}
+
+/// The timeline positions of the `entries` whose state the record of an item
+/// without a parameter scope gives, and that the walk places in no history or
+/// that is out of the order of the other states of its history. The states
+/// that are left are in order wherever only such items break it.
+fn unplaced_items(entries: &[Entry<'_>]) -> BTreeMap<usize, Refusal> {
+    let mut out = BTreeMap::new();
+    let mut kept = HashMap::<usize, Vec<(&Entry<'_>, i64)>>::new();
+    for entry in entries {
+        match entry.kind {
+            Kind::Ambiguous { .. } if entry.item.is_some() => {
+                out.insert(entry.position, Refusal::Ambiguous);
+            }
+            Kind::Bound {
+                history,
+                state,
+                previous,
+            } => {
+                let earlier = kept.entry(history).or_default();
+                let mut in_order = true;
+                while let Some(&(last, reached)) = earlier.last() {
+                    if previous.is_some_and(|previous| previous >= reached) {
+                        break;
+                    }
+                    in_order = false;
+                    if last.item.is_none() {
+                        break;
+                    }
+                    out.insert(last.position, Refusal::Order);
+                    earlier.pop();
+                    if entry.item.is_some() {
+                        break;
+                    }
+                }
+                if in_order || entry.item.is_none() {
+                    earlier.push((entry, state));
+                } else {
+                    out.insert(entry.position, Refusal::Order);
+                }
+            }
+            Kind::Ambiguous { .. } | Kind::NoState | Kind::Tailless | Kind::Unresolved(_) => {}
+        }
+    }
+    out
+}
+
+/// What `read` gives when it is told the timeline positions of the items
+/// whose record gives a state that the walk does not place. Where the
+/// entries without these states leave others out of place, no item record
+/// gives a state.
+fn without_unplaced<'e, T>(
+    mut read: impl FnMut(&BTreeMap<usize, Refusal>) -> Result<(Vec<Entry<'e>>, T), CodecError>,
+) -> Result<(Vec<Entry<'e>>, T), CodecError> {
+    let (entries, rest) = read(&BTreeMap::new())?;
+    let mut refused = unplaced_items(&entries);
+    if refused.is_empty() {
+        return Ok((entries, rest));
+    }
+    let (entries, rest) = read(&refused)?;
+    if unplaced_items(&entries).is_empty() {
+        return Ok((entries, rest));
+    }
+    for entry in entries.iter().filter(|entry| entry.item.is_some()) {
+        refused.entry(entry.position).or_insert(Refusal::Unsettled);
+    }
+    read(&refused)
 }
 
 /// The scope tails of the timeline items, keyed by stream and record index.
@@ -558,6 +718,12 @@ pub(super) enum Role {
     /// Nothing where the item stores no state id, and what that state changes
     /// where it stores one: a coordinate system.
     Frame,
+    /// The existence of occurrences where its scope tail stores no state id:
+    /// the removal of an occurrence. What it changes is not known where the
+    /// tail is not read or stores one.
+    Existence,
+    /// As `Existence`: an external derive, which can bring bodies.
+    Derive,
     /// The poses, existence, or owners of occurrences: a joint, an insert,
     /// a new component, a paste, a component transfer, a capture position,
     /// or a component pattern or mirror. Its ASM history state is null.
@@ -572,20 +738,22 @@ pub(super) enum Role {
 }
 
 impl Role {
-    /// The role of an item whose scope tail stores a state id when `stored`
-    /// holds.
-    fn settled(self, stored: bool) -> Self {
+    /// The role of an item whose scope tail stores a state id as `stored`
+    /// tells, `None` where the tail is not read.
+    fn settled(self, stored: Option<bool>) -> Self {
         match self {
-            Role::Frame if stored => Role::Geometry,
+            Role::Frame if stored == Some(true) => Role::Geometry,
             Role::Frame => Role::Inert,
+            Role::Existence | Role::Derive if stored == Some(false) => Role::Assembly,
             _ => self,
         }
     }
 
-    /// An item of this role whose state lies at `kind` moves, creates, or
+    /// An item of this role whose state lies at `kind` moves, creates, removes, or
     /// re-owns occurrences, and stores no history state of that change.
     fn moves(self, kind: &Kind) -> bool {
-        self == Role::Assembly || self == Role::Move && *kind == Kind::NoState
+        matches!(self, Role::Assembly | Role::Existence | Role::Derive)
+            || self == Role::Move && *kind == Kind::NoState
     }
 }
 
@@ -617,6 +785,8 @@ fn role(operation: &FeatureOperation) -> Role {
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
             Some("CoordinateSystem") => Role::Frame,
+            Some("RemoveInstance") => Role::Existence,
+            Some("ExternalDerived") => Role::Derive,
             Some(
                 "NewComponent"
                 | "Paste"
@@ -724,6 +894,13 @@ struct Entry<'a> {
     /// The item does no more to occurrences than to create those that it
     /// places (§6.7, Existence): a state before it holds none of them.
     creates: bool,
+    /// Where the item stores its state when it has no parameter scope.
+    item: Option<ItemTail>,
+    /// The state that the record of an item without a parameter scope gives
+    /// and that the walk does not use.
+    unused: Option<Unused>,
+    /// The item is an external derive.
+    derives: bool,
 }
 
 /// Whose state an entry holds.
@@ -741,7 +918,7 @@ enum StateOf {
 enum Moves {
     /// It stores a history state, or changes no occurrence.
     No,
-    /// It moves, creates, or re-owns occurrences, and stores no history
+    /// It moves, creates, removes, or re-owns occurrences, and stores no history
     /// state.
     Yes,
     /// As `Yes`, for an item with no state id, in a scope with histories: it leaves
@@ -802,6 +979,7 @@ fn linked(
     let mut out = Vec::new();
     for &record in tails
         .get(&(entry.stream, entry.record))
+        .filter(|tail| tail.item == entry.item)
         .map_or(&[][..], |tail| tail.linked)
     {
         let key = (entry.stream, u64::from(record));
@@ -958,7 +1136,8 @@ fn meets(earlier: &[Entry<'_>], history: usize, previous: Option<i64>) -> bool {
 /// Releases the binding of each item of `entries` whose parameter scope binds
 /// a state of one of `histories` that the parameter scope of another item
 /// binds, where both items change that history and several histories store
-/// that state. Each such item then lies in
+/// that state. The record of an item without a parameter scope releases no
+/// binding. Each such item then lies in
 /// one of the histories that store its state id and that no other item binds
 /// at that state, or in the history its parameter scope binds.
 fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
@@ -970,7 +1149,7 @@ fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
             previous,
         } = entry.kind
         {
-            if !entry.stateless && previous != Some(state) {
+            if !entry.stateless && entry.item.is_none() && previous != Some(state) {
                 binders.entry((history, state)).or_default().push(index);
             }
         }
@@ -1008,6 +1187,35 @@ fn storing(histories: &[History<'_>], state: i64) -> usize {
         .iter()
         .filter(|history| history.states.contains_key(&state))
         .count()
+}
+
+/// [`resolve`], where an external derive whose record stores no state takes a
+/// gap as an item with no scope tail does, and holds every history where it
+/// takes none.
+fn resolve_items(
+    entries: &mut [Entry<'_>],
+    heads: &[Option<i64>],
+    histories: &[History<'_>],
+) -> Vec<(usize, String)> {
+    let open = (0..entries.len())
+        .filter(|&index| {
+            let entry = &entries[index];
+            entry.derives && entry.item.is_some() && entry.kind == Kind::Tailless
+        })
+        .collect::<Vec<_>>();
+    let inferred = resolve(entries, heads, histories);
+    for index in open {
+        let entry = &mut entries[index];
+        if entry.kind == Kind::Tailless {
+            entry.role = entry.role.settled(Some(false));
+            entry.kind = Kind::NoState;
+            entry.moves = Moves::of(entry.role, &entry.kind, !histories.is_empty());
+        } else {
+            // The gap gives the state, and not the record.
+            entry.item = None;
+        }
+    }
+    inferred
 }
 
 /// Why an item whose parameter scope binds the state `state` of the history
@@ -1134,6 +1342,9 @@ fn resolve(
                     contested: Some(contested),
                     ..
                 } => contested_binding(histories, *contested, state),
+                _ if entries[index].item.is_some() => {
+                    "its timeline item record binds none of them".to_owned()
+                }
                 _ => "its parameter scope binds none of them".to_owned(),
             };
             out.push((
@@ -1170,6 +1381,8 @@ fn resolve(
                     let stream = histories[history].blob.stream;
                     let stores = if entries[*one].deletes() {
                         "a scope tail that stores no state id"
+                    } else if entries[*one].item.is_some() {
+                        "a timeline item record that stores no state id"
                     } else {
                         "no scope tail"
                     };
@@ -1718,7 +1931,7 @@ fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation
 }
 
 /// The loss of the items of `emitted` that store no history state and
-/// create, move, or re-own occurrences, if any: the walk gives each the
+/// create, remove, move, or re-own occurrences, if any: the walk gives each the
 /// state that every history holds at it.
 fn holding(
     definition: &ProductDefinitionId,
@@ -1801,8 +2014,46 @@ fn placed(
         .collect()
 }
 
+/// One loss for each item of `entries` without a parameter scope whose
+/// history state the decoder reads on an assumption, or whose stored state it
+/// does not use.
+fn item_states_assumed(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Vec<LossNote> {
+    entries
+        .iter()
+        .filter(|entry| entry.state_of == StateOf::Item)
+        .filter_map(|entry| {
+            let text = match (entry.unused, entry.item) {
+                (Some(unused), _) => format!(
+                    "{} feature {} gives the history state {}, {}; the item is assumed to be one without a scope tail",
+                    if unused.associated {
+                        "the one scope with a history state that the timeline item record associates with"
+                    } else {
+                        "the timeline item record of"
+                    },
+                    entry.feature,
+                    unused.state,
+                    unused.refusal.reason()
+                ),
+                (None, Some(ItemTail { associated: true })) => format!(
+                    "the one scope with a history state that the timeline item record of feature {} associates with it, and that no other such item without a parameter scope associates, is assumed to commit the state of the item",
+                    entry.feature
+                ),
+                (None, Some(_)) if entry.derives && entry.moves == Moves::Holds => format!(
+                    "the external derive {} stores no history state and associates no scope outside the timeline with one; it is assumed to change no history, as a derive of components alone",
+                    entry.feature
+                ),
+                _ => return None,
+            };
+            Some(
+                F3dLossCode::HistoryStateInferred
+                    .note(format!("scope {definition}: {text} (open item DR-4533).")),
+            )
+        })
+        .collect()
+}
+
 /// The loss of the evaluations of `emitted` that lie before an item of
-/// `entries` that moves, creates, or re-owns occurrences, if any: they take
+/// `entries` that moves, creates, removes, or re-owns occurrences, if any: they take
 /// the current poses and occurrence membership. An item that only creates the
 /// occurrences it places raises none: its position states that no earlier
 /// state holds them, and it moves no other occurrence.
@@ -1832,7 +2083,7 @@ fn poses_assumed(
         .map(|entry| entry.feature.as_str())
         .collect::<BTreeSet<_>>();
     Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
-        "scope {definition}: the states after features {} take the current occurrence poses and membership: features {} after them move, create, or re-own occurrences, and the decoder reads no earlier pose or membership.",
+        "scope {definition}: the states after features {} take the current occurrence poses and membership: features {} after them can move, create, remove, or re-own occurrences, and the decoder reads no earlier pose or membership.",
         join(features),
         join(after)
     )))
@@ -2552,25 +2803,11 @@ impl<'r> Reader<'r, '_> {
             .map(|history| history.space.as_str())
             .collect::<Vec<_>>();
         let (held, inherited) = held(&scope.bodies, &spaces);
-        let mut entries = Vec::new();
-        let mut others = Vec::new();
         let items = scope
             .items
             .values()
             .map(|(stream, record)| (stream.as_str(), *record))
             .collect::<FastSet<_>>();
-        let mut placed_by = FastSet::default();
-        for (position, member) in built.iter().enumerate() {
-            match self.entry(member, position, &histories, configuration)? {
-                Some(mut entry) => {
-                    entry.creates = creates(self.ir, entry.feature, configuration, &mut placed_by);
-                    let linked = linked(self.tails, &entry, &items, &histories);
-                    entries.extend(parts(entry, linked));
-                }
-                None if self.stateless(member, configuration) => {}
-                None => others.push(position),
-            }
-        }
         let heads = histories
             .iter()
             .map(|history| history.states.keys().next_back().copied())
@@ -2579,8 +2816,27 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|history| history.blob.stream)
             .collect::<Vec<_>>();
-        contest(&mut entries, &histories);
-        let inferred = resolve(&mut entries, &heads, &histories);
+        let (mut entries, (others, inferred)) = without_unplaced(|refused| {
+            let mut entries = Vec::new();
+            let mut others = Vec::new();
+            let mut placed_by = FastSet::default();
+            for (position, member) in built.iter().enumerate() {
+                let refused = refused.get(&position).copied();
+                match self.entry(member, (position, refused), &histories, configuration)? {
+                    Some(mut entry) => {
+                        entry.creates =
+                            creates(self.ir, entry.feature, configuration, &mut placed_by);
+                        let linked = linked(self.tails, &entry, &items, &histories);
+                        entries.extend(parts(entry, linked));
+                    }
+                    None if self.stateless(member, configuration) => {}
+                    None => others.push(position),
+                }
+            }
+            contest(&mut entries, &histories);
+            let inferred = resolve_items(&mut entries, &heads, &histories);
+            Ok((entries, (others, inferred)))
+        })?;
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
@@ -2601,6 +2857,8 @@ impl<'r> Reader<'r, '_> {
             .extend(unstated(&scope.definition, &entries, &planned));
         self.losses
             .extend(unresolved(&scope.definition, &entries, &histories));
+        self.losses
+            .extend(item_states_assumed(&scope.definition, &entries));
         self.losses.extend(
             gaps.iter()
                 .filter_map(|gap| bridged(&scope.definition, gap))
@@ -2767,7 +3025,7 @@ impl<'r> Reader<'r, '_> {
     fn entry(
         &self,
         member: &'r Member,
-        position: usize,
+        (position, refused): (usize, Option<Refusal>),
         histories: &[History<'_>],
         configuration: Option<&ConfigurationId>,
     ) -> Result<Option<Entry<'r>>, CodecError> {
@@ -2778,8 +3036,18 @@ impl<'r> Reader<'r, '_> {
             return Ok(None);
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
-        let tail = self.tails.get(&(stream.as_str(), *record)).copied();
-        let role = role.settled(tail.is_some_and(|tail| tail.state.is_some()));
+        let stateless = stateless || role == Role::Inert;
+        let stored = self
+            .tails
+            .get(&(stream.as_str(), *record))
+            .filter(|tail| !stateless || tail.item.is_none());
+        let (tail, unused) = match usable(stored, role, histories, refused) {
+            Ok(tail) => (Some(tail), None),
+            Err(unused) => (None, unused),
+        };
+        let derives = role == Role::Derive;
+        let open = derives && tail.is_some_and(|tail| tail.item.is_some() && tail.state.is_none());
+        let role = role.settled(tail.filter(|_| !open).map(|tail| tail.state.is_some()));
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
@@ -2790,6 +3058,7 @@ impl<'r> Reader<'r, '_> {
             }
             None if matches!(role, Role::Assembly | Role::Inert) => Kind::NoState,
             None => Kind::Tailless,
+            Some(_) if open => Kind::Tailless,
             Some((_, None)) => Kind::NoState,
             Some((tail, Some(state))) if tail.flags.is_some_and(|flags| flags.no_result) => {
                 Kind::Unresolved(format!(
@@ -2811,6 +3080,9 @@ impl<'r> Reader<'r, '_> {
             kind,
             state_of: StateOf::Item,
             creates: false,
+            item: tail.and_then(|tail| tail.item),
+            unused,
+            derives,
         }))
     }
 

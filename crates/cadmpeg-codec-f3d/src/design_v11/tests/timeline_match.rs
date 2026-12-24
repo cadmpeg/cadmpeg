@@ -126,6 +126,7 @@ fn placed_suppression(
         .with_item_tails(vec![DesignTimelineItemTail {
             record_index: 500,
             flags: tail,
+            history: None,
             parameter_owner_record_indices: Vec::new(),
         }])
         .expect("the tail names the item");

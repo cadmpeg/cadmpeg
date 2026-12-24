@@ -269,7 +269,7 @@ fn the_timeline_item_of_a_derive_takes_the_label_of_its_scope_before_the_record_
     ] {
         let ctx = service_decode_context();
         let mut ir = derived_document(&ctx, label);
-        let kind = crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+        let kind = crate::design::decode::external_derive::EXTERNAL_DERIVE_KIND;
         let mut item = feature(
             2,
             FeatureOperation::Native {
@@ -345,10 +345,6 @@ fn a_selection_names_source_sketches_beside_bodies() {
 
 #[test]
 fn the_timeline_item_of_a_sketch_only_derive_becomes_its_link() {
-    let derive_kind = format!(
-        "f3d:{}",
-        crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE
-    );
     let native = |index: usize, kind: &str, suffix: &str| {
         let mut feature = feature(
             index,
@@ -363,11 +359,11 @@ fn the_timeline_item_of_a_sketch_only_derive_becomes_its_link() {
         feature.id = FeatureId::mint(format!("f3d:design:timeline-item#{index}:{suffix}")).unwrap();
         feature
     };
-    let name = derive_kind.strip_prefix("f3d:").unwrap().to_owned();
+    let name = crate::design::decode::external_derive::EXTERNAL_DERIVE_KIND;
     let mut features = vec![
         native(0, "other-kind", "202"),
-        native(1, &name, "203"),
-        native(2, &name, "202"),
+        native(1, name, "203"),
+        native(2, name, "202"),
     ];
     let selection = source_selection(&[275], &[], &definition()).unwrap();
     assert!(link_timeline_item(&mut features, 202, &selection));

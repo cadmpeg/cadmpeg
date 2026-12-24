@@ -18,9 +18,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
-/// The operation base type of the scope classes. Its version selects the end of
-/// the Position suffix.
-const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 pub(crate) const KIND: &str = "Position";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
@@ -39,20 +36,6 @@ pub(super) fn registered(
     guid.eq_ignore_ascii_case(TYPE_GUID)
         .then(|| DesignPositionVersion::try_from(*version).ok())
         .flatten()
-}
-
-/// The version of the operation base type, when the segment has one type row for
-/// it.
-pub(super) fn operation_base_version(
-    rows: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
-) -> Option<u32> {
-    let mut rows = rows.values().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
-    });
-    let version = rows.next()?.version;
-    rows.next().is_none().then_some(version)
 }
 
 pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u32) -> bool {

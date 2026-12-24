@@ -94,6 +94,7 @@ fn features_of(
                 .map(|&(record_index, flags)| DesignTimelineItemTail {
                     record_index,
                     flags,
+                    history: None,
                     parameter_owner_record_indices: Vec::new(),
                 })
                 .collect(),
