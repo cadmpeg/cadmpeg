@@ -94,11 +94,20 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                         );
                     }
                     if parsed.tail_unverified {
-                        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
-                            "application header revision {} tail layout failed validation; kept \
-                             writer, build, and revision only",
-                            parsed.revision
-                        )));
+                        let msg = if parsed.header.is_some() {
+                            format!(
+                                "application header revision {} tail layout failed validation; kept \
+                                 writer, build, and revision only",
+                                parsed.revision
+                            )
+                        } else {
+                            format!(
+                                "application header revision {} failed validation; header metadata \
+                                 was dropped",
+                                parsed.revision
+                            )
+                        };
+                        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(msg));
                     }
                     if let Some(header) = parsed.header {
                         if let Some(writer) = &header.writer {
@@ -281,5 +290,87 @@ mod tests {
         assert!(!clean
             .iter()
             .any(|l| l.code == EdrawingsLossCode::StreamTrailingBytes.kind()));
+    }
+
+    #[test]
+    fn bad_header_tail_and_prefix_fields_report_stream_trailing_bytes() {
+        let build_with = |flag_0: u8, history: &[u8]| {
+            let mut payload = vec![0xbe];
+            push_pstr(&mut payload, b"2026-01.00");
+            push_pstr(&mut payload, b"SWeModels-34.1");
+            push_pstr(&mut payload, b"");
+            push_pstr(&mut payload, b"");
+            payload.push(flag_0);
+            payload.extend_from_slice(&[0_u8; 64]);
+            payload.extend_from_slice(&51_u32.to_le_bytes());
+            payload.push(1);
+            payload.extend_from_slice(&[0_u8; 16]);
+            push_pstr(&mut payload, b"");
+            push_pstr(&mut payload, &[0x11_u8; 16]);
+            push_pstr(&mut payload, &[0x22_u8; 16]);
+            push_pstr(&mut payload, b"Config-0");
+            payload.extend_from_slice(&[1, 0]);
+            push_pstr(&mut payload, history);
+            payload.push(0);
+            push_pstr(&mut payload, &[0x33_u8; 16]);
+            payload.extend(std::iter::repeat_n(0_u8, 48));
+            let declared = u32::try_from(payload.len()).unwrap();
+            let mut out = vec![b'['];
+            out.extend_from_slice(&declared.to_le_bytes());
+            out.extend_from_slice(&payload);
+            out.push(b']');
+            out.push(b'z');
+            out
+        };
+
+        let decode_one = |stream: &[u8]| {
+            let package = assembly_package(stream);
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, view) = DecodeContext::from_root_bytes(&package, &arena, &policy).unwrap();
+            decode(&ctx, view).unwrap()
+        };
+
+        let bad_tail = decode_one(&build_with(0, b"50;"));
+        assert!(bad_tail
+            .body
+            .losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::StreamTrailingBytes.kind()
+                && l.message.contains("kept writer, build, and revision only")));
+        let attrs = &bad_tail.ir.source.as_ref().unwrap().attributes;
+        assert_eq!(
+            attrs
+                .get(&cadmpeg_core::nonblank_const!("hsf_writer"))
+                .map(String::as_str),
+            Some("2026-01.00")
+        );
+        assert_eq!(
+            attrs
+                .get(&cadmpeg_core::nonblank_const!("hsf_build"))
+                .map(String::as_str),
+            Some("SWeModels-34.1")
+        );
+        assert_eq!(
+            attrs
+                .get(&cadmpeg_core::nonblank_const!("hsf_revision"))
+                .map(String::as_str),
+            Some("51")
+        );
+
+        let bad_prefix = decode_one(&build_with(2, b"51;"));
+        assert!(bad_prefix
+            .body
+            .losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::StreamTrailingBytes.kind()
+                && l.message.contains("header metadata was dropped")));
+        assert!(!bad_prefix
+            .ir
+            .source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .contains_key(&cadmpeg_core::nonblank_const!("hsf_writer")));
     }
 }

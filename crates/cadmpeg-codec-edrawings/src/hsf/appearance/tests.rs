@@ -187,6 +187,44 @@ fn shell_uv_attributes_dequantize_opcode_3_and_read_opcode_27() {
 }
 
 #[test]
+fn shell_uv_opcode_3_uses_shared_byte_packing_rule() {
+    // width=2, bits=8, odd vertex count=3: packed MSB-first in two LE u32 words (8 bytes).
+    let mut w2 = vec![3, 1, 2];
+    for f in [0.0_f32, 0.0, 255.0, 255.0] {
+        w2.extend_from_slice(&f.to_le_bytes());
+    }
+    w2.push(8);
+    w2.extend_from_slice(&8_u32.to_le_bytes());
+    w2.extend_from_slice(&0x1122_3344_u32.to_le_bytes());
+    w2.extend_from_slice(&0x5566_0000_u32.to_le_bytes());
+    w2.push(0);
+    let uvs2 = parse_shell_uvs(&w2, 3, (19, 10)).expect("width 2 word-packed uvs");
+    assert_eq!(uvs2.len(), 3);
+    assert_near(uvs2[0][0], f64::from(0x11_u8));
+    assert_near(uvs2[0][1], f64::from(0x22_u8));
+    assert_near(uvs2[1][0], f64::from(0x33_u8));
+    assert_near(uvs2[1][1], f64::from(0x44_u8));
+    assert_near(uvs2[2][0], f64::from(0x55_u8));
+    assert_near(uvs2[2][1], f64::from(0x66_u8));
+
+    // width=3, bits=8, vertex count=2: sequential byte packing (6 bytes).
+    let mut w3 = vec![3, 1, 3];
+    for f in [0.0_f32, 0.0, 0.0, 255.0, 255.0, 255.0] {
+        w3.extend_from_slice(&f.to_le_bytes());
+    }
+    w3.push(8);
+    w3.extend_from_slice(&6_u32.to_le_bytes());
+    w3.extend_from_slice(&[0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
+    w3.push(0);
+    let uvs3 = parse_shell_uvs(&w3, 2, (19, 10)).expect("width 3 byte-packed uvs");
+    assert_eq!(uvs3.len(), 2);
+    assert_near(uvs3[0][0], f64::from(0x11_u8));
+    assert_near(uvs3[0][1], f64::from(0x22_u8));
+    assert_near(uvs3[1][0], f64::from(0x44_u8));
+    assert_near(uvs3[1][1], f64::from(0x55_u8));
+}
+
+#[test]
 fn materials_xml_fallback_and_hsf_18_image_texture_round_trip() {
     let jpeg: &[u8] = &[
         0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00, 0x00,

@@ -301,6 +301,11 @@ fn repeated(tag: &str, offset: usize) -> CodecError {
     ))
 }
 
+fn byte_at(view: View<'_>, offset: usize) -> Option<u8> {
+    let rel = offset.checked_sub(view.start())?;
+    view.window().get(rel).copied()
+}
+
 /// Expands one or more consecutive `Z` zlib blocks of an `eModel` member
 /// starting from an already parsed wrapper.
 pub(crate) fn parse_with_wrapper<'a>(
@@ -316,33 +321,19 @@ pub(crate) fn parse_with_wrapper<'a>(
         .body_offset
         .checked_add(first_len)
         .ok_or_else(|| CodecError::Malformed("eModel body length overflows".into()))?;
-    if member.window().get(cursor) != Some(&TAG_BODY) {
-        let tail = member
-            .child(cursor, member.end())
-            .map(View::window)
-            .ok_or_else(|| CodecError::Malformed("eModel tail lies outside the member".into()))?;
-        return Ok(EModel {
-            body: first_body,
-            compressed_len: first_len,
-            tail,
-        });
-    }
-    let mut combined = ctx.begin_expand(ExpandSpec::Unknown)?;
-    combined.write(first_body.window())?;
+    let mut combined = None;
     for _ in 1..MAX_COMPRESSED_BLOCKS {
-        if member.window().get(cursor) != Some(&TAG_BODY) {
-            let tail = member
-                .child(cursor, member.end())
-                .map(View::window)
-                .ok_or_else(|| {
-                    CodecError::Malformed("eModel tail lies outside the member".into())
-                })?;
-            return Ok(EModel {
-                body: combined.finalize()?,
-                compressed_len: cursor - wrapper.body_offset,
-                tail,
-            });
+        if byte_at(member, cursor) != Some(TAG_BODY) {
+            break;
         }
+        let exp = match combined.as_mut() {
+            Some(exp) => exp,
+            None => {
+                let mut exp = ctx.begin_expand(ExpandSpec::Unknown)?;
+                exp.write(first_body.window())?;
+                combined.insert(exp)
+            }
+        };
         let block_start = cursor
             .checked_add(1)
             .ok_or_else(|| CodecError::Malformed("eModel body offset overflows".into()))?;
@@ -350,12 +341,12 @@ pub(crate) fn parse_with_wrapper<'a>(
             .child(block_start, member.end())
             .ok_or_else(|| CodecError::Malformed("eModel body lies outside the member".into()))?;
         let (block_body, block_len) = inflate_zlib_member(ctx, block_view, ExpandSpec::Unknown)?;
-        combined.write(block_body.window())?;
+        exp.write(block_body.window())?;
         cursor = block_start
             .checked_add(block_len)
             .ok_or_else(|| CodecError::Malformed("eModel body length overflows".into()))?;
     }
-    if member.window().get(cursor) == Some(&TAG_BODY) {
+    if byte_at(member, cursor) == Some(TAG_BODY) {
         return Err(CodecError::malformed(format_args!(
             "eModel exceeds {MAX_COMPRESSED_BLOCKS} consecutive compressed blocks"
         )));
@@ -364,8 +355,12 @@ pub(crate) fn parse_with_wrapper<'a>(
         .child(cursor, member.end())
         .map(View::window)
         .ok_or_else(|| CodecError::Malformed("eModel tail lies outside the member".into()))?;
+    let body = match combined {
+        Some(exp) => exp.finalize()?,
+        None => first_body,
+    };
     Ok(EModel {
-        body: combined.finalize()?,
+        body,
         compressed_len: cursor - wrapper.body_offset,
         tail,
     })
@@ -496,6 +491,56 @@ mod tests {
         let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
         assert_eq!(body, b"first-second");
         assert_eq!(tail, [0]);
+    }
+
+    #[test]
+    fn stored_zip_and_prefixed_zip_concatenate_multiple_z_blocks() {
+        use crate::package::Package;
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let mut prefix = Vec::with_capacity(92);
+        prefix.extend_from_slice(b"[\x01\0\0\0\xbe\r2008+ archive");
+        prefix.resize(88, 0);
+        prefix.extend_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+
+        for (blocks, expected) in [
+            (
+                vec![b"part-one-".as_slice(), b"part-two"],
+                b"part-one-part-two".as_slice(),
+            ),
+            (
+                vec![b"alpha-".as_slice(), b"beta-", b"gamma"],
+                b"alpha-beta-gamma".as_slice(),
+            ),
+        ] {
+            let mut payload = zlib_stored(blocks[0]);
+            for block in &blocks[1..] {
+                payload.push(b'Z');
+                payload.extend_from_slice(&zlib_stored(block));
+            }
+            let member_bytes = emodel_with("19.10", &[], &payload, &[0]);
+            let zip = archive(&[RawEntry::stored("eModel", &member_bytes)]);
+            let mut prefixed = prefix.clone();
+            prefixed.extend_from_slice(&zip);
+
+            for (label, bytes) in [("plain", zip), ("prefixed", prefixed)] {
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::default();
+                let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+                let package = Package::open(&ctx, root).unwrap();
+                let member = package.model(&ctx).unwrap();
+                assert!(member.start() > 0, "{label} stored member must start > 0");
+                let wrapper = read_wrapper(member).unwrap();
+                let model = parse_with_wrapper(&ctx, member, &wrapper).unwrap();
+                assert_eq!(
+                    model.body.window(),
+                    expected,
+                    "{label} with {} Z blocks",
+                    blocks.len()
+                );
+                assert_eq!(model.tail, [0]);
+            }
+        }
     }
 
     /// The layout table of section 2.1: 15, 5, and 26 bytes, then the `Z` tag

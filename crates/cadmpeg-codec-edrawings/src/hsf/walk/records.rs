@@ -58,7 +58,7 @@ const RENDER_MORE_ALLOWED: u32 = 2 | 4 | 0x100 | 0x200;
 /// Legacy 8-bit XYZ triplets pack to bytes; all other widths pack to 32-bit words.
 fn packed_length(count: u32, width: u8, bits: u8) -> u64 {
     let values = u64::from(count) * u64::from(width);
-    if width == 3 && bits == 8 {
+    if crate::hsf::mesh_decode::is_byte_packed(width, bits) {
         values
     } else {
         (values * u64::from(bits)).div_ceil(32) * 4

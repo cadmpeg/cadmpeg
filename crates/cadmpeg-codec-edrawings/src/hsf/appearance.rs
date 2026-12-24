@@ -1912,12 +1912,12 @@ fn dequantize_uv(
     let v0 = *bounds.get(1)?;
     let u1 = *bounds.get(width)?;
     let v1 = *bounds.get(width + 1)?;
-    let byte_packed = width == 2;
+    let width_u8 = u8::try_from(width).ok()?;
     let mut out = Vec::with_capacity(vertex_count);
     for i in 0..vertex_count {
         let base = u64_from_index(i).checked_mul(u64_from_index(width))?;
-        let cu = read_quantized_code(codes, base, bits, byte_packed)?;
-        let cv = read_quantized_code(codes, base.checked_add(1)?, bits, byte_packed)?;
+        let cu = read_quantized_code(codes, base, bits, width_u8)?;
+        let cv = read_quantized_code(codes, base.checked_add(1)?, bits, width_u8)?;
         out.push([
             dequantize_code(cu, bits, u0, u1),
             dequantize_code(cv, bits, v0, v1),

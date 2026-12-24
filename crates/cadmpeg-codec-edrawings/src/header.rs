@@ -18,9 +18,11 @@
 //! Revisions below 44 have no verified tail layout (open item EDR-11). Their
 //! writer, build, and revision fields are kept when readable, and the block is
 //! framed with the general bracket rule (`declared_length` bytes then `]`).
-//! When a field check fails (unexpected flag, blob size, non-finite float, or
-//! revision history mismatch), the header metadata is dropped without losing
-//! the stream.
+//! When a tail field check fails (unexpected `flag_1`, blob size, non-finite
+//! float, or revision history mismatch), writer, build, and revision are kept
+//! with `tail_unverified` set so the caller charges `stream.trailing-bytes`.
+//! When a prefix field check fails, the header metadata is dropped with
+//! `tail_unverified` set.
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::attribute_text_checked;
@@ -170,6 +172,8 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
                     revision,
                     configuration: None,
                 });
+            } else {
+                tail_unverified = true;
             }
             if revision >= MIN_TAIL_REVISION {
                 match parse_tail(
@@ -188,9 +192,11 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
                         }
                         return Ok(parsed);
                     }
-                    Err(()) => tail_unverified = valid,
+                    Err(()) => tail_unverified = true,
                 }
             }
+        } else {
+            tail_unverified = true;
         }
         unframed_flag = revision;
         unframed_reason = "unsupported user data header revision";
@@ -214,9 +220,10 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
     })
 }
 
-/// Parses the revision-44+ fields through the closing `]`. Any unexpected flag,
-/// blob size, non-finite float, or history mismatch drops header metadata
-/// while still framing the block if its closing `]` matches.
+/// Parses the revision-44+ fields through the closing `]`. When a tail field
+/// check fails while the prefix is valid, writer, build, and revision are kept
+/// and `tail_unverified` is set. When `prefix_valid` is false, header metadata
+/// is dropped and `tail_unverified` is set.
 fn parse_tail<'a>(
     stream: View<'a>,
     mut cursor: View<'a>,
@@ -224,37 +231,38 @@ fn parse_tail<'a>(
     revision: u32,
     writer: Option<String>,
     build: Option<String>,
-    mut valid: bool,
+    prefix_valid: bool,
 ) -> Result<ParsedHeader<'a>, ()> {
+    let mut tail_valid = true;
     let flag_1 = cursor.req_u8().map_err(|_| ())?;
     if flag_1 > 1 {
-        valid = false;
+        tail_valid = false;
     }
     cursor.req_take(OPAQUE_WORDS_BYTES).map_err(|_| ())?;
     let include_path = read_pstr(&mut cursor).map_err(|_| ())?;
     let blob_0 = read_pstr(&mut cursor).map_err(|_| ())?;
     if !matches!(blob_0.len(), 16 | 24) {
-        valid = false;
+        tail_valid = false;
     }
     let blob_1 = read_pstr(&mut cursor).map_err(|_| ())?;
     if blob_1.len() != 16 {
-        valid = false;
+        tail_valid = false;
     }
     let config_raw = read_pstr(&mut cursor).map_err(|_| ())?;
     cursor.req_take(HISTORY_FLAG_BYTES).map_err(|_| ())?;
     let history = read_pstr(&mut cursor).map_err(|_| ())?;
     if !revision_history_matches(history, revision) {
-        valid = false;
+        tail_valid = false;
     }
     cursor.req_u8().map_err(|_| ())?;
     let blob_2 = read_pstr(&mut cursor).map_err(|_| ())?;
     if !matches!(blob_2.len(), 16 | 24) {
-        valid = false;
+        tail_valid = false;
     }
     let tail = cursor.req_take(REVISION_TAIL_BYTES).map_err(|_| ())?;
     let floats = tail.get(12..44).ok_or(())?;
     if !all_finite_f32(floats) {
-        valid = false;
+        tail_valid = false;
     }
     let payload_end = cursor.read_len();
     if cursor.req_u8().map_err(|_| ())? != BLOCK_CLOSE {
@@ -265,21 +273,22 @@ fn parse_tail<'a>(
         .get(BLOCK_PREFIX_BYTES..payload_end)
         .ok_or(())?;
     let (configuration, c_assumed, c_removed) = decode_field(config_raw);
+    let keep_all = prefix_valid && tail_valid;
     Ok(ParsedHeader {
-        header: valid.then_some(ApplicationHeader {
+        header: prefix_valid.then_some(ApplicationHeader {
             writer,
             build,
             revision,
-            configuration,
+            configuration: if keep_all { configuration } else { None },
         }),
         revision,
-        include_path: if valid { include_path } else { &[] },
+        include_path: if keep_all { include_path } else { &[] },
         declared_length,
         payload,
         consumed: cursor.read_len(),
-        encoding_assumed: valid && c_assumed,
-        removed_control_chars: if valid { c_removed } else { 0 },
-        tail_unverified: false,
+        encoding_assumed: keep_all && c_assumed,
+        removed_control_chars: if keep_all { c_removed } else { 0 },
+        tail_unverified: !keep_all,
     })
 }
 
@@ -402,13 +411,39 @@ mod tests {
         build: &'a [u8],
         aux: &'a [u8],
         flag_0: u8,
+        matrix_nan: bool,
         revision: u32,
+        flag_1: u8,
         include_path: &'a [u8],
         blob_0_len: usize,
+        blob_1_len: usize,
         blob_2_len: usize,
         config: &'a [u8],
         history: &'a [u8],
+        tail_nan: bool,
         declared_delta: i32,
+    }
+
+    impl Default for BlockSpec<'_> {
+        fn default() -> Self {
+            Self {
+                writer: b"2026-01.00",
+                build: b"SWeModels-34.1",
+                aux: b"",
+                flag_0: 1,
+                matrix_nan: false,
+                revision: 51,
+                flag_1: 1,
+                include_path: b"/include library/model_0_include",
+                blob_0_len: 16,
+                blob_1_len: 16,
+                blob_2_len: 24,
+                config: b"Config-0",
+                history: b"51;",
+                tail_nan: false,
+                declared_delta: -2,
+            }
+        }
     }
 
     fn build_block(spec: &BlockSpec<'_>) -> Vec<u8> {
@@ -418,19 +453,27 @@ mod tests {
         push_pstr(&mut payload, spec.aux);
         push_pstr(&mut payload, spec.aux);
         payload.push(spec.flag_0);
-        payload.extend_from_slice(&[0_u8; 64]);
+        let mut matrix = [0_u8; 64];
+        if spec.matrix_nan {
+            matrix[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        }
+        payload.extend_from_slice(&matrix);
         payload.extend_from_slice(&spec.revision.to_le_bytes());
-        payload.push(1);
+        payload.push(spec.flag_1);
         payload.extend_from_slice(&[0_u8; 16]);
         push_pstr(&mut payload, spec.include_path);
         push_pstr(&mut payload, &vec![0x11_u8; spec.blob_0_len]);
-        push_pstr(&mut payload, &[0x22_u8; 16]);
+        push_pstr(&mut payload, &vec![0x22_u8; spec.blob_1_len]);
         push_pstr(&mut payload, spec.config);
         payload.extend_from_slice(&[1, 0]);
         push_pstr(&mut payload, spec.history);
         payload.push(0);
         push_pstr(&mut payload, &vec![0x33_u8; spec.blob_2_len]);
-        payload.extend(std::iter::repeat_n(0_u8, 48));
+        let mut tail = [0_u8; 48];
+        if spec.tail_nan {
+            tail[12..16].copy_from_slice(&f32::NAN.to_le_bytes());
+        }
+        payload.extend_from_slice(&tail);
         let len = i32::try_from(payload.len()).unwrap() + spec.declared_delta;
         let declared = u32::try_from(len).unwrap();
         let mut out = vec![b'['];
@@ -443,17 +486,10 @@ mod tests {
     #[test]
     fn reads_empty_include_header_block() {
         let block = build_block(&BlockSpec {
-            writer: b"2026-01.00",
             build: b"SWeModels-34.1.0.0001-2026001",
-            aux: b"",
-            flag_0: 1,
-            revision: 51,
             include_path: b"",
-            blob_0_len: 16,
-            blob_2_len: 24,
-            config: b"Config-0",
             history: b"46;50;51;",
-            declared_delta: -2,
+            ..BlockSpec::default()
         });
         let parsed = parse(View::over_retained(&block)).unwrap();
         assert_eq!(
@@ -476,13 +512,11 @@ mod tests {
             build: b"Synthetic Importer (1.0)",
             aux: b"<none>",
             flag_0: 0,
-            revision: 51,
-            include_path: b"/include library/model_0_include",
             blob_0_len: 24,
-            blob_2_len: 24,
             config: b"",
             history: b"<none>51;",
             declared_delta: -1,
+            ..BlockSpec::default()
         });
         let parsed = parse(View::over_retained(&block)).unwrap();
         assert_eq!(
@@ -500,15 +534,11 @@ mod tests {
         let flagged = build_block(&BlockSpec {
             writer: b"2020-01.00",
             build: b"SWeModels-28.0.0.0001-2020001",
-            aux: b"",
-            flag_0: 1,
             revision: 45,
-            include_path: b"/include library/model_0_include",
-            blob_0_len: 16,
-            blob_2_len: 24,
             config: b"Default",
             history: b"45;",
             declared_delta: -4,
+            ..BlockSpec::default()
         });
         let parsed_flagged = parse(View::over_retained(&flagged)).unwrap();
         assert_eq!(parsed_flagged.revision, 45);
@@ -553,48 +583,122 @@ mod tests {
     }
 
     #[test]
-    fn field_mismatch_drops_header_metadata_without_losing_stream() {
-        let bad_rev_history = build_block(&BlockSpec {
-            writer: b"2026-01.00",
-            build: b"SWeModels-34.1",
-            aux: b"",
-            flag_0: 1,
-            revision: 51,
-            include_path: b"",
-            blob_0_len: 16,
-            blob_2_len: 24,
-            config: b"Config-0",
-            history: b"50;",
-            declared_delta: -2,
-        });
-        let parsed = parse(View::over_retained(&bad_rev_history)).unwrap();
-        assert!(parsed.header.is_none());
-        assert_eq!(parsed.consumed, bad_rev_history.len());
+    fn field_mismatch_sets_tail_unverified_and_keeps_prefix_for_tail_failures() {
+        let tail_cases = [
+            (
+                "flag_1",
+                BlockSpec {
+                    flag_1: 2,
+                    ..BlockSpec::default()
+                },
+            ),
+            (
+                "blob_0",
+                BlockSpec {
+                    blob_0_len: 20,
+                    ..BlockSpec::default()
+                },
+            ),
+            (
+                "blob_1",
+                BlockSpec {
+                    blob_1_len: 12,
+                    ..BlockSpec::default()
+                },
+            ),
+            (
+                "history",
+                BlockSpec {
+                    history: b"50;",
+                    ..BlockSpec::default()
+                },
+            ),
+            (
+                "blob_2",
+                BlockSpec {
+                    blob_2_len: 12,
+                    ..BlockSpec::default()
+                },
+            ),
+            (
+                "tail_nan",
+                BlockSpec {
+                    tail_nan: true,
+                    ..BlockSpec::default()
+                },
+            ),
+        ];
+        for (name, spec) in tail_cases {
+            let block = build_block(&spec);
+            let parsed = parse(View::over_retained(&block)).unwrap();
+            assert!(parsed.tail_unverified, "{name} must set tail_unverified");
+            assert_eq!(
+                parsed.header,
+                Some(ApplicationHeader {
+                    writer: Some("2026-01.00".to_owned()),
+                    build: Some("SWeModels-34.1".to_owned()),
+                    revision: 51,
+                    configuration: None,
+                }),
+                "{name} must keep writer, build, and revision"
+            );
+            assert_eq!(parsed.include_path, b"", "{name} must drop include_path");
+            assert_eq!(parsed.consumed, block.len(), "{name} framing length");
+        }
 
-        let bad_blob = build_block(&BlockSpec {
-            writer: b"2026-01.00",
-            build: b"SWeModels-34.1",
-            aux: b"",
-            flag_0: 0,
-            revision: 52,
-            include_path: b"",
-            blob_0_len: 20,
-            blob_2_len: 12,
-            config: b"Config-0",
-            history: b"52;",
-            declared_delta: -2,
+        // Dropped configuration encoding flags must not leak when tail fails,
+        // while prefix encoding flags remain reported.
+        let mixed = build_block(&BlockSpec {
+            writer: b"2026-\xe9\x07.00",
+            config: b"Cfg-\xe9\x08\x09",
+            flag_1: 2,
+            ..BlockSpec::default()
         });
-        let parsed_blob = parse(View::over_retained(&bad_blob)).unwrap();
-        assert!(parsed_blob.header.is_none());
-        assert_eq!(parsed_blob.consumed, bad_blob.len());
+        let parsed_mixed = parse(View::over_retained(&mixed)).unwrap();
+        assert!(parsed_mixed.tail_unverified);
+        assert!(parsed_mixed.encoding_assumed);
+        assert_eq!(parsed_mixed.removed_control_chars, 1);
 
-        // Non-0xbe block framed by general bracket rule succeeds with no header.
+        // Prefix validation failures drop metadata and still set tail_unverified.
+        for (name, spec) in [
+            (
+                "flag_0",
+                BlockSpec {
+                    flag_0: 2,
+                    ..BlockSpec::default()
+                },
+            ),
+            (
+                "matrix_nan",
+                BlockSpec {
+                    matrix_nan: true,
+                    ..BlockSpec::default()
+                },
+            ),
+        ] {
+            let block = build_block(&spec);
+            let parsed = parse(View::over_retained(&block)).unwrap();
+            assert!(parsed.tail_unverified, "{name} must set tail_unverified");
+            assert!(parsed.header.is_none(), "{name} must drop header metadata");
+            assert_eq!(parsed.include_path, b"", "{name} must drop include_path");
+            assert_eq!(parsed.consumed, block.len(), "{name} framing length");
+        }
+
+        // Truncated 0xbe prefix framed by general bracket rule sets tail_unverified.
+        let short_be = b"[\x03\x00\x00\x00\xbe\x05a]";
+        let parsed_short = parse(View::over_retained(short_be)).unwrap();
+        assert!(parsed_short.tail_unverified);
+        assert!(parsed_short.header.is_none());
+        assert_eq!(parsed_short.consumed, short_be.len());
+
+        // Non-0xbe block framed by general bracket rule succeeds with no header or loss flag.
         let other = parse(View::over_retained(b"[\x03\x00\x00\x00\x00\x00\x00]")).unwrap();
         assert!(other.header.is_none());
+        assert!(!other.tail_unverified);
         assert_eq!(other.consumed, 9);
 
         assert!(parse(View::over_retained(b"")).is_err());
-        let mut truncated = bad_rev_history;
+        let mut truncated = build_block(&BlockSpec::default());
         truncated.truncate(20);
         assert!(parse(View::over_retained(&truncated)).is_err());
     }
@@ -638,16 +742,10 @@ mod tests {
         // Non-UTF-8 writer bytes and control characters set loss flags.
         let mut latin = build_block(&BlockSpec {
             writer: b"2026-\xe9\x07.00",
-            build: b"SWeModels-34.1",
-            aux: b"",
             flag_0: 0,
-            revision: 51,
             include_path: b"",
-            blob_0_len: 16,
             blob_2_len: 16,
-            config: b"Config-0",
-            history: b"51;",
-            declared_delta: -2,
+            ..BlockSpec::default()
         });
         latin.push(b';');
         let parsed_latin = parse(View::over_retained(&latin)).unwrap();

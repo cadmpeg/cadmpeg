@@ -337,7 +337,7 @@ pub(super) fn decode_poly_polyline(
 
 /// Unpacks one quantized coordinate sample matching HSF 32-bit LE MSB-first packing.
 fn unpack_sample(bytes: &[u8], i: u64, width: u8, bits: u8, bounds: [f32; 2]) -> Option<f32> {
-    let code = read_quantized_code(bytes, i, bits, width == 3)?;
+    let code = read_quantized_code(bytes, i, bits, width)?;
     let [lo, hi] = bounds;
     let value = f32_from_f64(dequantize_code(code, bits, f64::from(lo), f64::from(hi)))?;
     value.is_finite().then_some(value)

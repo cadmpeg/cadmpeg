@@ -155,19 +155,20 @@ pub(super) fn decode_normals(
     }
 }
 
-/// Reads one `bits`-wide (`2..=31`) unsigned code packed MSB-first into
-/// little-endian 32-bit words, or sequential bytes when `byte_packed` is true
-/// and `bits == 8`.
-pub(super) fn read_quantized_code(
-    bytes: &[u8],
-    sample: u64,
-    bits: u8,
-    byte_packed: bool,
-) -> Option<u32> {
+/// Whether quantized samples with `(width, bits)` pack sequentially as raw
+/// bytes instead of MSB-first in little-endian 32-bit words.
+pub(super) const fn is_byte_packed(width: u8, bits: u8) -> bool {
+    width == 3 && bits == 8
+}
+
+/// Reads one `bits`-wide (`2..=31`) unsigned code packed according to
+/// [`is_byte_packed`] for `(width, bits)`: sequential bytes when true, or
+/// MSB-first in little-endian 32-bit words otherwise.
+pub(super) fn read_quantized_code(bytes: &[u8], sample: u64, bits: u8, width: u8) -> Option<u32> {
     if !(NARROWEST_QUANTIZED_BITS..=WIDEST_QUANTIZED_BITS).contains(&bits) {
         return None;
     }
-    if byte_packed && bits == 8 {
+    if is_byte_packed(width, bits) {
         return usize::try_from(sample)
             .ok()
             .and_then(|i| bytes.get(i))
@@ -228,10 +229,9 @@ fn decode_polar_normals(
     }
     let mut out = Vec::with_capacity(count);
     for v in 0..u64::from(vertex_count) {
-        let theta_code =
-            read_quantized_code(values, v * 2, bits, false).ok_or(ShellError::Normals)?;
+        let theta_code = read_quantized_code(values, v * 2, bits, 2).ok_or(ShellError::Normals)?;
         let phi_code =
-            read_quantized_code(values, v * 2 + 1, bits, false).ok_or(ShellError::Normals)?;
+            read_quantized_code(values, v * 2 + 1, bits, 2).ok_or(ShellError::Normals)?;
         let theta = dequantize_code(theta_code, bits, -PI, PI);
         let phi = dequantize_code(phi_code, bits, 0.0, PI);
         let sin_phi = phi.sin();
