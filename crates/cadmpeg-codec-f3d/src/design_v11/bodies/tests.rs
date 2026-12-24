@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ops::body::{
     Retention, ScaleFactors, TransformBodies, TransformMode, TransformStep,
 };
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
-use cadmpeg_ir::design::ops::shared::Locus;
+use cadmpeg_ir::design::ops::shared::{Locus, OffsetJoin};
 use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, Solidify, Targets, Thickness,
     WallSide,
@@ -120,6 +120,23 @@ fn a_one_sided_thicken_states_the_side_of_its_signed_thickness() {
             })
         );
         assert_eq!(thicken.boolean, Some(Boolean::NewBody));
+    }
+}
+
+#[test]
+fn a_thicken_states_the_corner_law_of_its_stored_corner_type() {
+    for (rounded_corners, join) in [
+        (None, None),
+        (Some(false), Some(OffsetJoin::Sharp)),
+        (Some(true), Some(OffsetJoin::Round)),
+    ] {
+        let stated = thicken(Some(DesignThickenOperation {
+            rounded_corners,
+            ..stored_thickness(0.2, false)
+        }))
+        .stated();
+        assert!(stated.complete());
+        assert_eq!(thickened(&stated).join, join);
     }
 }
 

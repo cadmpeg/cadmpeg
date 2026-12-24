@@ -91,6 +91,9 @@ pub(super) fn thicken(
     FeatureOperation::Thicken(Box::new(Thicken {
         faces,
         thickness,
+        join: stored
+            .and_then(|stored| stored.rounded_corners)
+            .map(super::body::offset_join),
         boolean,
         native_options,
         source_settings: NativeOptions::new(),

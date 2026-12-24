@@ -507,8 +507,8 @@ fn rings_of_one_region_selection_nest_among_themselves() {
     // The last ring is a region selection of its own.
     let marks = [mark(0), mark(0), mark(0), mark(0), mark(1)];
     assert_eq!(
-        super::inner_rings(&rings, &marks),
-        Some(vec![false, true, false, false, false])
+        super::inner_rings(&super::ring_nesting(&rings).expect("nesting"), &marks),
+        [false, true, false, false, false]
     );
 }
 
@@ -563,7 +563,10 @@ fn an_inner_loop_belongs_to_the_innermost_region_even_when_selected_later() {
         square(5.0),
     ];
     assert_eq!(
-        super::nest_marked(&rings, &[false, true, false]),
+        super::nest_marked(
+            &super::ring_nesting(&rings).expect("nesting"),
+            &[false, true, false]
+        ),
         Some(vec![(0, vec![2]), (2, vec![1])])
     );
 }
@@ -580,8 +583,9 @@ fn a_disjoint_inner_loop_requires_unmarked_containment() {
             radius: 1.0,
         }],
     ];
-    assert_eq!(super::nest_marked(&rings, &[false, true]), None);
-    assert_eq!(super::nest(&rings), Some(vec![(0, vec![]), (1, vec![])]));
+    let nesting = super::ring_nesting(&rings).expect("nesting");
+    assert_eq!(super::nest_marked(&nesting, &[false, true]), None);
+    assert!(nesting.alternating().eq([(0, &[][..]), (1, &[][..])]));
 }
 
 #[test]

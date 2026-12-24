@@ -180,6 +180,7 @@ fn feature_operation(
         Operation::ThickSurface => FeatureOperation::Thicken(Box::new(Thicken {
             faces: unread(place),
             thickness: None,
+            join: None,
             boolean: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),

@@ -773,3 +773,50 @@ fn a_bodyless_note_counts_the_rolled_back_scopes() {
     assert!(!message.contains("complete geometry"));
     assert!(message.contains("3 parameter scope(s) store the rolled-back flag"));
 }
+
+#[test]
+fn only_a_pair_or_a_member_of_the_current_model_leaves_the_body_set_open() {
+    use crate::records::bodies::{DesignBodyMember, DesignBodyMemberWire};
+    let binding = |entity: u64, history_only: bool| {
+        let mut binding = crate::test_support::body_map_fixture::resolved_body_binding(
+            "Design/BulkStream.dat",
+            1000 + entity * 16,
+            entity,
+            "BREP.body.smbh",
+            "f3d:brep/body.smbh/brep:entity#1",
+        );
+        if history_only {
+            binding.body = None;
+        }
+        binding.history_only = history_only;
+        binding
+    };
+    let member = |stream: &str, entity: u64| {
+        DesignBodyMember::try_from(DesignBodyMemberWire {
+            id: format!("{stream}:design-body-member#{entity}"),
+            byte_offset: entity,
+            entity_suffix: entity,
+            flags: 0,
+        })
+        .unwrap()
+    };
+    let past = binding(338, true);
+    let current = binding(340, false);
+    let stream = crate::ids::native_stream(past.id()).unwrap().to_owned();
+    let of_past = member(&stream, 338);
+    let unpaired = member(&stream, 339);
+    let elsewhere = member("f3d:Other/BulkStream.dat", 338);
+    for (bindings, members, open) in [
+        (vec![], vec![], false),
+        (vec![past.clone()], vec![of_past.clone()], false),
+        (vec![past.clone()], vec![of_past, unpaired.clone()], true),
+        (vec![past.clone()], vec![elsewhere], true),
+        (vec![past, current], vec![], true),
+        (vec![], vec![unpaired], true),
+    ] {
+        assert_eq!(
+            super::super::declares_current_body(&bindings, &members),
+            open
+        );
+    }
+}

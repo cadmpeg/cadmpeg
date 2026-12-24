@@ -109,7 +109,7 @@ fn invalid_entity_parameters_report_projection_losses() {
     }
 }
 
-fn curve_entry(sequence: u32) -> crate::directory::DirectoryEntry {
+pub(super) fn curve_entry(sequence: u32) -> crate::directory::DirectoryEntry {
     crate::directory::DirectoryEntry {
         source_offset: u64::from(sequence) * 80,
         label: *b"CURVE   ",
