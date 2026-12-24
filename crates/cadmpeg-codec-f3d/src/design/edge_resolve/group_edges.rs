@@ -304,6 +304,7 @@ pub(crate) fn resolve<'a>(
                         sources.identities,
                         previous,
                         ctx,
+                        losses,
                     )?;
                     let edges =
                         super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
@@ -614,9 +615,15 @@ pub(crate) fn bind(
                     ));
                 }
                 let member_order_assumed = assumed.is_some();
+                let assigned = if whole || has_member_conflict || is_treatment {
+                    None
+                } else {
+                    assigned_member_slots(group, &members, slots, unresolved, operands)
+                };
                 let member_slots = peeled
                     .or(bound)
                     .or(assumed)
+                    .or(assigned)
                     .unwrap_or_else(|| member_slots(&members, slots, whole));
                 let member_evidence =
                     member_evidence(group, *state_id, &member_slots, whole, operands, identities);
@@ -870,6 +877,45 @@ fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Opti
         .iter()
         .map(|own| own.filter(|slot| slots.contains(slot)))
         .collect()
+}
+
+/// The selected edge of each member of a set that leaves the `unresolved`
+/// operands out. The members that state no edge alone and are not left out take
+/// the edges that no member states, in member order, when there are as many.
+fn assigned_member_slots(
+    group: &DesignConstructionOperandGroup,
+    members: &[Option<i64>],
+    slots: &[i64],
+    unresolved: &[String],
+    operands: &OperandIndex<'_>,
+) -> Option<Vec<Option<i64>>> {
+    let open = group
+        .members()
+        .iter()
+        .zip(members)
+        .map(|(member, own)| {
+            own.is_none()
+                && find_group_operand(group, member.value, operands)
+                    .is_none_or(|operand| !unresolved.contains(&operand.id))
+        })
+        .collect::<Vec<_>>();
+    let unstated = slots
+        .iter()
+        .copied()
+        .filter(|slot| !members.contains(&Some(*slot)))
+        .collect::<Vec<_>>();
+    if unstated.is_empty() || unstated.len() != open.iter().filter(|open| **open).count() {
+        return None;
+    }
+    let mut unstated = unstated.into_iter();
+    let assigned = members.iter().zip(open).map(|(own, open)| {
+        if open {
+            unstated.next()
+        } else {
+            own.filter(|slot| slots.contains(slot))
+        }
+    });
+    Some(assigned.collect())
 }
 
 /// The edges that no member states, when they are as many as the members that
