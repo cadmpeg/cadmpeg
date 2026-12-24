@@ -27,7 +27,8 @@ serde_json.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
-cadmpeg-measure.workspace = true
+cadmpeg-test-features.workspace = true
+cadmpeg-measure = { workspace = true, features = ["test-support"] }
 # Test-only golden harness and round-trip helpers.
 cadmpeg-test-support = { workspace = true }
 
