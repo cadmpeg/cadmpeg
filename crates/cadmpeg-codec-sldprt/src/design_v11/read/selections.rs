@@ -483,6 +483,31 @@ impl Read<'_> {
         lanes.find_map(|lane| exact.draft(&lane.id, feature))
     }
 
+    /// The closing words of the object of the surface feature `record`.
+    pub(in crate::design_v11) fn surface_words(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.surface_words(&lane.id, &(start..end))
+    }
+
+    /// The boxes of the pieces that the object of `record` holds after its
+    /// lists of references, in stream order.
+    pub(in crate::design_v11) fn kept_pieces(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let Some(from) = self.reference_lists(record).last().map(|list| list.at) else {
+            return &[];
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        self.object_span(record).map_or(&[], |(lane, _, end)| {
+            exact.piece_boxes(&lane.id, &(from..end))
+        })
+    }
+
     pub(in crate::design_v11) fn walked_bodies(
         &self,
         record: &records::Feature,
