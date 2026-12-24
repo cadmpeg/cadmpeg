@@ -13,7 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::edge_range::canonical_periodic_range;
+use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -3981,7 +3981,8 @@ fn orient_edge_range_for_geometry_with_budget(
             if !(0.0..=std::f64::consts::TAU + EPS_CONIC_FULL_TURN_SWEEP).contains(&sweep) {
                 return Ok(None);
             }
-            match canonical_periodic_range(range, IncreasingParameterInterval::TURN, 0.0) {
+            let turn = IncreasingParameterInterval::TURN;
+            match canonical_periodic_range(range, turn, seam_allowance(turn)) {
                 Some(range) => range,
                 None => return Ok(None),
             }

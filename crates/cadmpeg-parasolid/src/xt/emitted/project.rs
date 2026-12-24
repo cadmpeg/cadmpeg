@@ -36,7 +36,7 @@ use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
-use cadmpeg_ir::eval::edge_range::{conic_angle_within, is_full_turn};
+use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::pcurve::{image::CurveImage, PcurveGeometry};
@@ -283,7 +283,6 @@ pub(crate) fn conic_edge_range(
     allowances: [f64; 2],
     closed: bool,
 ) -> Option<([f64; 2], bool)> {
-    let tau = std::f64::consts::TAU;
     let CurveGeometry::Solved(conic) = geometry else {
         return None;
     };
@@ -291,29 +290,17 @@ pub(crate) fn conic_edge_range(
         conic_angle_within(conic, start, allowances[0])?,
         conic_angle_within(conic, end, allowances[1])?,
     );
-    if closed {
-        return Some(([start_angle, start_angle + tau], marker_reversed));
-    }
-    if start.distance(end) <= LINEAR_RESOLUTION_MM {
+    if !closed && (start.distance(end) <= LINEAR_RESOLUTION_MM || start_angle == end_angle) {
         return None;
     }
-    Some(if marker_reversed {
-        (
-            [
-                end_angle,
-                end_angle + (start_angle - end_angle).rem_euclid(tau),
-            ],
-            true,
-        )
+    let ends = if closed {
+        [start_angle; 2]
+    } else if marker_reversed {
+        [end_angle, start_angle]
     } else {
-        (
-            [
-                start_angle,
-                start_angle + (end_angle - start_angle).rem_euclid(tau),
-            ],
-            false,
-        )
-    })
+        [start_angle, end_angle]
+    };
+    Some((forward_arc(ends)?, marker_reversed))
 }
 
 /// The range of an edge on a polynomial NURBS carrier from the nearest curve
@@ -885,7 +872,6 @@ pub(crate) fn phase_full_turn_edge_ranges(
     curves: &[Curve],
     edges: &[Edge],
 ) -> FullTurnRanges {
-    let tau = std::f64::consts::TAU;
     let vertex_points = vertices
         .iter()
         .map(|vertex| {
@@ -921,21 +907,21 @@ pub(crate) fn phase_full_turn_edge_ranges(
         ) else {
             continue;
         };
-        let Some(phase) = points
+        let Some(range) = points
             .get(point)
             .and_then(|point| conic_angle_within(geometry, *point, bound))
+            .and_then(|phase| forward_arc([phase; 2]))
         else {
             continue;
         };
         if stated.is_some_and(|[start, end]| {
-            (phase - start.min(end)).abs() <= PERIODIC_FULL_TURN_TOLERANCE
+            (range[0] - start.min(end)).abs() <= PERIODIC_FULL_TURN_TOLERANCE
         }) {
             continue;
         }
-        if let Ok(carrier) = cadmpeg_ir::topology::EdgeCarrier::new(
-            Some(curve_id.clone()),
-            Some([phase, phase + tau]),
-        ) {
+        if let Ok(carrier) =
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some(range))
+        {
             ranges.moved.push((edge.id.clone(), carrier));
             ranges.derived.push(edge.id.clone());
         }
@@ -1608,12 +1594,12 @@ pub(crate) fn meridian_interval(
     vertex_angles: Option<[f64; 2]>,
     closed: bool,
 ) -> Option<[f64; 2]> {
-    let tau = std::f64::consts::TAU;
     range.or_else(|| {
         let [start, end] = vertex_angles?;
-        let sweep = (end - start).rem_euclid(tau);
-        let sweep = if sweep == 0.0 && closed { tau } else { sweep };
-        Some([start, start + sweep])
+        if start == end && !closed {
+            return vertex_angles;
+        }
+        forward_arc([start, end])
     })
 }
 

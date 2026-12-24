@@ -10,7 +10,9 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::edge_range::{conic_angle, forward_range, model_curve_period, whole_range};
+use cadmpeg_ir::eval::edge_range::{
+    conic_angle, forward_range, model_curve_period, seam_allowance, whole_range,
+};
 use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
@@ -299,7 +301,7 @@ impl Sampler<'_, '_> {
             parameter(end, "end")?
         };
         Ok(period
-            .and_then(|period| forward_range([first, last], period, 0.0))
+            .and_then(|period| forward_range([first, last], period, seam_allowance(period)))
             .unwrap_or([first, last]))
     }
 

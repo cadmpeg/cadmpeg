@@ -3,7 +3,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{
     arc_runs_forward, bounded_domain, canonical_conic_range, canonical_periodic_range, conic_angle,
-    conic_angle_within, forward_range, snap_to_domain, vertex_parameters,
+    conic_angle_within, forward_arc, forward_range, seam_allowance, snap_to_domain,
+    vertex_parameters,
 };
 use crate::geometry::analytic::{CircleCurve, EllipseCurve};
 use crate::geometry::nurbs::NurbsCurve;
@@ -70,6 +71,27 @@ fn a_start_within_the_seam_is_the_lower_end() {
 
     assert_eq!(forward_range([below, 1.0], TURN, 1.0e-9), Some([0.0, 1.0]));
     assert_eq!(forward_range([below; 2], TURN, 1.0e-9), Some([0.0, TAU]));
+}
+
+#[test]
+fn an_arc_starts_at_zero_on_either_side_of_the_seam() {
+    for start in [-1.0e-15, 0.0, 1.0e-15] {
+        let [first, last] = forward_arc([start, 1.0]).expect("range");
+        assert!(first.abs() < EPS_PARAMETER && (last - 1.0).abs() < EPS_PARAMETER);
+        let [first, last] = forward_arc([start; 2]).expect("range");
+        assert!(first.abs() < EPS_PARAMETER && (last - TAU).abs() < EPS_PARAMETER);
+    }
+    let [first, _] = forward_arc([-1.0e-6, 1.0]).expect("range");
+    assert!((first - (TAU - 1.0e-6)).abs() < EPS_PARAMETER);
+}
+
+#[test]
+fn the_seam_allowance_is_the_same_part_of_every_period() {
+    let period = IncreasingParameterInterval::new([-1.0, 3.0]).expect("increasing");
+    let ratio = seam_allowance(period) / seam_allowance(TURN);
+    assert!((ratio - 4.0 / TAU).abs() < EPS_PARAMETER);
+    let widest = IncreasingParameterInterval::new([-f64::MAX, f64::MAX]).expect("increasing");
+    assert!(seam_allowance(widest).is_finite());
 }
 
 #[test]
