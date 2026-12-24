@@ -1394,9 +1394,9 @@ bytes of the identifier give the geometry class:
 | `74 0C 54 25 15 3A` | straight edge | `u8` `3`, `f64` start point (3), `f64` unit direction (3), `f64` `0`, `f64` length |
 | `76 E3 FE 7C 16 3A` | planar face | `u8` `14`, `f64` point (3), `f64` unit normal (3), `f64` unit vector (3) |
 | `72 C7 D4 1D 15 3A` | vertex | `f64` point (3) |
-| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
+| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `u32` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
-| `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+| `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` start angle, `f64` end angle |
 | `2E 54 C8 71 16 3A` | spline edge | the spline edge record, which starts with `u8` `27` |
 | `A0 09 1D 96 16 3A` | face with another surface | `u8` `24`, then for a spline surface the spline record |
 
@@ -1471,12 +1471,30 @@ zero-based index of the record, and the feature charges
 
 The fields at record offsets 1, 25 and 49 have the same positions as
 the center, normal and radius vector of the arc record in §15.6. The arc
-end angle is at record offset 89. These offsets are relative to the kind byte.
+start angle is at record offset 81 and the arc end angle is at record
+offset 89. A circular edge record holds 85 bytes and ends with a `u32` `0`
+at record offset 81; bytes from offset 85 onward do not belong to the
+record. These offsets are relative to the kind byte.
 
 The start vector of a circle or an arc is perpendicular to the axis, and its
 length is the radius. The point of the arc at angle `t` is the center plus the
 start vector turned by `t` radians about the axis in the right-handed sense.
-The arc starts at `t` = `0` and ends at the end angle.
+The arc starts at the start angle and ends at the end angle.
+
+Before the first geometry record, an edge proxy can store one edge moniker
+record for each selected edge, in the same order as its geometry records. An
+edge moniker record starts with `02 93 42 02`, a `u32`, `0xFFFFFFFF`, `0x02`,
+and a `u32` GUID count `g`, followed by `g` 16-byte little-endian GUIDs. Two
+adjacent-face lists follow; each is a `u32` pair count `m` followed by `m`
+pairs of `(u32 guid_index, u32 face_index)` with `guid_index < g`. Each GUID
+resolves through the body's `MONIKER/GUID_TABLE_ATTRIB` attribute in the
+Parasolid partition, and each `(guid_index, face_index)` pair matches the
+`MONIKER/MONIKER_DATA_ATTRIB` attributes on the adjacent faces. When every
+moniker record in the header uses tag `0x42` and the moniker count equals the
+geometry record count, the decoder keeps each record's bytes in the pick's
+native name. Moniker records that use another tag (such as `0x46` or `0x47`),
+or whose count differs from the geometry record count, leave the native name
+unset.
 
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.

@@ -494,3 +494,130 @@ fn a_chain_of_a_line_and_two_spline_edges_is_three_picks() {
         assert!((pair[0][1].get().x - pair[1][0].get().x).abs() < EPS_MM);
     }
 }
+
+#[test]
+fn circular_edge_ends_at_offset_85_and_ignores_following_bytes() {
+    let mut bytes = analytic(15);
+    bytes[97..101].copy_from_slice(&0_u32.to_le_bytes());
+    bytes[101..105].copy_from_slice(&0x92da_6666_u32.to_le_bytes());
+    let witness = super::edge_witness(&bytes, 16).unwrap();
+    assert!(
+        matches!(&witness.curves[..], [cadmpeg_ir::geometry::InlineCurve::Circle(circle)] if (circle.radius().get() - 5.0).abs() < EPS_MM)
+    );
+    assert!(witness.endpoints.is_none());
+    bytes[97..101].copy_from_slice(&1_u32.to_le_bytes());
+    assert!(super::edge_witness(&bytes, 16).is_none());
+}
+
+#[test]
+fn arc_uses_its_stored_start_angle_and_supports_wrap_around() {
+    let mut bytes = analytic(16);
+    bytes[97..105].copy_from_slice(&std::f64::consts::FRAC_PI_2.to_le_bytes());
+    bytes[105..113].copy_from_slice(&std::f64::consts::PI.to_le_bytes());
+    let witness = super::edge_witness(&bytes, 16).unwrap();
+    let [start, end] = witness.endpoints.unwrap();
+    assert!((start.get().x - 10.0).abs() < EPS_MM);
+    assert!((start.get().y - 25.0).abs() < EPS_MM);
+    assert!((end.get().x - 5.0).abs() < EPS_MM);
+    assert!((end.get().y - 20.0).abs() < EPS_MM);
+
+    bytes[97..105].copy_from_slice(&(3.0 * std::f64::consts::FRAC_PI_2).to_le_bytes());
+    bytes[105..113].copy_from_slice(&0.0_f64.to_le_bytes());
+    let [start, end] = super::edge_witness(&bytes, 16).unwrap().endpoints.unwrap();
+    assert!((start.get().x - 10.0).abs() < EPS_MM);
+    assert!((start.get().y - 15.0).abs() < EPS_MM);
+    assert!((end.get().x - 15.0).abs() < EPS_MM);
+    assert!((end.get().y - 20.0).abs() < EPS_MM);
+
+    for bad in [f64::NAN, f64::INFINITY] {
+        bytes[97..105].copy_from_slice(&bad.to_le_bytes());
+        assert!(super::edge_witness(&bytes, 16).is_none());
+    }
+}
+
+fn edge_moniker(
+    tag: u8,
+    guids: &[[u8; 16]],
+    side0: &[(u32, u32)],
+    side1: &[(u32, u32)],
+) -> Vec<u8> {
+    let mut out = vec![0x02, 0x93, tag, 0x02];
+    out.extend(1_u32.to_le_bytes());
+    out.extend([0xff; 4]);
+    out.push(0x02);
+    out.extend(u32::try_from(guids.len()).unwrap().to_le_bytes());
+    for guid in guids {
+        out.extend(guid);
+    }
+    for side in [side0, side1] {
+        out.extend(u32::try_from(side.len()).unwrap().to_le_bytes());
+        for &(gi, fi) in side {
+            out.extend(gi.to_le_bytes());
+            out.extend(fi.to_le_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn edge_picks_preserve_matching_monikers_verbatim() {
+    let g0 = [0x11_u8; 16];
+    let g1 = [0x22_u8; 16];
+    let m0 = edge_moniker(0x42, &[g0, g1], &[(0, 2), (1, 0)], &[(0, 1)]);
+    let m1 = edge_moniker(0x42, &[g0], &[(0, 3)], &[(0, 4)]);
+    let mut bytes = vec![0_u8; 20];
+    bytes.extend(&m0);
+    bytes.extend(&[0xaa, 0xbb]);
+    bytes.extend(&m1);
+    bytes.extend(&proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..]);
+    bytes.extend(&proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..]);
+    let (picks, read) = picks_of(&bytes);
+    assert!(read);
+    assert_eq!(picks.len(), 2);
+    let stored: Vec<_> = picks
+        .iter()
+        .map(|pick| match &pick.native.as_ref().unwrap().value {
+            cadmpeg_ir::design::names::NativeNameValue::Bytes(raw) => raw.0.clone(),
+            other => panic!("expected bytes, found {other:?}"),
+        })
+        .collect();
+    assert_eq!(stored, vec![m0, m1]);
+}
+
+#[test]
+fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
+    let g0 = [0x33_u8; 16];
+    let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
+    let m_compound = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    let m_bad_guid = edge_moniker(0x42, &[g0], &[(1, 1)], &[(0, 2)]);
+    let m_empty_side = edge_moniker(0x42, &[g0], &[], &[(0, 2)]);
+    let geom_two = [
+        proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec(),
+        proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..].to_vec(),
+    ]
+    .concat();
+    for header in [
+        m0.clone(),
+        [m0.clone(), m_compound].concat(),
+        [m0.clone(), m_bad_guid].concat(),
+        [m0, m_empty_side].concat(),
+    ] {
+        let bytes = [header, geom_two.clone()].concat();
+        let (picks, read) = picks_of(&bytes);
+        assert!(read);
+        assert_eq!(picks.len(), 2);
+        assert!(picks.iter().all(|pick| pick.native.is_none()));
+    }
+}
+
+#[test]
+fn repeated_edge_records_with_identical_monikers_emit_one_pick() {
+    let g0 = [0x44_u8; 16];
+    let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
+    let geom = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
+    let bytes = [m0.clone(), m0, geom.clone(), geom].concat();
+    let (picks, read) = picks_of(&bytes);
+    assert!(read);
+    assert_eq!(picks.len(), 1);
+    assert!(picks[0].native.is_some());
+}
