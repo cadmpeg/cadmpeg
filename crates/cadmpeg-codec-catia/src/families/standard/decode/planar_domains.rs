@@ -11,7 +11,8 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{FaceLoops, Sense};
+use cadmpeg_ir::topology::reversal::reverse_uses;
+use cadmpeg_ir::topology::{FaceLoops, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 
 const CURVED_EDGE_SUBDIVISIONS: u32 = 16;
@@ -209,58 +210,37 @@ pub(super) fn repair(
     else {
         return Ok(0);
     };
-    let mut ring_plans = Vec::new();
+    let unstated = |image: &PcurveUse| {
+        pcurves
+            .get(&image.pcurve)
+            .and_then(|curve| curve.parameter_range())
+            .and_then(|range| DirectedParameterRange::new(range.get()).ok())
+            .map(Some)
+            .ok_or(())
+    };
+    let mut boundary_plans = Vec::new();
     let mut coedge_plans = Vec::new();
-    for (index, boundary) in ir.geometry.loops.iter().enumerate() {
+    for (index, loop_) in ir.geometry.loops.iter().enumerate() {
         if !flips[index] {
             continue;
         }
-        let ids = boundary.coedges();
-        if ids.is_empty() {
+        if loop_.coedges().is_empty() {
             return Ok(0);
         }
-        let mut order = ids.to_vec();
-        order.reverse();
-        let next: HashMap<_, _> = ids
-            .iter()
-            .zip(ids.iter().cycle().skip(1))
-            .take(ids.len())
-            .collect();
-        let mut vertices = boundary.anchored_vertex_uses().to_vec();
-        for vertex in &mut vertices {
-            let Some(after) = next.get(&vertex.after) else {
-                return Ok(0);
-            };
-            vertex.after = (*after).clone();
-        }
-        let positions: HashMap<_, _> = order.iter().enumerate().map(|(i, id)| (id, i)).collect();
-        vertices.sort_by_key(|vertex| positions[&vertex.after]);
-        for id in &order {
+        for id in loop_.coedges() {
             let index = coedges[id];
             let coedge = &ir.geometry.coedges[index];
-            if coedge.use_curve.is_some() {
-                return Ok(0);
-            }
             let mut images = coedge.pcurves.clone();
-            for image in &mut images {
-                let range = match image.parameter_range {
-                    Some(range) => range.endpoints(),
-                    None => match pcurves
-                        .get(&image.pcurve)
-                        .and_then(|curve| curve.parameter_range())
-                    {
-                        Some(range) => range.get(),
-                        None => return Ok(0),
-                    },
-                };
-                image.parameter_range = Some(
-                    DirectedParameterRange::new([range[1], range[0]])
-                        .map_err(CodecError::malformed)?,
-                );
+            if coedge.use_curve.is_some() || reverse_uses(&mut images, unstated).is_err() {
+                return Ok(0);
             }
             coedge_plans.push((index, images));
         }
-        ring_plans.push((index, order, vertices));
+        let mut boundary = loop_.boundary.clone();
+        if boundary.reverse(unstated).is_err() {
+            return Ok(0);
+        }
+        boundary_plans.push((index, boundary));
     }
     let changed = roles
         .iter()
@@ -268,17 +248,11 @@ pub(super) fn repair(
         .count();
     for (index, images) in coedge_plans {
         let coedge = &mut ir.geometry.coedges[index];
-        coedge.sense = if coedge.sense == Sense::Forward {
-            Sense::Reversed
-        } else {
-            Sense::Forward
-        };
+        coedge.sense = coedge.sense.reversed();
         coedge.pcurves = images;
     }
-    for (index, order, vertices) in ring_plans {
-        ir.geometry.loops[index]
-            .replace_ring(order, vertices)
-            .map_err(CodecError::malformed)?;
+    for (index, boundary) in boundary_plans {
+        ir.geometry.loops[index].boundary = boundary;
     }
     for (index, role) in roles {
         ir.geometry.faces[index].loops = role;

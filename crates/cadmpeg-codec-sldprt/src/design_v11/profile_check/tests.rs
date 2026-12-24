@@ -425,7 +425,7 @@ fn chains(curves: &[(&str, PlanarCurve)]) -> Option<Vec<Vec<String>>> {
         .collect::<Vec<_>>();
     let curves = map(&ids);
     let arrangement = arrange(&sketch(), &curves, |_| false).expect("an arrangement");
-    whole_chains(&arrangement, &curves).map(|chains| {
+    whole_chains(&arrangement).map(|chains| {
         chains
             .iter()
             .map(|chain| {

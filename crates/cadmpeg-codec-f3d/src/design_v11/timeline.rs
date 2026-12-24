@@ -661,7 +661,7 @@ impl<'a> ItemTypes<'a> {
 
 /// The feature of an unresolved item: its stream and record index, the
 /// stream length-prefixed.
-fn item_feature_id(stream: &str, record: u64) -> FeatureId {
+pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
     let (namespace, stream) = crate::ids::derived(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
@@ -677,7 +677,7 @@ fn item_feature_id(stream: &str, record: u64) -> FeatureId {
 }
 
 /// The container of the timeline record `native`.
-fn container_id(native: &str) -> ContainerId {
+pub(super) fn container_id(native: &str) -> ContainerId {
     let (namespace, native) = crate::ids::derived(
         native,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline"),

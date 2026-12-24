@@ -755,20 +755,17 @@ fn flange_edge_data(reader: &mut Reader<'_>) -> Res<bool> {
     {
         return Ok(false);
     }
-    let snapshot = reader.snapshot();
-    reader.skip(edge_lead::LEN);
-    for _ in 0..count {
-        if reader.ptr(Some(&[FLANGE_EDGE_CLASS])).is_err() {
-            reader.restore(snapshot);
-            return Ok(false);
+    let edges = reader.attempt(|reader| {
+        reader.skip(edge_lead::LEN);
+        for _ in 0..count {
+            reader.ptr(Some(&[FLANGE_EDGE_CLASS]))?;
         }
-    }
-    if display_object_within(reader, reader.p)? {
-        Ok(true)
-    } else {
-        reader.restore(snapshot);
-        Ok(false)
-    }
+        if !display_object_within(reader, reader.p)? {
+            return Err(bad("flange edge list: no display object"));
+        }
+        Ok(())
+    })?;
+    Ok(edges.is_ok())
 }
 
 /// `moMultiEdgeFlangeDataPerEdge_c`: a u16 back-reference, a `moCompEdge_c` object, 66 zero bytes, a
@@ -896,15 +893,17 @@ pub(crate) fn break_corner(reader: &mut Reader<'_>) -> Res<V> {
         .ok_or_else(|| bad("break corner: no next object"))?;
     let mut objects = Vec::new();
     while reader.p < end && isclass(reader, reader.p, BREAK_CORNER_CLASSES)? {
-        let snapshot = reader.snapshot();
-        match reader.ptr(Some(BREAK_CORNER_CLASSES)) {
-            Ok(object) if reader.p <= end => objects.push(object),
-            Err(error @ (Stop::Refused(_) | Stop::DepthLimit)) => return Err(error),
-            _ => {
-                reader.restore(snapshot);
-                break;
+        let object = reader.attempt(|reader| {
+            let object = reader.ptr(Some(BREAK_CORNER_CLASSES))?;
+            if reader.p > end {
+                return Err(bad("break corner: object past the next object"));
             }
-        }
+            Ok(object)
+        })?;
+        let Ok(object) = object else {
+            break;
+        };
+        objects.push(object);
     }
     let complete = reader.p == end;
     reader.jump(end)?;
@@ -1287,6 +1286,7 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
+use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, WalkedThread,
     WalkedThreadEnd, V,
@@ -1937,10 +1937,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         }
         reader.p = kind + length;
         let supports = if class == "moDetailCabinet_c" {
-            let snapshot = reader.snapshot();
-            let valid = cabinettail(reader, V::None).is_ok();
-            reader.restore(snapshot);
-            valid
+            reader.look_ahead(|reader| cabinettail(reader, V::None).is_ok())
         } else {
             objat(reader, reader.p)
                 || ownnext(reader, class)
@@ -2301,31 +2298,8 @@ pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     let Ok(w) = r.pu16(q) else {
         return false;
     };
-    (w == 0xffff
-        && ((r.eq(q + 2, &[1, 0]) && declaration_name_at(r, q)) || schema_zero_declaration(r, q)))
-        || r.tagged_class_at(q).is_some()
-}
-
-/// Whether the declaration at `q` carries a class name: a name length from two to
-/// [`DECLARATION_NAME_MAX`] and that many letters, digits and `_`.
-fn declaration_name_at(r: &Reader<'_>, q: usize) -> bool {
-    let Ok(len) = r.pu16(q + 4) else {
-        return false;
-    };
-    let len = usize::from(len);
-    let name = r.slice(q + 6, len);
-    (2..=DECLARATION_NAME_MAX).contains(&len)
-        && name.len() == len
-        && name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-/// The longest class name a schema-0 declaration carries.
-const DECLARATION_NAME_MAX: usize = 64;
-
-/// Whether a class declaration with schema `0` stands at `q`: `ff ff`,
-/// u16 `0`, a name length and a class name of letters, digits and `_`.
-fn schema_zero_declaration(r: &Reader<'_>, q: usize) -> bool {
-    r.eq(q + 2, &[0, 0]) && declaration_name_at(r, q)
+    let declared = |found: Declaration<'_>| found.schema <= 1 && found.is_distinct();
+    (w == 0xffff && declaration_at(r.b, q).is_some_and(declared)) || r.tagged_class_at(q).is_some()
 }
 
 /// The f64 values of a cone reference's geometry: one more than a cylinder's.
@@ -2774,19 +2748,6 @@ pub(crate) fn weldment(r: &mut Reader<'_>) -> Res<V> {
     }
     r.p = end;
     Ok(n)
-}
-
-/// `moWeldmentFeature_c` in the walk: the own bytes of [`weldment`], or the
-/// block of [`framedfeature`] up to the next named object.
-pub(crate) fn weldmentfeature(r: &mut Reader<'_>) -> Res<V> {
-    let snapshot = r.snapshot();
-    match weldment(r) {
-        Ok(n) => Ok(n),
-        Err(_) => {
-            r.restore(snapshot);
-            framedfeature(r)
-        }
-    }
 }
 
 /// `moSolidBodyFolder_c`.
@@ -3445,8 +3406,7 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
     {
         return Ok(false);
     }
-    let snapshot = r.snapshot();
-    let result = (|| -> Res<()> {
+    let chains = r.attempt(|r| {
         r.u32()?;
         r.u32()?;
         for _ in 0..count {
@@ -3457,23 +3417,15 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
         if isclass(r, r.p, &["moSketchChain_c"])? {
             return Err(bad("profile chain count"));
         }
-        sketch::sktail(r)?;
-        Ok(())
-    })();
-    match result {
-        Ok(()) => {
-            r.layout_assumptions.push(
-                "referenced sketch: assume the equal leading words count the following sketch chains"
-                    .to_owned(),
-            );
-            Ok(true)
-        }
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            r.restore(snapshot);
-            Ok(false)
-        }
+        sketch::sktail(r)
+    })?;
+    if chains.is_ok() {
+        r.layout_assumptions.push(
+            "referenced sketch: assume the equal leading words count the following sketch chains"
+                .to_owned(),
+        );
     }
+    Ok(chains.is_ok())
 }
 
 /// The bytes of a feature dimension placement's repeated value block: u32 `1`, u32 `1` and an f64.
@@ -7215,16 +7167,13 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
         // object.
         r.p = q;
         loop {
-            let snapshot = r.snapshot();
-            let count = r.u16()?;
-            let mut list = Vec::new();
-            if (0..count)
-                .try_for_each(|_| r.ptr(None).map(|p| list.push(p)))
-                .is_err()
-            {
-                r.restore(snapshot);
+            let list = r.attempt(|r| {
+                let count = r.u16()?;
+                (0..count).map(|_| r.ptr(None)).collect::<Res<Vec<_>>>()
+            })?;
+            let Ok(list) = list else {
                 break;
-            }
+            };
             parts.extend(list);
             if !(r
                 .pu16(r.p)
@@ -8109,14 +8058,16 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     } else {
         Some(hole_data::read_header(reader)?)
     };
-    reader.cstring()?;
-    reader.cstring()?;
+    // The names, the words and the designation that
+    // [`crate::resolved_features::holes::catalog`] reads.
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
     reader.u32()?;
     reader.u32()?;
     reader.u32()?;
-    let std = reader.cstring()?;
-    let ftype = reader.cstring()?;
-    let size = reader.cstring()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
     f64s(reader, 5)?;
     reader.cstring()?;
     reader.u32()?;
@@ -8142,9 +8093,6 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     };
     Ok(V::map([
         ("n", count_),
-        ("standard", V::from(std)),
-        ("type", V::from(ftype)),
-        ("size", V::from(size)),
         ("description", V::from(desc)),
         (
             "depth",
@@ -8254,12 +8202,12 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
         reader.jump(end)?;
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
-    let snapshot = reader.snapshot();
     let framed = dims.len();
-    if framed_tail(reader, &mut dims, "bend tail: no next object").is_ok() {
+    let tail =
+        reader.attempt(|reader| framed_tail(reader, &mut dims, "bend tail: no next object"))?;
+    if tail.is_ok() {
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
-    reader.restore(snapshot);
     dims.truncate(framed);
     if let Some(end) = named_object_within(reader, reader.p, BEND_WINDOW, false)? {
         reader.jump(end)?;
@@ -8772,10 +8720,8 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
         }) {
             return Ok(Some(j));
         }
-        if w == 0xffff
-            && (r.eq(j + 2, &[1, 0]) || schema_zero_declaration(r, j))
-            && declared_rule(r, j)?
-        {
+        let schema_zero = || declaration_at(r.b, j).is_some_and(|found| found.schema == 0);
+        if w == 0xffff && (r.eq(j + 2, &[1, 0]) || schema_zero()) && declared_rule(r, j)? {
             return Ok(Some(j));
         }
         j += 1;
@@ -8939,17 +8885,11 @@ fn long_tag_at(r: &Reader<'_>, at: usize) -> bool {
 
 /// The start of a class declaration whose name ends at `end`.
 fn declaration_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
-    (DECLARED_NAME_MIN..=DECLARED_NAME_MAX).find_map(|len| {
-        let at = end.checked_sub(len + 6)?;
-        (reader.eq(at, &[0xff, 0xff, 1, 0]) && reader.pu16(at + 4).ok() == u16::try_from(len).ok())
-            .then_some(at)
+    (1..=LONGEST_NAME).find_map(|len| {
+        let found = declaration_at(reader.b, end.checked_sub(len + 6)?)?;
+        (found.schema == 1 && found.is_distinct() && found.body() == end).then_some(found.offset)
     })
 }
-
-/// The shortest class name a declaration carries.
-const DECLARED_NAME_MIN: usize = 3;
-/// The longest class name a declaration carries.
-const DECLARED_NAME_MAX: usize = 64;
 
 /// The next object within `FLAG_RUN_REACH` bytes when every byte before it
 /// is zero or a flag byte `1`, with at most `FLAG_RUN_FLAGS` flags.

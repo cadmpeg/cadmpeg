@@ -11,9 +11,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::{PI, TAU};
 
-use super::{
-    distance, Arrangement, Bounds, Curve, Projected, EPS_RING_GAP_MM, EPS_USE_END_MM, UNREAD_CURVE,
-};
+use super::{distance, Arrangement, Bounds, Curve, Nearness, Projected, UNREAD_CURVE};
 use crate::design::ids::SketchEntityId;
 use crate::design::ops::sketch::{Sketch, SketchLoop};
 use crate::design::options::{LoopNesting, ProfileRef};
@@ -60,10 +58,20 @@ pub struct Face {
     pub open: BTreeSet<SketchEntityId>,
 }
 
+/// A closed loop of whole curves, none of which another loop holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WholeLoop<'a> {
+    /// The uses of the loop, counterclockwise about the sketch normal.
+    pub uses: &'a [FaceUse],
+    /// The next loop around this one, by its position among the loops.
+    pub parent: Option<usize>,
+}
+
 /// The bounded faces of an arrangement and their neighbours.
 #[derive(Debug, Clone)]
 pub struct Faces {
     bounded: Vec<Face>,
+    pinched_outside: bool,
     edges: Vec<Border>,
     /// The edge of each piece of each curve. `None` where the piece bounds no
     /// face.
@@ -89,6 +97,12 @@ impl Faces {
     /// The bounded faces.
     pub fn faces(&self) -> &[Face] {
         &self.bounded
+    }
+
+    /// Whether a ring of the unbounded face passes one point twice, as where
+    /// two outlines side by side touch at a point.
+    pub fn pinched_outside(&self) -> bool {
+        self.pinched_outside
     }
 
     /// The edges of each node, each with the node on its other side.
@@ -346,6 +360,7 @@ fn disjoint_single_loop_parts_do_not_need_face_masks() {
                 open: BTreeSet::new(),
             })
             .collect(),
+        pinched_outside: false,
         edges: (0..count)
             .map(|i| Border {
                 sides: [None, Some(i)],
@@ -392,9 +407,22 @@ struct Edge {
 }
 
 impl Edge {
-    fn middle(&self, curve: Curve) -> Point2 {
+    fn middle(&self, curve: &Curve) -> Point2 {
         curve.point_at(f64::midpoint(self.range[0], self.range[1]))
     }
+}
+
+/// Whether two edges between the same joints run along each other. The
+/// parameters of a spline do not follow its length, so its edge is met where
+/// it passes the middle of the other.
+fn run_along((edge, curve): (&Edge, &Curve), (other, held): (&Edge, &Curve), near: f64) -> bool {
+    let (middle, along) = (edge.middle(curve), other.middle(held));
+    distance(along, middle) <= near
+        || match (curve, held) {
+            (Curve::Spline(spans), _) => spans.passes(edge.range, along, near),
+            (_, Curve::Spline(spans)) => spans.passes(other.range, middle, near),
+            _ => false,
+        }
 }
 
 /// The edges of an arrangement, each as two halves: half `2 e` runs edge `e`
@@ -424,59 +452,70 @@ struct Walk {
     bounds: Bounds,
 }
 
-fn ellipse_heading_turn(curve: Curve, [from, to]: [f64; 2], away: f64) -> f64 {
-    let start = curve.point_at(from);
-    let span = to - from;
-    let farthest = [0.25, 0.5, 0.75, 1.0]
-        .into_iter()
-        .map(|fraction| from + fraction * span)
-        .chain((span.abs() > PI).then(|| from + PI.copysign(span)))
-        .max_by(|left, right| {
-            distance(start, curve.point_at(*left))
-                .total_cmp(&distance(start, curve.point_at(*right)))
-        })
-        .unwrap_or(to);
-    let reach_span = farthest - from;
-    let steps = 16_u32;
-    let mut lo = from;
-    let mut hi = farthest;
-    for step in 1..=steps {
-        let t = from + reach_span * (f64::from(step) / f64::from(steps));
-        if distance(start, curve.point_at(t)) >= away {
-            hi = t;
+/// How many steps from one end of a piece to the other its farthest point and
+/// its first point at a distance are searched in.
+const HEADING_STEPS: u32 = 16;
+
+/// The parameter between `near`, where the curve is closer to `start` than
+/// `away`, and `far`, where it is not, at which it is as far.
+fn parameter_away(curve: &Curve, start: Point2, away: f64, near: f64, far: f64) -> f64 {
+    let (mut near, mut far) = (near, far);
+    for _ in 0..54 {
+        let middle = 0.5 * (near + far);
+        if distance(start, curve.point_at(middle)) >= away {
+            far = middle;
+        } else {
+            near = middle;
+        }
+    }
+    0.5 * (near + far)
+}
+
+/// The first parameter from `from` to `to` in equal steps at which the curve
+/// is `away` from `start`.
+fn first_away(curve: &Curve, start: Point2, away: f64, [from, to]: [f64; 2]) -> f64 {
+    let mut near = from;
+    let mut far = to;
+    for step in 1..=HEADING_STEPS {
+        let at = from + (to - from) * (f64::from(step) / f64::from(HEADING_STEPS));
+        if distance(start, curve.point_at(at)) >= away {
+            far = at;
             break;
         }
-        lo = t;
+        near = at;
     }
-    for _ in 0..54 {
-        let mid = 0.5 * (lo + hi);
-        if distance(start, curve.point_at(mid)) >= away {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    0.5 * (lo + hi) - from
+    parameter_away(curve, start, away, near, far)
 }
 
 impl Curve {
+    /// Parameters on the way from `from` to `to`, one of which is near the
+    /// farthest point from the start.
+    fn stations(&self, [from, to]: [f64; 2]) -> Vec<f64> {
+        let span = to - from;
+        match self {
+            Self::EllipticalArc { .. } | Self::Ellipse { .. } => [0.25, 0.5, 0.75, 1.0]
+                .into_iter()
+                .map(|fraction| from + fraction * span)
+                .chain((span.abs() > PI).then(|| from + PI.copysign(span)))
+                .collect(),
+            _ => (1..=HEADING_STEPS)
+                .map(|step| from + span * (f64::from(step) / f64::from(HEADING_STEPS)))
+                .collect(),
+        }
+    }
+
     /// The distance of the farthest point of the piece from its start.
-    fn reach(self, [from, to]: [f64; 2]) -> f64 {
+    fn reach(&self, [from, to]: [f64; 2]) -> f64 {
         match self {
             Self::Line { .. } => distance(self.point_at(from), self.point_at(to)),
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
                 2.0 * radius * ((to - from).min(PI) / 2.0).portable_sin()
             }
-            Self::EllipticalArc { .. } | Self::Ellipse { .. } => {
+            Self::EllipticalArc { .. } | Self::Ellipse { .. } | Self::Spline(_) => {
                 let start = self.point_at(from);
-                let span = to - from;
-                [0.25, 0.5, 0.75, 1.0]
+                self.stations([from, to])
                     .into_iter()
-                    .map(|fraction| distance(start, self.point_at(from + fraction * span)))
-                    .chain(
-                        (span.abs() > PI)
-                            .then(|| distance(start, self.point_at(from + PI.copysign(span)))),
-                    )
+                    .map(|at| distance(start, self.point_at(at)))
                     .fold(0.0_f64, f64::max)
             }
         }
@@ -484,29 +523,39 @@ impl Curve {
 
     /// The direction from the point at `from` to the point `away` from it on
     /// the way to `to`.
-    fn heading(self, [from, to]: [f64; 2], away: f64) -> f64 {
-        let turn = match self {
-            Self::Line { .. } => to - from,
+    fn heading(&self, [from, to]: [f64; 2], away: f64) -> f64 {
+        let start = self.point_at(from);
+        let at = match self {
+            Self::Line { .. } => to,
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
                 let turn = 2.0 * (away / (2.0 * radius)).min(1.0).portable_asin();
-                turn.copysign(to - from)
+                from + turn.copysign(to - from)
             }
             Self::EllipticalArc { .. } | Self::Ellipse { .. } => {
-                ellipse_heading_turn(self, [from, to], away)
+                let farthest = self
+                    .stations([from, to])
+                    .into_iter()
+                    .max_by(|left, right| {
+                        distance(start, self.point_at(*left))
+                            .total_cmp(&distance(start, self.point_at(*right)))
+                    })
+                    .unwrap_or(to);
+                first_away(self, start, away, [from, farthest])
             }
+            Self::Spline(_) => first_away(self, start, away, [from, to]),
         };
-        let (start, end) = (self.point_at(from), self.point_at(from + turn));
+        let end = self.point_at(at);
         (end.v - start.v).portable_atan2(end.u - start.u)
     }
 
     /// The signed angle the piece turns through about `at`, which lies off it.
-    fn turned(self, [from, to]: [f64; 2], at: Point2) -> f64 {
+    fn turned(&self, [from, to]: [f64; 2], at: Point2, near: Nearness) -> f64 {
         let angle = |parameter: f64| {
             let point = self.point_at(parameter);
             (point.v - at.v).portable_atan2(point.u - at.u)
         };
-        let swept = (angle(to) - angle(from)).rem_euclid(TAU);
-        let inside = match self {
+        let inside = match *self {
+            Self::Spline(ref spans) => return spans.turned(from, to, at),
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
                 distance(center, at) < radius
             }
@@ -529,19 +578,11 @@ impl Curve {
             }
             Self::Line { .. } => false,
         };
+        let swept = (angle(to) - angle(from)).rem_euclid(TAU);
         if inside {
             // From inside its conic an arc turns one way, by a whole turn
             // where it is the whole conic.
-            let full_turn = match self {
-                Self::Arc { radius, .. } | Self::Circle { radius, .. } => {
-                    (TAU - (to - from).abs()) * radius <= EPS_USE_END_MM
-                }
-                Self::EllipticalArc { radii: [a, b], .. } | Self::Ellipse { radii: [a, b], .. } => {
-                    (TAU - (to - from).abs()) * a.max(b) <= EPS_USE_END_MM
-                }
-                Self::Line { .. } => false,
-            };
-            if full_turn {
+            if self.full_turn((to - from).abs(), near) {
                 TAU.copysign(to - from)
             } else if to > from {
                 swept
@@ -558,22 +599,27 @@ impl Curve {
 
 impl<'a> Graph<'a> {
     /// The graph of the pieces of `arrangement`, the edge of each piece of
-    /// each curve, and the joints of the ends of each curve.
+    /// each curve, and the joints of the ends of each curve. A curve with a
+    /// crossing that is not found has no piece.
     fn new(arrangement: &'a Arrangement) -> Projected<(Self, Pieces)> {
         let mut found = Vec::new();
+        let near = arrangement.near;
         for (at, curve) in arrangement.curves.iter().enumerate() {
+            if arrangement.known_cuts(at).lost {
+                continue;
+            }
             for piece in arrangement.pieces(at)? {
                 if found.len() >= MAX_SKETCH_PIECES {
                     return Err("the sketch holds more pieces of curves than faces are made from");
                 }
-                found.push((at, *curve, piece));
+                found.push((at, curve, piece));
             }
         }
         let ends = found
             .iter()
             .flat_map(|(_, curve, piece)| [piece.from, piece.to].map(|at| curve.point_at(at)))
             .collect::<Vec<_>>();
-        let joints = joints(&ends);
+        let joints = joints(&ends, near.gap);
         let mut edges = Vec::<Edge>::new();
         let mut between = BTreeMap::<[usize; 2], Vec<usize>>::new();
         let mut pieces = Pieces {
@@ -593,18 +639,17 @@ impl<'a> Graph<'a> {
                 pieces.ends[index][0] = first;
             }
             pieces.ends[index][1] = last;
-            if first == last && curve.reach(edge.range) <= EPS_RING_GAP_MM {
+            if first == last && curve.reach(edge.range) <= near.gap {
                 pieces.edges[index].push(None);
                 continue;
             }
             let beside = between
                 .entry([first.min(last), first.max(last)])
                 .or_default();
-            let middle = edge.middle(curve);
             let same = beside.iter().copied().find(|other| {
                 let other = &edges[*other];
-                let along = other.middle(arrangement.curves[other.curve]);
-                distance(along, middle) <= EPS_RING_GAP_MM
+                let held = &arrangement.curves[other.curve];
+                run_along((&edge, curve), (other, held), near.gap)
             });
             pieces.edges[index].push(Some(same.unwrap_or(edges.len())));
             match same {
@@ -624,8 +669,8 @@ impl<'a> Graph<'a> {
         Ok((graph, pieces))
     }
 
-    fn curve(&self, half: usize) -> Curve {
-        self.arrangement.curves[self.edges[half / 2].curve]
+    fn curve(&self, half: usize) -> &'a Curve {
+        &self.arrangement.curves[self.edges[half / 2].curve]
     }
 
     /// The parameters of the start and the end of a half.
@@ -738,11 +783,12 @@ impl<'a> Graph<'a> {
 
     fn encloses(&self, walk: &Walk, at: Point2) -> bool {
         let on = Bounds { low: at, high: at };
-        walk.bounds.meets(on, EPS_USE_END_MM)
+        let near = self.arrangement.near;
+        walk.bounds.meets(on, near.end)
             && walk
                 .halves
                 .iter()
-                .map(|half| self.curve(*half).turned(self.range(*half), at))
+                .map(|half| self.curve(*half).turned(self.range(*half), at, near))
                 .sum::<f64>()
                 > PI
     }
@@ -774,16 +820,16 @@ impl<'a> Graph<'a> {
 
 /// The joint of each of `ends`: a chain of points no farther apart than the
 /// ends of consecutive uses in a ring is one joint.
-fn joints(ends: &[Point2]) -> Vec<usize> {
+fn joints(ends: &[Point2], gap: f64) -> Vec<usize> {
     let mut order = (0..ends.len()).collect::<Vec<_>>();
     order.sort_by(|left, right| ends[*left].u.total_cmp(&ends[*right].u));
     let mut sets = Sets::new(ends.len());
     for (at, end) in order.iter().enumerate() {
         for other in order[at + 1..]
             .iter()
-            .take_while(|other| ends[**other].u - ends[*end].u <= EPS_RING_GAP_MM)
+            .take_while(|other| ends[**other].u - ends[*end].u <= gap)
         {
-            if distance(ends[*end], ends[*other]) <= EPS_RING_GAP_MM {
+            if distance(ends[*end], ends[*other]) <= gap {
                 sets.join(*end, *other);
             }
         }
@@ -824,7 +870,8 @@ impl Sketch {
 
 impl Arrangement {
     /// The faces that the curves that are read bound, and their pieces
-    /// among those curves. A curve that is not read may divide a face.
+    /// among those curves. A curve that is not read, or that has a crossing
+    /// that is not found, may divide a face.
     ///
     /// # Errors
     ///
@@ -849,19 +896,62 @@ impl Arrangement {
         Ok(&self.faces()?.pieces[curve])
     }
 
-    /// Whether the curves that are not read bound no face: each is open and
-    /// clear of every other curve.
+    /// The loops that the curves close into, where each curve runs whole in
+    /// one loop. `None` where a curve is not read, closes no loop, or crosses
+    /// or repeats another, or where two loops touch in a face that a loop
+    /// bounds. [`Faces::pinched_outside`] tells whether loops touch outside
+    /// all others.
+    pub fn whole_loops(&self) -> Option<Vec<WholeLoop<'_>>> {
+        let faces = self.faces().ok()?.faces();
+        if !self.unread.is_empty() {
+            return None;
+        }
+        let mut loop_of = BTreeMap::new();
+        for (at, face) in faces.iter().enumerate() {
+            if face.pinched || !face.open.is_empty() {
+                return None;
+            }
+            for usage in &face.outer {
+                if usage.fragment.is_some()
+                    || usage.doubled
+                    || loop_of.insert(&usage.entity, at).is_some()
+                {
+                    return None;
+                }
+            }
+        }
+        if loop_of.len() != self.curves.len() {
+            return None;
+        }
+        let mut loops = faces
+            .iter()
+            .map(|face| WholeLoop {
+                uses: &face.outer,
+                parent: None,
+            })
+            .collect::<Vec<_>>();
+        for (at, face) in faces.iter().enumerate() {
+            for usage in face.holes.iter().flatten() {
+                loops[*loop_of.get(&usage.entity)?].parent = Some(at);
+            }
+        }
+        Some(loops)
+    }
+
+    /// Whether no curve that is not read, and no crossing that is not found,
+    /// bounds a face: each such curve is open and clear of every other curve.
     fn unread_bounds_nothing(&self) -> bool {
-        self.unread.iter().enumerate().all(|(at, unread)| {
-            let Some(around) = unread.bounds.filter(|_| unread.open) else {
-                return false;
-            };
-            let clear = |other: Bounds| !around.meets(other, EPS_USE_END_MM);
-            self.curves.iter().all(|curve| clear(curve.bounds()))
-                && self.unread[at + 1..]
-                    .iter()
-                    .all(|other| other.bounds.is_some_and(clear))
-        })
+        (0..self.curves.len()).all(|curve| !self.known_cuts(curve).lost)
+            && self.unread.iter().enumerate().all(|(at, unread)| {
+                let Some(around) = unread.bounds.filter(|_| unread.open) else {
+                    return false;
+                };
+                let clear = |other: Bounds| !around.meets(other, self.near.end);
+                self.curves.iter().all(|curve| clear(curve.bounds()))
+                    && self.unread[at + 1..]
+                        .iter()
+                        .all(|other| other.bounds.is_some_and(clear))
+            })
     }
 
     fn find_faces(&self) -> Projected<Faces> {
@@ -893,6 +983,7 @@ impl Arrangement {
                 side[half / 2][half % 2] = Some(face);
             }
         }
+        let Nearness { end: end_gap, .. } = self.near;
         // The face that holds a point, of the faces not in the part `but`.
         let mut order: Vec<_> = (0..outer.len()).collect();
         order.sort_unstable_by(|&a, &b| outer[a].bounds.low.u.total_cmp(&outer[b].bounds.low.u));
@@ -905,11 +996,8 @@ impl Arrangement {
             })
             .collect();
         let holder = |at: Point2, but: Option<usize>| {
-            let end = order.partition_point(|&i| {
-                outer[i].bounds.low.u - EPS_USE_END_MM <= at.u + EPS_USE_END_MM
-            });
-            let start = prefix[..end]
-                .partition_point(|&high| high + EPS_USE_END_MM < at.u - EPS_USE_END_MM);
+            let end = order.partition_point(|&i| outer[i].bounds.low.u - end_gap <= at.u + end_gap);
+            let start = prefix[..end].partition_point(|&high| high + end_gap < at.u - end_gap);
             order[start..end]
                 .iter()
                 .copied()
@@ -921,6 +1009,7 @@ impl Arrangement {
                         .then(a.cmp(&b))
                 })
         };
+        let mut pinched_outside = false;
         for walk in walks.iter().filter(|walk| walk.doubled_area <= 0.0) {
             let at = graph
                 .curve(walk.halves[0])
@@ -931,6 +1020,8 @@ impl Arrangement {
                 for half in &walk.halves {
                     side[half / 2][half % 2] = Some(face);
                 }
+            } else {
+                pinched_outside |= graph.pinched(walk);
             }
         }
         // The edges that bound a face, by their position in the graph.
@@ -945,13 +1036,14 @@ impl Arrangement {
             if kept.binary_search(&at).is_ok() {
                 continue;
             }
-            let middle = edge.middle(self.curves[edge.curve]);
+            let middle = edge.middle(&self.curves[edge.curve]);
             if let Some(face) = holder(middle, None) {
                 faces[face].open.insert(self.entities[edge.curve].clone());
             }
         }
         Ok(Faces {
             bounded: faces,
+            pinched_outside,
             ends: pieces.ends,
             pieces: pieces
                 .edges
