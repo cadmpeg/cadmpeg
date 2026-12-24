@@ -10,7 +10,6 @@ use crate::objects::UserdataDescriptor;
 use crate::objects::USER_STRING_LIST;
 use crate::presentation::class_data_prefix;
 use crate::presentation::component;
-use crate::presentation::disambiguate_group_ids;
 use crate::presentation::first_user_string_records;
 use crate::presentation::legacy_rdk_material_instance_id;
 use crate::presentation::parse_dimension_style;
@@ -28,6 +27,7 @@ use crate::presentation::parse_v5_dimension_style;
 use crate::presentation::parse_v5_dimension_style_extra;
 use crate::presentation::parse_windows_bitmap;
 use crate::presentation::rendering_attributes;
+use crate::presentation::separate_repeated_ids;
 use crate::presentation::texture_array;
 use crate::presentation::DimensionControlEntries;
 use crate::presentation::DimensionStyleDetails;
@@ -1287,8 +1287,18 @@ fn duplicate_group_source_ids_are_disambiguated_without_rewriting_source_fields(
         240,
     )
     .expect("second group");
-    let mut groups = vec![first, second];
-    assert_eq!(disambiguate_group_ids(&mut groups), 2);
+    let mut groups = [first, second];
+    let mut losses = Vec::new();
+    separate_repeated_ids(
+        &mut losses,
+        "group",
+        groups
+            .iter_mut()
+            .map(|group| (&mut group.id, group.source_offset))
+            .collect(),
+    );
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.starts_with("2 group source identities"));
     assert_ne!(groups[0].id, groups[1].id);
     assert_eq!(groups[0].archive_index, 7);
     assert_eq!(groups[1].archive_index, 7);
@@ -1486,6 +1496,20 @@ fn legacy_rdk_material_userdata_rejects_malformed_xml() {
     assert!(matches!(error, FramingError::Structural { .. }));
 }
 
+fn object_rendering(
+    bytes: &[u8],
+) -> Result<super::RenderingAttributesPresentation, crate::chunks::FramingError> {
+    let mut reader = crate::chunks::BoundedReader::new(bytes, 0, bytes.len())?;
+    let parsed = settings::parse_rendering_attributes(
+        bytes,
+        &mut reader,
+        ArchiveVersion::V8,
+        settings::RenderingAttributesKind::Object,
+        &mut crate::loss::Diagnostics::new(),
+    )?;
+    rendering_attributes(Some(&parsed))
+}
+
 #[test]
 fn rendering_attributes_transfer_mapping_channels_and_flags() {
     let mut channel_body = 7_i32.to_le_bytes().to_vec();
@@ -1505,13 +1529,7 @@ fn rendering_attributes_transfer_mapping_channels_and_flags() {
     rendering_body.extend([0xee, 0xff]);
     let bytes = anonymous(3, &rendering_body);
 
-    let value = rendering_attributes(
-        &bytes,
-        Some(0..bytes.len()),
-        ArchiveVersion::V8,
-        settings::RenderingAttributesKind::Object,
-    )
-    .expect("object rendering attributes");
+    let value = object_rendering(&bytes).expect("object rendering attributes");
     assert!(value.materials.is_empty());
     assert_eq!(value.mappings.len(), 1);
     assert_eq!(
@@ -1548,12 +1566,7 @@ fn rendering_attributes_reject_negative_nested_version_minors() {
             object_rendering_with_minors(1, 0, Some(0), Some(-1)),
         ),
     ] {
-        let result = rendering_attributes(
-            &bytes,
-            Some(0..bytes.len()),
-            ArchiveVersion::V8,
-            settings::RenderingAttributesKind::Object,
-        );
+        let result = object_rendering(&bytes);
         assert!(result.is_err(), "negative {label} minor was admitted");
     }
 }
@@ -1580,13 +1593,7 @@ fn rendering_material_reference_consumes_obsolete_mapping_channels() {
     rendering_body.extend([1, 1, 0]);
     let bytes = anonymous(3, &rendering_body);
 
-    let value = rendering_attributes(
-        &bytes,
-        Some(0..bytes.len()),
-        ArchiveVersion::V8,
-        settings::RenderingAttributesKind::Object,
-    )
-    .expect("obsolete material-reference mapping array");
+    let value = object_rendering(&bytes).expect("obsolete material-reference mapping array");
     assert_eq!(value.materials.len(), 1);
     assert_eq!(
         value.materials[0].front_material_uuid,
@@ -1770,7 +1777,13 @@ mod utf16;
 fn a_negative_minor_mapping_channel_is_undecoded() {
     let archive = crate::chunks::ArchiveVersion::V5;
     let chunk = crate::test_support::test_dump::anonymous_chunk(archive, -1, &[0; 24]);
-    let error = super::parse_rendering_mapping_channel(&chunk, 0, chunk.len(), archive, false)
-        .expect_err("negative minor");
+    let mut reader = crate::chunks::BoundedReader::new(&chunk, 0, chunk.len()).expect("channel");
+    let error = settings::read_rendering_channel(
+        &chunk,
+        &mut reader,
+        archive,
+        &mut crate::loss::Diagnostics::new(),
+    )
+    .expect_err("negative minor");
     assert_eq!(error.cause(), cadmpeg_ir::unknown::part::Cause::Undecoded);
 }

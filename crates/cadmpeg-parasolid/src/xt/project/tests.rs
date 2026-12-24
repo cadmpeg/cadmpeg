@@ -4,8 +4,8 @@
 use super::{
     bound_trim_range, canonical_trim_range, decoded_tolerance, off_chart_edge_range_with_budget,
     orient_edge_range_for_geometry_with_budget, orient_edge_range_with_budget,
-    polyline_vertex_range, prune_unreferenced_carriers, retain_live_annotations, CurvePointCache,
-    EdgeGeometryRange, EdgeRangeReading,
+    polyline_vertex_range, retain_live_annotations, CurvePointCache, EdgeGeometryRange,
+    EdgeRangeReading,
 };
 use crate::test_support::fixed_record::{cone_record, put_f64, put_ref, put_vec3, record};
 use crate::test_support::with_decode_context;
@@ -407,6 +407,42 @@ fn a_full_turn_circle_range_rounded_past_two_pi_keeps_its_phase() {
         )
         .expect("a circle evaluates");
         assert_eq!(oriented, Some((range, false)));
+    });
+}
+
+#[test]
+fn an_arc_range_rounded_below_zero_starts_at_zero() {
+    with_decode_context(|geometry_ctx| {
+        let curve = CurveId::mint("test:model:entity#synthetic:curve").expect("identity grammar");
+        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                6.0,
+            )
+            .expect("circle"),
+        ));
+        let budget = GeometryWorkBudget::from_context(geometry_ctx, 1024);
+        let oriented = orient_edge_range_for_geometry_with_budget(
+            &EdgeGeometryRange {
+                geometry: &geometry,
+                curve: &curve,
+                range: [-1.0e-17, std::f64::consts::FRAC_PI_2],
+                start_position: Point3::new(6.0, 0.0, 0.0),
+                start_tolerance: None,
+                end_position: Point3::new(0.0, 6.0, 0.0),
+                end_tolerance: None,
+                edge_tolerance: None,
+                cache_fit_tolerance: None,
+                document_tolerance: 1.0e-6,
+                procedural_curve: false,
+            },
+            &mut CurvePointCache::default(),
+            &budget,
+        )
+        .expect("a circle evaluates");
+        assert_eq!(oriented, Some(([0.0, std::f64::consts::FRAC_PI_2], false)));
     });
 }
 
@@ -1197,41 +1233,6 @@ fn a_cone_pair_off_the_unit_identity_by_1e7_reports_a_loss() {
         surface_refusal_causes(&cone_record(2, sine, cosine)),
         [Cause::Unreadable]
     );
-}
-
-#[test]
-fn pruning_keeps_the_curves_a_kept_procedural_surface_references() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example builds");
-    let sum = cadmpeg_ir::examples::directed_subd_sum().expect("the example builds");
-    let sum_surface = sum
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.geometry.procedural_construction().is_some())
-        .expect("the example states a procedural surface")
-        .id
-        .clone();
-    let profile_curves: Vec<_> = sum
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| curve.id.clone())
-        .collect();
-    ir.geometry.curves.extend(sum.geometry.curves);
-    ir.geometry.surfaces.extend(sum.geometry.surfaces);
-    ir.geometry
-        .procedural_surfaces
-        .extend(sum.geometry.procedural_surfaces);
-    ir.geometry.faces[0].surface = sum_surface;
-    with_decode_context(|ctx| prune_unreferenced_carriers(ctx, &mut ir, &[]))
-        .expect("the reference walk stays within its nesting limit");
-    for curve in &profile_curves {
-        assert!(
-            ir.geometry.curves.iter().any(|kept| &kept.id == curve),
-            "{} survives pruning",
-            curve.as_str()
-        );
-    }
 }
 
 #[test]

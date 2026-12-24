@@ -2,8 +2,6 @@
 //! Scope references that the stream's type table registers as point-data
 //! records.
 
-use std::collections::HashMap;
-
 use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group, reference_group_parse, ConstructionOperandGroupParse,
     RecordFrame,
@@ -18,7 +16,9 @@ fn frame() -> Vec<u8> {
     crate::test_support::pipe::hole_point_data_frame(355)
 }
 
-fn group_parse(types: &HashMap<u64, (&str, u32)>) -> ConstructionOperandGroupParse {
+fn group_parse(
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> ConstructionOperandGroupParse {
     let bytes = frame();
     let scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#343",
@@ -39,7 +39,7 @@ fn group_parse(types: &HashMap<u64, (&str, u32)>) -> ConstructionOperandGroupPar
 #[test]
 fn a_registered_point_data_record_is_no_group() {
     for type_guid in [POINT_DATA_TYPE, &POINT_DATA_TYPE.to_ascii_lowercase()] {
-        let types = HashMap::from([(355, (type_guid, 3))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(355, (type_guid, 3))]);
         assert!(matches!(
             group_parse(&types),
             ConstructionOperandGroupParse::NotAGroup
@@ -50,9 +50,9 @@ fn a_registered_point_data_record_is_no_group() {
 #[test]
 fn the_point_data_frame_under_a_group_type_or_without_a_type_row_stays_unclosed() {
     for types in [
-        HashMap::from([(355, (GROUP_TYPE, 1))]),
-        HashMap::new(),
-        HashMap::from([(354, (POINT_DATA_TYPE, 3))]),
+        crate::design::decode::meta::StreamTypes::from_iter([(355, (GROUP_TYPE, 1))]),
+        crate::design::decode::meta::StreamTypes::default(),
+        crate::design::decode::meta::StreamTypes::from_iter([(354, (POINT_DATA_TYPE, 3))]),
     ] {
         assert!(matches!(
             group_parse(&types),

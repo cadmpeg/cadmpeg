@@ -5,6 +5,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal as sheet;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
+use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picked, Picks};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
 
@@ -171,9 +172,7 @@ pub(super) fn kind(
             inside_radius,
             ..
         } => unread_bend(native, *inside_radius)?,
-        Operation::CornerSeam { .. } => sheet::SheetMetalKind::Native(
-            cadmpeg_core::nonblank_literal!("inventor:SheetMetalCornerSeam"),
-        ),
+        Operation::CornerSeam { edges, seam } => corner_seam(edges, seam.as_deref(), nodes)?,
         Operation::Corner { bend } => {
             let source = nodes
                 .stated()
@@ -192,6 +191,41 @@ pub(super) fn kind(
         },
         Operation::Refold => sheet::SheetMetalKind::Refold { bends: None },
         _ => return Err("the sheet-metal statement was given another operation"),
+    })
+}
+
+/// The corner of two resolved edges, or the native source kind.
+fn corner_seam(
+    edges: &crate::feature::operation::operands::EdgeRead,
+    seam: Option<&crate::feature::operation::operands::SeamRead>,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> Projected<sheet::SheetMetalKind> {
+    let native = || {
+        sheet::SheetMetalKind::Native(cadmpeg_core::nonblank_literal!(
+            "inventor:SheetMetalCornerSeam"
+        ))
+    };
+    let (Some(seam), Ok(selection)) = (seam, attachment_edges(edges, nodes)) else {
+        return Ok(native());
+    };
+    let Picks::Named(members) = selection.picks else {
+        return Ok(native());
+    };
+    let Ok([first, second]) = <[Picked; 2]>::try_from(members.into_vec()) else {
+        return Ok(native());
+    };
+    let edge = |pick: Picked| -> Projected<cadmpeg_ir::design::selection::SetSelection> {
+        selections::set(OrderedSelection {
+            at: selection.at.clone(),
+            picks: Picks::Named(Members::new(vec![pick])?),
+            native: selection.native.clone(),
+        })
+    };
+    Ok(sheet::SheetMetalKind::CornerSeam {
+        corners: vec![[edge(first)?, edge(second)?]],
+        seam: seam.form.clone(),
+        relief: seam.relief.clone(),
+        rule: None,
     })
 }
 
@@ -220,6 +254,7 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         inside_radius,
         neutral,
         attachment,
+        side,
     } = operation
     else {
         return Err("the contour statement was given another operation");
@@ -234,7 +269,10 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
     };
     let thickness = Some(Thickness::OneSide {
         value: Some(Dimension::Literal(*thickness)),
-        side: Some(WallSide::Right),
+        side: Some(match side {
+            PlateSide::Forward => WallSide::Right,
+            PlateSide::Reverse => WallSide::Left,
+        }),
     });
     Ok(sheet::SheetMetalKind::ContourFlange {
         profile: selections::state_profile(Some(profile), sketches)?,
@@ -296,15 +334,8 @@ fn contour_extent(
         return Err("the contour direction differs from both senses of its sketch normal");
     };
     let amount = Length::new(distance.get()).ok_or("the contour span is invalid")?;
-    let (start, end) = if reversed {
-        (Limit::Amount(Dimension::Literal(amount)), Limit::AtOrigin)
-    } else {
-        (Limit::AtOrigin, Limit::Amount(Dimension::Literal(amount)))
-    };
-    Ok(Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    })
+    let span = Span::one_side(Limit::Amount(Dimension::Literal(amount)));
+    Ok(if reversed { span.turned() } else { span })
 }
 
 fn normal(side: PlateSide) -> sheet::NormalSide {
@@ -317,7 +348,7 @@ fn normal(side: PlateSide) -> sheet::NormalSide {
 fn attachment_edges(
     value: &crate::feature::operation::operands::EdgeRead,
     nodes: crate::feature::node::Nodes<'_>,
-) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
+) -> Projected<OrderedSelection> {
     use crate::feature::operation::operands::EdgeRead;
     match value {
         EdgeRead::Native(_) => return Err("the attachment edges are unresolved"),

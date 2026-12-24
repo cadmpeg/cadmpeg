@@ -42,6 +42,7 @@ pub mod declared_measures;
 pub mod design;
 pub mod diff;
 pub mod disjoint_set;
+pub mod display;
 pub mod document;
 #[doc(hidden)]
 pub mod draft;
@@ -59,6 +60,7 @@ pub mod index;
 pub mod math;
 pub mod members;
 pub mod native;
+pub mod native_refs;
 mod one_zero;
 pub mod physics;
 pub mod pmi;
@@ -80,7 +82,6 @@ pub mod transform;
 pub mod units;
 pub mod up_axis;
 pub mod validate;
-mod walk_bound;
 
 pub use annotations::{AnnotationBuilder, Annotations, ExactnessNote};
 pub use cadmpeg_core::codec_id;

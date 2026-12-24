@@ -14,6 +14,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
     Representation, RepresentationContent, RepresentationRef, Storage,
 };
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
@@ -1074,6 +1075,7 @@ fn representation_name(
     ))
 }
 fn transform(value: &Value) -> Mapping<Transform> {
+    const MM_PER_METRE: f64 = 1000.0;
     let values = value
         .as_array()
         .filter(|v| v.len() == 16)
@@ -1085,17 +1087,12 @@ fn transform(value: &Value) -> Mapping<Transform> {
             .filter(|v| v.is_finite())
             .ok_or("transform coefficient must be finite")?;
     }
-    let [r00, r01, r02, tx, r10, r11, r12, ty, r20, r21, r22, tz, r30, r31, r32, r33] =
-        coefficients;
-    if [r30, r31, r32, r33] != [0.0, 0.0, 0.0, 1.0] {
-        return Err("transform bottom row is invalid".into());
-    }
-    Transform::affine([
-        [r00, r01, r02, tx * 1000.0],
-        [r10, r11, r12, ty * 1000.0],
-        [r20, r21, r22, tz * 1000.0],
-    ])
-    .ok_or_else(|| "transform exceeds finite coordinates".into())
+    let rows =
+        std::array::from_fn(|row| std::array::from_fn(|column| coefficients[4 * row + column]));
+    let transform = Transform::from_matrix(rows).ok_or("transform bottom row is invalid")?;
+    PositiveReal::new(MM_PER_METRE)
+        .and_then(|scale| transform.scaled_translation(scale))
+        .ok_or_else(|| "transform exceeds finite coordinates".into())
 }
 
 impl Structure<'_, '_> {

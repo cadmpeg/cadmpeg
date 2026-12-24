@@ -9,9 +9,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::{PropertyBlock, PropertyValue};
 use crate::container::ContainerScan;
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
-use crate::metastream::next_indexed_record_offset;
+use crate::metastream::{next_indexed_record_offset, RecordIndex};
 use crate::records::scene::ROOT_INSTANCE_NAME;
 
 use crate::records::feature::assembly_features::{
@@ -88,13 +89,14 @@ pub(crate) fn decode_component_occurrences(
                 let meta_name = meta_stream_name(&entry.name);
                 let magic =
                     crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+                let index = RecordIndex::new(bytes, &meta)?;
                 (
-                    crate::metastream::primary_record_frames(&meta, bytes.len())?,
-                    occurrence_frames(bytes, &meta)?,
-                    crate::xref::local_component_path_poses(bytes, &meta, Some(magic))?,
-                    crate::xref::component_path_carriers(bytes, &meta, Some(magic))?,
+                    index.frames().to_vec(),
+                    occurrence_frames(&index),
+                    crate::xref::local_component_path_poses(&index, Some(magic)),
+                    crate::xref::component_path_carriers(&index, Some(magic)),
                     occurrence_source_entities(&meta),
-                    crate::xref::unadmitted_local_component_paths(bytes, &meta, Some(magic))?,
+                    crate::xref::unadmitted_local_component_paths(&index, Some(magic)),
                 )
             } else {
                 (
@@ -482,17 +484,12 @@ pub(crate) fn ambiguous_current_poses_loss(
     )))
 }
 
-fn occurrence_frames(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<Vec<crate::metastream::PrimaryRecordFrame>, CodecError> {
-    crate::metastream::typed_record_frames(
-        bytes,
-        meta,
-        "Component",
-        OCCURRENCE_PLACEMENT_TYPE_GUID,
-        format_args!("local occurrence"),
-    )
+fn occurrence_frames(index: &RecordIndex<'_>) -> Vec<crate::metastream::PrimaryRecordFrame> {
+    index
+        .typed("Component", OCCURRENCE_PLACEMENT_TYPE_GUID)
+        .iter()
+        .map(|record| record.frame)
+        .collect()
 }
 
 /// The primary-index key of an occurrence frame.
@@ -700,7 +697,7 @@ pub(crate) fn superseded_occurrences_loss(
 
 /// Most attributes an attributed occurrence frame can carry.
 // resource-cap: MAX_OCCURRENCE_ATTRIBUTES = 2
-const MAX_OCCURRENCE_ATTRIBUTES: u32 = 16;
+const MAX_OCCURRENCE_ATTRIBUTES: usize = 16;
 /// Read stored local occurrence attributes and its occurrence key.
 #[cfg(test)]
 fn attributed_component_occurrence(
@@ -753,19 +750,15 @@ fn parse_attributed_component_occurrence_frame(
     }
     let mut reference_end = attributed_prefix::COMPONENT_REFERENCE;
     let component = component_reference(frame, &mut reference_end)?;
-    let (discriminator_at, marker_at, count_at, run_at) = if component.1.is_some() {
+    let (discriminator_at, marker_at) = if component.1.is_some() {
         (
             typed_attributed_prefix::PATH_DISCRIMINATOR,
             typed_attributed_prefix::ATTRIBUTES_MARKER,
-            typed_attributed_prefix::ATTRIBUTE_COUNT,
-            typed_attributed_prefix::LEN,
         )
     } else {
         (
             attributed_prefix::PATH_DISCRIMINATOR,
             attributed_prefix::ATTRIBUTES_MARKER,
-            attributed_prefix::ATTRIBUTE_COUNT,
-            attributed_prefix::LEN,
         )
     };
     let marker_value = if component.1.is_some() {
@@ -785,19 +778,14 @@ fn parse_attributed_component_occurrence_frame(
         return None;
     }
     let component_record_index = component.0;
-    let (count, mut at) = if unmarked {
-        (0, unmarked_prefix::ORDINAL_PREFIX)
-    } else {
-        (View::u32_le_at(frame, count_at)?, run_at)
-    };
-    if count > MAX_OCCURRENCE_ATTRIBUTES {
+    let properties = PropertyBlock::read(frame, marker_at)?;
+    let mut at = properties.end();
+    if properties.count() > MAX_OCCURRENCE_ATTRIBUTES {
         return None;
     }
-    let count =
-        cadmpeg_core::decode::bounded_count(u64::from(count), 11, frame.len().checked_sub(at)?)?;
     let mut attributes = ctx
-        .alloc_filled_bounded(
-            count,
+        .alloc_filled(
+            properties.count(),
             DesignOccurrenceAttribute {
                 name: String::new(),
                 value: DesignOccurrenceAttributeValue::Bool(false),
@@ -805,41 +793,28 @@ fn parse_attributed_component_occurrence_frame(
             "F3D occurrence attributes",
         )
         .ok()?;
-    for attribute in &mut attributes {
-        let (name, after_name) =
-            lp_ascii_filtered_view(frame, at, 1..=64, u8::is_ascii_alphanumeric)?;
-        let (kind, after_kind) =
-            lp_ascii_filtered_view(frame, after_name, 1..=64, u8::is_ascii_alphanumeric)?;
-        let (value, after_value) = match kind {
-            "IntrinsicMetaTypebool" => match frame.get(after_kind)? {
-                0 => (DesignOccurrenceAttributeValue::Bool(false), after_kind + 1),
-                1 => (DesignOccurrenceAttributeValue::Bool(true), after_kind + 1),
-                _ => return None,
-            },
-            "IntrinsicMetaTypeHString" => {
-                let (text, after_text) =
-                    lp_ascii_filtered_view(frame, after_kind, 0..=frame.len(), |byte| {
-                        byte.is_ascii_graphic() || *byte == b' '
-                    })?;
-                (
-                    DesignOccurrenceAttributeValue::Text(text.to_owned()),
-                    after_text,
-                )
-            }
-            "IntrinsicMetaTypeIString" => {
-                let (text, after_text) = lp_utf16_bounded(frame, after_kind, 0..=frame.len() / 2)?;
-                (
-                    DesignOccurrenceAttributeValue::InternedText(text),
-                    after_text,
-                )
-            }
-            _ => return None,
-        };
+    for (attribute, property) in attributes.iter_mut().zip(properties.iter()) {
         *attribute = DesignOccurrenceAttribute {
-            name: name.to_owned(),
-            value,
+            name: property.key.to_owned(),
+            value: match property.value {
+                PropertyValue::Bool(value) => DesignOccurrenceAttributeValue::Bool(value),
+                PropertyValue::Text(text) => DesignOccurrenceAttributeValue::Text(
+                    std::str::from_utf8(text)
+                        .ok()
+                        .filter(|text| {
+                            text.bytes()
+                                .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+                        })?
+                        .to_owned(),
+                ),
+                PropertyValue::WideText(text) => {
+                    DesignOccurrenceAttributeValue::InternedText(text.to_owned_string())
+                }
+                PropertyValue::Unsigned(_) | PropertyValue::Real(_) | PropertyValue::Reference => {
+                    return None;
+                }
+            },
         };
-        at = after_value;
     }
     let (property_names, property_map_record_index, persistent_key) = if let Some(prelude) =
         (!unmarked)
@@ -1631,6 +1606,8 @@ pub(crate) struct StreamComponents {
     /// Component definition placed by the root instance, when exactly one names it.
     pub(crate) root_component: Option<u64>,
     pub(crate) root_instances: std::collections::BTreeSet<u64>,
+    /// The occurrence record of each occurrence number.
+    pub(crate) occurrence_numbers: std::collections::BTreeMap<u32, u64>,
     /// Later revisions of a component definition record whose context binding
     /// is not the one that defines the component.
     pub(crate) revised_definitions: usize,
@@ -1651,6 +1628,16 @@ pub(crate) struct StreamComponents {
 }
 
 impl StreamComponents {
+    /// The definition of the root component: the one that the root instance
+    /// names, or the only one where no root instance names a component.
+    pub(crate) fn root(&self) -> Option<&ComponentDefinition> {
+        match self.root_component {
+            Some(root) => self.roots.get(&root),
+            None if self.roots.len() == 1 => self.roots.values().next(),
+            None => None,
+        }
+    }
+
     pub(crate) fn cluster_owner(&self, entity: u64) -> Option<&ComponentDefinition> {
         let start = self
             .root_entities
@@ -1762,7 +1749,7 @@ pub(crate) fn unbound_naming_spaces_loss(
     count: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note(format!(
-        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced."
+        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, and whose root instance names no other component, the root definition is assumed to stand for that component."
     )))
 }
 
@@ -1858,9 +1845,12 @@ pub(crate) fn decode_local_components(
         components.bind_roots(bytes, root_frames.map(|frame| (frame.start, frame.end)));
         let meta_name = meta_stream_name(&entry.name);
         let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
-        components.unadmitted_paths =
-            crate::xref::unread_component_paths(bytes, &meta, Some(magic))?;
-        components.stored_paths = crate::xref::stored_component_paths(bytes, &meta)?;
+        let index = RecordIndex::new(bytes, &meta)?;
+        components.unadmitted_paths = crate::xref::unread_component_paths(&index, Some(magic));
+        components.stored_paths = crate::xref::stored_component_paths(&index);
+        if components.stored_paths != 0 {
+            components.occurrence_numbers = crate::xref::operation_pose::occurrence_numbers(scan)?;
+        }
         out.insert(scope, components);
     }
     Ok(out)
@@ -2202,6 +2192,30 @@ mod tests {
         let placed = exact_component_occurrence(&placed, 0, "f3d:Design/BulkStream.dat")
             .expect("placed occurrence");
         assert_eq!(placed.owner_entity, 277);
+    }
+
+    /// The only bound component is the root unless the root instance names the
+    /// definition record of another one.
+    #[test]
+    fn a_root_instance_of_an_unbound_component_leaves_no_bound_root() {
+        let mut components = super::StreamComponents::default();
+        let part = super::ComponentDefinition {
+            root_entity: 10,
+            context_uuid: "11111111-1111-1111-1111-111111111111"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            name: None,
+        };
+        components.roots.insert(11, part.clone());
+        for (named, root) in [
+            (None, Some(&part)),
+            (Some(11), Some(&part)),
+            (Some(31), None),
+        ] {
+            components.root_component = named;
+            assert_eq!(components.root(), root, "{named:?}");
+        }
     }
 
     #[test]
@@ -3093,6 +3107,9 @@ mod tests {
         use crate::metastream::{MetaStream, RecordIndexEntry};
         use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
         use crate::records::identity::ReferenceRun;
+        let occurrence_frames = |bytes: &[u8], meta: &MetaStream| {
+            super::occurrence_frames(&crate::metastream::RecordIndex::new(bytes, meta).unwrap())
+        };
         let mut bytes = typed_fixed(false, false);
         bytes[4..7].copy_from_slice(b"256");
         let occurrence =
@@ -3121,21 +3138,21 @@ mod tests {
                 bulk_offset: 348,
             }],
         };
-        let frames = super::occurrence_frames(&bytes, &meta).unwrap();
+        let frames = occurrence_frames(&bytes, &meta);
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].member_end, 348);
         meta.types[0].module = "Geometry".to_owned();
-        assert!(super::occurrence_frames(&bytes, &meta).unwrap().is_empty());
+        assert!(occurrence_frames(&bytes, &meta).is_empty());
         meta.types[0].module = "Component".to_owned();
         meta.types[0].entities = ReferenceRun::unlocated(vec![21]);
-        assert!(super::occurrence_frames(&bytes, &meta).unwrap().is_empty());
+        assert!(occurrence_frames(&bytes, &meta).is_empty());
         meta.types[0].entities = ReferenceRun::unlocated(vec![20]);
         meta.records[0].bulk_offset = 17;
-        assert!(super::occurrence_frames(&bytes, &meta).is_err());
+        assert!(occurrence_frames(&bytes, &meta).is_empty());
         bytes[352..355].copy_from_slice(b"256");
         meta.records[0].bulk_offset = 348;
         meta.secondary_records.clear();
-        let frames = super::occurrence_frames(&bytes, &meta).unwrap();
+        let frames = occurrence_frames(&bytes, &meta);
         assert_eq!(frames[0].start, 348);
         let primary = frames
             .iter()

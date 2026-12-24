@@ -171,7 +171,7 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). Unserializable edits stay as stored and report `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** Without retained entries, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. It refuses unsupported history, including assemblies, configurations, and suppressed features. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** Without retained entries, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value and reports `export:parameter.flattened`. For unsupported history, including assemblies, configurations, and suppressed features, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -405,6 +405,7 @@ See [`formats/siemens_nx.md`](formats/siemens_nx.md), [`formats/siemens_nx-cover
 | `catia:zero-entity`               | L1                     | none  |
 | `catia:float-packed-inner-no-fbb` | L1                     | none  |
 | `catia:inner-no-directory`        | L1                     | none  |
+| `catia:no-geometry-store`         | detected               | none  |
 | `catia:unknown`                   | unclassified-recovered | none  |
 
 <!-- /generated: dialects catia -->
@@ -416,8 +417,8 @@ Exact geometry and connected B-rep topology on standard-nested and FBB-only layo
 - **Container and versions (Partial):** Decodes outer and nested `V5_CFV2` containers, reconstructs logical streams, inventories `FINJPL` blocks, extracts saved-by CATIA release metadata and document references, and classifies all six storage layouts.
 - **Geometry and topology (Partial):** Standard-nested, FBB-only, reference-closed E5, and float-packed B5 graphs emit connected B-rep topology with analytic and NURBS carriers, constant-offset, extrusion, revolution, and rolling-ball procedural surfaces (with bounded sample-checked spline fitting where needed for export). Zero-entity streams emit face-local carriers and native topology registries; inner-without-directory layouts transfer A8/B2 carriers. Incomplete endpoint quotients decline atomically to disconnected geometry.
 - **Design intent (Partial):** Transfers closed scalar formula graphs (`LENGTH`, `ANGLE`, `Real`, `Integer`), standalone principal reference planes, and legacy named scalars. Sketches, remaining feature families, and configurations remain open.
-- **Presentation and metadata (Partial):** Transfers summary JPEG previews and retains framed visualization value blocks; materials and appearances remain open.
-- **Tessellation and product structure:** None.
+- **Presentation and metadata (Partial):** Transfers summary JPEG previews, the names and the visibility of bodies, the display colors of faces, bodies, and design records, and material names with their density. Line styles, other display properties, and textures remain open.
+- **Tessellation and product structure (Partial):** A complete standard face run emits a display tessellation from a unique indexed visualization-point table, with triangle groups in trim-record order and feature edges from edge-table polylines. Faces key to a transferred body when one standard face-ordinal group matches the run. Face meshes outside that chain remain open. A product object graph transfers the root product, the sub-assemblies that the document stores, and each component instance with its component document and placement. The part number of an external component is the number that its instance recorded at insertion, under a loss. Products without that graph remain open.
 - **Write:** None.
 
 See [`formats/catia.md`](formats/catia.md), [`formats/catia-coverage.md`](formats/catia-coverage.md), and [`formats/catia-open-items.md`](formats/catia-open-items.md).
@@ -701,7 +702,7 @@ Placed analytic and NURBS carriers under a root product definition establish L2.
 
 ### Read profile
 
-- **Container, geometry, and topology (Partial):** Detects part, sheet-metal, assembly, and family-of-assemblies compound files, enumerates streams, and decodes primary Parasolid partitions into connected B-rep topology (including void regions with faces), analytic carriers, and NURBS. Primary-state selection records an assumption loss; unreadable partitions and incomplete shells report losses. Feature history, display attributes, and assembly placements remain open.
+- **Container, geometry, and topology (Partial):** Detects part, sheet-metal, assembly, and family-of-assemblies compound files, enumerates streams, and decodes primary Parasolid partitions into connected B-rep topology (including void regions with faces), analytic carriers, and NURBS. Primary-state selection records an assumption loss; unreadable partitions and incomplete shells report losses. States the material name and density of a part on its design bodies and keeps the other material properties as attributes. Feature history, display attributes, and assembly placements remain open.
 - **Write:** None.
 
 See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-items.md`](formats/solidedge-open-items.md).
@@ -794,9 +795,9 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
-| `xt:kernel.schema-base-unestablished` | Text stream stops at a schema base with no established field lists. |
+| `xt:kernel.schema-base-unestablished` | Text or bare-binary stream stops at a schema base with no established field lists. |
 | `xt:kernel.text-reading-assumed` | Text stream token read with an assumed encoding. |
-| `xt:source.bare-stream-unframed` | `FORMAT=binary` bare-binary node sequence stops converting to neutral-binary at the failing byte; nodes not transferred. |
+| `xt:source.bare-stream-unframed` | Bare-binary stream stops before its terminator; nodes from the failing byte on not transferred. |
 | `xt:source.text-stream-stopped` | Text stream stops before its terminator. |
 
 ### Write and round trip
@@ -835,7 +836,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.body-kind-restated` | Solid downgraded to sheet after losing a face, or mesh body kind changed between solid and sheet. |
 | `xt:writer.body-omitted` | Body with no remaining faces or no regions/meshes omitted. |
 | `xt:writer.open-mesh-assumed` | Open or non-manifold mesh written as a loopless `MESH` face. |
-| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels) omitted. |
+| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels, colors) omitted. |
 | `xt:writer.tessellation-omitted` | Tessellation with no `MESH` representation (such as a B-rep tessellation) omitted. |
 | `xt:writer.names-omitted` | Occurrence, definition, body, and face names omitted. |
 | `xt:writer.prototype-reference-omitted` | External or unresolved prototype written as an `INSTANCE` of a shared empty `ASSEMBLY`. |

@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use cadmpeg_asm::sab::{frame_solved, PartitionEnd};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::corpus::{corpus_files, decode_beside};
@@ -158,14 +159,11 @@ fn every_part_frames_to_its_terminator_and_closes_its_shells() {
         let container = AlibreContainer::open(&ctx, root).unwrap();
         let sab = container.stream(&ctx, SAB_STREAM).unwrap();
         let kernel = kernel_stream(sab.window()).unwrap();
+        let solved = frame_solved(&ctx, sab.window(), kernel.records_at, &kernel.header).unwrap();
+        assert_eq!(solved.end, PartitionEnd::Closed, "{name}: terminator");
         let (brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
         assert!(brep.unknowns.is_empty(), "{name}: retained records");
         assert!(brep.withheld.is_empty(), "{name}: withheld records");
-        assert_eq!(
-            brep.stats.other_record_kinds.get("End-of-ACIS-data"),
-            Some(&1),
-            "{name}: terminator"
-        );
         assert_eq!(brep.stats.missing_face_surfaces(), 0, "{name}");
         let result = decode(&bytes);
         let body = measured_body(result.ir());

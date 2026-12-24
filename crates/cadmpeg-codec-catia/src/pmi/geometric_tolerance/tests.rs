@@ -6,6 +6,7 @@ use crate::native::CatiaNative;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiTarget};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::Exactness;
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;
@@ -1326,15 +1327,15 @@ fn declaration_fixture_with_decoy(
     let selected_pair = field_pair(names, Options::default());
     let mut selected = View::over_retained(&selected_pair);
     let schema = [
-        super::schema(&mut selected).expect("field schema"),
-        super::schema(&mut selected).expect("field storage"),
+        super::read_catalog_entry(&mut selected).expect("field schema"),
+        super::read_catalog_entry(&mut selected).expect("field storage"),
     ];
     let next_pair = field_pair(["TolWiDRF", "CATTPSToleranceWiDRFData"], Options::default());
     let mut next = View::over_retained(&next_pair);
     schemas[0] = schema;
     schemas[1] = [
-        super::schema(&mut next).expect("next schema"),
-        super::schema(&mut next).expect("next storage"),
+        super::read_catalog_entry(&mut next).expect("next schema"),
+        super::read_catalog_entry(&mut next).expect("next storage"),
     ];
     let empty = super::Group {
         view: View::over_retained(&[]),
@@ -1651,7 +1652,13 @@ fn an_unsupported_later_datum_keeps_the_main_value_and_independently_closed_seco
                 magnitude,
                 datum_system,
                 ..
-            } => Some((stated(magnitude.as_ref()).expect("magnitude"), datum_system)),
+            } => {
+                assert_eq!(
+                    p.unstated,
+                    datum_system.is_none().then_some(Unstated::Members)
+                );
+                Some((stated(magnitude.as_ref()).expect("magnitude"), datum_system))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();

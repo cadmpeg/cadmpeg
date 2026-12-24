@@ -55,7 +55,7 @@ pub(crate) struct CurveChart<'ir> {
     pub(crate) placement: Placement,
     pub(crate) shape: CurveShape,
     nurbs: Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve>,
-    span_power: Option<std::sync::Mutex<Option<super::column::CurveSpanPower>>>,
+    span_epoch: Option<u64>,
 }
 
 impl Clone for CurveChart<'_> {
@@ -67,10 +67,7 @@ impl Clone for CurveChart<'_> {
             placement: self.placement,
             shape: self.shape.clone(),
             nurbs: self.nurbs,
-            span_power: self
-                .nurbs
-                .filter(|n| (1..=3).contains(&n.degree()))
-                .map(|_| std::sync::Mutex::new(None)),
+            span_epoch: self.span_epoch,
         }
     }
 }
@@ -78,12 +75,10 @@ impl Clone for CurveChart<'_> {
 /// The leaf of a curve's placement chain and the chain's composed placement.
 fn leaf(geometry: &SolvedCurveGeometry) -> Measure<(&SolvedCurveGeometry, Placement)> {
     let mut chain = Placement::identity();
-    let mut current = geometry;
-    while let SolvedCurveGeometry::Transformed(placed) = current {
-        chain = Placement::of(*placed.transform())?.then(chain)?;
-        current = placed.basis();
+    for transform in geometry.placements() {
+        chain = Placement::of(*transform)?.then(chain)?;
     }
-    Ok((current, chain))
+    Ok((geometry.unplaced(), chain))
 }
 
 fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
@@ -140,9 +135,9 @@ impl<'ir> CurveChart<'ir> {
                 )
             }
         };
-        let span_power = nurbs
+        let span_epoch = nurbs
             .filter(|n| (1..=3).contains(&n.degree()))
-            .map(|_| std::sync::Mutex::new(None));
+            .map(|_| super::column::next_curve_span_epoch());
         Ok(Self {
             curve,
             kind,
@@ -150,7 +145,7 @@ impl<'ir> CurveChart<'ir> {
             placement,
             shape,
             nurbs,
-            span_power,
+            span_epoch,
         })
     }
 
@@ -254,25 +249,17 @@ impl<'ir> CurveChart<'ir> {
             nurbs,
             xs,
             self.placement,
-            self.span_power.as_ref(),
+            self.span_epoch,
         )
     }
 
     /// The parameter period of a closed curve.
     pub(crate) fn period(&self) -> Option<f64> {
-        match (&self.shape, &self.curve.geometry) {
-            (CurveShape::Conic { .. }, _) => Some(std::f64::consts::TAU),
-            (_, geometry) => match geometry.solved().map(leaf) {
-                Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) if nurbs.periodic() => {
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                        .map(|domain| domain.upper() - domain.lower())
-                }
-                Some(Ok((SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_), _))) => {
-                    Some(std::f64::consts::TAU)
-                }
-                _ => None,
-            },
+        if matches!(self.shape, CurveShape::Conic { .. }) {
+            return Some(std::f64::consts::TAU);
         }
+        let period = self.curve.geometry.solved()?.period()?;
+        Some(period.upper() - period.lower())
     }
 
     /// The parameter period of a periodic curve, or of a clamped NURBS curve
@@ -384,20 +371,9 @@ impl<'ir> CurveChart<'ir> {
         eval: &Eval<'_, '_>,
         t: f64,
     ) -> Measure<(Point3, Vector3)> {
-        self.point_and_tangent_with_fast_units(eval, t)
-            .map(|(point, tangent, _)| (point, tangent))
-    }
-
-    /// [`Self::point_and_tangent`], also returning the fast NURBS work charge
-    /// when both point and tangent were fused into one evaluation.
-    pub(crate) fn point_and_tangent_with_fast_units(
-        &self,
-        eval: &Eval<'_, '_>,
-        t: f64,
-    ) -> Measure<(Point3, Vector3, usize)> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
-                Ok((offset(*origin, direction.scale(t)), *direction, 0))
+                Ok((offset(*origin, direction.scale(t)), *direction))
             }
             CurveShape::Conic {
                 center,
@@ -413,27 +389,22 @@ impl<'ir> CurveChart<'ir> {
                         combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
                     ),
                     combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
-                    0,
                 ))
             }
-            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0), 0)),
+            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    let before = eval.work.slice().consumed();
-                    if let Some((point, tangent)) =
-                        super::column::nurbs_curve_point_and_tangent_cached(
-                            eval,
-                            nurbs,
-                            t,
-                            self.placement,
-                            self.span_power.as_ref(),
-                        )?
-                    {
-                        let units = eval.consumed_since(before)?;
-                        return Ok((point, tangent, units));
+                    if let Some(evaluated) = super::column::nurbs_curve_point_and_tangent_cached(
+                        eval,
+                        nurbs,
+                        t,
+                        self.placement,
+                        self.span_epoch,
+                    )? {
+                        return Ok(evaluated);
                     }
                 }
-                Ok((self.point(eval, t)?, self.tangent(eval, t)?, 0))
+                Ok((self.point(eval, t)?, self.tangent(eval, t)?))
             }
             CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
                 *reason,
@@ -468,7 +439,7 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_power.as_ref(),
+                        self.span_epoch,
                     )? {
                         return Ok(point);
                     }
@@ -516,7 +487,7 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_power.as_ref(),
+                        self.span_epoch,
                     )? {
                         return Ok(tangent);
                     }
@@ -577,7 +548,7 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_power.as_ref(),
+                        self.span_epoch,
                     )? {
                         return Ok(Some(second));
                     }

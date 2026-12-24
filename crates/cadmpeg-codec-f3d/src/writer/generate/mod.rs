@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Seek, Write};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
     ArenaDisposition, ArenaDispositions, DesignArenaDispositions, MissingStateForm,
     NativeDispositions,
@@ -24,6 +23,7 @@ pub(in crate::writer) mod configuration_root;
 pub(in crate::writer) mod configuration_table;
 pub(in crate::writer) mod design;
 mod index;
+mod metastream;
 mod native_bytes;
 pub(crate) mod native_geometry;
 pub(in crate::writer) mod pcurve_supports;
@@ -83,18 +83,13 @@ pub(super) fn write_new(
         Some((staged, loss)) => (staged, loss.clone()),
         None => (target, None),
     };
+    let displayed = cadmpeg_ir::display::with_own_display(target);
+    let target = displayed.as_ref().unwrap_or(target);
     // The Design stream stores the state of the active row (f3d.md §1.2).
     let rebased = rebased(target);
     let target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
-    // `subset_int_cur` states its interval and cache on the parameter of the
-    // curve it trims.
-    let SubsetLowering {
-        ir: lowered,
-        unlowered,
-    } = lower_subset_curves(target, |_| true);
     let configuration_source = design::configurations::Source::new(ctx, token, target)?;
-    let mut reduction = Reduction::new(ctx, token, lowered.as_ref(), missing_states);
-    reduction.reduce_unlowered_subsets(unlowered);
+    let mut reduction = Reduction::new(ctx, token, target, missing_states);
     reduction.prepare()?;
     let (staged, mut coverage, design_losses, restated_parameters) = loop {
         let mut staged = std::io::Cursor::new(Vec::new());

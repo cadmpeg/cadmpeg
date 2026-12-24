@@ -193,9 +193,10 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     const JOINT: &str = "f3d:model:feature#joint:10";
     const ORIGIN: &str = "f3d:model:feature#origin:20";
     let hosted = |key: &str| Parameter {
-        host: Some(crate::design::parameters::Host::Joint(
-            FeatureId::mint(JOINT).unwrap(),
-        )),
+        host: Some(crate::design::parameters::Host::Joint {
+            feature: FeatureId::mint(JOINT).unwrap(),
+            created_together: false,
+        }),
         ..parameter(key, Some(ORIGIN), "0.00 mm", "mm", 0.0)
     };
     let mut blank = hosted("d9");
@@ -219,10 +220,10 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     };
     let places = HashMap::from([place("d3", 10, 0), place("d4", 20, 0), place("d5", 20, 1)]);
     let scopes = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-    let project = |features: &[&str]| {
+    let project = |stated: &[Parameter], features: &[&str]| {
         let mut losses = Vec::new();
         let positions = super::project(
-            &stated,
+            stated,
             &places,
             &scopes,
             &BTreeSet::new(),
@@ -241,7 +242,7 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
         .collect::<Vec<_>>();
         (positions, losses)
     };
-    let (positions, losses) = project(&[JOINT]);
+    let (positions, losses) = project(&stated, &[JOINT]);
     assert_eq!(
         positions,
         [
@@ -263,7 +264,21 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
         words[words.len() - 2..],
         [stated[1].id.as_str(), stated[2].id.as_str()]
     );
-    let (positions, losses) = project(&[JOINT, ORIGIN]);
+    let mut together = stated.clone();
+    for parameter in &mut together {
+        if let Some(crate::design::parameters::Host::Joint {
+            created_together, ..
+        }) = &mut parameter.host
+        {
+            *created_together = true;
+        }
+    }
+    let (positions, losses) = project(&together, &[JOINT]);
+    assert_eq!(positions[1], (JOINT.to_owned(), None));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::ParameterJointOriginOwnerAssumed.kind()));
+    let (positions, losses) = project(&stated, &[JOINT, ORIGIN]);
     assert_eq!(positions[1], (ORIGIN.to_owned(), Some(0)));
     assert!(losses
         .iter()
@@ -313,7 +328,11 @@ fn an_expression_refers_to_no_parameter_that_the_design_omits() {
             .unwrap();
         (stated, referring.definition)
     };
-    for host in [Host::Joint(host()), Host::Hole(host())] {
+    let joint = Host::Joint {
+        feature: host(),
+        created_together: true,
+    };
+    for host in [joint, Host::Hole(host())] {
         let named = Parameter {
             host: Some(host),
             ..parameter("d4", Some(OWNER), "0.00 mm", "mm", 0.0)
@@ -473,4 +492,86 @@ fn a_hole_thread_parameter_takes_no_place_in_the_list_of_its_hole() {
         loss.code,
         crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
     );
+}
+
+/// The feature of a timeline item without a parameter scope owns each
+/// parameter whose owner record the item names.
+#[test]
+fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_item() {
+    use super::OwnerPlace;
+    use crate::design::parameters::Owner;
+    use crate::records::entity_header::DesignTimelineItemTail;
+    const ITEM: &str = "f3d:model:feature#item:215";
+    let stated = [
+        Parameter {
+            owner: Owner::Unresolved(216),
+            ..parameter("d1", None, "1.57 mm", "mm", 0.157)
+        },
+        Parameter {
+            owner: Owner::Unresolved(219),
+            ..parameter("d2", None, "2 mm", "mm", 0.2)
+        },
+    ];
+    let place = |key: &str, owner_index: u32| {
+        (
+            format!("{STREAM}:design-parameter#{key}"),
+            OwnerPlace {
+                list: (STREAM.to_owned(), 215),
+                ordinal: 0,
+                owner_index,
+                evaluated: cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+            },
+        )
+    };
+    let places = HashMap::from([place("d1", 216), place("d2", 219)]);
+    let timeline = crate::design_v11::tests::timeline(STREAM, 0, &[215])
+        .with_item_tails(vec![DesignTimelineItemTail {
+            record_index: 215,
+            flags: crate::records::feature::scope::DesignScopeTailFlags {
+                suppression: [false; 2],
+                unevaluated: false,
+                wide_state: None,
+                state_offset: 0,
+                no_result: false,
+                rolled_back: false,
+                no_result_offset: 0,
+                envelope_offset: None,
+            },
+            parameter_owner_record_indices: vec![216],
+        }])
+        .unwrap();
+    let items = BTreeMap::from([(FeatureId::mint(ITEM).unwrap(), (STREAM.to_owned(), 215))]);
+    let owned = super::with_item_owners(&stated, &places, &[timeline], items.iter());
+    assert_eq!(
+        owned[0].owner,
+        Owner::Feature(FeatureId::mint(ITEM).unwrap())
+    );
+    assert_eq!(owned[1].owner, Owner::Unresolved(219));
+    let mut losses = Vec::new();
+    let projected = super::project(
+        &owned,
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([ITEM]),
+        &mut losses,
+    );
+    let [height] = projected.as_slice() else {
+        panic!("one parameter: {projected:?}")
+    };
+    assert_eq!(
+        height.owner,
+        Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+            FeatureId::mint(ITEM).unwrap()
+        ))
+    );
+    assert_eq!(height.position, Some(0));
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
+    );
+    assert!(loss.message.ends_with(owned[1].id.as_str()));
 }

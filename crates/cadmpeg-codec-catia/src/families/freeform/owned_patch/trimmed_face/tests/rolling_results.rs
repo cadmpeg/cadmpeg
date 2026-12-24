@@ -46,6 +46,7 @@ fn with_carrier<T>(
         },
         physical: Some,
         tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
     };
     let mut ir = CadIr::empty();
     let mut carriers = BTreeMap::new();
@@ -255,4 +256,49 @@ fn nested_rolling_offsets_reject_uncorroborated_results_and_support_cycles() {
     let records = consolidated_records(&cycle);
     cycle[records[4].payload().expect("inner offset").start + 1] = 1;
     assert!(with_carrier(&cycle, 5, false, |_, _| ()).is_none());
+}
+
+#[test]
+fn rolling_support_walks_cache_shared_chains_and_cycles() {
+    let bytes = nested_offset_stream(1.25);
+    let records = consolidated_records(&bytes);
+    let source = Source {
+        bytes: &bytes,
+        records: &records,
+        resolve: |index: usize, reference: AllocationReference| {
+            (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
+                .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))
+                .flatten()
+        },
+        physical: Some,
+        tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
+    };
+    assert_eq!(source.rolling_support_radius(4, 0.25), Some(1.0));
+    assert_eq!(source.rolling_support_radius(4, -0.25), Some(0.5));
+    assert_eq!(source.corroborated_rolling_support_radius(4), Some(1.25));
+    assert_eq!(source.rolling.primary.borrow().len(), 2);
+    assert_eq!(source.rolling.corroborated.borrow().len(), 2);
+
+    let mut cycle = nested_offset_stream(1.25);
+    let cycle_records = consolidated_records(&cycle);
+    cycle[cycle_records[4].payload().expect("inner offset").start + 1] = 1;
+    let cycle_records = consolidated_records(&cycle);
+    let cyclic = Source {
+        bytes: &cycle,
+        records: &cycle_records,
+        resolve: |index: usize, reference: AllocationReference| {
+            (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
+                .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))
+                .flatten()
+        },
+        physical: Some,
+        tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
+    };
+    assert_eq!(cyclic.rolling_support_radius(4, 0.25), None);
+    assert_eq!(cyclic.rolling_support_radius(4, 0.25), None);
+    assert_eq!(cyclic.corroborated_rolling_support_radius(4), None);
+    assert_eq!(cyclic.rolling.primary.borrow().len(), 1);
+    assert_eq!(cyclic.rolling.corroborated.borrow().len(), 1);
 }

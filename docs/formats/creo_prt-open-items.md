@@ -1262,13 +1262,15 @@ owned `dim_array` row of `dim_type` `209` stores a positive wall thickness in
 `dim_dat_ptr.value`. The row's `feat_id` binds the dimension to the feature.
 The feature's `geoms_affected` roster names the removed surfaces. A shell
 class-210 result surface can link directly to a preceding materialized
-surface. When all links join planar surfaces with opposite face senses,
-the oriented carrier frames and stored face senses define the preceding
-outward normals. Their common signed separation establishes
+surface. When a link joins planar surfaces with opposite face senses,
+the oriented carrier frame and stored face sense define the preceding
+outward normal. The common signed separation of the planar links establishes
 the wall side and its magnitude agrees with the wall dimension. The decoder
-records `feature.shell-direction-inferred` for this direction. A missing,
-conflicting, or nonplanar link leaves direction unread while the positive
-wall dimension remains typed.
+records `feature.shell-direction-inferred` for this direction. Links to
+curved surfaces and to surfaces without a placed carrier give no separation.
+A shell without a planar link, a link without a unique preceding or result
+surface, and a conflict between planar links leave direction unread while the
+positive wall dimension remains typed.
 
 **Need.** Save the same shell with each wall side while the positive wall
 thickness and removed-face references stay equal. Compare the class-928
@@ -2127,9 +2129,8 @@ after it do not transfer.
 ### AS-02. Other frame-slot tokens
 
 **Question.** What do the tokens that `creo_prt.md` §9.1 does not list store
-in a frame slot? These include lattice form 3, the `03` constant form,
-constant selectors other than `04`, `0f`, and `10`, and the tokens `a4`, `e9`,
-`eb`, and `ef`.
+in a frame slot? These include the `03` constant form, constant selectors
+other than `04`, `0c`, `0f`, and `10`, and the tokens `e9` and `ef`.
 
 **Known.** `creo_prt.md` §9.1 lists the defined frame-slot tokens.
 
@@ -2164,6 +2165,25 @@ use, and what does it reference?
 part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
+
+### AS-06. Component `ConfigName` attribute and owner type
+
+**Question.** Does a component-owned `ConfigName` attribute always name a
+family-table configuration of the referenced model, and which component owner
+types can carry it?
+
+**Known.** `creo_prt.md` ?9 defines the `ConfigName` row syntax and treats a
+row with `ref_type = 0x027b` as component-owned: the transfer records its
+text as the occurrence's named configuration, leaves the component name as the
+occurrence name, and charges `assembly.configuration-name-assumed`. A
+controlled save that changes only the selected configuration has not settled
+whether the text always selects a family-table configuration or whether other
+`ref_type` values can name a component.
+
+**Need.** Save one assembly with a component switched between two known
+family-table configurations and one attribute named `ConfigName` owned by a
+non-component object; compare the attribute rows, `ref_id`, `ref_type`, and the
+resolved component, then switch the component back and save again.
 
 ### AS-4065. Assembly component table outside `NeuAsmSld`
 

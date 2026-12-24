@@ -20,17 +20,37 @@ pub(super) const COARSE_NODES: usize = COARSE_AXIS * COARSE_AXIS;
 /// hull of the poles that state it.
 const EPS_HULL_ROUNDING: f64 = 1.0e-9;
 
-/// State of a surface's coarse-grid hull cache.
+/// The coarse-grid hull of one surface.
 pub(super) enum CoarseHullState {
     Unbuilt,
+    /// The surface states no bounds.
     NoBounds,
-    Cached(CoarseHullCache),
+    Built(CoarseHull),
 }
 
-/// Cached per-surface coarse-grid span work and deduplicated support pole AABBs.
-pub(super) struct CoarseHullCache {
-    /// Exact sum of `bspline_span` steps across all `COARSE_NODES` `(u, v)` nodes.
-    span_work: usize,
+impl CoarseHullState {
+    /// The hull of `surface` at the coarse start nodes, built at the first
+    /// call, or `None` when the surface states no bounds.
+    pub(super) fn get_or_build<'ctx, 'arena: 'ctx>(
+        &mut self,
+        admission: EvaluationAdmission<'ctx, 'arena>,
+        surface: &NurbsSurface,
+        u_vals: &[FiniteReal; COARSE_AXIS],
+        v_vals: &[FiniteReal; COARSE_AXIS],
+    ) -> Result<Option<&CoarseHull>, EvaluationRefusal> {
+        if matches!(self, Self::Unbuilt) {
+            *self = CoarseHull::build(admission, surface, u_vals, v_vals)?
+                .map_or(Self::NoBounds, Self::Built);
+        }
+        Ok(match self {
+            Self::Built(hull) => Some(hull),
+            Self::Unbuilt | Self::NoBounds => None,
+        })
+    }
+}
+
+/// The bounding boxes of the poles that state each coarse start node.
+pub(super) struct CoarseHull {
     /// Unique `(u_span, v_span)` support pole AABBs (`None` if out of bounds or
     /// any pole has weight `<= 0`). Length is in `1..=COARSE_NODES`.
     boxes: Vec<Option<([f64; 3], [f64; 3])>>,
@@ -38,54 +58,56 @@ pub(super) struct CoarseHullCache {
     node_box: [u8; COARSE_NODES],
 }
 
-impl CoarseHullCache {
-    fn build(
+impl CoarseHull {
+    fn build<'ctx, 'arena: 'ctx>(
+        admission: EvaluationAdmission<'ctx, 'arena>,
         surface: &NurbsSurface,
-        u_degree: usize,
-        v_degree: usize,
         u_vals: &[FiniteReal; COARSE_AXIS],
         v_vals: &[FiniteReal; COARSE_AXIS],
-    ) -> Option<Self> {
-        let mut u_spans = [0_usize; COARSE_AXIS];
-        let mut u_steps_sum = 0_usize;
-        for (i, u) in u_vals.iter().enumerate() {
-            let mut steps = 0_usize;
-            let span = basis::bspline_span_counting(
+    ) -> Result<Option<Self>, EvaluationRefusal> {
+        if surface.u_periodic() || surface.v_periodic() {
+            return Ok(None);
+        }
+        let (Ok(u_degree), Ok(v_degree)) = (
+            usize::try_from(surface.u_degree()),
+            usize::try_from(surface.v_degree()),
+        ) else {
+            return Ok(None);
+        };
+        let (Some(u_spans), Some(v_spans)) = (
+            axis_spans(
+                admission,
                 surface.u_knots(),
                 u_degree,
                 surface.u_count(),
-                u.get(),
-                &mut steps,
-            )?;
-            if span < u_degree {
-                return None;
-            }
-            u_spans[i] = span;
-            u_steps_sum = u_steps_sum.checked_add(steps)?;
-        }
-        let mut v_spans = [0_usize; COARSE_AXIS];
-        let mut v_steps_sum = 0_usize;
-        for (j, v) in v_vals.iter().enumerate() {
-            let mut steps = 0_usize;
-            let span = basis::bspline_span_counting(
+                u_vals,
+            )?,
+            axis_spans(
+                admission,
                 surface.v_knots(),
                 v_degree,
                 surface.v_count(),
-                v.get(),
-                &mut steps,
-            )?;
-            if span < v_degree {
-                return None;
-            }
-            v_spans[j] = span;
-            v_steps_sum = v_steps_sum.checked_add(steps)?;
-        }
-        let span_work = u_steps_sum
-            .checked_mul(COARSE_AXIS)?
-            .checked_add(v_steps_sum.checked_mul(COARSE_AXIS)?)?;
+                v_vals,
+            )?,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Self::of_spans(
+            surface,
+            [u_degree, v_degree],
+            &u_spans,
+            &v_spans,
+        ))
+    }
 
-        let (unique_u, nu, u_map) = deduplicate_spans(&u_spans)?;
-        let (unique_v, nv, v_map) = deduplicate_spans(&v_spans)?;
+    fn of_spans(
+        surface: &NurbsSurface,
+        [u_degree, v_degree]: [usize; 2],
+        u_spans: &[usize; COARSE_AXIS],
+        v_spans: &[usize; COARSE_AXIS],
+    ) -> Option<Self> {
+        let (unique_u, nu, u_map) = deduplicate_spans(u_spans)?;
+        let (unique_v, nv, v_map) = deduplicate_spans(v_spans)?;
         let mut boxes = Vec::with_capacity(nu * nv);
         match surface.pole_grid() {
             NurbsPoleGrid::Polynomial { rows } => {
@@ -124,14 +146,17 @@ impl CoarseHullCache {
                 node_box[ui * COARSE_AXIS + vi] = u_map[ui] * nv_u8 + v_map[vi];
             }
         }
-        Some(Self {
-            span_work,
-            boxes,
-            node_box,
-        })
+        Some(Self { boxes, node_box })
     }
 
-    fn eval_bounds(&self, point: Point3, bounds: &mut [f64; COARSE_NODES]) {
+    /// The boxes one [`Self::eval_bounds`] measures.
+    pub(super) fn box_count(&self) -> usize {
+        self.boxes.len()
+    }
+
+    /// Write a lower bound of the distance from `point` to the surface point
+    /// at each coarse start node.
+    pub(super) fn eval_bounds(&self, point: Point3, bounds: &mut [f64; COARSE_NODES]) {
         let mut box_dists = [0.0_f64; COARSE_NODES];
         for (dist, aabb) in box_dists.iter_mut().zip(&self.boxes) {
             *dist = match aabb {
@@ -143,6 +168,24 @@ impl CoarseHullCache {
             *bound = box_dists[usize::from(box_idx)];
         }
     }
+}
+
+/// The knot span of each of `values`, or `None` when one of them has none.
+fn axis_spans<'ctx, 'arena: 'ctx>(
+    admission: EvaluationAdmission<'ctx, 'arena>,
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    values: &[FiniteReal; COARSE_AXIS],
+) -> Result<Option<[usize; COARSE_AXIS]>, EvaluationRefusal> {
+    let mut spans = [0_usize; COARSE_AXIS];
+    for (slot, value) in spans.iter_mut().zip(values) {
+        match basis::bspline_span(admission, knots, degree, count, value.get())? {
+            Some(span) if span >= degree => *slot = span,
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(spans))
 }
 
 fn deduplicate_spans(
@@ -161,109 +204,6 @@ fn deduplicate_spans(
         }
     }
     Some((unique, count, map))
-}
-
-/// For each coarse start node, writes lower bounds of the distance from `point`
-/// to the surface point at that node into `bounds`, using `cache` across
-/// queries on the same surface. Returns `Ok(Some(unique_box_count))` when
-/// bounds were computed, or `Ok(None)` when no bound is stated.
-pub(super) fn coarse_node_lower_bounds_cached<'ctx, 'arena: 'ctx>(
-    admission: EvaluationAdmission<'ctx, 'arena>,
-    surface: &NurbsSurface,
-    cache: &mut CoarseHullState,
-    u_vals: &[FiniteReal; COARSE_AXIS],
-    v_vals: &[FiniteReal; COARSE_AXIS],
-    point: Point3,
-    bounds: &mut [f64; COARSE_NODES],
-) -> Result<Option<usize>, EvaluationRefusal> {
-    if matches!(cache, CoarseHullState::Unbuilt) {
-        if surface.u_periodic() || surface.v_periodic() {
-            *cache = CoarseHullState::NoBounds;
-            return Ok(None);
-        }
-        let (Ok(u_degree), Ok(v_degree)) = (
-            usize::try_from(surface.u_degree()),
-            usize::try_from(surface.v_degree()),
-        ) else {
-            *cache = CoarseHullState::NoBounds;
-            return Ok(None);
-        };
-        if let Some(built) = CoarseHullCache::build(surface, u_degree, v_degree, u_vals, v_vals) {
-            *cache = CoarseHullState::Cached(built);
-        } else {
-            return coarse_node_lower_bounds_exact(
-                admission, surface, u_vals, v_vals, point, bounds,
-            );
-        }
-    }
-
-    match cache {
-        CoarseHullState::Unbuilt | CoarseHullState::NoBounds => Ok(None),
-        CoarseHullState::Cached(hull) => {
-            if !super::charges_each_step() && hull.span_work <= admission.work_allowance() {
-                admission.work(hull.span_work)?;
-                hull.eval_bounds(point, bounds);
-                Ok(Some(hull.boxes.len()))
-            } else {
-                coarse_node_lower_bounds_exact(admission, surface, u_vals, v_vals, point, bounds)
-            }
-        }
-    }
-}
-
-/// Exact per-node `bspline_span` and support-box fallback used when
-/// `charges_each_step()` is active or the remaining work allowance is tight.
-fn coarse_node_lower_bounds_exact<'ctx, 'arena: 'ctx>(
-    admission: EvaluationAdmission<'ctx, 'arena>,
-    surface: &NurbsSurface,
-    u_vals: &[FiniteReal; COARSE_AXIS],
-    v_vals: &[FiniteReal; COARSE_AXIS],
-    point: Point3,
-    bounds: &mut [f64; COARSE_NODES],
-) -> Result<Option<usize>, EvaluationRefusal> {
-    if surface.u_periodic() || surface.v_periodic() {
-        return Ok(None);
-    }
-    let (Ok(u_degree), Ok(v_degree)) = (
-        usize::try_from(surface.u_degree()),
-        usize::try_from(surface.v_degree()),
-    ) else {
-        return Ok(None);
-    };
-    let mut index = 0_usize;
-    for u in u_vals {
-        for v in v_vals {
-            let Some(u_span) = basis::bspline_span(
-                admission,
-                surface.u_knots(),
-                u_degree,
-                surface.u_count(),
-                u.get(),
-            )?
-            else {
-                return Ok(None);
-            };
-            let Some(v_span) = basis::bspline_span(
-                admission,
-                surface.v_knots(),
-                v_degree,
-                surface.v_count(),
-                v.get(),
-            )?
-            else {
-                return Ok(None);
-            };
-            let (Some(u_first), Some(v_first)) =
-                (u_span.checked_sub(u_degree), v_span.checked_sub(v_degree))
-            else {
-                return Ok(None);
-            };
-            bounds[index] =
-                support_box_distance(surface, [u_first, u_span], [v_first, v_span], point);
-            index += 1;
-        }
-    }
-    Ok(Some(COARSE_NODES))
 }
 
 /// The box of the finite points `point` gives the poles of the block; `None`
@@ -293,29 +233,8 @@ fn positive_weight_point(pole: &WeightedPole3<FinitePoint3>) -> Option<FinitePoi
     (pole.weight.get() > 0.0).then_some(pole.point)
 }
 
-/// The distance from `point` to the bounding box of the poles with grid
-/// indices in the inclusive ranges, less the rounding allowance, or zero when
-/// no bound holds.
-fn support_box_distance(
-    surface: &NurbsSurface,
-    u_range: [usize; 2],
-    v_range: [usize; 2],
-    point: Point3,
-) -> f64 {
-    let aabb = match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            support_aabb(rows, u_range, v_range, |pole| Some(*pole))
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            support_aabb(rows, u_range, v_range, positive_weight_point)
-        }
-    };
-    match aabb {
-        Some((low, high)) => box_distance(low, high, point),
-        None => 0.0,
-    }
-}
-
+/// The distance from `point` to the box, less the rounding allowance, or zero
+/// when no bound holds.
 #[inline]
 fn box_distance(low: [f64; 3], high: [f64; 3], point: Point3) -> f64 {
     let coordinates = [point.x, point.y, point.z];
@@ -372,100 +291,55 @@ mod tests {
     }
 
     #[test]
-    fn coarse_hull_cache_matches_uncached_bounds_and_work_charges() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let grid_vals = |start: f64, end: f64| -> [FiniteReal; COARSE_AXIS] {
-            std::array::from_fn(|idx| {
-                let idx_f = f64::from(u32::try_from(idx).unwrap());
-                crate::math::interpolate(start, end, idx_f / 8.0).unwrap()
+    fn a_coarse_bound_never_exceeds_the_distance_to_its_node() {
+        let grid_vals = || -> [FiniteReal; COARSE_AXIS] {
+            std::array::from_fn(|index| {
+                let index = f64::from(u32::try_from(index).unwrap());
+                crate::math::interpolate(0.0, 1.0, index / 8.0).unwrap()
             })
         };
+        let (u_vals, v_vals) = (grid_vals(), grid_vals());
+        let mut positive = 0;
         for rational in [false, true] {
             let surface = multi_span_surface(rational);
-            let u_vals = grid_vals(0.0, 1.0);
-            let v_vals = grid_vals(0.0, 1.0);
-            let point = Point3::new(3.5, 2.2, 4.0);
-            let mut cache = CoarseHullState::Unbuilt;
-
-            let unlimited = 1_usize << 20;
-            let exact_budget = WorkBudget::new(unlimited);
-            let mut exact_bounds = [0.0_f64; COARSE_NODES];
-            let exact_res =
-                EvaluationAdmission::Decode(&ctx).within_work_slice(&exact_budget, |admission| {
-                    coarse_node_lower_bounds_exact(
-                        admission,
+            let budget = WorkBudget::new(1 << 20);
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let mut state = CoarseHullState::Unbuilt;
+            let mut built = 0;
+            for point in [
+                Point3::new(3.5, 2.2, 4.0),
+                Point3::new(-1.0, 2.0, 0.5),
+                Point3::new(12.0, -3.0, 0.0),
+            ] {
+                let mut bounds = [0.0_f64; COARSE_NODES];
+                EvaluationAdmission::Decode(&ctx)
+                    .within_work_slice(&budget, |admission| {
+                        let hull = state
+                            .get_or_build(admission, &surface, &u_vals, &v_vals)?
+                            .expect("a clamped surface states bounds");
+                        assert!((2..COARSE_NODES).contains(&hull.box_count()));
+                        hull.eval_bounds(point, &mut bounds);
+                        Ok::<_, super::super::EvaluationFailure<()>>(())
+                    })
+                    .unwrap();
+                if built == 0 {
+                    built = budget.consumed();
+                    assert!(built > 0);
+                }
+                assert_eq!(budget.consumed(), built);
+                for (index, bound) in bounds.into_iter().enumerate() {
+                    let node = crate::eval::decode::nurbs_surface_point(
+                        EvaluationAdmission::Standard,
                         &surface,
-                        &u_vals,
-                        &v_vals,
-                        point,
-                        &mut exact_bounds,
+                        u_vals[index / COARSE_AXIS].get(),
+                        v_vals[index % COARSE_AXIS].get(),
                     )
-                    .map_err(super::super::EvaluationFailure::<()>::from)
-                });
-            let span_work = unlimited - exact_budget.remaining();
-            assert!(span_work > 0);
-            assert!(exact_res.is_ok());
-
-            for charge_each in [false, true] {
-                crate::eval::tests::CHARGE_EACH_STEP.set(charge_each);
-                for budget_limit in (0..=span_work + 5).chain([unlimited]) {
-                    let cached_budget = WorkBudget::new(budget_limit);
-                    let mut cached_bounds = [0.0_f64; COARSE_NODES];
-                    let cached_res = EvaluationAdmission::Decode(&ctx).within_work_slice(
-                        &cached_budget,
-                        |admission| {
-                            coarse_node_lower_bounds_cached(
-                                admission,
-                                &surface,
-                                &mut cache,
-                                &u_vals,
-                                &v_vals,
-                                point,
-                                &mut cached_bounds,
-                            )
-                            .map_err(super::super::EvaluationFailure::<()>::from)
-                        },
-                    );
-
-                    let uncached_budget = WorkBudget::new(budget_limit);
-                    let mut uncached_bounds = [0.0_f64; COARSE_NODES];
-                    let uncached_res = EvaluationAdmission::Decode(&ctx).within_work_slice(
-                        &uncached_budget,
-                        |admission| {
-                            coarse_node_lower_bounds_exact(
-                                admission,
-                                &surface,
-                                &u_vals,
-                                &v_vals,
-                                point,
-                                &mut uncached_bounds,
-                            )
-                            .map_err(super::super::EvaluationFailure::<()>::from)
-                        },
-                    );
-                    assert_eq!(
-                        cached_res.is_ok(),
-                        uncached_res.is_ok(),
-                        "rational={rational} charge_each={charge_each} budget={budget_limit}"
-                    );
-                    if let Err(err) = uncached_res {
-                        assert_eq!(cached_res.unwrap_err(), err);
-                    }
-                    assert_eq!(
-                        cached_budget.remaining(),
-                        uncached_budget.remaining(),
-                        "rational={rational} charge_each={charge_each} budget={budget_limit}"
-                    );
-                    assert_eq!(cached_budget.exhausted(), uncached_budget.exhausted());
-                    if cached_res.is_ok() {
-                        assert_eq!(
-                            cached_bounds.map(f64::to_bits),
-                            uncached_bounds.map(f64::to_bits)
-                        );
-                    }
+                    .unwrap();
+                    assert!(bound <= node.distance(point), "{point:?}, node {index}");
+                    positive += usize::from(bound > 0.0);
                 }
             }
-            crate::eval::tests::CHARGE_EACH_STEP.set(false);
         }
+        assert!(positive > 0);
     }
 }

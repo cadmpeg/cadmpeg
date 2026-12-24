@@ -10,17 +10,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::refs::{ConfigurationRef, Member, Position};
+use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, IdentityNamespace, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, IdentityNamespace, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
@@ -54,7 +55,8 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let timeline = carriers.features().iter().collect::<Vec<_>>();
-    if timeline.is_empty() && carriers.sections().is_empty() {
+    let occurrences = assembly_occurrence_designs(scan, ir, definition)?;
+    if timeline.is_empty() && carriers.sections().is_empty() && occurrences.is_empty() {
         return Ok(());
     }
     let length_unit = scan
@@ -76,7 +78,7 @@ pub(super) fn project(
     )?;
     sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
-    project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
+    project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
     losses.extend(flange_loss_notes(
         timeline.iter().map(|record| &record.operation),
     ));
@@ -319,6 +321,57 @@ fn definition_bodies(ir: &CadIr, definition: &ProductDefinitionId) -> Vec<BodyId
 /// is unstated and the current geometry is the timeline's current state at
 /// `After(Container(timeline))` (§5.3). A scope with no timeline has no current
 /// state (§5.2).
+fn assembly_occurrence_designs(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    definition: &ProductDefinitionId,
+) -> Result<BTreeMap<OccurrenceId, OccurrenceDesign>, CodecError> {
+    let Some(table) = scan.assembly.as_ref() else {
+        return Ok(BTreeMap::new());
+    };
+    let owned: BTreeSet<OccurrenceId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|row| &row.id == definition)
+        .map(|row| row.occurrences.iter().cloned().collect())
+        .unwrap_or_default();
+    let mut identifiers = BTreeSet::new();
+    let mut designs = BTreeMap::new();
+    for member in &table.members {
+        let key = if identifiers.insert(member.id) {
+            format!("member-{}", member.id)
+        } else {
+            format!("member-{}@{}", member.id, member.offset)
+        };
+        let id = crate::identity::compose_checked::<OccurrenceId>(
+            &crate::identity::MODEL_OCCURRENCE,
+            &key,
+        )?;
+        let Some(configuration) = member
+            .config_name
+            .as_ref()
+            .and_then(|name| NonBlankString::new(name.clone()))
+        else {
+            continue;
+        };
+        if !owned.contains(&id) {
+            continue;
+        }
+        designs.insert(
+            id,
+            OccurrenceDesign {
+                configuration: Some(ConfigurationRef::Named(configuration)),
+                arrangements: Vec::new(),
+                grounded: None,
+                flexible: None,
+                parameters: BTreeMap::new(),
+            },
+        );
+    }
+    Ok(designs)
+}
+
 fn project_scope(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -326,6 +379,7 @@ fn project_scope(
     timeline: &[&FeatureRecord],
     owners: &sketches::Owners<'_>,
     names: &names::Names,
+    occurrences: BTreeMap<OccurrenceId, OccurrenceDesign>,
 ) -> Result<(), CodecError> {
     ctx.charge_entities(1, "project Creo v11 scope")?;
     let mut scope = DesignScope {
@@ -333,7 +387,7 @@ fn project_scope(
         roots: Vec::new(),
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
+        occurrences,
         current: Vec::new(),
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -460,35 +514,13 @@ fn project_feature(
     let mut projected = operations::operation(record, stated)?;
     let settings = options::source_settings(record)?;
     if !settings.is_empty() {
-        let destination = match &mut projected.operation {
-            FeatureOperation::Extrude(value) => Some(&mut value.source_settings),
-            FeatureOperation::Revolve(value) => Some(&mut value.source_settings),
-            FeatureOperation::Datum(value) => Some(&mut value.source_settings),
-            FeatureOperation::Hole(value) => Some(&mut value.source_settings),
-            FeatureOperation::Fillet(value) => Some(&mut value.source_settings),
-            FeatureOperation::Chamfer(value) => Some(&mut value.source_settings),
-            FeatureOperation::Draft(value) => Some(&mut value.source_settings),
-            FeatureOperation::Shell(value) => Some(&mut value.source_settings),
-            FeatureOperation::Thicken(value) => Some(&mut value.source_settings),
-            FeatureOperation::Patch(value) => Some(&mut value.source_settings),
-            FeatureOperation::SheetMetal(value) => Some(&mut value.source_settings),
-            FeatureOperation::Curve(value) => Some(&mut value.source_settings),
-            FeatureOperation::Native {
-                source_settings, ..
-            }
-            | FeatureOperation::Unresolved {
-                source_settings, ..
-            } => Some(source_settings),
-            // The sketch owns the setting; sketches::project writes it there.
-            FeatureOperation::Sketch(_) => None,
-            _ => {
-                return Err(CodecError::malformed(
-                    "Creo recipe has no source-settings home",
-                ))
-            }
-        };
-        if let Some(destination) = destination {
+        // The sketch owns its settings; sketches::project writes them there.
+        if let Some(destination) = projected.operation.source_settings_mut() {
             destination.extend(settings);
+        } else if !matches!(projected.operation, FeatureOperation::Sketch(_)) {
+            return Err(CodecError::malformed(
+                "Creo recipe has no source-settings home",
+            ));
         }
     }
     let typed = !matches!(

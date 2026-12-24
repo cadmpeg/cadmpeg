@@ -61,7 +61,7 @@ pub(crate) fn saved_offset_carriers(
     geometry_budget: &GeometryWorkBudget<'_>,
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<BTreeMap<u32, (SurfaceId, f64)>, CodecError> {
-    use crate::xt::emitted::replay_solves::{CompactInputKey, SurfaceDigestScope};
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink, SurfaceDigestScope};
     let _digest_scope = SurfaceDigestScope::for_surfaces(&ir.geometry.surfaces);
     let mut face_surfaces = BTreeSet::new();
     for xmt in graph
@@ -1552,15 +1552,8 @@ fn initial_surface_parameters_with_index_and_budget(
                 .map(|parameter| parameter.map(FinitePoint2::get))
             },
             |tolerance| {
-                fit_nurbs_surface_parameter(
-                    geometry_budget.ctx,
-                    nurbs,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )
-                .map(|parameter| parameter.map(FinitePoint2::get))
+                fit_nurbs_surface_parameter(surface, nurbs, point, seed, tolerance, geometry_budget)
+                    .map(|parameter| parameter.map(FinitePoint2::get))
             },
         ),
         SurfaceGeometry::Procedural { construction, .. } => {
@@ -1832,7 +1825,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
         match geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 fit_nurbs_surface_parameter(
-                    geometry_budget.ctx,
+                    surface,
                     nurbs,
                     point,
                     seed,

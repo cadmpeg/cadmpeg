@@ -1841,35 +1841,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     }
 }
 
-/// A `native_ref` names a native record at any depth of a record, as a
-/// field or as the key of a map; a label whose text is `native_ref` names
-/// nothing (§2).
-#[test]
-fn a_native_ref_names_its_text_at_any_depth() {
-    let value = json!({
-        "native_ref": "test:native:a#1",
-        "label": "native_ref",
-        "nested": {
-            "native_ref": "test:native:b#1",
-            "items": [{"native_ref": "test:native:c#1"}, "native_ref"],
-            "count": {"native_ref": 3},
-        },
-    });
-    let mut found = BTreeSet::new();
-    super::native_refs::visit(&value, &mut |text: &str| {
-        found.insert(text.to_owned());
-    })
-    .unwrap();
-    assert_eq!(
-        found,
-        BTreeSet::from([
-            "test:native:a#1".to_owned(),
-            "test:native:b#1".to_owned(),
-            "test:native:c#1".to_owned(),
-        ])
-    );
-}
-
 /// What one release of lost ids did: by id, the records it dropped and
 /// marked, and its entries for stored states.
 type Releases = Vec<(String, BTreeSet<String>, BTreeSet<String>, Vec<String>)>;

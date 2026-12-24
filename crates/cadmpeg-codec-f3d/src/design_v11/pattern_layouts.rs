@@ -2,7 +2,7 @@
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::construction::{AxisValue, Relation, Subject};
+use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, PostStep, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -12,20 +12,23 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, InstanceOrientation, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
+use super::pattern::state_compute_option;
 use super::read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
+    DesignPlane,
 };
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
@@ -36,6 +39,9 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
+const COMBINE: &str = "whether each mirrored body merges with its seed";
+/// Largest deviation in radians of an angle that closes a full turn.
+const EPS_FULL_TURN: f64 = 1e-9;
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -189,15 +195,13 @@ pub(super) fn circular(
                 seeds,
                 CircularLayout {
                     axis: Construction::new(vec![input(axis, None)], None),
-                    angular: PatternRun {
-                        spacing: Spacing::Span {
+                    angular: PatternRun::new(
+                        Spacing::Span {
                             count: None,
                             span: None,
                         },
-                        sides: None,
-                        seed: None,
-                        increments: Vec::new(),
-                    },
+                        None,
+                    ),
                     radial: None,
                     orientation: None,
                 },
@@ -221,7 +225,7 @@ pub(super) fn mirror(
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
         .and_then(|reference| source.read.scope(scope, reference.value))
         .and_then(|seed| source.read.feature(seed));
-    let seeds = match (feature, stored) {
+    let mut seeds = match (feature, stored) {
         (Some(feature), _) => PatternSeeds::Features {
             features: source.selection(vec![feature], SEEDS),
             method: None,
@@ -237,6 +241,14 @@ pub(super) fn mirror(
         }
         (None, None) => read_seeds(source)?,
     };
+    if let PatternSeeds::Bodies { join, .. } = &mut seeds {
+        *join = stored
+            .and_then(|stored| stored.combine)
+            .map(|combine| combine.value);
+        if join.is_none() {
+            source.unstated(COMBINE);
+        }
+    }
     let layout = match stored {
         Some(stored) => reflection(stored, source),
         None => {
@@ -271,11 +283,64 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
+/// The axis about which the sense of travel is open (DR-338). A 220-byte or
+/// 221-byte record settles it for every entity that supplies an axis.
+fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str> {
+    use crate::layout::circular_pattern_axis_record as extended;
+    use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
+    let DesignCircularPatternAxis::Inline { record_length, .. } = &stored.axis else {
+        return Some("the axis of a historical entity");
+    };
+    let settled = record_length
+        .and_then(|length| usize::try_from(length).ok())
+        .is_some_and(|length| matches!(length, extended::LEN | spacing::LEN));
+    (!settled).then_some("the axis of this record form")
+}
+
+/// Whether the reversed sense of travel places other instances. It places the
+/// same ones where no instance is suppressed and the instances close a full
+/// turn or lie evenly on both sides of the seed.
+fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: bool) -> bool {
+    if stored
+        .suppressed
+        .as_ref()
+        .is_some_and(|keys| !keys.value.is_empty())
+    {
+        return true;
+    }
+    let count = f64::from(stored.count.get());
+    // One further step after the last instance leads back to the seed.
+    let closed =
+        (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
+    let balanced = stored
+        .symmetric
+        .as_ref()
+        .is_some_and(|symmetric| symmetric.value)
+        && !stored.count.get().is_multiple_of(2);
+    let seed_alone = stored.count.get() == 1;
+    !(full || closed || balanced || seed_alone)
+}
+
+/// Whether a symmetric pattern has a negative total angle.
+fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
+    stored.angle.get() < 0.0
+        && stored
+            .symmetric
+            .as_ref()
+            .is_some_and(|symmetric| symmetric.value)
+}
+
 /// Whether the read payload settles equal spacing: a one-sided full turn or a
-/// symmetric partial turn whose placements do not depend on the axis separator
-/// byte.
-fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
-    !separator_decides(stored, full)
+/// symmetric partial turn of a positive angle whose placements do not depend on
+/// the axis separator byte. An angle above a full turn is neither.
+fn equal_spacing_stated(
+    stored: &DesignCircularPatternConstruction,
+    angle: f64,
+    full: bool,
+) -> bool {
+    (full || angle < std::f64::consts::TAU)
+        && !separator_decides(stored, full)
+        && !sides_exchanged(stored)
         && stored.suppressed.is_some()
         && stored
             .symmetric
@@ -283,35 +348,70 @@ fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) 
             .is_some_and(|symmetric| symmetric.value != full)
 }
 
+/// The coordinate of the instance with the stored `key` along the direction of
+/// travel. An even key of a symmetric partial turn lies against that direction,
+/// and an odd one along it. The keys of a symmetric full turn are not read
+/// (DR-925).
+fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -> Option<i32> {
+    let symmetric = stored.symmetric.as_ref()?.value;
+    if stored.axis_separator_flag_offset.is_some() || (symmetric && full) {
+        return None;
+    }
+    let steps = i32::try_from(key.checked_sub(1)?).ok()?;
+    Some(if !symmetric {
+        steps
+    } else if steps % 2 == 0 {
+        steps / 2
+    } else {
+        -(steps / 2) - 1
+    })
+}
+
 fn circle(
     stored: &DesignCircularPatternConstruction,
     instances: &mut Vec<InstanceOverride>,
     source: &mut Source<'_>,
 ) -> CircularLayout {
-    const EPS_FULL_TURN: f64 = 1e-9;
-    let angle = stored.angle.get();
+    let angle = stored.angle.abs().get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
     let separator = separator_decides(stored, full);
-    if !equal_spacing_stated(stored, full) {
+    if !equal_spacing_stated(stored, angle, full) {
         let travel = if separator {
             " and its separator byte is assumed not to reverse the direction of travel"
         } else {
             ""
         };
+        let sides = if sides_exchanged(stored) {
+            " and the negative total angle is assumed to exchange the two sides of the seed"
+        } else {
+            ""
+        };
         source.assume(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
-            format_args!("the instances are assumed to have equal spacing{travel} (DR-1030)"),
+            format_args!(
+                "the instances are assumed to have equal spacing{travel}{sides} (DR-1030)"
+            ),
+        );
+    }
+    if let Some(axis) = open_sense(stored).filter(|_| sense_decides(stored, angle, full)) {
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            format_args!(
+                "a positive total angle is assumed to turn counterclockwise about the direction of {axis} (DR-338)"
+            ),
         );
     }
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
+    // A symmetric partial turn of an even count has one more instance against
+    // its direction of travel, and a run with `SymmetricMeasure::Total` has it
+    // along its axis.
+    let against_travel = symmetric == Some(true) && !full && stored.count.get().is_multiple_of(2);
+    let reversed = against_travel != (stored.angle.get() < 0.0);
     let sides = match symmetric {
-        Some(true) => {
-            source.unstated("the count and angle on each side of the angular run");
-            Some(RunSides::Symmetric {
-                count: None,
-                extent: None,
-            })
-        }
+        Some(true) => Some(RunSides::Symmetric {
+            count: Some(SymmetricMeasure::Total),
+            extent: Some(SymmetricMeasure::Total),
+        }),
         Some(false) => Some(RunSides::One),
         None => {
             if !full {
@@ -321,18 +421,29 @@ fn circle(
         }
     };
     if let Some(suppressed) = &stored.suppressed {
-        let one_sided = symmetric == Some(false) && stored.axis_separator_flag_offset.is_none();
         for key in &suppressed.value {
-            let index = key.checked_sub(1).and_then(|key| i32::try_from(key).ok());
-            match index.filter(|_| one_sided) {
+            match travelled(stored, full, *key) {
                 Some(index) => instances.push(InstanceOverride {
-                    index: InstanceIndex(vec![index]),
+                    index: InstanceIndex(vec![if against_travel { -index } else { index }]),
                     change: InstanceChange::Skipped,
                 }),
                 None => source.unstated("a suppressed instance"),
             }
         }
+        if symmetric == Some(true) && !instances.is_empty() {
+            source.assume(
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
+            );
+        }
     }
+    let sense = |direction: UnitVector3| {
+        if reversed {
+            direction.negated()
+        } else {
+            direction
+        }
+    };
     let (inputs, resolved) = match &stored.axis {
         DesignCircularPatternAxis::Inline {
             origin, direction, ..
@@ -342,7 +453,7 @@ fn circle(
                 Vec::new(),
                 FinitePoint3::new(Point3::new(x, y, z)).map(|origin| AxisValue {
                     origin,
-                    direction: *direction,
+                    direction: sense(*direction),
                 }),
             )
         }
@@ -359,20 +470,31 @@ fn circle(
                 vec![input(edge, Some((Subject::Whole, Relation::Coincident)))],
                 resolved.map(|axis| AxisValue {
                     origin: axis.origin,
-                    direction: axis.direction,
+                    direction: sense(axis.direction),
                 }),
             )
         }
     };
+    // An axis from the record's own origin and displacement has no reference
+    // that a flip step can act on.
+    let flip = reversed && !inputs.is_empty();
     let inputs = if inputs.is_empty() && resolved.is_none() {
         vec![input(source.unread("the axis"), None)]
     } else {
         inputs
     };
-    let span = Angle::new(angle)
-        .map(|literal| source.owned(literal, angle, Quantity::ANGLE, stored.angle_record_index));
+    let mut axis = Construction::new(inputs, resolved);
+    if flip {
+        axis.after = vec![PostStep::Flip(Dimension::Literal(true))];
+    }
+    let span = Some(source.owned(
+        Angle::from(stored.angle.abs()),
+        angle,
+        Quantity::ANGLE,
+        stored.angle_record_index,
+    ));
     CircularLayout {
-        axis: Construction::new(inputs, resolved),
+        axis,
         angular: PatternRun {
             spacing: Spacing::Span {
                 count: Some(
@@ -416,7 +538,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
     let (pick, resolved) = match plane {
         Some(plane) => {
-            let resolved = super::datum::work_plane(plane);
+            let resolved = super::datum::work_plane(plane, &source.read.tolerances);
             if resolved.is_some()
                 && stored.plane_scope_record_index.is_none()
                 && stored.construction_plane_scope.is_none()
@@ -440,8 +562,14 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     direction: Some(plane.normal()),
                     ..Witness::default()
                 });
+                if source.read.is_foreign_origin_plane(source.scope, record) {
+                    source.assume(
+                        F3dLossCode::FeatureMirrorOriginPlaneFrameAssumed,
+                        "the mirror's origin plane is not found as an origin of the mirror's own component; its plane is read in the frame of that component",
+                    );
+                }
             }
-            (Some(pick), None)
+            (Some(pick), stored.plane.and_then(solved_plane))
         }
     };
     let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
@@ -471,6 +599,157 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
     }
 }
 
+/// The earlier feature whose scope has the record index `identity`.
+fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
+    let seed = source
+        .read
+        .scope(source.scope, u32::try_from(identity).ok()?)?;
+    let holder = crate::record_ids::neutral_feature_id(source.scope);
+    let feature = crate::record_ids::neutral_feature_id(seed);
+    (feature != holder
+        && source
+            .read
+            .order
+            .as_ref()
+            .is_none_or(|order| order.precedes(&feature, &holder)))
+    .then(|| source.read.feature(seed))?
+}
+
+/// The lines and circular arcs of one planar sketch that a path picks.
+struct PickedPath {
+    length: f64,
+    /// The path is one line.
+    line: bool,
+    /// An end of a curve meets no other end.
+    open: bool,
+}
+
+fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
+    let Picks::Named(picks) = &path.picks else {
+        return None;
+    };
+    let ids = picks
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.target {
+            PickTarget::SketchEntity(id) => Some(id),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !read.in_one_sketch(&ids) {
+        return None;
+    }
+    let curves = read.planar_curves(&ids)?;
+    let mut length = 0.0;
+    let mut ends = Vec::new();
+    for curve in &curves {
+        match curve {
+            PlanarCurve::Line { start, end } => {
+                let (start, end) = (start.get(), end.get());
+                length += (end.u - start.u).hypot(end.v - start.v);
+                ends.extend([[start.u, start.v], [end.u, end.v]]);
+            }
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => {
+                let (center, radius) = (center.get(), radius.get());
+                length += radius * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
+                ends.extend([start, end].map(|angle| {
+                    let (sin, cos) = angle.get().sin_cos();
+                    [center.u + radius * cos, center.v + radius * sin]
+                }));
+            }
+            _ => return None,
+        }
+    }
+    let tolerance = read.tolerances.linear.get();
+    let open = ends.iter().enumerate().any(|(at, end)| {
+        !ends.iter().enumerate().any(|(other, point)| {
+            other != at && (point[0] - end[0]).hypot(point[1] - end[1]) <= tolerance
+        })
+    });
+    Some(PickedPath {
+        length,
+        line: matches!(curves.as_slice(), [PlanarCurve::Line { .. }]),
+        open,
+    })
+}
+
+/// The stored run of a path pattern with a start point, in millimetres.
+struct StartRun {
+    count: f64,
+    distance: f64,
+    step: f64,
+    fraction: f64,
+    total: bool,
+    flipped: bool,
+    symmetric: bool,
+}
+
+/// What the picked path settles about the instances from a start point.
+#[derive(Clone, Copy, Default)]
+struct StartPlacement {
+    /// The step and its side place the instances.
+    placed: bool,
+    /// The step reading is settled for this form.
+    settled: bool,
+}
+
+impl StartRun {
+    /// The picked curves are the whole path where the stored distances and the
+    /// start fraction give their length.
+    fn placement(&self, path: &PickedPath, tolerance: f64) -> StartPlacement {
+        let steps = match (self.total, self.symmetric) {
+            (false, _) => 1.0,
+            (true, false) => self.count - 1.0,
+            (true, true) => return StartPlacement::default(),
+        };
+        let length = (self.distance - steps * self.step) / self.fraction;
+        if (length - path.length).abs() > tolerance {
+            return StartPlacement::default();
+        }
+        if path.line {
+            return StartPlacement {
+                placed: true,
+                settled: !(self.total && self.flipped),
+            };
+        }
+        let last = self.fraction * length + (self.count - 1.0) * self.step;
+        StartPlacement {
+            placed: false,
+            settled: path.open
+                && !self.total
+                && !self.flipped
+                && !self.symmetric
+                && last <= length + tolerance,
+        }
+    }
+}
+
+/// The plane that history solved for a pick. A mirror does not use an x axis,
+/// so it is the model axis that follows the largest component of the normal,
+/// projected into the plane. An origin plane then gets its stored u axis.
+fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
+    let normal = plane.normal();
+    let n = Vector3::from(normal);
+    let [x, y, z] = [n.x.abs(), n.y.abs(), n.z.abs()];
+    let along = if x >= y && x >= z {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else if y >= z {
+        Vector3::new(0.0, 0.0, 1.0)
+    } else {
+        Vector3::new(1.0, 0.0, 0.0)
+    };
+    Some(PlaneValue {
+        origin: plane.origin(),
+        normal,
+        x_axis: UnitVector3::normalized(along - n.scale(along.dot(n)))?,
+    })
+}
+
 /// A path pattern stores its path in its group of role 0x5 and its seeds in
 /// its other group. Its count and its distance are the parameters of roles
 /// `countU` and `PathPatternDelta`.
@@ -488,12 +767,19 @@ pub(super) fn path(
         return None;
     };
     let mut native_options = NativeOptions::new();
-    let count = source
-        .role("countU", &ValueKind::Integer)
-        .map(|parameter| parameter.id.clone());
-    let distance = source
-        .role("PathPatternDelta", &ValueKind::Quantity(Quantity::LENGTH))
-        .map(|parameter| parameter.id.clone());
+    let count = source.role("countU", &ValueKind::Integer);
+    let quantity = count.and_then(|parameter| match parameter.value {
+        Some(ParameterValue::Integer(count)) => Some(count),
+        _ => None,
+    });
+    let even = quantity.is_some_and(|count| count % 2 == 0);
+    let count = count.map(|parameter| parameter.id.clone());
+    let distance = source.role("PathPatternDelta", &ValueKind::Quantity(Quantity::LENGTH));
+    let spacing = distance.and_then(|parameter| match parameter.value {
+        Some(ParameterValue::Number(value)) => Some(value.get()),
+        _ => None,
+    });
+    let distance = distance.map(|parameter| parameter.id.clone());
     let read = |value: fn(&DesignPathPatternSettings) -> &Option<Located<bool>>| {
         stored
             .and_then(|stored| value(stored).as_ref())
@@ -502,94 +788,158 @@ pub(super) fn path(
     let total = read(|stored| &stored.total_extent);
     let flipped = read(|stored| &stored.flipped);
     let oriented = read(|stored| &stored.path_oriented);
-    let reordered = stored.is_some_and(|stored| stored.reordered_owners);
-    if reordered {
+    let symmetric = read(|stored| &stored.symmetric);
+    let start_fraction = stored
+        .and_then(|stored| stored.start_fraction.as_ref())
+        .map(|fraction| fraction.value);
+    let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
+    // The signed distance from each instance to the next in the run direction.
+    let step = stored
+        .filter(|_| start_fraction.is_some() && displaced)
+        .and_then(|stored| stored.first_distance.as_ref())
+        .and_then(|distance| Length::new(distance.value.get() * MM_PER_CM))
+        .filter(|step| *step != Length::ZERO);
+    let path = source.members(Some(path), "the path");
+    if stored.is_some_and(|stored| stored.reordered_owners) {
         source.assume(
             F3dLossCode::FeaturePathPatternReorderedSettingsAssumed,
             "the settings are read from the payload although the parameter owners of the scope are in another order",
         );
     }
+    if stored.is_some_and(|stored| stored.assumed_frame) {
+        source.assume(
+            F3dLossCode::FeaturePathPatternSettingsFrameAssumed,
+            "the settings are read at fixed places although the lists or the owner references of their record do not agree with them",
+        );
+    }
+    if displaced {
+        let placement = (|| {
+            let run = StartRun {
+                count: f64::from(i32::try_from(quantity?).ok()?),
+                distance: spacing?,
+                step: step?.get(),
+                fraction: start_fraction?.get(),
+                total: total?,
+                flipped: flipped?,
+                symmetric: symmetric?,
+            };
+            let path = picked_path(&path, source.read)?;
+            Some(run.placement(&path, source.read.tolerances.linear.get()))
+        })()
+        .unwrap_or_default();
+        if !placement.placed {
+            source.unstated(
+                "the placement of the instances from a start point that is not the start of the path",
+            );
+        }
+        if step.is_some() && !placement.settled {
+            source.assume(
+                F3dLossCode::FeaturePathPatternStartPlacementAssumed,
+                "the stored distance to the first instance is read as the step between all instances from the start point",
+            );
+        }
+    }
     for (held, operand) in [
         (count.is_some(), "the count"),
         (distance.is_some(), "the distance"),
-        (flipped.is_some(), "the side of the instances"),
+        (
+            flipped.is_some() && symmetric.is_some(),
+            "the side of the instances",
+        ),
         (oriented.is_some(), "the orientation of the instances"),
     ] {
         if !held {
             source.unstated(operand);
         }
     }
-    let (spacing, sides, orientation) = match total.filter(|_| !reordered) {
-        Some(total) => {
+    if let Some(flipped) =
+        flipped.filter(|flipped| displaced || (*flipped && symmetric == Some(true)))
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:path_flipped"),
+            NativeOption::Bool(Dimension::Literal(flipped)),
+        );
+    }
+    let sides = if symmetric == Some(true) {
+        if total == Some(true) {
+            source.unstated("the extent on each side of the run");
+        }
+        if even {
+            source.unstated("the side of the unpaired instance");
+        }
+        Some(RunSides::Symmetric {
+            count: Some(SymmetricMeasure::Total),
+            extent: None,
+        })
+    } else {
+        let against = match step {
+            Some(step) => flipped.map(|flipped| flipped != (step.get() < 0.0)),
+            None => flipped.filter(|_| !displaced),
+        };
+        against.map(|against| {
+            if against {
+                RunSides::Against
+            } else {
+                RunSides::One
+            }
+        })
+    };
+    let orientation = oriented.map(|oriented| {
+        if oriented {
+            InstanceOrientation::Follow
+        } else {
+            InstanceOrientation::Fixed
+        }
+    });
+    let spacing = match total {
+        Some(total) if !displaced => {
             let count = count.map(Dimension::Parameter);
             let distance = distance.map(Dimension::Parameter);
-            (
-                if total {
-                    Spacing::Span {
-                        count,
-                        span: distance,
-                    }
-                } else {
-                    Spacing::Pitch {
-                        count,
-                        pitch: distance,
-                    }
-                },
-                flipped.map(|flipped| {
-                    if flipped {
-                        RunSides::Against
-                    } else {
-                        RunSides::One
-                    }
-                }),
-                oriented.map(|oriented| {
-                    if oriented {
-                        InstanceOrientation::Follow
-                    } else {
-                        InstanceOrientation::Fixed
-                    }
-                }),
-            )
+            if total {
+                Spacing::Span {
+                    count,
+                    span: distance,
+                }
+            } else {
+                Spacing::Pitch {
+                    count,
+                    pitch: distance,
+                }
+            }
         }
-        None => {
-            let options = [
-                total.map(|total| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_total_extent"),
-                        NativeOption::Bool(Dimension::Literal(total)),
-                    )
-                }),
-                flipped.map(|flipped| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_flipped"),
-                        NativeOption::Bool(Dimension::Literal(flipped)),
-                    )
-                }),
-                oriented.map(|oriented| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_oriented"),
-                        NativeOption::Bool(Dimension::Literal(oriented)),
-                    )
-                }),
-                count.map(|count| {
+        _ => {
+            native_options.extend(total.map(|total| {
+                (
+                    cadmpeg_ir::codec_name!("f3d:path_total_extent"),
+                    NativeOption::Bool(Dimension::Literal(total)),
+                )
+            }));
+            native_options.extend(start_fraction.map(|fraction| {
+                (
+                    cadmpeg_ir::codec_name!("f3d:path_start_fraction"),
+                    NativeOption::Real(Dimension::Literal(fraction)),
+                )
+            }));
+            native_options.extend(distance.map(|distance| {
+                (
+                    cadmpeg_ir::codec_name!("f3d:path_distance"),
+                    NativeOption::Length(Dimension::Parameter(distance)),
+                )
+            }));
+            if let Some(step) = step {
+                Spacing::Pitch {
+                    count: count.map(Dimension::Parameter),
+                    pitch: Some(Dimension::Literal(step.abs())),
+                }
+            } else {
+                native_options.extend(count.map(|count| {
                     (
                         cadmpeg_ir::codec_name!("f3d:path_count"),
                         NativeOption::Integer(Dimension::Parameter(count)),
                     )
-                }),
-                distance.map(|distance| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_distance"),
-                        NativeOption::Length(Dimension::Parameter(distance)),
-                    )
-                }),
-            ];
-            native_options.extend(options.into_iter().flatten());
-            (
-                Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing")),
-                None,
-                None,
-            )
+                }));
+                Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing"))
+            }
         }
     };
     if let Some(start) = stored.and_then(|stored| stored.start_parameter.as_ref()) {
@@ -601,13 +951,8 @@ pub(super) fn path(
         source.unstated("the start of the path");
     }
     let layout = PatternLayout::Path {
-        path: source.members(Some(path), "the path"),
-        run: PatternRun {
-            spacing,
-            sides,
-            seed: None,
-            increments: Vec::new(),
-        },
+        path,
+        run: PatternRun::new(spacing, sides),
         orientation,
     };
     // Whether a member of a role 0x4 group selects a feature here is assumed.
@@ -620,24 +965,40 @@ pub(super) fn path(
         })
         .collect::<Option<Vec<_>>>()
         .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
-    let seeds = match identities {
+    let mut seeds = match identities {
         Some(identities) => {
             source.assume(
                 F3dLossCode::FeaturePathPatternFeatureSeedAssumed,
                 "the members of the seed group are read as features",
             );
+            let picks = identities
+                .into_iter()
+                .map(|identity| {
+                    seed_feature(identity, source).unwrap_or_else(|| {
+                        read::named(PickTarget::Native { within: None }, identity)
+                    })
+                })
+                .collect();
             PatternSeeds::Features {
-                features: source.selection(
-                    identities
-                        .into_iter()
-                        .map(|identity| read::named(PickTarget::Native { within: None }, identity))
-                        .collect(),
-                    SEEDS,
-                ),
+                features: source.selection(picks, SEEDS),
                 method: None,
             }
         }
         None => group_seeds(Some(seeds), source),
     };
-    Some(pattern(seeds, layout, Vec::new(), native_options))
+    let mut source_settings = NativeOptions::new();
+    match stored.and_then(|stored| stored.compute_option.as_ref()) {
+        Some(option) => state_compute_option(
+            option.value,
+            &mut seeds,
+            [&mut native_options, &mut source_settings],
+            source,
+        ),
+        None => source.unstated("the Compute option"),
+    }
+    let mut operation = pattern(seeds, layout, Vec::new(), native_options);
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        pattern.source_settings = source_settings;
+    }
+    Some(operation)
 }

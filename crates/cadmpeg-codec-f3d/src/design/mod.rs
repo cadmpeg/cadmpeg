@@ -39,6 +39,7 @@ pub(crate) mod test_support;
 mod tests;
 mod text;
 pub(crate) mod treatment_sets;
+pub(crate) mod trimmed_regions;
 
 use crate::records::recipes::ConstructionRecipeKind;
 
@@ -80,6 +81,7 @@ pub(crate) enum DesignFeatureFamily {
     SheetMetalEdgeFlange,
     SheetMetalHem,
     SheetMetalBend,
+    SheetMetalConvert,
     SheetMetalContourFlange,
     SheetMetalUnfold,
     SheetMetalRefold,
@@ -127,6 +129,7 @@ pub(crate) fn design_feature_family(
         Kind::EdgeFlange => Some(DesignFeatureFamily::SheetMetalEdgeFlange),
         Kind::Hem => Some(DesignFeatureFamily::SheetMetalHem),
         Kind::Bend => Some(DesignFeatureFamily::SheetMetalBend),
+        Kind::ConvertToSheetMetal => Some(DesignFeatureFamily::SheetMetalConvert),
         Kind::ContourFlange => Some(DesignFeatureFamily::SheetMetalContourFlange),
         Kind::Unfold => Some(DesignFeatureFamily::SheetMetalUnfold),
         Kind::Refold => Some(DesignFeatureFamily::SheetMetalRefold),
@@ -170,6 +173,17 @@ pub(crate) fn design_feature_family(
         | Kind::Rib
         | Kind::Web => None,
     }
+}
+
+/// Whether a feature of `kind` makes a box, a cylinder, a sphere, or a torus.
+pub(crate) const fn is_solid_primitive(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+) -> bool {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    matches!(
+        kind,
+        Kind::BoxPrimitive | Kind::CylinderPrimitive | Kind::SpherePrimitive | Kind::TorusPrimitive
+    )
 }
 
 /// Return whether `group` is the face seed group of a rectangular, circular,

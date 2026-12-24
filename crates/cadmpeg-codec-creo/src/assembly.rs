@@ -64,6 +64,9 @@ pub(crate) struct Member {
     /// `e1`, `e2`, `e3`, then `origin`: the child x, y, and z axes and its
     /// origin in assembly coordinates.
     pub(crate) frame: [f64; 12],
+    /// `ConfigName` attribute naming a family-table configuration of the
+    /// referenced model, when the assembly states one for this member.
+    pub(crate) config_name: Option<String>,
 }
 
 /// The `type` field of a component row.
@@ -107,6 +110,48 @@ impl MemberTable {
     }
 }
 
+/// Attribute owner type stored by component-owned `ConfigName` rows in saved
+/// assemblies; its general meaning is open item AS-06.
+const COMPONENT_ATTRIBUTE_REF_TYPE: u32 = 0x027b;
+
+/// Family-table configuration names from the `attributes` object array of a
+/// `NeuAsmSld` section, keyed by the member identifier in `ref_id` when
+/// `ref_type` names a component.
+fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
+    use cadmpeg_core::bytes::find_from;
+    const MARKER: &[u8] = b"\xe3ConfigName\0\xe2\x33";
+    let mut names = std::collections::BTreeMap::new();
+    let mut from = 0usize;
+    while let Some(at) = find_from(payload, MARKER, from) {
+        let start = at + MARKER.len();
+        let Some(length) = payload
+            .get(start..)
+            .and_then(|rest| rest.iter().position(|&byte| byte == 0))
+        else {
+            break;
+        };
+        let value = &payload[start..start + length];
+        let after = start + length + 1;
+        let Some((id, after_id)) = crate::psb::complete_compact_int(payload, after) else {
+            from = at + 1;
+            continue;
+        };
+        let Some((ref_type, end)) = crate::psb::complete_compact_int(payload, after_id) else {
+            from = after_id.max(at + 1);
+            continue;
+        };
+        if ref_type == COMPONENT_ATTRIBUTE_REF_TYPE {
+            if let Ok(text) = std::str::from_utf8(value) {
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    names.insert(id, text.to_owned());
+                }
+            }
+        }
+        from = end.max(at + 1);
+    }
+    names
+}
+
 /// Read the unique `members` table in `payload`.
 ///
 /// `None` means `payload` holds no `members` field, more than one, or an
@@ -120,6 +165,7 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     expect(&mut view, &[0xf7])?;
     let element = complete_compact(&mut view)?;
     expect(&mut view, &[0xfb, 0xe3])?;
+    let configs = config_names(payload);
     let mut table = MemberTable {
         offset: start,
         declared,
@@ -132,10 +178,12 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     let mut row_start = view.position();
     let mut terminator = match schema_row(&mut view, element) {
         Ok((member, terminator)) => {
-            table.members.push(Member {
+            let mut member = Member {
                 offset: row_start,
                 ..member
-            });
+            };
+            member.config_name = configs.get(&member.id).cloned();
+            table.members.push(member);
             terminator
         }
         Err(fault) => {
@@ -156,10 +204,12 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
         row_start = view.position();
         match positional_row(&mut view, element) {
             Ok((member, next)) => {
-                table.members.push(Member {
+                let mut member = Member {
                     offset: row_start,
                     ..member
-                });
+                };
+                member.config_name = configs.get(&member.id).cloned();
+                table.members.push(member);
                 terminator = next;
             }
             Err(fault) => {
@@ -311,6 +361,7 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
             name: child,
             family_name,
             frame,
+            config_name: None,
         },
         terminator,
     ))
@@ -337,6 +388,7 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
             name: child,
             family_name,
             frame,
+            config_name: None,
         },
         terminator,
     ))
@@ -380,10 +432,9 @@ fn stated_slot(head: u8, rest: &[u8]) -> bool {
         0x00..=0x02 => rest
             .first()
             .is_none_or(|selector| constant_bits(*selector).is_some()),
-        0x19..=0x4a => (head - if head < 0x32 { 0x19 } else { 0x32 }) % 5 != 3,
-        0xa4 => false,
+        0x19..=0x4a => true,
         0xee => rest.get(2).is_none_or(|byte| *byte == 0xff),
-        0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xec | 0xed => true,
+        0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xeb | 0xec | 0xed => true,
         _ => false,
     }
 }
@@ -395,6 +446,7 @@ const ONE_BELOW: u64 = 0x3fef_ffff_ffff_ffff;
 fn constant_bits(selector: u8) -> Option<u64> {
     match selector {
         0x04 => Some(ONE_BELOW),
+        0x0c => Some(0.1_f64.to_bits()),
         0x0f => Some(1.0_f64.to_bits()),
         0x10 => Some((-1.0_f64).to_bits()),
         _ => None,
@@ -413,11 +465,16 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
         0x19..=0x4a => grouped(head, view, &mut raw)?,
+        0xa4 => {
+            raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
+            raw[2..].copy_from_slice(view.take(6)?);
+        }
         0x4b..=0xdf => {
             raw[..2].copy_from_slice(&crate::scalar::dict_head(head)?.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
         }
         0xea => raw[..3].copy_from_slice(view.take(3)?),
+        0xeb => raw[..4].copy_from_slice(view.take(4)?),
         0xec => raw[..7].copy_from_slice(view.take(7)?),
         0xed => raw.copy_from_slice(view.take(8)?),
         0xee => {
@@ -451,6 +508,7 @@ fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
             raw[2..].fill(fill);
         }
         2 => raw[1..3].copy_from_slice(view.take(2)?),
+        3 => raw[1..4].copy_from_slice(view.take(3)?),
         4 => raw[1..7].copy_from_slice(view.take(6)?),
         _ => return None,
     }

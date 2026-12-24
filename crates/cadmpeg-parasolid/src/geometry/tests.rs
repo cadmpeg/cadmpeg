@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{analytic, Analytic, Refusal};
-use crate::records::node_type::{CONE, PLANE, TORUS};
+use super::{analytic, model_normal_reversed, Analytic, Refusal};
+use crate::records::node_type::{BLEND_SURF, CONE, OFFSET_SURF, PLANE, SPUN_SURF, TORUS};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-fn surface(analytic: Result<Analytic, Refusal>) -> (SolvedSurfaceGeometry, bool) {
+fn surface(analytic: Result<Analytic, Refusal>) -> SolvedSurfaceGeometry {
     match analytic {
-        Ok(Analytic::Surface {
-            geometry: SurfaceGeometry::Solved(geometry),
-            negative_major,
-        }) => (geometry, negative_major),
+        Ok(Analytic::Surface(SurfaceGeometry::Solved(geometry))) => geometry,
         other => panic!("expected a surface: {other:?}"),
     }
 }
 
 #[test]
 fn a_plane_keeps_its_stored_frame_and_scales_its_origin() {
-    let (geometry, negative_major) = surface(analytic(
+    let geometry = surface(analytic(
         PLANE,
         &[0.001, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
     ));
-    assert!(!negative_major);
     let SolvedSurfaceGeometry::Plane(plane) = geometry else {
         panic!("plane");
     };
@@ -36,7 +32,7 @@ fn cone_values(sine: f64, cosine: f64) -> [f64; 12] {
 #[test]
 fn a_cone_half_angle_comes_from_its_sine_and_cosine() {
     let angle = 0.3_f64;
-    let (geometry, _) = surface(analytic(CONE, &cone_values(angle.sin(), angle.cos())));
+    let geometry = surface(analytic(CONE, &cone_values(angle.sin(), angle.cos())));
     let SolvedSurfaceGeometry::Cone(cone) = geometry else {
         panic!("cone");
     };
@@ -87,12 +83,32 @@ fn a_cone_with_an_invalid_frame_is_refused_for_its_fields() {
 #[test]
 fn a_negative_torus_major_radius_reverses_at_its_magnitude() {
     let v = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, -0.002, 0.003, 1.0, 0.0, 0.0];
-    let (geometry, negative_major) = surface(analytic(TORUS, &v));
-    assert!(negative_major);
+    let geometry = surface(analytic(TORUS, &v));
     let SolvedSurfaceGeometry::Torus(torus) = geometry else {
         panic!("torus");
     };
     assert_eq!(torus.major_radius().get(), 2.0);
+    assert!(torus.parameter_frame_reversed());
+}
+
+#[test]
+fn a_spun_surface_and_an_offset_over_one_reverse_the_header_sense() {
+    for (kind, spun_support, expected) in [
+        (TORUS, true, Some(false)),
+        (SPUN_SURF, false, Some(true)),
+        (OFFSET_SURF, false, Some(false)),
+        (OFFSET_SURF, true, Some(true)),
+        (BLEND_SURF, true, None),
+    ] {
+        assert_eq!(
+            model_normal_reversed(kind, false, || spun_support),
+            expected
+        );
+        assert_eq!(
+            model_normal_reversed(kind, true, || spun_support),
+            expected.map(|reversed| !reversed)
+        );
+    }
 }
 
 #[test]

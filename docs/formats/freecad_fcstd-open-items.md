@@ -94,6 +94,18 @@ that identify the side of the travel.
 
 **Note.** A symmetric travel sweeps the same region in either sense, so it does not answer this question.
 
+## AX-01. Pull direction of a draft from a selected line
+
+**Question.** When `PullDirection` of a draft selects `AxisN` of a sketch or a straight `EdgeN`, which line does the draft use, and which way does the pull direction point along it?
+
+**Known.** Patterns, revolutions, grooves, and helices read the two selectors as [the specification](freecad_fcstd.md) states. The decoder reads the pull direction of a draft the same way and charges `fcstd/feature.axis-line-assumed` for it.
+
+**Need.** A saved document with two drafts of the same faces about the same neutral plane. One selects a sketch construction line that is not the first as `PullDirection`, the other a straight edge. The stored result shapes identify the line and the direction.
+
+**Conflict.** None.
+
+**Note.** `crates/cadmpeg-codec-freecad/src/design/dressup.rs` reads the pull direction.
+
 ## EX-01. Concurrent index and name constraint bindings
 
 **Question.** How do concurrent index and name paths select the expression of one constraint?
@@ -137,3 +149,59 @@ that identify the side of the travel.
 **Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs:74` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its own.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
+
+## SM-01. Lengths, bend positions, and reliefs of a sheet-metal wall with no stored example
+
+**Question.** Which line do the `LengthSpec` values `Leg` and `Tangential` measure from, where do `BendType` `Thickness Outside` and `Offset` start the bend, and what outline does a cut `Round` relief have?
+
+**Known.** The enumerations of an `SMBendWall` object store these labels: `LengthSpec` 0 `Leg`, 1 `Outer Sharp`, 2 `Inner Sharp`, 3 `Tangential`; `BendType` 0 `Material Outside`, 1 `Material Inside`, 2 `Thickness Outside`, 3 `Offset`; `reliefType` 0 `Rectangle`, 1 `Round`. Stored shapes establish `LengthSpec` 1 and 2, `BendType` 0 and 1, and a cut relief of type 0, at angles of 60 and 90 degrees. The decoder tests the rules for these values on each wall at other angles. `reliefType` 1 occurs only where no gap is set, so no relief is cut.
+
+**Need.** Saved walls with `LengthSpec` 0 and 3 at an angle other than 90 degrees, with `BendType` 2, with `BendType` 3 and a nonzero `offset`, with angles above 90 degrees, and with `reliefType` 1 and a nonzero `gap1`.
+
+**Conflict.** None.
+
+**Note.** These walls remain native and emit `fcstd/feature.sheet-metal-wall-not-transferred`.
+
+## SM-02. Walls with a contour sketch
+
+**Question.** Which lengths of the wall does the sketch that `Sketch` links give, and on which side and towards which end does the wall apply them?
+
+**Known.** With `Sketch` set, the first leg ends short of `length`, where a second bend starts. In the stored form the sketch turns away from the plate and the second leg of the shape turns over the plate, so the wall does not take the positions of the sketch lines. `LengthList` and `bendAList` name side entries. With `radius` 1, thickness 2, `Material Inside`, and `Outer Sharp`, a section of 20 up and 10 outward stores lengths 17 and 7 and angles 90 and −90. The outer faces of the first and second legs meet 17 from the outer face of the plate, and the second leg ends 13 from there, over the plate.
+
+**Need.** Saved walls whose sketches differ in one line length, one angle, and one direction, and walls with `sketchflip` and `sketchinvert` set.
+
+**Conflict.** None.
+
+**Note.** Such a wall remains native. The neutral `Flange.outline` is drawn in the plane of one wall and does not state a second bend.
+
+## SM-03. Options of a sheet-metal base wall and fold with no stored example
+
+**Question.** Which body do a base wall with `Reverse`, `MidPlane`, or `BendSide` `Inside` or `Middle`, and a fold with another `Position` or `angle`, have?
+
+**Known.** The stored base walls have `Reverse` and `MidPlane` `false` and `BendSide` `Outside`. The stored folds have `angle` 90 and `Position` 3. The decoder does not read these settings as the result: it takes the extent, the sides, and the fixed side from the stored body.
+
+**Need.** Saved base walls and folds that differ in one of these settings.
+
+**Conflict.** None.
+
+## SM-04. Outlines, offsets, and angles of a sheet-metal corner relief with no stored example
+
+**Question.** What do the `ReliefSketch` values `Circle-Scaled`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch` cut, in which directions do `XOffset` and `YOffset` move the relief, and where is its centre at a corner other than a convex one of 90 degrees?
+
+**Known.** `ReliefSketch` stores the labels `Circle`, `Circle-Scaled`, `Square`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch`. Stored shapes establish `Circle` and `Square` at a convex corner of 90 degrees between two bends of 90 degrees, with `XOffset` and `YOffset` zero. `SizeRatio` is stored beside them; no stored example shows its effect.
+
+**Need.** Saved corner reliefs with each other label, with one nonzero offset, and at corners of other angles.
+
+**Conflict.** None.
+
+---
+
+## SM-05. Options of a sheet-metal flat pattern with no stored example
+
+**Question.** Which bend length do `KFactorStandard` `din` and a `MaterialSheet` give, and what does `GenerateBendCuts` cut?
+
+**Known.** Stored flat patterns have `KFactorStandard` `ansi`, `MaterialSheet` `_manual`, and `GenerateBendCuts` false. With these values the developed length of a bend is `a (r + KFactor t)`.
+
+**Need.** Saved flat patterns with each option set, with the folded shape beside the flat shape.
+
+**Conflict.** None.

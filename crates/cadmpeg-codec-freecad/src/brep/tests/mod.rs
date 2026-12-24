@@ -608,6 +608,100 @@ fn rejects_invalid_recursive_curve_domains() {
     assert!(error.to_string().contains("direction is zero"));
 }
 
+/// The binary records of [`rejects_invalid_recursive_curve_domains`] and their
+/// surface forms: a kind byte and the values before the basis.
+#[test]
+fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
+    let record = |kind: u8, values: &[f64], basis: &[f64]| {
+        let mut bytes = vec![kind];
+        bytes.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        bytes.push(1);
+        bytes.extend(basis.iter().flat_map(|value| value.to_le_bytes()));
+        bytes
+    };
+    let line = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let plane = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let curve = |kind, values: &[f64]| {
+        let bytes = record(kind, values, &line);
+        super::parse_binary_curve(&mut BinaryCursor::new(&bytes), 0)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    };
+    let surface = |kind, values: &[f64], basis: &[f64]| {
+        let bytes = record(kind, values, basis);
+        super::parse_binary_surface(&mut BinaryCursor::new(&bytes), 0)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    };
+    let curve2d = |values: &[f64]| {
+        let bytes = record(8, values, &[0.0, 0.0, 1.0, 0.0]);
+        super::parse_binary_curve2d(&mut BinaryCursor::new(&bytes), 0)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    };
+    for (admitted, refused, reason) in [
+        (
+            curve(8, &[1.0, 2.0]),
+            curve(8, &[2.0, 1.0]),
+            "trimmed curve parameter range is reversed",
+        ),
+        (
+            curve2d(&[1.0, 2.0]),
+            curve2d(&[2.0, 1.0]),
+            "trimmed 2D curve parameter range is reversed",
+        ),
+        (
+            surface(10, &[0.0, 1.0, 1.0, 2.0], &plane),
+            surface(10, &[0.0, 1.0, 2.0, 1.0], &plane),
+            "trimmed surface parameter range is reversed",
+        ),
+        (
+            curve(9, &[0.5, 0.0, 0.0, 1.0]),
+            curve(9, &[0.5, 0.0, 0.0, 0.0]),
+            "offset curve direction is zero",
+        ),
+        (
+            surface(6, &[0.0, 0.0, 1.0], &line),
+            surface(6, &[0.0, 0.0, 0.0], &line),
+            "extrusion direction is zero",
+        ),
+        (
+            surface(7, &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0], &line),
+            surface(7, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &line),
+            "revolution axis direction is zero",
+        ),
+    ] {
+        assert_eq!(admitted, Ok(()), "{reason}");
+        let error = refused.expect_err(reason);
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn a_binary_shape_of_version_1_states_no_checked_flag() {
+    let mut bytes = vec![7];
+    bytes.extend_from_slice(&[0; 32]);
+    bytes.push(0);
+    bytes.extend_from_slice(&[1; 7]);
+    bytes.push(b'*');
+    for (version, checked) in [(1, false), (2, true)] {
+        let counts = super::BinaryGeometryCounts {
+            curves: 0,
+            curves2d: 0,
+            surfaces: 0,
+            locations: 0,
+            polygons3d: 0,
+            indexed_polygons: 0,
+            triangulations: 0,
+        };
+        let shape =
+            super::parse_binary_tshape(&mut BinaryCursor::new(&bytes), version, 1, 1, counts)
+                .expect("a vertex");
+        let expected = [true, true, checked, true, true, true, true];
+        assert_eq!(shape.flags, expected, "version {version}");
+    }
+}
+
 #[test]
 fn parses_recursive_surface_constructions() {
     let input = text_brep(

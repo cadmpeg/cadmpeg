@@ -1003,6 +1003,13 @@ pub struct Thicken {
         deserialize_with = "deserialize_thickness"
     )]
     pub thickness: Option<Thickness>,
+    /// The corner law between the offset faces of adjacent faces.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_join"
+    )]
+    pub join: Option<OffsetJoin>,
     /// How the thickened body combines with existing bodies.
     #[serde(
         default,

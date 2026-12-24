@@ -18,7 +18,7 @@ use crate::design::sketches::Sketch;
 use crate::history_records::AsmHistory;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) resolution: ExtrudeFaceResolution<'a>,
@@ -36,7 +36,7 @@ pub(crate) fn bind(
     inputs: &mut Inputs<'_>,
 ) -> Result<(), CodecError> {
     let groups = inputs.resolution.groups;
-    let groups = unique_values(groups.iter().map(|group| (group.id.as_str(), group)));
+    let groups = unique_index(groups.iter().map(|group| (group.id.as_str(), group)));
     let held = |id: &str, role| {
         let group = groups.get(id).copied().flatten()?;
         (group.extrude_face_role() == Some(role)).then_some(group)

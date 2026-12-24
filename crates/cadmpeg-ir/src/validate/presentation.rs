@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentation state and layer validation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_core::graph::keyed_cycles;
 
 use super::record_finding;
 use crate::document::CadIr;
@@ -43,14 +43,11 @@ pub(super) fn check_presentation(ids: &ModelIndex<'_>, findings: &mut Vec<Findin
             add(layer.id.as_str(), ());
         }
     });
-    let mut parents: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut parents = Vec::new();
     for layer in &ir.model.presentation_layers {
         if let Some(parent) = &layer.parent {
             if layers.contains(parent.as_str()) {
-                parents
-                    .entry(layer.id.as_str())
-                    .or_default()
-                    .insert(parent.as_str());
+                parents.push((layer.id.as_str(), [parent.as_str()]));
             } else {
                 record_finding(
                     findings,
@@ -116,7 +113,7 @@ pub(super) fn check_presentation(ids: &ModelIndex<'_>, findings: &mut Vec<Findin
             }
         }
     }
-    for layer in super::cycles::on_cycles(&parents) {
+    for layer in keyed_cycles(parents).members() {
         record_finding(
             findings,
             Check::Presentation,

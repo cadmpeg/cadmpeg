@@ -82,6 +82,36 @@ fn settings_native_links_require_the_retained_v3_tail_width() {
 }
 
 #[test]
+fn settings_native_links_size_each_inline_type_of_version_one() {
+    use crate::records::sheet_metal_settings::DesignSheetMetalSettingsInputs;
+    for (inline_types, paired_offset) in [(0, 89), (1, 129), (4, 249)] {
+        for offset_delta in [0, 1] {
+            let mut native = native();
+            native.design_types[0].set_version(1);
+            let settings = &mut native.design_sheet_metal_settings[0];
+            settings.mask = 0;
+            settings.inputs = DesignSheetMetalSettingsInputs::V1 {
+                slots: [None; 6],
+                inline_types,
+            };
+            settings.paired_byte_offset = paired_offset + offset_delta;
+            crate::test_support::with_decode_context(|decode| {
+                let ir = cadmpeg_ir::CadIr::empty();
+                let ctx = crate::validate::Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
+                let mut findings = Vec::new();
+                super::validate(&ctx, &mut findings);
+                assert_eq!(findings.len(), usize::from(offset_delta != 0));
+            });
+        }
+    }
+}
+
+#[test]
 fn settings_native_links_size_each_present_reference() {
     use crate::records::sheet_metal_settings::V3RuleReferenceTail;
     let mut slots = [None; 9];
