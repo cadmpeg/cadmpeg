@@ -609,8 +609,6 @@ fn repair_revolution_single_wire_winding<'a>(
     active_ranges: &mut BTreeMap<usize, [f64; 2]>,
     recovered: &mut BTreeMap<usize, Option<RecoveredArc>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use std::f64::consts::TAU;
-
     let WindingRepairInputs {
         ir,
         bindings,
@@ -682,30 +680,18 @@ fn repair_revolution_single_wire_winding<'a>(
                     };
                     if chart.is_coaxial(circle) && open_ends {
                         let du = chart.coaxial_turn(circle, range, p_start);
-                        let flip = circle_directed_arcs(circle, raw_ends)
+                        let other = circle_directed_arcs(circle, raw_ends)
                             .filter(|_| !fixed)
                             .map(|arcs| {
                                 let turned = other_arc(arcs, range);
-                                let flipped_du = if du > 0.0 { du - TAU } else { du + TAU };
                                 let bounds = bounds_of(row);
-                                Flip {
-                                    range: turned,
-                                    du: flipped_du,
-                                    pts: vec![[0.0, uv0[1]], [flipped_du, uv1[1]]],
-                                    box_gap: [
-                                        circle_bounds_excess(circle, range, &bounds),
-                                        circle_bounds_excess(
-                                            circle,
-                                            ordered_range(turned),
-                                            &bounds,
-                                        ),
-                                    ],
-                                }
+                                let box_gap = [
+                                    circle_bounds_excess(circle, range, &bounds),
+                                    circle_bounds_excess(circle, ordered_range(turned), &bounds),
+                                ];
+                                (turned, box_gap)
                             });
-                        loop_edges.push(LoopEdge {
-                            flip,
-                            ..LoopEdge::straight(row, du, uv0, uv1)
-                        });
+                        loop_edges.push(LoopEdge::coaxial_arc(row, du, uv0, uv1, other));
                     } else {
                         let Some(path) = sample_curve_uv(ctx, curve, range, p_start, &chart)?
                         else {
@@ -875,7 +861,6 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     use cadmpeg_ir::topology::{PcurveUse, Sense};
-    use std::f64::consts::TAU;
 
     let surfaces: HashMap<_, _> = ir
         .geometry
@@ -1051,16 +1036,8 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                         && is_partial_turn(sweep)
                     {
                         let du = chart.coaxial_turn(circle, [lo, hi], p_start);
-                        let flipped_du = if du > 0.0 { du - TAU } else { du + TAU };
-                        loop_edges.push(LoopEdge {
-                            flip: (!fixed).then(|| Flip {
-                                range: complement_from_end([lo, hi]),
-                                du: flipped_du,
-                                pts: vec![[0.0, uv0[1]], [flipped_du, uv1[1]]],
-                                box_gap: [0.0; 2],
-                            }),
-                            ..LoopEdge::straight(ei, du, uv0, uv1)
-                        });
+                        let other = (!fixed).then(|| (complement_from_end([lo, hi]), [0.0; 2]));
+                        loop_edges.push(LoopEdge::coaxial_arc(ei, du, uv0, uv1, other));
                     } else {
                         let Some(path) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &chart)?
                         else {

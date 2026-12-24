@@ -131,6 +131,9 @@ pub(super) struct LoopEdge {
 
 /// The other arc between the end points of an edge.
 pub(super) struct Flip {
+    /// The interval of the other arc. The rows state it in the direction of the
+    /// edge, so its end can be below its start; the document states it
+    /// increasing.
     pub(super) range: [f64; 2],
     pub(super) du: f64,
     pub(super) pts: Vec<[f64; 2]>,
@@ -153,6 +156,31 @@ impl LoopEdge {
     /// A straight path that turns by `du` between the heights of its ends.
     pub(super) fn straight(edge: usize, du: f64, start: [f64; 2], end: [f64; 2]) -> Self {
         Self::sampled(edge, (du, vec![[0.0, start[1]], [du, end[1]]]))
+    }
+
+    /// The path of an arc about the axis of the chart. `other` is the interval
+    /// and the box distances of the other arc, which turns one turn the other
+    /// way, where the edge admits it.
+    pub(super) fn coaxial_arc(
+        edge: usize,
+        du: f64,
+        start: [f64; 2],
+        end: [f64; 2],
+        other: Option<([f64; 2], [f64; 2])>,
+    ) -> Self {
+        let flip = other.map(|(range, box_gap)| {
+            let du = if du > 0.0 { du - TAU } else { du + TAU };
+            Flip {
+                range,
+                du,
+                pts: vec![[0.0, start[1]], [du, end[1]]],
+                box_gap,
+            }
+        });
+        Self {
+            flip,
+            ..Self::straight(edge, du, start, end)
+        }
     }
 
     /// The straight path of a line, the short way about the axis.
@@ -217,9 +245,12 @@ pub(super) fn sample_curve_uv(
 }
 
 /// The positions in `edges` of the one or two arcs to turn so that the boundary
-/// stops turning about the axis. `None` when it does not turn once or twice, or
-/// no choice gives a boundary that neither crosses nor overlaps itself within
-/// one turn.
+/// stops turning about the axis. `None` when it does not turn once or twice.
+///
+/// A choice must give a boundary that neither crosses nor overlaps itself
+/// within one turn. Where no one arc does, one arc is also taken when it alone
+/// brings a boundary that left the face boxes back into them. Two turns are
+/// solved only among at most 12 arcs.
 pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Option<Vec<usize>> {
     let total_du: f64 = edges.iter().map(|e| e.du).sum();
     let turns = (total_du / TAU).round();
@@ -380,7 +411,7 @@ fn segments_properly_cross_2d(p0: [f64; 2], p1: [f64; 2], q0: [f64; 2], q1: [f64
 mod tests {
     use std::f64::consts::TAU;
 
-    use super::{evaluate_uv_loop, Flip, LoopEdge};
+    use super::{arcs_to_turn, evaluate_uv_loop, Flip, LoopEdge, DOCUMENT_WINDING, ROW_WINDING};
 
     #[test]
     fn evaluate_uv_loop_rejects_overlap_and_accepts_repaired_winding() {
@@ -428,5 +459,67 @@ mod tests {
         assert!(!flip_long.has_crossing);
         assert!(!flip_long.has_overlap);
         assert!((flip_long.u_span - (TAU - 1.0)).abs() < 1.0e-12);
+    }
+
+    fn level(edge: usize, v: f64, du: f64, turned: Option<[f64; 2]>) -> LoopEdge {
+        let other = turned.map(|box_gap| ([0.0, 1.0], box_gap));
+        LoopEdge::coaxial_arc(edge, du, [0.0, v], [0.0, v], other)
+    }
+
+    #[test]
+    fn the_choice_of_arcs_follows_the_limits_the_boxes_and_the_count() {
+        let side = |edge, from: f64, to: f64| LoopEdge::straight(edge, 0.0, [0.0, from], [0.0, to]);
+        // The sum misses one turn by 0.1.
+        let near = [
+            side(0, 0.0, 1.0),
+            level(1, 1.0, 1.0, Some([0.0; 2])),
+            side(2, 1.0, 0.0),
+            level(3, 0.0, TAU - 1.1, None),
+        ];
+        assert_eq!(arcs_to_turn(&near, &ROW_WINDING), None);
+        assert_eq!(arcs_to_turn(&near, &DOCUMENT_WINDING), Some(vec![1]));
+
+        // Both arcs close the boundary. The box distance decides before the span.
+        let two = |first_gap: f64, second_gap: f64| {
+            [
+                side(0, 0.0, 1.0),
+                level(1, 1.0, 1.0, Some([0.0, first_gap])),
+                side(2, 1.0, 0.0),
+                level(3, 0.0, TAU - 1.0, Some([0.0, second_gap])),
+            ]
+        };
+        assert_eq!(arcs_to_turn(&two(0.0, 0.0), &ROW_WINDING), Some(vec![3]));
+        assert_eq!(arcs_to_turn(&two(0.0, 0.1), &ROW_WINDING), Some(vec![1]));
+
+        // The turned arc overlaps the other, so only its box takes it.
+        let overlapping = |box_gap| {
+            [
+                level(0, 0.0, 1.0, Some(box_gap)),
+                level(1, 0.0, TAU - 1.0, None),
+            ]
+        };
+        assert_eq!(arcs_to_turn(&overlapping([0.0; 2]), &ROW_WINDING), None);
+        assert_eq!(
+            arcs_to_turn(&overlapping([1.0, 0.01]), &ROW_WINDING),
+            Some(vec![0])
+        );
+
+        let twice = |count: u32| {
+            (0..count)
+                .map(|edge| {
+                    level(
+                        usize::try_from(edge).expect("small count"),
+                        f64::from(edge),
+                        2.0 * TAU / f64::from(count),
+                        Some([0.0; 2]),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            arcs_to_turn(&twice(12), &ROW_WINDING).map(|arcs| arcs.len()),
+            Some(2)
+        );
+        assert_eq!(arcs_to_turn(&twice(13), &ROW_WINDING), None);
     }
 }

@@ -16,7 +16,6 @@ use cadmpeg_ir::topology::BodyKind;
 use super::point_table::{unordered, BoundTable, PointBits, SpineRows, StoredPositions};
 use crate::face_groups::kind_of_closed_groups;
 use crate::families::standard::topology::StandardTopology;
-use crate::solve::union_find::UnionFind;
 use crate::visualization_table::VisualizationTables;
 use cadmpeg_ir::disjoint_set;
 
@@ -613,7 +612,7 @@ impl RowUses {
             faces.push(directed.collect::<Vec<_>>());
         }
         let body_kind = self.body_kind(&faces, &open);
-        let edge_vertices = split_shared_positions(&faces, &self.ends, positions)?;
+        let edge_vertices = split_shared_positions(&faces, &self.ends, positions);
         let edge_samples = table.samples(&spine.edge_rows);
         let topology = StandardTopology::new(&faces, edge_vertices, spine.vertex_points);
         Ok(topology.map(|topology| StoredBoundaries {
@@ -897,7 +896,7 @@ fn split_shared_positions(
     faces: &[Vec<Vec<(usize, bool)>>],
     ends: &[[usize; 2]],
     positions: &StoredPositions,
-) -> Result<Vec<[usize; 2]>, CodecError> {
+) -> Vec<[usize; 2]> {
     let mut pairs = ends
         .iter()
         .map(|pair| pair.map(|position| positions.vertices[position][0]))
@@ -907,16 +906,17 @@ fn split_shared_positions(
         .iter()
         .all(|vertices| vertices.len() == 1)
     {
-        return Ok(pairs);
+        return pairs;
     }
-    let mut fans = UnionFind::new(2 * ends.len());
+    let mut fans = (0..2 * ends.len()).collect::<Vec<_>>();
     for rows in faces.iter().flatten() {
         let next = rows.iter().cycle().skip(1);
         for (&(row, reversed), &(next, next_reversed)) in rows.iter().zip(next) {
-            fans.union(
+            disjoint_set::union(
+                &mut fans,
                 2 * row + usize::from(!reversed),
                 2 * next + usize::from(next_reversed),
-            )?;
+            );
         }
     }
     let mut fans_at = HashMap::<usize, HashMap<usize, usize>>::new();
@@ -928,11 +928,13 @@ fn split_shared_positions(
             };
             let known = fans_at.entry(*position).or_default();
             let next = known.len();
-            let fan = *known.entry(fans.find(2 * row + end)?).or_insert(next);
+            let fan = *known
+                .entry(disjoint_set::root(&mut fans, 2 * row + end))
+                .or_insert(next);
             pairs[row][end] = vertices[fan.min(last)];
         }
     }
-    Ok(pairs)
+    pairs
 }
 
 #[cfg(test)]
