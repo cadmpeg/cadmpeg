@@ -420,6 +420,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 ordinal: 0,
             },
         ],
+        replaced_subentity_tags: Vec::new(),
         creation_timestamps: vec![
             CreationTimestamp {
                 id: "time-retained".into(),

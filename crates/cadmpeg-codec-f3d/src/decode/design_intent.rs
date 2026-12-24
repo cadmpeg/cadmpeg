@@ -94,6 +94,9 @@ pub(super) struct DesignGeometry<'a> {
     pub(super) assets: &'a [Asset],
     pub(super) tolerances: &'a Tolerances,
     pub(super) persistent_subentity_tags: &'a [PersistentSubentityTag],
+    /// The face tag groups of the bodies outside the current model that carry
+    /// a name of a current face.
+    pub(super) replaced_subentity_tags: &'a [PersistentSubentityTag],
     pub(super) path: DesignPath,
 }
 
@@ -2805,6 +2808,13 @@ fn extend_related_design_records(
                 &mut face_operands,
                 recipes,
                 subentity_tags,
+            );
+            crate::design::decode::operands::operand_candidates::bind_past_datum_faces(
+                &mut face_operands,
+                scopes,
+                &scope_histories,
+                recipes,
+                (subentity_tags, geometry.replaced_subentity_tags),
             );
             Ok((face_operands, face_operand_losses))
         })();

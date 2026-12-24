@@ -3433,6 +3433,7 @@ fn rescope_typed_fields(
                 "candidate_faces",
                 "unreferenced_candidate_faces",
                 "alternate_selector_candidate_faces",
+                "past_candidate_faces",
                 "preceding_candidate_faces",
                 "changed_candidate_faces",
             ] {

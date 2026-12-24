@@ -184,6 +184,46 @@ fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
     assert_eq!(inserted_form(Cut, false, true), Some(BodyForm::Solid));
 }
 
+/// Gives the state after the transition of `inserting_document` the wire body
+/// 40 beside the inserted body, or alone.
+fn with_wire_body(mut document: Document, alone: bool) -> Document {
+    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    crate::test_support::history::edit(&mut document.records.histories[0], 0, |topology, _| {
+        if alone {
+            *topology = AsmHistoricalTopology::default();
+        }
+        topology.bodies.push(40);
+        topology.regions.push(41);
+        topology.shells.push(42);
+        topology.edges.push(43);
+        for (rows, row) in [
+            (&mut topology.body_regions, relation(40, vec![41])),
+            (&mut topology.region_shells, relation(41, vec![42])),
+            (&mut topology.shell_wire_edges, relation(42, vec![43])),
+        ] {
+            *rows = rows.iter().cloned().chain([row]).collect::<Vec<_>>().into();
+        }
+    });
+    document
+}
+
+#[test]
+fn an_inserted_wire_body_leaves_the_form_to_the_bodies_with_faces() {
+    let form = |closed, read, alone| {
+        let document = inserting_document(DesignExtrudeOperation::NewBody, closed, read);
+        body(&with_wire_body(document, alone).stated())
+    };
+    assert_eq!(form(true, true, false), Some(BodyForm::Solid));
+    assert_eq!(form(false, true, false), Some(BodyForm::Sheet));
+    assert_eq!(form(true, false, false), None);
+    assert_eq!(form(true, true, true), None);
+}
+
 #[test]
 fn a_solid_flag_of_zero_or_one_states_the_body_form_that_the_bodies_and_operation_allow() {
     use DesignExtrudeOperation::{Join, NewBody};

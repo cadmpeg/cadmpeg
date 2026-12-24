@@ -873,19 +873,35 @@ impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
         let mut index = Self::default();
         for tag in tags {
-            let by_reference = if tag.is_past() {
-                &mut index.past.get_or_insert_default().by_reference
+            if tag.is_past() {
+                index.past.get_or_insert_default().insert(tag);
             } else {
-                &mut index.by_reference
-            };
-            for &id in &tag.design_references {
-                let group = by_reference.entry(id).or_default();
-                if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
-                    group.push(tag);
-                }
+                index.insert(tag);
             }
         }
         index
+    }
+
+    /// Index the tags of the bodies outside the current model in `tags`, and
+    /// `replaced`.
+    pub(crate) fn of_past_bodies(
+        tags: &'a [PersistentSubentityTag],
+        replaced: &'a [PersistentSubentityTag],
+    ) -> Self {
+        let mut index = Self::default();
+        for tag in tags.iter().filter(|tag| tag.is_past()).chain(replaced) {
+            index.insert(tag);
+        }
+        index
+    }
+
+    fn insert(&mut self, tag: &'a PersistentSubentityTag) {
+        for &id in &tag.design_references {
+            let group = self.by_reference.entry(id).or_default();
+            if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
+                group.push(tag);
+            }
+        }
     }
 
     pub(crate) fn matching(

@@ -1095,15 +1095,12 @@ fn build_occurrence_brep_sources<'a>(
     out
 }
 
-/// The one BREP that every referenced candidate face of `operand` names.
-fn datum_face_source(operand: &crate::records::topology::face::DesignFaceOperand) -> Option<&str> {
-    let mut sources = operand
-        .candidate_faces
-        .iter()
-        .filter(|face| !operand.unreferenced_candidate_faces.contains(face))
-        .map(|face| body_brep_source(face.as_str()));
-    let source = sources.next()??;
-    sources.all(|other| other == Some(source)).then_some(source)
+/// The slots of a pick whose operand names no BREP.
+fn in_any_brep<'a>(
+    (kind, slots, inferred): (EntityKind, Vec<i64>, bool),
+) -> (EntityKind, Vec<DatumSlot<'a>>, bool) {
+    let slots = slots.into_iter().map(|slot| (slot, None)).collect();
+    (kind, slots, inferred)
 }
 
 fn body_brep_source(body_id: &str) -> Option<&str> {
@@ -1636,9 +1633,8 @@ impl<'a> DerivationSlot<'a> {
     }
 }
 
-/// The referenced candidate slots of a datum face operand, and the one BREP
-/// that the candidate faces name.
-type DatumFaces<'a> = (Vec<i64>, Option<&'a str>);
+/// A slot, and the BREP that the datum candidate at it names.
+type DatumSlot<'a> = (i64, Option<&'a str>);
 
 type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
@@ -1647,7 +1643,7 @@ struct OperandSlots<'a> {
     /// The entity that each datum input names in agreement with the stored
     /// geometry of its datum.
     datum_inputs: HashMap<OperandKey<'a>, &'a DesignDatumEntity>,
-    datum_face_candidates: HashMap<OperandKey<'a>, Option<DatumFaces<'a>>>,
+    datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     /// Every body operand whose design link and agreeing face clauses name two
     /// bodies.
@@ -1829,7 +1825,7 @@ impl<'a> OperandSlots<'a> {
             })
             .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
             .collect::<HashSet<_>>();
-        let mut datum_face_candidates: HashMap<OperandKey<'a>, Option<DatumFaces<'a>>> =
+        let mut datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>> =
             HashMap::new();
         for operand in &records.design_face_operands {
             let Some(stream) = native_stream(&operand.id) else {
@@ -1846,13 +1842,17 @@ impl<'a> OperandSlots<'a> {
             if faces.contains_key(&key) {
                 continue;
             }
-            if let Some(slots) = crate::history::face_resolution::datum_referenced_face_slots(
+            if let Some(faces) = crate::history::face_resolution::datum_referenced_faces(
                 &operand.recipe_program,
                 &operand.candidate_faces,
                 &operand.unreferenced_candidate_faces,
                 &operand.alternate_selector_candidate_faces,
+                &operand.past_candidate_faces,
             ) {
-                let named = (slots, datum_face_source(operand));
+                let named = faces
+                    .into_iter()
+                    .map(|(slot, face)| (slot, body_brep_source(face)))
+                    .collect::<Vec<_>>();
                 datum_face_candidates
                     .entry(key)
                     .and_modify(|held| {
@@ -2245,12 +2245,9 @@ impl<'a> OperandSlots<'a> {
         }
     }
 
-    /// The BREP of the datum candidates of an operand without a history.
-    fn datum_source(&self, key: OperandKey<'_>) -> Option<&'a str> {
-        self.datum_face_candidates.get(&key)?.as_ref()?.1
-    }
-
-    fn resolve_datum(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<i64>, bool)> {
+    /// The slots of a datum element pick. A datum candidate gives the BREP to
+    /// use where its scope has no bound history.
+    fn resolve_datum(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<DatumSlot<'a>>, bool)> {
         if [&self.faces, &self.edges, &self.vertices]
             .iter()
             .any(|map| map.get(&key).is_some_and(Option::is_none))
@@ -2269,15 +2266,12 @@ impl<'a> OperandSlots<'a> {
         });
         let mut found = None;
         for candidate in [
-            self.resolve(key, ExpectedKind::Face).or_else(|| {
-                self.datum_face_candidates
-                    .get(&key)?
-                    .as_ref()
-                    .map(|(slots, _)| (EntityKind::Face, slots.clone(), true))
-            }),
-            self.resolve(key, ExpectedKind::Edge),
-            self.resolve(key, ExpectedKind::Body),
-            vertex,
+            self.resolve(key, ExpectedKind::Face)
+                .map(in_any_brep)
+                .or_else(|| self.datum_faces(key)),
+            self.resolve(key, ExpectedKind::Edge).map(in_any_brep),
+            self.resolve(key, ExpectedKind::Body).map(in_any_brep),
+            vertex.map(in_any_brep),
         ]
         .into_iter()
         .flatten()
@@ -2290,6 +2284,12 @@ impl<'a> OperandSlots<'a> {
             found = Some(candidate);
         }
         found
+    }
+
+    /// The datum candidates of a face operand.
+    fn datum_faces(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<DatumSlot<'a>>, bool)> {
+        let faces = self.datum_face_candidates.get(&key)?.as_ref()?;
+        Some((EntityKind::Face, faces.clone(), true))
     }
 
     fn resolve(
@@ -4477,18 +4477,18 @@ impl FeatureWalker<'_, '_> {
         } else {
             self.brep_source
         };
-        if let Some((kind, slots, _)) = self.slots.resolve(key, expected).or_else(|| {
-            self.slots
-                .datum_face_candidates
-                .get(&key)?
-                .as_ref()
-                .map(|(slots, _)| (EntityKind::Face, slots.clone(), true))
-        }) {
+        if let Some((kind, named, _)) = self
+            .slots
+            .resolve(key, expected)
+            .map(in_any_brep)
+            .or_else(|| self.slots.datum_faces(key))
+        {
             let source = if kind == EntityKind::Edge {
                 edge_source
             } else {
-                self.brep_source.or_else(|| self.slots.datum_source(key))
+                self.brep_source
             };
+            let slots = named.iter().map(|&(slot, _)| slot).collect::<Vec<_>>();
             let entity = match kind {
                 EntityKind::Body => "body",
                 EntityKind::Face => "face",
@@ -4500,10 +4500,10 @@ impl FeatureWalker<'_, '_> {
                     "{entity} slots {slots:?} select multiple {entity}s rather than one {entity} of the input state"
                 );
             }
-            for &slot in &slots {
-                let count = self
-                    .states
-                    .slot_entities(stored, self.prefix, source, kind, slot);
+            for (slot, brep) in named {
+                let count =
+                    self.states
+                        .slot_entities(stored, self.prefix, source.or(brep), kind, slot);
                 if count != 1 {
                     return format!(
                         "{entity} slot {slot} matches {count} {entity}s of the input state"
@@ -4683,14 +4683,14 @@ impl FeatureWalker<'_, '_> {
             return None;
         }
         let slot_resolution = if asm_slot_direct {
-            Some((EntityKind::Face, vec![value], false))
+            Some((EntityKind::Face, vec![(value, None)], false))
         } else {
             u32::try_from(value).ok().and_then(|record| {
                 let key = (self.stream, self.scope_record_index, record);
                 if self.datum_element {
                     self.slots.resolve_datum(key)
                 } else {
-                    self.slots.resolve(key, expected)
+                    self.slots.resolve(key, expected).map(in_any_brep)
                 }
             })
         };
@@ -4749,18 +4749,14 @@ impl FeatureWalker<'_, '_> {
                     record,
                 ))
             });
-        let source = source.or_else(|| {
-            let record = u32::try_from(value).ok().filter(|_| datum_candidates)?;
-            let key = (self.stream, self.scope_record_index, record);
-            self.slots.datum_source(key)
-        });
         if self.datum_element && !datum_candidates && slots.len() != 1 {
             return None;
         }
         let several = slots.len() > 1;
         let mut resolved = Vec::with_capacity(slots.len());
         let mut assumed_consumed = Vec::new();
-        for slot in slots {
+        for (slot, brep) in slots {
+            let source = source.or(brep);
             if several && !self.datum_element {
                 match self.consumed_slots.holds(
                     self.states,
@@ -5491,7 +5487,6 @@ impl FeatureWalker<'_, '_> {
         let matched_entity = if stored.is_empty() {
             None
         } else {
-            let source = self.brep_source.or_else(|| self.slots.datum_source(key));
             self.slots.resolve_datum(key).and_then(|(kind, slots, _)| {
                 if kind != EntityKind::Face {
                     return None;
@@ -5501,7 +5496,8 @@ impl FeatureWalker<'_, '_> {
                     return None;
                 }
                 let mut resolved: Option<EntityRef> = None;
-                for slot in slots {
+                for (slot, brep) in slots {
+                    let source = self.brep_source.or(brep);
                     match self.states.slot_entities(
                         &stored,
                         self.prefix,

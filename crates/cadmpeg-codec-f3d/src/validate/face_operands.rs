@@ -580,6 +580,15 @@ pub(super) fn validate_face_operands<'a>(
                 || face_ids_match_refs(&operand.unreferenced_candidate_faces, &expected_unreferenced_faces))
             && (historical_candidates_retained
                 || face_ids_match_refs(&operand.alternate_selector_candidate_faces, &expected_alternate_selector_faces))
+            && (operand.past_candidate_faces.is_empty()
+                || operand.recipe_program == [0, -1]
+                    && scope.is_some_and(|scope| {
+                        matches!(
+                            scope.kind(),
+                            records::feature::scope::DesignFeatureKind::WorkPlane
+                                | records::feature::scope::DesignFeatureKind::WorkAxis
+                        )
+                    }))
             && (ctx.ir.fragment && native.asm_histories.is_empty() || expected_history.is_some_and(|expected| {
                 operand.preceding_candidate_faces == expected.preceding_candidate_faces
                     && operand.changed_candidate_faces == expected.changed_candidate_faces

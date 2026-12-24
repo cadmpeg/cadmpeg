@@ -50,9 +50,9 @@ pub(crate) fn combine_deletes_solid(
         .then_some(false)
 }
 
-/// The one kind of all bodies that the history transition of `scope` inserts.
-/// `None` where it inserts none, where their kinds differ, or where its
-/// history, transition, or inserted body topology cannot be read.
+/// The one kind of all bodies with faces that the history transition of
+/// `scope` inserts. `None` where it inserts none, where their kinds differ, or
+/// where its history, transition, or inserted body topology cannot be read.
 pub(crate) fn inserted_body_kind(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
@@ -66,7 +66,7 @@ pub(crate) fn inserted_body_kind(
     let mut kinds = after
         .bodies
         .iter()
-        .filter(|body| !before.bodies.contains(body))
+        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
         .map(|body| {
             bodies.has_complete_solid_topology(*body).then(|| {
                 if bodies.is_solid(*body) {

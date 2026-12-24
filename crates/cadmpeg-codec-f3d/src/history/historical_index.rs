@@ -39,6 +39,17 @@ impl<'a> HistoricalBodyIndex<'a> {
             .copied()
     }
 
+    /// Whether `body` has a shell and no face, as a wire body does.
+    pub(super) fn is_faceless(&self, body: i64) -> bool {
+        let mut shells = self.shells(body).peekable();
+        shells.peek().is_some()
+            && shells.all(|shell| {
+                self.shell_faces
+                    .members(shell)
+                    .is_none_or(<[i64]>::is_empty)
+            })
+    }
+
     /// The edge of each coedge in the loops of `face`, once per coedge.
     pub(super) fn face_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
         self.face_loops
