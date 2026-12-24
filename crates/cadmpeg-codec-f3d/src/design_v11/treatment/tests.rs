@@ -874,6 +874,38 @@ fn the_side_of_a_chamfer_without_sets_is_unread() {
 }
 
 #[test]
+fn a_chamfer_whose_prefix_stores_its_specification_is_not_reversed() {
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let mut scope = scope(DesignFeatureKind::Chamfer);
+    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+        panic!("chamfer scope")
+    };
+    slot.specification = Some(
+        json::from_value(cadmpeg_core::json!({
+            "spec": {
+                "kind": "two_distances",
+                "first_owner_record_index": 20, "second_owner_record_index": 24
+            },
+            "group_record_indices": [100]
+        }))
+        .unwrap(),
+    );
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES)])
+        .parameter("leftDistance", length.clone(), number(1.0))
+        .parameter("rightDistance", length, number(2.0))
+        .stated();
+    assert!(!stated.lost("the side of a set"));
+    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
+    let [set] = chamfer(&stated).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    assert!(matches!(set.size, Some(ChamferSize::Distances { .. })));
+    assert_eq!(set.flip, Some(Dimension::Literal(false)));
+}
+
+#[test]
 fn an_unread_size_or_edge_group_of_a_chamfer_is_marked() {
     let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
         200,

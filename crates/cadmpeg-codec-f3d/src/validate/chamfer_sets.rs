@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Validate the chamfer set lists of parameter-owned Chamfer scopes.
+//! Validate the chamfer set lists and the specifications of Chamfer scopes.
 use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
@@ -10,12 +10,23 @@ use std::collections::HashSet;
 /// role-`0x08` edge group and a role-`0x10` face group.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use crate::design::decode::scopes::chamfer_set::{
-        two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS, FIRST_DISTANCE_KINDS,
-        SECOND_DISTANCE_KINDS,
+        names_scope_groups, two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS,
+        FIRST_DISTANCE_KINDS, SECOND_DISTANCE_KINDS,
     };
     use crate::records::feature::chamfer_set::DesignChamferSetSpec;
     use crate::records::topology::extrude_selection::DesignOperandRole;
     for scope in &ctx.native.design_parameter_scopes {
+        if scope.chamfer_specification().is_some_and(|stored| {
+            stored.group_record_indices.is_empty()
+                || !names_scope_groups(scope, &stored.group_record_indices)
+        }) {
+            push_constant_finding(
+                findings,
+                Check::NativeLinks,
+                "Fusion Design Chamfer specification names a group outside its scope",
+                Some(scope.id.clone()),
+            );
+        }
         let Some(list) = scope.chamfer_sets() else {
             continue;
         };

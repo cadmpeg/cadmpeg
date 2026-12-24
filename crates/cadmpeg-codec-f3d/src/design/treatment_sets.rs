@@ -414,10 +414,19 @@ pub(crate) fn bevels<'a>(
                     Bevel::Distances([lane(first), lane(second)])
                 }
             };
-            paired(&[bevel], &groups)
+            unreversed(stored, paired(&[bevel], &groups))
         }
-        (None, None) => paired(&by_order(records), &groups),
+        (None, None) => unreversed(stored, paired(&by_order(records), &groups)),
     }
+}
+
+/// The sets of a scope without a set list, on the reference side where the
+/// prefix of the scope stores the specification, which has no reversal.
+fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> Vec<BevelSet<'a>> {
+    if stored.specification.is_some() {
+        sets.iter_mut().for_each(|set| set.reversed = Some(false));
+    }
+    sets
 }
 
 /// The sets that the scope names. The face groups beside the edge group of one

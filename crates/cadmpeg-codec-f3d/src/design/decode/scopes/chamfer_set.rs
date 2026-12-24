@@ -4,6 +4,7 @@
 use super::shared_frames::distinct_marked_references;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
+use crate::bytes::{take_reference, Reference};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -16,7 +17,7 @@ use crate::layout::chamfer_set_two_distances as two_distances;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::chamfer_set::{
     DesignChamferCornerType, DesignChamferSet, DesignChamferSetList, DesignChamferSetListForm,
-    DesignChamferSetSpec,
+    DesignChamferSetSpec, DesignChamferSpecification,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::DesignParameterOwner;
@@ -25,7 +26,6 @@ use cadmpeg_core::decode::View;
 const INDEXED_HEADER_LEN: usize = 11;
 const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-const CURRENT_RUN: [u8; 2] = [0, 1];
 
 /// Source kinds of an equal-distance or distance-angle distance.
 pub(crate) const DISTANCE_KINDS: &[&str] = &["Distance", "leftDistance"];
@@ -44,11 +44,8 @@ pub(crate) fn two_distance_kinds_pair(first: &str, second: &str) -> bool {
 /// Source kinds of a distance-angle angle.
 pub(crate) const ANGLE_KINDS: &[&str] = &["Angle", "Rotate Angle", "rotateAngle"];
 
-pub(super) fn chamfer_set_list(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    scope: &DesignParameterScope,
-) -> Option<DesignChamferSetList> {
+/// The frame of a Chamfer scope and the offset of the word after its prologue.
+fn chamfer_prefix<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<(&'a [u8], usize)> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
         return None;
     }
@@ -58,27 +55,55 @@ pub(super) fn chamfer_set_list(
     if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
         return None;
     }
-    let mut cursor = match *frame.get(prologue::PROLOGUE_BYTE)? {
+    let cursor = match *frame.get(prologue::PROLOGUE_BYTE)? {
         0 => prologue::LEN,
         1 if View::u32_le_at(frame, prologue::LEN)? == 0 => prologue::LEN + 4,
         _ => return None,
     };
+    Some((frame, cursor))
+}
+
+pub(super) fn chamfer_set_list(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> Option<DesignChamferSetList> {
+    let (frame, cursor) = chamfer_prefix(bytes, scope)?;
     let corner_type = match View::u32_le_at(frame, cursor)? {
         1 => DesignChamferCornerType::Chamfer,
         2 => DesignChamferCornerType::Miter,
         3 => DesignChamferCornerType::Blend,
         _ => return None,
     };
-    cursor += 4;
-    let form = if frame.get(cursor..cursor + CURRENT_RUN.len())? == CURRENT_RUN {
-        cursor += CURRENT_RUN.len();
-        DesignChamferSetListForm::Current
-    } else if *frame.get(cursor)? == 1 {
-        cursor += 1;
-        DesignChamferSetListForm::Compact
-    } else {
-        return None;
-    };
+    let marker = cursor + 4;
+    [
+        (DesignChamferSetListForm::Current, &[0, 1][..]),
+        (DesignChamferSetListForm::Compact, &[1][..]),
+        (DesignChamferSetListForm::CompactZero, &[0][..]),
+    ]
+    .into_iter()
+    .find_map(|(form, run)| {
+        if !frame.get(marker..)?.starts_with(run) {
+            return None;
+        }
+        let (entry_keys, sets) = set_run(bytes, records, scope, (frame, marker + run.len()))?;
+        Some(DesignChamferSetList {
+            form,
+            corner_type,
+            entry_keys,
+            sets,
+        })
+    })
+}
+
+/// The entry keys and the sets of the run at `cursor`, which starts with the
+/// entry count.
+fn set_run(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    (frame, mut cursor): (&[u8], usize),
+) -> Option<(Vec<u64>, Vec<DesignChamferSet>)> {
     let entry_count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     if entry_count == 0 || usize::try_from(entry_count).ok()? > frame.len() / ENTRY_LEN {
@@ -112,8 +137,9 @@ pub(super) fn chamfer_set_list(
     let set_entry_counts = set_entry_counts(&entry_sets, count)?;
     let mut sets = Vec::new();
     let mut groups = group_references.into_iter();
-    for (set_number, set_record_index) in (1_u32..).zip(set_references) {
-        let entries = *set_entry_counts.get(usize::try_from(set_number - 1).ok()?)?;
+    for ((set_number, entries), set_record_index) in
+        set_entry_counts.into_iter().zip(set_references)
+    {
         let set = chamfer_set(
             bytes,
             records,
@@ -132,29 +158,90 @@ pub(super) fn chamfer_set_list(
     if sets.is_empty() || groups.next().is_some() {
         return None;
     }
-    Some(DesignChamferSetList {
-        form,
-        corner_type,
-        entry_keys,
-        sets,
+    Some((entry_keys, sets))
+}
+
+/// The number of each set and its entry count, in increasing set-number
+/// order, when the entries name exactly `set_count` sets.
+pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec<(u32, u32)>> {
+    let mut counts = std::collections::BTreeMap::new();
+    for &number in entry_sets {
+        if number == 0 {
+            return None;
+        }
+        let slot = counts.entry(number).or_insert(0_u32);
+        *slot = slot.checked_add(1)?;
+    }
+    (u32::try_from(counts.len()).ok()? == set_count).then(|| counts.into_iter().collect())
+}
+
+/// The specification that the prefix of a Chamfer scope stores in place of a
+/// set list: its kind, three nullable owner references, and its groups.
+pub(super) fn chamfer_specification(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> Option<DesignChamferSpecification> {
+    let (frame, mut cursor) = chamfer_prefix(bytes, scope)?;
+    let kind = View::u32_le_at(frame, cursor)?;
+    if *frame.get(cursor + 4)? != 1 {
+        return None;
+    }
+    cursor += 5;
+    let mut owner = || match take_reference(frame, &mut cursor)? {
+        Reference::Null => Some(None),
+        reference => u32::try_from(reference.into_local()?.0).ok().map(Some),
+    };
+    let spec = match (kind, [owner()?, owner()?, owner()?]) {
+        (1, [Some(distance_owner_record_index), None, None]) => {
+            DesignChamferSetSpec::EqualDistance {
+                distance_owner_record_index,
+            }
+        }
+        (2, [Some(first_owner_record_index), Some(second_owner_record_index), None]) => {
+            DesignChamferSetSpec::TwoDistances {
+                first_owner_record_index,
+                second_owner_record_index,
+            }
+        }
+        (3, [Some(distance_owner_record_index), None, Some(angle_owner_record_index)]) => {
+            DesignChamferSetSpec::DistanceAngle {
+                distance_owner_record_index,
+                angle_owner_record_index,
+            }
+        }
+        _ => return None,
+    };
+    let group_count = View::u32_le_at(frame, cursor)?;
+    cursor += 4;
+    if group_count == 0 || usize::try_from(group_count).ok()? > frame.len() / MARKED_REFERENCE_LEN {
+        return None;
+    }
+    let mut group_record_indices = Vec::new();
+    for _ in 0..group_count {
+        let (group, _) = take_reference(frame, &mut cursor)?.into_local()?;
+        group_record_indices.push(u32::try_from(group).ok()?);
+    }
+    if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS
+        || !names_scope_groups(scope, &group_record_indices)
+    {
+        return None;
+    }
+    Some(DesignChamferSpecification {
+        spec,
+        group_record_indices,
     })
 }
 
-/// Entries per set, in set-number order, when every entry names a set from
-/// one to `set_count` and every set has at least one entry.
-pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec<u32>> {
-    let count = usize::try_from(set_count).ok()?;
-    if count > entry_sets.len() {
-        return None;
-    }
-    let mut counts = Vec::new();
-    counts.try_reserve_exact(count).ok()?;
-    counts.resize(count, 0u32);
-    for &number in entry_sets {
-        let slot = counts.get_mut(usize::try_from(number.checked_sub(1)?).ok()?)?;
-        *slot = slot.checked_add(1)?;
-    }
-    counts.iter().all(|count| *count > 0).then_some(counts)
+/// Whether `groups` are distinct members of the reference table of `scope`.
+pub(crate) fn names_scope_groups(scope: &DesignParameterScope, groups: &[u32]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    groups.iter().all(|group| {
+        seen.insert(group)
+            && scope
+                .reference_members()
+                .values()
+                .any(|member| member == group)
+    })
 }
 
 /// Dimensional specification a set form stores.
