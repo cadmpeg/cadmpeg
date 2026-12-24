@@ -53,7 +53,7 @@ pub(super) fn extrude_limit_faces_hold<'a>(
             && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
             && matches!(group.members(), [member] if member.value == limit.record_index)
             && group.frame.auxiliary_records.len() == 2
-            && limit.own.keys != limit.target.keys
+            && !limit.own.is_same_occurrence(&limit.target)
             && limit.face.entity == DesignGroupEntity::Face
     })
 }

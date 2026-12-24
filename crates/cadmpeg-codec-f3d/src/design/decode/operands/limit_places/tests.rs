@@ -177,3 +177,18 @@ fn two_occurrences_of_one_component_are_two_places() {
         );
     }
 }
+
+#[test]
+fn the_letter_case_of_a_key_makes_no_other_occurrence() {
+    let place = |key: &str| {
+        reader(&locator(5, None, &[key]))
+            .place(SCOPE, 100)
+            .expect("a component")
+    };
+    let places = LimitPlaces {
+        own: place("aaaaaaaa-1111-1111-1111-111111111111"),
+        target: place("AAAAAAAA-1111-1111-1111-111111111111"),
+    };
+    assert_ne!(places.own.place.keys, places.target.place.keys);
+    assert!(!places.apart());
+}

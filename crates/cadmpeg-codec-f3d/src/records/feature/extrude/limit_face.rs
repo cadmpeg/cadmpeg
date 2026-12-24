@@ -23,6 +23,15 @@ pub(crate) struct DesignOccurrencePlace {
 }
 
 impl DesignOccurrencePlace {
+    /// Whether `self` and `other` name one occurrence. Keys that differ in the
+    /// case of ASCII letters are equal.
+    pub(crate) fn is_same_occurrence(&self, other: &Self) -> bool {
+        self.keys
+            .iter()
+            .map(DesignOccurrenceKey::identity_key)
+            .eq(other.keys.iter().map(DesignOccurrenceKey::identity_key))
+    }
+
     /// The placement in millimetres.
     fn placement_mm(&self) -> Option<Transform> {
         let [mut first, mut second, mut third, _] = self.placement.rows();

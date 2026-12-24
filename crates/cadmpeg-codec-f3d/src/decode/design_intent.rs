@@ -1742,7 +1742,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         &design.design_construction_operand_groups,
     )?;
-    crate::history::extrude_target::other_component::withdraw(
+    let withdrawn = crate::history::extrude_target::other_component::withdraw(
         &mut design.design_face_operands,
         &design.design_construction_operand_groups,
         &limit_places,
@@ -1796,6 +1796,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             groups: &design.design_construction_operand_groups,
             places: &limit_places,
+            withdrawn: &withdrawn,
             naming_spaces: &prereqs.design_component_naming_spaces,
             scopes: &design.design_parameter_scopes,
             timelines,
