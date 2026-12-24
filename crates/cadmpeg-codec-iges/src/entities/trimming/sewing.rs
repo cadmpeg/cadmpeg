@@ -50,13 +50,20 @@ const CURVE_SPAN_STEPS: usize = 2;
 /// The least scan steps between two turns of a parameter curve. A straight one
 /// can run a full turn around its surface.
 const PCURVE_SPAN_STEPS: usize = 8;
+/// The scan steps that show whether a curve turns between two knots, and how far
+/// its middle then leaves the chord, relative to the length of the chord.
+const SPAN_PROBE_STEPS: usize = 2;
+const SPAN_TURN_BULGE: f64 = 0.05;
 
 fn count_to_f64(count: usize) -> Result<f64, CodecError> {
     u32::try_from(count)
         .map(f64::from)
         .map_err(|_| CodecError::malformed("sample count exceeds u32 precision range"))
 }
-const GOLDEN_REFINE_ITERS: usize = 40;
+/// How near to the closest argument a search ends, relative to its interval, and
+/// its most steps.
+const CLOSEST_RESOLUTION: f64 = 2.0e-9;
+const CLOSEST_MAX_STEPS: usize = 64;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
 const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
 const EPS_POINT_DEDUP_MM: f64 = 1.0e-9;
@@ -652,18 +659,12 @@ fn split_edges_at_shared_vertices(
                     Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.knots(),
                     _ => &[][..],
                 };
-                let parameters = scan_parameters([t0, t1], &steps, knots)?;
-                let mut samples = Vec::with_capacity(parameters.len());
-                for t in parameters {
-                    let Some(pt) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                let samples = scan([t0, t1], &steps, knots, |t| {
+                    let point = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                         cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, t),
-                    )?)?
-                    else {
-                        samples.clear();
-                        break;
-                    };
-                    samples.push((t, pt.get()));
-                }
+                    )?)?;
+                    Ok(point.map(FinitePoint3::get))
+                })?;
                 (Some((curve_id, curve)), t0, t1, is_line, samples)
             } else if matches!(edge.carrier, EdgeCarrier::Free) && !coedge.pcurves.is_empty() {
                 let eval_target = EdgeEvalTarget {
@@ -679,22 +680,16 @@ fn split_edges_at_shared_vertices(
                     whole: SPLIT_SCAN_SAMPLES,
                     span: PCURVE_SPAN_STEPS,
                 };
-                let parameters = scan_parameters([0.0, 1.0], &steps, &turns)?;
-                let mut samples = Vec::with_capacity(parameters.len());
-                for frac in parameters {
-                    let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
-                        samples.clear();
-                        break;
-                    };
-                    samples.push((frac, pt));
-                }
+                let samples = scan([0.0, 1.0], &steps, &turns, |frac| {
+                    eval_edge_point(eval_target, frac, ctx)
+                })?;
                 (None, 0.0, 1.0, false, samples)
             } else {
                 continue;
             };
-        if samples.len() < 2 {
+        let Some(samples) = samples else {
             continue;
-        }
+        };
         let edge_len: f64 = samples.windows(2).map(|w| w[0].1.distance(w[1].1)).sum();
         if !edge_len.is_finite() || edge_len <= EPS_MIN_EDGE_LEN_MM {
             continue;
@@ -802,7 +797,7 @@ fn split_edges_at_shared_vertices(
                         surface_id: &surface_id,
                         carrier_index,
                     };
-                    let t_best = golden_section_min(ta, tb, |frac| {
+                    let t_best = closest_argument(ta, tb, |frac| {
                         Ok(eval_edge_point(eval_target, frac, ctx)?
                             .map_or(f64::INFINITY, |pt| pt.distance(target)))
                     })?;
@@ -985,20 +980,23 @@ fn split_edges_at_shared_vertices(
 struct ScanSteps {
     /// The equal steps over the whole range that bound the length of each step.
     whole: usize,
-    /// The least steps between two neighbouring knots.
+    /// The least steps between two neighbouring knots where the curve turns between
+    /// them.
     span: usize,
 }
 
-/// The parameters at which a scan samples a curve over `range`, in the direction
-/// of the range: its ends, the `knots` inside it, and the equal steps between
+/// Samples of the curve that `point_at` evaluates over `range`, in the direction
+/// of the range: at its ends, at the `knots` inside it, and at equal steps between
 /// them. A chord cuts off a corner of the curve that lies between two samples,
 /// and a spline has its corners at its knots. The pieces of a joined curve can
 /// have parameter ranges of very different lengths, so each has its own steps.
-fn scan_parameters(
+/// `None` where the curve has no point.
+fn scan(
     [start, end]: [f64; 2],
     steps: &ScanSteps,
     knots: &[f64],
-) -> Result<Vec<f64>, CodecError> {
+    point_at: impl Fn(f64) -> Result<Option<Point3>, CodecError>,
+) -> Result<Option<Vec<(f64, Point3)>>, CodecError> {
     let (low, high) = (start.min(end), start.max(end));
     let margin = EPS_PCURVE_SPAN_COMPARE * (high - low);
     let mut stops = vec![low];
@@ -1009,22 +1007,42 @@ fn scan_parameters(
     stops.push(high);
 
     let longest = (high - low) / count_to_f64(steps.whole)?;
-    let mut parameters = Vec::new();
+    let Some(first) = point_at(low)? else {
+        return Ok(None);
+    };
+    let mut samples = vec![(low, first)];
     for span in stops.windows(2) {
         let length = span[1] - span[0];
-        let mut count = steps.span;
+        let mut count = steps.span.min(SPAN_PROBE_STEPS);
         while length / count_to_f64(count)? > longest {
             count *= 2;
         }
-        for step in 0..count {
-            parameters.push(span[0] + length * count_to_f64(step)? / count_to_f64(count)?);
+        let before = samples.len();
+        loop {
+            for step in 1..=count {
+                let parameter = if step == count {
+                    span[1]
+                } else {
+                    span[0] + length * count_to_f64(step)? / count_to_f64(count)?
+                };
+                let Some(point) = point_at(parameter)? else {
+                    return Ok(None);
+                };
+                samples.push((parameter, point));
+            }
+            let [from, middle, to] = [0, count / 2, count].map(|step| samples[before - 1 + step].1);
+            let bulge = point_segment_distance(middle, from, to);
+            if count >= steps.span || bulge < SPAN_TURN_BULGE * from.distance(to) {
+                break;
+            }
+            count = steps.span;
+            samples.truncate(before);
         }
     }
-    parameters.push(high);
     if end < start {
-        parameters.reverse();
+        samples.reverse();
     }
-    Ok(parameters)
+    Ok(Some(samples))
 }
 
 /// The fractions of an edge without a curve at which its parameter curves may
@@ -1060,44 +1078,78 @@ fn near_chord(tolerance: f64, chord: f64) -> f64 {
     tolerance * 2.0 + chord * SCAN_CHORD_BULGE
 }
 
-/// The argument that golden-section search finds to minimize `distance` over
-/// `a..b`. The search only comes near a minimum at an end of the interval, so
-/// the ends are candidates too.
-fn golden_section_min(
-    mut a: f64,
-    mut b: f64,
+/// The argument over `a..b` at which Brent's method finds the least `distance`:
+/// by the vertex of a parabola through three squared distances, which near a foot
+/// lie on a parabola, and by a golden section where the parabola does not help.
+/// The search only comes near a minimum at an end of the interval, so the ends
+/// are candidates too.
+fn closest_argument(
+    a: f64,
+    b: f64,
     distance: impl Fn(f64) -> Result<f64, CodecError>,
 ) -> Result<f64, CodecError> {
-    let ends = [a, b];
-    let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
-    let mut c = b - inv_phi * (b - a);
-    let mut d = a + inv_phi * (b - a);
-    let mut fc = distance(c)?;
-    let mut fd = distance(d)?;
-    for _ in 0..GOLDEN_REFINE_ITERS {
-        if fc < fd {
-            b = d;
-            d = c;
-            fd = fc;
-            c = b - inv_phi * (b - a);
-            fc = distance(c)?;
+    let square = |at: f64| Ok::<_, CodecError>((at, distance(at)?.powi(2)));
+    let golden = 0.5 * (3.0 - 5.0_f64.sqrt());
+    let (mut low, mut high) = (a.min(b), a.max(b));
+    let resolution = CLOSEST_RESOLUTION * (high - low);
+
+    let mut best = square(low + golden * (high - low))?;
+    let (mut second, mut third) = (best, best);
+    let (mut last_step, mut step_before) = (0.0_f64, 0.0_f64);
+    for _ in 0..CLOSEST_MAX_STEPS {
+        let middle = 0.5 * (low + high);
+        if (best.0 - middle).abs() + 0.5 * (high - low) <= 2.0 * resolution {
+            break;
+        }
+        let (to_second, to_third) = (best.0 - second.0, best.0 - third.0);
+        let r = to_second * (best.1 - third.1);
+        let q = to_third * (best.1 - second.1);
+        let to_vertex = (to_third * q - to_second * r) / (2.0 * (r - q));
+        let vertex = best.0 + to_vertex;
+        let step = if vertex > low
+            && vertex < high
+            && to_vertex.abs() < 0.5 * step_before.abs()
+            && step_before.abs() > resolution
+        {
+            step_before = last_step;
+            if (vertex - low).min(high - vertex) < 2.0 * resolution {
+                resolution.copysign(middle - best.0)
+            } else {
+                to_vertex
+            }
         } else {
-            a = c;
-            c = d;
-            fc = fd;
-            d = a + inv_phi * (b - a);
-            fd = distance(d)?;
+            step_before = if best.0 < middle { high } else { low } - best.0;
+            golden * step_before
+        };
+        last_step = step;
+        let next = square(best.0 + step.abs().max(resolution).copysign(step))?;
+        if next.1 <= best.1 {
+            if next.0 < best.0 {
+                high = best.0;
+            } else {
+                low = best.0;
+            }
+            (third, second, best) = (second, best, next);
+        } else {
+            if next.0 < best.0 {
+                low = next.0;
+            } else {
+                high = next.0;
+            }
+            if next.1 <= second.1 || second.0 == best.0 {
+                (third, second) = (second, next);
+            } else if next.1 <= third.1 || third.0 == best.0 || third.0 == second.0 {
+                third = next;
+            }
         }
     }
-    let mut nearest = 0.5 * (a + b);
-    let mut least = distance(nearest)?;
-    for end in ends {
-        let gap = distance(end)?;
-        if gap <= least {
-            (nearest, least) = (end, gap);
+    for end in [a, b] {
+        let end = square(end)?;
+        if end.1 <= best.1 {
+            best = end;
         }
     }
-    Ok(nearest)
+    Ok(best.0)
 }
 
 fn refine_curve_closest_t(
@@ -1107,7 +1159,7 @@ fn refine_curve_closest_t(
     b: f64,
     target: Point3,
 ) -> Result<f64, CodecError> {
-    golden_section_min(a, b, |t| {
+    closest_argument(a, b, |t| {
         let pt = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::curve_point(ctx, geometry, t),
         )?)?;
@@ -1190,14 +1242,12 @@ fn partition_pcurves(
             whole: PCURVE_SCAN_SAMPLES,
             span: PCURVE_SPAN_STEPS,
         };
-        let parameters = scan_parameters([u0, u1], &steps, pcurve.geometry.breaks())?;
-        let mut samples = Vec::with_capacity(parameters.len());
-        for u in parameters {
-            let Some(point) = eval_pcurve_pos(target_ctx, pcurve, u)? else {
-                return Ok(None);
-            };
-            samples.push((u, point));
-        }
+        let samples = scan([u0, u1], &steps, pcurve.geometry.breaks(), |u| {
+            eval_pcurve_pos(target_ctx, pcurve, u)
+        })?;
+        let Some(samples) = samples else {
+            return Ok(None);
+        };
         segments.push(PcurveSegment {
             pcurve_use,
             range: [u0, u1],
@@ -1370,7 +1420,7 @@ fn refine_pcurve_closest_u(
     b: f64,
     target: Point3,
 ) -> Result<f64, CodecError> {
-    golden_section_min(a, b, |u| {
+    closest_argument(a, b, |u| {
         Ok(eval_pcurve_pos(target_ctx, pcurve, u)?.map_or(f64::INFINITY, |p| p.distance(target)))
     })
 }
@@ -1917,7 +1967,7 @@ fn points_on_edge(
             count_to_f64(window)? / EDGE_SAMPLES_F64,
             count_to_f64(window + 1)? / EDGE_SAMPLES_F64,
         ];
-        if distance(golden_section_min(start, end, distance)?)? > tol {
+        if distance(closest_argument(start, end, distance)?)? > tol {
             return Ok(false);
         }
     }
