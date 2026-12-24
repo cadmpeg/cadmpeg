@@ -978,6 +978,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
+        mut own_names,
         given_up: related_given_up,
         mut scope_histories,
         scope_history_losses,
@@ -1732,12 +1733,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut crate::history::extrude_target::Inputs {
             groups: &design.design_construction_operand_groups,
             operands: &mut design.design_face_operands,
+            own_names: &mut own_names,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
             linear_tolerance: geometry.tolerances.linear.get(),
             angular_tolerance: geometry.tolerances.angular.get(),
         },
     )?;
+    losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
+        &own_names,
+        &design.design_face_operands,
+    ));
     losses.extend(target_losses);
     crate::history::extrude_faces::bind(
         &extrusions,
@@ -1979,6 +1985,8 @@ struct RelatedDesignOutcome {
     untyped_tracking_paths: usize,
     /// Profile and edge-selection loss notes.
     losses: Vec<LossNote>,
+    /// The faces that face recipes name, which the Extrude targets can settle.
+    own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     /// Sketch-container records given up as parts.
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// Bound scope-to-history map reused after `extend_related_design_records`.
@@ -2826,7 +2834,7 @@ fn extend_related_design_records(
     let face_history_losses = swept.face_losses?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
-    profile_losses.extend(face_history_losses);
+    profile_losses.extend(face_history_losses.losses);
     let shell_wall_selections = crate::history::shell_walls::bind_shell_wall_selections(
         &design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
@@ -2957,6 +2965,7 @@ fn extend_related_design_records(
     Ok(RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
+        own_names: face_history_losses.own_names,
         given_up,
         scope_histories,
         scope_history_losses,

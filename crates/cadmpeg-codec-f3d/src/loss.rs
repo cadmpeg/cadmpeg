@@ -437,6 +437,12 @@ pub(crate) enum F3dLossCode {
     /// An Extrude start or termination face recipe binds several faces, and
     /// the one face whose operands carry every persistent name is selected.
     FeatureExtrudeFaceRecipeEveryNameAssumed,
+    /// A face recipe binds no complete boundary, and the face that carries the
+    /// persistent names of its first prefix operand is selected.
+    FeatureFaceRecipeOwnNameAssumed,
+    /// The recipe of an Extrude termination names several faces equally, and the
+    /// target is the face of the candidate rules.
+    FeatureExtrudeTargetCandidateAssumed,
     /// An Extrude start or termination pick names no unique face of its input state.
     FeatureExtrudeLimitFaceUnresolved,
     /// A Shell removed-face pick names no unique face of its input state.
@@ -1913,6 +1919,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeFaceRecipeEveryNameAssumed => {
                 "feature.extrude-face-recipe-every-name-assumed"
             }
+            Self::FeatureFaceRecipeOwnNameAssumed => "feature.face-recipe-own-name-assumed",
+            Self::FeatureExtrudeTargetCandidateAssumed => {
+                "feature.extrude-target-candidate-assumed"
+            }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
             Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
             Self::FeatureDatumElementUnresolved => "feature.datum-element-unresolved",
@@ -2799,6 +2809,8 @@ impl F3dLossCode {
             | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureFaceRecipeOwnNameAssumed
+            | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
@@ -3709,6 +3721,8 @@ impl F3dLossCode {
             | Self::FaceRecipeMatchWorkExceeded
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureFaceRecipeOwnNameAssumed
+            | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
@@ -4578,6 +4592,8 @@ mod tests {
                 "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
+                "feature.face-recipe-own-name-assumed",
+                "feature.extrude-target-candidate-assumed",
                 "feature.extrude-limit-face-unresolved",
                 "feature.shell-removed-face-unresolved",
                 "feature.datum-element-unresolved",
