@@ -87,6 +87,8 @@ fn a_typed_offset_reference_moves_the_word() {
         exact_extrude_target_words(&bytes, one, true, &OWNERS),
         Some(read(Some(2), None))
     );
+    assert!(settles_target_words(one, false));
+    assert!(!settles_target_words(one, true));
 }
 
 #[test]

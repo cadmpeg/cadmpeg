@@ -181,10 +181,10 @@ fn stated_direction(
 ) -> ExtrudeDirection {
     match direction {
         ReadDirection::ProfileNormal => ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(false)),
+            reversed: Some(stating.sense("Reversed", false)),
         },
         ReadDirection::ReversedProfileNormal => ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(true)),
+            reversed: Some(stating.sense("Reversed", true)),
         },
         ReadDirection::Explicit {
             vector,
@@ -194,7 +194,7 @@ fn stated_direction(
             let reverse = normal.and_then(|normal| {
                 let dot = Vector3::from(normal).dot(Vector3::from(*vector));
                 ((dot.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE)
-                    .then_some(Dimension::Literal(dot < 0.0))
+                    .then(|| stating.sense("Reversed", dot < 0.0))
             });
             if reverse.is_none() {
                 dropped.push("resolved extrusion direction");

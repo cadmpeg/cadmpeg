@@ -683,7 +683,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -773,12 +773,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -792,7 +786,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "5[mm]"
+                "text": "0.1968503937007874[in]"
               }
             }
           },
@@ -882,12 +876,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 5.0
@@ -5043,6 +5031,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -5471,7 +5460,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -5483,7 +5472,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude4: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude4: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -5495,7 +5484,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6465,7 +6454,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "32a8dd5961ac8e808b87f5e5e37f5f27f3aeb2b7c97ebafbbc18464f27de9745",
+    "content_digest": "38252c651e6a41113f85d6e6ced452a5d27c7e2f54c9e7906df423b2b1d10efb",
     "decode_digest": "237d3734f343ee7ad045d0a738d1d6e80a31406cef5034b877a44b9decaecd95",
     "file_digests": {},
     "retained_records": {},

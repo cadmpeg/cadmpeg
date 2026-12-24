@@ -650,19 +650,61 @@ enters the neutral parameter. Exact expression records remain native.
 
 An expression binding is retained independently from its target property's cached scalar. The
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
-identity, expression-engine identity, and dependencies on other decoded parameters when qualified
-or same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do
-not create fabricated parameter identities. A path of a bound expression that names no object and
-property also emits `parameter.dependency-dropped`.
+identity, expression-engine identity, and dependencies on other decoded parameters when qualified or
+same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do not
+create fabricated parameter identities. A path of a bound expression that names no object and
+property also emits `parameter.dependency-dropped`. The loss names each reference that has no
+parameter and why: a property that no parameter holds, another document or a sub-object, an indexed
+value, no single property of the document, no cell, or the interior cells of a range.
+
+A formula is a neutral expression where each of its constructs has the neutral form of [CADIR
+§5.13](../cadir-v11.md) for the quantities of its operands: `+`, `-`, `*`, `/`, `^`, signs,
+parentheses, comparisons, `? :`, constants, unit words, `<<…>>` strings without an escape, `href`,
+and the functions `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`,
+`exp`, `log`, `log10`, `sqrt`, `cbrt`, `pow`, `abs`, `round`, `trunc`, `ceil`, `floor`, `hypot`,
+`cath`, `min`, `max`, `sum`, `average`, `and`, `or`, and `not`. A Boolean operand of arithmetic is 1
+or 0. The formula stays the source's text with `%`, `mod`, a range, `count`, `stddev`, a text
+function or a text sum, a vector, a comparison of two different quantities, or a neutral text of
+more than 65536 bytes. An `atan` of a quotient of two lengths can bind the
+`.AttachmentOffset.Rotation.Angle` of a sketch, and the stored angle is the arctangent in radians.
+
+An `App::PropertyBool` target of a design object takes a number as the Boolean rule below states: a
+`LeftHanded` bound to a cell stores `false` for the cell value `0` and `true` for `1`.
+
+CADIR decision: the decoder evaluates each neutral expression that an `ExpressionEngine` binds, with
+the stored values of the parameters that it reads and the formulas of the cells that it reads. The
+result agrees with the stored value within the document's linear tolerance for a length, within its
+angular tolerance for an angle, within 1e-9 of the larger magnitude for another number (1e-9
+absolute where both magnitudes are at most 1), and exactly for a Boolean and a text.
+`AttachmentOffset.Rotation.Angle` agrees modulo whole turns. Where the values disagree, or where the
+expression has no value, the parameter keeps its stored value, states the source's text as its
+expression, and emits `parameter.expression-disagrees`. An expression that reads a parameter without
+a value is not tested, and neither is a yaw, pitch, or roll of an `AttachmentOffset`, because the
+file stores the rotation as an axis and an angle.
 
 A parameter holds a binding when the binding's path names a scalar property of a design feature, a
-`Placement.Base` or `AttachmentOffset` component, a dimensional sketch constraint, or a length or
-angle property of a joint. CADIR decision: each other binding, such as the placement of an
-`App::Part` or a component of a vector property, stays in the native record, and its object emits
-`parameter.binding-unheld` with each such path and expression. Joint entries and a sketch's
-`AttachmentOffset` entries have their own loss codes. A CAM object that the process records read
-does not emit this loss: a process field or a process parameter holds each of its bindings, or
-`process.operand-not-transferred` names the binding. A job or step that they do not read emits it.
+`Placement.Base` or `AttachmentOffset` component, an `App::PropertyBool` of a design object, a
+dimensional sketch constraint, or a length or angle property of a joint. The `AttachmentOffset`
+components of any attached design object, such as
+a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
+`.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
+only where the stored axis is X, Y, or Z and no expression binds another rotation component. A
+component with no binding has no parameter, and its step holds the stored number. CADIR decision:
+each other binding, such as the placement of an `App::Part` or a component of a vector property,
+stays in the native record, and its object emits `parameter.binding-unheld` with each such path and
+expression. Joint entries and a sketch's `AttachmentOffset` entries have their own loss codes. A CAM
+object that the process records read does not emit this loss: a process field or a process parameter
+holds each of its bindings, or `process.operand-not-transferred` names the binding. A job or step
+that they do not read emits it.
+
+CADIR decision: an operation reads the parameter of an `App::PropertyBool` where its field takes a
+binding. A `Flip` step takes `Reversed` of a helix, a draft, a linear or polar pattern, and a hole,
+and `MapReversed` of an attachment, and it is present also where the property stores false. A hole
+drills against the profile's normal unless `Reversed` is true, so its step takes the complement. The
+sense of an extrusion along its profile normal takes `Reversed` or its complement, and `suppressed`
+takes `Suppressed`. Where the parameter has no place in the operation, such as `Midplane` of a Pad,
+the feature keeps the stored value and emits `feature.operand-not-transferred` with the property,
+its expression, and the parameter.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -881,7 +923,7 @@ at the edge are planar and perpendicular, and exactly one assignment of them to 
 agreement.
 
 A wall that this rule does not cover stays a native operation with blocking loss
-`feature.sheet-metal-wall-not-transferred`, which names the object and the reason: `unfold`,
+`feature.sheet-metal-wall-not-transferred`, which names the object and the reason:
 `invert`, `Perforate`, `UseReliefFactor`, or `SupplAngleRef` is set; `Sketch`, `AngleFaceReference`,
 or `OffsetFaceReference` links an object; `extend1`, `extend2`, `miterangle1`, or `miterangle2` is not
 zero; `LengthSpec` is `Leg` or `Tangential`; `BendType` is `Offset` or `Thickness Outside`; a round relief is cut; edges meet with a gap or without `AutoMiter`; the
@@ -895,6 +937,30 @@ away from the plate gives a second leg that lies over the plate, so the section 
 contour flange. `bendAList` holds one bend angle in degrees for each line, there 90 and −90, and
 `LengthList` one length for each line, there the length of the line less `r + t`. The loss names the
 section where each edge of the wall is normal to the sketch plane, and only the sketch elsewhere.
+
+#### Walls stored in their unfolded state
+
+Where `unfold` is `true`, the `Shape` of the wall is flat. The properties still give the folded wall,
+and the features after it in the Body take the flat shape. The decoder states two members in the place
+of the object: the `Flange`, which keeps the identity of the object's feature, and after it an
+`Unfold` with `bends` `All`. No object stores the unfold. The decoder derives it from `unfold` and
+the flat shape, marks it `derived`, gives it the native option `fcstd:unfold`, and charges
+`feature.sheet-metal-unfold-derived` with the two lengths below. The evaluation of the stored shape is
+that of the state after the unfold. A selection or a sketch that links the object names the unfold.
+`fixed` is the face of the plate that the wall turns towards, in the state after the plate.
+
+The decoder states both members only where the stored shape agrees within `1e-6` mm. The bend is
+`a (r + kfactor t)` long, so `kfactor` is measured from the inside face, and the wall beyond it is as
+long as that of the folded wall. The section has vertices at `m = -s`, at `-s + a (r + kfactor t)`,
+and at that value plus the length of the wall beyond the bend, each at `n = 0` and `n = -t`, at both
+ends of the edge. The other vertices are those of the plate with `m < -s`. With `a` 90 degrees, `r` 1,
+`t` 2, `kfactor` 0.44, `Material Inside`, and `length` 20 from the outer sharp on a plate 60 mm wide,
+the bend starts at 57 mm and is 2.9530971 mm long, the wall beyond it is 17 mm long, and the flat sheet
+ends at 76.9530971 mm.
+
+Such a wall stays native, with the loss of the other walls and its own reason, where its edges are more
+than one, it has a gap, `kfactor` is not a number, no Body holds it, the plate has a curved face that is
+not the wall of a hole through the sheet, or the flat shape does not agree (open item SM-07).
 
 ### Sheet metal base walls and folds
 
@@ -939,6 +1005,32 @@ same applies to a base wall that has a `BaseFeature`, whose profile is not one o
 arcs, or whose first curve is no line; to a fold that is unfolded, is no Body member, or whose sketch does not
 hold exactly one line; to an object with a `Placement` other than the identity; and to a decode that does
 not read the stored body.
+
+#### Folds that fold a wall back
+
+A fold whose line is on the bend of an unfolded wall before it in the Body is a `Refold` with `bends`
+`All`, and not a `Bend`: it makes no new bend. The decoder states it only where all of these agree:
+
+- The line runs along the bend on a face of the flat sheet, at the start, the middle, or the end of the
+  bend zone.
+- `angle`, `radius`, and `kfactor` are those of the wall, and one wall is unfolded.
+- `baseObject` links the wall or a member between the wall and the fold.
+- The stored shape has cylinders of radius `r` and `r + t` on the axis of the wall's bend.
+- The vertices of the stored shape are, within `1e-6` mm, those of the flat sheet folded back. A
+  point at `m` from the start of the bend and `n` from the inner face stays in place for `m <= 0`. In the
+  zone of length `z` it turns by `a m / z` about the axis at distance `r - n`. Beyond the zone it
+  turns by `a` and moves `m - z` along the wall. Where a straight edge of the flat sheet crosses a limit of
+  the zone, the folded shape has a vertex. A curved edge that crosses a limit gives a vertex that this
+  comparison does not have, so that fold stays native.
+
+With the bend above, a rectangular pocket from 7 mm before the start of the zone to 9 mm after it
+gives a refolded shape with 32 vertices, the 16 of the flat sheet and 16 at the limits of the zone. The
+pocket ends 9.0469029 mm above the outer face of the plate, which is `r + t + 9 - z`.
+
+`kfactor` of a refold is its bend allowance. `BendLine`, `angle`, and `radius` are the native options
+`fcstd:BendLine`, `fcstd:angle`, and `fcstd:radius`, and each charges
+`feature.operand-not-transferred`. A fold whose line is on the bend of an unfolded wall and that fails
+another of these tests stays native, with the failed test as the cause.
 
 ### Sheet-metal corner reliefs
 
@@ -1783,6 +1875,23 @@ reversal carrier with another runtime type, without exactly one direct scalar va
 invalid Boolean, a non-positive occurrence count, a duplicate or nested value, or an unsupported
 index does not select a neutral pattern; the operation remains native. An inactive second
 direction with `Occurrences2` equal to one ignores its Mode2 and Reversed2 carriers.
+A `PartDesign::MultiTransform` lists its stages in `Transformations`. A stage is an object with its
+own properties and its own `ExpressionEngine`, also where the Body's `Group` lists it beside the
+MultiTransform. In recipe `1.0.2-F05b` the stages `LinearPattern` and `LinearPatternY` each store
+`Length`, `Occurrences`, and `Offset`, have an empty `Originals`, and bind `Length` to
+`(Occurrences - 1) * 10 mm`, where `Occurrences` is the property of the stage itself. CADIR
+decision: a stage is no feature, so its scalar properties are parameters of the MultiTransform.
+Each keeps the identity of the stage's property and is named `<stage>.<property>`
+(`LinearPatternY.Length`), so two stages with a property of one name have two parameters. The
+stage's layout names the parameters that its mode reads. A stage that two MultiTransforms list has
+one set of parameters, which the first in document order owns and both layouts name. A `Mirrored`
+stage stores no scalar value. In Extent mode the stored `Offset` is the gap that `Length` and
+`Occurrences` give: `core_operations.FCStd` stores a `Length` of 24, an `Occurrences` of 4, and an
+`Offset` of 8, and its authoring script sets only the first two. A second direction with
+`Occurrences2` equal to one stores a `Length2` of 100 and an `Offset2` of 10 there, so an inactive
+direction has no such relation. No expression binds `Offset`. CADIR decision: a length that the
+selected mode does not read is a parameter whose definition is its stored value, and the layout
+does not name it. The layout states the relation itself, as a span over a count or as a pitch.
 PartDesign `Hole` enumeration carriers use these indices: `ThreadType` `0` None, `1` ISO metric,
 `2` ISO metric fine, `3` UNC, `4` UNF, `5` UNEF, `6` NPT, `7` BSP, `8` BSW, `9` BSF, and `10`
 ISO tyre; `HoleCutType` `0` None, `1` Counterbore, `2` Countersink, and `3` Counterdrill;
@@ -1848,7 +1957,9 @@ exact XML, and byte range. GUI-only providers remain valid named records rather 
 to an unrelated application object.
 
 The decoder sets an occurrence's visibility to false when its view provider stores a false
-`Visibility`. A hidden container hides its descendants along that occurrence path. A link uses its
+`Visibility`. The object stores a `Visibility` of the same value among its application properties.
+Where no view provider states a visibility, as in a document without `GuiDocument.xml`, a false value
+of the object hides its occurrences and the bodies of its `Shape`. A hidden container hides its descendants along that occurrence path. A link uses its
 own visibility, and a linked container uses its children's visibility. When a hidden object has its
 own occurrence and a link occurrence that is not hidden, the body leaves visibility unset and the
 object's occurrence states the hidden value. Placed mesh copies carry the visibility of their paths. The decoder leaves
@@ -2042,8 +2153,8 @@ type remains native and does not populate the neutral field.
 
 The neutral view-provider carrier set is closed. This is a CADIR decision: `ShowInTree` and
 `OnTopWhenSelected` remain native because they control the application tree and selection overlay,
-not a model-view field. `BoundingBox`, `Selectable`, `DrawStyle`, `Lighting`, `LineMaterial`,
-`PointMaterial`, `ShowPlacement`, `TransformOrigin`, and every other registered or provider-defined
+not a model-view field. `BoundingBox`, `Selectable`, `Lighting`,
+`ShowPlacement`, `TransformOrigin`, and every other registered or provider-defined
 view-provider property likewise remain native because their effects are provider-specific renderer,
 editing, selection, or visibility-automation state without a corresponding neutral field. Their
 exact runtime types, values, XML, side entries, and source order remain retained in the GUI native
@@ -2051,6 +2162,17 @@ arenas. A property with a selected name but another runtime type remains native;
 name/runtime pair is projected only through the carrier named above. This decision applies to
 standard and module-defined providers alike and does not infer a neutral field from a property name,
 value tag, or numeric type alone.
+
+`LineColor` with `LineWidth` and `PointColor` with `PointSize` are the default style of the edges
+and of the vertices. A provider can store `LineColor` or `PointColor` without a value and still
+store `LineMaterial` or `PointMaterial`. The `diffuseColor` of that material is then the default
+color, and its `transparency` gives the opacity. A `transparency` outside [0, 1]
+charges `appearance.state-not-transferred`, and the color is taken as opaque. Where a file stores
+both properties, they are equal. A width or a size without a color is an appearance
+without a base color, so that a one-record color array keeps the width or the size. Width and size
+are the stored numbers; the file states no unit. A negative or non-finite one stays native, with
+`appearance.primitive-size-not-transferred` and the stored value. A `DrawStyle` other than 0 stays
+native, with `appearance.line-style-not-transferred`.
 
 For shape-bearing objects, the view provider's shape color, transparency, visibility, and material
 scalars describe the application object's exact-shape property named `Shape`. They produce an
@@ -2061,11 +2183,18 @@ determines opacity. The effective body display fields mirror this object-level a
 that intermediate shapes remain hidden under the structural rule above.
 `ShapeAppearance` is the current shape material carrier. One material replaces the legacy shape
 color assignment, binds to every body transferred from `Shape`, and supplies diffuse color,
-transparency, four packed material colors, shininess, and UUID. Multiple materials correspond in
+transparency, four packed material colors, shininess, and UUID. Its `transparency` scalar gives the
+opacity. The low byte of a packed material color does not: opaque materials of one producing version
+store it as `00` and as `ff`, and a material of transparency 0.6 stores `99`. An image or an image
+path of a material stays native, with `appearance.material-image-not-transferred`. A `ShapeMaterial`
+that accompanies `ShapeColor` supplies its packed ambient, specular, and emissive colors, its
+shininess, its transparency, and its UUID to the object appearance. Multiple materials correspond in
 order to the shape's indexed Face subelements. These indices belong to the saved shape topology;
 they do not require persistent element names. An element-map group can name only a subset of the
 indexed subelements, or describe ranges through child maps, so its direct name count is not the
 shape's subelement count.
+A list counts placed subelements: a face record that a shell uses at two locations is two Face
+subelements, so the number of stored face records can be less than the list length.
 
 Topology-color and multi-material association uses the application property named `Shape` and its
 exact-shape payload. Other exact-shape properties on the same object have independent subelement
@@ -2077,6 +2206,52 @@ order. `ShapeAppearance` uses the same Face order for multiple material records,
 as the uniform object appearance. Persistent names are independent of these positional lists.
 Multiple shape materials address faces, including when the shape contains several solids. A list
 length equal to the number of solids does not change the material index domain.
+
+A `PartDesign::Body` can store one material while its `Tip` stores one for each face. With the
+Body's `DisplayModeBody` 0 and the `Tip` visible, the decoder reads the `Tip`'s materials as those
+of the Body's faces, by face index, and charges `appearance.tip-face-colors-assumed`. In the other
+producing versions the Body itself stores the same list. An equal face count does not prove that the
+two shapes have the same faces: a Body and its `Tip` can divide the same solid differently. The
+decoder therefore compares the shapes. Each pair of faces must have the same corners in the same
+order, within the stored vertex tolerances. The root location of the Body's shape, which is the
+Body's placement, does not take part. When one pair differs, the list stays native, with
+`appearance.state-not-transferred`. A Body with another `DisplayModeBody` keeps its one material, with
+the same loss.
+
+An object with a shape can store `ShapeMaterial`, a `Materials::PropertyMaterial`, among its
+application properties. It is not the `ShapeMaterial` of the view provider. Its value is only the
+`uuid` of a material; the document stores no name, density, or other value of that material. The UUID
+is the physical-material token of each shape appearance of the same object, the colors of its single
+faces included. The faces of a Body that show the materials of its `Tip` have the token of the Body,
+not that of the `Tip`. The UUID in a material list belongs to the visual material and can be empty
+while the object names a material.
+
+The view provider of an `App::Link` stores `OverrideMaterial` and `ShapeMaterial`. When
+`OverrideMaterial` is true, the material holds over everything that the linked object states, for
+that link only. It is an outer appearance of each occurrence of the link. When it is false, the
+stored material states nothing. A true entry of `OverrideMaterialList` and a stored
+`OverrideColorList` address single elements. They stay native, with
+`appearance.link-override-not-transferred`. So does a true `OverrideMaterial` of an object that is
+not an `App::Link`.
+
+The display of a face is the first of these statements that exists:
+
+1. The material of a link with a true `OverrideMaterial`, along the path of that link. The link
+   nearest to the root holds.
+2. The face's own record in the list of the shape's object: `ShapeAppearance` with several records,
+   or `DiffuseColor`.
+3. For a Body with one material, the face's record in the list of its visible `Tip`.
+4. The one material of the shape's object: `ShapeAppearance` with one record, or else `ShapeColor`
+   with `Transparency` and `ShapeMaterial`.
+
+The color of an earlier feature of a Body belongs to the state after that feature and does not color
+the Body. A face is shown only when each of these statements allows it:
+
+1. No occurrence along its path is hidden, from the outermost container or link inward. A link and
+   the linked object have separate visibilities.
+2. The body of the shape is not hidden. When a link shows a hidden object, the object's occurrence
+   carries the hidden value instead.
+3. The shape is not an intermediate result of a Body. This holds over a stored visibility.
 
 Application data without a neutral representation retains its owning object and property,
 declared application type, links, source order, XML bytes, referenced side-entry bytes, byte spans,
@@ -2876,13 +3051,21 @@ pitch/height/turn/growth/angle law, handedness, reversal, tolerance, and multipl
 policy. `Mode` is an `App::PropertyEnumeration` carrier with one direct `Integer`: indices `0`
 through `3` mean pitch-height-angle, pitch-turns-angle, height-turns-angle, and height-turns-growth.
 An absent `Mode` means index `0`. `LeftHanded`, `Reversed`, and `AllowMultiFace` are exact
-`App::PropertyBool` carriers with absent value `false`. `Tolerance` is an exact
+`App::PropertyBool` carriers with absent value `false`. CADIR decision: where an expression binds
+`LeftHanded`, the helix takes its hand from the derived text parameter `LeftHanded.hand`, whose
+expression is `if($0, "left", "right")` of the `LeftHanded` parameter. `Tolerance` is an exact
 `App::PropertyFloatConstraint` carrier with one direct `Float`; its absent value is `0.1`.
 `SubtractiveHelix` carries `Outside` as an exact `App::PropertyBool` with absent value `false`;
 `false` selects subtraction and `true` selects intersection. Additive helices always select Join,
 and their hidden `Outside` property has no operation effect. A present selector with another
 runtime type, without exactly one direct value, or with an unsupported value leaves the helix
 attributable and native. An absent or unresolved profile also leaves it native.
+
+Each value that the law of a helix states is a parameter: `Pitch` and `Height` of a Part helix,
+`Growth` and `Rotations` of a Part spiral, and those that `Mode` selects of `Pitch`, `Height`,
+`Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
+helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
+of a Part helix or spiral and the cone angle are parameters in each case.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,

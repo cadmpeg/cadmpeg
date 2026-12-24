@@ -8,7 +8,10 @@
 //! id it would have. The B-rep entities of a body take their keys from the mesh B-rep
 //! module, under the scope `body<index>`.
 
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId};
+use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::tessellation::TessellationId;
 
 /// The product definition at `index`.
 pub(crate) fn definition(index: usize) -> ProductDefinitionId {
@@ -26,13 +29,38 @@ pub(crate) fn occurrence(index: usize) -> OccurrenceId {
     )
 }
 
+/// The configuration stored in segment `segment`.
+pub(crate) fn configuration(segment: &str) -> ConfigurationId {
+    ConfigurationId::compose(
+        &cadmpeg_ir::identity_namespace!("edrawings", "model", "configuration"),
+        IdentityKey::encode_segment(segment),
+    )
+}
+
+/// The display-state arrangement stored in segment `segment`.
+pub(crate) fn arrangement(segment: &str) -> Result<ArrangementId, CodecError> {
+    let key = IdentityKey::encode_segment(segment);
+    ArrangementId::mint(format!("edrawings:model:arrangement#{key}"))
+        .map_err(|error| CodecError::malformed(format_args!("invalid arrangement id: {error}")))
+}
+
+/// The display mesh of the body built under `scope`.
+pub(crate) fn tessellation(scope: &str) -> TessellationId {
+    TessellationId::compose(
+        &cadmpeg_ir::identity_namespace!("edrawings", "model", "tessellation"),
+        IdentityKey::encode_segment(scope),
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{definition, occurrence};
+    use super::{arrangement, configuration, definition, occurrence};
 
     #[test]
     fn identities_follow_the_index() {
         assert_ne!(definition(0), definition(1));
         assert_eq!(occurrence(3), occurrence(3));
+        assert_ne!(configuration("config0"), configuration("config1"));
+        assert_eq!(arrangement("disp0").unwrap(), arrangement("disp0").unwrap());
     }
 }

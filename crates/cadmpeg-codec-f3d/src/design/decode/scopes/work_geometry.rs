@@ -270,7 +270,7 @@ pub(super) fn direct_joint_origin_frame(
         .filter(|(at, _)| *at == start)
         .filter_map(|(at, end)| end.checked_sub(at))
         .flat_map(|length| DirectJointOriginCarrier::for_scope(scope, length))
-        .find(|carrier| carrier.has_registered_types(scope, types))?;
+        .find(|carrier| carrier.has_registered_types(scope, |id| types.get(id)))?;
     let mut view = View::over_retained(bytes);
     view.seek(start)?;
     let frame = view.take(carrier.length)?;

@@ -458,6 +458,8 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let profile_operand = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
@@ -563,6 +565,8 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let whole_sketch_operand = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             compact_tail_flags: None,
             region_selection: None,
             ..profile_operand.clone().into_draft()
@@ -1164,12 +1168,12 @@ fn historical_profile_members_resolve_through_topology_ownership() {
     use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 20],
-        loops: vec![11, 21],
-        coedges: vec![12, 22],
-        edges: vec![30],
-        surfaces: vec![40],
-        pcurves: vec![50],
+        faces: vec![10, 20].into(),
+        loops: vec![11, 21].into(),
+        coedges: vec![12, 22].into(),
+        edges: vec![30].into(),
+        surfaces: vec![40].into(),
+        pcurves: vec![50].into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 10,
@@ -1262,13 +1266,13 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
         native_ref: None,
     };
     let topology = AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11],
-        coedges: vec![12, 13, 14],
-        edges: vec![20, 21, 22],
-        vertices: vec![30, 31, 32],
-        points: vec![40, 41, 42],
-        surfaces: vec![50],
+        faces: vec![10].into(),
+        loops: vec![11].into(),
+        coedges: vec![12, 13, 14].into(),
+        edges: vec![20, 21, 22].into(),
+        vertices: vec![30, 31, 32].into(),
+        points: vec![40, 41, 42].into(),
+        surfaces: vec![50].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],

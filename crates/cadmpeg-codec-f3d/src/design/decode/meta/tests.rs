@@ -182,7 +182,7 @@ fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
     .unwrap();
     let types = [design_type];
     let by_entity = super::stream_types_by_entity(&types, &bulk_name);
-    assert_eq!(by_entity.get(&17), Some(&(type_guid, 7)));
+    assert_eq!(by_entity.get(17), Some((type_guid, 7)));
     let by_class = super::stream_types_by_class_tag(&types, &bulk_name);
     assert_eq!(
         by_class
@@ -191,6 +191,63 @@ fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
         Some(type_guid)
     );
     assert!(super::stream_types_by_entity(&types, "other/BulkStream.dat").is_empty());
+}
+
+#[test]
+fn stream_types_cache_shares_table_and_invalidates_on_change() {
+    let meta_name = "DesignMeta/MetaStream.dat";
+    let bulk_name = "DesignMeta/BulkStream.dat";
+    let make_types = |version: u32| -> Vec<crate::records::entity_header::SegmentType> {
+        (0_u64..20)
+            .map(|i| {
+                let guid = format!("11111111-2222-3333-4444-{i:012}");
+                let mut design_type = crate::design::test_support::design_type(
+                    &guid,
+                    None,
+                    version,
+                    "Fusion",
+                    vec![i],
+                );
+                design_type.byte_offset = i;
+                crate::records::entity_header::SegmentType::try_new(
+                    crate::ids::native_design_type_id(meta_name, i),
+                    design_type,
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    let mut types = make_types(3);
+    let first = super::stream_types_by_entity(&types, bulk_name);
+    let second = super::stream_types_by_entity(&types, bulk_name);
+    assert_eq!(
+        first.get(5),
+        Some(("11111111-2222-3333-4444-000000000005", 3))
+    );
+    match (&first, &second) {
+        (
+            super::StreamTypes::Cached { by_entity: a, .. },
+            super::StreamTypes::Cached { by_entity: b, .. },
+        ) => assert!(std::sync::Arc::ptr_eq(a, b)),
+        _ => panic!("expected cached StreamTypes for >= 16 types"),
+    }
+    drop(first);
+    drop(second);
+    // Replace contents in place and verify invalidation via length/fingerprint.
+    types = make_types(9);
+    let refreshed = super::stream_types_by_entity(&types, bulk_name);
+    assert_eq!(
+        refreshed.get(5),
+        Some(("11111111-2222-3333-4444-000000000005", 9))
+    );
+    drop(refreshed);
+    // Mutate a non-quartile row in place (index 3 is outside 0, 5, 10, 15, 19).
+    types[3].set_version(12);
+    let middle_refreshed = super::stream_types_by_entity(&types, bulk_name);
+    assert_eq!(
+        middle_refreshed.get(3),
+        Some(("11111111-2222-3333-4444-000000000003", 12))
+    );
 }
 
 #[test]

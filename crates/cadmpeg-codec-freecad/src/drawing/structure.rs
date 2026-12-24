@@ -216,15 +216,25 @@ pub(crate) fn resolve_targets(
             (product.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
+    let unfolds = crate::design::v11::unfolds::derived(&ir.design.features);
     let mut features = HashMap::new();
     claim(
         &mut features,
-        ir.design.features.iter().map(|feature| {
-            let target = PmiTarget::Feature {
-                feature: feature.id.clone(),
-            };
-            (feature.native_ref.as_ref().map(Identity::as_str), target)
-        }),
+        ir.design
+            .features
+            .iter()
+            .filter(|feature| {
+                let object = feature.native_ref.as_ref().map(Identity::as_str);
+                object
+                    .and_then(|object| unfolds.get(object))
+                    .is_none_or(|unfold| **unfold == feature.id)
+            })
+            .map(|feature| {
+                let target = PmiTarget::Feature {
+                    feature: feature.id.clone(),
+                };
+                (feature.native_ref.as_ref().map(Identity::as_str), target)
+            }),
     );
     let one = |objects: &HashMap<String, Option<PmiTarget>>, name: &str| {
         objects.get(name).cloned().flatten()

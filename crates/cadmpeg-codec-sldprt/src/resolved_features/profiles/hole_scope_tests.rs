@@ -14,6 +14,28 @@ fn a_hole_scope_requires_one_walked_record_for_the_object() {
     assert_eq!(exact.hole_scope("other", 7), None);
 }
 
+#[test]
+fn a_span_gives_the_sketch_lines_whose_references_start_in_it() {
+    let line = |at| crate::carchive::reader::WalkedLine {
+        at,
+        sketch: 8,
+        slot: 2,
+        held: [0.01, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    };
+    let mut exact = ExactProfiles::default();
+    exact.insert_lines("lane", vec![line(10), line(40), line(90)]);
+
+    assert_eq!(exact.lines("lane", &(10..90)), [line(10), line(40)]);
+    assert!(exact.lines("lane", &(11..40)).is_empty());
+    assert!(exact.lines("other", &(0..100)).is_empty());
+
+    // A walk that stopped before the end of the span can lack lines of it.
+    let stop = crate::carchive::WalkStop { at: 50, counter: 1 };
+    exact.insert_walk_stop("lane", Some(stop));
+    assert!(exact.lines("lane", &(10..90)).is_empty());
+    assert_eq!(exact.lines("lane", &(10..50)), [line(10), line(40)]);
+}
+
 /// A face reference that starts at `start` and whose first hop has the producer `fid`.
 fn reference(start: usize, fid: u32) -> crate::carchive::reader::WalkedFaceReference {
     crate::carchive::reader::WalkedFaceReference {
