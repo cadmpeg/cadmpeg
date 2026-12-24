@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{
     arc_runs_forward, bounded_domain, canonical_conic_range, canonical_periodic_range, conic_angle,
@@ -234,21 +234,20 @@ fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
 fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
-    let beside_the_knot = [FRAC_PI_4 - 0.003, FRAC_PI_4 + 0.003];
-    let on_the_knot = [FRAC_PI_4, 1.1];
-    for (arcs, height, expected) in [
-        (1, 1.001, [0.3, 1.1]),
-        (2, 1.001, beside_the_knot),
-        (2, 1.0 + 1.0e-12, on_the_knot),
+    let half = unit_circle().to_nurbs([0.0, PI], 2).expect("two arcs");
+    assert!(half.knots().contains(&FRAC_PI_2));
+    let beside_the_knot = [FRAC_PI_2 - 0.003, FRAC_PI_2 + 0.003];
+    let on_the_knot = [FRAC_PI_2, 2.1];
+    for (height, expected) in [
+        (1.001, [0.3, 1.1]),
+        (1.001, beside_the_knot),
+        (1.0 + 1.0e-12, on_the_knot),
     ] {
-        let quarter = unit_circle()
-            .to_nurbs([0.0, FRAC_PI_2], arcs)
-            .expect("a quarter turn");
         let id = crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar");
         let mut ir = crate::CadIr::empty();
         ir.geometry.curves.push(Curve {
             id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(quarter.clone())),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(half.clone())),
             parameter_range: None,
             source_object: None,
         });
@@ -256,7 +255,7 @@ fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
         let arena = DecodeArena::new();
         let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let ends = expected.map(|parameter| {
-            let at = crate::eval::decode::nurbs_curve_point_at(&ctx, &quarter, parameter)
+            let at = crate::eval::decode::nurbs_curve_point_at(&ctx, &half, parameter)
                 .expect("a point of the spline")
                 .get();
             (Point3::new(height * at.x, height * at.y, 0.0), 1.0e-2)
@@ -264,7 +263,7 @@ fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
         let ranges = vertex_parameters(&ctx, &index, &id, ends)
             .expect("no resource limit")
             .expect("both vertices lie near the spline");
-        assert_eq!(ranges[0] == FRAC_PI_4, expected == on_the_knot);
+        assert_eq!(ranges[0] == FRAC_PI_2, expected == on_the_knot);
         for (parameter, expected) in ranges.into_iter().zip(expected) {
             assert!(
                 (parameter - expected).abs() < 1.0e-9,
