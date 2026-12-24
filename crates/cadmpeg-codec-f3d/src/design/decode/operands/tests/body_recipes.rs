@@ -160,6 +160,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("0").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![2265],
             ordinal: 0,
         },
@@ -171,6 +172,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             selector: 2,
             token: cadmpeg_core::text::NonBlankString::new("0").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![2265, 2266],
             ordinal: 0,
         },
@@ -182,6 +184,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             selector: 0,
             token: cadmpeg_core::text::NonBlankString::new("0").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![2265],
             ordinal: 0,
         },
@@ -198,6 +201,20 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             FaceId::mint("test:model:face#other-selector").expect("identity grammar"),
             FaceId::mint("test:model:face#same-stream").expect("identity grammar")
         ]
+    );
+    // A clause takes no face of an attribute that holds a nonzero discriminator.
+    let mut discriminated_tags = candidate_tags;
+    discriminated_tags[0].discriminator = 0x0400_0200;
+    let mut discriminated = operand.clone();
+    crate::design::decode::operands::body_recipes::bind_body_recipe_operand_candidates(
+        std::slice::from_mut(&mut discriminated),
+        std::slice::from_ref(&recipe),
+        &discriminated_tags,
+        std::slice::from_ref(&scope),
+    );
+    assert_eq!(
+        discriminated.references()[0].candidate_faces,
+        [FaceId::mint("test:model:face#other-selector").expect("identity grammar")]
     );
 
     // A legacy Combine tool keeps the same identity envelope with no
@@ -269,6 +286,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("0").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![2265],
                 ordinal: 0,
             },
@@ -280,6 +298,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
                 selector: 2,
                 token: cadmpeg_core::text::NonBlankString::new("0").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![2265, 2266],
                 ordinal: 0,
             },
