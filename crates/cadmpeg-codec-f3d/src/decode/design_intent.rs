@@ -1858,6 +1858,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         &scope_histories,
     );
+    crate::history::silhouette_cut::bind(
+        &mut design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     crate::history::input_states::bind(
         &mut design.design_parameter_scopes,
         &crate::history::input_states::Sources {

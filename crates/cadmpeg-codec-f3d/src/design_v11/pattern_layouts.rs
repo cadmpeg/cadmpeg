@@ -2,7 +2,7 @@
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, Relation, Subject};
+use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, PostStep, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -40,6 +40,8 @@ const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
+/// Largest deviation in radians of an angle that closes a full turn.
+const EPS_FULL_TURN: f64 = 1e-9;
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -281,11 +283,64 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
+/// The axis about which the sense of travel is open (DR-338). A 220-byte or
+/// 221-byte record settles it for every entity that supplies an axis.
+fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str> {
+    use crate::layout::circular_pattern_axis_record as extended;
+    use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
+    let DesignCircularPatternAxis::Inline { record_length, .. } = &stored.axis else {
+        return Some("the axis of a historical entity");
+    };
+    let settled = record_length
+        .and_then(|length| usize::try_from(length).ok())
+        .is_some_and(|length| matches!(length, extended::LEN | spacing::LEN));
+    (!settled).then_some("the axis of this record form")
+}
+
+/// Whether the reversed sense of travel places other instances. It places the
+/// same ones where no instance is suppressed and the instances close a full
+/// turn or lie evenly on both sides of the seed.
+fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: bool) -> bool {
+    if stored
+        .suppressed
+        .as_ref()
+        .is_some_and(|keys| !keys.value.is_empty())
+    {
+        return true;
+    }
+    let count = f64::from(stored.count.get());
+    // One further step after the last instance leads back to the seed.
+    let closed =
+        (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
+    let balanced = stored
+        .symmetric
+        .as_ref()
+        .is_some_and(|symmetric| symmetric.value)
+        && !stored.count.get().is_multiple_of(2);
+    let seed_alone = stored.count.get() == 1;
+    !(full || closed || balanced || seed_alone)
+}
+
+/// Whether a symmetric pattern has a negative total angle.
+fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
+    stored.angle.get() < 0.0
+        && stored
+            .symmetric
+            .as_ref()
+            .is_some_and(|symmetric| symmetric.value)
+}
+
 /// Whether the read payload settles equal spacing: a one-sided full turn or a
-/// symmetric partial turn whose placements do not depend on the axis separator
-/// byte.
-fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
-    !separator_decides(stored, full)
+/// symmetric partial turn of a positive angle whose placements do not depend on
+/// the axis separator byte. An angle above a full turn is neither.
+fn equal_spacing_stated(
+    stored: &DesignCircularPatternConstruction,
+    angle: f64,
+    full: bool,
+) -> bool {
+    (full || angle < std::f64::consts::TAU)
+        && !separator_decides(stored, full)
+        && !sides_exchanged(stored)
         && stored.suppressed.is_some()
         && stored
             .symmetric
@@ -293,35 +348,70 @@ fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) 
             .is_some_and(|symmetric| symmetric.value != full)
 }
 
+/// The coordinate of the instance with the stored `key` along the direction of
+/// travel. An even key of a symmetric partial turn lies against that direction,
+/// and an odd one along it. The keys of a symmetric full turn are not read
+/// (DR-925).
+fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -> Option<i32> {
+    let symmetric = stored.symmetric.as_ref()?.value;
+    if stored.axis_separator_flag_offset.is_some() || (symmetric && full) {
+        return None;
+    }
+    let steps = i32::try_from(key.checked_sub(1)?).ok()?;
+    Some(if !symmetric {
+        steps
+    } else if steps % 2 == 0 {
+        steps / 2
+    } else {
+        -(steps / 2) - 1
+    })
+}
+
 fn circle(
     stored: &DesignCircularPatternConstruction,
     instances: &mut Vec<InstanceOverride>,
     source: &mut Source<'_>,
 ) -> CircularLayout {
-    const EPS_FULL_TURN: f64 = 1e-9;
-    let angle = stored.angle.get();
+    let angle = stored.angle.abs().get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
     let separator = separator_decides(stored, full);
-    if !equal_spacing_stated(stored, full) {
+    if !equal_spacing_stated(stored, angle, full) {
         let travel = if separator {
             " and its separator byte is assumed not to reverse the direction of travel"
         } else {
             ""
         };
+        let sides = if sides_exchanged(stored) {
+            " and the negative total angle is assumed to exchange the two sides of the seed"
+        } else {
+            ""
+        };
         source.assume(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
-            format_args!("the instances are assumed to have equal spacing{travel} (DR-1030)"),
+            format_args!(
+                "the instances are assumed to have equal spacing{travel}{sides} (DR-1030)"
+            ),
+        );
+    }
+    if let Some(axis) = open_sense(stored).filter(|_| sense_decides(stored, angle, full)) {
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            format_args!(
+                "a positive total angle is assumed to turn counterclockwise about the direction of {axis} (DR-338)"
+            ),
         );
     }
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
+    // A symmetric partial turn of an even count has one more instance against
+    // its direction of travel, and a run with `SymmetricMeasure::Total` has it
+    // along its axis.
+    let against_travel = symmetric == Some(true) && !full && stored.count.get().is_multiple_of(2);
+    let reversed = against_travel != (stored.angle.get() < 0.0);
     let sides = match symmetric {
-        Some(true) => {
-            source.unstated("the count and angle on each side of the angular run");
-            Some(RunSides::Symmetric {
-                count: None,
-                extent: None,
-            })
-        }
+        Some(true) => Some(RunSides::Symmetric {
+            count: Some(SymmetricMeasure::Total),
+            extent: Some(SymmetricMeasure::Total),
+        }),
         Some(false) => Some(RunSides::One),
         None => {
             if !full {
@@ -331,18 +421,29 @@ fn circle(
         }
     };
     if let Some(suppressed) = &stored.suppressed {
-        let one_sided = symmetric == Some(false) && stored.axis_separator_flag_offset.is_none();
         for key in &suppressed.value {
-            let index = key.checked_sub(1).and_then(|key| i32::try_from(key).ok());
-            match index.filter(|_| one_sided) {
+            match travelled(stored, full, *key) {
                 Some(index) => instances.push(InstanceOverride {
-                    index: InstanceIndex(vec![index]),
+                    index: InstanceIndex(vec![if against_travel { -index } else { index }]),
                     change: InstanceChange::Skipped,
                 }),
                 None => source.unstated("a suppressed instance"),
             }
         }
+        if symmetric == Some(true) && !instances.is_empty() {
+            source.assume(
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
+            );
+        }
     }
+    let sense = |direction: UnitVector3| {
+        if reversed {
+            direction.negated()
+        } else {
+            direction
+        }
+    };
     let (inputs, resolved) = match &stored.axis {
         DesignCircularPatternAxis::Inline {
             origin, direction, ..
@@ -352,7 +453,7 @@ fn circle(
                 Vec::new(),
                 FinitePoint3::new(Point3::new(x, y, z)).map(|origin| AxisValue {
                     origin,
-                    direction: *direction,
+                    direction: sense(*direction),
                 }),
             )
         }
@@ -369,20 +470,31 @@ fn circle(
                 vec![input(edge, Some((Subject::Whole, Relation::Coincident)))],
                 resolved.map(|axis| AxisValue {
                     origin: axis.origin,
-                    direction: axis.direction,
+                    direction: sense(axis.direction),
                 }),
             )
         }
     };
+    // An axis from the record's own origin and displacement has no reference
+    // that a flip step can act on.
+    let flip = reversed && !inputs.is_empty();
     let inputs = if inputs.is_empty() && resolved.is_none() {
         vec![input(source.unread("the axis"), None)]
     } else {
         inputs
     };
-    let span = Angle::new(angle)
-        .map(|literal| source.owned(literal, angle, Quantity::ANGLE, stored.angle_record_index));
+    let mut axis = Construction::new(inputs, resolved);
+    if flip {
+        axis.after = vec![PostStep::Flip(Dimension::Literal(true))];
+    }
+    let span = Some(source.owned(
+        Angle::from(stored.angle.abs()),
+        angle,
+        Quantity::ANGLE,
+        stored.angle_record_index,
+    ));
     CircularLayout {
-        axis: Construction::new(inputs, resolved),
+        axis,
         angular: PatternRun {
             spacing: Spacing::Span {
                 count: Some(

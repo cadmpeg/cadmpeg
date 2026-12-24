@@ -2019,7 +2019,8 @@ impl<'a> OperandSlots<'a> {
                 key,
                 (
                     crate::design::edge_resolve::resolved_edge_operand(operand)?,
-                    crate::design::edge_resolve::side_neighbor_assumed(operand),
+                    crate::design::edge_resolve::side_neighbor_assumed(operand)
+                        || operand.two_clause_edge_slot.0.is_some(),
                 ),
             ))
         })) {
