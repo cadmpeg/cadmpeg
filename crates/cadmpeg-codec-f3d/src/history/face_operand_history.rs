@@ -18,7 +18,7 @@ use super::face_resolution::{
 };
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
-use super::recipe_index::RecipeTopologyCache;
+use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
@@ -334,6 +334,7 @@ fn stale_reference_face(
             if tag.entity_kind == AsmHistoricalEntityKind::Face
                 && tag.token == reference.token
                 && tag.token_integer == reference.token_integer
+                && tag.discriminator == reference.discriminator
             {
                 reference
                     .candidate_faces
@@ -372,6 +373,57 @@ fn own_name_face(
             None
         }
     }
+}
+
+/// The face that the counted recipe of `operand` binds where each unbound lane
+/// holds the faces of the feature that its Design reference names. Where the
+/// faces of every attribute leave the recipe ambiguous and no name of it stores
+/// a discriminator, the faces of the attributes without one decide.
+fn feature_side_face<'a>(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    topology: &'a AsmHistoricalTopology,
+    recipe_topologies: &mut RecipeTopologyCache<'a>,
+    recipe_index: &super::face_recipe::FaceRecipeIndex,
+) -> Result<Result<Option<i64>, cadmpeg_core::decode::BudgetExhausted>, cadmpeg_core::CodecError> {
+    let mut lanes = |join| -> Result<HashMap<i64, Vec<i64>>, cadmpeg_core::CodecError> {
+        let mut tagged = HashMap::new();
+        for reference in &operand.recipe_references {
+            if reference.design_reference < 0 || tagged.contains_key(&reference.design_reference) {
+                continue;
+            }
+            let faces = historical_recipe_faces(
+                reference.design_reference,
+                topology,
+                recipe_topologies,
+                join,
+            )?;
+            tagged.insert(
+                reference.design_reference,
+                faces
+                    .iter()
+                    .filter_map(|face| stable_ref(face.as_str()))
+                    .collect(),
+            );
+        }
+        Ok(tagged)
+    };
+    let resolve = |tagged: &HashMap<i64, Vec<i64>>| {
+        recipe_index.resolve_feature_side_lanes(operand, &|reference| {
+            tagged.get(&reference).cloned().unwrap_or_default()
+        })
+    };
+    let every = lanes(ReferenceJoin::Every)?;
+    let resolved = resolve(&every);
+    if matches!(resolved, Ok(Some(_)))
+        || crate::records::dimensions::stores_discriminator(&operand.recipe_references)
+    {
+        return Ok(resolved);
+    }
+    let plain = lanes(ReferenceJoin::Plain)?;
+    if plain == every {
+        return Ok(resolved);
+    }
+    Ok(resolve(&plain))
 }
 
 /// Retain the complete face boundaries that the counted recipe of `operand`
@@ -432,7 +484,7 @@ pub(super) fn bind_historical_recipe_reference_candidates<'a>(
     let index = recipe_topologies.get(topology);
     for tag_index in index.matching_tags(
         &reference.token,
-        reference.token_integer,
+        (reference.token_integer, reference.discriminator),
         reference.design_reference,
     ) {
         let tag = &index.topology.persistent_subentity_tags[*tag_index];
@@ -461,18 +513,34 @@ pub(super) fn bind_historical_recipe_reference_candidates<'a>(
     Ok(())
 }
 
+/// The live faces that `join` takes for `design_reference`.
 pub(super) fn historical_recipe_faces<'a>(
     design_reference: i64,
     topology: &'a AsmHistoricalTopology,
     recipe_topologies: &mut RecipeTopologyCache<'a>,
+    join: ReferenceJoin<'_>,
 ) -> Result<Vec<cadmpeg_ir::ids::FaceId>, cadmpeg_core::CodecError> {
     let index = recipe_topologies.get(topology);
     let topology = index.topology;
     let mut faces = Vec::new();
-    for tag_index in index.face_tags(design_reference) {
-        let tag = &topology.persistent_subentity_tags[*tag_index];
-
-        faces.push(historical_face_id(tag.entity_ref)?);
+    // The lookup borrows the index, which the loop reads.
+    let tag_indices = index.face_tags(design_reference).to_vec();
+    for tag_index in tag_indices {
+        let tag = &topology.persistent_subentity_tags[tag_index];
+        let face = historical_face_id(tag.entity_ref)?;
+        let joined = match join {
+            ReferenceJoin::Every => true,
+            ReferenceJoin::Plain => !index.discriminated.contains(&tag_index),
+            ReferenceJoin::Named(names) => {
+                !index.discriminated.contains(&tag_index)
+                    || names
+                        .iter()
+                        .any(|name| name.candidate_faces.contains(&face))
+            }
+        };
+        if joined {
+            faces.push(face);
+        }
     }
     faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     faces.dedup();
@@ -978,27 +1046,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
             && is_profile_operand(operand, scope, operand_groups)
         {
-            let mut tagged = HashMap::<i64, Vec<i64>>::new();
-            for reference in &operand.recipe_references {
-                if reference.design_reference < 0
-                    || tagged.contains_key(&reference.design_reference)
-                {
-                    continue;
-                }
-                let faces = historical_recipe_faces(
-                    reference.design_reference,
-                    topology,
-                    recipe_topologies,
-                )?
-                .iter()
-                .filter_map(|face| stable_ref(face.as_str()))
-                .collect();
-                tagged.insert(reference.design_reference, faces);
-            }
             let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
-            match recipe_index.resolve_feature_side_lanes(operand, &|reference| {
-                tagged.get(&reference).cloned().unwrap_or_default()
-            }) {
+            match feature_side_face(operand, topology, recipe_topologies, recipe_index)? {
                 Ok(face) => {
                     recipe_face = face;
                     reading = RecipeReading::FeatureSide;
@@ -1037,9 +1086,21 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             return Ok(());
         }
     }
+    let mut plain_faces = Vec::new();
     if let Some(recipe_record_index) = recipe_record_indices.get(operand.recipe_id.as_str()) {
-        operand.candidate_faces =
-            historical_recipe_faces(i64::from(*recipe_record_index), topology, recipe_topologies)?;
+        let design_reference = i64::from(*recipe_record_index);
+        plain_faces = historical_recipe_faces(
+            design_reference,
+            topology,
+            recipe_topologies,
+            ReferenceJoin::Plain,
+        )?;
+        operand.candidate_faces = historical_recipe_faces(
+            design_reference,
+            topology,
+            recipe_topologies,
+            ReferenceJoin::Named(&operand.recipe_references),
+        )?;
         operand.unreferenced_candidate_faces = (operand.candidate_faces.iter().filter(|face| {
             !operand
                 .recipe_references
@@ -1140,8 +1201,17 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     {
         candidates
     } else {
-        fallback_candidates =
+        let mut candidates =
             crate::design::face_resolve::historical_face_operand_candidates(operand);
+        // The names select no face, so a face that only a name adds does not
+        // compete with the faces that the Design reference joins alone.
+        if recipe_face.is_none()
+            && operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face
+            && candidates.iter().any(|face| plain_faces.contains(face))
+        {
+            candidates.retain(|face| plain_faces.contains(face));
+        }
+        fallback_candidates = candidates;
         &fallback_candidates
     };
     operand.preceding_candidate_faces =
