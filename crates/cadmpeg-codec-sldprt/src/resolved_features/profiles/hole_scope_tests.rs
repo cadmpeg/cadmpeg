@@ -104,3 +104,21 @@ fn a_span_gives_the_wall_type_of_its_one_thin_wall_spec() {
     assert_eq!(exact.thin_wall("lane", &(50..100)), None);
     assert_eq!(exact.thin_wall("lane", &(21..50)), None);
 }
+
+#[test]
+fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
+    use crate::carchive::reader::MeshSource;
+
+    let mut exact = ExactProfiles::default();
+    let sources = vec![
+        (30, MeshSource::Feature(25)),
+        (25, MeshSource::Held),
+        (31, MeshSource::Feature(25)),
+        (31, MeshSource::Feature(26)),
+    ];
+    exact.insert_mesh_sources("lane", sources);
+    assert_eq!(exact.mesh_source("lane", 30), Some(MeshSource::Feature(25)));
+    assert_eq!(exact.mesh_source("lane", 25), Some(MeshSource::Held));
+    assert_eq!(exact.mesh_source("lane", 31), None);
+    assert_eq!(exact.mesh_source("lane", 32), None);
+}
