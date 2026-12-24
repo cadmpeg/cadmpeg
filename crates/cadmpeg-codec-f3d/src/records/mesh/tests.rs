@@ -341,11 +341,9 @@ fn mesh_affine_transform_preserves_rows_and_rejects_invalid_maps() {
             .is_err()
         );
     }
-    let mut cells = value.cells();
-    cells[0] = f64::INFINITY;
-    assert!(crate::records::mesh::MeshAffineTransform::new(cells).is_err());
-    cells[0] = f64::MAX;
-    assert!(crate::records::mesh::MeshAffineTransform::new(cells).is_err());
+    let mut infinite = rows;
+    infinite[0][0] = f64::INFINITY;
+    assert!(crate::records::mesh::MeshAffineTransform::try_from(infinite).is_err());
 }
 
 #[test]
@@ -364,16 +362,13 @@ fn mesh_affine_transform_hands_back_its_admitted_rows_and_keeps_the_bottom_row_s
             .map(|row| row.map(f64::to_bits)),
         [rows[0], rows[1], rows[2]].map(|row| row.map(f64::to_bits))
     );
-    let cells: [f64; 16] = std::array::from_fn(|cell| rows[cell / 4][cell % 4]);
-    assert_eq!(value.cells().map(f64::to_bits), cells.map(f64::to_bits));
+    let bits = |rows: [[f64; 4]; 4]| rows.map(|row| row.map(f64::to_bits));
+    assert_eq!(bits(value.rows()), bits(rows));
     let wire = json::to_string(&value).unwrap();
     assert_eq!(wire, json::to_string(&rows).unwrap());
     let round_trip: crate::records::mesh::MeshAffineTransform =
         serde_json::from_str(&wire).unwrap();
-    assert_eq!(
-        round_trip.cells().map(f64::to_bits),
-        cells.map(f64::to_bits)
-    );
+    assert_eq!(bits(round_trip.rows()), bits(rows));
 }
 
 #[test]

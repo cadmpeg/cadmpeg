@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{InputRole, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceMeeting,
     Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -212,24 +212,10 @@ pub(super) fn draft(
         ReadPullSource::NeutralPlane => (Relation::Perpendicular, &read.neutral),
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
-    let pull = Construction::<kinds::Direction> {
-        inputs: vec![input(relation, source)],
-        after: if read.reversed {
-            vec![PostStep::Flip(stating.flag("Reversed", true))]
-        } else {
-            Vec::new()
-        },
-        solution: None,
-        mode: None,
-        resolved: read.pull.map(|direction| {
-            if read.reversed {
-                direction.reversed()
-            } else {
-                direction
-            }
-        }),
-        resolved_in: BTreeMap::new(),
-    };
+    let mut pull = Construction::<kinds::Direction>::new(vec![input(relation, source)], read.pull);
+    if read.reversed {
+        pull = pull.flipped(stating.flag("Reversed", true));
+    }
     let mut dropped = Vec::new();
     let faces = faces(&read.faces, stating, &mut dropped);
     stating.note(&dropped, losses);

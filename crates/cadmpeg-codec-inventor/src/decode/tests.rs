@@ -4,7 +4,9 @@ use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use cadmpeg_asm::dialect::DECLARED_SAVE_FORMAT_MAJOR;
 use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::ids::IdentityKey;
 
 mod assembly_losses;
 mod native_admission;
@@ -67,7 +69,7 @@ fn document_properties_come_from_root_property_set_streams() {
 }
 
 #[test]
-fn flat_pattern_extent_text_is_a_bom_property_under_its_own_name() {
+fn flat_pattern_extent_text_is_a_property_under_its_own_name() {
     assert_eq!(
         built_in_property_name("Design Tracking Properties", 68),
         Some("Flat Pattern Width")
@@ -82,122 +84,202 @@ fn flat_pattern_extent_text_is_a_bom_property_under_its_own_name() {
     );
     let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking");
     let mut projection = MetadataProjection::default();
+    let width = PropertyValue::Float {
+        type_code: 5,
+        value: 1.5,
+    };
     projection.consider(
         &tracking,
         63,
+        &property_key(63),
         Some("Flat Pattern Extents Width"),
-        Some("1.5"),
+        &width,
     );
-    projection.consider(&tracking, 68, Some("Flat Pattern Width"), Some("15 mm"));
-    assert_eq!(
-        projection
-            .bom_properties
-            .get("Flat Pattern Width")
-            .map(String::as_str),
-        Some("15 mm")
+    consider(
+        &mut projection,
+        &tracking,
+        68,
+        Some("Flat Pattern Width"),
+        "15 mm",
     );
     assert_eq!(
-        projection
-            .bom_properties
-            .get("Flat Pattern Extents Width")
-            .map(String::as_str),
-        Some("1.5")
+        named(&projection),
+        [
+            (
+                "Flat Pattern Extents Width",
+                AttributeValue::float(1.5).expect("finite width")
+            ),
+            ("Flat Pattern Width", text("15 mm")),
+        ]
     );
     assert_eq!(projection.unmapped, 0);
+}
+
+fn property_key(id: u32) -> IdentityKey {
+    IdentityKey::from(7_u32).dash(id)
+}
+
+fn consider(
+    projection: &mut MetadataProjection,
+    fmtid: &[u8; 16],
+    id: u32,
+    name: Option<&str>,
+    value: &str,
+) {
+    let value = PropertyValue::String {
+        type_code: 31,
+        value: value.to_owned(),
+    };
+    projection.consider(fmtid, id, &property_key(id), name, &value);
+}
+
+fn text(value: &str) -> AttributeValue {
+    AttributeValue::String(value.to_owned())
+}
+
+fn named(projection: &MetadataProjection) -> Vec<(&str, AttributeValue)> {
+    projection
+        .named
+        .iter()
+        .map(|property| (property.name.as_str(), property.value.clone()))
+        .collect()
 }
 
 #[test]
 fn metadata_projection_selects_summary_fields_by_fmtid_and_id() {
     let summary = known_property_set_fmtid("Inventor Summary Information").expect("summary fmtid");
+    let document =
+        known_property_set_fmtid("Inventor Document Summary Information").expect("document fmtid");
     let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
     let control = known_property_set_fmtid("Design Tracking Control").expect("control fmtid");
     let custom =
         known_property_set_fmtid("Inventor User Defined Properties").expect("custom fmtid");
     let mut projection = MetadataProjection::default();
-    projection.consider(&tracking, 5, Some("Part Number"), Some("P-1"));
-    projection.consider(&tracking, 5, Some("Part Number"), Some("P-1"));
-    projection.consider(&summary, 2, Some("Title"), Some("Bracket"));
-    projection.consider(&summary, 4, Some("Author"), Some("Ada"));
-    projection.consider(&tracking, 29, Some("Description"), Some("angle"));
-    projection.consider(&tracking, 41, Some("Designer"), Some("Grace"));
-    projection.consider(&summary, 6, Some("Comments"), Some("note"));
-    projection.consider(&tracking, 32, Some("Document Type"), Some("assembly"));
-    projection.consider(&custom, 2, Some("Part Number"), Some("CUSTOM"));
-    projection.consider(&custom, 3, Some("Title"), Some("Other"));
-    projection.consider(&summary, 1, Some("Code Page"), Some("1200"));
-    projection.consider(
-        &summary,
-        255,
-        Some("Property Set Name"),
-        Some("Inventor Summary Information"),
-    );
-    projection.consider(&summary, 0x8000_0000, None, Some("1033"));
-    projection.consider(&control, 18, None, Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
-    projection.consider(&control, 21, None, Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    let set = "Inventor Summary Information";
+    for (fmtid, id, name, value) in [
+        (&tracking, 5, Some("Part Number"), "P-1"),
+        (&tracking, 5, Some("Part Number"), "P-1"),
+        (&summary, 2, Some("Title"), "Bracket"),
+        (&summary, 4, Some("Author"), "Ada"),
+        (&document, 2, Some("Category"), "Frame"),
+        (&tracking, 29, Some("Description"), "angle"),
+        (&tracking, 41, Some("Designer"), "Grace"),
+        (&summary, 6, Some("Comments"), "note"),
+        (&tracking, 32, Some("Document Type"), "assembly"),
+        (&custom, 2, Some("Part Number"), "CUSTOM"),
+        (&custom, 3, Some("Title"), "Other"),
+        (&custom, 4, Some("Inspector"), "Q7"),
+        (&summary, 1, Some("Code Page"), "1200"),
+        (&summary, 255, Some("Property Set Name"), set),
+        (&summary, 0x8000_0000, None, "1033"),
+        (&control, 18, None, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        (&control, 21, None, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+    ] {
+        consider(&mut projection, fmtid, id, name, value);
+    }
     assert_eq!(projection.part_number.as_deref(), Some("P-1"));
     assert_eq!(projection.title.as_deref(), Some("Bracket"));
     assert_eq!(projection.author.as_deref(), Some("Ada"));
+    assert_eq!(projection.category.as_deref(), Some("Frame"));
     assert_eq!(projection.description.as_deref(), Some("angle"));
     assert_eq!(projection.unmapped, 0);
     assert_eq!(
-        projection
-            .bom_properties
-            .get("Designer")
-            .map(String::as_str),
-        Some("Grace")
+        named(&projection),
+        [
+            ("Designer", text("Grace")),
+            ("Comments", text("note")),
+            ("Document Type", text("assembly")),
+            ("Part Number", text("CUSTOM")),
+            ("Title", text("Other")),
+            ("Inspector", text("Q7")),
+        ]
     );
-    assert_eq!(
-        projection
-            .bom_properties
-            .get("Comments")
-            .map(String::as_str),
-        Some("note")
-    );
-    assert_eq!(
-        projection
-            .bom_properties
-            .get("Document Type")
-            .map(String::as_str),
-        Some("assembly")
-    );
-    assert_eq!(
-        projection
-            .bom_properties
-            .get("Part Number")
-            .map(String::as_str),
-        Some("CUSTOM")
-    );
-    assert_eq!(
-        projection.bom_properties.get("Title").map(String::as_str),
-        Some("Other")
-    );
-    assert!(!projection.bom_properties.contains_key("Code Page"));
-    assert!(!projection.bom_properties.contains_key("Property Set Name"));
-
-    projection.consider(&tracking, 5, Some("Part Number"), Some("P-2"));
-    projection.consider(&tracking, 5, Some("Part Number"), Some("P-3"));
-    assert_eq!(projection.part_number, None);
-    assert_eq!(projection.unmapped, 1);
-    assert_eq!(projection.title.as_deref(), Some("Bracket"));
-    projection.consider(&super::FMTID_SUMMARY_INFORMATION, 2, None, Some("Windows"));
-    assert_eq!(projection.title.as_deref(), Some("Bracket"));
-    assert_eq!(projection.unmapped, 2);
-    projection.consider(&tracking, 20, Some("Material"), Some("Steel"));
-    projection.consider(&tracking, 20, Some("Material"), Some("Aluminum"));
-    assert!(!projection.bom_properties.contains_key("Material"));
-    assert_eq!(projection.unmapped, 3);
-    projection.consider(&[0; 16], 70, None, Some("12 mm"));
-    assert_eq!(projection.unmapped, 4);
 }
 
 #[test]
-fn metadata_bom_property_keeps_an_unmapped_name() {
+fn a_summary_field_with_two_values_is_unset_and_counted_once() {
+    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
     let mut projection = MetadataProjection::default();
-    projection.consider(&[0; 16], 99, Some("Custom"), Some("value"));
-    assert_eq!(
-        projection.bom_properties.get("Custom").map(String::as_str),
-        Some("value")
+    for value in ["P-1", "P-2", "P-3"] {
+        consider(&mut projection, &tracking, 5, Some("Part Number"), value);
+    }
+    assert_eq!(projection.part_number, None);
+    assert_eq!(projection.unmapped, 1);
+}
+
+#[test]
+fn a_property_without_a_name_is_counted_and_leaves_the_summary_fields() {
+    let mut projection = MetadataProjection::default();
+    consider(
+        &mut projection,
+        &super::FMTID_SUMMARY_INFORMATION,
+        2,
+        None,
+        "Windows",
     );
+    consider(&mut projection, &[0; 16], 70, None, "12 mm");
+    assert_eq!(projection.title, None);
+    assert!(projection.named.is_empty());
+    assert_eq!(projection.unmapped, 2);
+}
+
+#[test]
+fn a_named_property_keeps_each_different_value() {
+    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
+    let mut projection = MetadataProjection::default();
+    for value in ["Steel", "Aluminum", "Steel"] {
+        consider(&mut projection, &tracking, 20, Some("Material"), value);
+    }
+    assert_eq!(
+        named(&projection),
+        [("Material", text("Steel")), ("Material", text("Aluminum"))]
+    );
+    assert_eq!(projection.unmapped, 0);
+}
+
+#[test]
+fn a_number_and_its_text_are_different_values_of_a_named_property() {
+    let mut projection = MetadataProjection::default();
+    consider(&mut projection, &[0; 16], 2, Some("Revision"), "1");
+    projection.consider(
+        &[0; 16],
+        3,
+        &property_key(3),
+        Some("Revision"),
+        &PropertyValue::Signed {
+            type_code: 3,
+            value: 1,
+        },
+    );
+    assert_eq!(
+        named(&projection),
+        [
+            ("Revision", text("1")),
+            ("Revision", AttributeValue::Integer(1))
+        ]
+    );
+}
+
+#[test]
+fn named_properties_are_attributes_of_the_root_definition() {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let mut projection = MetadataProjection::default();
+    consider(&mut projection, &[0; 16], 99, Some("Inspector"), "Q7");
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    super::project_named_properties(&ctx, &mut ir, projection.named, &mut 0)
+        .expect("one attribute fits the service policy");
+    let [attribute] = ir.model.attributes.as_slice() else {
+        panic!("one property is one attribute");
+    };
+    assert_eq!(attribute.id.as_str(), "inventor:property:attribute#7-99");
+    assert_eq!(
+        attribute.target,
+        AttributeTarget::ProductDefinition(super::root_product_id()).into()
+    );
+    assert_eq!(attribute.name, "Inspector");
+    assert_eq!(attribute.values, [Some(text("Q7"))]);
 }
 
 #[test]
@@ -222,6 +304,7 @@ fn root_product_puts_the_summary_title_on_the_title_field() {
         title: Some("Bracket".into()),
         description: Some("angle".into()),
         part_number: Some("P-1".into()),
+        category: Some("Frame".into()),
         ..MetadataProjection::default()
     };
     let mut admitted = 0;
@@ -236,6 +319,13 @@ fn root_product_puts_the_summary_title_on_the_title_field() {
     assert_eq!(product.title.as_deref(), Some("Bracket"));
     assert_eq!(product.description.as_deref(), Some("angle"));
     assert_eq!(product.part_number.as_deref(), Some("P-1"));
+    assert_eq!(
+        product.bom_properties,
+        std::collections::BTreeMap::from([(
+            cadmpeg_core::nonblank_literal!("Category"),
+            "Frame".to_owned()
+        )])
+    );
     assert!(product.source_name.is_none());
     assert!(product.label.is_none());
 }

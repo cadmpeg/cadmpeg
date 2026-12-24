@@ -14,6 +14,7 @@ use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, Pc
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::appearance::shown_color;
 use cadmpeg_test_support::losses::charged;
 use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
 use std::f64::consts::FRAC_1_SQRT_2;
@@ -172,10 +173,10 @@ fn a_body_colour_that_unjoined_faces_replace_is_charged_once() {
 }
 
 /// A binding of the whole body to an appearance of the body colour that is
-/// charged for its visibility states no colour loss, so the body colour that
+/// charged for its precedence states no colour loss, so the body colour that
 /// the unjoined faces replace is charged.
 #[test]
-fn a_body_colour_whose_binding_is_charged_for_its_visibility_is_charged() {
+fn a_body_colour_whose_binding_is_charged_for_its_precedence_is_charged() {
     let mut ir = open_cylinder(isoparametric_side());
     let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
     let blue = cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0);
@@ -184,7 +185,9 @@ fn a_body_colour_whose_binding_is_charged_for_its_visibility_is_charged() {
         face.color = blue;
     }
     let body = ir.geometry.bodies[0].id.clone();
-    let binding = bind_the_body(&mut ir, red, Some(true));
+    let binding = bind_the_body(&mut ir, red, None);
+    ir.model.appearance_bindings[0].precedence =
+        Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer);
     let (losses, _) = written(&ir, IgesVersion::V5_0);
     let charges = charged(&losses, "iges/writer.body-color-not-represented");
     assert_eq!(charges.len(), 1, "{losses:#?}");
@@ -195,9 +198,31 @@ fn a_body_colour_whose_binding_is_charged_for_its_visibility_is_charged() {
     assert!(
         charged(&losses, "iges/writer.appearance-not-represented")
             .iter()
-            .any(|loss| loss.contains("visibility") && loss.contains(binding.as_str())),
+            .any(|loss| loss.contains("precedence") && loss.contains(binding.as_str())),
         "{losses:#?}"
     );
+}
+
+/// The entity of a body states the colour and the blank status that a binding
+/// alone states of the body.
+#[test]
+fn a_binding_alone_colours_and_blanks_its_body() {
+    let mut ir = open_cylinder(isoparametric_side());
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
+    ir.geometry.bodies[0].color = None;
+    ir.geometry.bodies[0].visible = None;
+    let binding = bind_the_body(&mut ir, red, Some(false));
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    assert!(
+        charged(&losses, "iges/writer.appearance-not-represented")
+            .iter()
+            .all(|loss| !loss.contains(binding.as_str())),
+        "{losses:#?}"
+    );
+    let read = decoded_with(&bytes, &[]);
+    let display = cadmpeg_ir::display::DisplayIndex::of(&read);
+    assert_eq!(display.color(&read.geometry.bodies[0].id), red);
+    assert!(!display.is_shown(&read.geometry.bodies[0].id));
 }
 
 /// Before IGES 5.3 each face of an open sheet is written as a trimmed
@@ -244,7 +269,7 @@ fn a_translucent_appearance_is_charged_for_its_opacity() {
     );
     let read = decoded_with(&bytes, &[]);
     assert_eq!(
-        read.geometry.bodies[0].color,
+        shown_color(&read, &read.geometry.bodies[0].id),
         cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
     );
 }

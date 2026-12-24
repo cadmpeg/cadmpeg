@@ -20,13 +20,14 @@ use crate::design::ops::body::{
 };
 use crate::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, JointKind, LinearLayout, PatternLayout,
-    PatternRun, RunSides, ScaleLayout, Spacing, UpToFill,
+    PatternRun, RunSides, ScaleLayout, Spacing,
 };
 use crate::design::options::{BooleanOp, ProjectionDirection};
 use crate::design::refs::EntityRef;
 use crate::design::selection::{OrderedSelection, PickContext, PickDomain, PickTarget, Picked};
 use crate::report::check::Finding;
 
+use super::super::names::{layout_coordinates, literal_count, stated_count};
 use super::super::records::{DesignRecords, MemberKey};
 
 /// Which spacings a run admits: `Fit` in a circular angular run, a path
@@ -46,7 +47,7 @@ pub(super) fn check_spacing<Q>(
     kind: RunKind,
     findings: &mut Vec<Finding>,
 ) {
-    if let Some(count) = spacing_count(spacing) {
+    if let Some(count) = stated_count(spacing) {
         site.bound(findings, |values| {
             (values.get(count)? == 0)
                 .then(|| format!("{field} has a count of 0; a count is at least 1"))
@@ -69,28 +70,6 @@ pub(super) fn check_spacing<Q>(
             crate::rule!("design.upto-occurs-only-linearrun", "{field} is UpTo, which occurs only in a LinearRun"),
         ),
         _ => {}
-    }
-}
-
-/// The count a spacing states.
-fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<&Dimension<u32>> {
-    match spacing {
-        Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
-            count.as_ref()
-        }
-        Spacing::UpTo {
-            fill: Some(UpToFill::Count(count)),
-            ..
-        } => Some(count),
-        _ => None,
-    }
-}
-
-/// The literal count a spacing states.
-fn literal_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
-    match spacing_count(spacing)? {
-        Dimension::Literal(count) => Some(*count),
-        _ => None,
     }
 }
 
@@ -413,77 +392,14 @@ fn check_generated_members(
     }
 }
 
-/// The coordinates an index of the layout holds, where the layout decides
-/// them (§6.5): a `Composite` the sum of its stages', a `Follow` its
-/// followed pattern's. `follow` is whether a `Follow` is resolved; a
-/// followed pattern's own `Follow` is not, since no pattern follows a
-/// follower.
-fn coordinates(index: &DesignRecords<'_>, layout: &PatternLayout, follow: bool) -> Option<usize> {
-    match layout {
-        PatternLayout::Linear(linear) => Some(1 + usize::from(linear.second.is_some())),
-        PatternLayout::Circular(circular) => Some(1 + usize::from(circular.radial.is_some())),
-        PatternLayout::Path { .. }
-        | PatternLayout::Chain(_)
-        | PatternLayout::Points { .. }
-        | PatternLayout::Table(_)
-        | PatternLayout::Mirror(_)
-        | PatternLayout::Scale(_) => Some(1),
-        PatternLayout::Dimensions(runs) => Some(runs.len()),
-        PatternLayout::Composite(stages) => stages
-            .iter()
-            .map(|stage| match stage {
-                CompositeStage::Linear(linear) => Some(1 + usize::from(linear.second.is_some())),
-                CompositeStage::Circular(circular) => {
-                    Some(1 + usize::from(circular.radial.is_some()))
-                }
-                CompositeStage::Mirror(_) | CompositeStage::Scale(_) => Some(1),
-                CompositeStage::Native(_) => None,
-            })
-            .sum(),
-        PatternLayout::Follow(followed) if follow => {
-            coordinates(index, followed_layout(index, followed)?, false)
-        }
-        PatternLayout::Follow(_) | PatternLayout::Native(_) => None,
-    }
-}
-
-/// The layout of the pattern a `Follow` picks, where it picks one feature
-/// of this definition that states a pattern operation.
-fn followed_layout<'a>(
-    index: &DesignRecords<'a>,
-    followed: &OrderedSelection,
-) -> Option<&'a PatternLayout> {
-    let [pick] = picks::named(followed)? else {
-        return None;
-    };
-    let PickTarget::Feature(target) = &pick.target else {
-        return None;
-    };
-    if pick.context.is_some() {
-        return None;
-    }
-    match &index.features.get(target.as_str())?.definition.operation {
-        FeatureOperation::Pattern(pattern) => Some(&pattern.layout),
-        FeatureOperation::ComponentPattern(pattern) => Some(&pattern.layout),
-        _ => None,
-    }
-}
-
 pub(super) fn check_indices(
-    index: &DesignRecords<'_>,
+    records: &DesignRecords<'_>,
     site: Site<'_, '_>,
     layout: &PatternLayout,
     indices: &[&InstanceIndex],
     findings: &mut Vec<Finding>,
 ) {
-    let seed_only = matches!(
-        layout,
-        PatternLayout::Linear(LinearLayout {
-            seed_only: Some(Dimension::Literal(true)),
-            ..
-        })
-    );
-    let expected = coordinates(index, layout, true);
+    let expected = layout_coordinates(records, layout);
     let mut seen = BTreeSet::new();
     for index in indices {
         if !seen.insert(&index.0) {
@@ -508,7 +424,10 @@ pub(super) fn check_indices(
                 ),
             );
         }
-        if expected.is_some_and(|expected| index.0.len() != expected) {
+        let Some(expected) = &expected else {
+            continue;
+        };
+        if !expected.counts(index) {
             error(
                 findings,
                 site.entity,
@@ -518,9 +437,9 @@ pub(super) fn check_indices(
                     index.0
                 ),
             );
+            continue;
         }
-        let runs = super::super::names::index_in_runs(layout, index);
-        if runs.is_some_and(|(in_range, _)| !in_range) {
+        if !expected.in_range(index) {
             error(
                 findings,
                 site.entity,
@@ -531,8 +450,7 @@ pub(super) fn check_indices(
                 ),
             );
         }
-        let staged = runs.is_none_or(|(_, seed_only)| seed_only);
-        if (seed_only && !index.0.contains(&0)) || !staged {
+        if !expected.seed_only(index) {
             error(
                 findings,
                 site.entity,
@@ -838,7 +756,7 @@ fn check_run<Q>(
     if let Some(RunSides::Reverse(spacing)) = &run.sides {
         check_spacing(site, field, spacing, kind, findings);
     }
-    if let (Some(seed), Some(count)) = (&run.seed, spacing_count(&run.spacing)) {
+    if let (Some(seed), Some(count)) = (&run.seed, stated_count(&run.spacing)) {
         site.bound(findings, |values| {
             let (seed, count) = (values.get(seed)?, values.get(count)?);
             (seed >= count).then(|| format!("{field}'s seed {seed} is not below its count {count}"))
