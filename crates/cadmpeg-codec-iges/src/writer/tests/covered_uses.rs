@@ -595,8 +595,8 @@ fn an_unbounded_parameter_curve_that_reaches_a_seam_over_no_interval_is_not_disc
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("a write session");
-    let (result, losses) =
+    let result =
         super::super::unbounded_uses::bound_or_omit_uses(&ctx, &ir, true).expect("no refusal");
-    assert!(losses.is_empty());
-    assert_eq!(result.geometry.coedges[0].pcurves[0].pcurve, pcurve_id);
+    assert!(result.losses.is_empty());
+    assert_eq!(result.ir.geometry.coedges[0].pcurves[0].pcurve, pcurve_id);
 }
