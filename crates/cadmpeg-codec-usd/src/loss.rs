@@ -129,6 +129,9 @@ pub(crate) enum UsdLossCode {
     ExportVertexPrecision,
     /// A face with no writable NURBS surface did not mesh and was not written.
     ExportFaceNotWritten,
+    /// The mesh of a face reached a limit of the tessellator before it met the
+    /// writer's chord and angle limits.
+    ExportMeshCoarse,
     /// A curve with no NURBS form was not written.
     ExportCurveNotWritten,
     /// Tessellation channels and texture assignments were not written.
@@ -365,6 +368,7 @@ impl UsdLossCode {
                 Warning,
                 T::GeometryNotTransferred,
             ),
+            Self::ExportMeshCoarse => ("export.mesh-coarse", Warning, T::GeometryNotTransferred),
             Self::ExportCurveNotWritten => (
                 "export.curve-not-written",
                 Warning,

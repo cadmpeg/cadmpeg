@@ -23,6 +23,7 @@ use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::Codec;
+use cadmpeg_test_support::appearance::shown_color;
 use std::io::Cursor;
 
 /// The document of the explicit solid with a void shell.
@@ -172,7 +173,10 @@ fn synthesized_solid_preserves_long_name_color_and_visibility() {
         .expect("round-trip body");
     assert_eq!(emitted_label(round_trip.ir(), 186), "SOLID");
     assert_eq!(body.name.as_deref(), Some("Hidden Red Body"));
-    assert_eq!(body.color, ir.geometry.bodies[0].color);
+    assert_eq!(
+        shown_color(round_trip.ir(), &body.id),
+        ir.geometry.bodies[0].color
+    );
     assert_eq!(body.visible, Some(false));
 }
 
@@ -290,8 +294,9 @@ fn a_trimmed_face_colour_replaces_a_different_body_colour_with_a_charge() {
             charged
         );
         let round_trip = decode(generated.bytes);
-        assert_eq!(round_trip.ir().geometry.faces[0].color, blue);
-        assert_eq!(round_trip.ir().geometry.bodies[0].color, blue);
+        let read = round_trip.ir();
+        assert_eq!(shown_color(read, &read.geometry.faces[0].id), blue);
+        assert_eq!(shown_color(read, &read.geometry.bodies[0].id), blue);
     }
 }
 
@@ -310,7 +315,7 @@ fn synthesized_solid_writes_custom_rgb_and_reports_opacity() {
     assert_eq!(generated.counts.get("314_color_definition"), Some(&1));
     let round_trip = decode(generated.bytes);
     assert_eq!(
-        round_trip.ir().geometry.bodies[0].color,
+        shown_color(round_trip.ir(), &round_trip.ir().geometry.bodies[0].id),
         cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
     );
     assert!(!round_trip.report().losses.iter().any(|loss| {
@@ -334,7 +339,7 @@ fn synthesized_trimmed_sheet_writes_custom_rgb_in_legacy_versions() {
         let round_trip = decode(generated.bytes);
         let body = sheet_body(round_trip.ir());
         assert_eq!(
-            body.color,
+            shown_color(round_trip.ir(), &body.id),
             cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
         );
     }
@@ -364,7 +369,10 @@ fn synthesized_trimmed_sheet_presents_owning_body() {
     let round_trip = reread(&ir, IgesVersion::V5_3);
     assert_eq!(emitted_label(round_trip.ir(), 144), "SHEET_A");
     let body = sheet_body(round_trip.ir());
-    assert_eq!(body.color, sheet_body(&ir).color);
+    assert_eq!(
+        shown_color(round_trip.ir(), &body.id),
+        sheet_body(&ir).color
+    );
     assert_eq!(body.visible, Some(false));
     assert_eq!(body.name.as_deref(), Some("SHEET_A"));
 }
@@ -381,7 +389,10 @@ fn synthesized_brep_sheet_presents_owning_shell() {
     assert_eq!(emitted_label(round_trip.ir(), 514), "SHELL_A");
     let body = sheet_body(round_trip.ir());
     assert_eq!(body.name.as_deref(), Some("SHELL_A"));
-    assert_eq!(body.color, sheet_body(&ir).color);
+    assert_eq!(
+        shown_color(round_trip.ir(), &body.id),
+        sheet_body(&ir).color
+    );
     assert_eq!(body.visible, Some(false));
 }
 

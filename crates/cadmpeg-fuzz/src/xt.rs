@@ -14,17 +14,26 @@ use cadmpeg_parasolid::xt::XtKind;
 
 /// Exercise analytic point extraction.
 pub fn geometry_points(data: &[u8], layout: &dyn FixedLayout) {
-    drop(carrier::points(layout, data));
+    for node in Graph::parse(data, layout).nodes() {
+        // discarded-value: fuzz the point reading without using its value.
+        let _ = node.point_position();
+    }
 }
 
 /// Exercise analytic curve extraction.
 pub fn geometry_curves(data: &[u8], layout: &dyn FixedLayout) {
-    drop(carrier::curves(layout, data));
+    for node in Graph::parse(data, layout).nodes() {
+        // discarded-value: fuzz the curve reading without using its value.
+        let _ = node.curve_geometry();
+    }
 }
 
 /// Exercise analytic surface extraction.
 pub fn geometry_surfaces(data: &[u8], layout: &dyn FixedLayout) {
-    drop(carrier::surfaces(layout, data));
+    for node in Graph::parse(data, layout).nodes() {
+        // discarded-value: fuzz the surface reading without using its value.
+        let _ = node.surface_geometry();
+    }
 }
 
 /// Exercise surface-intersection chart decoding.

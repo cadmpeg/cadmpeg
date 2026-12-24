@@ -10,6 +10,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_ir::ContainerSummary;
@@ -193,12 +194,29 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
             cadmpeg_ir::tessellation::Meshed::definition(definition.id.clone())
         );
     }
+    let property = |definition: usize, name: &str, value: &str| {
+        (
+            AttributeTarget::ProductDefinition(model.product_definitions[definition].id.clone()),
+            name.to_owned(),
+            vec![Some(AttributeValue::String(value.to_owned()))],
+        )
+    };
     assert_eq!(
-        model.product_definitions[0]
-            .bom_properties
-            .values()
+        model
+            .attributes
+            .iter()
+            .map(|attribute| {
+                (
+                    attribute.target.entity.clone(),
+                    attribute.name.clone(),
+                    attribute.values.clone(),
+                )
+            })
             .collect::<Vec<_>>(),
-        ["TOP-001"]
+        [
+            property(0, "PART_NUMBER", "TOP-001"),
+            property(2, "MATERIAL", "STEEL"),
+        ]
     );
 
     let turned = model

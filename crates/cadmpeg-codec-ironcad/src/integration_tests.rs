@@ -4,6 +4,7 @@ use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions, DecodeResult};
 
 use cadmpeg_ir::unknown::part::{gives_up, record_unreadable_kind};
@@ -964,23 +965,31 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .find(|definition| definition.source_name.as_deref() == Some("Compound_part"))
         .unwrap();
     assert_eq!(part.native_ref, None);
-    let guid = part
-        .bom_properties
-        .iter()
-        .find(|(key, _)| key.as_str() == "ModelGUID")
-        .map(|(_, value)| value.as_str());
-    assert_eq!(guid, Some("{D511A408-89F1-4138-8BAE-FC2721E6DBAE}"));
-    let height = part
-        .bom_properties
-        .iter()
-        .find(|(key, _)| key.as_str() == "SizeboxHeight")
-        .map(|(_, value)| value.parse::<f64>().unwrap())
-        .unwrap();
-    assert!((height - 0.075).abs() <= EPS_POINT_MM);
-    assert!(!part
-        .bom_properties
-        .keys()
-        .any(|key| key.as_str() == "PartMass" || key.as_str() == "MassDensity"));
+    assert!(part.bom_properties.is_empty());
+    let value = |name: &str| {
+        model
+            .attributes
+            .iter()
+            .find(|attribute| {
+                attribute.name == name
+                    && attribute.target.entity
+                        == AttributeTarget::ProductDefinition(part.id.clone())
+            })
+            .map(|attribute| attribute.values.clone())
+    };
+    assert_eq!(
+        value("ModelGUID"),
+        Some(vec![Some(AttributeValue::String(
+            "{D511A408-89F1-4138-8BAE-FC2721E6DBAE}".to_owned()
+        ))])
+    );
+    let height = value("SizeboxHeight");
+    let Some([Some(AttributeValue::Float(height))]) = height.as_deref() else {
+        panic!("the box height is a number");
+    };
+    assert!((height.get() - 0.075).abs() <= EPS_POINT_MM);
+    assert_eq!(value("PartMass"), None);
+    assert_eq!(value("MassDensity"), None);
     assert_eq!(model.mass_properties.len(), 6);
     let density = model.mass_properties[0].density.unwrap().get();
     assert!((density - 7.8e-6).abs() <= EPS_DENSITY_KG_PER_MM3);
