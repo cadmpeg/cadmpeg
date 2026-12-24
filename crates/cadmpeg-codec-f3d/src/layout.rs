@@ -11695,10 +11695,10 @@ pub(crate) mod shifted_reverse_normal_prefix {
 
 /// Byte offsets for the `rib_scope_head` record.
 ///
-/// Spec §3.1. Record length 42 B.
+/// Spec §3.1. Record length 29 B.
 pub(crate) mod rib_scope_head {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 42;
+    pub(crate) const LEN: usize = 29;
     /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
     pub(crate) const ZERO_RUN: usize = 11;
     /// Offset of `property_presence` (`u8`). Spec §3.1.
@@ -11709,78 +11709,62 @@ pub(crate) mod rib_scope_head {
     pub(crate) const ZERO_WORD: usize = 21;
     /// Stated value of `zero_word` (`u32`). Spec §3.1.
     pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
-    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const ONE_WORD: usize = 25;
-    /// Stated value of `one_word` (`u32`). Spec §3.1.
-    pub(crate) const ONE_WORD_VALUE: u32 = 0x0000_0001;
-    /// Offset of `first_curve` (`u64`, little-endian). Spec §3.1.
-    pub(crate) const FIRST_CURVE: usize = 29;
-    /// Offset of `group_marker` (`u8`). Spec §3.1.
-    pub(crate) const GROUP_MARKER: usize = 37;
-    /// Stated value of `group_marker` (`u8`). Spec §3.1.
-    pub(crate) const GROUP_MARKER_VALUE: u8 = 1;
-    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const GROUP_COUNT: usize = 38;
+    /// Offset of `curve_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CURVE_COUNT: usize = 25;
 }
 
 /// Byte offsets for the `rib_scope_head_no_block` record.
 ///
-/// Spec §3.1. Record length 38 B.
+/// Spec §3.1. Record length 25 B.
 pub(crate) mod rib_scope_head_no_block {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 38;
+    pub(crate) const LEN: usize = 25;
     /// Stated value of `property_presence` (`u8`). Spec §3.1.
     pub(crate) const PROPERTY_PRESENCE_VALUE: u8 = 0;
-    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const ONE_WORD: usize = 21;
-    /// Offset of `first_curve` (`u64`, little-endian). Spec §3.1.
-    pub(crate) const FIRST_CURVE: usize = 25;
-    /// Offset of `group_marker` (`u8`). Spec §3.1.
-    pub(crate) const GROUP_MARKER: usize = 33;
-    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const GROUP_COUNT: usize = 34;
+    /// Offset of `curve_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CURVE_COUNT: usize = 21;
 }
 
 /// Byte offsets for the `web_scope_head` record.
 ///
-/// Spec §3.1. Record length 43 B.
+/// Spec §3.1. Record length 30 B.
 pub(crate) mod web_scope_head {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 43;
+    pub(crate) const LEN: usize = 30;
     /// Stated value of `property_presence` (`u8`). Spec §3.1.
     pub(crate) const PROPERTY_PRESENCE_VALUE: u8 = 1;
     /// Offset of `zero_word` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ZERO_WORD: usize = 21;
     /// Offset of `extended` (`u8`). Spec §3.1.
     pub(crate) const EXTENDED: usize = 25;
-    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const ONE_WORD: usize = 26;
-    /// Offset of `first_curve` (`u64`, little-endian). Spec §3.1.
-    pub(crate) const FIRST_CURVE: usize = 30;
-    /// Offset of `group_marker` (`u8`). Spec §3.1.
-    pub(crate) const GROUP_MARKER: usize = 38;
-    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const GROUP_COUNT: usize = 39;
+    /// Offset of `curve_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CURVE_COUNT: usize = 26;
 }
 
 /// Byte offsets for the `web_scope_head_no_block` record.
 ///
-/// Spec §3.1. Record length 39 B.
+/// Spec §3.1. Record length 26 B.
 pub(crate) mod web_scope_head_no_block {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 39;
+    pub(crate) const LEN: usize = 26;
     /// Stated value of `property_presence` (`u8`). Spec §3.1.
     pub(crate) const PROPERTY_PRESENCE_VALUE: u8 = 0;
     /// Offset of `extended` (`u8`). Spec §3.1.
     pub(crate) const EXTENDED: usize = 21;
-    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const ONE_WORD: usize = 22;
-    /// Offset of `first_curve` (`u64`, little-endian). Spec §3.1.
-    pub(crate) const FIRST_CURVE: usize = 26;
-    /// Offset of `group_marker` (`u8`). Spec §3.1.
-    pub(crate) const GROUP_MARKER: usize = 34;
-    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const GROUP_COUNT: usize = 35;
+    /// Offset of `curve_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CURVE_COUNT: usize = 22;
+}
+
+/// Byte offsets for the `rib_curve_entry` record.
+///
+/// Spec §3.1. Record length 9 B.
+pub(crate) mod rib_curve_entry {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 9;
+    /// Offset of `curve` (`u64`, little-endian). Spec §3.1.
+    pub(crate) const CURVE: usize = 0;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 8;
 }
 
 /// Byte offsets for the `rib_wall_controls` record.
@@ -11789,22 +11773,16 @@ pub(crate) mod web_scope_head_no_block {
 pub(crate) mod rib_wall_controls {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 5;
-    /// Offset of `zero_first` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_FIRST: usize = 0;
-    /// Stated value of `zero_first` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_FIRST_VALUE: u8 = 0;
+    /// Offset of `control_0` (`u8`). Spec §3.1.
+    pub(crate) const CONTROL_0: usize = 0;
     /// Offset of `flipped` (`u8`). Spec §3.1.
     pub(crate) const FLIPPED: usize = 1;
-    /// Offset of `zero_second` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_SECOND: usize = 2;
-    /// Stated value of `zero_second` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_SECOND_VALUE: u8 = 0;
+    /// Offset of `control_2` (`u8`). Spec §3.1.
+    pub(crate) const CONTROL_2: usize = 2;
     /// Offset of `symmetric` (`u8`). Spec §3.1.
     pub(crate) const SYMMETRIC: usize = 3;
-    /// Offset of `zero_third` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_THIRD: usize = 4;
-    /// Stated value of `zero_third` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_THIRD_VALUE: u8 = 0;
+    /// Offset of `control_4` (`u8`). Spec §3.1.
+    pub(crate) const CONTROL_4: usize = 4;
 }
 
 /// Byte offsets for the `rib_scope_tail` record.

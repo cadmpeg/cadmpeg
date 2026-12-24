@@ -18,7 +18,7 @@ use cadmpeg_ir::codec::write::target::TargetRequest;
 use crate::test_support::{encode, try_encode, usdc_header};
 use crate::UsdCodec;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-usd golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "usda", REGENERATE)

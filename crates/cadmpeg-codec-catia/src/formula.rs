@@ -1,1185 +1,1110 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Transfer of complete, typed CATIA formula programs to neutral parameters.
+//! Transfer of CATIA named values and their relations to parameters.
 
-use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i32, truncate_f64_to_i64};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral};
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::scalar::{Angle, Length};
-use record::{Parameter, Value as ParameterValue};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::legacy_entity::LegacyEvaluatedValueNames;
-use crate::native::{CatiaLegacyTextField, CatiaNative};
+use crate::design_v11::history::member_feature_id;
+use crate::legacy_entity::design_records;
+use crate::native::display::stated_text;
+use crate::native::entity_record::CatiaEntityRecord;
+use crate::native::named_records::{graph_catalogs, NamedRecords};
+use crate::native::named_value::{named_value, NamedValue, StoredValue};
+use crate::native::properties::Properties;
+use crate::native::{
+    relation_symbol_input, CatiaCatalog, CatiaEntityReference, CatiaFormulaRelation,
+    CatiaLegacyEntityRun, CatiaLegacyTypedValue, CatiaLegacyValue, CatiaNative,
+    CatiaRelationExpression, CatiaRelationParameterDependency,
+};
+use crate::product::structure::Structure;
+use expression::{Operand, Reading};
+use knowledge::{Drivers, Knowledge};
+use record::{Parameter, Program, Table};
+use value::ValueType;
 
+pub(crate) mod domain;
+mod expression;
+mod knowledge;
 mod parameter_names;
+mod program;
 pub(crate) mod record;
+mod table;
+mod value;
 
-const FORMULA_INTEGER_LOWER: f64 = -9_223_372_036_854_775_808.0;
-const FORMULA_OUTPUT_EXPRESSION_OPERATION: &str = "retain CATIA formula output expression";
-const FORMULA_INTEGER_UPPER: f64 = 9_223_372_036_854_775_808.0;
+/// The relative difference within which an evaluated result is the stored
+/// one.
+const RESULT_RELATIVE_TOLERANCE: f64 = 1e-9;
 
-pub(crate) fn transfer_parameters(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    native: &CatiaNative,
+/// The difference, in canonical units, within which a result that cancels to
+/// zero is the stored one.
+const RESULT_ZERO_TOLERANCE: f64 = 1e-12;
+
+/// The property that has the name of a value which its record stores.
+const OWN_NAME: &str = "name";
+
+const FORMULA_TEXT_OPERATION: &str = "retain CATIA formula output expression";
+
+/// Admits the members of the parameter sets in scope and the named values that
+/// the relations in scope read or drive, and gives each output its relation.
+/// The relations of the graph of `product` are in scope, and the user's values
+/// of its definitions are admitted.
+pub(crate) fn transfer_parameters<'a>(
+    ctx: &DecodeContext<'_>,
+    named: &NamedRecords<'a>,
+    native: &'a CatiaNative,
     graph_scope: &crate::decode::ModelingGraphScope,
-) -> Result<FormulaTransfer, cadmpeg_core::CodecError> {
+    product: Option<&Structure>,
+) -> Result<FormulaTransfer, CodecError> {
+    let mut candidates = Candidates::default();
+    let legacy = collect_legacy_parameters(ctx, native, &mut candidates, graph_scope)?;
     let entities = native
         .entity_records
         .iter()
         .map(|entity| (entity.id.as_str(), entity))
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<HashMap<_, _>>();
+    let catalogs = graph_catalogs(&native.catalogs, &native.object_graphs);
+    let entity_of = |reference: &CatiaEntityReference| {
+        reference
+            .entity()
+            .and_then(|entity| entities.get(entity).copied())
+    };
+    let catalog_of =
+        |entity: &CatiaEntityRecord| catalogs.get(entity.object_graph.as_str()).copied();
+    let product_graph = product.and_then(Structure::graph);
+    let in_scope = |graph: &str| graph_scope.contains(graph) || product_graph == Some(graph);
+    let knowledge = Knowledge {
+        ctx,
+        named,
+        scope: graph_scope,
+        product_graph,
+    };
+    let unread_set_member_count = knowledge.admit_sets(&mut candidates)?;
+    let mut transfer = FormulaTransfer {
+        unread_set_member_count,
+        knowledge_expressions: knowledge.expressions(),
+        ..FormulaTransfer::default()
+    };
+    if let Some(product) = product {
+        admit_user_values(ctx, native, &catalogs, product, &mut candidates)?;
+        transfer.external_parameter_count = product.external_instance_values();
+    }
+    admit_restated_values(ctx, native, &catalogs, graph_scope, &mut candidates)?;
+    let mut readings = Readings::default();
+    let mut drivers = Drivers {
+        definitions: BTreeMap::new(),
+        output_counts: HashMap::new(),
+        relations: HashSet::new(),
+    };
+    for (relation_entity, relation) in native
+        .entity_records
+        .iter()
+        .filter(|entity| in_scope(entity.object_graph.as_str()))
+        .filter_map(|entity| Some((entity, entity.formula_relation()?)))
+    {
+        transfer.untransferred_formula_count += 1;
+        let expression_entity = entity_of(&relation.expression_entity.reference);
+        let text = expression_entity.and_then(|entity| entity.relation_expression.as_ref());
+        if let Some(text) = text {
+            charge_text(ctx, text, FORMULA_TEXT_OPERATION)?;
+        }
+        let signature = text
+            .and_then(CatiaRelationExpression::signature)
+            .filter(|signature| signature.outputs.is_empty());
+        let declared = signature
+            .iter()
+            .flat_map(|signature| &signature.inputs)
+            .filter_map(|input| {
+                let index = relation_symbol_input(&input.parameter)?;
+                Some((index, input.input_type.as_str()))
+            })
+            .collect::<HashMap<_, _>>();
+        let mut inputs = Vec::with_capacity(relation.inputs.len());
+        for (index, input) in relation.inputs.iter().enumerate() {
+            let entity = entity_of(&input.reference);
+            inputs.push(match entity.and_then(|it| Some((it, catalog_of(it)?))) {
+                Some((entity, catalog)) => {
+                    candidates.operand(ctx, entity, catalog, declared.get(&index).copied())?
+                }
+                None => entity.map(|_| Operand::Unread),
+            });
+        }
+        let result_type = signature
+            .as_ref()
+            .map(|signature| signature.result_type.as_str());
+        let output_entity = entity_of(&relation.output_entity.reference);
+        let output = match output_entity.and_then(|it| Some((it, catalog_of(it)?))) {
+            Some((entity, catalog)) => candidates.operand(ctx, entity, catalog, result_type)?,
+            None => None,
+        };
+        let active_entity = relation
+            .active
+            .as_ref()
+            .and_then(|active| entity_of(&active.reference));
+        if active_entity
+            .is_some_and(|entity| catalog_of(entity).is_some_and(|it| is_false(entity, it)))
+        {
+            transfer.untransferred_formula_count -= 1;
+            transfer.inactive_formula_count += 1;
+            continue;
+        }
+        if let Some(entity) = output_entity {
+            *drivers.output_counts.entry(entity.id.as_str()).or_default() += 1;
+        }
+        let mut operands = relation.inputs.iter().chain([&relation.output_entity]);
+        if operands.any(|operand| operand.reference.is_null()) {
+            transfer.untransferred_formula_count -= 1;
+            transfer.external_formula_count += 1;
+            continue;
+        }
+        let (Some(expression_entity), Some(text), Some(_)) = (expression_entity, text, signature)
+        else {
+            continue;
+        };
+        let Some(Operand::Parameter(output, kind)) = output else {
+            continue;
+        };
+        let Some(output) = parameter_target(&output) else {
+            continue;
+        };
+        let reading = readings.of(expression_entity, relation, || {
+            read_relation(text, relation, &inputs, &kind, &candidates)
+        });
+        let Some(reading) = reading else {
+            continue;
+        };
+        let stored = candidates.stored(output);
+        let checked = match (&stored, &reading.result) {
+            (None, _) => true,
+            (Some(stored), Some(result)) if agree(stored, result) => true,
+            (Some(_), Some(_)) => continue,
+            (Some(_), None) => false,
+        };
+        drivers.relations.insert(relation_entity.id.as_str());
+        drivers.definitions.insert(
+            output.clone(),
+            Definition {
+                expression: reading.expression.clone(),
+                inputs: reading.inputs.clone(),
+                checked,
+                dropped_references: reading.dropped_references,
+                records: [
+                    Some(relation_entity),
+                    Some(expression_entity),
+                    active_entity,
+                ],
+            },
+        );
+    }
+    let rules = knowledge.relations(&mut candidates, &mut drivers, &mut transfer)?;
+    drivers.definitions.retain(|output, _| {
+        candidates
+            .0
+            .get(output)
+            .and_then(|candidate| candidate.parameter.native_ref.as_deref())
+            .and_then(|entity| drivers.output_counts.get(entity))
+            == Some(&1)
+    });
+    for output in cyclic(&drivers.definitions) {
+        drivers.definitions.remove(&output);
+    }
+
+    let mut consumed = candidates
+        .0
+        .values()
+        .filter_map(|candidate| {
+            entities
+                .get(candidate.parameter.native_ref.as_deref()?)
+                .copied()
+        })
+        .map(|entity| (entity.id.as_str(), entity))
+        .collect::<HashMap<_, _>>();
+    transfer.untransferred_formula_count -= drivers.definitions.len();
+    for (output, definition) in std::mem::take(&mut drivers.definitions) {
+        transfer.unchecked_formula_count += usize::from(!definition.checked);
+        transfer.dropped_reference_count += definition.dropped_references;
+        consumed.extend(
+            definition
+                .records
+                .into_iter()
+                .flatten()
+                .map(|entity| (entity.id.as_str(), entity)),
+        );
+        if let Some(candidate) = candidates.0.get_mut(&output) {
+            candidate.parameter.definition = ParameterDefinition::Expression(definition.expression);
+        }
+    }
+    for rule in rules {
+        consumed.extend(rule.records.map(|entity| (entity.id.as_str(), entity)));
+        rule.assign(&drivers.output_counts, &mut candidates, &mut transfer);
+    }
+    knowledge.tables(&mut candidates, &drivers, &mut transfer)?;
     let object_records = native
         .object_graphs
         .iter()
         .flat_map(|graph| &graph.records)
         .map(|record| (record.id.as_str(), record))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut candidates = BTreeMap::<ParameterId, FormulaParameterCandidate>::new();
-    let mut conflicting_inputs = BTreeSet::<ParameterId>::new();
-    let mut programs = Vec::<FormulaProgramCandidate>::new();
-    let mut formula_definition_counts = HashMap::<ParameterId, usize>::new();
-    for entity in native
-        .entity_records
-        .iter()
-        .filter(|entity| graph_scope.contains(entity.object_graph.as_str()))
-    {
-        let outputs = entity
-            .formula_relation()
-            .and_then(|relation| relation.output_entity.reference.entity())
-            .into_iter()
-            .chain(
-                entity
-                    .relation_program_instance()
-                    .and_then(|instance| instance.output_entity())
-                    .and_then(|output| output.entity()),
-            );
-        for output in outputs {
-            let output_id = neutral_parameter_id(output)?;
-
-            *formula_definition_counts.entry(output_id).or_default() += 1;
-        }
-    }
-    let legacy_scope = if graph_scope.is_unscoped() {
-        LegacyModelingScope::Unbounded
-    } else {
-        native
-            .object_graphs
-            .iter()
-            .find(|graph| graph_scope.contains(graph.id.as_str()))
-            .and_then(|graph| graph.outer_container.as_ref())
-            .map_or(
-                LegacyModelingScope::Unresolved,
-                LegacyModelingScope::Container,
-            )
-    };
-    let legacy_transfer = collect_legacy_parameters(ctx, native, &mut candidates, legacy_scope)?;
-    let mut relation_program_parameters =
-        BTreeMap::<ParameterId, Option<(Parameter, FormulaParameterType)>>::new();
-    for program_entity in native
-        .entity_records
-        .iter()
-        .filter(|entity| graph_scope.contains(entity.object_graph.as_str()))
-    {
-        let Some(inputs) = program_entity
-            .relation_program_instance()
-            .and_then(|instance| instance.inputs.as_ref())
-        else {
-            continue;
-        };
-        for input in inputs {
-            let Some(entity) = input
-                .entity
-                .entity()
-                .and_then(|entity| entities.get(entity))
-            else {
-                continue;
-            };
-            let Some(candidate) = typed_entity_parameter_candidate_for_source(
-                ctx,
-                entity,
-                input.value_type.as_str(),
-            )?
-            else {
-                continue;
-            };
-            if let Some(existing) = relation_program_parameters.get_mut(&candidate.parameter.id) {
-                if existing.as_ref().is_some_and(|input| {
-                    input.1 != candidate.parameter_type || input.0 != candidate.parameter
-                }) {
-                    *existing = None;
-                }
-            } else {
-                let id = candidate.parameter.id.clone();
-                let parameter = candidate.parameter.clone();
-                relation_program_parameters.insert(id, Some((parameter, candidate.parameter_type)));
-            }
-            match candidates.get(&candidate.parameter.id) {
-                Some(existing) if !formula_parameter_candidates_agree(existing, &candidate) => {
-                    conflicting_inputs.insert(candidate.parameter.id);
-                }
-                Some(_) => {}
-                None => {
-                    let id = candidate.parameter.id.clone();
-                    candidates.insert(id, candidate);
-                }
-            }
-        }
-    }
-
-    let mut formula_parses = ExpressionParses::new();
-    for formula_entity in native
-        .entity_records
-        .iter()
-        .filter(|entity| graph_scope.contains(entity.object_graph.as_str()))
-    {
-        let Some(formula) = formula_entity.formula_relation() else {
-            continue;
-        };
-        let Some(expression_entity) = formula
-            .expression_entity
-            .reference
-            .entity()
-            .and_then(|expression| entities.get(expression))
-        else {
-            continue;
-        };
-        let Some(expression) = expression_entity.relation_expression() else {
-            continue;
-        };
-        let Some(signature) = expression.signature() else {
-            continue;
-        };
-        let mut transferred = Vec::new();
-        let mut dependencies = Vec::new();
-        let mut used_inputs = BTreeSet::new();
-        let mut expression_bindings = BTreeMap::new();
-        // Unset and literal inputs leave the formula unevaluated. Keep a
-        // separate typed binding set so its defining expression can still be
-        // retained after syntax and type validation.
-        let mut type_bindings = BTreeMap::new();
-        let mut all_inputs_complete = true;
-        let mut all_inputs_typed = true;
-        let input_index = crate::native::RelationInputIndex::new(&signature.inputs);
-        let mut dependency_ids = HashSet::new();
-        for dependency in &formula.parameter_dependencies {
-            let Some(input) = input_index
-                .matches(dependency)
-                .min()
-                .map(|index| &signature.inputs[index])
-            else {
-                all_inputs_complete = false;
-                all_inputs_typed = false;
-                continue;
-            };
-            let [parameter] = dependency.candidates.as_slice() else {
-                all_inputs_complete = false;
-                all_inputs_typed = false;
-                continue;
-            };
-            let Some(entity) = parameter
-                .entity()
-                .and_then(|parameter| entities.get(parameter))
-            else {
-                all_inputs_complete = false;
-                all_inputs_typed = false;
-                continue;
-            };
-            let Some(candidate) =
-                typed_entity_parameter_candidate_for_source(ctx, entity, &input.input_type)?
-            else {
-                all_inputs_complete = false;
-                all_inputs_typed = false;
-                continue;
-            };
-            used_inputs.insert(input.parameter.as_str());
-            if !dependency_ids.insert(candidate.parameter.id.clone()) {
-                continue;
-            }
-            let id = candidate.parameter.id.clone();
-            dependencies.push(id);
-            let type_value = static_formula_value(candidate.parameter_type);
-            type_bindings.insert(input.parameter.as_str(), type_value);
-            match candidate
-                .parameter
-                .value
-                .as_ref()
-                .filter(|_| !candidate.literal)
-            {
-                None => {
-                    all_inputs_complete = false;
-                }
-                Some(value) => {
-                    expression_bindings.insert(
-                        input.parameter.as_str(),
-                        EvaluatedFormulaValue::from_known_parameter_value(value),
-                    );
-                }
-            }
-            transferred.push(candidate);
-        }
-        let formula_complete = all_inputs_complete
-            && used_inputs.len() == signature.inputs.len()
-            && dependencies.len() == signature.inputs.len();
-        let formula_type_complete = all_inputs_typed
-            && used_inputs.len() == signature.inputs.len()
-            && dependencies.len() == signature.inputs.len();
-        let parse = formula_parses.get_or_parse(
-            expression_entity.id.as_str(),
-            formula.parameter_dependencies.as_slice(),
-            || {
-                let type_checked = (if formula_type_complete {
-                    evaluate_formula_expression_with_mode(
-                        &expression.expression.value,
-                        &type_bindings,
-                        false,
-                    )
-                } else {
-                    None
-                })
-                .filter(|value| {
-                    canonical_parameter_type(&signature.result_type)
-                        .is_some_and(|source_type| value.satisfies_source_type(source_type))
-                });
-                let evaluated = (if formula_complete {
-                    evaluate_formula_expression(&expression.expression.value, &expression_bindings)
-                } else {
-                    None
-                })
-                .filter(|value| {
-                    canonical_parameter_type(&signature.result_type)
-                        .is_some_and(|source_type| value.satisfies_source_type(source_type))
-                });
-                Ok(ExpressionParse {
-                    type_checked,
-                    evaluated,
-                })
-            },
-        )?;
-        let evaluated_expression = parse.evaluated.as_ref();
-        let transferable_expression = if formula_complete {
-            evaluated_expression
-        } else {
-            parse.type_checked.as_ref()
-        };
-        let input_parameters = transferred
-            .iter()
-            .map(|candidate| -> Result<_, cadmpeg_core::CodecError> {
-                Ok((candidate.parameter.clone(), candidate.parameter_type))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(output) = formula
-            .output_entity
-            .reference
-            .entity()
-            .filter(|_| transferable_expression.is_some())
-            .and_then(|id| entities.get(id))
-        {
-            if let Some(output_value) = output.parameter_value() {
-                let output_id = neutral_parameter_id(&output.id)?;
-                if !dependencies.contains(&output_id) {
-                    if let Some((parameter_type, value)) =
-                        typed_parameter_evaluation(&signature.result_type, &output_value.evaluation)
-                    {
-                        let accepted = match &value {
-                            TypedParameterEvaluation::Unset
-                            | TypedParameterEvaluation::Literal(_) => {
-                                transferable_expression.is_some()
-                            }
-                            TypedParameterEvaluation::Value(value) => {
-                                if let Some(evaluated) = evaluated_expression {
-                                    evaluated.agrees_with(&TypedParameterEvaluation::Value(
-                                        (value).clone(),
-                                    ))
-                                } else {
-                                    false
-                                }
-                            }
-                        };
-                        if accepted {
-                            let relation_entity = formula_entity.id.clone();
-                            let expression_entity_id = expression_entity.id.clone();
-                            let program_output = output_id.clone();
-                            let program_inputs = dependencies.clone();
-                            programs.push(FormulaProgramCandidate {
-                                relation_entity,
-                                expression_entity: expression_entity_id,
-                                output: program_output,
-                                inputs: program_inputs,
-                                input_parameters,
-                            });
-                            ctx.charge_entities(1, "admit CATIA formula candidate")?;
-                            let output_dependencies = distinct_dependencies(dependencies);
-                            let output_name = output_value.name.value.clone();
-                            ctx.retain_bytes(
-                                cadmpeg_core::decode::u64_from_index(
-                                    expression.expression.value.len(),
-                                ),
-                                FORMULA_OUTPUT_EXPRESSION_OPERATION,
-                            )?;
-                            let output_expression = expression.expression.value.clone();
-                            let output_native_ref = output.id.clone();
-                            let (published_value, output_literal) =
-                                published_output_value(value, evaluated_expression);
-                            transferred.push(FormulaParameterCandidate {
-                                literal: false,
-                                literal_value: output_literal,
-                                parameter: Parameter {
-                                    id: output_id,
-                                    ordinal: 0,
-                                    name: output_name,
-                                    expression: output_expression,
-                                    value: published_value,
-                                    dependencies: output_dependencies,
-                                    properties: parameter_properties(
-                                        parameter_type.as_str(),
-                                        Some(output_value.binding.value.as_str()),
-                                    )?,
-                                    native_ref: Some(output_native_ref),
-                                },
-                                parameter_type,
-                                role: FormulaParameterRole::FormulaOutput { fallback: None },
-                                source_order: output.byte_offset,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        for candidate in transferred {
-            merge_formula_parameter_candidate(&mut candidates, &mut conflicting_inputs, candidate);
-        }
-    }
-
-    let mut program_parses = ExpressionParses::new();
-    for relation_entity in native
-        .entity_records
-        .iter()
-        .filter(|entity| graph_scope.contains(entity.object_graph.as_str()))
-    {
-        let Some(instance) = relation_entity.relation_program_instance() else {
-            continue;
-        };
-        let Some(output_entity) = instance
-            .output_entity()
-            .and_then(|output| output.entity())
-            .and_then(|output| entities.get(output))
-        else {
-            continue;
-        };
-        let Some(expression_entity) = instance
-            .relation_expression
-            .as_deref()
-            .and_then(|expression| entities.get(expression))
-        else {
-            continue;
-        };
-        let Some(inputs) = instance.inputs.as_ref() else {
-            continue;
-        };
-        let Some((program, candidate)) = relation_program_output_candidate(
-            ctx,
-            relation_entity,
-            expression_entity,
-            output_entity,
-            inputs,
-            &entities,
-            &mut program_parses,
-        )?
-        else {
-            continue;
-        };
-        programs.push(program);
-        merge_formula_parameter_candidate(&mut candidates, &mut conflicting_inputs, candidate);
-    }
-
-    for id in &conflicting_inputs {
-        match candidates.get_mut(id) {
-            Some(candidate) if candidate.role.is_formula_output() => {
-                if let FormulaParameterRole::FormulaOutput { fallback } = &mut candidate.role {
-                    *fallback = None;
-                }
-            }
-            Some(_) => {
-                candidates.remove(id);
-            }
-            None => {}
-        }
-    }
-    candidates.retain(|id, candidate| {
-        match (
-            candidate.role.is_formula_output(),
-            formula_definition_counts.get(id),
-        ) {
-            (true, Some(count)) if *count != 1 => demote_formula_output(candidate),
-            (true, Some(_)) => true,
-            (false, _) | (true, None) => true,
-        }
-    });
-    let invalid_outputs = programs
-        .iter()
-        .filter(|program| {
-            program.input_parameters.iter().any(|input| {
-                !candidates.get(&input.0.id).is_some_and(|candidate| {
-                    formula_parameter_candidate_accepts_input(candidate, input)
-                })
-            })
-        })
-        .map(|program| &program.output)
-        .collect::<std::collections::HashSet<_>>();
-    for output in invalid_outputs {
-        let Some(candidate) = candidates.get_mut(output) else {
-            continue;
-        };
-        if !candidate.role.is_formula_output() {
-            continue;
-        }
-        if !demote_formula_output(candidate) {
-            candidates.remove(output);
-        }
-    }
-    loop {
-        let invalid = candidates
-            .iter()
-            .filter(|(_, parameter)| {
-                parameter
-                    .parameter
-                    .dependencies
-                    .iter()
-                    .any(|dependency| !candidates.contains_key(dependency))
-            })
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        if invalid.is_empty() {
-            break;
-        }
-        for id in invalid {
-            candidates.remove(&id);
-        }
-    }
-    let mut derivable = BTreeSet::new();
-    loop {
-        let previous_len = derivable.len();
-        for (id, candidate) in &candidates {
-            if candidate
-                .parameter
-                .dependencies
-                .iter()
-                .all(|dependency| derivable.contains(dependency))
-                && !derivable.contains(id)
-            {
-                let id = id.clone();
-                derivable.insert(id);
-            }
-        }
-        if derivable.len() == previous_len {
-            break;
-        }
-    }
-    candidates.retain(|id, _| derivable.contains(id));
-    let relation_program_parameter_count = relation_program_parameters
-        .iter()
-        .filter(|(id, input)| {
-            input.as_ref().is_some_and(|input| {
-                candidates.get(*id).is_some_and(|candidate| {
-                    formula_parameter_candidate_accepts_input(candidate, input)
-                })
-            })
-        })
-        .count();
-    let mut consumed_entity_records = candidates
-        .values()
-        .filter_map(|candidate| candidate.parameter.native_ref.as_deref())
-        .map(str::to_owned)
-        .collect::<std::collections::HashSet<String>>();
-    for program in programs {
-        if candidates
-            .get(&program.output)
-            .is_some_and(|candidate| candidate.role.is_formula_output())
-            && program
-                .inputs
-                .iter()
-                .all(|input| candidates.contains_key(input))
-        {
-            consumed_entity_records.insert(program.relation_entity);
-            consumed_entity_records.insert(program.expression_entity);
-        }
-    }
-    let consumed_object_records = consumed_entity_records
-        .iter()
+        .collect::<HashMap<_, _>>();
+    transfer.consumed_object_records = consumed
+        .into_values()
         .filter_map(|entity| {
-            let entity = entities.get(entity.as_str())?;
             let object = object_records.get(entity.object_record.as_str())?;
-            (entity.formula_relation().is_some()
+            (drivers.relations.contains(entity.id.as_str())
                 || object.subtype() == crate::object_graph::PayloadSubtype::Empty
                     && object.references.is_empty())
-            .then_some(object.id.as_str())
+            .then(|| object.id.clone())
         })
-        .map(str::to_owned)
-        .collect::<std::collections::HashSet<String>>();
-    let transferred = candidates.len();
-    let mut parameters = candidates.into_values().collect::<Vec<_>>();
-    parameters.sort_by_key(|left| left.source_order);
-    for (ordinal, candidate) in parameters.iter_mut().enumerate() {
-        let Some(ordinal) = u32::try_from(ordinal).ok() else {
-            return Ok(FormulaTransfer::default());
-        };
-        candidate.parameter.ordinal = ordinal;
-    }
-    let definition_chain_parameter_count = parameters
-        .iter()
-        .filter(|candidate| {
-            candidate
-                .parameter
-                .native_ref
-                .as_ref()
-                .and_then(|native_ref| entities.get(native_ref.as_str()))
-                .is_some_and(|entity| entity.definition_chain_value().is_some())
-        })
-        .count();
-    let transferred_native_refs = parameters
-        .iter()
-        .filter_map(|candidate| candidate.parameter.native_ref.as_deref())
-        .collect::<HashSet<_>>();
-    let native_only_definition_chain_count = native
-        .entity_records
-        .iter()
-        .filter(|entity| {
-            graph_scope.contains(entity.object_graph.as_str())
-                && !transferred_native_refs.contains(entity.id.as_str())
-                && entity
-                    .definition_chain_value()
-                    .is_some_and(|chain| definition_chain_typed_value(chain).is_some())
-        })
-        .count();
-    let literal_value_count = parameters
-        .iter()
-        .filter(|candidate| candidate.literal_value == Some(true))
-        .count();
-    let contradicted_literal_count = parameters
-        .iter()
-        .filter(|candidate| candidate.literal_value == Some(false))
-        .count();
-    let mut admitted = parameters
-        .into_iter()
-        .map(|candidate| candidate.parameter)
-        .collect::<Vec<_>>();
-    parameter_names::normalize(&mut admitted)?;
-    let typed_parameter_count = transferred
-        .checked_sub(legacy_transfer.parameters)
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("CATIA formula transfer count is inconsistent")
+        .collect();
+    transfer.legacy = legacy;
+    let mut admitted = candidates.0.into_values().collect::<Vec<_>>();
+    admitted.sort_by_key(|candidate| candidate.source_order);
+    for (ordinal, mut candidate) in admitted.into_iter().enumerate() {
+        candidate.parameter.ordinal = u32::try_from(ordinal).map_err(|_| {
+            CodecError::malformed("CATIA parameter ordinal exceeds its local bound")
         })?;
-    Ok(FormulaTransfer {
-        typed_parameter_count,
-        definition_chain_parameter_count,
-        native_only_definition_chain_count,
-        relation_program_parameter_count,
-        legacy_parameter_count: legacy_transfer.parameters,
-        legacy_selector_parameter_count: legacy_transfer.selector_parameters,
-        legacy_formula_count: legacy_transfer.formulas,
-        literal_value_count,
-        contradicted_literal_count,
-        consumed_object_records,
-        parameters: admitted,
-    })
-}
-
-fn definition_chain_typed_value(
-    chain: &crate::native::CatiaDefinitionChainValue,
-) -> Option<(
-    FormulaParameterType,
-    TypedParameterEvaluation,
-    Option<u64>,
-    Option<u32>,
-)> {
-    if chain.selector.value.is_empty() {
-        return None;
+        transfer.typed_parameter_count += usize::from(candidate.from_entity);
+        transfer.unread_value_count +=
+            usize::from(candidate.from_entity && candidate.parameter.value.is_none());
+        transfer.assumed_unit_count += usize::from(candidate.value_type.assumes_unit());
+        transfer.native_quantity_count +=
+            usize::from(matches!(candidate.parameter.kind, ValueKind::Native(_)));
+        transfer.domain_count += usize::from(candidate.bounded);
+        transfer.external_parameter_count += usize::from(candidate.external);
+        transfer.parameters.push(candidate.parameter);
     }
-    match &chain.value {
-        crate::native::CatiaEntitySuffixSchemaValue::Evaluation {
-            opcode_offset,
-            evaluation,
-        } => {
-            let (parameter_type, evaluation) =
-                typed_parameter_evaluation(&chain.role.value, evaluation)?;
-            Some((parameter_type, evaluation, Some(*opcode_offset), None))
-        }
-        crate::native::CatiaEntitySuffixSchemaValue::Atom { value }
-            if canonical_parameter_type(&chain.role.value)
-                == Some(FormulaParameterType::Boolean) =>
-        {
-            let boolean = match value {
-                0 => false,
-                1 => true,
-                _ => return None,
-            };
-            Some((
-                FormulaParameterType::Boolean,
-                TypedParameterEvaluation::Value(ParameterValue::Boolean(boolean)),
-                None,
-                Some(*value),
-            ))
-        }
-        _ => None,
-    }
-}
-
-fn definition_chain_parameter_candidate(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    entity: &crate::native::entity_record::CatiaEntityRecord,
-    chain: &crate::native::CatiaDefinitionChainValue,
-) -> Result<Option<FormulaParameterCandidate>, cadmpeg_core::CodecError> {
-    let Some((parameter_type, evaluation, evaluation_opcode_offset, atom_value)) =
-        definition_chain_typed_value(chain)
-    else {
-        return Ok(None);
-    };
-    let id = match neutral_parameter_id(&entity.id) {
-        Ok(id) => id,
-        Err(cadmpeg_core::CodecError::Malformed(_)) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    ctx.charge_entities(1, "admit CATIA formula candidate")?;
-    let literal = matches!(evaluation, TypedParameterEvaluation::Literal(_));
-    let (expression, value) = match evaluation {
-        TypedParameterEvaluation::Unset => (String::new(), None),
-        TypedParameterEvaluation::Value(value) | TypedParameterEvaluation::Literal(value) => {
-            let expression = parameter_expression(&value);
-            (expression, Some(value))
-        }
-    };
-    let mut properties = parameter_properties(parameter_type.as_str(), None)?;
-    crate::resource::source_attribute(
-        &mut properties,
-        format_args!("catia_definition_selector_entry"),
-        format_args!("{}", chain.selector.entry),
-    )?;
-    crate::resource::source_attribute(
-        &mut properties,
-        format_args!("catia_definition_selector_ordinal"),
-        format_args!("{}", chain.selector.ordinal),
-    )?;
-    crate::resource::source_attribute(
-        &mut properties,
-        format_args!("catia_definition_selector_offset"),
-        format_args!("{}", chain.selector.offset),
-    )?;
-    crate::resource::source_attribute(
-        &mut properties,
-        format_args!("catia_definition_role_entry"),
-        format_args!("{}", chain.role.entry),
-    )?;
-    crate::resource::source_attribute(
-        &mut properties,
-        format_args!("catia_definition_role_ordinal"),
-        format_args!("{}", chain.role.ordinal),
-    )?;
-    crate::resource::source_attribute(
-        &mut properties,
-        format_args!("catia_definition_role_offset"),
-        format_args!("{}", chain.role.offset),
-    )?;
-    if let Some(opcode_offset) = evaluation_opcode_offset {
-        crate::resource::source_attribute(
-            &mut properties,
-            format_args!("catia_definition_evaluation_opcode_offset"),
-            format_args!("{opcode_offset}"),
-        )?;
-    }
-    if let Some(atom_value) = atom_value {
-        crate::resource::source_attribute(
-            &mut properties,
-            format_args!("catia_definition_value_kind"),
-            format_args!("atom"),
-        )?;
-        crate::resource::source_attribute(
-            &mut properties,
-            format_args!("catia_definition_atom_value"),
-            format_args!("{atom_value}"),
-        )?;
-    }
-    Ok(Some(FormulaParameterCandidate {
-        literal,
-        literal_value: literal.then_some(true),
-        parameter: Parameter {
-            id,
-            ordinal: 0,
-            name: String::new(),
-            expression,
-            value,
-            dependencies: Vec::new(),
-            properties,
-            native_ref: Some(entity.id.clone()),
-        },
-        parameter_type,
-        role: FormulaParameterRole::Input,
-        source_order: entity.byte_offset,
-    }))
+    parameter_names::normalize(&mut transfer.parameters)?;
+    Ok(transfer)
 }
 
 #[derive(Default)]
 pub(crate) struct FormulaTransfer {
     pub(crate) typed_parameter_count: usize,
-    pub(crate) definition_chain_parameter_count: usize,
-    pub(crate) native_only_definition_chain_count: usize,
-    pub(crate) relation_program_parameter_count: usize,
-    pub(crate) legacy_parameter_count: usize,
-    pub(crate) legacy_selector_parameter_count: usize,
-    pub(crate) legacy_formula_count: usize,
-    /// Parameters that publish a stored `E7` or `E8` literal as their value.
-    pub(crate) literal_value_count: usize,
-    /// Formula outputs whose stored literal the evaluated expression contradicts.
-    pub(crate) contradicted_literal_count: usize,
+    /// Active formula relations in scope whose output does not carry the
+    /// expression.
+    pub(crate) untransferred_formula_count: usize,
+    /// Active formula relations in scope that read or drive a parameter of
+    /// another document.
+    pub(crate) external_formula_count: usize,
+    /// Active relations in scope, other than formulas and equivalences, that
+    /// name a parameter of another document.
+    pub(crate) external_relation_count: usize,
+    /// The user's values that repeat a parameter of another document.
+    pub(crate) external_parameter_count: usize,
+    /// Formula relations in scope that the document holds inactive.
+    pub(crate) inactive_formula_count: usize,
+    /// Transferred formulas whose stored result no evaluation confirms.
+    pub(crate) unchecked_formula_count: usize,
+    /// Checks in scope whose predicate defines their result.
+    pub(crate) check_count: usize,
+    /// Active rules and laws in scope that state no program.
+    pub(crate) untransferred_rule_count: usize,
+    /// Rules and laws in scope that the document holds inactive.
+    pub(crate) inactive_rule_count: usize,
+    /// Programs with a stored output that no evaluation confirms.
+    pub(crate) unchecked_rule_count: usize,
+    /// Programs that are laws.
+    pub(crate) law_count: usize,
+    pub(crate) reaction_count: usize,
+    pub(crate) rule_base_count: usize,
+    pub(crate) optimization_count: usize,
+    /// Design tables that bind a parameter and state no configuration.
+    pub(crate) unstated_table_count: usize,
+    /// Parameters with a list or a range of permitted values.
+    pub(crate) domain_count: usize,
+    /// Parameters of a quantity without a neutral form.
+    pub(crate) native_quantity_count: usize,
+    /// Parameters of entity records whose stored value has no reading.
+    pub(crate) unread_value_count: usize,
+    /// Non-set members of parameter sets whose record holds no read named value.
+    pub(crate) unread_set_member_count: usize,
+    /// Parameters whose stored number has an assumed unit.
+    pub(crate) assumed_unit_count: usize,
+    /// Resolved parameter references in source expressions dropped because their
+    /// byte offset did not slice cleanly.
+    pub(crate) dropped_reference_count: usize,
+    pub(crate) legacy: LegacyParameterTransfer,
     pub(crate) consumed_object_records: HashSet<String>,
+    /// The expression entities that relations other than formulas select.
+    pub(crate) knowledge_expressions: HashSet<String>,
     /// The admitted parameters, in source order, after their names are made unique.
     pub(crate) parameters: Vec<Parameter>,
+    /// The rules and the laws, in source order.
+    pub(crate) programs: Vec<Program>,
+    /// The table whose rows configure the part.
+    pub(crate) table: Option<Table>,
+}
+
+/// The formula of one output parameter.
+struct Definition<'a> {
+    expression: Expression,
+    inputs: Vec<ParameterId>,
+    /// Its evaluated result is the stored value, or no value is stored.
+    checked: bool,
+    /// Resolved parameter references omitted from source expression tokens.
+    dropped_references: usize,
+    /// The records that state the formula.
+    records: [Option<&'a CatiaEntityRecord>; 3],
+}
+
+/// A parameter and the reading of its record.
+struct Candidate {
+    parameter: Parameter,
+    value_type: ValueType,
+    source_order: u64,
+    /// Its record is an entity record, not a legacy run.
+    from_entity: bool,
+    /// The record states a list or a range of permitted values.
+    bounded: bool,
+    /// The value repeats a parameter of another document.
+    external: bool,
+}
+
+impl Candidate {
+    /// States that the value repeats a parameter of another document.
+    fn mark_external(&mut self) {
+        self.external = true;
+        self.parameter.options.extend(native_flag("external"));
+    }
+}
+
+/// The admitted parameters by identity.
+#[derive(Default)]
+struct Candidates(BTreeMap<ParameterId, Candidate>);
+
+impl Candidates {
+    /// Admits a parameter that holds `stored`.
+    fn admit(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        id: ParameterId,
+        name: &str,
+        (value_type, stored): (ValueType, StoredValue<'_>),
+        (native_ref, source_order, from_entity): (&str, u64, bool),
+    ) -> Result<(), CodecError> {
+        ctx.charge_entities(1, "admit CATIA formula candidate")?;
+        let (expression, value) = match value_type.literal(stored) {
+            Some((literal, value)) => (Expression::Neutral(Neutral(literal)), Some(value)),
+            None => (source_expression(Vec::new(), Vec::new()), None),
+        };
+        self.0.insert(
+            id.clone(),
+            Candidate {
+                parameter: Parameter {
+                    id,
+                    ordinal: 0,
+                    name: name.to_owned(),
+                    kind: value_type.kind(),
+                    value,
+                    definition: ParameterDefinition::Expression(expression),
+                    user: false,
+                    options: NativeOptions::new(),
+                    tolerance: None,
+                    native_ref: Some(native_ref.to_owned()),
+                    feature: None,
+                },
+                value_type,
+                source_order,
+                from_entity,
+                bounded: false,
+                external: false,
+            },
+        );
+        Ok(())
+    }
+
+    /// Admits the named value `named` of `entity`, with the name and the
+    /// permitted values that the properties of its record state.
+    fn named(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        id: &ParameterId,
+        (entity, catalog): (&CatiaEntityRecord, &CatiaCatalog),
+        (named, value_type): (NamedValue<'_>, ValueType),
+    ) -> Result<(), CodecError> {
+        if self.0.contains_key(id) {
+            return Ok(());
+        }
+        let properties = Properties::read(entity, catalog);
+        let name = stated_text(&properties, "name").unwrap_or(named.name);
+        self.admit(
+            ctx,
+            id.clone(),
+            name,
+            (value_type, named.value),
+            (&entity.id, entity.byte_offset, true),
+        )?;
+        if let Some(candidate) = self.0.get_mut(id) {
+            let mut options = domain::options(&properties, value_type);
+            candidate.bounded = !options.is_empty();
+            let tol = domain::tolerance(&properties, value_type);
+            candidate.parameter.tolerance = tol.tolerance;
+            options.extend(tol.option);
+            candidate.parameter.options = options;
+        }
+        Ok(())
+    }
+
+    /// The parameter that `entity` is as a member of a parameter set. A value
+    /// type without a neutral quantity gives a parameter of a native kind,
+    /// which holds the stored number. An admitted parameter keeps its kind,
+    /// its value, and its definition. `None` where the entity holds no named
+    /// value.
+    fn user(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        entity: &CatiaEntityRecord,
+        catalog: &CatiaCatalog,
+    ) -> Result<Option<&mut Candidate>, CodecError> {
+        let Some(named) = named_value(entity, catalog) else {
+            return Ok(None);
+        };
+        let id = neutral_parameter_id(&entity.id)?;
+        if self.0.contains_key(&id) {
+            return Ok(self.0.get_mut(&id));
+        }
+        let known = stated_type(&named);
+        let value_type = known.unwrap_or(ValueType::Real);
+        self.named(ctx, &id, (entity, catalog), (named, value_type))?;
+        if known.is_none() {
+            let kind = NonBlankString::new(format!("catia:{}", named.value_type));
+            if let Some((candidate, kind)) = self.0.get_mut(&id).zip(kind) {
+                let parameter = &mut candidate.parameter;
+                parameter.kind = ValueKind::Native(kind);
+                parameter.value = match named.value {
+                    StoredValue::Real(value) => FiniteReal::new(value).map(ParameterValue::Number),
+                    StoredValue::Integer(value) => Some(ParameterValue::Integer(value.into())),
+                    _ => None,
+                };
+                parameter.definition =
+                    ParameterDefinition::Expression(source_expression(Vec::new(), Vec::new()));
+                if let Some(tolerance) = parameter.tolerance.take() {
+                    parameter
+                        .options
+                        .extend(domain::tolerance_native(tolerance));
+                }
+            }
+        }
+        Ok(self.0.get_mut(&id))
+    }
+
+    /// The operand that `entity` is in a relation that declares it as
+    /// `declared`. A named value is admitted as a parameter. Its record
+    /// states its type, or the declaration where the record names no known
+    /// type. `None` where the record and the declaration state two types.
+    fn operand(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        entity: &CatiaEntityRecord,
+        catalog: &CatiaCatalog,
+        declared: Option<&str>,
+    ) -> Result<Option<Operand>, CodecError> {
+        let declared = declared.and_then(ValueType::of_name);
+        let id = neutral_parameter_id(&entity.id)?;
+        let reference = ParameterRef {
+            target: RefTarget::Parameter(id.clone()),
+            through: None,
+        };
+        if let Some(kind @ ValueKind::Native(_)) = self.0.get(&id).map(|it| &it.parameter.kind) {
+            return Ok(Some(Operand::Parameter(reference, kind.clone())));
+        }
+        let Some((named, value_type)) = named_value(entity, catalog).and_then(|named| {
+            let value_type = stated_type(&named).or(declared)?;
+            Some((named, value_type))
+        }) else {
+            return Ok(Some(Operand::Unread));
+        };
+        self.named(ctx, &id, (entity, catalog), (named, value_type))?;
+        if declared.is_some_and(|declared| declared != value_type) {
+            return Ok(None);
+        }
+        Ok(Some(Operand::Parameter(reference, value_type.kind())))
+    }
+
+    /// The stored value of the parameter `id`.
+    fn stored(&self, id: &ParameterId) -> Option<Value> {
+        let parameter = &self.0.get(id)?.parameter;
+        cache_value(&parameter.kind, parameter.value.as_ref()?)
+    }
+}
+
+/// Admits each value of a restated run in scope whose record stores a name of
+/// its own.
+fn admit_restated_values(
+    ctx: &DecodeContext<'_>,
+    native: &CatiaNative,
+    catalogs: &HashMap<&str, &CatiaCatalog>,
+    graph_scope: &crate::decode::ModelingGraphScope,
+    candidates: &mut Candidates,
+) -> Result<(), CodecError> {
+    let graphs = native
+        .object_graphs
+        .iter()
+        .filter(|graph| graph.legacy_run.is_some() && graph_scope.contains(&graph.id))
+        .map(|graph| graph.id.as_str())
+        .collect::<HashSet<_>>();
+    for entity in &native.entity_records {
+        let graph = entity.object_graph.as_str();
+        let Some(catalog) = catalogs.get(graph).filter(|_| graphs.contains(graph)) else {
+            continue;
+        };
+        if Properties::read(entity, catalog).text(OWN_NAME).is_some() {
+            candidates.operand(ctx, entity, catalog, None)?;
+        }
+    }
+    Ok(())
+}
+
+/// The type that the record of `named` states. A text needs no quantity, so it
+/// is a text under each type name.
+fn stated_type(named: &NamedValue<'_>) -> Option<ValueType> {
+    ValueType::of_name(named.value_type)
+        .or_else(|| matches!(named.value, StoredValue::Text(_)).then_some(ValueType::Text))
+}
+
+/// Admits the user's values of the definitions of `product` by the user's
+/// names.
+fn admit_user_values(
+    ctx: &DecodeContext<'_>,
+    native: &CatiaNative,
+    catalogs: &HashMap<&str, &CatiaCatalog>,
+    product: &Structure,
+    candidates: &mut Candidates,
+) -> Result<(), CodecError> {
+    let values = product
+        .user_values()
+        .map(|value| (value.entity_id, value))
+        .collect::<HashMap<_, _>>();
+    for entity in &native.entity_records {
+        if product.graph() != Some(entity.object_graph.as_str()) {
+            continue;
+        }
+        let stated = values
+            .get(&entity.entity_id)
+            .zip(catalogs.get(entity.object_graph.as_str()));
+        let Some((value, catalog)) = stated else {
+            continue;
+        };
+        if let Some(candidate) = candidates.user(ctx, entity, catalog)? {
+            if value.external {
+                candidate.mark_external();
+            }
+            candidate.parameter.name.clone_from(&value.name);
+            candidate.parameter.user = true;
+        }
+    }
+    Ok(())
+}
+
+/// Charges the expression and the signature of a relation before they are
+/// parsed. Many relations can select one text.
+fn charge_text(
+    ctx: &DecodeContext<'_>,
+    text: &CatiaRelationExpression,
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    let length = text.expression.value.len() + text.type_signature.value.len();
+    ctx.retain_bytes(u64_from_index(length), operation)
+}
+
+fn parameter_target(reference: &ParameterRef) -> Option<&ParameterId> {
+    match &reference.target {
+        RefTarget::Parameter(id) => Some(id),
+        RefTarget::External { .. } => None,
+    }
+}
+
+/// Whether `entity` is a `Boolean` value that is false.
+fn is_false(entity: &CatiaEntityRecord, catalog: &CatiaCatalog) -> bool {
+    named_value(entity, catalog).is_some_and(|named| named.value == StoredValue::Boolean(false))
+}
+
+/// The expression of a relation and its value at the stored inputs.
+struct RelationReading {
+    expression: Expression,
+    /// Parameters that the expression names, without a repeated one.
+    inputs: Vec<ParameterId>,
+    /// `None` where an operand or a function has no value here.
+    result: Option<Value>,
+    /// Resolved parameter references omitted from source expression tokens.
+    dropped_references: usize,
+}
+
+/// The inputs of a relation, and the reading of its expression with them.
+type KnownReading<'a> = (
+    &'a [CatiaRelationParameterDependency],
+    Option<RelationReading>,
+);
+
+/// The readings of the expression entities. Relations that apply one
+/// expression entity to equal inputs share its reading.
+#[derive(Default)]
+struct Readings<'a>(HashMap<&'a str, Vec<KnownReading<'a>>>);
+
+impl<'a> Readings<'a> {
+    fn of(
+        &mut self,
+        expression: &'a CatiaEntityRecord,
+        relation: &'a CatiaFormulaRelation,
+        read: impl FnOnce() -> Option<RelationReading>,
+    ) -> Option<&RelationReading> {
+        let inputs = relation.parameter_dependencies.as_slice();
+        let known = self.0.entry(expression.id.as_str()).or_default();
+        let index = known
+            .iter()
+            .position(|(other, _)| *other == inputs)
+            .unwrap_or_else(|| {
+                known.push((inputs, read()));
+                known.len() - 1
+            });
+        known.get(index)?.1.as_ref()
+    }
+}
+
+/// Reads the text of `relation` with its `inputs` as operands, as a value of
+/// the kind `result`. `None` where a symbol names no operand, or as
+/// [`read_text`].
+fn read_relation(
+    text: &CatiaRelationExpression,
+    relation: &CatiaFormulaRelation,
+    inputs: &[Option<Operand>],
+    result: &ValueKind,
+    candidates: &Candidates,
+) -> Option<RelationReading> {
+    let dependencies = &relation.parameter_dependencies;
+    let symbols = dependencies
+        .iter()
+        .map(|dependency| {
+            let index = relation_symbol_input(&dependency.symbol)?;
+            let operand = inputs.get(index)?.as_ref()?;
+            Some((dependency.symbol.as_str(), operand))
+        })
+        .collect::<Option<HashMap<_, _>>>()?;
+    let occurrences = dependencies
+        .iter()
+        .map(|dependency| (dependency.source_offset, dependency.symbol.clone()))
+        .collect::<Vec<_>>();
+    let text = text.expression.value.as_str();
+    read_text(text, &occurrences, &symbols, result, candidates)
+}
+
+/// Reads `text` as a value of the kind `result`. `occurrences` holds each
+/// symbol of the text and its byte offset. `None` where the text has no
+/// reading, or the evaluation fails at the stored inputs.
+fn read_text(
+    text: &str,
+    occurrences: &[(u64, String)],
+    symbols: &HashMap<&str, &Operand>,
+    result: &ValueKind,
+    candidates: &Candidates,
+) -> Option<RelationReading> {
+    let mut read = Vec::new();
+    let mut known = HashSet::new();
+    for (_, symbol) in occurrences {
+        if let Some(Operand::Parameter(reference, _)) = symbols.get(symbol.as_str()) {
+            let id = parameter_target(reference)?;
+            if known.insert(id) {
+                read.push(id.clone());
+            }
+        }
+    }
+    let (neutral, value) = match expression::read(text, symbols, result)? {
+        Reading::Opaque => (None, None),
+        Reading::Tree { tree, exact } => {
+            let stored =
+                &mut |reference: &ParameterRef| candidates.stored(parameter_target(reference)?);
+            let value = match evaluate(&tree, stored) {
+                Ok(value) => Some(value),
+                Err(EvalError::Unbound(_)) => None,
+                Err(_) => return None,
+            };
+            (exact.then_some(tree), value)
+        }
+    };
+    let (expression, dropped_references) = match neutral {
+        Some(tree) => (Expression::Neutral(Neutral(tree)), 0),
+        None => source_text(text, occurrences, symbols),
+    };
+    Some(RelationReading {
+        expression,
+        inputs: read,
+        result: value,
+        dropped_references,
+    })
+}
+
+fn source_expression(
+    tokens: Vec<ExpressionToken<ParameterRef>>,
+    unplaced: Vec<ParameterRef>,
+) -> Expression {
+    Expression::Source {
+        dialect: ExpressionDialect::Catia,
+        tokens,
+        unplaced,
+    }
+}
+
+/// The text with each symbol of a parameter as a reference. A `Source`
+/// expression holds a text token, so a text that is one symbol stays text and
+/// states its reference unplaced.
+fn source_text(
+    text: &str,
+    occurrences: &[(u64, String)],
+    symbols: &HashMap<&str, &Operand>,
+) -> (Expression, usize) {
+    let (tokens, dropped) = reference_tokens(text, occurrences, symbols);
+    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
+        let unplaced = vec![reference.clone()];
+        return (
+            source_expression(vec![ExpressionToken::Text(text.to_owned())], unplaced),
+            dropped,
+        );
+    }
+    (source_expression(tokens, Vec::new()), dropped)
+}
+
+/// `text` as tokens, with each symbol of a parameter as a reference, and the
+/// count of resolved parameter references omitted because their byte offset
+/// did not slice cleanly.
+fn reference_tokens(
+    text: &str,
+    occurrences: &[(u64, String)],
+    symbols: &HashMap<&str, &Operand>,
+) -> (Vec<ExpressionToken<ParameterRef>>, usize) {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    let mut dropped = 0;
+    for (offset, symbol) in occurrences {
+        let Some(Operand::Parameter(reference, _)) = symbols.get(symbol.as_str()) else {
+            continue;
+        };
+        let Some(before) = usize::try_from(*offset)
+            .ok()
+            .and_then(|start| text.get(at..start))
+        else {
+            dropped += 1;
+            continue;
+        };
+        if !before.is_empty() {
+            tokens.push(ExpressionToken::Text(before.to_owned()));
+        }
+        tokens.push(ExpressionToken::Reference(reference.clone()));
+        at += before.len() + symbol.len();
+    }
+    if let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
+        tokens.push(ExpressionToken::Text(rest.to_owned()));
+    }
+    (tokens, dropped)
+}
+
+/// The native option `catia:<name>`.
+fn native_option(name: &str, value: NativeOption) -> Option<(CodecName, NativeOption)> {
+    Some((
+        CodecName::new(&cadmpeg_ir::codec_id!("catia"), name)?,
+        value,
+    ))
+}
+
+fn text_value(text: &str) -> Option<NativeOption> {
+    match NonBlankString::new(text.to_owned()) {
+        Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
+        None => BlankText::new(text.to_owned()).map(NativeOption::Blank),
+    }
+}
+
+fn native_text(name: &str, text: &str) -> Option<(CodecName, NativeOption)> {
+    native_option(name, text_value(text)?)
+}
+
+fn native_integer(name: &str, value: i32) -> Option<(CodecName, NativeOption)> {
+    native_option(
+        name,
+        NativeOption::Integer(Dimension::Literal(value.into())),
+    )
+}
+
+fn native_flag(name: &str) -> Option<(CodecName, NativeOption)> {
+    native_option(name, NativeOption::Bool(Dimension::Literal(true)))
+}
+
+/// Whether two numbers are one stored value.
+fn agree_numbers(stored: f64, value: f64) -> bool {
+    let difference = (stored - value).abs();
+    difference <= RESULT_RELATIVE_TOLERANCE * stored.abs().max(value.abs())
+        || difference <= RESULT_ZERO_TOLERANCE
+}
+
+fn agree(stored: &Value, result: &Value) -> bool {
+    match (stored, result) {
+        (
+            Value::Number {
+                value: stored,
+                quantity: declared,
+            },
+            Value::Number { value, quantity },
+        ) => declared == quantity && agree_numbers(stored.get(), value.get()),
+        (stored, result) => stored == result,
+    }
+}
+
+/// The outputs that depend on themselves, and those that read one of them.
+fn cyclic(definitions: &BTreeMap<ParameterId, Definition<'_>>) -> Vec<ParameterId> {
+    let mut open = HashMap::new();
+    let mut readers = HashMap::<&ParameterId, Vec<&ParameterId>>::new();
+    let mut settled = Vec::new();
+    for (output, definition) in definitions {
+        let mut driven = 0_usize;
+        for input in &definition.inputs {
+            if definitions.contains_key(input) {
+                readers.entry(input).or_default().push(output);
+                driven += 1;
+            }
+        }
+        if driven == 0 {
+            settled.push(output);
+        } else {
+            open.insert(output, driven);
+        }
+    }
+    while let Some(output) = settled.pop() {
+        for reader in readers.remove(output).into_iter().flatten() {
+            let Some(driven) = open.get_mut(reader) else {
+                continue;
+            };
+            *driven -= 1;
+            if *driven == 0 {
+                open.remove(reader);
+                settled.push(reader);
+            }
+        }
+    }
+    open.into_keys().cloned().collect()
 }
 
 #[derive(Default)]
-struct LegacyParameterTransfer {
-    parameters: usize,
-    selector_parameters: usize,
-    formulas: usize,
+pub(crate) struct LegacyParameterTransfer {
+    pub(crate) parameters: usize,
+    /// Legacy values whose role or type states no known quantity.
+    pub(crate) unitless: usize,
+    /// Legacy values that no text states: an inline value without a role, or a
+    /// typed value without a name, identity, or reading.
+    pub(crate) unnamed: usize,
+    /// Legacy inline values whose stored real number is not finite.
+    pub(crate) unread: usize,
 }
 
 #[derive(Clone, Copy)]
 enum LegacyModelingScope<'a> {
     Unbounded,
+    /// The containers of a part and of its product.
     Unresolved,
     Container(&'a crate::native::CatiaOuterContainerBinding),
 }
 
-fn legacy_parameter_id(key: &str) -> Result<ParameterId, cadmpeg_core::CodecError> {
-    let text = format!("catia:legacy:parameter#{key}");
-    ParameterId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
+impl<'a> LegacyModelingScope<'a> {
+    fn of(native: &'a CatiaNative, graph_scope: &crate::decode::ModelingGraphScope) -> Self {
+        if graph_scope.is_unscoped() {
+            return Self::Unbounded;
+        }
+        native
+            .object_graphs
+            .iter()
+            .find(|graph| graph_scope.contains(graph.id.as_str()))
+            .filter(|graph| graph.legacy_run.is_none())
+            .and_then(|graph| graph.outer_container.as_ref())
+            .map_or(Self::Unresolved, Self::Container)
+    }
 }
 
-fn insert_legacy_parameter(
-    candidates: &mut BTreeMap<ParameterId, FormulaParameterCandidate>,
-    by_entity: &mut HashMap<u32, Vec<ParameterId>>,
-    by_name: &mut HashMap<String, Vec<ParameterId>>,
-    (entity_id, name): (u32, &str),
-    id: ParameterId,
-    candidate: FormulaParameterCandidate,
-) {
-    let entity_member = id.clone();
-    let name_member = id.clone();
-    candidates.insert(id, candidate);
+/// A final role segment `Diameter`, `CBDiameter`, or `Radius` is millimetres.
+/// Other roles carry the stored real without a unit.
+fn inline_value_type(name: &str) -> ValueType {
+    match name.rsplit('_').next().unwrap_or(name) {
+        "Diameter" | "CBDiameter" | "Radius" => ValueType::Length,
+        _ => ValueType::Real,
+    }
+}
 
-    let entity_members = by_entity.entry(entity_id).or_default();
-    entity_members.push(entity_member);
-    let name_key = name.to_owned();
+/// `CATPrtCont` or `CATProdCont` still holds values when no modeling graph
+/// resolves, and when a legacy run is the design of the part.
+fn unresolved_document_run(
+    run: &CatiaLegacyEntityRun,
+    modeling_scope: LegacyModelingScope<'_>,
+) -> bool {
+    if !matches!(modeling_scope, LegacyModelingScope::Unresolved) {
+        return false;
+    }
+    run.outer_container.as_ref().is_some_and(|container| {
+        matches!(container.class_name.as_str(), "CATPrtCont" | "CATProdCont")
+    })
+}
 
-    let name_members = by_name.entry(name_key).or_default();
-    name_members.push(name_member);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegacyReading {
+    Stated,
+    /// The stored number of an unknown quantity or enumeration.
+    Unitless,
+}
+
+/// The type and the value of a legacy named value. A real of an unknown quantity
+/// is a `Real`, and the number of an enumeration value is an `Integer`.
+fn legacy_typed_value(
+    typed: &CatiaLegacyTypedValue,
+) -> Option<(ValueType, StoredValue<'_>, LegacyReading)> {
+    let type_name = typed.type_name.as_deref();
+    Some(match &typed.value {
+        Some(CatiaLegacyValue::Real { bits }) => {
+            let (value_type, reading) = match (typed.kind, type_name) {
+                (design_records::QUANTITY, Some("LENGTH")) => {
+                    (ValueType::Length, LegacyReading::Stated)
+                }
+                (design_records::QUANTITY, Some("ANGLE")) => {
+                    (ValueType::Angle, LegacyReading::Stated)
+                }
+                (design_records::PLAIN_REAL, _) => (ValueType::Real, LegacyReading::Stated),
+                _ => (ValueType::Real, LegacyReading::Unitless),
+            };
+            let stored = StoredValue::Real(f64::from_bits(*bits));
+            (value_type, stored, reading)
+        }
+        Some(CatiaLegacyValue::Integer { value }) => {
+            let stored = StoredValue::Integer(*value);
+            match (typed.kind, type_name, value) {
+                (design_records::PLAIN_INTEGER, ..) => {
+                    (ValueType::Integer, stored, LegacyReading::Stated)
+                }
+                (_, Some("Boolean"), 1 | 2) => (
+                    ValueType::Boolean,
+                    StoredValue::Boolean(*value == 2),
+                    LegacyReading::Stated,
+                ),
+                _ => (ValueType::Integer, stored, LegacyReading::Unitless),
+            }
+        }
+        Some(CatiaLegacyValue::Text { value }) => (
+            ValueType::Text,
+            StoredValue::Text(value),
+            LegacyReading::Stated,
+        ),
+        None if typed.kind == design_records::STRING => {
+            (ValueType::Text, StoredValue::Unread, LegacyReading::Stated)
+        }
+        Some(CatiaLegacyValue::Entry { .. }) | None => return None,
+    })
+}
+
+/// Admits the inline values of `run`, and its named typed values where no
+/// graph restates it. The feature of a record with an inline value has the key
+/// of its entity in the graph at `restated`.
+fn admit_legacy_run(
+    ctx: &DecodeContext<'_>,
+    candidates: &mut Candidates,
+    transfer: &mut LegacyParameterTransfer,
+    run: &CatiaLegacyEntityRun,
+    restated: Option<u64>,
+) -> Result<(), CodecError> {
+    let mut admit = |key: String, name: &str, value: (ValueType, StoredValue<'_>), at: u64| {
+        let id = ParameterId::mint(format!("catia:legacy:parameter#{key}"))
+            .map_err(CodecError::malformed)?;
+        candidates.admit(ctx, id.clone(), name, value, (&run.id, at, false))?;
+        Ok::<_, CodecError>(id)
+    };
+    let typed_values = run.typed_values.iter().filter(|_| restated.is_none());
+    for typed in typed_values {
+        let Some(name) = &typed.name else {
+            transfer.unnamed += 1;
+            continue;
+        };
+        let record = run
+            .identities
+            .binary_search_by_key(&typed.entity_id, |identity| identity.entity_id)
+            .ok()
+            .and_then(|index| run.identities.get(index));
+        let Some(record) = record else {
+            transfer.unnamed += 1;
+            continue;
+        };
+        let Some((value_type, stored, reading)) = legacy_typed_value(typed) else {
+            transfer.unnamed += 1;
+            continue;
+        };
+        admit(
+            format!("value-{:016}", record.byte_offset),
+            name,
+            (value_type, stored),
+            typed.byte_offset,
+        )?;
+        transfer.parameters += 1;
+        transfer.unitless += usize::from(reading == LegacyReading::Unitless);
+    }
+    let mut inline = Vec::new();
+    for field in &run.fields {
+        let Some(CatiaLegacyValue::Real { bits }) = field.value else {
+            continue;
+        };
+        let Some(role) = &field.role else {
+            transfer.unnamed += 1;
+            continue;
+        };
+        let value = f64::from_bits(bits);
+        if !value.is_finite() {
+            transfer.unread += 1;
+            continue;
+        }
+        let value_type = inline_value_type(role);
+        let id = admit(
+            format!("inline-{:016}", field.value_byte_offset),
+            role,
+            (value_type, StoredValue::Real(value)),
+            field.value_byte_offset,
+        )?;
+        if let Some(graph) = restated {
+            inline.push((id, member_feature_id(graph, field.entity_id)?));
+        }
+        transfer.parameters += 1;
+        transfer.unitless += usize::from(value_type == ValueType::Real);
+    }
+    for (id, feature) in inline {
+        if let Some(candidate) = candidates.0.get_mut(&id) {
+            candidate.parameter.feature = Some(feature);
+        }
+    }
+    Ok(())
 }
 
 fn collect_legacy_parameters(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     native: &CatiaNative,
-    candidates: &mut BTreeMap<ParameterId, FormulaParameterCandidate>,
-    modeling_scope: LegacyModelingScope<'_>,
-) -> Result<LegacyParameterTransfer, cadmpeg_core::CodecError> {
+    candidates: &mut Candidates,
+    graph_scope: &crate::decode::ModelingGraphScope,
+) -> Result<LegacyParameterTransfer, CodecError> {
+    let modeling_scope = LegacyModelingScope::of(native, graph_scope);
     let mut transfer = LegacyParameterTransfer::default();
-    for run in native
-        .legacy_entity_runs
-        .iter()
-        .filter(|run| outer_container_in_scope(run.outer_container.as_ref(), modeling_scope))
-    {
-        let types = LegacyTypes::new(&run.type_descriptors);
-        let evaluated_names = LegacyEvaluatedValueNames::new(
-            crate::native::legacy_evaluation_roles(&run.role_selectors),
-            &run.text_fields,
-        );
-        let mut parameters_by_entity = HashMap::<u32, Vec<ParameterId>>::new();
-        let mut parameters_by_name = HashMap::<String, Vec<ParameterId>>::new();
-        for scalar in &run.scalar_values {
-            if scalar.encoding != crate::native::CatiaLegacyScalarEncoding::Named84 {
-                continue;
-            }
-            let Some(name) = &scalar.name else {
-                continue;
-            };
-            let Some((value_type, selected)) = types.resolved(scalar.entity_id) else {
-                continue;
-            };
-            let evaluation = match scalar.evaluation {
-                crate::native::CatiaLegacyScalarEvaluation::Value { bits } => {
-                    crate::native::CatiaEntityEvaluation::Scalar { bits }
-                }
-                crate::native::CatiaLegacyScalarEvaluation::Unset => {
-                    crate::native::CatiaEntityEvaluation::Unset
-                }
-            };
-            let Some((parameter_type, evaluation)) =
-                typed_parameter_evaluation(value_type, &evaluation)
-            else {
-                continue;
-            };
-            let Some(key) = scalar.id.strip_prefix("catia:legacy:scalar#") else {
-                continue;
-            };
-            let id = legacy_parameter_id(key)?;
-            if candidates.contains_key(&id) {
-                continue;
-            }
-            ctx.charge_entities(1, "admit CATIA formula candidate")?;
-            let literal = matches!(evaluation, TypedParameterEvaluation::Literal(_));
-            let (expression, value) = match evaluation {
-                TypedParameterEvaluation::Unset => (String::new(), None),
-                TypedParameterEvaluation::Value(value)
-                | TypedParameterEvaluation::Literal(value) => {
-                    let expression = parameter_expression(&value);
-                    (expression, Some(value))
-                }
-            };
-            let parameter_id = id.clone();
-            let parameter_name = name.to_owned();
-            let native_ref = run.id.clone();
-            let candidate = FormulaParameterCandidate {
-                literal,
-                literal_value: literal.then_some(true),
-                parameter: Parameter {
-                    id: parameter_id,
-                    ordinal: 0,
-                    name: parameter_name,
-                    expression,
-                    value,
-                    dependencies: Vec::new(),
-                    properties: parameter_properties(parameter_type.as_str(), None)?,
-                    native_ref: Some(native_ref),
-                },
-                parameter_type,
-                role: FormulaParameterRole::Input,
-                source_order: scalar.byte_offset,
-            };
-            insert_legacy_parameter(
-                candidates,
-                &mut parameters_by_entity,
-                &mut parameters_by_name,
-                (scalar.entity_id, name),
-                id,
-                candidate,
-            );
-            transfer.parameters += 1;
-            transfer.selector_parameters += usize::from(selected);
-        }
-        for string in &run.string_values {
-            let Some(name) = &string.name else {
-                continue;
-            };
-            let Some((value_type, selected)) = resolved_or_intrinsic_legacy_type(
-                &types,
-                &evaluated_names,
-                string.entity_id,
-                string.byte_offset,
-                string.name_field,
-                name,
-                "String",
-            ) else {
-                continue;
-            };
-            if value_type != "String" {
-                continue;
-            }
-            let Some(key) = string.id.strip_prefix("catia:legacy:string#") else {
-                continue;
-            };
-            let id = legacy_parameter_id(key)?;
-            if candidates.contains_key(&id) {
-                continue;
-            }
-            ctx.charge_entities(1, "admit CATIA formula candidate")?;
-            let value = ParameterValue::String(string.value.clone());
-            let parameter_id = id.clone();
-            let parameter_name = name.to_owned();
-            let native_ref = run.id.clone();
-            let candidate = FormulaParameterCandidate {
-                literal: false,
-                literal_value: None,
-                parameter: Parameter {
-                    id: parameter_id,
-                    ordinal: 0,
-                    name: parameter_name,
-                    expression: parameter_expression(&value),
-                    value: Some(value),
-                    dependencies: Vec::new(),
-                    properties: parameter_properties("String", None)?,
-                    native_ref: Some(native_ref),
-                },
-                parameter_type: FormulaParameterType::String,
-                role: FormulaParameterRole::Input,
-                source_order: string.byte_offset,
-            };
-            insert_legacy_parameter(
-                candidates,
-                &mut parameters_by_entity,
-                &mut parameters_by_name,
-                (string.entity_id, name),
-                id,
-                candidate,
-            );
-            transfer.parameters += 1;
-            transfer.selector_parameters += usize::from(selected);
-        }
-        for integer in &run.integer_values {
-            let Some(name) = &integer.name else {
-                continue;
-            };
-            let Some((value_type, selected)) = resolved_or_intrinsic_legacy_type(
-                &types,
-                &evaluated_names,
-                integer.entity_id,
-                integer.byte_offset,
-                integer.name_field,
-                name,
-                "Integer",
-            ) else {
-                continue;
-            };
-            if !matches!(value_type, "Integer" | "I") {
-                continue;
-            }
-            let Some(key) = integer.id.strip_prefix("catia:legacy:integer#") else {
-                continue;
-            };
-            let id = legacy_parameter_id(key)?;
-            if candidates.contains_key(&id) {
-                continue;
-            }
-            ctx.charge_entities(1, "admit CATIA formula candidate")?;
-            let value = ParameterValue::Integer(i64::from(integer.value));
-            let parameter_id = id.clone();
-            let parameter_name = name.to_owned();
-            let native_ref = run.id.clone();
-            let candidate = FormulaParameterCandidate {
-                literal: false,
-                literal_value: None,
-                parameter: Parameter {
-                    id: parameter_id,
-                    ordinal: 0,
-                    name: parameter_name,
-                    expression: parameter_expression(&value),
-                    value: Some(value),
-                    dependencies: Vec::new(),
-                    properties: parameter_properties("Integer", None)?,
-                    native_ref: Some(native_ref),
-                },
-                parameter_type: FormulaParameterType::Integer,
-                role: FormulaParameterRole::Input,
-                source_order: integer.byte_offset,
-            };
-            insert_legacy_parameter(
-                candidates,
-                &mut parameters_by_entity,
-                &mut parameters_by_name,
-                (integer.entity_id, name),
-                id,
-                candidate,
-            );
-            transfer.parameters += 1;
-            transfer.selector_parameters += usize::from(selected);
-        }
-        let mut relations_by_parameter =
-            HashMap::<u32, Vec<&crate::native::CatiaLegacyRelation>>::new();
-        for relation in &run.relations {
-            if let Some(parameter) = relation.parameter_entity_id {
-                let relations = relations_by_parameter.entry(parameter).or_default();
-                relations.push(relation);
-            }
-        }
-        for (entity_id, relations) in relations_by_parameter {
-            let ([parameter], [relation]) = (
-                parameters_by_entity
-                    .get(&entity_id)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default(),
-                relations.as_slice(),
-            ) else {
-                continue;
-            };
-            let Some(evaluation) =
-                legacy_relation_evaluation(relation, &parameters_by_name, candidates)
-            else {
-                continue;
-            };
-            let Some(candidate) = candidates.get_mut(parameter) else {
-                continue;
-            };
-            if canonical_parameter_type(evaluation.source_type) != Some(candidate.parameter_type) {
-                continue;
-            }
-            if let Some(stored) = candidate.parameter.value.as_ref() {
-                let stored = (stored).clone();
-                if !evaluation
-                    .evaluated
-                    .agrees_with(&TypedParameterEvaluation::Value(stored))
-                {
-                    continue;
-                }
-            }
-            let expression = evaluation.expression.to_owned();
-            candidate.parameter.expression = expression;
-            candidate.parameter.dependencies = distinct_dependencies(evaluation.dependencies);
-            candidate.role = FormulaParameterRole::FormulaOutput { fallback: None };
-            transfer.formulas += 1;
+    for run in &native.legacy_entity_runs {
+        let restated = native
+            .object_graphs
+            .iter()
+            .find(|graph| graph.legacy_run == Some(run.catalog_offset))
+            .filter(|graph| graph_scope.contains(&graph.id))
+            .map(|graph| graph.byte_offset);
+        if restated.is_some()
+            || outer_container_in_scope(run.outer_container.as_ref(), modeling_scope)
+            || unresolved_document_run(run, modeling_scope)
+        {
+            admit_legacy_run(ctx, candidates, &mut transfer, run, restated)?;
         }
     }
     Ok(transfer)
-}
-
-#[cfg(test)]
-fn evaluate_legacy_output_assignment(
-    source: &str,
-    output_parameter: &str,
-) -> Option<EvaluatedFormulaValue> {
-    let expression = legacy_output_assignment_expression(source, output_parameter)?;
-    tests::evaluated(expression, &BTreeMap::new())
-}
-
-struct LegacyRelationEvaluation<'a> {
-    source_type: &'a str,
-    expression: &'a str,
-    evaluated: EvaluatedFormulaValue,
-    dependencies: Vec<ParameterId>,
-}
-
-// A legacy relation is evaluable only when its signature names a unique,
-// typed, same-run packet for every input. This is the complete local binding
-// rule; unresolved selector namespaces never participate in the join.
-fn legacy_relation_evaluation<'a>(
-    relation: &'a crate::native::CatiaLegacyRelation,
-    parameters_by_name: &HashMap<String, Vec<ParameterId>>,
-    candidates: &BTreeMap<ParameterId, FormulaParameterCandidate>,
-) -> Option<LegacyRelationEvaluation<'a>> {
-    let (source_type, expression) = match relation.output.as_ref() {
-        Some(output) if relation.result_type == "VoidType" => {
-            let expression =
-                legacy_output_assignment_expression(&relation.expression, &output.parameter)?;
-            (output.value_type.as_str(), expression)
-        }
-        None if relation.result_type != "VoidType" => {
-            (relation.result_type.as_str(), relation.expression.as_str())
-        }
-        _ => return None,
-    };
-    let symbols = if relation.inputs.is_empty() {
-        Vec::new()
-    } else {
-        crate::native::relation_symbols(&relation.expression)
-    };
-    let symbol_heads = LegacySymbolHeads::new(symbols.iter().map(|(_, symbol)| symbol.as_str()));
-    let mut bindings = BTreeMap::new();
-    let mut dependencies = Vec::new();
-    let mut dependency_set = HashSet::new();
-    for input in &relation.inputs {
-        if !symbol_heads.binds(&input.parameter) {
-            return None;
-        }
-        let [parameter_id] = parameters_by_name
-            .get(&input.parameter)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-        else {
-            return None;
-        };
-        if !dependency_set.insert(parameter_id) {
-            return None;
-        }
-        let candidate = candidates.get(parameter_id)?;
-        if canonical_parameter_type(&input.value_type) != Some(candidate.parameter_type) {
-            return None;
-        }
-        let value = candidate.parameter.value.as_ref()?;
-        let evaluated = match value {
-            ParameterValue::String(value) => {
-                EvaluatedFormulaValue::String(EvaluatedFormulaString::known(value.to_owned()))
-            }
-            _ => EvaluatedFormulaValue::from_known_parameter_value(value),
-        };
-        bindings.insert(input.parameter.as_str(), evaluated);
-        let dependency = parameter_id.clone();
-        dependencies.push(dependency);
-    }
-    let evaluated = evaluate_formula_expression(expression, &bindings)?;
-    let source_type_kind = canonical_parameter_type(source_type)?;
-    evaluated
-        .satisfies_source_type(source_type_kind)
-        .then_some(LegacyRelationEvaluation {
-            source_type,
-            expression,
-            evaluated,
-            dependencies,
-        })
-}
-
-/// The relation input names that a set of relation symbols binds.
-///
-/// An input binds a symbol that is the input followed by optional ASCII
-/// whitespace and an optional `/<digits>` ordinal.
-struct LegacySymbolHeads<'a> {
-    /// Trailing ASCII whitespace of each symbol head, sorted and distinct,
-    /// keyed by the head without it.
-    spaces_by_head: HashMap<&'a str, Vec<&'a str>>,
-}
-
-impl<'a> LegacySymbolHeads<'a> {
-    fn new(symbols: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut spaces_by_head = HashMap::<&str, Vec<&str>>::new();
-        for symbol in symbols {
-            let before_ordinal = symbol
-                .rfind('/')
-                .filter(|&slash| {
-                    let ordinal = &symbol[slash + 1..];
-                    !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-                })
-                .map(|slash| &symbol[..slash]);
-            for spaced_head in std::iter::once(symbol).chain(before_ordinal) {
-                let head = spaced_head.trim_ascii_end();
-                spaces_by_head
-                    .entry(head)
-                    .or_default()
-                    .push(&spaced_head[head.len()..]);
-            }
-        }
-        for spaces in spaces_by_head.values_mut() {
-            spaces.sort_unstable();
-            spaces.dedup();
-        }
-        Self { spaces_by_head }
-    }
-
-    /// Whether `input` is a symbol head followed by a prefix of its trailing
-    /// whitespace.
-    fn binds(&self, input: &str) -> bool {
-        let head = input.trim_ascii_end();
-        let space = &input[head.len()..];
-        self.spaces_by_head.get(head).is_some_and(|spaces| {
-            // The spaces that start with `space` sort first among those not
-            // below it.
-            let at = spaces.partition_point(|candidate| *candidate < space);
-            spaces
-                .get(at)
-                .is_some_and(|candidate| candidate.starts_with(space))
-        })
-    }
-}
-
-fn legacy_output_assignment_expression<'a>(
-    source: &'a str,
-    output_parameter: &str,
-) -> Option<&'a str> {
-    let source = source.trim_matches(|character: char| character.is_ascii_whitespace());
-    let remainder = source.strip_prefix(output_parameter)?;
-    let remainder = remainder.trim_start_matches(|character: char| character.is_ascii_whitespace());
-    let remainder = remainder.strip_prefix('=')?;
-    if remainder.starts_with('=') {
-        return None;
-    }
-    let expression = remainder.trim_matches(|character: char| character.is_ascii_whitespace());
-    (!expression.is_empty()).then_some(expression)
 }
 
 fn outer_container_in_scope(
@@ -1193,3469 +1118,9 @@ fn outer_container_in_scope(
     }
 }
 
-/// The type names a legacy run's descriptors state, per entity.
-///
-/// An entity resolves when exactly one descriptor states it and that
-/// descriptor names a type, or selects an entity that resolves. A missing or
-/// repeated descriptor, or a selector cycle, leaves it unresolved.
-struct LegacyTypes<'a> {
-    /// Every descriptor entity, with its value when exactly one descriptor
-    /// states it.
-    descriptors: HashMap<u32, Option<&'a crate::native::CatiaLegacyTypeValue>>,
-    /// The type name each descriptor entity resolves to.
-    names: HashMap<u32, Option<&'a str>>,
-}
-
-impl<'a> LegacyTypes<'a> {
-    fn new(type_descriptors: &'a [crate::native::CatiaLegacyTypeDescriptor]) -> Self {
-        let mut descriptors = HashMap::new();
-        for descriptor in type_descriptors {
-            descriptors
-                .entry(descriptor.entity_id)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(&descriptor.value));
-        }
-        let mut names = HashMap::<u32, Option<&str>>::new();
-        for &start in descriptors.keys() {
-            let mut path = Vec::new();
-            let mut on_path = HashSet::new();
-            let mut entity_id = start;
-            let name = loop {
-                if let Some(&name) = names.get(&entity_id) {
-                    break name;
-                }
-                if !on_path.insert(entity_id) {
-                    break None;
-                }
-                path.push(entity_id);
-                match descriptors.get(&entity_id).copied().flatten() {
-                    Some(crate::native::CatiaLegacyTypeValue::Name { value }) => {
-                        break Some(value.as_str())
-                    }
-                    Some(crate::native::CatiaLegacyTypeValue::Selector { value }) => {
-                        entity_id = *value;
-                    }
-                    None => break None,
-                }
-            };
-            for entity_id in path {
-                names.insert(entity_id, name);
-            }
-        }
-        Self { descriptors, names }
-    }
-
-    /// The type name `entity_id` resolves to, and whether its descriptor is a
-    /// selector.
-    fn resolved(&self, entity_id: u32) -> Option<(&'a str, bool)> {
-        let value = self.descriptors.get(&entity_id).copied().flatten()?;
-        let name = self.names.get(&entity_id).copied().flatten()?;
-        Some((
-            name,
-            matches!(value, crate::native::CatiaLegacyTypeValue::Selector { .. }),
-        ))
-    }
-}
-
-fn resolved_or_intrinsic_legacy_type<'a>(
-    types: &LegacyTypes<'a>,
-    evaluated_names: &LegacyEvaluatedValueNames<'_, CatiaLegacyTextField>,
-    entity_id: u32,
-    value_offset: u64,
-    name_field: Option<u64>,
-    name: &str,
-    intrinsic_type: &'static str,
-) -> Option<(&'a str, bool)> {
-    if let Some(resolved) = types.resolved(entity_id) {
-        return Some(resolved);
-    }
-    if types.descriptors.contains_key(&entity_id) {
-        return None;
-    }
-    let name_field = name_field?;
-    evaluated_names
-        .get(entity_id, value_offset)
-        .is_some_and(|field| field.byte_offset == name_field && field.value == name)
-        .then_some((intrinsic_type, false))
-}
-
-struct FormulaParameterCandidate {
-    parameter: Parameter,
-    parameter_type: FormulaParameterType,
-    role: FormulaParameterRole,
-    source_order: u64,
-    /// The value is a stored `E7` or `E8` literal, which leaves a formula
-    /// that reads it unevaluated.
-    literal: bool,
-    /// For a stored `E7` or `E8` literal: whether the parameter publishes it.
-    literal_value: Option<bool>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FormulaParameterType {
-    Length,
-    Angle,
-    Real,
-    Integer,
-    Boolean,
-    String,
-}
-
-impl FormulaParameterType {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Length => "LENGTH",
-            Self::Angle => "ANGLE",
-            Self::Real => "Real",
-            Self::Integer => "Integer",
-            Self::Boolean => "Boolean",
-            Self::String => "String",
-        }
-    }
-}
-
-#[derive(Clone)]
-enum FormulaParameterRole {
-    Input,
-    FormulaOutput {
-        fallback: Option<Box<(Parameter, FormulaParameterType)>>,
-    },
-}
-
-impl FormulaParameterRole {
-    fn is_formula_output(&self) -> bool {
-        matches!(self, Self::FormulaOutput { .. })
-    }
-}
-
-fn typed_entity_parameter_candidate(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    entity: &crate::native::entity_record::CatiaEntityRecord,
-    parameter: &crate::native::CatiaParameterValue,
-    source_type: &str,
-) -> Result<Option<FormulaParameterCandidate>, cadmpeg_core::CodecError> {
-    let Some((parameter_type, evaluation)) =
-        typed_parameter_evaluation(source_type, &parameter.evaluation)
-    else {
-        return Ok(None);
-    };
-    let id = match neutral_parameter_id(&entity.id) {
-        Ok(id) => id,
-        Err(cadmpeg_core::CodecError::Malformed(_)) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    ctx.charge_entities(1, "admit CATIA formula candidate")?;
-    let name = parameter.name.value.clone();
-    let native_ref = entity.id.clone();
-    let literal = matches!(evaluation, TypedParameterEvaluation::Literal(_));
-    let (expression, value) = match evaluation {
-        TypedParameterEvaluation::Unset => (String::new(), None),
-        TypedParameterEvaluation::Value(value) | TypedParameterEvaluation::Literal(value) => {
-            let expression = parameter_expression(&value);
-            (expression, Some(value))
-        }
-    };
-    Ok(Some(FormulaParameterCandidate {
-        literal,
-        literal_value: literal.then_some(true),
-        parameter: Parameter {
-            id,
-            ordinal: 0,
-            name,
-            expression,
-            value,
-            dependencies: Vec::new(),
-            properties: parameter_properties(
-                parameter_type.as_str(),
-                Some(parameter.binding.value.as_str()),
-            )?,
-            native_ref: Some(native_ref),
-        },
-        parameter_type,
-        role: FormulaParameterRole::Input,
-        source_order: entity.byte_offset,
-    }))
-}
-
-fn typed_entity_parameter_candidate_for_source(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    entity: &crate::native::entity_record::CatiaEntityRecord,
-    source_type: &str,
-) -> Result<Option<FormulaParameterCandidate>, cadmpeg_core::CodecError> {
-    if let Some(parameter) = entity.parameter_value() {
-        return typed_entity_parameter_candidate(ctx, entity, parameter, source_type);
-    }
-    let Some(chain) = entity.definition_chain_value() else {
-        return Ok(None);
-    };
-    if canonical_parameter_type(source_type) != canonical_parameter_type(&chain.role.value) {
-        return Ok(None);
-    }
-    let Some(candidate) = definition_chain_parameter_candidate(ctx, entity, chain)? else {
-        return Ok(None);
-    };
-    Ok(
-        (canonical_parameter_type(source_type) == Some(candidate.parameter_type))
-            .then_some(candidate),
-    )
-}
-
-struct FormulaProgramCandidate {
-    relation_entity: String,
-    expression_entity: String,
-    output: ParameterId,
-    inputs: Vec<ParameterId>,
-    input_parameters: Vec<(Parameter, FormulaParameterType)>,
-}
-
-fn merge_formula_parameter_candidate(
-    candidates: &mut BTreeMap<ParameterId, FormulaParameterCandidate>,
-    conflicting_inputs: &mut BTreeSet<ParameterId>,
-    mut candidate: FormulaParameterCandidate,
-) {
-    match candidates.get_mut(&candidate.parameter.id) {
-        Some(existing) if !formula_parameter_candidates_agree(existing, &candidate) => {
-            match (
-                existing.role.is_formula_output(),
-                candidate.role.is_formula_output(),
-            ) {
-                (true, true) => {}
-                (true, false) => {
-                    conflicting_inputs.insert(candidate.parameter.id);
-                }
-                (false, true) => {
-                    let conflict = candidate.parameter.id.clone();
-                    conflicting_inputs.insert(conflict);
-                    let key = candidate.parameter.id.clone();
-                    candidates.insert(key, candidate);
-                }
-                (false, false) => {
-                    conflicting_inputs.insert(candidate.parameter.id);
-                }
-            }
-        }
-        Some(existing)
-            if !existing.role.is_formula_output() && candidate.role.is_formula_output() =>
-        {
-            candidate.role = FormulaParameterRole::FormulaOutput {
-                fallback: Some(Box::new((
-                    existing.parameter.clone(),
-                    existing.parameter_type,
-                ))),
-            };
-            let key = candidate.parameter.id.clone();
-            candidates.insert(key, candidate);
-        }
-        Some(existing)
-            if existing.role.is_formula_output() && !candidate.role.is_formula_output() =>
-        {
-            if let FormulaParameterRole::FormulaOutput { fallback } = &mut existing.role {
-                fallback.get_or_insert_with(|| {
-                    Box::new((candidate.parameter, candidate.parameter_type))
-                });
-            }
-        }
-        Some(_) => {}
-        None => {
-            let key = candidate.parameter.id.clone();
-            candidates.insert(key, candidate);
-        }
-    }
-}
-
-fn relation_program_output_candidate<'a>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    relation_entity: &crate::native::entity_record::CatiaEntityRecord,
-    expression_entity: &'a crate::native::entity_record::CatiaEntityRecord,
-    output_entity: &crate::native::entity_record::CatiaEntityRecord,
-    inputs: &'a [crate::native::CatiaRelationProgramInput],
-    entities: &HashMap<&str, &crate::native::entity_record::CatiaEntityRecord>,
-    parses: &mut ExpressionParses<'a, [crate::native::CatiaRelationProgramInput]>,
-) -> Result<Option<(FormulaProgramCandidate, FormulaParameterCandidate)>, cadmpeg_core::CodecError>
-{
-    let Some(expression) = expression_entity.relation_expression() else {
-        return Ok(None);
-    };
-    let Some(signature) = expression.signature() else {
-        return Ok(None);
-    };
-    if inputs.len() != signature.inputs.len()
-        || inputs
-            .iter()
-            .zip(&signature.inputs)
-            .any(|(input, declared)| {
-                input.parameter != declared.parameter || input.value_type != declared.input_type
-            })
-    {
-        return Ok(None);
-    }
-
-    let mut dependencies = Vec::new();
-    let mut dependency_ids = HashSet::new();
-    let mut input_parameters = Vec::new();
-    let mut expression_bindings = BTreeMap::new();
-    let mut type_bindings = BTreeMap::new();
-    let mut all_inputs_complete = true;
-    for input in inputs {
-        let Some(input_entity) = input.entity.entity().and_then(|id| entities.get(id)) else {
-            return Ok(None);
-        };
-        let Some(candidate) =
-            typed_entity_parameter_candidate_for_source(ctx, input_entity, &input.value_type)?
-        else {
-            return Ok(None);
-        };
-        if !dependency_ids.insert(candidate.parameter.id.clone()) {
-            return Ok(None);
-        }
-        let dependency = candidate.parameter.id.clone();
-        dependencies.push(dependency);
-        type_bindings.insert(
-            input.parameter.as_str(),
-            static_formula_value(candidate.parameter_type),
-        );
-        match candidate
-            .parameter
-            .value
-            .as_ref()
-            .filter(|_| !candidate.literal)
-        {
-            Some(value) => {
-                expression_bindings.insert(
-                    input.parameter.as_str(),
-                    EvaluatedFormulaValue::from_known_parameter_value(value),
-                );
-            }
-            None => all_inputs_complete = false,
-        }
-        input_parameters.push((candidate.parameter, candidate.parameter_type));
-    }
-
-    let parse = parses.get_or_parse(expression_entity.id.as_str(), inputs, || {
-        let type_checked = evaluate_formula_expression_with_mode(
-            &expression.expression.value,
-            &type_bindings,
-            false,
-        )
-        .filter(|value| {
-            canonical_parameter_type(&signature.result_type)
-                .is_some_and(|source_type| value.satisfies_source_type(source_type))
-        });
-        let evaluated = (if all_inputs_complete {
-            evaluate_formula_expression(&expression.expression.value, &expression_bindings)
-        } else {
-            None
-        })
-        .filter(|value| {
-            canonical_parameter_type(&signature.result_type)
-                .is_some_and(|source_type| value.satisfies_source_type(source_type))
-        });
-        Ok(ExpressionParse {
-            type_checked,
-            evaluated,
-        })
-    })?;
-    let evaluated_expression = parse.evaluated.as_ref();
-    let Some(_) = (if all_inputs_complete {
-        evaluated_expression
-    } else {
-        parse.type_checked.as_ref()
-    }) else {
-        return Ok(None);
-    };
-    let Some(output_value) = output_entity.parameter_value() else {
-        return Ok(None);
-    };
-    let output_id = match neutral_parameter_id(&output_entity.id) {
-        Ok(id) => id,
-        Err(cadmpeg_core::CodecError::Malformed(_)) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if dependencies.contains(&output_id) {
-        return Ok(None);
-    }
-    let Some((parameter_type, value)) =
-        typed_parameter_evaluation(&signature.result_type, &output_value.evaluation)
-    else {
-        return Ok(None);
-    };
-    let accepted = match &value {
-        TypedParameterEvaluation::Unset | TypedParameterEvaluation::Literal(_) => true,
-        TypedParameterEvaluation::Value(value) => {
-            if let Some(evaluated) = evaluated_expression {
-                evaluated.agrees_with(&TypedParameterEvaluation::Value((value).clone()))
-            } else {
-                false
-            }
-        }
-    };
-    if !accepted {
-        return Ok(None);
-    }
-    ctx.charge_entities(1, "admit CATIA formula candidate")?;
-    let candidate_id = output_id.clone();
-    let output_name = output_value.name.value.clone();
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(expression.expression.value.len()),
-        FORMULA_OUTPUT_EXPRESSION_OPERATION,
-    )?;
-    let output_expression = expression.expression.value.clone();
-    let output_native_ref = output_entity.id.clone();
-    let output_dependencies = distinct_dependencies(dependencies.iter().cloned());
-    let (published_value, output_literal) = published_output_value(value, evaluated_expression);
-    let candidate = FormulaParameterCandidate {
-        literal: false,
-        literal_value: output_literal,
-        parameter: Parameter {
-            id: candidate_id,
-            ordinal: 0,
-            name: output_name,
-            expression: output_expression,
-            value: published_value,
-            dependencies: output_dependencies,
-            properties: parameter_properties(
-                parameter_type.as_str(),
-                Some(output_value.binding.value.as_str()),
-            )?,
-            native_ref: Some(output_native_ref),
-        },
-        parameter_type,
-        role: FormulaParameterRole::FormulaOutput { fallback: None },
-        source_order: output_entity.byte_offset,
-    };
-    Ok(Some((
-        FormulaProgramCandidate {
-            relation_entity: relation_entity.id.clone(),
-            expression_entity: expression_entity.id.clone(),
-            output: output_id,
-            inputs: dependencies,
-            input_parameters,
-        },
-        candidate,
-    )))
-}
-
-fn formula_parameter_candidates_agree(
-    existing: &FormulaParameterCandidate,
-    candidate: &FormulaParameterCandidate,
-) -> bool {
-    if existing.source_order != candidate.source_order
-        || existing.parameter_type != candidate.parameter_type
-    {
-        return false;
-    }
-    match (
-        existing.role.is_formula_output(),
-        candidate.role.is_formula_output(),
-    ) {
-        (true, true) | (false, false) => existing.parameter == candidate.parameter,
-        (true, false) => formula_output_matches_input(existing, &candidate.parameter),
-        (false, true) => formula_output_matches_input(candidate, &existing.parameter),
-    }
-}
-
-/// Whether a formula output and an input view describe one parameter. An
-/// output whose evaluated expression contradicts its stored literal keeps no
-/// value, and its input view keeps that literal.
-fn formula_output_matches_input(output: &FormulaParameterCandidate, input: &Parameter) -> bool {
-    let formula = &output.parameter;
-    let value_agrees = formula.value == input.value
-        || (output.literal_value == Some(false) && formula.value.is_none());
-    formula.id == input.id
-        && formula.ordinal == input.ordinal
-        && formula.name == input.name
-        && value_agrees
-        && formula.properties == input.properties
-        && formula.native_ref == input.native_ref
-}
-
-fn formula_parameter_candidate_accepts_input(
-    candidate: &FormulaParameterCandidate,
-    input: &(Parameter, FormulaParameterType),
-) -> bool {
-    if candidate.parameter_type != input.1 {
-        return false;
-    }
-    if candidate.role.is_formula_output() {
-        formula_output_matches_input(candidate, &input.0)
-    } else {
-        candidate.parameter == input.0
-    }
-}
-
-fn demote_formula_output(candidate: &mut FormulaParameterCandidate) -> bool {
-    let FormulaParameterRole::FormulaOutput {
-        fallback: Some(input),
-    } = std::mem::replace(&mut candidate.role, FormulaParameterRole::Input)
-    else {
-        candidate.role = FormulaParameterRole::Input;
-        return false;
-    };
-    let (input, parameter_type) = *input;
-    candidate.parameter = input;
-    candidate.parameter_type = parameter_type;
-    true
-}
-
-enum TypedParameterEvaluation {
-    Unset,
-    Value(ParameterValue),
-    /// A stored `E7` or `E8` literal.
-    Literal(ParameterValue),
-}
-
-/// The published value of a formula output, and for a stored literal whether
-/// the output publishes it.
-fn published_output_value(
-    value: TypedParameterEvaluation,
-    evaluated: Option<&EvaluatedFormulaValue>,
-) -> (Option<ParameterValue>, Option<bool>) {
-    match value {
-        TypedParameterEvaluation::Unset => (None, None),
-        TypedParameterEvaluation::Value(value) => (Some(value), None),
-        TypedParameterEvaluation::Literal(value) => {
-            let kept = uncontradicted_literal(value, evaluated);
-            let published = kept.is_some();
-            (kept, Some(published))
-        }
-    }
-}
-
-/// The literal's value, unless an evaluated expression contradicts it.
-fn uncontradicted_literal(
-    value: ParameterValue,
-    evaluated: Option<&EvaluatedFormulaValue>,
-) -> Option<ParameterValue> {
-    let contradicted = evaluated.is_some_and(|evaluated| {
-        !evaluated.agrees_with(&TypedParameterEvaluation::Value(value.clone()))
-    });
-    (!contradicted).then_some(value)
-}
-
-/// Parameters in source order, dropping a name already present.
-fn distinct_dependencies(ids: impl IntoIterator<Item = ParameterId>) -> Vec<ParameterId> {
-    let mut dependencies = Vec::new();
-    for id in ids {
-        if !dependencies.contains(&id) {
-            dependencies.push(id);
-        }
-    }
-    dependencies
-}
-
-pub(crate) fn parameter_expression(value: &ParameterValue) -> String {
-    match value {
-        ParameterValue::Length(value) => format!("{} mm", value.get()),
-        ParameterValue::Angle(value) => format!("{} rad", value.get()),
-        ParameterValue::Real(value) => value.get().to_string(),
-        ParameterValue::Integer(value) => value.to_string(),
-        ParameterValue::Boolean(value) => value.to_string(),
-        ParameterValue::String(value) => string_literal_expression(value).unwrap_or_default(),
-    }
-}
-
-fn string_literal_expression(value: &str) -> Option<String> {
-    value
-        .chars()
-        .all(|character| character != '"' && character != '\\' && !character.is_control())
-        .then(|| format!("\"{value}\""))
-}
-
-fn parameter_properties(
-    parameter_type: &'static str,
-    binding: Option<&str>,
-) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, cadmpeg_core::CodecError> {
-    let mut properties = BTreeMap::new();
-    crate::resource::source_attribute(
-        &mut properties,
-        format_args!("value_type"),
-        format_args!("{parameter_type}"),
-    )?;
-    if let Some(binding) = binding {
-        crate::resource::source_attribute(
-            &mut properties,
-            format_args!("catia_binding"),
-            format_args!("{binding}"),
-        )?;
-    }
-    Ok(properties)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FormulaDimension {
-    length: i32,
-    angle: i32,
-}
-
-impl FormulaDimension {
-    const SCALAR: Self = Self {
-        length: 0,
-        angle: 0,
-    };
-    const LENGTH: Self = Self {
-        length: 1,
-        angle: 0,
-    };
-    const ANGLE: Self = Self {
-        length: 0,
-        angle: 1,
-    };
-
-    fn product(self, right: Self) -> Option<Self> {
-        Some(Self {
-            length: self.length.checked_add(right.length)?,
-            angle: self.angle.checked_add(right.angle)?,
-        })
-    }
-
-    fn quotient(self, right: Self) -> Option<Self> {
-        Some(Self {
-            length: self.length.checked_sub(right.length)?,
-            angle: self.angle.checked_sub(right.angle)?,
-        })
-    }
-
-    fn square_root(self) -> Option<Self> {
-        (self.length % 2 == 0 && self.angle % 2 == 0).then_some(Self {
-            length: self.length / 2,
-            angle: self.angle / 2,
-        })
-    }
-
-    fn power(self, exponent: i32) -> Option<Self> {
-        Some(Self {
-            length: self.length.checked_mul(exponent)?,
-            angle: self.angle.checked_mul(exponent)?,
-        })
-    }
-}
-
-fn formula_unit(unit: &str) -> Option<(FormulaDimension, f64)> {
-    match unit {
-        "micron" => Some((FormulaDimension::LENGTH, 0.001)),
-        "mm" => Some((FormulaDimension::LENGTH, 1.0)),
-        "cm" => Some((FormulaDimension::LENGTH, 10.0)),
-        "m" => Some((FormulaDimension::LENGTH, 1_000.0)),
-        "km" => Some((FormulaDimension::LENGTH, 1_000_000.0)),
-        "in" => Some((FormulaDimension::LENGTH, 25.4)),
-        "ft" => Some((FormulaDimension::LENGTH, 304.8)),
-        "yard" => Some((FormulaDimension::LENGTH, 914.4)),
-        "mile" => Some((FormulaDimension::LENGTH, 1_609_344.0)),
-        "rad" => Some((FormulaDimension::ANGLE, 1.0)),
-        "grad" => Some((FormulaDimension::ANGLE, std::f64::consts::PI / 200.0)),
-        "deg" => Some((FormulaDimension::ANGLE, std::f64::consts::PI / 180.0)),
-        _ => None,
-    }
-}
-
-#[derive(Clone, Copy)]
-enum EvaluatedFormulaScalar {
-    Static {
-        value: f64,
-        dimension: FormulaDimension,
-        integral: Option<bool>,
-    },
-    Known {
-        value: f64,
-        dimension: FormulaDimension,
-        integral: Option<bool>,
-    },
-}
-
-impl EvaluatedFormulaScalar {
-    fn from_parts(
-        value: f64,
-        dimension: FormulaDimension,
-        integral: Option<bool>,
-        known_value: Option<f64>,
-    ) -> Self {
-        match known_value {
-            Some(value) => Self::Known {
-                value,
-                dimension,
-                integral,
-            },
-            None => Self::Static {
-                value,
-                dimension,
-                integral,
-            },
-        }
-    }
-
-    fn value(self) -> f64 {
-        match self {
-            Self::Static { value, .. } | Self::Known { value, .. } => value,
-        }
-    }
-
-    fn dimension(self) -> FormulaDimension {
-        match self {
-            Self::Static { dimension, .. } | Self::Known { dimension, .. } => dimension,
-        }
-    }
-
-    fn integral(self) -> Option<bool> {
-        match self {
-            Self::Static { integral, .. } | Self::Known { integral, .. } => integral,
-        }
-    }
-
-    fn known_value(self) -> Option<f64> {
-        match self {
-            Self::Known { value, .. } => Some(value),
-            Self::Static { .. } => None,
-        }
-    }
-
-    fn satisfies_source_type(self, source_type: FormulaParameterType) -> bool {
-        match source_type {
-            FormulaParameterType::Length => self.dimension() == FormulaDimension::LENGTH,
-            FormulaParameterType::Angle => self.dimension() == FormulaDimension::ANGLE,
-            FormulaParameterType::Real => self.dimension() == FormulaDimension::SCALAR,
-            FormulaParameterType::Integer => {
-                self.dimension() == FormulaDimension::SCALAR
-                    && self.integral() == Some(true)
-                    && self
-                        .known_value()
-                        .is_none_or(|value| value >= FORMULA_INTEGER_LOWER)
-                    && self
-                        .known_value()
-                        .is_none_or(|value| value < FORMULA_INTEGER_UPPER)
-            }
-            FormulaParameterType::Boolean | FormulaParameterType::String => false,
-        }
-    }
-}
-
-#[derive(Clone)]
-enum EvaluatedFormulaValue {
-    Scalar(EvaluatedFormulaScalar),
-    Boolean(EvaluatedFormulaBoolean),
-    String(EvaluatedFormulaString),
-}
-
-/// Type-checked and evaluated results of one relation expression.
-struct ExpressionParse {
-    type_checked: Option<EvaluatedFormulaValue>,
-    evaluated: Option<EvaluatedFormulaValue>,
-}
-
-/// Parses of relation expressions, shared by relations that select the same
-/// parameters.
-///
-/// A relation binds its expression's symbols through its own dependency or
-/// input list, so relations that name one expression entity and carry equal
-/// lists parse it to the same results.
-struct ExpressionParses<'a, K: ?Sized> {
-    parses: HashMap<&'a str, Vec<(&'a K, ExpressionParse)>>,
-}
-
-impl<'a, K: PartialEq + ?Sized> ExpressionParses<'a, K> {
-    fn new() -> Self {
-        Self {
-            parses: HashMap::new(),
-        }
-    }
-
-    fn get_or_parse(
-        &mut self,
-        expression_entity: &'a str,
-        selection: &'a K,
-        parse: impl FnOnce() -> Result<ExpressionParse, cadmpeg_core::CodecError>,
-    ) -> Result<&ExpressionParse, cadmpeg_core::CodecError> {
-        let parses = self.parses.entry(expression_entity).or_default();
-        if let Some(index) = parses.iter().position(|(known, _)| *known == selection) {
-            return Ok(&parses[index].1);
-        }
-        let index = parses.len();
-        parses.push((selection, parse()?));
-        Ok(&parses[index].1)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EvaluatedFormulaBoolean {
-    Known(bool),
-    Unknown,
-}
-
-impl EvaluatedFormulaBoolean {
-    fn known(value: bool) -> Self {
-        Self::Known(value)
-    }
-
-    fn unknown() -> Self {
-        Self::Unknown
-    }
-
-    fn value(self) -> bool {
-        match self {
-            Self::Known(value) => value,
-            Self::Unknown => false,
-        }
-    }
-
-    fn known_value(self) -> Option<bool> {
-        match self {
-            Self::Known(value) => Some(value),
-            Self::Unknown => None,
-        }
-    }
-
-    fn is_known(self) -> bool {
-        matches!(self, Self::Known(_))
-    }
-
-    fn not(self) -> Self {
-        self.known_value()
-            .map_or(Self::Unknown, |value| Self::Known(!value))
-    }
-
-    fn and(self, right: Self) -> Self {
-        match (self.known_value(), right.known_value()) {
-            (Some(false), _) | (_, Some(false)) => Self::Known(false),
-            (Some(true), Some(true)) => Self::Known(true),
-            _ => Self::Unknown,
-        }
-    }
-
-    fn or(self, right: Self) -> Self {
-        match (self.known_value(), right.known_value()) {
-            (Some(true), _) | (_, Some(true)) => Self::Known(true),
-            (Some(false), Some(false)) => Self::Known(false),
-            _ => Self::Unknown,
-        }
-    }
-}
-
-#[derive(Clone)]
-enum EvaluatedFormulaString {
-    Known(String),
-    Unknown,
-}
-
-impl EvaluatedFormulaString {
-    fn known(value: impl Into<String>) -> Self {
-        Self::Known(value.into())
-    }
-
-    fn unknown() -> Self {
-        Self::Unknown
-    }
-
-    fn from_parts(value: String, known: bool) -> Self {
-        if known {
-            Self::Known(value)
-        } else {
-            Self::Unknown
-        }
-    }
-
-    fn is_known(&self) -> bool {
-        matches!(self, Self::Known(_))
-    }
-
-    fn value(&self) -> &str {
-        match self {
-            Self::Known(value) => value.as_str(),
-            Self::Unknown => "",
-        }
-    }
-}
-
-impl EvaluatedFormulaValue {
-    /// Like [`Self::from_parameter_value`], with a string value known.
-    fn from_known_parameter_value(value: &ParameterValue) -> Self {
-        match value {
-            ParameterValue::String(text) => {
-                Self::String(EvaluatedFormulaString::known(text.to_owned()))
-            }
-            other => Self::from_parameter_value(other),
-        }
-    }
-
-    fn from_parameter_value(value: &ParameterValue) -> Self {
-        match value {
-            ParameterValue::Length(value) => {
-                let value = value.get();
-
-                Self::Scalar(EvaluatedFormulaScalar::from_parts(
-                    value,
-                    FormulaDimension::LENGTH,
-                    Some(value.fract() == 0.0),
-                    Some(value),
-                ))
-            }
-            ParameterValue::Angle(value) => {
-                let value = value.get();
-
-                Self::Scalar(EvaluatedFormulaScalar::from_parts(
-                    value,
-                    FormulaDimension::ANGLE,
-                    Some(value.fract() == 0.0),
-                    Some(value),
-                ))
-            }
-            ParameterValue::Real(value) => Self::Scalar(EvaluatedFormulaScalar::from_parts(
-                value.get(),
-                FormulaDimension::SCALAR,
-                Some(value.get().fract() == 0.0),
-                Some(value.get()),
-            )),
-            ParameterValue::Integer(value) => Self::Scalar(match f64_from_i64(*value) {
-                Some(value) => EvaluatedFormulaScalar::from_parts(
-                    value,
-                    FormulaDimension::SCALAR,
-                    Some(true),
-                    Some(value),
-                ),
-                None => static_integral_result(0.0, FormulaDimension::SCALAR),
-            }),
-            ParameterValue::Boolean(value) => Self::Boolean(EvaluatedFormulaBoolean::known(*value)),
-            ParameterValue::String(_) => Self::String(EvaluatedFormulaString::unknown()),
-        }
-    }
-
-    fn scalar(self) -> Option<EvaluatedFormulaScalar> {
-        match self {
-            Self::Scalar(value) => Some(value),
-            Self::Boolean(_) | Self::String(_) => None,
-        }
-    }
-
-    fn boolean(self) -> Option<EvaluatedFormulaBoolean> {
-        match self {
-            Self::Boolean(value) => Some(value),
-            Self::Scalar(_) | Self::String(_) => None,
-        }
-    }
-
-    #[cfg(test)]
-    fn string(self) -> Option<String> {
-        match self {
-            Self::String(value) => Some(value.value().to_owned()),
-            Self::Scalar(_) | Self::Boolean(_) => None,
-        }
-    }
-
-    fn satisfies_source_type(&self, source_type: FormulaParameterType) -> bool {
-        match self {
-            Self::Scalar(value) => value.satisfies_source_type(source_type),
-            Self::Boolean(_) => source_type == FormulaParameterType::Boolean,
-            Self::String(_) => source_type == FormulaParameterType::String,
-        }
-    }
-
-    fn agrees_with(&self, evaluation: &TypedParameterEvaluation) -> bool {
-        match evaluation {
-            TypedParameterEvaluation::Unset => true,
-            TypedParameterEvaluation::Value(value) | TypedParameterEvaluation::Literal(value) => {
-                if let (Self::String(left), ParameterValue::String(right)) = (self, value) {
-                    return left.is_known() && left.value() == right;
-                }
-                match (self, Self::from_parameter_value(value)) {
-                    (Self::Boolean(left), Self::Boolean(right)) => {
-                        left.known_value() == right.known_value()
-                    }
-                    (Self::String(left), Self::String(right)) => {
-                        left.is_known() && left.value() == right.value()
-                    }
-                    (Self::Scalar(left), Self::Scalar(right)) => {
-                        left.dimension() == right.dimension()
-                            && left.known_value() == right.known_value()
-                    }
-                    _ => false,
-                }
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ComparisonOperator {
-    Eq,
-    Ne,
-    Ge,
-    Le,
-    Gt,
-    Lt,
-}
-
-impl ComparisonOperator {
-    fn parse(input: &str) -> Option<(Self, usize)> {
-        [
-            ("==", Self::Eq),
-            ("<>", Self::Ne),
-            (">=", Self::Ge),
-            ("<=", Self::Le),
-            (">", Self::Gt),
-            ("<", Self::Lt),
-        ]
-        .into_iter()
-        .find_map(|(text, operator)| input.starts_with(text).then_some((operator, text.len())))
-    }
-}
-
-struct ReplacedText<'a> {
-    source: &'a str,
-    from: &'a str,
-    to: &'a str,
-}
-
-impl std::fmt::Display for ReplacedText<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.from.is_empty() {
-            use std::fmt::Write;
-            formatter.write_str(self.to)?;
-            for character in self.source.chars() {
-                formatter.write_char(character)?;
-                formatter.write_str(self.to)?;
-            }
-            return Ok(());
-        }
-        let mut rest = self.source;
-        while let Some(index) = rest.find(self.from) {
-            formatter.write_str(&rest[..index])?;
-            formatter.write_str(self.to)?;
-            rest = &rest[index + self.from.len()..];
-        }
-        formatter.write_str(rest)
-    }
-}
-
-struct CasedText<'a> {
-    source: &'a str,
-    upper: bool,
-}
-
-impl std::fmt::Display for CasedText<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use std::fmt::Write;
-        for character in self.source.chars() {
-            if self.upper {
-                for mapped in character.to_uppercase() {
-                    formatter.write_char(mapped)?;
-                }
-            } else {
-                for mapped in character.to_lowercase() {
-                    formatter.write_char(mapped)?;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-struct FormulaExpressionParser<'a, 'b> {
-    source: &'a str,
-    at: usize,
-    bindings: &'b BTreeMap<&'a str, EvaluatedFormulaValue>,
-    evaluate: bool,
-    static_check: bool,
-}
-
-// resource-cap: MAX_FORMULA_EXPRESSION_DEPTH = 2
-const MAX_FORMULA_EXPRESSION_DEPTH: usize = 128;
-// resource-cap: MAX_FORMULA_FUNCTION_ARGUMENTS = 2
-const MAX_FORMULA_FUNCTION_ARGUMENTS: usize = 128;
-/// Longest string a formula operator may produce. Nested operators inside one
-/// expression feed one result into the next, so repeated concatenation or
-/// replacement grows a string geometrically; a longer result leaves the
-/// formula unevaluated.
-// resource-cap: MAX_FORMULA_STRING_BYTES = 4
-const MAX_FORMULA_STRING_BYTES: usize = 1 << 20;
-
-/// Whether an operator result of at most `bytes` bytes fits the string cap.
-fn within_string_cap(bytes: usize) -> Option<()> {
-    (bytes <= MAX_FORMULA_STRING_BYTES).then_some(())
-}
-
-fn finite_scalar(value: f64) -> Option<EvaluatedFormulaScalar> {
-    value
-        .is_finite()
-        .then_some(EvaluatedFormulaScalar::from_parts(
-            value,
-            FormulaDimension::SCALAR,
-            finite_integrality(value),
-            Some(value),
-        ))
-}
-
-fn finite_angle(value: f64) -> Option<EvaluatedFormulaScalar> {
-    value
-        .is_finite()
-        .then_some(EvaluatedFormulaScalar::from_parts(
-            value,
-            FormulaDimension::ANGLE,
-            finite_integrality(value),
-            Some(value),
-        ))
-}
-
-fn finite_integrality(value: f64) -> Option<bool> {
-    value.is_finite().then_some(value.fract() == 0.0)
-}
-
-fn static_integral_result(value: f64, dimension: FormulaDimension) -> EvaluatedFormulaScalar {
-    EvaluatedFormulaScalar::from_parts(value, dimension, Some(true), None)
-}
-
-fn static_unknown_result(value: f64, dimension: FormulaDimension) -> EvaluatedFormulaScalar {
-    EvaluatedFormulaScalar::from_parts(value, dimension, None, None)
-}
-
-fn static_all_integral(left: Option<bool>, right: Option<bool>) -> Option<bool> {
-    (left == Some(true) && right == Some(true)).then_some(true)
-}
-
-impl FormulaExpressionParser<'_, '_> {
-    fn parse(mut self) -> Option<EvaluatedFormulaValue> {
-        let value = self.conditional(0)?;
-        self.skip_whitespace();
-        (self.at == self.source.len()).then_some(value)
-    }
-
-    fn conditional(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let predicate = self.disjunction(depth)?;
-        self.skip_whitespace();
-        if self.peek() != Some(b'?') {
-            return Some(predicate);
-        }
-        self.at += 1;
-        let predicate = predicate.boolean()?;
-        let evaluate = self.evaluate;
-        let static_check = self.static_check;
-        self.evaluate = evaluate && predicate.value();
-        self.static_check = static_check && (!predicate.is_known() || predicate.value());
-        let when_true = self.descend(depth, Self::conditional)?;
-        self.skip_whitespace();
-        (self.peek()? == b';').then_some(())?;
-        self.at += 1;
-        self.evaluate = evaluate && !predicate.value();
-        self.static_check = static_check && (!predicate.is_known() || !predicate.value());
-        let when_false = self.descend(depth, Self::conditional)?;
-        self.evaluate = evaluate;
-        self.static_check = static_check;
-        Self::same_value_type(&when_true, &when_false)?;
-        if evaluate {
-            return Some(if predicate.value() {
-                when_true
-            } else {
-                when_false
-            });
-        }
-        Some(if let Some(predicate) = predicate.known_value() {
-            if predicate {
-                when_true
-            } else {
-                when_false
-            }
-        } else {
-            Self::merge_static_values(&when_true, &when_false)?
-        })
-    }
-
-    fn merge_static_values(
-        left: &EvaluatedFormulaValue,
-        right: &EvaluatedFormulaValue,
-    ) -> Option<EvaluatedFormulaValue> {
-        match (left, right) {
-            (EvaluatedFormulaValue::Scalar(left), EvaluatedFormulaValue::Scalar(right))
-                if left.dimension() == right.dimension() =>
-            {
-                Some(EvaluatedFormulaValue::Scalar(
-                    EvaluatedFormulaScalar::from_parts(
-                        0.0,
-                        left.dimension(),
-                        match (left.integral(), right.integral()) {
-                            (Some(left), Some(right)) if left == right => Some(left),
-                            _ => None,
-                        },
-                        match (left.known_value(), right.known_value()) {
-                            (Some(left), Some(right)) if left == right => Some(left),
-                            _ => None,
-                        },
-                    ),
-                ))
-            }
-            (EvaluatedFormulaValue::Boolean(left), EvaluatedFormulaValue::Boolean(right)) => Some(
-                EvaluatedFormulaValue::Boolean(match (left.known_value(), right.known_value()) {
-                    (Some(left), Some(right)) if left == right => {
-                        EvaluatedFormulaBoolean::known(left)
-                    }
-                    _ => EvaluatedFormulaBoolean::unknown(),
-                }),
-            ),
-            (EvaluatedFormulaValue::String(left), EvaluatedFormulaValue::String(right)) => {
-                Some(EvaluatedFormulaValue::String(
-                    if left.is_known() && right.is_known() && left.value() == right.value() {
-                        EvaluatedFormulaString::known(left.value().to_owned())
-                    } else {
-                        EvaluatedFormulaString::unknown()
-                    },
-                ))
-            }
-            _ => None,
-        }
-    }
-
-    fn same_value_type(left: &EvaluatedFormulaValue, right: &EvaluatedFormulaValue) -> Option<()> {
-        match (left, right) {
-            (EvaluatedFormulaValue::Scalar(left), EvaluatedFormulaValue::Scalar(right))
-                if left.dimension() == right.dimension() =>
-            {
-                Some(())
-            }
-            (EvaluatedFormulaValue::Boolean(_), EvaluatedFormulaValue::Boolean(_))
-            | (EvaluatedFormulaValue::String(_), EvaluatedFormulaValue::String(_)) => Some(()),
-            _ => None,
-        }
-    }
-
-    fn scalar_result(&self, value: f64) -> Option<EvaluatedFormulaScalar> {
-        if self.evaluate {
-            finite_scalar(value)
-        } else {
-            Some(static_unknown_result(0.0, FormulaDimension::SCALAR))
-        }
-    }
-
-    fn angle_result(&self, value: f64) -> Option<EvaluatedFormulaScalar> {
-        if self.evaluate {
-            finite_angle(value)
-        } else {
-            Some(static_unknown_result(0.0, FormulaDimension::ANGLE))
-        }
-    }
-
-    fn integral_result(&self, value: f64) -> Option<EvaluatedFormulaScalar> {
-        if self.evaluate {
-            finite_scalar(value)
-        } else {
-            Some(static_integral_result(0.0, FormulaDimension::SCALAR))
-        }
-    }
-
-    // CATIA skips the right operand of `and` and `or` once the left decides
-    // the result (catia.md §7.3, DI-33).
-    fn disjunction(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let mut value = self.conjunction(depth)?;
-        loop {
-            self.skip_whitespace();
-            if !self.consume_keyword("or") {
-                return Some(value);
-            }
-            let evaluate = self.evaluate;
-            let static_check = self.static_check;
-            let left = value.boolean()?;
-            self.evaluate = evaluate && !left.value();
-            self.static_check = static_check && (!left.is_known() || !left.value());
-            let right = self.conjunction(depth)?;
-            let right = right.boolean()?;
-            self.evaluate = evaluate;
-            self.static_check = static_check;
-            value = EvaluatedFormulaValue::Boolean(if evaluate {
-                EvaluatedFormulaBoolean::known(left.value() || right.value())
-            } else {
-                left.or(right)
-            });
-        }
-    }
-
-    fn conjunction(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let mut value = self.comparison(depth)?;
-        loop {
-            self.skip_whitespace();
-            if !self.consume_keyword("and") {
-                return Some(value);
-            }
-            let evaluate = self.evaluate;
-            let static_check = self.static_check;
-            let left = value.boolean()?;
-            self.evaluate = evaluate && left.value();
-            self.static_check = static_check && (!left.is_known() || left.value());
-            let right = self.comparison(depth)?;
-            let right = right.boolean()?;
-            self.evaluate = evaluate;
-            self.static_check = static_check;
-            value = EvaluatedFormulaValue::Boolean(if evaluate {
-                EvaluatedFormulaBoolean::known(left.value() && right.value())
-            } else {
-                left.and(right)
-            });
-        }
-    }
-
-    fn comparison(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let left = self.sum(depth)?;
-        self.skip_whitespace();
-        let Some((operator, width)) = ComparisonOperator::parse(self.remaining()) else {
-            return Some(left);
-        };
-        self.at += width;
-        let right = self.sum(depth)?;
-        let (value, known) = match (operator, left, right) {
-            (
-                ComparisonOperator::Eq,
-                EvaluatedFormulaValue::Boolean(left),
-                EvaluatedFormulaValue::Boolean(right),
-            ) => (
-                left.value() == right.value(),
-                left.is_known() && right.is_known(),
-            ),
-            (
-                ComparisonOperator::Ne,
-                EvaluatedFormulaValue::Boolean(left),
-                EvaluatedFormulaValue::Boolean(right),
-            ) => (
-                left.value() != right.value(),
-                left.is_known() && right.is_known(),
-            ),
-            (
-                ComparisonOperator::Eq,
-                EvaluatedFormulaValue::String(left),
-                EvaluatedFormulaValue::String(right),
-            ) => (
-                left.value() == right.value(),
-                left.is_known() && right.is_known(),
-            ),
-            (
-                ComparisonOperator::Ne,
-                EvaluatedFormulaValue::String(left),
-                EvaluatedFormulaValue::String(right),
-            ) => (
-                left.value() != right.value(),
-                left.is_known() && right.is_known(),
-            ),
-            (
-                operator,
-                EvaluatedFormulaValue::Scalar(left),
-                EvaluatedFormulaValue::Scalar(right),
-            ) if left.dimension() == right.dimension() => (
-                match operator {
-                    ComparisonOperator::Eq => left.value() == right.value(),
-                    ComparisonOperator::Ne => left.value() != right.value(),
-                    ComparisonOperator::Ge => left.value() >= right.value(),
-                    ComparisonOperator::Le => left.value() <= right.value(),
-                    ComparisonOperator::Gt => left.value() > right.value(),
-                    ComparisonOperator::Lt => left.value() < right.value(),
-                },
-                left.known_value().is_some() && right.known_value().is_some(),
-            ),
-            _ => return None,
-        };
-        Some(EvaluatedFormulaValue::Boolean(if known {
-            EvaluatedFormulaBoolean::known(value)
-        } else {
-            EvaluatedFormulaBoolean::unknown()
-        }))
-    }
-
-    fn sum(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let mut value = self.product(depth)?;
-        loop {
-            self.skip_whitespace();
-            let Some(operator) = self.peek() else {
-                return Some(value);
-            };
-            if !matches!(operator, b'+' | b'-') {
-                return Some(value);
-            }
-            self.at += 1;
-            let right = self.product(depth)?;
-            if operator == b'+' {
-                if let (EvaluatedFormulaValue::String(left), EvaluatedFormulaValue::String(right)) =
-                    (&value, &right)
-                {
-                    let known = left.is_known() && right.is_known();
-                    let joined = if known {
-                        within_string_cap(left.value().len().checked_add(right.value().len())?)?;
-                        format!("{}{}", left.value(), right.value())
-                    } else {
-                        String::new()
-                    };
-                    value = EvaluatedFormulaValue::String(if known {
-                        EvaluatedFormulaString::known(joined)
-                    } else {
-                        EvaluatedFormulaString::unknown()
-                    });
-                    continue;
-                }
-            }
-            if operator == b'-' {
-                if let (EvaluatedFormulaValue::String(left), EvaluatedFormulaValue::String(right)) =
-                    (&value, &right)
-                {
-                    if (self.evaluate || self.static_check)
-                        && right.is_known()
-                        && right.value().is_empty()
-                    {
-                        return None;
-                    }
-                    let known = left.is_known() && right.is_known() && !right.value().is_empty();
-                    let string_value = if known {
-                        ReplacedText {
-                            source: left.value(),
-                            from: right.value(),
-                            to: "",
-                        }
-                        .to_string()
-                    } else {
-                        String::new()
-                    };
-                    value = EvaluatedFormulaValue::String(if known {
-                        EvaluatedFormulaString::known(string_value)
-                    } else {
-                        EvaluatedFormulaString::unknown()
-                    });
-                    continue;
-                }
-            }
-            let left = value.scalar()?;
-            let right = right.scalar()?;
-            if left.dimension() != right.dimension() {
-                return None;
-            }
-            let left_known = left.known_value();
-            let right_known = right.known_value();
-            let integral = if self.evaluate {
-                None
-            } else {
-                static_all_integral(left.integral(), right.integral())
-            };
-            let result_value = if operator == b'+' {
-                left.value() + right.value()
-            } else {
-                left.value() - right.value()
-            };
-            if self.evaluate && !result_value.is_finite() {
-                return None;
-            }
-            let known_value = if self.evaluate {
-                Some(result_value)
-            } else {
-                left_known
-                    .zip(right_known)
-                    .map(|(left, right)| {
-                        if operator == b'+' {
-                            left + right
-                        } else {
-                            left - right
-                        }
-                    })
-                    .filter(|value| value.is_finite())
-            };
-            if self.static_check
-                && left_known.is_some()
-                && right_known.is_some()
-                && known_value.is_none()
-            {
-                return None;
-            }
-            value = EvaluatedFormulaValue::Scalar(EvaluatedFormulaScalar::from_parts(
-                if result_value.is_finite() {
-                    result_value
-                } else {
-                    0.0
-                },
-                left.dimension(),
-                if self.evaluate {
-                    finite_integrality(result_value)
-                } else {
-                    integral
-                },
-                known_value,
-            ));
-        }
-    }
-
-    fn product(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let mut value = self.unary(depth)?;
-        loop {
-            self.skip_whitespace();
-            let Some(operator) = self.peek() else {
-                return Some(value);
-            };
-            if !matches!(operator, b'*' | b'/') {
-                return Some(value);
-            }
-            self.at += 1;
-            let left = value.scalar()?;
-            let right = self.unary(depth)?.scalar()?;
-            let left_known = left.known_value();
-            let right_known = right.known_value();
-            if self.static_check
-                && operator == b'/'
-                && right_known.is_some_and(|value| value == 0.0)
-            {
-                return None;
-            }
-            let known_value = if operator == b'*' {
-                left_known
-                    .zip(right_known)
-                    .map(|(left, right)| left * right)
-                    .filter(|value| value.is_finite())
-            } else if right.value() == 0.0 {
-                None
-            } else if self.evaluate {
-                Some(left.value() / right.value())
-            } else {
-                left_known
-                    .zip(right_known)
-                    .map(|(left, right)| left / right)
-                    .filter(|value| value.is_finite())
-            };
-            if self.static_check
-                && left_known.is_some()
-                && right_known.is_some()
-                && known_value.is_none()
-            {
-                return None;
-            }
-            let result = if operator == b'*' {
-                EvaluatedFormulaScalar::from_parts(
-                    left.value() * right.value(),
-                    left.dimension().product(right.dimension())?,
-                    if self.evaluate {
-                        None
-                    } else {
-                        static_all_integral(left.integral(), right.integral())
-                    },
-                    known_value,
-                )
-            } else {
-                if self.evaluate && right.value() == 0.0 {
-                    return None;
-                }
-                EvaluatedFormulaScalar::from_parts(
-                    if right.value() == 0.0 {
-                        0.0
-                    } else {
-                        left.value() / right.value()
-                    },
-                    left.dimension().quotient(right.dimension())?,
-                    None,
-                    known_value,
-                )
-            };
-            if self.evaluate && !result.value().is_finite() {
-                return None;
-            }
-            value = EvaluatedFormulaValue::Scalar(EvaluatedFormulaScalar::from_parts(
-                if result.value().is_finite() {
-                    result.value()
-                } else {
-                    0.0
-                },
-                result.dimension(),
-                if self.evaluate {
-                    finite_integrality(result.value())
-                } else {
-                    result.integral()
-                },
-                result.known_value(),
-            ));
-        }
-    }
-
-    fn unary(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        self.skip_whitespace();
-        if self.consume_keyword("not") {
-            let value = self.descend(depth, Self::unary)?.boolean()?;
-            return Some(EvaluatedFormulaValue::Boolean(value.not()));
-        }
-        match self.peek()? {
-            b'+' => {
-                self.at += 1;
-                self.descend(depth, Self::unary)
-                    .and_then(EvaluatedFormulaValue::scalar)
-                    .map(EvaluatedFormulaValue::Scalar)
-            }
-            b'-' => {
-                self.at += 1;
-                let value = self.descend(depth, Self::unary)?.scalar()?;
-                Some(EvaluatedFormulaValue::Scalar(
-                    EvaluatedFormulaScalar::from_parts(
-                        -value.value(),
-                        value.dimension(),
-                        value.integral(),
-                        value.known_value().map(|value| -value),
-                    ),
-                ))
-            }
-            _ => self.power(depth),
-        }
-    }
-
-    fn power(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let base = self.postfix(depth)?;
-        self.skip_whitespace();
-        if !self.remaining().starts_with("**") {
-            return Some(base);
-        }
-        self.at += 2;
-        let base = base.scalar()?;
-        let exponent = self.descend(depth, Self::unary)?.scalar()?;
-        if exponent.dimension() != FormulaDimension::SCALAR {
-            return None;
-        }
-
-        let dimension = if base.dimension() == FormulaDimension::SCALAR {
-            FormulaDimension::SCALAR
-        } else {
-            let exponent_value = exponent.known_value()?;
-            if exponent_value.fract() != 0.0
-                || exponent_value < f64::from(i32::MIN)
-                || exponent_value > f64::from(i32::MAX)
-            {
-                return None;
-            }
-            base.dimension()
-                .power(truncate_f64_to_i32(exponent_value)?)?
-        };
-        let value = base.value().powf(exponent.value());
-        let known_value = if self.evaluate {
-            Some(value)
-        } else {
-            base.known_value()
-                .zip(exponent.known_value())
-                .map(|(base, exponent)| base.powf(exponent))
-                .filter(|value| value.is_finite())
-        };
-        if self.static_check
-            && base.known_value().is_some()
-            && exponent.known_value().is_some()
-            && known_value.is_none()
-        {
-            return None;
-        }
-        (value.is_finite() || !self.evaluate).then_some(EvaluatedFormulaValue::Scalar(
-            EvaluatedFormulaScalar::from_parts(
-                if value.is_finite() { value } else { 0.0 },
-                dimension,
-                if self.evaluate {
-                    finite_integrality(value)
-                } else {
-                    None
-                },
-                known_value,
-            ),
-        ))
-    }
-
-    fn primary(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        self.skip_whitespace();
-        if self.peek()? == b'"' {
-            return self
-                .string_literal()
-                .map(EvaluatedFormulaString::known)
-                .map(EvaluatedFormulaValue::String);
-        }
-        if self.consume_keyword("true") {
-            return Some(EvaluatedFormulaValue::Boolean(
-                EvaluatedFormulaBoolean::known(true),
-            ));
-        }
-        if self.consume_keyword("false") {
-            return Some(EvaluatedFormulaValue::Boolean(
-                EvaluatedFormulaBoolean::known(false),
-            ));
-        }
-        if self.peek()? == b'(' {
-            self.at += 1;
-            let value = self.descend(depth, Self::conditional)?;
-            self.skip_whitespace();
-            (self.peek()? == b')').then_some(())?;
-            self.at += 1;
-            return Some(value);
-        }
-        if self.peek()? == b'#' {
-            return self.symbol();
-        }
-        if self.remaining().starts_with("PI")
-            && self
-                .source
-                .as_bytes()
-                .get(self.at + 2)
-                .is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
-        {
-            self.at += 2;
-            return Some(EvaluatedFormulaValue::Scalar(
-                EvaluatedFormulaScalar::from_parts(
-                    std::f64::consts::PI,
-                    FormulaDimension::SCALAR,
-                    Some(false),
-                    Some(std::f64::consts::PI),
-                ),
-            ));
-        }
-        if self.remaining().starts_with('E')
-            && self
-                .source
-                .as_bytes()
-                .get(self.at + 1)
-                .is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
-        {
-            self.at += 1;
-            return finite_scalar(std::f64::consts::E).map(EvaluatedFormulaValue::Scalar);
-        }
-        if self.peek()?.is_ascii_alphabetic() {
-            return self.function_call(depth);
-        }
-        self.literal().map(EvaluatedFormulaValue::Scalar)
-    }
-
-    fn postfix(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let mut value = self.primary(depth)?;
-        loop {
-            self.skip_whitespace();
-            if self.peek() != Some(b'.') {
-                return Some(value);
-            }
-            self.at += 1;
-            let method_start = self.at;
-            while self
-                .peek()
-                .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-            {
-                self.at += 1;
-            }
-            (self.at > method_start).then_some(())?;
-            let method = &self.source[method_start..self.at];
-            let arguments = self.descend(depth, Self::function_arguments)?;
-            value = match (method, value, arguments.as_slice()) {
-                ("Length", EvaluatedFormulaValue::String(value), []) => {
-                    let length = u32::try_from(value.value().chars().count()).ok()?;
-                    EvaluatedFormulaValue::Scalar(
-                        if self.evaluate || (self.static_check && value.is_known()) {
-                            finite_scalar(f64::from(length))?
-                        } else {
-                            static_integral_result(0.0, FormulaDimension::SCALAR)
-                        },
-                    )
-                }
-                (
-                    "Search",
-                    EvaluatedFormulaValue::String(value),
-                    [EvaluatedFormulaValue::String(needle)],
-                ) => EvaluatedFormulaValue::Scalar(
-                    if self.evaluate || (self.static_check && value.is_known() && needle.is_known())
-                    {
-                        let index = Self::search_string(value.value(), needle.value(), 0, true)?;
-                        finite_scalar(f64_from_i64(index)?)?
-                    } else {
-                        static_integral_result(0.0, FormulaDimension::SCALAR)
-                    },
-                ),
-                (
-                    "Search",
-                    EvaluatedFormulaValue::String(value),
-                    [EvaluatedFormulaValue::String(needle), EvaluatedFormulaValue::Scalar(start)],
-                ) => {
-                    let start_value = *start;
-                    let start = self.string_index(start_value)?;
-                    let known = value.is_known()
-                        && needle.is_known()
-                        && start_value.known_value().is_some();
-                    EvaluatedFormulaValue::Scalar(
-                        if self.evaluate || (self.static_check && known) {
-                            let index =
-                                Self::search_string(value.value(), needle.value(), start, true)?;
-                            finite_scalar(f64_from_i64(index)?)?
-                        } else {
-                            static_integral_result(0.0, FormulaDimension::SCALAR)
-                        },
-                    )
-                }
-                (
-                    "Search",
-                    EvaluatedFormulaValue::String(value),
-                    [EvaluatedFormulaValue::String(needle), EvaluatedFormulaValue::Scalar(start), EvaluatedFormulaValue::Boolean(forward)],
-                ) => {
-                    let start = self.string_index(*start)?;
-                    EvaluatedFormulaValue::Scalar(if self.evaluate {
-                        let index = Self::search_string(
-                            value.value(),
-                            needle.value(),
-                            start,
-                            forward.value(),
-                        )?;
-                        finite_scalar(f64_from_i64(index)?)?
-                    } else {
-                        static_integral_result(0.0, FormulaDimension::SCALAR)
-                    })
-                }
-                (
-                    "Extract",
-                    EvaluatedFormulaValue::String(value),
-                    [EvaluatedFormulaValue::Scalar(start), EvaluatedFormulaValue::Scalar(length)],
-                ) => {
-                    let start_value = *start;
-                    let length_value = *length;
-                    let start = self.string_index(start_value)?;
-                    let length = self.string_index(length_value)?;
-                    let known = value.is_known()
-                        && start_value.known_value().is_some()
-                        && length_value.known_value().is_some();
-                    let string_value = if self.evaluate || (self.static_check && known) {
-                        let end = start.checked_add(length)?;
-                        let start = Self::string_boundary(value.value(), start)?;
-                        let end = Self::string_boundary(value.value(), end)?;
-                        value.value()[start..end].to_owned()
-                    } else {
-                        String::new()
-                    };
-                    EvaluatedFormulaValue::String(EvaluatedFormulaString::from_parts(
-                        string_value,
-                        self.evaluate || (self.static_check && known),
-                    ))
-                }
-                ("ToReal", EvaluatedFormulaValue::String(value), []) => {
-                    EvaluatedFormulaValue::Scalar(
-                        if self.evaluate || (self.static_check && value.is_known()) {
-                            finite_scalar(value.value().parse::<f64>().ok()?)?
-                        } else {
-                            static_unknown_result(0.0, FormulaDimension::SCALAR)
-                        },
-                    )
-                }
-                _ => return None,
-            };
-        }
-    }
-
-    fn string_index(&self, value: EvaluatedFormulaScalar) -> Option<usize> {
-        (value.dimension() == FormulaDimension::SCALAR).then_some(())?;
-        if (self.static_check || self.evaluate)
-            && !value.satisfies_source_type(FormulaParameterType::Integer)
-        {
-            return None;
-        }
-        if self.static_check && value.known_value().is_some_and(|value| value < 0.0) {
-            return None;
-        }
-        if !self.evaluate {
-            return value
-                .known_value()
-                .and_then(truncate_f64_to_i64)
-                .and_then(|value| usize::try_from(value).ok())
-                .or(Some(0));
-        }
-        usize::try_from(truncate_f64_to_i64(value.value())?).ok()
-    }
-
-    fn string_boundary(value: &str, index: usize) -> Option<usize> {
-        if index == value.chars().count() {
-            Some(value.len())
-        } else {
-            value.char_indices().nth(index).map(|(offset, _)| offset)
-        }
-    }
-
-    fn search_string(value: &str, needle: &str, start: usize, forward: bool) -> Option<i64> {
-        let character_count = value.chars().count();
-        if start > character_count {
-            return Some(-1);
-        }
-        let byte_offset = if forward {
-            let start_byte = Self::string_boundary(value, start)?;
-            value[start_byte..]
-                .find(needle)
-                .map(|offset| start_byte + offset)
-        } else {
-            let end_character = character_count.checked_sub(start)?;
-            let end_byte = Self::string_boundary(value, end_character)?;
-            value[..end_byte].rfind(needle)
-        };
-        byte_offset.map_or(Some(-1), |offset| {
-            i64::try_from(value[..offset].chars().count()).ok()
-        })
-    }
-
-    fn string_literal(&mut self) -> Option<String> {
-        (self.peek()? == b'"').then_some(())?;
-        self.at += 1;
-        let start = self.at;
-        while let Some(character) = self.source.get(self.at..)?.chars().next() {
-            if character == '"' {
-                let source = self.source.get(start..self.at)?;
-                let value = source.to_owned();
-                self.at += character.len_utf8();
-                return Some(value);
-            }
-            if character.is_control() || character == '\\' {
-                return None;
-            }
-            self.at += character.len_utf8();
-        }
-        None
-    }
-
-    fn function_call(&mut self, depth: usize) -> Option<EvaluatedFormulaValue> {
-        let function_start = self.at;
-        while self.peek().is_some_and(|byte| byte.is_ascii_alphabetic()) {
-            self.at += 1;
-        }
-        let function = &self.source[function_start..self.at];
-        let arguments = self.descend(depth, Self::function_arguments)?;
-
-        if function == "ReplaceSubText" {
-            let [EvaluatedFormulaValue::String(source), EvaluatedFormulaValue::String(from), EvaluatedFormulaValue::String(to)] =
-                arguments.as_slice()
-            else {
-                return None;
-            };
-            if (self.evaluate || self.static_check) && from.is_known() && from.value().is_empty() {
-                return None;
-            }
-            let known =
-                source.is_known() && from.is_known() && to.is_known() && !from.value().is_empty();
-            let value = if self.evaluate || (self.static_check && known) {
-                let (source_text, from_text, to_text) = (source.value(), from.value(), to.value());
-                let (replacements, removed) = if from_text.is_empty() {
-                    (source_text.chars().count().checked_add(1)?, 0)
-                } else {
-                    let count = source_text.matches(from_text).count();
-                    (count, count.checked_mul(from_text.len())?)
-                };
-                within_string_cap(
-                    (source_text.len() - removed)
-                        .checked_add(replacements.checked_mul(to_text.len())?)?,
-                )?;
-                ReplacedText {
-                    source: source.value(),
-                    from: from.value(),
-                    to: to.value(),
-                }
-                .to_string()
-            } else {
-                String::new()
-            };
-            return Some(EvaluatedFormulaValue::String(
-                EvaluatedFormulaString::from_parts(
-                    value,
-                    self.evaluate || (self.static_check && known),
-                ),
-            ));
-        }
-
-        if function == "ToString" {
-            let [EvaluatedFormulaValue::Scalar(value)] = arguments.as_slice() else {
-                return None;
-            };
-            if (self.static_check || self.evaluate)
-                && !value.satisfies_source_type(FormulaParameterType::Integer)
-            {
-                return None;
-            }
-            let known = value.known_value().is_some();
-            let string_value = if self.evaluate || (self.static_check && known) {
-                format!("{:.0}", value.value())
-            } else {
-                String::new()
-            };
-            return Some(EvaluatedFormulaValue::String(
-                EvaluatedFormulaString::from_parts(
-                    string_value,
-                    self.evaluate || (self.static_check && known),
-                ),
-            ));
-        }
-
-        if matches!(function, "ToUpper" | "ToLower") {
-            let [EvaluatedFormulaValue::String(value)] = arguments.as_slice() else {
-                return None;
-            };
-            let known = value.is_known();
-            let string_value = if self.evaluate || (self.static_check && known) {
-                // Case mapping grows a string by at most three times, so the
-                // result is built before it is measured.
-                let cased = CasedText {
-                    source: value.value(),
-                    upper: function == "ToUpper",
-                }
-                .to_string();
-                within_string_cap(cased.len())?;
-                cased
-            } else {
-                String::new()
-            };
-            return Some(EvaluatedFormulaValue::String(
-                EvaluatedFormulaString::from_parts(
-                    string_value,
-                    self.evaluate || (self.static_check && known),
-                ),
-            ));
-        }
-
-        if function == "round" && arguments.len() == 3 {
-            let [EvaluatedFormulaValue::Scalar(value), EvaluatedFormulaValue::String(unit), EvaluatedFormulaValue::Scalar(digits)] =
-                arguments.as_slice()
-            else {
-                return None;
-            };
-            if !matches!(
-                value.dimension(),
-                FormulaDimension::LENGTH | FormulaDimension::ANGLE
-            ) || digits.dimension() != FormulaDimension::SCALAR
-            {
-                return None;
-            }
-            let unit_spec = formula_unit(unit.value());
-            if let Some((unit_dimension, _)) = unit_spec {
-                if value.dimension() != unit_dimension {
-                    return None;
-                }
-            } else if self.evaluate || (self.static_check && unit.is_known()) {
-                return None;
-            }
-            if (self.static_check || self.evaluate)
-                && !digits.satisfies_source_type(FormulaParameterType::Integer)
-            {
-                return None;
-            }
-            if self.static_check
-                && digits
-                    .known_value()
-                    .is_some_and(|value| value < 0.0 || value > f64::from(i32::MAX))
-            {
-                return None;
-            }
-            if !self.evaluate {
-                return Some(EvaluatedFormulaValue::Scalar(
-                    EvaluatedFormulaScalar::from_parts(0.0, value.dimension(), None, None),
-                ));
-            }
-            let (_, unit_scale) = unit_spec?;
-            if digits.value() < 0.0 || digits.value() > f64::from(i32::MAX) {
-                return None;
-            }
-            let quantum = unit_scale * 10.0_f64.powi(-(truncate_f64_to_i32(digits.value())?));
-            let rounded = if quantum == 0.0 {
-                value.value()
-            } else {
-                let scaled = value.value() / quantum;
-                if scaled.is_finite() {
-                    scaled.round_ties_even() * quantum
-                } else {
-                    value.value()
-                }
-            };
-            return rounded.is_finite().then_some(EvaluatedFormulaValue::Scalar(
-                EvaluatedFormulaScalar::from_parts(
-                    rounded,
-                    value.dimension(),
-                    finite_integrality(rounded),
-                    Some(rounded),
-                ),
-            ));
-        }
-
-        let mut scalar_arguments = Vec::new();
-        for argument in arguments {
-            let scalar = argument.scalar()?;
-            scalar_arguments.push(scalar);
-        }
-        let arguments = scalar_arguments;
-
-        if matches!(function, "min" | "max") {
-            let mut arguments = arguments.into_iter();
-            let mut result = arguments.next()?;
-            for argument in arguments {
-                if result.dimension() != argument.dimension() {
-                    return None;
-                }
-                let value = if function == "min" {
-                    result.value().min(argument.value())
-                } else {
-                    result.value().max(argument.value())
-                };
-                let integral = if self.evaluate {
-                    finite_integrality(value)
-                } else {
-                    static_all_integral(result.integral(), argument.integral())
-                };
-                let known_value = if self.evaluate {
-                    Some(value)
-                } else {
-                    result
-                        .known_value()
-                        .zip(argument.known_value())
-                        .map(|(result, argument)| {
-                            if function == "min" {
-                                result.min(argument)
-                            } else {
-                                result.max(argument)
-                            }
-                        })
-                };
-                result = EvaluatedFormulaScalar::from_parts(
-                    value,
-                    result.dimension(),
-                    integral,
-                    known_value,
-                );
-            }
-            return Some(EvaluatedFormulaValue::Scalar(result));
-        }
-
-        if matches!(function, "LinearInterpolation" | "CubicInterpolation") {
-            let [start, end, fraction] = arguments.as_slice() else {
-                return None;
-            };
-            if start.dimension() != end.dimension()
-                || fraction.dimension() != FormulaDimension::SCALAR
-            {
-                return None;
-            }
-            let fraction_value = if function == "CubicInterpolation" {
-                fraction.value() * fraction.value() * (3.0 - 2.0 * fraction.value())
-            } else {
-                fraction.value()
-            };
-            let interpolate = |start: f64, end: f64, fraction: f64| {
-                if (0.0..=1.0).contains(&fraction) {
-                    cadmpeg_ir::math::interpolate(start, end, fraction)
-                        .map(cadmpeg_ir::scalar::FiniteReal::get)
-                } else {
-                    Some(start + (end - start) * fraction)
-                }
-            };
-            let value = interpolate(start.value(), end.value(), fraction_value)?;
-            let known_value = if self.evaluate {
-                Some(value)
-            } else {
-                start
-                    .known_value()
-                    .zip(end.known_value())
-                    .zip(fraction.known_value())
-                    .and_then(|((start, end), fraction)| {
-                        if function == "CubicInterpolation" {
-                            let fraction = fraction * fraction * (3.0 - 2.0 * fraction);
-                            interpolate(start, end, fraction)
-                        } else {
-                            interpolate(start, end, fraction)
-                        }
-                    })
-                    .filter(|value| value.is_finite())
-            };
-            if self.static_check
-                && start.known_value().is_some()
-                && end.known_value().is_some()
-                && fraction.known_value().is_some()
-                && known_value.is_none()
-            {
-                return None;
-            }
-            return (value.is_finite() || !self.evaluate).then_some(EvaluatedFormulaValue::Scalar(
-                EvaluatedFormulaScalar::from_parts(
-                    if value.is_finite() { value } else { 0.0 },
-                    start.dimension(),
-                    if self.evaluate {
-                        finite_integrality(value)
-                    } else {
-                        None
-                    },
-                    known_value,
-                ),
-            ));
-        }
-
-        let (first, second) = match arguments.as_slice() {
-            [first] => (*first, None),
-            [first, second] => (*first, Some(*second)),
-            _ => return None,
-        };
-        let value = match (function, first, second) {
-            ("sin", argument, None)
-                if matches!(
-                    argument.dimension(),
-                    FormulaDimension::ANGLE | FormulaDimension::SCALAR
-                ) =>
-            {
-                self.scalar_result(argument.value().sin())
-            }
-            ("cos", argument, None)
-                if matches!(
-                    argument.dimension(),
-                    FormulaDimension::ANGLE | FormulaDimension::SCALAR
-                ) =>
-            {
-                self.scalar_result(argument.value().cos())
-            }
-            ("tan", argument, None)
-                if matches!(
-                    argument.dimension(),
-                    FormulaDimension::ANGLE | FormulaDimension::SCALAR
-                ) =>
-            {
-                self.scalar_result(argument.value().tan())
-            }
-            ("asin", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument
-                            .known_value()
-                            .is_none_or(|value| (-1.0..=1.0).contains(&value))) =>
-            {
-                self.angle_result(argument.value().asin())
-            }
-            ("acos", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument
-                            .known_value()
-                            .is_none_or(|value| (-1.0..=1.0).contains(&value))) =>
-            {
-                self.angle_result(argument.value().acos())
-            }
-            ("atan", argument, None) if argument.dimension() == FormulaDimension::SCALAR => {
-                self.angle_result(argument.value().atan())
-            }
-            ("log", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument.known_value().is_none_or(|value| value > 0.0))
-                    && (!self.evaluate || argument.value() > 0.0) =>
-            {
-                self.scalar_result(if self.evaluate {
-                    argument.value().log10()
-                } else {
-                    0.0
-                })
-            }
-            ("ln", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument.known_value().is_none_or(|value| value > 0.0))
-                    && (!self.evaluate || argument.value() > 0.0) =>
-            {
-                self.scalar_result(if self.evaluate {
-                    argument.value().ln()
-                } else {
-                    0.0
-                })
-            }
-            ("exp", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument
-                            .known_value()
-                            .is_none_or(|value| value.exp().is_finite())) =>
-            {
-                self.scalar_result(argument.value().exp())
-            }
-            ("sinh", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument
-                            .known_value()
-                            .is_none_or(|value| value.sinh().is_finite())) =>
-            {
-                self.scalar_result(argument.value().sinh())
-            }
-            ("cosh", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument
-                            .known_value()
-                            .is_none_or(|value| value.cosh().is_finite())) =>
-            {
-                self.scalar_result(argument.value().cosh())
-            }
-            ("tanh", argument, None) if argument.dimension() == FormulaDimension::SCALAR => {
-                self.scalar_result(argument.value().tanh())
-            }
-            ("asinh", argument, None) if argument.dimension() == FormulaDimension::SCALAR => {
-                self.scalar_result(argument.value().asinh())
-            }
-            ("acosh", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument.known_value().is_none_or(|value| value >= 1.0)) =>
-            {
-                self.scalar_result(argument.value().acosh())
-            }
-            ("atanh", argument, None)
-                if argument.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check
-                        || argument
-                            .known_value()
-                            .is_none_or(|value| (-1.0..1.0).contains(&value))) =>
-            {
-                self.scalar_result(argument.value().atanh())
-            }
-            ("ceil", argument, None) if argument.dimension() == FormulaDimension::SCALAR => {
-                self.integral_result(argument.value().ceil())
-            }
-            ("floor", argument, None) if argument.dimension() == FormulaDimension::SCALAR => {
-                self.integral_result(argument.value().floor())
-            }
-            ("int", argument, None) if argument.dimension() == FormulaDimension::SCALAR => {
-                self.integral_result(argument.value().trunc())
-            }
-            ("round", argument, None) if argument.dimension() == FormulaDimension::SCALAR => {
-                self.integral_result(argument.value().round_ties_even())
-            }
-            ("mod", dividend, Some(divisor))
-                if dividend.dimension() == FormulaDimension::SCALAR
-                    && divisor.dimension() == FormulaDimension::SCALAR
-                    && (!self.static_check && !self.evaluate
-                        || divisor.satisfies_source_type(FormulaParameterType::Integer))
-                    && (!self.static_check || divisor.known_value() != Some(0.0))
-                    && (!self.evaluate || divisor.value() != 0.0) =>
-            {
-                let result = if self.evaluate {
-                    dividend.value().trunc() % divisor.value()
-                } else {
-                    0.0
-                };
-                if self.evaluate {
-                    self.scalar_result(result)
-                } else {
-                    Some(EvaluatedFormulaScalar::from_parts(
-                        result,
-                        FormulaDimension::SCALAR,
-                        static_all_integral(dividend.integral(), divisor.integral()),
-                        dividend.known_value().zip(divisor.known_value()).and_then(
-                            |(dividend, divisor)| {
-                                (divisor != 0.0).then_some(dividend.trunc() % divisor)
-                            },
-                        ),
-                    ))
-                }
-            }
-            ("abs", argument, None) => {
-                if self.evaluate {
-                    finite_integrality(argument.value().abs()).map(|integral| {
-                        EvaluatedFormulaScalar::from_parts(
-                            argument.value().abs(),
-                            argument.dimension(),
-                            Some(integral),
-                            Some(argument.value().abs()),
-                        )
-                    })
-                } else {
-                    Some(EvaluatedFormulaScalar::from_parts(
-                        0.0,
-                        argument.dimension(),
-                        argument.integral(),
-                        argument.known_value().map(f64::abs),
-                    ))
-                }
-            }
-            ("sqrt", argument, None)
-                if (!self.static_check
-                    || argument.known_value().is_none_or(|value| value >= 0.0))
-                    && (!self.evaluate || argument.value() >= 0.0) =>
-            {
-                Some(EvaluatedFormulaScalar::from_parts(
-                    if self.evaluate {
-                        argument.value().sqrt()
-                    } else {
-                        0.0
-                    },
-                    argument.dimension().square_root()?,
-                    if self.evaluate {
-                        finite_integrality(argument.value().sqrt())
-                    } else {
-                        None
-                    },
-                    if self.evaluate {
-                        Some(argument.value().sqrt())
-                    } else {
-                        argument
-                            .known_value()
-                            .map(f64::sqrt)
-                            .filter(|value| value.is_finite())
-                    },
-                ))
-            }
-            _ => None,
-        }?;
-        Some(EvaluatedFormulaValue::Scalar(value))
-    }
-
-    fn function_arguments(&mut self, depth: usize) -> Option<Vec<EvaluatedFormulaValue>> {
-        self.skip_whitespace();
-        (self.peek()? == b'(').then_some(())?;
-        self.at += 1;
-        let mut arguments = Vec::new();
-        self.skip_whitespace();
-        if self.peek()? == b')' {
-            self.at += 1;
-            return Some(arguments);
-        }
-        loop {
-            let argument = self.conditional(depth)?;
-            arguments.push(argument);
-            self.skip_whitespace();
-            if self.peek()? == b')' {
-                self.at += 1;
-                break;
-            }
-            (self.peek()? == b',' && arguments.len() < MAX_FORMULA_FUNCTION_ARGUMENTS)
-                .then_some(())?;
-            self.at += 1;
-        }
-        Some(arguments)
-    }
-
-    fn symbol(&mut self) -> Option<EvaluatedFormulaValue> {
-        let start = self.at;
-        self.at += 1;
-        let digits = self.at;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.at += 1;
-        }
-        (self.at > digits && self.peek()? == b'_').then_some(())?;
-        self.at += 1;
-        let name_end = self.at;
-        while self.peek().is_some_and(|byte| byte.is_ascii_whitespace()) {
-            self.at += 1;
-        }
-        if self.peek() == Some(b'/') {
-            self.at += 1;
-            let ordinal = self.at;
-            while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                self.at += 1;
-            }
-            (self.at > ordinal).then_some(())?;
-        } else {
-            self.at = name_end;
-        }
-        let value = self.bindings.get(&self.source[start..name_end])?;
-        if self.evaluate
-            && matches!(value, EvaluatedFormulaValue::Scalar(scalar) if scalar.known_value().is_none())
-        {
-            return None;
-        }
-        Some(value.clone())
-    }
-
-    fn literal(&mut self) -> Option<EvaluatedFormulaScalar> {
-        let start = self.at;
-        let mut saw_digit = false;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            saw_digit = true;
-            self.at += 1;
-        }
-        if self.peek() == Some(b'.') {
-            self.at += 1;
-            while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                saw_digit = true;
-                self.at += 1;
-            }
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.at += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.at += 1;
-            }
-            let exponent = self.at;
-            while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                self.at += 1;
-            }
-            (self.at > exponent).then_some(())?;
-        }
-        saw_digit.then_some(())?;
-        let mut value = self.source[start..self.at].parse::<f64>().ok()?;
-        let unit_boundary = self.at;
-        self.skip_whitespace();
-        let Some(unit) = [
-            "micron", "mile", "yard", "grad", "rad", "deg", "mm", "cm", "km", "ft", "in", "m",
-        ]
-        .into_iter()
-        .find(|unit| self.remaining().starts_with(unit)) else {
-            self.at = unit_boundary;
-            return value
-                .is_finite()
-                .then_some(EvaluatedFormulaScalar::from_parts(
-                    value,
-                    FormulaDimension::SCALAR,
-                    finite_integrality(value),
-                    Some(value),
-                ));
-        };
-        let (dimension, scale) = formula_unit(unit)?;
-        self.at += unit.len();
-        value *= scale;
-        value
-            .is_finite()
-            .then_some(EvaluatedFormulaScalar::from_parts(
-                value,
-                dimension,
-                finite_integrality(value),
-                Some(value),
-            ))
-    }
-
-    fn skip_whitespace(&mut self) {
-        while self.peek().is_some_and(|byte| byte.is_ascii_whitespace()) {
-            self.at += 1;
-        }
-    }
-
-    fn consume_keyword(&mut self, keyword: &str) -> bool {
-        if !self.remaining().starts_with(keyword) {
-            return false;
-        }
-        let before_is_identifier = match self.at.checked_sub(1) {
-            Some(before) => self
-                .source
-                .as_bytes()
-                .get(before)
-                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'),
-            None => false, // Position zero has no preceding identifier byte.
-        };
-        let after_is_identifier = self
-            .source
-            .as_bytes()
-            .get(self.at + keyword.len())
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-        if before_is_identifier || after_is_identifier {
-            return false;
-        }
-        self.at += keyword.len();
-        true
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.source.as_bytes().get(self.at).copied()
-    }
-
-    fn remaining(&self) -> &str {
-        &self.source[self.at..]
-    }
-
-    fn descend<T>(
-        &mut self,
-        depth: usize,
-        parse: impl FnOnce(&mut Self, usize) -> Option<T>,
-    ) -> Option<T> {
-        // An expression nested past the local ceiling is not evaluated.
-        if depth >= MAX_FORMULA_EXPRESSION_DEPTH {
-            return None;
-        }
-        parse(self, depth + 1)
-    }
-}
-
-fn evaluate_formula_expression<'a>(
-    source: &'a str,
-    bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
-) -> Option<EvaluatedFormulaValue> {
-    evaluate_formula_expression_with_mode(source, bindings, true)
-}
-
-fn evaluate_formula_expression_with_mode<'a>(
-    source: &'a str,
-    bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
-    evaluate: bool,
-) -> Option<EvaluatedFormulaValue> {
-    FormulaExpressionParser {
-        source,
-        at: 0,
-        bindings,
-        evaluate,
-        static_check: !evaluate,
-    }
-    .parse()
-}
-
-fn static_formula_value(parameter_type: FormulaParameterType) -> EvaluatedFormulaValue {
-    match parameter_type {
-        FormulaParameterType::Length => EvaluatedFormulaValue::Scalar(
-            EvaluatedFormulaScalar::from_parts(0.0, FormulaDimension::LENGTH, None, None),
-        ),
-        FormulaParameterType::Angle => EvaluatedFormulaValue::Scalar(
-            EvaluatedFormulaScalar::from_parts(0.0, FormulaDimension::ANGLE, None, None),
-        ),
-        FormulaParameterType::Real => EvaluatedFormulaValue::Scalar(
-            EvaluatedFormulaScalar::from_parts(0.5, FormulaDimension::SCALAR, None, None),
-        ),
-        FormulaParameterType::Integer => EvaluatedFormulaValue::Scalar(
-            EvaluatedFormulaScalar::from_parts(0.0, FormulaDimension::SCALAR, Some(true), None),
-        ),
-        FormulaParameterType::Boolean => {
-            EvaluatedFormulaValue::Boolean(EvaluatedFormulaBoolean::unknown())
-        }
-        FormulaParameterType::String => {
-            EvaluatedFormulaValue::String(EvaluatedFormulaString::unknown())
-        }
-    }
-}
-
-fn typed_parameter_evaluation(
-    source_type: &str,
-    evaluation: &crate::native::CatiaEntityEvaluation,
-) -> Option<(FormulaParameterType, TypedParameterEvaluation)> {
-    let parameter_type = canonical_parameter_type(source_type)?;
-    let (bits, literal) = match evaluation {
-        crate::native::CatiaEntityEvaluation::Unset => {
-            return Some((parameter_type, TypedParameterEvaluation::Unset));
-        }
-        crate::native::CatiaEntityEvaluation::Scalar { bits } => (*bits, false),
-        crate::native::CatiaEntityEvaluation::UnitLiteral
-        | crate::native::CatiaEntityEvaluation::ZeroLiteral => (evaluation.bits()?, true),
-    };
-    let Some(value) = typed_parameter_value(parameter_type, bits) else {
-        return literal.then_some((parameter_type, TypedParameterEvaluation::Unset));
-    };
-    Some((
-        parameter_type,
-        if literal {
-            TypedParameterEvaluation::Literal(value)
-        } else {
-            TypedParameterEvaluation::Value(value)
-        },
-    ))
-}
-
-fn typed_parameter_value(
-    parameter_type: FormulaParameterType,
-    bits: u64,
-) -> Option<ParameterValue> {
-    let value = f64::from_bits(bits);
-    if !value.is_finite() {
-        return None;
-    }
-    Some(match parameter_type {
-        FormulaParameterType::Length => ParameterValue::Length(Length::new(value)?),
-        FormulaParameterType::Angle => ParameterValue::Angle(Angle::new(value)?),
-        FormulaParameterType::Real => {
-            ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(value)?)
-        }
-        FormulaParameterType::Integer => {
-            if value.fract() != 0.0
-                || !(FORMULA_INTEGER_LOWER..FORMULA_INTEGER_UPPER).contains(&value)
-            {
-                return None;
-            }
-            ParameterValue::Integer(truncate_f64_to_i64(value)?)
-        }
-        FormulaParameterType::Boolean | FormulaParameterType::String => return None,
-    })
-}
-
-fn canonical_parameter_type(source_type: &str) -> Option<FormulaParameterType> {
-    match source_type {
-        "LENGTH" => Some(FormulaParameterType::Length),
-        "ANGLE" => Some(FormulaParameterType::Angle),
-        "Real" | "R" => Some(FormulaParameterType::Real),
-        "Integer" | "I" => Some(FormulaParameterType::Integer),
-        "Boolean" => Some(FormulaParameterType::Boolean),
-        "String" => Some(FormulaParameterType::String),
-        _ => None,
-    }
-}
-
-fn neutral_parameter_id(native_id: &str) -> Result<ParameterId, cadmpeg_core::CodecError> {
+fn neutral_parameter_id(native_id: &str) -> Result<ParameterId, CodecError> {
     crate::ids::neutral_history_id(native_id, &cadmpeg_ir::identity_component!("parameter"))
         .map(ParameterId::from)
-}
-
-#[cfg(test)]
-mod parser_tests {
-    use super::record::Value as ParameterValue;
-    use super::tests::{evaluated, evaluated_with_mode};
-    use super::Parameter;
-    use super::{
-        evaluate_legacy_output_assignment, finite_scalar, formula_parameter_candidates_agree,
-        parameter_expression, static_formula_value, string_literal_expression,
-        typed_parameter_evaluation, EvaluatedFormulaBoolean, EvaluatedFormulaString,
-        EvaluatedFormulaValue, FormulaDimension, FormulaParameterCandidate, FormulaParameterRole,
-        FormulaParameterType, TypedParameterEvaluation,
-    };
-    use cadmpeg_ir::design::ids::ParameterId;
-    use std::collections::BTreeMap;
-
-    fn unset_candidate(parameter_type: FormulaParameterType) -> FormulaParameterCandidate {
-        FormulaParameterCandidate {
-            literal: false,
-            literal_value: None,
-            parameter: Parameter {
-                id: ParameterId::mint("synthetic:test:id#parameter".to_string())
-                    .expect("identity grammar"),
-                ordinal: 0,
-                name: "Value".to_string(),
-                expression: String::new(),
-                value: None,
-                dependencies: Vec::new(),
-                properties: BTreeMap::new(),
-                native_ref: Some("native-parameter".to_string()),
-            },
-            parameter_type,
-            role: FormulaParameterRole::Input,
-            source_order: 1,
-        }
-    }
-
-    #[test]
-    fn unset_parameter_candidates_require_one_canonical_type() {
-        assert!(formula_parameter_candidates_agree(
-            &unset_candidate(FormulaParameterType::Real),
-            &unset_candidate(FormulaParameterType::Real)
-        ));
-        assert!(!formula_parameter_candidates_agree(
-            &unset_candidate(FormulaParameterType::Length),
-            &unset_candidate(FormulaParameterType::Real)
-        ));
-    }
-
-    #[test]
-    fn string_parameter_expressions_match_literal_grammar() {
-        let literal = ParameterValue::String("Cilas Evans".to_string());
-        assert_eq!(parameter_expression(&literal), "\"Cilas Evans\"");
-        assert!(string_literal_expression("").is_some_and(|expression| expression == "\"\""));
-        for value in ["quote\"", "backslash\\", "line\n", "control\u{0085}"] {
-            assert!(string_literal_expression(value).is_none(), "{value:?}");
-            assert!(parameter_expression(&ParameterValue::String(value.to_string())).is_empty());
-        }
-        assert_eq!(
-            evaluated("\"Cilas Evans\"", &BTreeMap::new()).and_then(EvaluatedFormulaValue::string),
-            Some("Cilas Evans".to_string())
-        );
-    }
-
-    #[test]
-    fn legacy_output_assignment_requires_one_exact_assignment() {
-        let value = evaluate_legacy_output_assignment("#1_ = 2 + 3", "#1_")
-            .and_then(EvaluatedFormulaValue::scalar)
-            .expect("numeric assignment result");
-        assert_eq!(value.value(), 5.0);
-        assert!(evaluate_legacy_output_assignment("#1_ == 5", "#1_").is_none());
-        assert!(evaluate_legacy_output_assignment("#1_ = 2 = 3", "#1_").is_none());
-        assert!(evaluate_legacy_output_assignment("#2_ = 5", "#1_").is_none());
-        assert_eq!(
-            evaluate_legacy_output_assignment("#1_ = \"a=b\"", "#1_")
-                .and_then(EvaluatedFormulaValue::string),
-            Some("a=b".to_string())
-        );
-    }
-
-    #[test]
-    fn static_formula_check_preserves_type_closure_without_values() {
-        let bindings = BTreeMap::from([
-            ("#1_", static_formula_value(FormulaParameterType::Length)),
-            ("#2_", static_formula_value(FormulaParameterType::Integer)),
-            ("#3_", static_formula_value(FormulaParameterType::Boolean)),
-            ("#4_", static_formula_value(FormulaParameterType::String)),
-            ("#5_", static_formula_value(FormulaParameterType::Real)),
-        ]);
-
-        assert!(evaluated_with_mode("#1_ /2+1mm", &bindings, false)
-            .is_some_and(|value| value.satisfies_source_type(FormulaParameterType::Length)));
-        assert!(evaluated_with_mode("#3_ ? #2_ ; 1", &bindings, false)
-            .is_some_and(|value| value.satisfies_source_type(FormulaParameterType::Integer)));
-        assert!(evaluated_with_mode("#4_", &bindings, false)
-            .is_some_and(|value| value.satisfies_source_type(FormulaParameterType::String)));
-        assert!(evaluated_with_mode("ToString(#2_)", &bindings, false)
-            .is_some_and(|value| value.satisfies_source_type(FormulaParameterType::String)));
-        assert!(evaluated_with_mode("(#1_) / #2_", &bindings, false)
-            .is_some_and(|value| value.satisfies_source_type(FormulaParameterType::Length)));
-        assert!(evaluated_with_mode("#5_ + 0", &bindings, false)
-            .is_none_or(|value| !value.satisfies_source_type(FormulaParameterType::Integer)));
-        assert!(evaluated_with_mode("#1_ ** #2_", &bindings, false).is_none());
-        assert!(evaluated_with_mode("#1_ ** 2", &bindings, false)
-            .and_then(EvaluatedFormulaValue::scalar)
-            .is_some_and(|value| {
-                value.dimension()
-                    == FormulaDimension {
-                        length: 2,
-                        angle: 0,
-                    }
-            }));
-    }
-
-    #[test]
-    fn static_formula_check_does_not_use_placeholder_values_as_facts() {
-        let bindings = BTreeMap::from([
-            ("#1_", static_formula_value(FormulaParameterType::Length)),
-            ("#2_", static_formula_value(FormulaParameterType::Integer)),
-            ("#3_", static_formula_value(FormulaParameterType::Real)),
-            ("#4_", static_formula_value(FormulaParameterType::String)),
-        ]);
-
-        let unknown_predicate = evaluated_with_mode("#3_ > 1", &bindings, false)
-            .and_then(EvaluatedFormulaValue::boolean)
-            .expect("Boolean comparison type");
-        assert_eq!(unknown_predicate.known_value(), None);
-
-        let length = evaluated_with_mode("#4_.Length()", &bindings, false)
-            .and_then(EvaluatedFormulaValue::scalar)
-            .expect("string length type");
-        assert_eq!(length.integral(), Some(true));
-        assert_eq!(length.known_value(), None);
-
-        let known_length = evaluated_with_mode("\"text\".Length()", &bindings, false)
-            .and_then(EvaluatedFormulaValue::scalar)
-            .expect("known string length");
-        assert_eq!(known_length.known_value(), Some(4.0));
-
-        let known_real = evaluated_with_mode("\"12.5\".ToReal()", &bindings, false)
-            .and_then(EvaluatedFormulaValue::scalar)
-            .expect("known string-to-real value");
-        assert_eq!(known_real.known_value(), Some(12.5));
-
-        let parsed = evaluated_with_mode("#4_.ToReal()", &bindings, false)
-            .and_then(EvaluatedFormulaValue::scalar)
-            .expect("string-to-real type");
-        assert_eq!(parsed.known_value(), None);
-
-        for expression in [
-            "#4_ + \"suffix\"",
-            "#4_.Search(\"x\")",
-            "#4_.Search(\"x\", #2_)",
-            "#4_.Extract(#2_, 1)",
-            "ReplaceSubText(#4_, \"x\", \"y\")",
-            "ToUpper(#4_)",
-        ] {
-            assert!(
-                evaluated_with_mode(expression, &bindings, false).is_some(),
-                "{expression}"
-            );
-        }
-
-        for expression in [
-            "false and (1 / 0 > 2)",
-            "true or (1 / 0 > 2)",
-            "false ? 1 / 0 ; 5",
-            "true ? 5 ; 1 / 0",
-        ] {
-            assert!(
-                evaluated_with_mode(expression, &bindings, false).is_some(),
-                "{expression}"
-            );
-        }
-        for expression in [
-            "#3_ > 1 and (1 / 0 > 2)",
-            "#3_ > 1 ? 5 ; 1 / 0",
-            "false ? 1 / 0 ; 1mm",
-        ] {
-            assert!(
-                evaluated_with_mode(expression, &bindings, false).is_none(),
-                "{expression}"
-            );
-        }
-
-        for expression in [
-            "ToString(#3_)",
-            "#4_.Extract(#3_, 1)",
-            "round(#1_, \"mm\", #3_)",
-            "mod(2, #3_)",
-            "1 / 0",
-            "1e308 + 1e308",
-            "1e308 * 1e308",
-            "exp(10000)",
-            "sinh(10000)",
-            "cosh(10000)",
-            "acosh(0)",
-            "atanh(1)",
-            "#4_.Extract(-1, 1)",
-            "\"\".ToReal()",
-            "\"not a number\".ToReal()",
-            "\"text\".Extract(3, 2)",
-            "ReplaceSubText(\"text\", \"\", \"x\")",
-            "sqrt(-1)",
-        ] {
-            assert!(
-                evaluated_with_mode(expression, &bindings, false).is_none(),
-                "{expression}"
-            );
-        }
-        assert!(evaluated_with_mode("1 * 0", &bindings, false).is_some());
-        for expression in ["exp(#3_)", "acosh(#3_)", "atanh(#3_)"] {
-            assert!(
-                evaluated_with_mode(expression, &bindings, false).is_some(),
-                "{expression}"
-            );
-        }
-
-        assert!(
-            evaluated_with_mode("round(#1_, \"mm\", #2_)", &bindings, false)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .is_some_and(|value| value.dimension() == FormulaDimension::LENGTH)
-        );
-        assert!(
-            evaluated_with_mode("round(#1_, #4_, #2_)", &bindings, false)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .is_some_and(|value| value.dimension() == FormulaDimension::LENGTH)
-        );
-        assert!(
-            evaluated_with_mode("#3_ > 1 ? round(#1_, #4_, #2_) ; 5mm", &bindings, false,)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .is_some_and(|value| value.dimension() == FormulaDimension::LENGTH)
-        );
-        assert!(evaluated_with_mode("round(#3_, #4_, #2_)", &bindings, false).is_none());
-    }
-
-    #[test]
-    fn static_formula_branches_use_the_known_scalar_value() {
-        let bindings =
-            BTreeMap::from([("#1_", static_formula_value(FormulaParameterType::Boolean))]);
-        for predicate in [
-            "sqrt(4) > 1",
-            "abs(-2) == 2",
-            "mod(5, 3) == 2",
-            "(#1_ ? 2 ; 2) == 2",
-            "ToString(abs(-2)) == \"2\"",
-        ] {
-            let invalid = format!("{predicate} ? 1 / 0 ; 1");
-            assert!(
-                evaluated_with_mode(&invalid, &bindings, false).is_none(),
-                "{invalid}"
-            );
-            let valid = format!("{predicate} ? 1 ; 1 / 0");
-            assert!(
-                evaluated_with_mode(&valid, &bindings, false).is_some(),
-                "{valid}"
-            );
-        }
-    }
-
-    #[test]
-    fn typed_numeric_evaluations_require_finite_values() {
-        for source_type in ["LENGTH", "ANGLE", "Real", "R", "Integer", "I"] {
-            for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-                let evaluation = crate::native::CatiaEntityEvaluation::Scalar {
-                    bits: value.to_bits(),
-                };
-                assert!(
-                    typed_parameter_evaluation(source_type, &evaluation).is_none(),
-                    "{source_type} accepted non-finite value {value:?}"
-                );
-            }
-        }
-
-        assert!(matches!(
-            typed_parameter_evaluation(
-                "LENGTH",
-                &crate::native::CatiaEntityEvaluation::Scalar {
-                    bits: 12.5_f64.to_bits(),
-                }
-            ),
-            Some((
-                FormulaParameterType::Length,
-                TypedParameterEvaluation::Value(ParameterValue::Length(actual_length))
-            )) if actual_length.get() == 12.5
-        ));
-        assert!(matches!(
-            typed_parameter_evaluation(
-                "Integer",
-                &crate::native::CatiaEntityEvaluation::Scalar {
-                    bits: (-7.0_f64).to_bits(),
-                }
-            ),
-            Some((
-                FormulaParameterType::Integer,
-                TypedParameterEvaluation::Value(ParameterValue::Integer(-7))
-            ))
-        ));
-    }
-
-    #[test]
-    fn formula_function_argument_count_is_bounded() {
-        let bindings = BTreeMap::new();
-        for (argument_count, accepted) in [(128, true), (129, false)] {
-            let expression = format!("max({})", vec!["1"; argument_count].join(","));
-            assert_eq!(
-                evaluated(&expression, &bindings).is_some(),
-                accepted,
-                "{argument_count}"
-            );
-        }
-    }
-
-    #[track_caller]
-    fn assert_scalar<'a>(
-        expression: &'a str,
-        bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
-        expected: f64,
-        dimension: FormulaDimension,
-        tolerance: f64,
-    ) {
-        let value = evaluated(expression, bindings)
-            .and_then(EvaluatedFormulaValue::scalar)
-            .expect(expression);
-        assert!(value.dimension() == dimension, "{expression}");
-        assert!(
-            (value.value() - expected).abs() <= tolerance,
-            "{expression}: {} != {expected}",
-            value.value()
-        );
-    }
-
-    #[track_caller]
-    fn assert_unevaluable<'a>(
-        expressions: &[&'a str],
-        bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
-    ) {
-        for expression in expressions {
-            assert!(evaluated(expression, bindings).is_none(), "{expression}");
-        }
-    }
-
-    #[test]
-    fn formula_dimensioned_rounding_uses_a_compatible_unit_and_decimal_precision() {
-        let bindings = BTreeMap::new();
-        for (expression, expected, dimension) in [
-            ("round(12.333mm,\"mm\",1)", 12.3, FormulaDimension::LENGTH),
-            ("round(1234mm,\"cm\",0)", 1_230.0, FormulaDimension::LENGTH),
-            (
-                "round(45.54deg,\"deg\",1)",
-                45.5_f64.to_radians(),
-                FormulaDimension::ANGLE,
-            ),
-        ] {
-            assert_scalar(
-                expression,
-                &bindings,
-                expected,
-                dimension,
-                f64::EPSILON * expected.abs(),
-            );
-        }
-        assert_unevaluable(
-            &[
-                "round(12.3,\"mm\",1)",
-                "round(12.3mm,\"deg\",1)",
-                "round(12.3mm,\"unknown\",1)",
-                "round(12.3mm,\"mm\",-1)",
-                "round(12.3mm,\"mm\",1.5)",
-                "round(12.3mm,\"mm\",1mm)",
-                "round(12.3mm,\"mm\")",
-            ],
-            &bindings,
-        );
-    }
-
-    #[test]
-    fn formula_interpolation_preserves_the_endpoint_dimension() {
-        let bindings = BTreeMap::new();
-        for (expression, expected, dimension) in [
-            (
-                "LinearInterpolation(10mm,30mm,0.25)",
-                15.0,
-                FormulaDimension::LENGTH,
-            ),
-            (
-                "CubicInterpolation(10deg,30deg,0.5)",
-                20.0_f64.to_radians(),
-                FormulaDimension::ANGLE,
-            ),
-            (
-                "LinearInterpolation(10,30,1.25)",
-                35.0,
-                FormulaDimension::SCALAR,
-            ),
-        ] {
-            assert_scalar(
-                expression,
-                &bindings,
-                expected,
-                dimension,
-                f64::EPSILON * expected.abs().max(1.0),
-            );
-        }
-        assert_unevaluable(
-            &[
-                "LinearInterpolation(10mm,30deg,0.25)",
-                "LinearInterpolation(10mm,30mm,0.25mm)",
-                "CubicInterpolation(10deg,30,0.5)",
-            ],
-            &bindings,
-        );
-    }
-
-    #[test]
-    fn formula_interpolation_keeps_finite_values_across_an_overflowing_width() {
-        let bindings = BTreeMap::new();
-        for expression in [
-            "LinearInterpolation(1e308,-1e308,0.5)",
-            "CubicInterpolation(1e308,-1e308,0.5)",
-        ] {
-            for evaluate in [true, false] {
-                let value = evaluated_with_mode(expression, &bindings, evaluate)
-                    .and_then(EvaluatedFormulaValue::scalar)
-                    .expect("finite interpolated value");
-                assert_eq!(value.value(), 0.0);
-                assert_eq!(value.known_value(), Some(0.0));
-            }
-        }
-    }
-
-    #[test]
-    fn formula_ternary_depth_is_bounded() {
-        let bindings = BTreeMap::new();
-        for (depth, accepted) in [(128, true), (129, false)] {
-            let expression = format!("{}1{}", "true ? ".repeat(depth), " ; 1".repeat(depth));
-            let result = super::evaluate_formula_expression(&expression, &bindings);
-            assert_eq!(result.is_some(), accepted, "{depth}");
-        }
-    }
-
-    #[test]
-    fn formula_comparisons_and_logical_operators_are_typed_and_precedenced() {
-        let bindings = BTreeMap::new();
-        assert!(evaluated("(3 > 2) and (1mm <= 2mm)", &bindings)
-            .and_then(EvaluatedFormulaValue::boolean)
-            .map(EvaluatedFormulaBoolean::value)
-            .is_some_and(|value| value));
-        assert_eq!(
-            evaluated("false or true and false", &bindings)
-                .and_then(EvaluatedFormulaValue::boolean)
-                .map(EvaluatedFormulaBoolean::value),
-            Some(false)
-        );
-        assert_eq!(
-            evaluated("1mm == 1cm", &bindings)
-                .and_then(EvaluatedFormulaValue::boolean)
-                .map(EvaluatedFormulaBoolean::value),
-            Some(false)
-        );
-        assert_eq!(
-            evaluated("true <> false", &bindings)
-                .and_then(EvaluatedFormulaValue::boolean)
-                .map(EvaluatedFormulaBoolean::value),
-            Some(true)
-        );
-        assert_eq!(
-            evaluated("not false and false or not (1 > 2)", &bindings)
-                .and_then(EvaluatedFormulaValue::boolean)
-                .map(EvaluatedFormulaBoolean::value),
-            Some(true)
-        );
-        assert_unevaluable(&["not 1", "not \"false\"", "notable", "not"], &bindings);
-    }
-
-    #[test]
-    fn formula_boolean_operators_and_ternaries_evaluate_lazily() {
-        let bindings = BTreeMap::new();
-        for (expression, expected) in [
-            ("false and (1 / 0 > 2)", false),
-            ("true or (sqrt(-1) > 2)", true),
-            ("false and (asin(2) > 0rad)", false),
-            ("true or (exp(10000) > 0)", true),
-            ("false and (1e308 * 1e308 > 0)", false),
-            ("true ? 5 ; 1 / 0", true),
-            ("false ? sqrt(-1) ; 5", true),
-            ("true ? 5 ; (-1) ** 0.5", true),
-            ("false ? false ? 1 / 0 ; 2 ; 3", true),
-            ("true ? 5 ; mod(2, 1.5)", true),
-        ] {
-            let value = evaluated(expression, &bindings).expect("lazy expression is complete");
-            match value {
-                EvaluatedFormulaValue::Boolean(value) => {
-                    assert_eq!(value.value(), expected, "{expression}");
-                }
-                EvaluatedFormulaValue::Scalar(value) => {
-                    assert_eq!(
-                        value.value(),
-                        if expression.ends_with("; 3") {
-                            3.0
-                        } else {
-                            5.0
-                        }
-                    );
-                }
-                EvaluatedFormulaValue::String(_) => panic!("unexpected string for {expression}"),
-            }
-        }
-        assert_eq!(
-            evaluated(
-                "true ? \"selected\" ; ReplaceSubText(\"text\",\"\",\"x\")",
-                &bindings,
-            )
-            .and_then(EvaluatedFormulaValue::string)
-            .as_deref(),
-            Some("selected")
-        );
-        assert_eq!(
-            evaluated("false ? ToString(1.5) ; \"selected\"", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("selected")
-        );
-        for expression in [
-            "true ? \"selected\" ; \"text\".Extract(1.5, 2)",
-            "true ? 5 ; \"text\".Search(\"e\", 1.5)",
-            "true ? 5 ; \"not a number\".ToReal()",
-            "true ? \"selected\" ; \"text\" - \"\"",
-            "true ? 5mm ; round(12.3mm,\"mm\",-1)",
-            "true ? 5mm ; round(12.3mm,\"unknown\",1)",
-        ] {
-            assert!(evaluated(expression, &bindings).is_some(), "{expression}");
-        }
-        assert_eq!(
-            evaluated("true ? \"selected\" ; \"text\".Extract(-1,1)", &bindings,)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("selected")
-        );
-        assert!(
-            evaluated("false ? \"not a number\".ToReal() ; 5", &bindings,)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .is_some_and(|value| value.value() == 5.0)
-        );
-    }
-
-    #[test]
-    fn formula_ternaries_require_boolean_predicates_and_common_branch_types() {
-        let bindings = BTreeMap::new();
-        assert_unevaluable(
-            &[
-                "1 ? 2 ; 3",
-                "false ? false ; 1",
-                "true ? 1 ;",
-                "true ? 1 : 2",
-                "true and (1 / 0 > 2)",
-                "false or (sqrt(-1) > 2)",
-                "true ? 1 / 0 ; 5",
-                "false ? 5 ; exp(10000)",
-                "true ? 5 ; \"text\".Search(\"t\", 1mm)",
-                "true ? \"selected\" ; \"text\".Extract(1mm, 1)",
-                "true ? 5mm ; round(12.3mm,\"deg\",1)",
-            ],
-            &bindings,
-        );
-        assert_unevaluable(
-            &["true ? 1mm ; 1rad", "false ? 1mm ; 1rad", "true ? 1 ; 1mm"],
-            &bindings,
-        );
-        for (expression, expected_dimension) in [
-            ("true ? 1mm ; 2mm", FormulaDimension::LENGTH),
-            ("false ? 1rad ; 2rad", FormulaDimension::ANGLE),
-        ] {
-            assert!(
-                evaluated(expression, &bindings)
-                    .and_then(EvaluatedFormulaValue::scalar)
-                    .is_some_and(|value| value.dimension() == expected_dimension),
-                "{expression}"
-            );
-        }
-    }
-
-    #[test]
-    fn formula_string_operations_preserve_typed_values() {
-        let bindings = BTreeMap::from([
-            (
-                "#1_",
-                EvaluatedFormulaValue::String(EvaluatedFormulaString::known("Cilas Evans")),
-            ),
-            (
-                "#2_",
-                EvaluatedFormulaValue::String(EvaluatedFormulaString::known("Evans")),
-            ),
-            (
-                "#3_",
-                EvaluatedFormulaValue::Scalar(finite_scalar(-1.0).expect("finite integer")),
-            ),
-        ]);
-        assert_eq!(
-            evaluated("#1_.Length()", &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(11.0)
-        );
-        assert_eq!(
-            evaluated("#1_ .Search(#2_)", &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(6.0)
-        );
-        assert_eq!(
-            evaluated("#1_.Search(\"missing\")", &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(-1.0)
-        );
-        assert_eq!(
-            evaluated("ReplaceSubText(#1_,\"Cilas\",\"Easy\")", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("Easy Evans")
-        );
-        assert_eq!(
-            evaluated("\"Revision\" + ToString(#3_)", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("Revision-1")
-        );
-        assert!(evaluated("\"Cilas Evans\" == #1_", &bindings)
-            .and_then(EvaluatedFormulaValue::boolean)
-            .map(EvaluatedFormulaBoolean::value)
-            .is_some_and(|value| value));
-        assert_eq!(
-            evaluated("\"Cilas Evans Evans\".Search(\"Evans\",7)", &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(12.0)
-        );
-        assert_eq!(
-            evaluated("\"Cilas Evans Evans\".Search(\"Evans\",0,false)", &bindings,)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(12.0)
-        );
-        assert_eq!(
-            evaluated("\"é猫x猫\".Search(\"猫\",2)", &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(3.0)
-        );
-        assert_eq!(
-            evaluated("\"text\".Search(\"t\",5)", &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(-1.0)
-        );
-        assert_eq!(
-            evaluated("\"é猫x\".Extract(1,1)", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("猫")
-        );
-        assert_eq!(
-            evaluated("\"é猫x\".Extract(3,0)", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("")
-        );
-        assert_eq!(
-            evaluated("ToUpper(\"Mixed Straße\")", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("MIXED STRASSE")
-        );
-        assert_eq!(
-            evaluated("ToLower(\"Mixed Case\")", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("mixed case")
-        );
-        assert_eq!(
-            evaluated("\"12.5\".ToReal()", &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .map(super::EvaluatedFormulaScalar::value),
-            Some(12.5)
-        );
-        assert_eq!(
-            evaluated("\"AAxxAA\" - \"AA\"", &bindings)
-                .and_then(EvaluatedFormulaValue::string)
-                .as_deref(),
-            Some("xx")
-        );
-    }
-
-    #[test]
-    fn formula_string_operations_reject_untyped_or_incomplete_forms() {
-        let bindings = BTreeMap::new();
-        assert_unevaluable(
-            &[
-                "\"unterminated",
-                "\"unsupported\\\\escape\"",
-                "\"control\u{0085}\"",
-                "\"text\" + 1",
-                "ToString(1.5)",
-                "ReplaceSubText(\"text\",\"\",\"x\")",
-                "\"text\".Search(1)",
-                "\"text\".Search(\"t\",-1)",
-                "\"text\".Length(1)",
-                "\"text\".Extract(1)",
-                "\"text\".Extract(-1,1)",
-                "\"text\".Extract(3,2)",
-                "\"not a number\".ToReal()",
-                "ToUpper(1)",
-                "\"text\" - \"\"",
-                "\"text\".Unknown()",
-            ],
-            &bindings,
-        );
-    }
-
-    #[test]
-    fn formula_logical_operators_reject_mixed_types_and_chained_comparisons() {
-        let bindings = BTreeMap::new();
-        assert_unevaluable(
-            &[
-                "1mm > 1rad",
-                "true + 1",
-                "true and 1",
-                "false and 1",
-                "true or 1",
-                "1 < 2 < 3",
-                "true >= false",
-            ],
-            &bindings,
-        );
-    }
-
-    #[test]
-    fn formula_length_literals_normalize_every_admitted_unit_to_millimetres() {
-        let bindings = BTreeMap::new();
-        for (literal, expected) in [
-            ("1micron", 0.001),
-            ("1mile", 1_609_344.0),
-            ("1yard", 914.4),
-            ("1mm", 1.0),
-            ("1cm", 10.0),
-            ("1km", 1_000_000.0),
-            ("1ft", 304.8),
-            ("1in", 25.4),
-            ("1m", 1_000.0),
-        ] {
-            let actual = evaluated(literal, &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .expect("complete length literal");
-            assert_eq!(actual.value(), expected, "{literal}");
-            assert!(actual.dimension() == FormulaDimension::LENGTH, "{literal}");
-        }
-    }
-
-    #[test]
-    fn formula_angle_literals_normalize_every_admitted_unit_to_radians() {
-        let bindings = BTreeMap::new();
-        for (literal, expected) in [
-            ("1rad", 1.0),
-            ("1grad", std::f64::consts::PI / 200.0),
-            ("1deg", std::f64::consts::PI / 180.0),
-        ] {
-            let actual = evaluated(literal, &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .expect("complete angle literal");
-            assert_eq!(actual.value(), expected, "{literal}");
-            assert!(actual.dimension() == FormulaDimension::ANGLE, "{literal}");
-        }
-    }
-
-    #[test]
-    fn merging_one_candidate_into_an_empty_index_adds_it() {
-        let candidate = unset_candidate(FormulaParameterType::String);
-        let mut candidates = BTreeMap::new();
-        super::merge_formula_parameter_candidate(
-            &mut candidates,
-            &mut std::collections::BTreeSet::new(),
-            candidate,
-        );
-        assert_eq!(candidates.len(), 1);
-    }
-
-    #[test]
-    fn parameter_properties_record_value_type_and_binding() {
-        let properties = super::parameter_properties("String", Some("source-binding"))
-            .expect("compute the parameter properties");
-        assert_eq!(properties["value_type"], "String");
-        assert_eq!(properties["catia_binding"], "source-binding");
-    }
-
-    #[test]
-    fn string_parameter_value_clone_equals_the_original() {
-        let value = ParameterValue::String("source string".to_string());
-        let admitted = { value.clone() };
-        assert_eq!(admitted, value);
-    }
 }
 
 #[cfg(test)]

@@ -1,28 +1,13 @@
 use crate::families::standard::fbb::fbb_population_layouts;
-use crate::families::standard::fbb::parse_edge_tables_at;
+use crate::families::standard::fbb::parse_edge_tables;
 use crate::families::standard::fbb::parse_trim_chain;
-use crate::families::standard::fbb::parse_trim_record;
-use crate::families::standard::fbb::parse_trim_record_layout;
 use crate::families::standard::fbb::population_spine;
 use crate::families::standard::fbb::standard_edge_count;
 use crate::families::standard::fbb::standard_face_count;
 use crate::families::standard::fbb::standard_fbb_groups;
 use crate::families::standard::fbb::EDGE_DELIMITER;
-use crate::families::standard::tests::triangle_packet;
-use crate::families::standard::topology::BoundaryDraft;
-use crate::families::standard::topology::CoedgeUse;
-use crate::families::standard::topology::EdgeBoundaryLayout;
-use crate::families::standard::topology::EdgeRow;
-use crate::families::standard::topology::FaceTopologyDraft;
-use crate::families::standard::topology::StandardTopologyDraft;
-use crate::families::standard::topology::TrimRecord;
-use crate::solve::mesh_gauge::canonicalize_mesh_vertex_labels;
-use crate::solve::mesh_gauge::mesh_candidates_equivalent;
-use crate::solve::mesh_gauge::mesh_candidates_equivalent_with_gauge;
-use crate::solve::mesh_gauge::MeshEdgeGeometry;
-use crate::solve::missing_edge::bounded_endpoint_cycle_orders;
-use crate::solve::missing_edge::bounded_oriented_trail_orders;
-use crate::solve::missing_edge::motif_port_points;
+use crate::families::standard::tests::{triangle_packet, trim_record_at, Spine};
+use crate::families::standard::trim_packet::trim_sequence;
 
 #[test]
 fn trim_chain_requires_exact_packet_count_and_boundary_landing() {
@@ -44,44 +29,46 @@ fn trim_chain_requires_exact_packet_count_and_boundary_landing() {
 }
 
 #[test]
-fn endpoint_trail_ordering_stops_when_its_result_limit_is_exceeded() {
-    let trails = (0..10).map(|edge| vec![edge]).collect::<Vec<_>>();
-    assert!(bounded_oriented_trail_orders(&trails, 16).is_none());
-    assert_eq!(
-        bounded_oriented_trail_orders(&[vec![0], vec![1]], 2),
-        Some(vec![vec![0, 1], vec![1, 0]])
-    );
+fn trim_chain_reads_the_empty_packet_of_a_face_without_triangles() {
+    let normal = [0.0f32, 0.0, 1.0].map(f32::to_le_bytes).concat();
+    for (kind, frame) in [(0x40, &[][..]), (0x48, normal.as_slice())] {
+        let mut bytes = triangle_packet([0, 1, 2]);
+        bytes.extend_from_slice(&[0x01, kind, 0xff, 0, 0, 0, 0]);
+        bytes.extend_from_slice(frame);
+        bytes.extend_from_slice(&triangle_packet([3, 4, 5]));
+
+        let records = parse_trim_chain(&bytes, bytes.len(), 3, 2).expect("complete chain");
+        let handles = records
+            .iter()
+            .map(|record| record.packet.handles())
+            .collect::<Vec<_>>();
+        assert_eq!(handles, [&[0, 1, 2][..], &[], &[3, 4, 5]]);
+        assert!(records[1].packet.triangles().is_empty());
+
+        let budget = cadmpeg_core::decode::WorkBudget::new(1_000);
+        let (forward, end) =
+            trim_sequence(&bytes, 0, 3, 256, &budget).expect("the same chain from its start");
+        assert_eq!(end, bytes.len());
+        assert_eq!(forward, records);
+    }
 }
 
 #[test]
-fn endpoint_cycle_ordering_quotients_rotation_and_reversal() {
-    let candidates = vec![vec![[0, 1]], vec![[1, 2]], vec![[0, 2]]];
-    assert_eq!(
-        bounded_endpoint_cycle_orders(&[2, 0, 1], &candidates, 4),
-        Some(vec![vec![0, 1, 2]])
-    );
+fn trim_record_is_empty_exactly_when_its_kind_names_no_block() {
+    assert!(trim_record_at(&[0x01, 0x40, 0xff, 1, 0, 0, 0, 0, 7], 2).is_none());
+    assert!(trim_record_at(&[0x01, 0x41, 0, 0xff, 0, 0, 0, 0], 2).is_none());
 }
 
 #[test]
-fn endpoint_cycle_ordering_stops_at_its_result_limit() {
-    let candidates = vec![vec![[0, 0]]; 8];
-    assert!(bounded_endpoint_cycle_orders(&(0..8).collect::<Vec<_>>(), &candidates, 16).is_none());
-}
-
-#[test]
-fn trim_record_layout_indexes_extent_without_materializing_triangles() {
+fn trim_record_ends_after_its_handles() {
     let bytes = triangle_packet([10, 11, 12]);
-    let layout = parse_trim_record_layout(&bytes, 0, 2).expect("trim packet layout");
-    assert_eq!(layout.handle_offset, 8);
-    assert_eq!(layout.handle_count, 3);
-    assert_eq!(layout.end, bytes.len());
-
-    let record = parse_trim_record(&bytes, 0, 2).expect("parse the trim record");
-    assert_eq!(record.packet.triangles().to_vec(), [[10, 11, 12]]);
+    let (record, end) = trim_record_at(&bytes, 2).expect("trim packet");
+    assert_eq!(end, bytes.len());
+    assert_eq!(record.packet.triangles(), [[10, 11, 12]]);
 }
 
 #[test]
-fn trim_record_layout_uses_the_complete_handle_span_as_its_count_bound() {
+fn trim_record_uses_the_complete_handle_span_as_its_count_bound() {
     let handle_count = 500_001u32;
     let strip_length = handle_count - 3;
     let mut bytes = vec![0x01, 0x43, 0x01, 0x01, 0xff];
@@ -93,12 +80,12 @@ fn trim_record_layout_uses_the_complete_handle_span_as_its_count_bound() {
         cadmpeg_core::decode::index_from_u32(handle_count),
     ));
 
-    let layout = parse_trim_record_layout(&bytes, 0, 1).expect("complete handle span");
+    let (record, end) = trim_record_at(&bytes, 1).expect("complete handle span");
     assert_eq!(
-        layout.handle_count,
+        record.packet.handles().len(),
         cadmpeg_core::decode::index_from_u32(handle_count)
     );
-    assert_eq!(layout.end, bytes.len());
+    assert_eq!(end, bytes.len());
 }
 
 #[test]
@@ -109,8 +96,7 @@ fn trim_record_rejects_invalid_present_frame_vector() {
     }
     bytes.extend_from_slice(&[0, 10, 0, 11, 0, 12]);
 
-    assert!(parse_trim_record_layout(&bytes, 0, 2).is_none());
-    assert!(parse_trim_record(&bytes, 0, 2).is_none());
+    assert!(trim_record_at(&bytes, 2).is_none());
     assert!(parse_trim_chain(&bytes, bytes.len(), 1, 2).is_none());
 
     let mut non_finite = bytes[..8].to_vec();
@@ -118,7 +104,7 @@ fn trim_record_rejects_invalid_present_frame_vector() {
         non_finite.extend_from_slice(&value.to_le_bytes());
     }
     non_finite.extend_from_slice(&[0, 10, 0, 11, 0, 12]);
-    assert!(parse_trim_record_layout(&non_finite, 0, 2).is_none());
+    assert!(trim_record_at(&non_finite, 2).is_none());
 }
 
 #[test]
@@ -129,7 +115,7 @@ fn trim_record_accepts_binary32_round_trip_frame_vector() {
     }
     bytes.extend_from_slice(&[0, 10, 0, 11, 0, 12]);
 
-    let record = parse_trim_record(&bytes, 0, 2).expect("binary32 unit vector");
+    let (record, _) = trim_record_at(&bytes, 2).expect("binary32 unit vector");
     assert!(record.frame_vector.is_some());
 }
 
@@ -141,7 +127,7 @@ fn trim_record_rejects_frame_vector_outside_binary32_round_trip_bound() {
     }
     bytes.extend_from_slice(&[0, 10, 0, 11, 0, 12]);
 
-    assert!(parse_trim_record_layout(&bytes, 0, 2).is_none());
+    assert!(trim_record_at(&bytes, 2).is_none());
 }
 
 #[test]
@@ -199,9 +185,6 @@ fn trim_chain_accepts_width_matched_u16be_primitive_lengths() {
         record.frame_vector,
         Some(crate::test_support::test_b5::finite_vector([1.0, 0.0, 0.0]))
     );
-
-    let layout = parse_trim_record_layout(&bytes, 0, 2).expect("unique packet layout");
-    assert_eq!(layout.end, bytes.len());
 }
 
 #[test]
@@ -217,15 +200,13 @@ fn standard_edge_row_arity_uses_widened_count_form() {
     }
     bytes.extend_from_slice(&[0x01, 0x06, 0]);
 
-    let (rows, vertex_header) = parse_edge_tables_at(&bytes, 0).expect("widened row arity");
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].handles(), vec![10, 11]);
-    assert_eq!(rows[1].handles(), vec![20, 21]);
-    assert_eq!(vertex_header, bytes.len() - 3);
+    let tables = parse_edge_tables(&bytes, 0).expect("widened row arity");
+    assert_eq!(tables.rows, [[10, 11], [20, 21]]);
+    assert_eq!(tables.vertex_table, bytes.len() - 3);
 }
 
 #[test]
-fn two_handle_standard_rows_select_u8_complete_boundary_layout() {
+fn two_handle_standard_rows_select_one_byte_handles() {
     let mut bytes = vec![
         0x01, 0x01, 0x02, // two kind-1 rows
         0x02, 0x02, 0x02, 0x00, // edge 2 -> 0
@@ -234,207 +215,10 @@ fn two_handle_standard_rows_select_u8_complete_boundary_layout() {
     bytes.extend_from_slice(&EDGE_DELIMITER);
     bytes.extend_from_slice(&[0x01, 0x06, 0x00]);
 
-    let (rows, vertex_header) = parse_edge_tables_at(&bytes, 0).expect("u8 edge rows");
-    assert_eq!(rows[0].handles(), [2, 0]);
-    assert_eq!(rows[1].handles(), [0, 1]);
-    assert!(rows
-        .iter()
-        .all(|row| row.boundary_layout() == EdgeBoundaryLayout::CompleteBoundaryRun));
-    assert_eq!(vertex_header, bytes.len() - 3);
-}
-
-/// A boundary of unreversed `(edge_row, start_vertex, end_vertex)` coedges.
-fn boundary(edges: &[(usize, usize, usize)]) -> BoundaryDraft {
-    BoundaryDraft::new(
-        edges
-            .iter()
-            .map(|&(edge_row, start_vertex, end_vertex)| CoedgeUse {
-                edge_row,
-                reversed: false,
-                start_vertex,
-                end_vertex,
-            })
-            .collect(),
-    )
-    .expect("nonempty topology boundary")
-}
-
-/// One face over `vertices` points one unit apart along X.
-fn one_face_draft(
-    boundaries: Vec<BoundaryDraft>,
-    edge_rows: Vec<EdgeRow>,
-    vertices: u8,
-) -> StandardTopologyDraft {
-    StandardTopologyDraft {
-        faces: vec![FaceTopologyDraft { boundaries }],
-        edge_rows,
-        vertex_points: (0..vertices).map(|x| [x.into(), 0.0, 0.0]).collect(),
-        logical_vertex_count: vertices.into(),
-    }
-}
-
-#[track_caller]
-fn complete_row(handles: [u32; 2]) -> EdgeRow {
-    EdgeRow::new(1, handles.to_vec(), EdgeBoundaryLayout::CompleteBoundaryRun)
-        .expect("admitted edge row")
-}
-
-/// An interior row needs its leading corner handle twice.
-#[track_caller]
-fn flanked_row([first, second]: [u32; 2]) -> EdgeRow {
-    let layout = EdgeBoundaryLayout::InteriorWithFlankingCorners;
-    assert!(EdgeRow::new(2, vec![first, second], layout).is_none());
-    EdgeRow::new(2, vec![first, first, second], layout).expect("admitted edge row")
-}
-
-#[track_caller]
-fn equivalent(
-    left: &(StandardTopologyDraft, Vec<usize>),
-    right: &(StandardTopologyDraft, Vec<usize>),
-) -> bool {
-    crate::test_support::with_service_context(|ctx| {
-        mesh_candidates_equivalent(ctx, left, right, None)
-    })
-    .expect("check that the mesh candidates are equivalent")
-}
-
-#[test]
-fn coordinate_rows_canonicalize_logical_vertex_labels() {
-    let topology = |start_vertex, end_vertex| {
-        one_face_draft(
-            vec![boundary(&[(0, start_vertex, end_vertex)])],
-            vec![complete_row([0, 1])],
-            2,
-        )
-    };
-    let canonicalize = |draft: &StandardTopologyDraft, vertex_map: &[usize]| {
-        crate::test_support::with_service_context(|ctx| {
-            canonicalize_mesh_vertex_labels(ctx, draft, vertex_map)
-        })
-        .expect("canonicalize mesh vertex labels")
-    };
-
-    let left_candidate = (topology(0, 1), vec![1, 0]);
-    let right_candidate = (topology(1, 0), vec![0, 1]);
-    assert_ne!(left_candidate, right_candidate);
-    assert!(equivalent(&left_candidate, &right_candidate));
-    let left = canonicalize(&left_candidate.0, &left_candidate.1);
-    let right = canonicalize(&right_candidate.0, &right_candidate.1);
-
-    assert_eq!(left, right);
-    assert_eq!(left.expect("canonical topology").1, vec![0, 1]);
-
-    let forward = canonicalize(&topology(0, 1), &[0, 1]);
-    let mut reversed = topology(0, 1);
-    reversed.faces[0].boundaries[0].coedges[0].reversed = true;
-    let reversed = canonicalize(&reversed, &[0, 1]);
-    assert_eq!(forward, reversed);
-}
-
-#[test]
-fn mesh_candidate_comparison_ignores_boundary_cycle_start() {
-    let mut topology = one_face_draft(
-        vec![boundary(&[(0, 0, 1), (1, 1, 0)])],
-        vec![complete_row([0, 1]), complete_row([1, 0])],
-        2,
-    );
-    let left = (topology.clone(), vec![0, 1]);
-    topology.faces[0].boundaries[0].coedges.rotate_left(1);
-    let right = (topology, vec![0, 1]);
-
-    assert_ne!(left, right);
-    assert!(equivalent(&left, &right));
-}
-
-#[test]
-fn mesh_candidate_comparison_ignores_boundary_direction_and_order() {
-    let left_topology = one_face_draft(
-        vec![
-            boundary(&[(0, 0, 1), (1, 1, 0)]),
-            boundary(&[(2, 2, 3), (3, 3, 2)]),
-        ],
-        (0..4).map(|edge| complete_row([edge, edge + 1])).collect(),
-        4,
-    );
-    let mut right_topology = left_topology.clone();
-    right_topology.faces[0].boundaries.reverse();
-    for boundary in &mut right_topology.faces[0].boundaries {
-        boundary.coedges.reverse();
-        for coedge in &mut boundary.coedges {
-            coedge.reversed = !coedge.reversed;
-            std::mem::swap(&mut coedge.start_vertex, &mut coedge.end_vertex);
-        }
-    }
-    let left = (left_topology, vec![0, 1, 2, 3]);
-    let right = (right_topology, vec![0, 1, 2, 3]);
-
-    assert_ne!(left, right);
-    assert!(equivalent(&left, &right));
-}
-
-#[test]
-fn mesh_candidate_comparison_preserves_same_class_edge_row_interchange() {
-    let edge_rows = vec![flanked_row([10, 11]), flanked_row([10, 12])];
-    let topology = |swapped: bool| {
-        one_face_draft(
-            vec![
-                boundary(&[(usize::from(swapped), 0, 1)]),
-                boundary(&[(usize::from(!swapped), 1, 2)]),
-            ],
-            edge_rows.clone(),
-            3,
-        )
-    };
-    let left = (topology(false), vec![0, 1, 2]);
-    let right = (topology(true), vec![0, 1, 2]);
-
-    assert!(!equivalent(&left, &right));
-}
-
-#[test]
-fn mesh_candidate_comparison_collapses_unbound_observable_edge_gauge() {
-    let edge_rows = vec![flanked_row([10, 11]), flanked_row([20, 21])];
-    let topology = |swapped: bool| {
-        let [first, second] = if swapped { [1, 0] } else { [0, 1] };
-        one_face_draft(
-            vec![boundary(&[(first, 0, 1), (second, 1, 2)])],
-            edge_rows.clone(),
-            3,
-        )
-    };
-    let left = (topology(false), vec![0, 1, 2]);
-    let right = (topology(true), vec![0, 1, 2]);
-    let edge_geometry = [MeshEdgeGeometry::Line, MeshEdgeGeometry::Line];
-    let edge_candidates = vec![vec![[0, 1], [1, 2]], vec![[0, 1], [1, 2]]];
-    let edge_identity_evidence = [false, false];
-
-    assert!(!equivalent(&left, &right));
-    assert!(crate::test_support::with_service_context(|ctx| {
-        mesh_candidates_equivalent_with_gauge(
-            ctx,
-            &left,
-            &right,
-            &edge_geometry,
-            &edge_candidates,
-            &edge_identity_evidence,
-        )
-    })
-    .expect("compute the mesh candidates equivalent with gauge"));
-}
-
-#[test]
-fn mesh_candidate_comparison_rejects_two_invalid_candidates() {
-    let invalid = (
-        StandardTopologyDraft {
-            faces: Vec::new(),
-            edge_rows: Vec::new(),
-            vertex_points: Vec::new(),
-            logical_vertex_count: 0,
-        },
-        vec![0],
-    );
-
-    assert!(!equivalent(&invalid, &invalid));
+    let tables = parse_edge_tables(&bytes, 0).expect("u8 edge rows");
+    assert_eq!(tables.rows, [[2, 0], [0, 1]]);
+    assert_eq!(tables.handle_width, 1);
+    assert_eq!(tables.vertex_table, bytes.len() - 3);
 }
 
 #[test]
@@ -491,23 +275,15 @@ fn standard_face_population_withholds_multiple_complete_fbb_groups() {
             .find(|layout| layout.face_run == *group)
             .expect("matching population layout");
         let spine = population_spine(&bytes, &layout).expect("complete population spine");
-        let topology = crate::test_support::with_service_context(|ctx| {
-            crate::families::standard::fbb::parse_standard(ctx, spine)
-        })
-        .expect("parse the standard topology")
-        .expect("complete group topology");
-        group.face_count() == 1 && topology.face_count() == 1 && topology.edge_rows().len() == 4
+        let spine = Spine::read(spine).expect("complete group spine");
+        group.face_count() == 1 && spine.trims.len() == 1 && spine.tables.rows.len() == 4
     }));
     assert_eq!(
         crate::test_support::with_service_context(|ctx| standard_face_count(ctx, &bytes))
             .expect("compute the standard face count"),
         None
     );
-    assert!(crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::fbb::parse_standard(ctx, &bytes)
-    })
-    .expect("parse the standard topology")
-    .is_none());
+    assert!(Spine::read(&bytes).is_none());
 }
 
 #[test]
@@ -558,73 +334,7 @@ fn standard_helpers_share_the_source_closed_face_population() {
             .expect("compute the standard edge count"),
         Some(4)
     );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            crate::solve::missing_edge::standard_edge_rows(ctx, &bytes)
-        })
-        .expect("compute the standard edge rows")
-        .expect("selected edge table")
-        .len(),
-        4
-    );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            crate::families::standard::fbb::parse_standard(ctx, &bytes)
-        })
-        .expect("parse the standard topology")
-        .expect("selected topology")
-        .face_count(),
-        1
-    );
-}
-
-fn trim(kind: u8, handles: [u32; 4]) -> TrimRecord {
-    TrimRecord {
-        packet: crate::families::standard::trim_packet::TrimPacket::try_from((
-            0,
-            vec![handles.len()],
-            Vec::new(),
-            handles.to_vec(),
-        ))
-        .expect("complete trim handle partition"),
-        frame_vector: None,
-        kind,
-    }
-}
-
-#[test]
-fn allocation_program_replays_seed_tooth_and_transition() {
-    let trims = [
-        trim(0x4a, [0, 1, 2, 3]),
-        trim(0x4a, [10, 11, 12, 13]),
-        trim(0x4a, [20, 21, 22, 23]),
-        trim(0x42, [30, 31, 32, 33]),
-        trim(0x4a, [40, 41, 30, 31]),
-        trim(0x42, [50, 51, 40, 41]),
-        trim(0x4a, [60, 61, 62, 63]),
-    ];
-    let points = motif_port_points(&trims, 20).expect("complete motif allocation");
-    let order = [
-        20, 21, 2, 3, 0, 1, 22, 23, 32, 33, 30, 31, 40, 41, 50, 51, 60, 61, 62, 63,
-    ];
-    for (index, handle) in order.into_iter().enumerate() {
-        assert_eq!(points[&handle], index);
-    }
-}
-
-#[test]
-fn allocation_program_rejects_an_unconsumed_trim_packet() {
-    let trims = [trim(0x4a, [0, 1, 2, 3]), trim(0x41, [4, 5, 6, 7])];
-    assert!(motif_port_points(&trims, 4).is_none());
-}
-
-#[test]
-fn three_seed_trims_allocate_eight_port_points() {
-    let trims = [
-        trim(0x4a, [0, 1, 2, 3]),
-        trim(0x4a, [10, 11, 12, 13]),
-        trim(0x4a, [20, 21, 22, 23]),
-    ];
-    let points = motif_port_points(&trims, 8).expect("complete motif allocation");
-    assert_eq!(points.len(), 8);
+    let spine = Spine::read(&bytes).expect("selected spine");
+    assert_eq!(spine.tables.rows.len(), 4);
+    assert_eq!(spine.trims.len(), 1);
 }

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{group, names, place_last_parameter, scope, Document};
+use crate::records::feature::rib::DesignRibCurve;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::identity::Located;
 use crate::test_support::real;
@@ -32,10 +33,14 @@ fn at<T>(value: T) -> Located<T> {
 
 fn stored() -> DesignRibOperation {
     DesignRibOperation {
-        first_curve: at(99),
+        curves: vec![DesignRibCurve {
+            curve: at(99),
+            flag: at(true),
+        }],
         profile_groups: vec![at(100)],
         flipped: at(false),
         symmetric: at(true),
+        wall_controls: [at(false), at(false), at(false)],
         extended: None,
         depth_owner: None,
         draft_owner: at(121),
@@ -423,4 +428,62 @@ fn a_web_grows_normal_to_its_plane_and_states_its_extension() {
         assert_eq!(rib.growth, Some(RibGrowth::Normal));
         assert_eq!(rib.extend_profile, Some(Dimension::Literal(extended)));
     }
+}
+
+#[test]
+fn a_set_wall_control_byte_keeps_the_wall_and_is_reported() {
+    let names = [
+        cadmpeg_ir::codec_name!("f3d:wall_control_0"),
+        cadmpeg_ir::codec_name!("f3d:wall_control_2"),
+        cadmpeg_ir::codec_name!("f3d:wall_control_4"),
+    ];
+    let plain = document(DesignScopePayload::Rib(Some(stored())), 0.0, 0.0).stated();
+    assert!(!plain.noted(F3dLossCode::FeatureRibWallControlAssumed));
+    for set in [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+        [false, true, true],
+    ] {
+        let operation = DesignRibOperation {
+            wall_controls: set.map(at),
+            ..stored()
+        };
+        let stated = document(DesignScopePayload::Rib(Some(operation)), 0.0, 0.0).stated();
+        assert!(stated.noted(F3dLossCode::FeatureRibWallControlAssumed));
+        let (FeatureOperation::Rib(rib), FeatureOperation::Rib(base)) =
+            (&stated.operation, &plain.operation)
+        else {
+            panic!("expected two ribs")
+        };
+        for (name, set) in names.iter().zip(set) {
+            assert_eq!(
+                rib.native_options.get(name),
+                set.then_some(&NativeOption::Bool(Dimension::Literal(true)))
+            );
+        }
+        let mut without = rib.clone();
+        without.native_options = base.native_options.clone();
+        assert_eq!(&without, base);
+    }
+}
+
+#[test]
+fn a_curve_entry_with_flag_zero_keeps_the_wall_and_is_reported() {
+    let flagged = |flags: [bool; 2]| {
+        let curves = flags.map(|flag| DesignRibCurve {
+            curve: at(99),
+            flag: at(flag),
+        });
+        let operation = DesignRibOperation {
+            curves: curves.into(),
+            ..stored()
+        };
+        document(DesignScopePayload::Rib(Some(operation)), 0.0, 0.0).stated()
+    };
+    let plain = flagged([true, true]);
+    assert!(!plain.noted(F3dLossCode::FeatureRibWallControlAssumed));
+    let stated = flagged([true, false]);
+    assert!(stated.noted(F3dLossCode::FeatureRibWallControlAssumed));
+    assert_eq!(stated.operation, plain.operation);
 }

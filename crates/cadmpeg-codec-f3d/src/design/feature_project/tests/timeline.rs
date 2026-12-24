@@ -101,6 +101,7 @@ fn history_state_predecessors_are_component_qualified() {
         crate::history::edge_recipe_scope::Sources::default(),
         &naming_spaces,
         &[],
+        &[],
     );
 
     let predecessor = graph
