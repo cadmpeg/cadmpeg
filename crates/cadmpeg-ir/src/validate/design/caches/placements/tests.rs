@@ -284,6 +284,31 @@ fn a_mirror_result_is_its_seed_reflected_across_the_plane() {
 }
 
 #[test]
+fn an_unstated_pivot_frees_only_the_reversed_axes() {
+    let about = |reversed, about| Some(MirrorOrientation::SeedAxes { reversed, about });
+    for pivot in [None, Some(MirrorPivot::CentreOfMass)] {
+        let across = about(MirrorReversal::X, pivot);
+        assert_eq!(
+            warnings(&mirrored(across, translation(9.0, 4.0, 0.0)), MIRROR),
+            1
+        );
+    }
+    let turned = |x| {
+        affine([
+            [1.0, 0.0, 0.0, x],
+            [0.0, -1.0, 0.0, 7.0],
+            [0.0, 0.0, -1.0, 5.0],
+        ])
+    };
+    let all = || about(MirrorReversal::All, None);
+    assert_eq!(warnings(&mirrored(all(), turned(9.0)), MIRROR), 0);
+    assert_eq!(
+        warnings(&mirrored(all(), translation(9.0, 7.0, 5.0)), MIRROR),
+        1
+    );
+}
+
+#[test]
 fn an_opposite_hand_result_of_another_definition_is_not_checked() {
     let mut ir = mirrored(None, translation(9.0, 3.0, 0.0));
     let mut other = ir.model.product_definitions[0].clone();

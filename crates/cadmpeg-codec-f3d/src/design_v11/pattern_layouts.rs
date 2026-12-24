@@ -193,15 +193,13 @@ pub(super) fn circular(
                 seeds,
                 CircularLayout {
                     axis: Construction::new(vec![input(axis, None)], None),
-                    angular: PatternRun {
-                        spacing: Spacing::Span {
+                    angular: PatternRun::new(
+                        Spacing::Span {
                             count: None,
                             span: None,
                         },
-                        sides: None,
-                        seed: None,
-                        increments: Vec::new(),
-                    },
+                        None,
+                    ),
                     radial: None,
                     orientation: None,
                 },
@@ -836,12 +834,7 @@ pub(super) fn path(
     }
     let layout = PatternLayout::Path {
         path,
-        run: PatternRun {
-            spacing,
-            sides,
-            seed: None,
-            increments: Vec::new(),
-        },
+        run: PatternRun::new(spacing, sides),
         orientation,
     };
     // Whether a member of a role 0x4 group selects a feature here is assumed.

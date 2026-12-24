@@ -3,8 +3,8 @@ use super::*;
 use crate::feature::maps::{BodyDecision, BodyOperand, ProfileRead};
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PatternLaw, Seed, Side, SplitTool,
-    Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, MirrorPlane, Operation, PatternLaw, Seed, Side,
+    SplitTool, Termination, TrimSide,
 };
 use crate::feature::result::FeatureResult;
 use crate::test_support::design_node;
@@ -833,10 +833,13 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
 #[test]
 fn body_mirror_pattern_seeds_resolve_with_the_wrapper_joins_and_stay_local_without_them() {
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-    let law = || PatternLaw::Mirror {
-        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
-        normal: NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    let law = || {
+        PatternLaw::Mirror(MirrorPlane {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+            normal: UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
+            record: "plane".into(),
+        })
     };
     let source = Operation::Pattern {
         seeds: vec![Seed::Bodies(BodyOperand::local(
