@@ -92,6 +92,8 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     let operand = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
@@ -337,6 +339,8 @@ fn sheet_metal_profile_operand(
     DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,

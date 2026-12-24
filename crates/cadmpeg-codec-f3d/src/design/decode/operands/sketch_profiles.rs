@@ -4,7 +4,7 @@
 use super::construction_groups::is_following_empty_extrude_record;
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::indexed_operand_headers;
-use super::operand_candidates::sketch_profile_text_picks;
+use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
 use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -161,7 +161,7 @@ pub(crate) fn bind_sketch_profiles(
             if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
                 scope.payload_mut()
             {
-                match sketch_profile_text_picks(bytes, &profiles) {
+                match sketch_profile_text_picks(&profiles) {
                     Some(picks) => text_extrude_candidates.push(
                         crate::design::sketch_text_extrude::SketchTextExtrudeCandidate {
                             scope_id,
@@ -182,7 +182,7 @@ pub(crate) fn bind_sketch_profiles(
             continue;
         };
         if is_extrude {
-            if let Some(picks) = sketch_profile_text_picks(bytes, std::slice::from_ref(&profile)) {
+            if let Some(picks) = sketch_profile_text_picks(std::slice::from_ref(&profile)) {
                 text_extrude_candidates.push(
                     crate::design::sketch_text_extrude::SketchTextExtrudeCandidate {
                         scope_id: scope.id.clone(),
@@ -426,6 +426,11 @@ fn parse_indexed_frame<'a>(
     if legacy.is_some() && region_selection.is_none() {
         return None;
     }
+    let (text_record_index, selection_unread) = if region_selection.is_some() {
+        (None, false)
+    } else {
+        sketch_profile_other_selection(bytes, header.record_index, paired_at)
+    };
     DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent,
@@ -439,6 +444,8 @@ fn parse_indexed_frame<'a>(
             entity_reference_offset: u64::try_from(after_asset_id + 4).ok()?,
             compact_tail_flags,
             region_selection,
+            text_record_index,
+            selection_unread,
             paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
                 .ok()?,
             paired_byte_offset: u64::try_from(paired_at).ok()?,

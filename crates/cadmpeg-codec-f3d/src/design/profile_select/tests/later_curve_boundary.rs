@@ -41,6 +41,8 @@ fn operand(rings: &[&[u32]]) -> DesignSketchProfileOperand {
         |text: &str| crate::records::references::DesignClassTag::try_from(text.to_owned()).unwrap();
     DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
+        text_record_index: None,
+        selection_unread: false,
         scope_reference_ordinal: 0,
         record_index: 10,
         byte_offset: 0,

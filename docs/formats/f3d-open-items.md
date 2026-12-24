@@ -4896,15 +4896,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder retains the uniquely registered point-direction carrier and its readable vector as the most likely interpretation, preserves the original qualifier, and records `feature.split-face-carrier-type-assumed`.
 
-### DR-780. Spatial Sketch frames without a nested region selection
+### DR-780. Sketch-profile frames without a nested region selection
 
-**Question.** Which profiles does an Extrude sketch-profile frame on a spatial Sketch select when the frame stores no nested region selection?
+**Question.** Which profiles does an Extrude sketch-profile frame on a spatial Sketch select when the frame stores no nested region selection? What does a selection record `N+3` that is neither a region selection nor a text selection select on a planar Sketch, and which profiles does a frame without a region selection select when its curve selections resolve to no region?
 
-**Known.** An Extrude frame on a spatial Sketch can store a nested region selection. Their selected regions include hole loops, loops of projected curves with nonzero secondary identities that bound no spatial profile and loops of two coincident full circles.
+**Known.** `f3d.md` §3.1 "A sketch-profile record `N` can carry a nested profile-region selection" gives the two known forms of the selection record. An Extrude frame on a spatial Sketch can store a nested region selection. Their selected regions include hole loops, loops of projected curves with nonzero secondary identities that bound no spatial profile and loops of two coincident full circles.
 
-**Need.** A frame on a spatial Sketch without a nested selection, and the stored body of its Extrude transition.
+**Need.** A frame on a spatial Sketch without a nested selection, and the stored body of its Extrude transition. A frame on a planar Sketch of several profiles whose selection record has another form, and the stored body of its feature.
 
-**Note.** On a Sketch with more than one profile, the decoder states every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native`. On a Sketch with one profile, and for profiles that the selection groups or a nested region selection name, the decoder states the profiles when the far caps do not certify them, with `feature.spatial-profile-transition-assumed`.
+**Note.** On a planar Sketch, the decoder takes the complete Sketch for both cases and reports `feature.profile-whole-sketch-assumed`. On a Sketch with more than one profile, the decoder states every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native`. On a Sketch with one profile, and for profiles that the selection groups or a nested region selection name, the decoder states the profiles when the far caps do not certify them, with `feature.spatial-profile-transition-assumed`.
 
 ### DR-781. Planar Sketch selections with secondary curve identities
 

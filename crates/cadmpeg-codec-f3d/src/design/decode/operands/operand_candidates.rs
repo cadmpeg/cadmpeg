@@ -93,14 +93,13 @@ pub(crate) fn bind_edge_operand_candidates(
     }
 }
 
-/// The Sketch text record index named by the text selection `N+3` of the
-/// sketch-profile operand with record index `N`.
-pub(super) fn sketch_profile_text_target(
+/// The offset of the selection record `N+3` of the sketch-profile operand with
+/// record index `N`, whose paired header is at `paired_at`.
+fn sketch_profile_selection_at(
     bytes: &[u8],
     profile_record_index: u32,
-    paired_byte_offset: u64,
-) -> Option<u32> {
-    let paired_at = usize::try_from(paired_byte_offset).ok()?;
+    paired_at: usize,
+) -> Option<usize> {
     let next_header = |position: usize, expected: u32| {
         let at = next_indexed_record_offset(bytes, position)?;
         (indexed_record_header_at(bytes, at)?.record_index == expected).then_some(at)
@@ -113,10 +112,31 @@ pub(super) fn sketch_profile_text_target(
         nested_one_at.checked_add(indexed_header::LEN)?,
         profile_record_index.checked_add(2)?,
     )?;
-    let selection_at = next_header(
+    next_header(
         nested_two_at.checked_add(indexed_header::LEN)?,
         profile_record_index.checked_add(3)?,
-    )?;
+    )
+}
+
+/// What the selection record `N+3` of the sketch-profile operand with record
+/// index `N` holds, where it is no region selection: the Sketch text record
+/// index that a text selection names, and whether the record is unread.
+pub(super) fn sketch_profile_other_selection(
+    bytes: &[u8],
+    profile_record_index: u32,
+    paired_at: usize,
+) -> (Option<u32>, bool) {
+    let Some(selection_at) = sketch_profile_selection_at(bytes, profile_record_index, paired_at)
+    else {
+        return (None, false);
+    };
+    let text = sketch_profile_text_target(bytes, selection_at);
+    (text, text.is_none())
+}
+
+/// The Sketch text record index that the text selection at `selection_at`
+/// names.
+fn sketch_profile_text_target(bytes: &[u8], selection_at: usize) -> Option<u32> {
     let zeros_at = selection_at.checked_add(text_selection::ZERO_RUN_10)?;
     let text_at = selection_at.checked_add(text_selection::TEXT_RECORD_INDEX)?;
     let end = selection_at.checked_add(text_selection::LEN)?;
@@ -135,7 +155,6 @@ pub(super) fn sketch_profile_text_target(
 /// The text picks of an Extrude whose every sketch-profile operand carries a
 /// text selection, in operand order.
 pub(super) fn sketch_profile_text_picks(
-    bytes: &[u8],
     profiles: &[DesignSketchProfileOperand],
 ) -> Option<Vec<crate::design::sketch_text_extrude::SketchTextPick>> {
     let picks = profiles
@@ -143,11 +162,7 @@ pub(super) fn sketch_profile_text_picks(
         .map(|profile| {
             Some(crate::design::sketch_text_extrude::SketchTextPick {
                 sketch_entity: profile.entity_id.suffix(),
-                text_record: sketch_profile_text_target(
-                    bytes,
-                    profile.record_index,
-                    profile.paired_byte_offset(),
-                )?,
+                text_record: profile.text_record_index?,
             })
         })
         .collect::<Option<Vec<_>>>()?;

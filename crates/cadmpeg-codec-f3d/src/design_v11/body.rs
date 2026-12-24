@@ -624,6 +624,7 @@ pub(super) fn project(
                     format!("the one number of the selection at record {record} names a design object and an edge or a face of the state before the feature; it is read as the design object (DR-4274)"),
                 );
             }
+            super::profile_operands::charge(&mut source);
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());

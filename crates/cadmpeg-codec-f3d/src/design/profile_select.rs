@@ -7405,6 +7405,18 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     continue;
                 };
                 ProfileRef::Planar(selected)
+            } else if let Some(record) = profile.text_record_index {
+                let text = resolution.sketch_entities.iter().find(|entity| {
+                    entity.sketch == sketch
+                        && matches!(&entity.geometry, SketchGeometry::Text(text)
+                            if text.record_index == record)
+                });
+                ProfileRef::Planar(
+                    text.and_then(|text| {
+                        PlanarProfileRef::sketch_entities(sketch, vec![text.id().clone()]).ok()
+                    })
+                    .unwrap_or_else(|| native_revolve_profile(group, Some(&profile), resolution)),
+                )
             } else {
                 ProfileRef::Planar(PlanarProfileRef::Sketch(sketch))
             }
