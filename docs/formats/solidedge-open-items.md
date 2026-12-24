@@ -4,7 +4,7 @@
 
 **Question.** How does the document select active partition indices and apply paired delta streams?
 
-**Known.** Primary partitions use `PARASOLID/STREAM<n>.P_B`. Paired `.D_B` streams contain Parasolid delta transmit data.
+**Known.** Primary partitions use `PARASOLID/STREAM<n>.P_B`. Paired `.D_B` streams contain Parasolid delta transmit data. For a complete base-13006 paired delta stream, the decoder checks that `MainLine::read` succeeds, every `PMARK` link (`preceding`, `first_following`, `next_sibling`, `prev_sibling`) is tree-consistent, and `current_pmark` has `delta_is_forward = 0` with null `first_following`, `next_sibling`, and `prev_sibling`; when all hold, it omits `partition.primary-state-assumed`. When a stream uses an unestablished base, is absent or unreadable, or carries a following or sibling branch at `current_pmark` (such as a forward delta child attached after the current mark), it retains `partition.primary-state-assumed`.
 
 **Need.** Establish the site-to-partition reference and the saved delta-state selector.
 
@@ -774,6 +774,6 @@ bytes, operand entries and trailing value block.
 
 **Question.** Which state-word bit marks a listed `CLSID_JProfile`, `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
 
-**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no observed object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. `CLSID_JProfile` does not share the `CLSID_JMPart` state-word header layout at offset 8 or 12, so zero at offset 8 does not settle its suppression state; it keeps `feature.suppression-unread`.
+**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. For `CLSID_JProfile`, comparing listed profiles with suppressed `CLSID_JMPart` features finds no suppression flag in the feature navigator (pre-name lists hold owner objects; entry link words are `0` for both suppressed parts and listed profiles), `CLSID_JMPartOwner`, `PartsLiteData`, `Part Graphic Support Object`, `Name Manager object`, or `CLSID_JProfileSet`. `CLSID_JProfile` stores zero at offset 8 with no `JM*` header marker or `0x0500xxxx` state word, and carries an unexplained `u32` flags word at offset 22 (varying bits include `0x1`, `0x20`, and `0x200000`), so its suppression state remains unconfirmed and it keeps `feature.suppression-unread`.
 
-**Need.** Save paired documents toggling suppression on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.
+**Need.** Save paired documents toggling suppression (where supported) and visibility on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words, `CLSID_JProfile` offset 22, and `CLSID_JProfileSet` against the baseline.

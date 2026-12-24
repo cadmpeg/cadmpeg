@@ -585,8 +585,9 @@ A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
 The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
 state. The value `1` states that the feature is suppressed and the value `0`
-states that it is not. `CLSID_JProfile` does not share the `CLSID_JMPart`
-offset-8 state-word layout, and the suppression bit for `CLSID_JProfile`,
+states that it is not. `CLSID_JProfile` stores zero at offset 8 with no `JM*`
+header marker or `0x0500xxxx` state word and carries an unexplained `u32` flags
+word at offset 22. The suppression bit for `CLSID_JProfile`,
 `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `ReferencePlaneObject`
 is unconfirmed; those classes leave `suppressed` absent and charge
 `feature.suppression-unread` (DR-4530).
@@ -2873,8 +2874,17 @@ resolution fields as a primary partition. When a document or an embedded
 document (§9.17) stores both `STREAM<n>.P_B` and `STREAM<n>.X_B` for one index
 `<n>`, the decoder admits `STREAM<n>.P_B` and reports `STREAM<n>.X_B` with
 `partition.other-unread`. `partition.primary-state-assumed` applies to a
-primary partition and to a primary transmit stream that has a paired
-`STREAM<n>.D_B` stream.
+primary partition that has no paired `STREAM<n>.D_B` stream, and to a primary
+partition or transmit stream whose paired `STREAM<n>.D_B` stream cannot be
+opened, does not frame completely under base 13006, has an invalid main line or
+inconsistent `PMARK` links (`preceding`, `first_following`, `next_sibling`,
+`prev_sibling`), or has a `current_pmark` with `delta_is_forward = 1`, a
+non-null `first_following`, or a non-null `next_sibling` or `prev_sibling`.
+When a complete base-13006 paired delta stream has a consistent `PMARK` tree
+and main line whose `current_pmark` has `delta_is_forward = 0` and null
+`first_following`, `next_sibling`, and `prev_sibling`, no successor or sibling
+state exists in the stream and the decoder omits
+`partition.primary-state-assumed`.
 
 A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and
 node grammar and holds construction bodies (§12.1) apart from the design
