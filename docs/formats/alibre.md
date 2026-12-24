@@ -310,7 +310,7 @@ In `loft.AD_PRT` every row of poles is straight, and the lines have different di
 |---|---|
 | All sweeps that agree | A taper of zero, and an extent of the whole path along its direction. |
 | The path turns. | The section follows the path. On a straight path a section with a fixed orientation gives the same faces, so no orientation is stated. |
-| The profile is not a set of circles centred on the path. | A twist of zero. The turn of a circle about the path does not show. |
+| The profile has a curve that is not a circle or an arc centred on the path. | A twist of zero. Circles and arcs centred on the path stay on the same surfaces when the section turns, so they do not show a twist. |
 | The path has a sharp corner. | A mitred corner, because the faces of the two path curves meet with no face between them. No specimen has a sharp corner. |
 
 In P10a and P10b the faces are a cylinder on each line, a torus on the arc, and a flat cap normal to the path at each end, all with the radius of the profile circle. The section keeps its angle to the path and its size, and the sweep uses the whole path. The circle is centred on the path, so the faces do not show a twist. The path is smooth, so the faces do not show how a corner is made.

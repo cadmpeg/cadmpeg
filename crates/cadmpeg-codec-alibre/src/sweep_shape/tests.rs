@@ -162,6 +162,64 @@ fn a_circle_about_a_smooth_path_shows_its_angle_to_the_path_and_no_twist() {
     );
 }
 
+/// Two half circles about `center`.
+fn half_circles(center: Vec2) -> Vec<Curve> {
+    let [u, v] = center;
+    let ends = [[u + RADIUS, v], [u - RADIUS, v]];
+    [ends, [ends[1], ends[0]]]
+        .into_iter()
+        .map(|[start, end]| Curve::Arc {
+            center,
+            radius: RADIUS,
+            start,
+            end,
+        })
+        .collect()
+}
+
+/// The faces of two half circles lie on the surfaces of the whole circle, two
+/// on each.
+fn halves(surfaces: Vec<Surface>) -> Vec<Surface> {
+    surfaces
+        .into_iter()
+        .flat_map(|surface| {
+            let count = if matches!(surface, Surface::Plane(_)) {
+                1
+            } else {
+                2
+            };
+            std::iter::repeat_n(surface, count)
+        })
+        .collect()
+}
+
+#[test]
+fn arcs_about_the_path_do_not_show_a_twist() {
+    let shape = compare(
+        sketch(START, half_circles([0.0, 0.0])),
+        vec![FIRST, TURN, LAST],
+        &halves(tube()),
+    )
+    .unwrap();
+    assert!(!shape.twist_shows);
+}
+
+#[test]
+fn arcs_beside_the_path_show_that_the_section_does_not_twist() {
+    let shape = compare(
+        sketch(START, half_circles([0.0, 5.0])),
+        vec![FIRST],
+        &[
+            cylinder([0.0, 0.0, 5.0], X, RADIUS),
+            cylinder([0.0, 0.0, 5.0], X, RADIUS),
+            plane([0.0; 3], X),
+            plane([30.0, 0.0, 0.0], X),
+        ],
+    )
+    .unwrap();
+    assert!(shape.twist_shows);
+}
+
 #[test]
 fn the_order_of_the_path_curves_does_not_matter() {
     assert!(compare(centred(), vec![LAST, FIRST, TURN], &tube()).is_ok());

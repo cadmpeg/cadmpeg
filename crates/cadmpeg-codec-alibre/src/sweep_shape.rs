@@ -34,8 +34,8 @@ pub(crate) struct SweepShape {
     /// Whether the path turns. A section that keeps its orientation gives the
     /// same faces on a path that does not turn.
     pub(crate) turns: bool,
-    /// Whether a twist of the section would show. The turn of a circle about
-    /// its own centre does not.
+    /// Whether a twist of the section would show. The turn of a circle or an
+    /// arc about its own centre stays on the same surface.
     pub(crate) twist_shows: bool,
     /// The number of sharp corners of the path. The faces of the two pieces
     /// beside each one meet with no further face.
@@ -464,10 +464,10 @@ fn along(
         .iter()
         .all(|primitive| match primitive.curve {
             Curve::Point(_) => true,
-            Curve::Circle { center, .. } => {
+            Curve::Circle { center, .. } | Curve::Arc { center, .. } => {
                 placed(&profile.frame, center).distance(start) <= resolution
             }
-            Curve::Line { .. } | Curve::Arc { .. } => false,
+            Curve::Line { .. } => false,
         });
     let [departs, _] = first.tangents().ok_or(BENT)?;
     if departs.dot(Vector3::from(profile.frame.z)).abs() <= SMOOTH_SINE {
@@ -588,7 +588,7 @@ impl SweepShape {
         let twist = if self.twist_shows {
             "it does not twist"
         } else {
-            "a twist of a circle about the path does not show"
+            "a twist of circles and arcs about the path does not show"
         };
         let corners = if self.corners == 0 {
             "the path has no sharp corner, so the faces do not show how a corner is made".to_owned()
