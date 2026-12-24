@@ -132,15 +132,20 @@ pub(crate) fn plan(
         Err(CodecError::ResourceLimit(_)) => None,
         Err(error) => Some(error.to_string()),
     };
+    let mut ungenerated = None;
     if let Some(reason) = reason.filter(|_| target.entry().is_some()) {
         match generate(Consumption::Degraded { reason }) {
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) if patch.is_err() => return Err(error),
-            Err(_) => {}
+            Err(error) => ungenerated = Some(error),
             written => return written,
         }
     }
-    retained_body(input.ir, image, Some(patch?))
+    let mut body = retained_body(input.ir, image, Some(patch?))?;
+    body.notes.extend(ungenerated.map(|error| {
+        format!("generation from the neutral model does not write this document: {error}")
+    }));
+    Ok(body)
 }
 
 /// The file that keeps the retained document's features, each editable under

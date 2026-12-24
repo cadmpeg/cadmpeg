@@ -578,11 +578,11 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         if let Some(reason) = row.instead {
             match reason {
                 NoExpression::NoForm(Unstated::ReadsUnwritten) | NoExpression::ReadsOmitted(_) => {
-                    &mut flattened_dependents
+                    flattened_dependents.push(parameter.id.to_string());
                 }
-                NoExpression::NoForm(_) | NoExpression::ClosesCycle => &mut flattened,
+                NoExpression::NoForm(_) => flattened.push(parameter.id.to_string()),
+                NoExpression::ClosesCycle => {}
             }
-            .push(parameter.id.to_string());
             if unit != form.unit(parameter.unit.as_ref()) {
                 restated.push(parameter.id.to_string());
             }
@@ -669,7 +669,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     ));
     losses.extend(dependency_cycle_broken(
         "F3D",
-        "writes these parameters as their cached values, each the edge that closes a cycle of parameter references, which Fusion cannot hold",
+        "does not write the expressions of these parameters, each of which closes a cycle of parameter references, which Fusion cannot hold",
         broken,
     ));
     losses.extend(fit_dropped(

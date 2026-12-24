@@ -269,6 +269,35 @@ fn an_edit_beyond_an_expression_is_written_by_the_generator() {
     ));
 }
 
+/// Where the generator refuses the document, the source is kept, and the
+/// report names the edit and the reason of the generator.
+#[test]
+fn an_edit_that_the_generator_does_not_write_keeps_the_source_and_names_the_reason() {
+    let mut document = box_document("solidcraft/87");
+    document["features"]
+        .as_array_mut()
+        .unwrap()
+        .push(cadmpeg_core::json!({
+            "id": 2, "name": "Round", "suppressed": false, "type": "fillet",
+            "radius": "1 mm", "edges": [[0.0, 0.0, 2.0]]
+        }));
+    let json = serde_json::to_vec_pretty(&document).unwrap();
+    let (report, out) = edited(&json, |ir| {
+        ir.design.features[0].name = Some("Renamed".into());
+    });
+    assert_eq!(out, json);
+    assert!(
+        matches!(dropped(&report)[..], [message] if message.contains("].name")),
+        "{:?}",
+        report.losses
+    );
+    assert!(
+        report.notes.iter().any(|note| note.contains("Round")),
+        "{:?}",
+        report.notes
+    );
+}
+
 /// The file computes a value from its expression, so a value that the
 /// document states beside another expression is not in the file.
 #[test]

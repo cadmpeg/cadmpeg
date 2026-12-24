@@ -640,10 +640,7 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
     let (report, decoded_ir) = write(&ir);
     assert_length(&decoded_ir, "A", "7 mm", 7.0);
     assert_length(&decoded_ir, "B", "A", 7.0);
-    assert!(loss(&report, "export/parameter.flattened")
-        .iter()
-        .any(|message| message.contains(parameter_id("a").as_str())
-            && !message.contains(parameter_id("b").as_str())));
+    assert_eq!(loss(&report, "export/parameter.flattened"), [""; 0]);
     assert!(loss(&report, "export/dependency.cycle-broken")
         .iter()
         .any(|message| message.contains(parameter_id("a").as_str())
@@ -687,18 +684,14 @@ fn a_parameter_that_depends_on_a_cycle_keeps_its_expression() {
     assert_length(&decoded_ir, "User", "(B + 1 mm)", 8.0);
     assert_length(&decoded_ir, "B", "7 mm", 7.0);
     assert_length(&decoded_ir, "C", "B", 7.0);
-    for code in [
-        "export/parameter.flattened",
-        "export/dependency.cycle-broken",
-    ] {
-        let charged = loss(&report, code).join(" ");
-        assert!(charged.contains(parameter_id("b").as_str()), "{charged}");
-        assert!(
-            !charged.contains(parameter_id("a_user").as_str()),
-            "{charged}"
-        );
-        assert!(!charged.contains(parameter_id("c").as_str()), "{charged}");
-    }
+    assert_eq!(loss(&report, "export/parameter.flattened"), [""; 0]);
+    let charged = loss(&report, "export/dependency.cycle-broken").join(" ");
+    assert!(charged.contains(parameter_id("b").as_str()), "{charged}");
+    assert!(
+        !charged.contains(parameter_id("a_user").as_str()),
+        "{charged}"
+    );
+    assert!(!charged.contains(parameter_id("c").as_str()), "{charged}");
 }
 
 #[test]

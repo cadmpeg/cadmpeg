@@ -295,7 +295,7 @@ impl DesignDependencies {
     /// names each feature it can contain. The result has no evaluation and no
     /// current state.
     #[must_use]
-    pub fn named_outside(
+    pub(crate) fn named_outside(
         &self,
         features: &[FeatureId],
         kept: &BTreeSet<FeatureId>,
