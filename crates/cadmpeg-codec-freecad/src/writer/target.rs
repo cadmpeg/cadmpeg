@@ -117,7 +117,7 @@ const PATCH_DECLINED: &str =
 ///
 /// An input without a retained document is constructed. A retained document
 /// is patched, except where a record that the patch does not write is edited
-/// and the construction can write the document (§3.4, Paths items 3 and 4).
+/// and the construction holds the complete document (§3.4, Paths items 3 and 4).
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -153,7 +153,7 @@ pub(crate) fn plan(
         && *resolved.target_id() == FcstdDialect::Schema4.id()
         && states_model(ir)
     {
-        match construct(input) {
+        match construct_complete(input) {
             Ok(mut body) => {
                 body.write_path = WritePath::Synthesized {
                     consumption: Consumption::Degraded {
@@ -198,6 +198,16 @@ fn construct(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
             super::synthesis::plan_without_history(input, &reason)
         }
         planned => planned,
+    }
+}
+
+/// Constructs a schema 4 document from the complete design history, or from
+/// each body of a document without a history.
+fn construct_complete(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    if super::parametric::has_history(input.ir) {
+        super::parametric::plan(input.ir)
+    } else {
+        super::synthesis::plan_every_body(input)
     }
 }
 

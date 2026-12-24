@@ -3051,7 +3051,8 @@ No other FreeCAD code carries a strict floor.
 The schema-4 target constructs a new document when the input has no retained FCStd
 archive graph, when a geometry-depth decode holds bodies, or when an input of a schema-4
 document changed after its decode in a record that the retained-document path does not write
-and construction can write the input. Construction uses the
+and construction holds the complete input: its design history or, without one, each of its
+bodies. Construction uses the
 parametric path when the input carries design history that the path admits, and topology
 synthesis otherwise.
 
@@ -3068,7 +3069,8 @@ lines or circles, consistent construction geometry, and supported planar constra
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
 outside these admission limits and the document has bodies, topology synthesis writes the
-bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why. An
+edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
 written. The write is refused where topology synthesis can write no body, and where the
 history is malformed, also when it is outside the admission limits: a repeated identity or
@@ -3122,7 +3124,7 @@ An input with a retained FCStd archive graph uses the retained-document path. Th
 path preserves its target resolution, archive members, property patching, and
 loss accounting. It writes edits of native property values and of archive members. A change of
 another record leaves this path for construction, and the report states the declined patch as the
-synthesis cause. Where construction does not write the input, or the target is schema 2 or
+synthesis cause. Where construction does not hold the complete input, or the target is schema 2 or
 schema 3, this path holds the changed record as the source stores it and reports
 `export:edit.dropped`. It writes a `deflate` entry record as a compression-method-8 member that holds
 the retained stream unchanged, with the CRC-32 and sizes of the logical bytes. A document decoded

@@ -146,6 +146,15 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     synthesize(input).map(|written| written.body)
 }
 
+/// Writes a document of which `FreeCAD` can hold each body.
+pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    let written = synthesize(input)?;
+    match written.first_refused {
+        Some(refused) => Err(CodecError::NotImplemented(refused)),
+        None => Ok(written.body),
+    }
+}
+
 /// Writes the evaluated bodies of a design whose history has no `FreeCAD`
 /// form for `reason`, and reports the history as lost. A document with no
 /// body that `FreeCAD` can hold keeps the refusal of its history.

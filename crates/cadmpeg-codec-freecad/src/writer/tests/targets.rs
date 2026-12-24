@@ -1042,33 +1042,29 @@ fn a_document_whose_held_digest_does_not_compute_reports_the_edit_dropped() {
 }
 
 /// The patch writes retained native records only, so a neutral edit has no
-/// serializer there. A construction that holds the edit is written instead of
-/// the stored document (§3.4, Paths item 3).
+/// serializer there. A document without a history is constructed where the
+/// construction holds each of its bodies (§3.4, Paths item 3).
 #[test]
-fn a_neutral_edit_of_a_retained_document_is_constructed() {
-    let decoded = &*CORE_DESIGN;
-    let (_, control) = patched(decoded.ir(), Some(decoded.source_fidelity()));
-    assert_eq!(
-        entry_payloads(&control),
-        entry_payloads(CORE_DESIGN_PRODUCT)
-    );
-
+fn an_edited_document_without_a_history_is_constructed_with_each_body() {
+    let mut source = Vec::new();
+    Encoder::plan(
+        &FcstdCodec,
+        EncodeInput::new(&cadmpeg_test_support::design::cube(), None),
+    )
+    .expect("the cube is constructed")
+    .write_to(&mut source)
+    .expect("the construction writes");
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode the cube");
     let mut edited = decoded.ir().clone();
-    edited
-        .geometry
-        .bodies
-        .first_mut()
-        .expect("the fixture decodes a body")
-        .name = Some("renamed after decode".to_owned());
+    edited.design = cadmpeg_ir::document::Design::default();
+    edited.geometry.bodies[0].name = Some("renamed after decode".to_owned());
     let mut bytes = Vec::new();
     let report = inherit(&edited, Some(decoded.source_fidelity()))
         .expect("the edited document is constructed")
         .write_to(&mut bytes)
         .expect("the construction writes");
-    assert!(matches!(
-        report.write_path(),
-        cadmpeg_ir::report::export::WritePath::Synthesized { .. }
-    ));
     assert!(matches!(
         report.synthesis_cause(),
         Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason })
@@ -1080,6 +1076,10 @@ fn a_neutral_edit_of_a_retained_document_is_constructed() {
     let written = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode output");
+    assert_eq!(
+        written.ir().geometry.bodies.len(),
+        edited.geometry.bodies.len()
+    );
     // The label of the object of a body is the name of the feature it reads as.
     assert!(written
         .ir()
@@ -1089,33 +1089,48 @@ fn a_neutral_edit_of_a_retained_document_is_constructed() {
         .any(|feature| feature.name.as_deref() == Some("renamed after decode")));
 }
 
-/// A neutral edit that neither the patch nor the construction writes leaves
-/// the document as the source stores it, and the report names the document,
-/// since the digest does not isolate the edited record (§3.4, Paths item 4).
+/// A construction that does not hold the complete history, or a body of a
+/// document without a history, does not replace the stored document. The
+/// report names the document, since the digest does not isolate the edited
+/// record (§3.4, Paths items 3 and 4).
 #[test]
-fn a_neutral_edit_that_no_path_writes_is_left_as_stored_and_reported() {
-    let decoded = box_without_a_shape();
+fn an_edited_document_that_construction_does_not_hold_keeps_its_bodies_and_features() {
+    let decoded = &*CORE_DESIGN;
     let (_, control) = patched(decoded.ir(), Some(decoded.source_fidelity()));
-    let mut edited = decoded.ir().clone();
-    edited
-        .design
-        .features
-        .first_mut()
-        .expect("the box is a feature")
-        .name = Some("renamed after decode".to_owned());
-    let (report, bytes) = patched(&edited, Some(decoded.source_fidelity()));
-    assert_eq!(bytes, control);
     assert_eq!(
-        export_losses(&report),
-        [("edit.dropped", cadmpeg_ir::report::Severity::Error)]
+        entry_payloads(&control),
+        entry_payloads(CORE_DESIGN_PRODUCT)
     );
-    let document = crate::native::native_id("document", "0");
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains(document.as_str())));
-    assert!(report
-        .notes
-        .iter()
-        .any(|note| note.starts_with("schema-4 construction does not write this document: ")));
+    let mut renamed = decoded.ir().clone();
+    renamed.geometry.bodies[0].name = Some("renamed after decode".to_owned());
+    let mut without_history = renamed.clone();
+    without_history.design = cadmpeg_ir::document::Design::default();
+    for edited in [renamed, without_history] {
+        let (report, bytes) = patched(&edited, Some(decoded.source_fidelity()));
+        assert_eq!(bytes, control);
+        assert_eq!(
+            export_losses(&report),
+            [("edit.dropped", cadmpeg_ir::report::Severity::Error)]
+        );
+        let document = crate::native::native_id("document", "0");
+        assert!(report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(document.as_str())));
+        assert!(report
+            .notes
+            .iter()
+            .any(|note| note.starts_with("schema-4 construction does not write this document: ")));
+        let written = FcstdCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode output");
+        assert_eq!(
+            written.ir().geometry.bodies.len(),
+            decoded.ir().geometry.bodies.len()
+        );
+        assert_eq!(
+            written.ir().design.features.len(),
+            decoded.ir().design.features.len()
+        );
+    }
 }
