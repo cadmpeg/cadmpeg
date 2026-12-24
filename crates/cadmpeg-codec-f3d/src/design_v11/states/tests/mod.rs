@@ -748,7 +748,7 @@ fn run_stopping(
     let histories = histories(stored);
     let (mut entries, inferred) = walk(design, kinds, stored);
     let heads = heads(&histories);
-    mark_removals(&mut entries, &heads, consumed, |_| Some(1));
+    mark_removals(&mut entries, &heads, &[], consumed, |_| Some(1));
     let Plan {
         planned,
         gaps,
