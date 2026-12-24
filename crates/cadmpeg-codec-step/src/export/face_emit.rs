@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::geometry::analytic::SphereSurface;
+use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -996,7 +996,7 @@ pub(super) trait EmitStore<'a> {
 
     fn get_surface(&mut self, id: &'a str) -> Option<WrittenSurface>;
     fn insert_surface(&mut self, id: &'a str, written: WrittenSurface);
-    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart>;
+    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart>;
     fn surface_normal_reversed(&self, surface_id: &str) -> bool;
     fn surface_is_fitted_helix(&self, surface_id: &str) -> bool;
     fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool;
@@ -2091,7 +2091,7 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     s.surface_chart(source.as_str())
                 }
                 ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                    solved.and_then(geometry::WrittenChart::of)
+                    solved.and_then(|solved| solved.unsigned().1)
                 }
                 _ => None,
             };
@@ -2106,7 +2106,7 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     s.surface_normal_reversed(source.as_str())
                 }
                 ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                    chart.is_some_and(geometry::WrittenChart::reverses_normal)
+                    chart.is_some_and(UnsignedChart::reverses_normal)
                 }
                 _ => false,
             };
@@ -2158,8 +2158,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     .map(|sphere| SolvedSurfaceGeometry::Sphere(*sphere));
                 let reference = geometry::surface(s.emitter(), turned.as_ref().unwrap_or(solved))?;
                 s.push_analytic_surface(WrittenAnalyticSurface::Carrier(basis));
-                let chart = geometry::WrittenChart::of(basis);
-                let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
+                let chart = basis.unsigned().1;
+                let reversed_normal = chart.is_some_and(UnsignedChart::reverses_normal)
                     || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
                 (reference, chart, reversed_normal)
             }
@@ -2429,7 +2429,7 @@ pub(super) fn emit_rectangular_trim_with<'a, S: EmitStore<'a>>(
     support: Ref,
     mut ranges: [[f64; 2]; 2],
     senses: [bool; 2],
-    chart: Option<geometry::WrittenChart>,
+    chart: Option<UnsignedChart>,
 ) -> Ref {
     let mut reversed = [false; 2];
     if let Some(chart) = chart {

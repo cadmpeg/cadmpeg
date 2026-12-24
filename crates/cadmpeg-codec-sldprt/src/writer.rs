@@ -30,6 +30,7 @@ use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
 use cadmpeg_ir::attributes::AttributeValue;
@@ -370,16 +371,25 @@ pub(crate) fn write_semantic_with_records(
     )?;
     content_losses.extend(reduce::active_configuration(&mut configurations));
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
+    let mut fit_tolerances = HashMap::new();
     if crate::writer_transform::places_bodies(&normalized) {
         // A body whose placement cannot be baked into its geometry is left
         // out with the records it owns.
         let baked = body_drop::encode_without_unwritable_bodies(&normalized, None, |ir| {
             let mut baked = ir.clone();
-            crate::writer_transform::bake(&mut baked)?;
-            Ok(baked)
+            let restated = crate::writer_transform::bake(ctx, &mut baked)?;
+            Ok((baked, restated))
         })?;
         content_losses.extend(baked.losses);
-        normalized = baked.partitions;
+        let (placed, restated) = baked.partitions;
+        normalized = placed;
+        fit_tolerances = restated.fit_tolerances;
+        content_losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+            "SLDPRT",
+            "writes these coedges of placed bodies without their own curve, which has no solved \
+             form to place",
+            restated.coedges,
+        ));
     }
     sort_arenas(&mut normalized);
     let assigned = assign_configuration_indices(&mut configurations)?;
@@ -505,7 +515,7 @@ pub(crate) fn write_semantic_with_records(
             losses.extend(reduce::empty_output(reduced, &configurations));
         }
         let written = encoded.reduced.as_ref().unwrap_or(ir);
-        losses.extend(reduce::cache_tolerances_omitted(written));
+        losses.extend(reduce::cache_tolerances_omitted(written, &fit_tolerances));
         losses.extend(reduce::unchained_face_loops(written));
         encodable = encoded.reduced;
         let generated = encoded.partitions;
@@ -1252,23 +1262,11 @@ fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
         .and_then(|source| source.attributes.get("sw_name"))
         .map_or("", String::as_str);
     let mut output = String::from("<?xml version=\"1.0\"?><swSolidWorks><swModel swName=\"");
-    push_xml_attribute_value(&mut output, model);
+    push_xml(&mut output, model, XmlPlace::Attribute);
     output.push_str("\" swConfigurationName=\"");
-    push_xml_attribute_value(&mut output, active);
+    push_xml(&mut output, active, XmlPlace::Attribute);
     output.push_str("\"/></swSolidWorks>");
     output.into_bytes()
-}
-
-fn push_xml_attribute_value(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '"' => output.push_str("&quot;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            _ => output.push(character),
-        }
-    }
 }
 
 fn sort_arenas(ir: &mut CadIr) {
@@ -2412,7 +2410,7 @@ fn active_configuration_patched(
     let mut output = String::with_capacity(text.len() + name.len());
     output.push_str(&text[..range.start]);
     output.push_str("swConfigurationName=\"");
-    push_xml_attribute_value(&mut output, name);
+    push_xml(&mut output, name, XmlPlace::Attribute);
     output.push('"');
     output.push_str(&text[range.end..]);
     Ok(Some(output.into_bytes()))

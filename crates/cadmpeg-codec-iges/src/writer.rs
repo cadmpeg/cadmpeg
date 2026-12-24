@@ -725,9 +725,9 @@ fn synthesize(
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
     let brep = has_brep_topology(covered.as_ref());
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
-    let reversed = reversed_torus_supports(covered.as_ref());
+    let signed = signed_supports(covered.as_ref());
     let admitted =
-        |surface: &str| !brep || dissimilar.contains(surface) || reversed.contains(surface);
+        |surface: &str| !brep || dissimilar.contains(surface) || signed.contains(surface);
     let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
@@ -1275,18 +1275,19 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
     Ok(())
 }
 
-/// Each torus support whose parameter frame is reversed. Type 198 states
-/// the standard frame only, so the writer restates these supports as rational
-/// B-spline surfaces in their stated parameters.
-fn reversed_torus_supports(ir: &CadIr) -> BTreeSet<&str> {
+/// Each cone, sphere or torus support that differs from its
+/// [unsigned](SolvedSurfaceGeometry::unsigned) form. Types 194, 196 and 198
+/// state positive radii, a semi-angle between 0 and 90 degrees and the
+/// standard torus frame only, so the writer restates these supports as
+/// rational B-spline surfaces in their stated parameters.
+fn signed_supports(ir: &CadIr) -> BTreeSet<&str> {
     ir.geometry
         .surfaces
         .iter()
         .filter(|surface| {
             matches!(
                 &surface.geometry,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))
-                    if torus.parameter_frame_reversed()
+                SurfaceGeometry::Solved(solved) if matches!(solved.unsigned().0, Cow::Owned(_))
             )
         })
         .map(|surface| surface.id.as_str())

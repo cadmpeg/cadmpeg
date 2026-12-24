@@ -614,11 +614,15 @@ pub(crate) fn recover_tolerant_edges_overlay(
         .into_iter()
         .filter(|coedge| recovered_edges.contains(&coedge.edge))
         .collect::<Vec<_>>();
-    let extra_curves = if document.geometry.curves.len() > initial_curve_len {
-        document.geometry.curves.split_off(initial_curve_len)
-    } else {
-        Vec::new()
-    };
+    // The recovery adds a curve before the check above can reject it.
+    let used: HashSet<_, FastBuildHasher> = edge_overrides
+        .iter()
+        .filter_map(cadmpeg_ir::topology::Edge::curve)
+        .collect();
+    let extra_curves = (document.geometry.curves.into_iter())
+        .skip(initial_curve_len)
+        .filter(|curve| used.contains(&curve.id))
+        .collect();
     Ok(EdgeRecoveryOverlayPlan {
         overlay: EdgeRecoveryOverlay {
             recovered_edges,
