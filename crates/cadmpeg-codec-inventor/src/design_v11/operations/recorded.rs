@@ -23,7 +23,7 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
+    CombineOp, DraftHold, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
     Termination, TrimSide,
 };
 
@@ -127,6 +127,10 @@ fn missing(operation: &Operation) -> Option<&'static str> {
             designation: Some(_),
             ..
         } => Some("the thread designation has no standard"),
+        Operation::Draft {
+            hold: DraftHold::Face { .. },
+            ..
+        } => Some("the role of the face that the draft holds is not read"),
         Operation::MirrorBodies { .. } => {
             Some("the mirror source has no v11 copy or replacement disposition")
         }
@@ -290,6 +294,22 @@ fn project(
                 source_settings: BTreeMap::default(),
             }))
         }
+        Operation::Patch { profile } => {
+            FeatureOperation::Patch(Box::new(cadmpeg_ir::design::ops::surface::Patch {
+                bounds: cadmpeg_ir::design::ops::surface::PatchBounds::Profile(
+                    selections::state_profile(Some(profile), sketches)?,
+                ),
+                passing: None,
+                planar: None,
+                simplified: None,
+                output: cadmpeg_ir::design::options::SheetOutput {
+                    solid: Some(cadmpeg_ir::design::options::Solidify::Sheet),
+                    boolean: Some(cadmpeg_ir::design::options::Boolean::NewBody),
+                },
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
+            }))
+        }
         Operation::Extrude {
             profile_normal,
             profile,
@@ -419,6 +439,12 @@ fn project(
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
+        Operation::Draft {
+            faces,
+            hold,
+            pull,
+            angle,
+        } => dressup::draft(faces, hold, *pull, *angle)?,
         Operation::Shell {
             removed,
             thickness,

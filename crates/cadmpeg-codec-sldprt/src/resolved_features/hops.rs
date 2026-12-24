@@ -93,6 +93,11 @@ pub(crate) mod code {
     pub(crate) const CIRCULAR_PATTERN_2: u32 = 124;
 }
 
+/// Whether the wrapping class `class` has a code.
+pub(crate) fn listed_class(class: &str) -> bool {
+    WRAPPING_CLASSES.iter().any(|(name, _, _)| *name == class)
+}
+
 /// The own words of the wrapping class whose code is `code`.
 pub(crate) fn wrapper_words(code: u32) -> Option<usize> {
     let mut classes = WRAPPING_CLASSES.iter();
