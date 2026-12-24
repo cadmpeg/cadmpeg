@@ -175,7 +175,6 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-protein",
- "encoding_rs",
  "serde",
  "serde_json",
 ]
@@ -332,6 +331,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "crc32fast",
+ "encoding_rs",
  "flate2",
  "zip",
 ]

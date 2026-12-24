@@ -381,7 +381,6 @@ dependencies = [
  "cadmpeg-protein",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "encoding_rs",
  "flate2",
  "serde",
  "serde_json",
@@ -599,6 +598,7 @@ dependencies = [
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
+ "encoding_rs",
  "flate2",
  "zip",
 ]

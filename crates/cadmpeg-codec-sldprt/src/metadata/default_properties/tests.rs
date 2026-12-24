@@ -180,9 +180,8 @@ fn typed_string(text: &str, codepage: u16) -> Vec<u8> {
         b.push(0);
         b
     };
-    let count = raw.len() / if codepage == 1200 { 2 } else { 1 };
     let mut out = vec![30, 0, 0, 0];
-    out.extend(u32::try_from(count).unwrap().to_le_bytes());
+    out.extend(u32::try_from(raw.len()).unwrap().to_le_bytes());
     out.append(&mut raw);
     padded(out)
 }
@@ -298,9 +297,45 @@ fn legacy_preserves_repeated_value_pids_for_sticky_projection_refusal() {
 #[test]
 fn legacy_does_not_guess_an_unsupported_codepage() {
     assert!(matches!(
-        read_legacy(&legacy(1252, &[(2, typed_i4(7))], &[(2, "Alias")])),
+        read_legacy(&legacy(65000, &[(2, typed_i4(7))], &[(2, "Alias")])),
         Err(CodecError::NotImplemented(_))
     ));
+}
+
+/// The value of property 2 of a legacy set in `codepage`, stored as `value`.
+fn legacy_value(codepage: u16, value: &[u8]) -> Option<AttributeValue> {
+    let table = read_legacy(&legacy(codepage, &[(2, value.to_vec())], &[(2, "Alias")])).unwrap();
+    assert_eq!(table.aliases.len(), 1);
+    assert_eq!(table.aliases[0].name, "Alias");
+    let value = table.values.into_iter().find(|value| value.pid == 2);
+    value.unwrap().value
+}
+
+#[test]
+fn legacy_text_decodes_in_the_declared_codepage() {
+    let text = |text: &str| Some(AttributeValue::String(text.into()));
+    assert_eq!(
+        legacy_value(1252, b"\x1e\0\0\0\x02\0\0\0\xe9\0\0\0"),
+        text("é")
+    );
+    assert_eq!(
+        legacy_value(932, b"\x1e\0\0\0\x03\0\0\0\x93\xfa\0\0"),
+        text("日")
+    );
+    assert_eq!(
+        legacy_value(1252, b"\x1f\0\0\0\x02\0\0\0\xe5\x65\0\0"),
+        text("日")
+    );
+}
+
+#[test]
+fn a_legacy_string_of_size_zero_is_empty_text() {
+    for (codepage, kind) in [(65001, 0x1e), (1200, 0x1e), (1252, 0x1f)] {
+        assert_eq!(
+            legacy_value(codepage, &[kind, 0, 0, 0, 0, 0, 0, 0]),
+            Some(AttributeValue::String(String::new()))
+        );
+    }
 }
 
 #[test]

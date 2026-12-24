@@ -13,7 +13,9 @@ use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
+use cadmpeg_container::property_set::value::Value;
+use cadmpeg_container::property_set::SUMMARY_INFORMATION;
+use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
@@ -175,9 +177,15 @@ fn decode_container<'a>(
                     let set_name = property_set_name(section);
                     if document_properties && section.fmtid == MODEL_INFORMATION_FMTID {
                         for property in &section.properties {
-                            let code = match &property.value {
-                                PropertyValue::Signed { value, .. } => Some(*value),
-                                PropertyValue::Unsigned { value, .. } => i64::try_from(*value).ok(),
+                            let code = match property.value {
+                                PropertyValue::Typed {
+                                    value: Value::Signed(value),
+                                    ..
+                                } => Some(value),
+                                PropertyValue::Typed {
+                                    value: Value::Unsigned(value),
+                                    ..
+                                } => i64::try_from(value).ok(),
                                 _ => None,
                             };
                             match (property.id, code) {
@@ -240,7 +248,7 @@ fn decode_container<'a>(
                             descriptor.stream.directory_id(),
                             property.id
                         );
-                        let scalar_value = property.value.scalar_text();
+                        let scalar_value = property.scalar.clone();
                         if document_properties {
                             metadata.consider(
                                 &section.fmtid,
@@ -3681,9 +3689,6 @@ fn structural_issue(
     })
 }
 
-const FMTID_SUMMARY_INFORMATION: [u8; 16] = [
-    0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9,
-];
 const FMTID_INVENTOR_SUMMARY: [u8; 16] = [
     0x39, 0xde, 0x38, 0x3d, 0x88, 0x05, 0x14, 0x4c, 0xbb, 0x37, 0x18, 0xf4, 0xd5, 0xdd, 0x31, 0xc7,
 ];
@@ -3860,7 +3865,7 @@ fn property_set_name(section: &PropertySection<'_>) -> Option<String> {
         .properties
         .iter()
         .find(|property| property.id == 255)
-        .and_then(|property| property.value.scalar_text())
+        .and_then(|property| property.scalar.clone())
 }
 
 /// The FMTID of the model-information property set that states the document's
@@ -3985,57 +3990,37 @@ fn built_in_property_name(set_name: &str, id: u32) -> Option<&'static str> {
 }
 
 fn property_value_kind(value: &PropertyValue<'_>) -> PropertyValueKind {
+    let PropertyValue::Typed { type_code, value } = *value else {
+        return PropertyValueKind::Dictionary;
+    };
     match value {
-        PropertyValue::Empty { type_code, .. } => PropertyValueKind::Empty {
-            type_code: *type_code,
-        },
-        PropertyValue::Signed { type_code, .. } => PropertyValueKind::Signed {
-            type_code: *type_code,
-        },
-        PropertyValue::Unsigned { type_code, .. } => PropertyValueKind::Unsigned {
-            type_code: *type_code,
-        },
-        PropertyValue::Float { type_code, .. } => PropertyValueKind::Float {
-            type_code: *type_code,
-        },
-        PropertyValue::Bool { type_code, .. } => PropertyValueKind::Bool {
-            type_code: *type_code,
-        },
-        PropertyValue::Filetime { type_code, .. } => PropertyValueKind::Filetime {
-            type_code: *type_code,
-        },
-        PropertyValue::String { type_code, .. } => PropertyValueKind::String {
-            type_code: *type_code,
-        },
-        PropertyValue::Guid { type_code, .. } => PropertyValueKind::Guid {
-            type_code: *type_code,
-        },
-        PropertyValue::Binary { type_code, value } => PropertyValueKind::Binary {
-            type_code: *type_code,
-            len: value.window().len(),
-        },
-        PropertyValue::Clipboard {
+        Value::Empty => PropertyValueKind::Empty { type_code },
+        Value::Signed(_) => PropertyValueKind::Signed { type_code },
+        Value::Unsigned(_) => PropertyValueKind::Unsigned { type_code },
+        Value::Float(_) => PropertyValueKind::Float { type_code },
+        Value::Bool(_) => PropertyValueKind::Bool { type_code },
+        Value::Filetime(_) => PropertyValueKind::Filetime { type_code },
+        Value::Text(_) => PropertyValueKind::String { type_code },
+        Value::Guid(_) => PropertyValueKind::Guid { type_code },
+        Value::Binary(data) => PropertyValueKind::Binary {
             type_code,
-            format,
-            data,
-        } => PropertyValueKind::Clipboard {
-            type_code: *type_code,
-            format: *format,
             len: data.window().len(),
         },
-        PropertyValue::Vector { type_code, values } => PropertyValueKind::Vector {
-            type_code: *type_code,
-            len: values.len(),
+        Value::Clipboard { format, data } => PropertyValueKind::Clipboard {
+            type_code,
+            format,
+            len: data.window().len(),
         },
-        PropertyValue::Dictionary => PropertyValueKind::Dictionary,
-        PropertyValue::Unknown { type_code } => PropertyValueKind::Unknown {
-            type_code: *type_code,
+        Value::Vector { len, .. } => PropertyValueKind::Vector {
+            type_code,
+            len: index_from_u32(len),
         },
+        Value::Unknown => PropertyValueKind::Unknown { type_code },
     }
 }
 
 fn is_preview(fmtid: &[u8; 16], property_id: u32, name: Option<&str>) -> bool {
-    if fmtid == &FMTID_SUMMARY_INFORMATION && property_id == 17 {
+    if fmtid == &SUMMARY_INFORMATION && property_id == 17 {
         return true;
     }
     name.is_some_and(|name| {
@@ -4046,10 +4031,13 @@ fn is_preview(fmtid: &[u8; 16], property_id: u32, name: Option<&str>) -> bool {
     })
 }
 
-fn preview_bytes<'a>(value: &'a PropertyValue<'a>) -> Option<(&'a [u8], &'static str)> {
+fn preview_bytes<'a>(value: &PropertyValue<'a>) -> Option<(&'a [u8], &'static str)> {
+    let PropertyValue::Typed { value, .. } = *value else {
+        return None;
+    };
     let bytes = match value {
-        PropertyValue::Binary { value: view, .. } => view.window(),
-        PropertyValue::Clipboard { format, data, .. } if *format == u32::MAX => {
+        Value::Binary(view) => view.window(),
+        Value::Clipboard { format, data } if format == u32::MAX => {
             let bytes = data.window();
             let mut header = View::over_retained(bytes);
             let image_kind = header.u32_le()?;
@@ -4070,7 +4058,6 @@ fn preview_bytes<'a>(value: &'a PropertyValue<'a>) -> Option<(&'a [u8], &'static
             }
             return Some((png, "image/png"));
         }
-        PropertyValue::Clipboard { .. } => return None,
         _ => return None,
     };
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

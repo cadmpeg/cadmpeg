@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_container::property_set::value::{StoredText, Value};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use crate::container::InventorContainer;
@@ -58,10 +59,14 @@ fn parsed_property_records_are_projected() {
             properties: vec![Property {
                 id: 2,
                 name: Some("Name".into()),
-                value: PropertyValue::String {
+                value: PropertyValue::Typed {
                     type_code: 31,
-                    value: "Value".into(),
+                    value: Value::Text(StoredText {
+                        view: View::over_retained(b"V\0a\0l\0u\0e\0\0\0"),
+                        code_page: 1200,
+                    }),
                 },
+                scalar: Some("Value".into()),
                 raw: View::over_retained(b"raw"),
             }],
         },
@@ -109,10 +114,14 @@ fn assumed_property_code_page_emits_a_loss() {
             properties: vec![Property {
                 id: 7,
                 name: None,
-                value: PropertyValue::String {
+                value: PropertyValue::Typed {
                     type_code: 30,
-                    value: "synthetic".into(),
+                    value: Value::Text(StoredText {
+                        view: View::over_retained(b"synthetic\0"),
+                        code_page: 1252,
+                    }),
                 },
+                scalar: Some("synthetic".into()),
                 raw: View::over_retained(b"synthetic"),
             }],
         },

@@ -23,6 +23,7 @@ use crate::test_support::test_fixtures::{
     EnvelopeDeclarations,
 };
 use crate::InventorCodec;
+use cadmpeg_container::property_set::value::Value;
 
 fn validation_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let arena = DecodeArena::new();
@@ -179,7 +180,12 @@ fn metadata_projection_selects_summary_fields_by_fmtid_and_id() {
     assert_eq!(projection.part_number, None);
     assert_eq!(projection.unmapped, 1);
     assert_eq!(projection.title.as_deref(), Some("Bracket"));
-    projection.consider(&super::FMTID_SUMMARY_INFORMATION, 2, None, Some("Windows"));
+    projection.consider(
+        &cadmpeg_container::property_set::SUMMARY_INFORMATION,
+        2,
+        None,
+        Some("Windows"),
+    );
     assert_eq!(projection.title.as_deref(), Some("Bracket"));
     assert_eq!(projection.unmapped, 2);
     projection.consider(&tracking, 20, Some("Material"), Some("Steel"));
@@ -254,10 +260,12 @@ fn inventor_clipboard_preview_requires_matching_png_dimensions() {
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic preview fits policy");
-    let value = PropertyValue::Clipboard {
+    let value = PropertyValue::Typed {
         type_code: 0x0047,
-        format: u32::MAX,
-        data: root,
+        value: Value::Clipboard {
+            format: u32::MAX,
+            data: root,
+        },
     };
     assert_eq!(
         preview_bytes(&value).map(|(_, media)| media),
@@ -268,10 +276,12 @@ fn inventor_clipboard_preview_requires_matching_png_dimensions() {
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic preview fits policy");
-    let value = PropertyValue::Clipboard {
+    let value = PropertyValue::Typed {
         type_code: 0x0047,
-        format: u32::MAX,
-        data: root,
+        value: Value::Clipboard {
+            format: u32::MAX,
+            data: root,
+        },
     };
     assert!(preview_bytes(&value).is_none());
 }
