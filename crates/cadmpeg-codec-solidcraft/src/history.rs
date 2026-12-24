@@ -88,6 +88,16 @@ struct Tally {
     planes: usize,
     native_constraints: usize,
     dropped_constraints: usize,
+    /// The native records with fields that no option states.
+    omitted: Vec<Omitted>,
+}
+
+/// The fields of one native record that no option states.
+#[derive(Debug)]
+struct Omitted {
+    /// The record, as the loss names it.
+    owner: String,
+    fields: Vec<String>,
 }
 
 /// A sketch the later features can use: its frame, points, and record.
@@ -218,6 +228,12 @@ impl Tally {
                     .join(", ")
             )));
         }
+        for Omitted { owner, fields } in &self.omitted {
+            losses.push(SolidcraftLossCode::NativeValueOmitted.note(format!(
+                "{owner}: {} have no native option and stay in the retained document",
+                fields.join(", ")
+            )));
+        }
         if self.curves > 0 {
             losses.push(SolidcraftLossCode::SketchCurveUntyped.note(format!(
                 "{} sketch curves (periodic splines, splines with tangent handles) have no \
@@ -346,7 +362,15 @@ impl Walk<'_, '_> {
                     self.tally.unresolved += 1;
                 }
                 *self.tally.native.entry(kind.to_owned()).or_default() += 1;
-                native(kind, record)?
+                let make::Stated { options, omitted } =
+                    make::options(record, &["id", "name", "type", "suppressed"]);
+                if !omitted.is_empty() {
+                    self.tally.omitted.push(Omitted {
+                        owner: format!("feature {feature_id}"),
+                        fields: omitted,
+                    });
+                }
+                native(kind, options)?
             }
         };
         self.replays
@@ -551,6 +575,12 @@ impl Walk<'_, '_> {
         }
         self.tally.native_constraints += relations.native;
         self.tally.dropped_constraints += relations.dropped;
+        self.tally
+            .omitted
+            .extend(relations.omitted.into_iter().map(|(name, fields)| Omitted {
+                owner: format!("constraint {name} of feature {feature_id}"),
+                fields,
+            }));
         if let Some(frame) = frame {
             self.sketches.insert(
                 feature_id,
@@ -1455,15 +1485,13 @@ fn primitive(
     })))
 }
 
-/// A native operation of `kind` with the record's scalar fields and its
-/// short lists.
-fn native(kind: &str, record: &Value) -> Result<FeatureOperation, CodecError> {
+fn native(kind: &str, native_options: NativeOptions) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: make::codec_name(kind)
             .or_else(|| make::codec_name("unknown"))
             .ok_or_else(|| malformed("a feature type has no name"))?,
         marker: None,
-        native_options: make::options(record, &["id", "name", "type", "suppressed"]),
+        native_options,
         source_settings: NativeOptions::new(),
     })
 }
