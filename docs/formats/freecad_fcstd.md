@@ -694,6 +694,15 @@ object that the process records read does not emit this loss: a process field or
 holds each of its bindings, or `process.operand-not-transferred` names the binding. A job or step
 that they do not read emits it.
 
+CADIR decision: an operation reads the parameter of an `App::PropertyBool` where its field takes a
+binding. A `Flip` step takes `Reversed` of a helix, a draft, a linear or polar pattern, and a hole,
+and `MapReversed` of an attachment, and it is present also where the property stores false. A hole
+drills against the profile's normal unless `Reversed` is true, so its step takes the complement. The
+sense of an extrusion along its profile normal takes `Reversed` or its complement, and `suppressed`
+takes `Suppressed`. Where the parameter has no place in the operation, such as `Midplane` of a Pad,
+the feature keeps the stored value and emits `feature.operand-not-transferred` with the property,
+its expression, and the parameter.
+
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
 its expression.
