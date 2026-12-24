@@ -6,7 +6,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
 use super::{complete_assignment, fan_matches, ClauseDirection, FaceRecipeIndex};
-use crate::design::decode::operands::recipe_structure::{edge_recipe_entries, recipe_delimiter};
+use crate::design::decode::operands::recipe_structure::{
+    edge_recipe_entries, recipe_delimiter, recipe_ordinal_tag,
+};
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
 use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
 use crate::records::topology::face::{
@@ -28,8 +30,9 @@ struct MixedSide {
     edge_ordinals: Vec<i32>,
 }
 
-/// One boundary-edge node inside a counted bounded-face recipe. A `-1` after a
-/// face ordinal or the side count can also be `0`.
+/// One boundary-edge node inside a counted bounded-face recipe. The tag
+/// after a face ordinal is `-1`, `0` or `1`. The `-1` after the side count or a
+/// side can also be `0`.
 #[derive(Clone)]
 enum MixedNode {
     /// `[-1, -1, 2, f0, -1, f1, -1, side_count, -1, sides...]`
@@ -126,7 +129,7 @@ pub(super) fn side_candidates<'w>(
     let Some(&header_value) = words.get(1) else {
         return Vec::new();
     };
-    let Some(mut remaining) = words.get(2..).and_then(recipe_delimiter) else {
+    let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
         return Vec::new();
     };
     if scalar_count > remaining.len() {
@@ -138,7 +141,7 @@ pub(super) fn side_candidates<'w>(
             return Vec::new();
         };
         scalars.push(scalar);
-        let Some(tail) = recipe_delimiter(tail) else {
+        let Some(tail) = recipe_ordinal_tag(tail) else {
             return Vec::new();
         };
         remaining = tail;
@@ -267,7 +270,7 @@ fn parse_mixed_nodes(
                 });
                 stack.push((next, tail));
             }
-            [edge_ord, -1, 2, f0, -1 | 0, f1, -1 | 0, sc, -1 | 0, tail @ ..] if *edge_ord >= -1 => {
+            [edge_ord, -1, 2, f0, -1..=1, f1, -1..=1, sc, -1 | 0, tail @ ..] if *edge_ord >= -1 => {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,
@@ -297,7 +300,7 @@ fn parse_mixed_nodes(
                     stack.push((next, tail));
                 }
             }
-            [edge_ord, -1, 1, f0, -1 | 0, sc, -1 | 0, tail @ ..] if *edge_ord >= 0 => {
+            [edge_ord, -1, 1, f0, -1..=1, sc, -1 | 0, tail @ ..] if *edge_ord >= 0 => {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,

@@ -1286,6 +1286,55 @@ fn zero_delimits_the_fields_of_a_node_with_an_edge_reference() {
     }
 }
 
+/// The face that `operand` selects on `index` with `word` at each of `offsets`.
+fn mixed_face_with(
+    index: &FaceRecipeIndex,
+    operand: &DesignFaceOperand,
+    offsets: &[usize],
+    word: i32,
+) -> Option<i64> {
+    let mut operand = operand.clone();
+    for &at in offsets {
+        assert_eq!(operand.recipe_program[at], -1, "{at}");
+        operand.recipe_program[at] = word;
+    }
+    index
+        .resolve_boundary_program(
+            &operand,
+            &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_node_with_an_edge_reference_reads_each_tag_after_a_face_ordinal() {
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    let operand = mixed_edge_pair_operand(10, 12);
+    // The tags after the two faces of each pair, and after the header and the
+    // scalars of each side.
+    let tags = [7, 9, 14, 16, 18, 37, 39, 41, 62, 64, 69, 71, 73, 79, 81, 83];
+    for tag in [0, 1] {
+        assert_eq!(mixed_face_with(&index, &operand, &tags, tag), Some(100));
+    }
+    for at in tags {
+        assert_eq!(
+            mixed_face_with(&index, &operand, &[at], 1),
+            Some(100),
+            "{at}"
+        );
+        assert_eq!(mixed_face_with(&index, &operand, &[at], 2), None, "{at}");
+    }
+    // The delimiters after each clause count and after each side.
+    for at in [11, 34, 57, 66, 76, 86] {
+        assert_eq!(
+            mixed_face_with(&index, &operand, &[at], 0),
+            Some(100),
+            "{at}"
+        );
+        assert_eq!(mixed_face_with(&index, &operand, &[at], 1), None, "{at}");
+    }
+}
+
 fn open_two_face_sheet() -> AsmHistoricalTopology {
     crate::test_support::history::triangle_face_topology(
         &[(10, 1, 2), (11, 2, 3), (12, 3, 1), (13, 1, 4), (14, 4, 2)],
@@ -1380,6 +1429,16 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
             .unwrap(),
         Some(100)
     );
+
+    // The tags after the face of the EdgeFace node and after the header and the
+    // scalar of its sides.
+    for tag in [0, 1] {
+        assert_eq!(
+            mixed_face_with(&index, &valid, &[7, 12, 14, 33], tag),
+            Some(100)
+        );
+    }
+    assert_eq!(mixed_face_with(&index, &valid, &[9], 1), None);
 
     // Swapping edge back-ref 11 with edge 14 (which belongs to face 101, not face 100) must reject.
     let wrong = build(14, 12);

@@ -299,7 +299,7 @@ impl RecipeSideGrammar {
 }
 
 /// The words after the tag that follows an operand ordinal of a recipe.
-fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
+pub(crate) fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
 
