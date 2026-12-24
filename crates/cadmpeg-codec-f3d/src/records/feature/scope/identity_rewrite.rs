@@ -62,7 +62,7 @@ fn scope_fields(
         value,
         "captured_positions",
         map,
-        |owner: &DesignParameterScope| owner.captured_positions.as_ref(),
+        |owner: &DesignParameterScope| owner.captured_positions.as_deref(),
     )?;
     cadmpeg_ir::schema::rewrite::typed::native_fields::rewrite_field(
         ctx,

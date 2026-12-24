@@ -152,15 +152,15 @@ fn type128_malformed_indices_do_not_enable_generic_recovery() {
     for (k1, k2, m1, m2) in [(0_i64, 1_i64, 1_i64, 1_i64), (-1, 1, 0, 0), (1, 0, 2, 0)] {
         let mut values = [
             128, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 3, 4, 0, 1, 3, 4, 21, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 0,
+            1, 1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 0,
         ];
         values[1] = k1;
         values[2] = k2;
         values[3] = m1;
         values[4] = m2;
-        let mut record = integer_parameter_record(5, &values);
-        record.parameter_end = 41;
+        let record = integer_parameter_record(5, &values);
 
+        assert_eq!(valid_generic_starts(&record, &directory), [18, 38]);
         assert_no_groups(&record, &directory);
     }
 }

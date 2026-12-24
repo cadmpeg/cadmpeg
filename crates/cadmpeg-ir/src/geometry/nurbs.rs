@@ -5,6 +5,8 @@
 pub mod bezier;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
+/// Crossings, direction, and area of planar curves.
+pub mod crossings;
 
 pub(super) mod admitted;
 

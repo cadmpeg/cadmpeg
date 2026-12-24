@@ -2,11 +2,14 @@
 //! Read a history into its state headers, ordered changes and revision table.
 //! The writer reads the full child records from the source image on demand.
 
-use super::{delta_state_from_header, delta_state_record_id, state_header, HistoryFraming};
+use super::state_at;
+use crate::history_records::framing::{
+    delta_state_from_header, delta_state_record_id, HistoryFraming,
+};
 use crate::history_records::AsmDeltaState;
 use cadmpeg_asm::history::{
-    frame_state_records, snapshot_revision_ids, walk_bulletin_boards, BulletinBoardItem,
-    DeltaStateHeader, DeltaStateHeaderRead, DeltaStateView, StateRecords,
+    frame_state_records, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader,
+    DeltaStateView, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -37,31 +40,22 @@ fn span(
     offsets: &[usize],
     ordinal: usize,
 ) -> Result<Option<Span>, CodecError> {
-    let offset = offsets[ordinal];
-    let header = match state_header(bytes, offset, width) {
-        DeltaStateHeaderRead::Framed(header) => header,
-        DeltaStateHeaderRead::Unframed => return Ok(None),
-        DeltaStateHeaderRead::Invalid => {
-            return Err(CodecError::malformed(format_args!(
-                "the ASM delta_state record at byte {offset} of {stream} has a missing or mistagged header integer"
-            )));
-        }
-    };
     let mut changes = Vec::new();
-    let end = walk_bulletin_boards(bytes, header.body_start, width, |item| {
+    let Some((header, end)) = state_at(bytes, offsets[ordinal], stream, width, |item| {
         if let BulletinBoardItem::Change { kind, .. } = item {
             changes.push(kind);
         }
-    }).ok_or_else(|| CodecError::malformed(format_args!(
-        "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
-    )))?;
+    })?
+    else {
+        return Ok(None);
+    };
     Ok(Some(Span {
         header,
         view: DeltaStateView {
             state_id: header.state_id,
             node_index: header.node_index,
-            previous_ref: (header.previous >= 0).then_some(header.previous),
-            next_ref: (header.next >= 0).then_some(header.next),
+            previous_ref: header.previous_ref(),
+            next_ref: header.next_ref(),
             changes,
             records: Vec::new(),
         },
@@ -120,6 +114,7 @@ pub(super) fn read_states_compact(
     for ordinal in committed..offsets.len() {
         spans.extend(read(ctx, &ordinal)?);
     }
+    let history_id = framing.history_id(stream);
     let mut headers = Vec::new();
     let mut views = Vec::with_capacity(spans.len());
     let mut frames = Vec::with_capacity(spans.len());
@@ -137,8 +132,8 @@ pub(super) fn read_states_compact(
         if bind {
             headers.push(delta_state_from_header(
                 header,
-                delta_state_record_id(&header, stream),
-                &framing.history_id,
+                delta_state_record_id(header.offset, stream),
+                &history_id,
                 Vec::new(),
                 Vec::new(),
             ));
@@ -256,7 +251,7 @@ mod tests {
         );
         let stream = "test";
         let width = RefWidth::Eight;
-        let framing = HistoryFraming::scan(&bytes, stream);
+        let framing = HistoryFraming::scan(&bytes, 0);
         let (states, usage) = with_decode_context(|ctx| {
             let states =
                 super::super::read_states(ctx, &bytes, stream, width, &framing, None).unwrap();

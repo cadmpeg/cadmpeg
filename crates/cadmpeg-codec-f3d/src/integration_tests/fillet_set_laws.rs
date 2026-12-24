@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, scalar, wire};
-use crate::test_support::fillet_set_fixture::{f3d_with_fillet, Law, Set};
+use crate::test_support::fillet_set_fixture::{
+    f3d_with_fillet, f3d_with_fillet_edge_past_a_position, Law, Set,
+};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
@@ -49,6 +51,34 @@ fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
         .filter(|loss| loss.code == F3dLossCode::FeatureFilletSetFlagAssumed.kind())
         .count();
     (ir, stated, assumed)
+}
+
+#[test]
+fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported() {
+    let sets = [Set::new(Law::Radius(0.2))];
+    let read = |bytes: &[u8]| {
+        let result = crate::test_support::native_fixture::decode_full(bytes);
+        let native = crate::test_support::native_fixture::f3d_native(result.ir());
+        let code = F3dLossCode::FeatureEdgeOperandIntervalAssumed.kind();
+        let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
+        let losses = &result.report().losses;
+        // The timeline states the order, and does not list the Position.
+        assert!(losses.iter().all(|loss| loss.code != unplaced));
+        (
+            native
+                .design_edge_operands
+                .iter()
+                .map(crate::records::topology::edge_identity::DesignEdgeOperand::record_index)
+                .collect::<Vec<_>>(),
+            losses.iter().filter(|loss| loss.code == code).count(),
+        )
+    };
+    let smbh = synthetic_geometry_smbh();
+    assert_eq!(read(&f3d_with_fillet(&smbh, &sets)), (Vec::new(), 0));
+    assert_eq!(
+        read(&f3d_with_fillet_edge_past_a_position(&smbh, &sets)),
+        (vec![1505], 1)
+    );
 }
 
 /// The size of `set`, in millimetres, and its profile.

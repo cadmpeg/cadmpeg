@@ -893,6 +893,19 @@ impl LaneRefusals {
         );
     }
 
+    /// Record the B5 pcurves whose stored interval is not a span of their curve,
+    /// so that their edge uses state no pcurve.
+    pub(crate) fn push_b5_pcurves_unspanned(&mut self, pcurve_object_ids: &[u32]) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
+                "{} B5 pcurve(s) store an interval that is not a span of their curve, by object \
+                 id: {}. The edge uses that name them state no pcurve.",
+                pcurve_object_ids.len(),
+                crate::loss::identity_statement(pcurve_object_ids)
+            )),
+        );
+    }
+
     /// Record a planar face whose loops were left unclassified because its
     /// boundaries state more points than the classification bound.
     pub(crate) fn push_planar_boundary_bounded(&mut self, first_loop: &str, points: usize) {
@@ -950,6 +963,17 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
                 "A CATIA carrier record states lanes the reader cannot lower: {record} {detail}"
+            )),
+        );
+    }
+
+    /// Record a free curve whose stored limits select no range of its knots.
+    /// The curve stays, without a wire edge.
+    pub(crate) fn push_free_curve_limits(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
+                "The limits of the spline record at source offset {source_offset} do not \
+                 select an increasing range of its knots. Its curve has no wire edge."
             )),
         );
     }

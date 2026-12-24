@@ -16,6 +16,7 @@ use super::records::E5Surface;
 use super::support::E5EdgeSupport;
 use super::{expand_knots, read_lane};
 use crate::families::chart_curve::{ChartCurve, ChartShape};
+use crate::solve::closed_walk::link_directions;
 use crate::wire;
 
 const EPS_PARAMETER_ENDPOINT: f64 = 1.0e-9;
@@ -538,8 +539,8 @@ pub(super) struct E5LoopMember {
     pub(super) pcurve: u32,
     /// `record_id` of the member edge-use.
     pub(super) edge_use: u32,
-    /// Traversal sense from [`solve_loop_chain`]; `true` means the edge is
-    /// traversed end-to-start.
+    /// Traversal sense of the closed walk over the loop edges; `true` means
+    /// the edge is traversed end-to-start.
     pub(super) reversed: bool,
 }
 
@@ -887,10 +888,15 @@ impl<'a> E5Graph<'a> {
                 if raw.pcurves.len() != raw.edges.len() {
                     return None;
                 }
-                let reversed = solve_loop_chain(&raw.edges, &edges)?;
-                if reversed.len() != raw.edges.len() {
-                    return None;
-                }
+                let ends = raw
+                    .edges
+                    .iter()
+                    .map(|id| {
+                        let edge = edges.get(id)?;
+                        Some([edge.start_vertex, edge.end_vertex])
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let directions = link_directions(&ends)?;
                 for pcurve_id in &raw.pcurves {
                     let pcurve = pcurves.get_mut(pcurve_id)?;
                     if carrier.is_none() {
@@ -943,13 +949,13 @@ impl<'a> E5Graph<'a> {
                 }
                 let root_sign = *root_orientation.get(&face.id)?;
                 let mut local_orientation = None;
-                for (index, &reversed) in reversed.iter().enumerate() {
+                for (index, &forward) in directions.iter().enumerate() {
                     let local_sign =
                         View::i16_le_at(raw.signs, 2 * (3 + 3 * index)).and_then(Sign::from_i16)?;
-                    let candidate = if reversed {
-                        local_sign.flipped()
-                    } else {
+                    let candidate = if forward {
                         local_sign
+                    } else {
+                        local_sign.flipped()
                     };
                     if local_orientation.is_some_and(|existing| existing != candidate) {
                         return None;
@@ -960,13 +966,13 @@ impl<'a> E5Graph<'a> {
                     .combine(face.trailer_sign)
                     .combine(root_sign);
                 let mut members = Vec::new();
-                for ((&pcurve, &edge_use), &reversed) in
-                    raw.pcurves.iter().zip(&raw.edges).zip(&reversed)
+                for ((&pcurve, &edge_use), forward) in
+                    raw.pcurves.iter().zip(&raw.edges).zip(directions)
                 {
                     members.push(E5LoopMember {
                         pcurve,
                         edge_use,
-                        reversed,
+                        reversed: !forward,
                     });
                 }
                 resolved_loops.push(E5Loop {
@@ -2640,59 +2646,6 @@ pub(super) fn parse_edge(payload: &[u8]) -> Option<E5Edge> {
         parameter_start,
         parameter_end,
     })
-}
-
-fn solve_loop_chain(edge_ids: &[u32], edges: &BTreeMap<u32, E5Edge>) -> Option<Vec<bool>> {
-    let first = edge_ids.first().and_then(|id| edges.get(id))?;
-    let mut solutions = Vec::new();
-    for first_reversed in [false, true] {
-        let initial = if first_reversed {
-            first.end_vertex
-        } else {
-            first.start_vertex
-        };
-        let mut current = if first_reversed {
-            first.start_vertex
-        } else {
-            first.end_vertex
-        };
-        let mut senses = Vec::new();
-        senses.push(first_reversed);
-        let mut valid = true;
-        for edge_id in &edge_ids[1..] {
-            let edge = edges.get(edge_id)?;
-            match (edge.start_vertex == current, edge.end_vertex == current) {
-                (true, false) => {
-                    senses.push(false);
-                    current = edge.end_vertex;
-                }
-                (false, true) => {
-                    senses.push(true);
-                    current = edge.start_vertex;
-                }
-                _ => {
-                    valid = false;
-                    break;
-                }
-            }
-        }
-        if valid && current == initial {
-            solutions.push(senses);
-        }
-    }
-    if solutions.len() == 1 {
-        return solutions.pop();
-    }
-    if edge_ids.len() == 2
-        && solutions.len() == 2
-        && solutions[0]
-            .iter()
-            .zip(&solutions[1])
-            .all(|(left, right)| left != right)
-    {
-        return solutions.into_iter().find(|solution| !solution[0]);
-    }
-    None
 }
 
 #[cfg(test)]

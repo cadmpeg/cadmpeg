@@ -19,7 +19,7 @@ use super::nurbs::{
 use super::pcurves::{add_extrusion_pcurve, PcurveAdmission};
 use super::profiles::{
     extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve, ordered_extrusion_profiles,
-    oriented_arc_parameterization, resolved_sketch_profiles, ProfileGeometry, ValidatedProfile,
+    oriented_arc_parameterization, resolved_sketch_profiles, ProfileGeometry,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -247,13 +247,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 }
             }
             continue;
-        };
-        // Every profile runs with the material on its left: the outer profile
-        // counterclockwise and the holes, which wind against it, clockwise.
-        let profiles: Vec<_> = if profiles[0].area() < 0.0 {
-            profiles.into_iter().map(ValidatedProfile::turned).collect()
-        } else {
-            profiles
         };
         let body_id = extrusion_id!(BodyId, "body");
         if ir.geometry.bodies.iter().any(|body| body.id == body_id) {

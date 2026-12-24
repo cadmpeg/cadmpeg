@@ -82,13 +82,12 @@ fn all_pairs_ordered(ctx: &DecodeContext<'_>, profiles: Vec<ExtrusionProfile>) -
             .expect("validate")?,
         );
     }
-    let outer_area = validated[*outer].area();
-    if validated.iter().enumerate().any(|(index, profile)| {
-        index != *outer && profile.area().is_sign_positive() == outer_area.is_sign_positive()
-    }) {
-        return None;
-    }
     validated.swap(0, *outer);
+    for (index, profile) in validated.iter_mut().enumerate() {
+        if (index == 0) != (profile.area() > 0.0) {
+            *profile = profile.clone().turned();
+        }
+    }
     Some(
         validated
             .into_iter()

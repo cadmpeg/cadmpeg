@@ -8,7 +8,8 @@
 //! outside every Body is one feature, a member of the scope's root unordered
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
 //! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
-//! that `Group` (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
+//! that `Group`, or a `ComponentPattern` where the numbers of the array give
+//! its copies (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
 //! whose cells are its parameters (§5.12). A document with no design object,
 //! no link, and no parameter has no scope (§5.1).
 
@@ -51,7 +52,10 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
+mod build_order;
 mod component_mirror;
+mod component_pattern;
 mod joints;
 mod native_values;
 pub(crate) mod omissions;
@@ -83,6 +87,10 @@ pub(crate) struct Document<'a> {
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
 ///
+/// Returns the loss of each object with a binding that no design parameter
+/// holds, by the object. The caller charges it where the process records do not
+/// read the object's bindings either.
+///
 /// # Errors
 ///
 /// A resource refusal while the restatements are stated.
@@ -94,7 +102,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<(String, LossNote)>, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -211,8 +219,15 @@ pub(crate) fn project(
     }
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut minted = joints.parameters;
+    minted.extend(component_pattern::parameters(
+        &assembly.nodes.patterns,
+        objects,
+        &source,
+        losses,
+    )?);
     let parameters = parameters::project(
-        [&document.read.parameters, &joints.parameters],
+        [&document.read.parameters, &minted],
         &definition,
         &body_containers,
         &features,
@@ -220,6 +235,14 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    component_pattern::project(
+        ir,
+        &assembly.nodes.patterns,
+        &mut features,
+        &operations::index(&parameters),
+        losses,
+    );
+    let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         definition,
         roots,
@@ -232,13 +255,13 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(());
+            return Ok(unheld);
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(());
+        return Ok(unheld);
     }
     let bodies = objects
         .iter()
@@ -283,7 +306,7 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(());
+        return Ok(unheld);
     }
     let scope = sketches::Scope {
         ctx,
@@ -409,7 +432,7 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(())
+    Ok(unheld)
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
@@ -829,7 +852,7 @@ pub(super) struct History<'a> {
     contained: BTreeSet<FeatureId>,
 }
 
-/// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
+/// A `PartDesign::Body`: its members in the order it builds them and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
     pub(super) members: Vec<FeatureId>,
@@ -838,6 +861,7 @@ pub(super) struct BodyHistory<'a> {
 
 impl<'a> History<'a> {
     pub(super) fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
+        let build_order = build_order::BuildOrder::of(read);
         let mut ordered = read.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
         let mut features = BTreeMap::new();
@@ -861,7 +885,7 @@ impl<'a> History<'a> {
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                members,
+                members: build_order.members(&feature.id, &members, tip.as_ref()),
                 tip,
             });
         }
