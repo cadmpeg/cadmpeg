@@ -1,6 +1,6 @@
 use super::parameter_scope::ParameterScopeSources;
 use super::sheet_metal_rule::{
-    linked_settings_rule, local, rule_values, typed, Types, SETTINGS_GUID, UNFOLD_GUID,
+    linked_settings_rule, local, rule_values, typed, Types, UNFOLD_GUID,
 };
 use crate::bytes::lp_utf16_bounded;
 use crate::layout::sheet_metal_bend_line as line_layout;
@@ -14,6 +14,7 @@ use crate::records::feature::sheet_metal::fold::{
     DesignBendLine, DesignBendOperation, DesignRefoldOperation, DesignUnfoldOperation,
 };
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;

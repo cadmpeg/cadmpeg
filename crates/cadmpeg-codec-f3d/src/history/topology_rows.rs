@@ -131,6 +131,15 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     pub(super) fn get(&self, key: i64) -> Option<&'a T> {
         self.rank(key).map(|rank| self.at(rank))
     }
+
+    /// The row with `key`, where only one row has it.
+    pub(super) fn sole(&self, key: i64) -> Option<&'a T> {
+        let rank = self.rank(key)?;
+        let repeated = rank
+            .checked_sub(1)
+            .is_some_and(|before| self.at(before).key() == key);
+        (!repeated).then(|| self.at(rank))
+    }
 }
 
 impl<'a> KeyedRows<'a, AsmHistoricalRelation> {

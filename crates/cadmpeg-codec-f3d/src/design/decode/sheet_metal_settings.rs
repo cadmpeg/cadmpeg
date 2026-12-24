@@ -2,7 +2,7 @@
 //! Decode MetaStream-bounded common sheet-metal settings frames.
 
 use super::sheet_metal_rule_record;
-use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::loss::F3dLossCode;
@@ -11,7 +11,7 @@ use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
-    SETTINGS_GUID,
+    SETTINGS_GUID, SETTINGS_VERSIONS,
 };
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -42,7 +42,7 @@ pub(super) fn is_settings_stream(
 pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bool {
     meta.types.iter().any(|row| {
         row.type_guid.as_str().eq_ignore_ascii_case(SETTINGS_GUID)
-            && matches!(row.version, 2 | 3)
+            && SETTINGS_VERSIONS.contains(&row.version)
             && row.entities.values().len() != 0
     })
 }
@@ -134,7 +134,7 @@ pub(crate) fn decode_settings(
             let Some((guid, version)) = by_entity.get(&frame.entity_id) else {
                 continue;
             };
-            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !matches!(version, 2 | 3) {
+            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(version) {
                 continue;
             }
             let Some(record) = super::record::recover_frame(
@@ -211,6 +211,32 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
         _ => Err(()),
     }
 }
+/// The target of the nullable local reference at `view`, and whether the
+/// reference carries an inline type GUID. The GUID is that of the target's
+/// registration.
+fn typed_local(
+    view: &mut View<'_>,
+    types: &HashMap<u64, (&str, u32)>,
+) -> Option<(Option<u64>, bool)> {
+    let mut end = 0;
+    let read = match take_reference(view.unread(), &mut end)? {
+        Reference::Null => (None, false),
+        Reference::Local {
+            target,
+            inline_type_guid,
+        } => {
+            if let Some(inline) = inline_type_guid {
+                let (registered, _) = types.get(&target)?;
+                registered.eq_ignore_ascii_case(inline).then_some(())?;
+            }
+            (Some(target), inline_type_guid.is_some())
+        }
+        Reference::CrossSegment { .. } | Reference::CrossDocument { .. } => return None,
+    };
+    view.skip(end)?;
+    Some(read)
+}
+
 /// What the settings of a rule repeat from its record.
 #[derive(Clone, Default)]
 struct Rule {
@@ -325,17 +351,19 @@ impl SettingsStream<'_> {
     }
 }
 
-fn optional_slots<const N: usize>(view: &mut View<'_>) -> Option<[Option<u64>; N]> {
+fn optional_slots<const N: usize>(
+    mut reference: impl FnMut() -> Option<Option<u64>>,
+) -> Option<[Option<u64>; N]> {
     let mut slots = [None; N];
     for slot in &mut slots {
-        *slot = local(view).ok()?;
+        *slot = reference()?;
     }
     Some(slots)
 }
 
-/// Version 2 stores the override mask before its optional references, and
-/// version 3 stores it after them. A version-3 frame that closes only in the
-/// order of version 2 is read in that order as an assumption.
+/// Versions 1 and 2 store the override mask before their optional references,
+/// and version 3 stores it after them. A version-3 frame that closes only in
+/// the order of the earlier versions is read in that order as an assumption.
 fn parse_settings(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
@@ -356,7 +384,7 @@ fn parse_settings(
         )
     };
     match version {
-        2 => read(true),
+        1 | 2 => read(true),
         3 => read(false).or_else(|| {
             Some(SettingsFields {
                 mask_order_assumed: true,
@@ -396,10 +424,31 @@ fn parse_order(
     } else {
         None
     };
-    let (mask, inputs, rule) = match version {
+    let mut inline_types = 0;
+    let mut reference = |view: &mut View<'_>| -> Option<Option<u64>> {
+        if version != 1 {
+            return local(view).ok();
+        }
+        let (target, inline_type) = typed_local(view, types)?;
+        inline_types += u32::from(inline_type);
+        Some(target)
+    };
+    let (mask, mut inputs, rule) = match version {
+        1 => {
+            let slots = optional_slots(|| reference(&mut view))?;
+            let rule = reference(&mut view)??;
+            if view.take(4)? != [0; 4] {
+                return None;
+            }
+            let inputs = DesignSheetMetalSettingsInputs::V1 {
+                slots,
+                inline_types: 0,
+            };
+            (leading_mask?, inputs, rule)
+        }
         2 => {
-            let slots = optional_slots(&mut view)?;
-            let rule = local(&mut view).ok()??;
+            let slots = optional_slots(|| reference(&mut view))?;
+            let rule = reference(&mut view)??;
             if view.take(4)? != [0; 4] {
                 return None;
             }
@@ -410,12 +459,12 @@ fn parse_order(
             )
         }
         3 => {
-            let slots = optional_slots(&mut view)?;
+            let slots = optional_slots(|| reference(&mut view))?;
             let mask = match leading_mask {
                 Some(mask) => mask,
                 None => view.u32_le()?,
             };
-            let rule = local(&mut view).ok()??;
+            let rule = reference(&mut view)??;
             let rule_reference_tail = match view.u8()? {
                 0 if view.u8()? == 0 => V3RuleReferenceTail::ZeroPair,
                 1 if view.take(2)? == [0, 0] => V3RuleReferenceTail::OneZeroPair,
@@ -440,7 +489,7 @@ fn parse_order(
     if !primary.contains(&rule) || !types.get(&rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
-    let presentation = local(&mut view).ok()??;
+    let presentation = reference(&mut view)??;
     if !primary.contains(&presentation)
         || !types
             .get(&presentation)?
@@ -450,9 +499,15 @@ fn parse_order(
     {
         return None;
     }
-    let owner = local(&mut view).ok()??;
+    let owner = reference(&mut view)??;
     if !primary.contains(&owner) || frame.start.checked_add(view.position())? != frame.member_end {
         return None;
+    }
+    if let DesignSheetMetalSettingsInputs::V1 {
+        inline_types: held, ..
+    } = &mut inputs
+    {
+        *held = inline_types;
     }
     let paired_class = header(&mut view, frame.entity_id)?;
     let ordinal = paired_class.parse::<usize>().ok()?.checked_sub(256)?;
@@ -467,7 +522,11 @@ fn parse_order(
     if view.take(8)? != [0; 8] {
         return None;
     }
-    let context = local(&mut view).ok()??;
+    let context = if version == 1 {
+        typed_local(&mut view, types)?.0?
+    } else {
+        local(&mut view).ok()??
+    };
     if !primary.contains(&context) || view.remaining() != 0 {
         return None;
     }

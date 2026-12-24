@@ -10,7 +10,6 @@
 //! surface string that the mate stores for each face of two components, in the
 //! occurrence of its component, or else the stored component names.
 
-use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -36,6 +35,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::carchive::reader::V;
@@ -413,12 +413,10 @@ impl Operand<'_> {
             EntityKind::Plane => JointConnector::Plane(construction(
                 pick,
                 Relation::Coincident,
-                point.zip(direction).and_then(|(origin, normal)| {
-                    Some(PlaneValue {
-                        origin,
-                        normal,
-                        x_axis: in_plane_axis(normal)?,
-                    })
+                point.zip(direction).map(|(origin, normal)| PlaneValue {
+                    origin,
+                    normal,
+                    x_axis: ReferenceRule::SLDPRT_MATE.direction(normal),
                 }),
             )),
             EntityKind::Cylinder | EntityKind::Cone | EntityKind::Circle | EntityKind::Line => {
@@ -449,19 +447,6 @@ impl Operand<'_> {
     fn unresolved(&self) -> bool {
         self.lost || self.kind == EntityKind::Other
     }
-}
-
-/// A unit axis perpendicular to `normal`.
-fn in_plane_axis(normal: UnitVector3) -> Option<UnitVector3> {
-    let z = normal.as_raw();
-    let z = [z.x, z.y, z.z];
-    let seed = if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let [x, y, z] = cross(seed, z);
-    UnitVector3::normalized(Vector3::new(x, y, z))
 }
 
 fn construction<K: cadmpeg_ir::design::construction::ConstructionKind>(
