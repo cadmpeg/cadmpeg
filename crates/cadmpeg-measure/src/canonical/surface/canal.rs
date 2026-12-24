@@ -819,7 +819,7 @@ impl<'ir> CanalChart<'ir> {
             let step = contacts
                 .step(row, residual.map(|value| -value), f64::MIN_POSITIVE)
                 .map(|terms| combine(&terms))
-                .filter(|step| step.is_finite())
+                .filter(Vector3::is_finite)
                 .ok_or_else(|| no_value("the ball centre is not determined"))?;
             let length = step.norm();
             if solved && length >= previous {
@@ -1090,7 +1090,7 @@ impl<'ir> CanalChart<'ir> {
                 f64::MIN_POSITIVE,
             )
             .map(|terms| combine(&terms))
-            .filter(|rate| rate.is_finite())
+            .filter(Vector3::is_finite)
         else {
             return Ok(None);
         };

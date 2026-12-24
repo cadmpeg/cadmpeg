@@ -956,7 +956,8 @@ fn a_face_on_a_cacheless_extrusion_is_omitted_and_the_rest_reads_back() {
     assert_eq!(omitted.len(), 1);
     assert!(omitted[0].contains("Extrusion"), "{omitted:?}");
     let (bytes, _) = write(&ir).unwrap();
-    let model = &read(&bytes).ir().geometry;
+    let decoded = read(&bytes);
+    let model = &decoded.ir().geometry;
     assert_eq!(model.faces.len(), ir.geometry.faces.len() - 1);
     assert_eq!(model.edges.len(), ir.geometry.edges.len());
 }
@@ -969,7 +970,8 @@ fn an_edge_on_a_cacheless_intersection_states_no_curve() {
     assert_eq!(omitted.len(), 1);
     assert!(omitted[0].contains(edge.as_str()), "{omitted:?}");
     let (bytes, _) = write(&ir).unwrap();
-    let model = &read(&bytes).ir().geometry;
+    let decoded = read(&bytes);
+    let model = &decoded.ir().geometry;
     assert_eq!(model.faces.len(), ir.geometry.faces.len());
     let curveless = model.edges.iter().filter(|edge| edge.curve().is_none());
     assert_eq!(curveless.count(), 1);

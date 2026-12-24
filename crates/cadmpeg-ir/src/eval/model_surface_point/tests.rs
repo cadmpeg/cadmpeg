@@ -333,7 +333,7 @@ fn zero_offsets_keep_cone_apex_points() {
 /// A support and the constructions over it, each named by its position.
 fn construction_chain(
     support: SurfaceGeometry,
-    definitions: impl IntoIterator<Item = fn(SurfaceId) -> ProceduralSurfaceDefinition>,
+    definitions: impl IntoIterator<Item = impl Fn(SurfaceId) -> ProceduralSurfaceDefinition>,
 ) -> (CadIr, SurfaceId) {
     let mut last = SurfaceId::mint("test:model:surface#support").unwrap();
     let mut ir = CadIr::empty();
@@ -496,7 +496,7 @@ fn an_offset_of_a_placed_net_keeps_the_stated_side_of_the_net() {
     for (mirrored, x) in [(1.0, 1.25), (-1.0, 0.75)] {
         for (normal_reversed, side) in [(false, 1.0), (true, -1.0)] {
             let SurfaceGeometry::Solved(net) = planar_net(normal_reversed) else {
-                unreachable!()
+                panic!("a planar net is solved")
             };
             let placement = crate::transform::Transform::affine([
                 [mirrored, 0.0, 0.0, 1.0],
@@ -507,10 +507,8 @@ fn an_offset_of_a_placed_net_keeps_the_stated_side_of_the_net() {
             let placed = SolvedSurfaceGeometry::Transformed(
                 PlacedSurface::try_new(Box::new(net), placement).unwrap(),
             );
-            let (ir, surface) = construction_chain(
-                SurfaceGeometry::Solved(placed),
-                [offset_by_two as fn(SurfaceId) -> ProceduralSurfaceDefinition],
-            );
+            let (ir, surface) =
+                construction_chain(SurfaceGeometry::Solved(placed), [offset_by_two]);
             let index = ModelIndex::build(&ir);
             let point = model_surface_point_by_id(
                 EvaluationAdmission::Standard,
@@ -545,7 +543,7 @@ fn a_zero_parallel_offset_keeps_the_point_of_a_degenerate_support() {
 
 #[test]
 fn an_unknown_cache_leaves_a_carrier_to_its_construction() {
-    let (mut ir, surface) = construction_chain(planar_net(false), [offset_by_two as fn(_) -> _]);
+    let (mut ir, surface) = construction_chain(planar_net(false), [offset_by_two]);
     let Some(SurfaceGeometry::Procedural { cache, .. }) = ir
         .geometry
         .surfaces

@@ -1350,7 +1350,7 @@ fn allocate_edge_trims(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 
 /// The surface-curve plan of a procedural parametric surface curve: one
 /// `SP_CURVE` record over the B-spline parameter-space curve of its support.
-/// The reader takes the TRIMMED_CURVE interval as stated, also where it leaves
+/// The reader takes the `TRIMMED_CURVE` interval as stated, also where it leaves
 /// the B-curve domain, so the interval is written as decoded.
 fn surface_curve_plan(
     sources: &mut Sources<'_>,

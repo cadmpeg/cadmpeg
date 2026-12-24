@@ -555,7 +555,6 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
 fn numerical_followup_ruled_rails_align_across_overflowing_knot_domains() {
     ({
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         use cadmpeg_ir::math::Point3;
         let line = |domain: [f64; 2], y| {
             NurbsCurve::from_lanes(

@@ -131,7 +131,7 @@ fn fourth_derivative_bound(helix: &HelixCurveConstruction) -> f64 {
     let (major, minor) = (major.scale(1.0 / size), minor.scale(1.0 / size));
     let (a, b, c) = (major.dot(major), major.dot(minor), minor.dot(minor));
     let half_difference = (a - c) / 2.0;
-    let stretch = ((a + c) / 2.0 + (half_difference * half_difference + b * b).sqrt()).sqrt();
+    let stretch = (f64::midpoint(a, c) + (half_difference * half_difference + b * b).sqrt()).sqrt();
     let scale_rate = helix.apex_factor().get() / std::f64::consts::TAU;
     let scale = helix
         .angle_range()
