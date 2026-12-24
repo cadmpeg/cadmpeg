@@ -68,7 +68,7 @@ fn sign(reading: NormalReading) -> f64 {
 }
 
 /// Whether a face's reading is established.
-fn established(result: &FaceResult<'_>) -> bool {
+pub(crate) fn established(result: &FaceResult<'_>) -> bool {
     match result.verdict {
         Verdict::Confirmed => true,
         Verdict::Settled => {
