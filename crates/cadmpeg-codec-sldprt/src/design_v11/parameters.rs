@@ -418,15 +418,23 @@ impl<'a> Decoded<'a> {
     }
 
     /// Whether every scalar that the history feature `feature` holds under
-    /// `name` is a plain real (`moScalerParameter_c`) of the value `real`. Two
-    /// lanes that hold one dimension can leave its parameter bound to no
-    /// scalar.
+    /// `name` is a plain real (`moScalerParameter_c`) of the value `real`, and
+    /// no record of one states another class. Two lanes that hold one
+    /// dimension can leave its parameter bound to no scalar.
     fn named_real(&self, feature: &str, name: &str, real: f64) -> bool {
         let scalars = self.named.get(&(feature, name));
         scalars.is_some_and(|scalars| {
             !scalars.is_empty()
                 && scalars.iter().all(|scalar| {
-                    scalar.class == Some(ArchiveParameterClass::Scaler)
+                    let stated = match scalar.stated {
+                        Some(Statement::Contested) => false,
+                        Some(Statement::Parameter(stated) | Statement::Assumed(stated)) => {
+                            stated.class() == ArchiveParameterClass::Scaler
+                        }
+                        None => true,
+                    };
+                    stated
+                        && scalar.class == Some(ArchiveParameterClass::Scaler)
                         && scalar.value.is_some_and(|value| same_stored(value, real))
                 })
         })

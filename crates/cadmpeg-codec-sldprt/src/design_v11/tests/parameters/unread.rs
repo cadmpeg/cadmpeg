@@ -283,6 +283,7 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
 fn plain_reals_of_one_value_type_an_unbound_dimension() {
     use crate::design_v11::parameters::NamedScalar;
     use crate::records::ArchiveParameterClass as Class;
+    use crate::resolved_features::parameter_classes::{StatedParameter as Stated, Statement};
 
     let ir = part_with_history(
         br#"<Keywords><Feature Name="Bend" Type="SheetMetal" id="7"/></Keywords>"#,
@@ -308,6 +309,12 @@ fn plain_reals_of_one_value_type_an_unbound_dimension() {
         value: Some(value),
         class: Some(class),
     };
+    // The record of a scalar can state its class as well.
+    let parameter = Statement::Parameter;
+    let stating = |stated| NamedScalar {
+        stated: Some(stated),
+        ..scalar(Class::Scaler, 0.5)
+    };
     for (scalars, plain) in [
         (
             vec![scalar(Class::Scaler, 0.5), scalar(Class::Scaler, 0.5)],
@@ -321,6 +328,10 @@ fn plain_reals_of_one_value_type_an_unbound_dimension() {
             vec![scalar(Class::Scaler, 0.5), scalar(Class::Scaler, 0.4)],
             false,
         ),
+        (vec![stating(Statement::Contested)], false),
+        (vec![stating(parameter(Stated::Length(0.5)))], false),
+        (vec![stating(Statement::Assumed(Stated::Angle(0.5)))], false),
+        (vec![stating(parameter(Stated::Scaler(0.5)))], true),
         (Vec::new(), false),
     ] {
         let mut decoded = nothing_decoded();
