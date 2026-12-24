@@ -18,8 +18,7 @@ mod periodic;
 pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
-use std::cmp::Ordering;
-
+use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
@@ -126,16 +125,8 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     for (index, a) in polyline.iter().enumerate() {
         let b = polyline[(index + 1) % polyline.len()];
         let (a, b) = (Point2::new(a[0], a[1]), Point2::new(b[0], b[1]));
-        if a.v <= p.v {
-            if b.v > p.v
-                && cadmpeg_ir::math::planar::orientation(a, b, p) == Some(Ordering::Greater)
-            {
-                winding += 1;
-            }
-        } else if b.v <= p.v
-            && cadmpeg_ir::math::planar::orientation(a, b, p) == Some(Ordering::Less)
-        {
-            winding -= 1;
+        if ray_crosses(p, a, b) {
+            winding += if b.v > a.v { 1 } else { -1 };
         }
     }
     winding

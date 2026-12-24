@@ -381,59 +381,63 @@ pub(super) fn is_stream_delimiter(name: &str) -> bool {
     crate::sab::Boundary::of(&[name]).is_some()
 }
 
-pub(super) fn edge_pcurve_parameter_ranges(edge: &Record) -> Option<[[f64; 2]; 2]> {
-    let (Some(Token::Double(start)), Some(Token::Double(end))) = (edge.chunk(4), edge.chunk(6))
-    else {
-        return None;
-    };
-    let direct = [*start, *end];
-    let negated = [-start, -end];
-    Some(if matches!(edge.chunk(9), Some(Token::True)) {
-        [negated, direct]
-    } else {
-        [direct, negated]
-    })
-}
-
-/// Candidate edge-use intervals whose endpoints lie on this pcurve carrier.
-/// Edge sense orders the two signs, but it cannot move a NURBS use outside the
-/// carrier's active knot domain. That active domain is the final fallback.
-pub(super) fn pcurve_ranges_on_domain(
-    candidate: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
+/// The interval that a coedge of `sense` states on its pcurve, from the start
+/// of the coedge to its end.
+///
+/// A pcurve runs with its coedge: its parameter is that of the edge on a forward
+/// coedge and the negated one on a reversed coedge. A reversed wrapper negates
+/// the stored parameter once more. A pcurve whose active knot domain holds only
+/// the interval of the other sign is stored on that sign, and a pcurve that
+/// holds neither serves whole.
+pub(super) fn coedge_pcurve_interval(
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
     edge: Option<&Record>,
-) -> Option<Vec<[f64; 2]>> {
-    let first = *candidate
-        .knots()
-        .get(usize::try_from(candidate.degree()).ok()?)?;
-    let last = *candidate.knots().get(candidate.pole_rows().count())?;
+    sense: Sense,
+    wrapper_reversed: bool,
+) -> Option<[f64; 2]> {
+    let first = *pcurve.knots().get(usize::try_from(pcurve.degree()).ok()?)?;
+    let last = *pcurve.knots().get(pcurve.pole_rows().count())?;
     (first < last).then_some(())?;
-    let mut ranges = Vec::new();
-    for range in edge
-        .and_then(edge_pcurve_parameter_ranges)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(range) = (|| {
-            range
-                .iter()
-                .all(|value| {
-                    cadmpeg_ir::math::parameter_in_domain(
-                        *value,
-                        [first, last],
-                        EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9,
-                    )
-                })
-                .then_some(())?;
-            let range = range.map(|value| value.clamp(first, last));
-            (range[0] != range[1]).then_some(range)
-        })() {
-            ranges.push(range);
-        }
-    }
-    if !ranges.contains(&[first, last]) {
-        ranges.push([first, last]);
-    }
-    Some(ranges)
+    let on_domain = |ends: [f64; 2]| {
+        let held = |value| {
+            cadmpeg_ir::math::parameter_in_domain(
+                value,
+                [first, last],
+                EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9,
+            )
+        };
+        let ends = ends
+            .into_iter()
+            .all(held)
+            .then(|| ends.map(|value| value.clamp(first, last)))?;
+        (ends[0] != ends[1]).then_some(ends)
+    };
+    let of_edge = edge.and_then(|edge| match (edge.chunk(4), edge.chunk(6)) {
+        (Some(Token::Double(start)), Some(Token::Double(end))) => Some(match sense {
+            Sense::Forward => [*start, *end],
+            Sense::Reversed => [*end, *start],
+        }),
+        _ => None,
+    });
+    let sign = if (sense == Sense::Reversed) == wrapper_reversed {
+        1.0
+    } else {
+        -1.0
+    };
+    let whole = if wrapper_reversed {
+        [last, first]
+    } else {
+        [first, last]
+    };
+    Some(
+        of_edge
+            .and_then(|ends| {
+                [sign, -sign]
+                    .into_iter()
+                    .find_map(|sign| on_domain(ends.map(|value| sign * value)))
+            })
+            .unwrap_or(whole),
+    )
 }
 
 /// Index of the start of a tolerant coedge's parameter interval: chunk 11

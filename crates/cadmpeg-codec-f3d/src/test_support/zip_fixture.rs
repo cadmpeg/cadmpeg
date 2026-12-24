@@ -76,7 +76,7 @@ pub(crate) fn assert_revision_surface_round_trip(smbh: Vec<u8>, expected_kind: &
 
 /// A stored archive with the synthetic manifests and then `entries`.
 pub(crate) fn manifest_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     for &(name, bytes) in entries {
@@ -94,7 +94,7 @@ pub(crate) fn root_manifest_archive(
     members: &[(&str, &[u8])],
     design_description: &[u8],
 ) -> Vec<u8> {
-    let options = crate::zip_write::file_options(compression);
+    let options = cadmpeg_container::member_options(compression);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for &(name, bytes) in members {
         zip.start_file(name, options).unwrap();
@@ -124,7 +124,7 @@ pub(crate) fn f3d_with_smbh(smbh: &[u8]) -> Vec<u8> {
 /// declaring `version`. The two archives differ in the version field alone.
 pub(crate) fn f3d_with_smbh_and_manifest_version(smbh: &[u8], version: &str) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests_with_version(&mut zip, stored, version);
     zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
         .unwrap();
@@ -163,7 +163,7 @@ pub(crate) fn with_member(
         .unwrap();
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     for index in 0..source.len() {
         let name = source
             .by_index_raw(index)
@@ -199,7 +199,7 @@ pub(crate) fn with_member(
 pub(crate) fn with_design_asset_base(archive: &[u8], base: &str) -> Vec<u8> {
     use crate::manifest;
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let folder = format!("{base}[Active]");
@@ -226,8 +226,8 @@ pub(crate) fn with_design_asset_base(archive: &[u8], base: &str) -> Vec<u8> {
 
 pub(crate) fn f3d_with_deflated_smbh(smbh: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(
         "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
@@ -743,7 +743,7 @@ pub(crate) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream(
 
 /// A `.protein` asset with `properties` and their definition catalog.
 pub(crate) fn protein_asset(properties: &[u8]) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
     nested
         .start_file("AssetData/InstanceProperties.bin", stored)
@@ -767,7 +767,7 @@ pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_a
     design_metastream: &[u8],
     extra_entries: &[(&str, &[u8])],
 ) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let proteins = properties
         .iter()
         .map(|properties| protein_asset(properties))
@@ -824,8 +824,8 @@ pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_a
 /// snapshot, and a few side entries, mirroring the spec's naming families.
 pub(crate) fn synthetic_f3d(include_smbh: bool) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
 
     let folder = "FusionAssetName[Active]";
     write_synthetic_manifests(&mut zip, stored);
@@ -875,7 +875,7 @@ fn multi_asset_f3d(include_design_brep: bool, design_subtype: &str) -> Vec<u8> {
     const SECONDARY_GUID: &str = "30000000-0000-4000-8000-000000000003";
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     zip.start_file("Manifest.dat", stored).unwrap();
     zip.write_all(
         &crate::manifest::encode_top_level(DESIGN_GUID, &["Simulation", "DesignAsset"]).unwrap(),
@@ -1352,7 +1352,7 @@ pub(crate) fn registered_archive(bulk: &[u8], entities: Option<&[u64]>) -> Vec<u
         })
         .unwrap_or_default();
     let meta = crate::test_support::streams_fixture::design_metastream(&types);
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(

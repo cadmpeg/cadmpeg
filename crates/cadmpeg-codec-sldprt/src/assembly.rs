@@ -207,13 +207,12 @@ impl AssemblyProjection {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
         }
         decoded.body.losses.extend(self.losses);
-        for part in self.given_up {
-            decoded.body.losses.push(part.commit(
-                ctx,
-                &mut decoded.ir,
-                &mut decoded.source_fidelity,
-            )?);
-        }
+        decoded.body.losses.extend(GivenUpPart::commit_all(
+            self.given_up,
+            ctx,
+            &mut decoded.ir,
+            &mut decoded.source_fidelity,
+        )?);
         decoded.ir.finalize();
         Ok(())
     }
@@ -337,14 +336,9 @@ fn state_mirrors(
         .map(|body| body.id.clone())
         .collect();
     ir.design.scopes.push(DesignScope {
-        definition: root,
         roots: vec![container],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
         unproduced,
-        unstated: None,
+        ..DesignScope::new(root)
     });
     Ok(())
 }
@@ -781,14 +775,10 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
         return Ok(());
     }
     design.scopes.push(DesignScope {
-        definition: root,
         roots: vec![id],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
         unproduced,
         unstated: Some(cadmpeg_ir::topology::Unstated::Members),
+        ..DesignScope::new(root)
     });
     design.containers.push(container);
     design.features.extend(joints);

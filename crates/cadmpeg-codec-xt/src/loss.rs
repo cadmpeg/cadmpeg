@@ -25,7 +25,8 @@ pub(crate) enum XtLossCode {
     /// The preamble states no stream form; the stream is read as neutral
     /// binary because it opens with the transmit signature.
     HeaderFormatUndeclared,
-    /// A preamble line is neither a section line nor a `KEY=value;` line.
+    /// A preamble line is neither a section line nor a `KEY=value;` line, or a
+    /// header text holds control characters or bytes that are not UTF-8.
     HeaderMetadataNoncanonical,
     /// The stream framed but decoded no surfaces, points, or faces.
     GeometryFramedWithoutCarriers,

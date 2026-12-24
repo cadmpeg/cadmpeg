@@ -47,6 +47,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
+use super::placement2::placement2_references;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
@@ -265,7 +266,7 @@ pub(super) fn infer_edge_parameter_ranges(
         // degeneracy where no angle exists.
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
-        let Some(parameters) = vertex_parameters(
+        let Some(range) = directed_curve_range(
             ctx,
             &model_index,
             curve,
@@ -273,13 +274,9 @@ pub(super) fn infer_edge_parameter_ranges(
                 (start, tolerance + start_offset.unwrap_or(0.0)),
                 (end, tolerance + end_offset.unwrap_or(0.0)),
             ],
+            ends.start == ends.end,
         )?
         else {
-            continue;
-        };
-        let closed = ends.start == ends.end;
-        let period = model_curve_period(&model_index, curve);
-        let Some(range) = edge_parameter_range(period, parameters, closed) else {
             continue;
         };
         // Report only what the document's own accuracy does not already cover:
@@ -381,6 +378,26 @@ fn conic_irreducible_offset(
     }
     let offset = (in_plane - radius).hypot(along_axis);
     offset.is_finite().then_some(offset)
+}
+
+/// The interval on `curve` that runs along its parameter from the first to the
+/// second of `ends`, each a point met within the distance next to it. `closed`
+/// where both ends are one vertex.
+pub(super) fn directed_curve_range(
+    ctx: &DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    ends: [(Point3, f64); 2],
+    closed: bool,
+) -> Result<Option<[f64; 2]>, CodecError> {
+    let Some(parameters) = vertex_parameters(ctx, index, curve, ends)? else {
+        return Ok(None);
+    };
+    Ok(edge_parameter_range(
+        model_curve_period(index, curve),
+        parameters,
+        closed,
+    ))
 }
 
 /// The range of an edge between the `parameters` of its start and its end on a
@@ -952,17 +969,14 @@ pub(super) fn decode(
         if record.partial("AXIS2_PLACEMENT_2D").is_none() {
             continue;
         }
-        let placement = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)
-            .and_then(Value::reference)
-            .and_then(|point| points2.get(&point).copied())
-            .and_then(|origin| {
-                let x_axis = match named_parameter(record, "AXIS2_PLACEMENT_2D", 2) {
-                    Some(Value::Reference(direction)) => directions2.get(direction).copied()?,
-                    Some(Value::Omitted) | None => HypotDirection2::X_AXIS,
-                    _ => return None,
-                };
-                Some((origin, x_axis, x_axis.quarter_turn()))
-            });
+        let placement = placement2_references(record).and_then(|(location, direction)| {
+            let origin = *points2.get(&location)?;
+            let x_axis = match direction {
+                Some(direction) => *directions2.get(&direction)?,
+                None => HypotDirection2::X_AXIS,
+            };
+            Some((origin, x_axis, x_axis.quarter_turn()))
+        });
         if let Some(placement) = placement {
             placements2.insert(id, placement);
             typed.insert(id);
@@ -1983,9 +1997,7 @@ pub(super) fn decode(
                 defer_geometry_dependency(&mut surface_waiting_on, support_step, id);
                 continue;
             };
-            let Some(solved_geometry) = geometry.solved() else {
-                continue;
-            };
+            let solved_geometry = geometry.solved();
             let Some(parameter_scales) = procedural_surface_parameter_scales(
                 &mut SurfaceScaleLookup {
                     ir,
@@ -2011,7 +2023,7 @@ pub(super) fn decode(
             for ((range, sense), domain) in parameter_ranges
                 .iter_mut()
                 .zip([u_sense, v_sense])
-                .zip(surface_periodic_domains(solved_geometry))
+                .zip(solved_geometry.map_or([None, None], SolvedSurfaceGeometry::periodic_domains))
             {
                 if let Some(domain) = domain {
                     if sense && range[1] < range[0] {
@@ -2072,7 +2084,7 @@ pub(super) fn decode(
             };
             ir.geometry.surfaces.push(Surface {
                 id: surface.clone(),
-                geometry: SurfaceGeometry::Solved(solved_geometry.clone()),
+                geometry: SurfaceGeometry::Solved(copied_surface(solved_geometry)),
                 source_object: None,
             });
             let _attached =
@@ -2119,17 +2131,11 @@ pub(super) fn decode(
                 boundary_pcurves.push(pcurve);
             }
             let implicit_outer = parameters.get(3).and_then(Value::logical);
-            let Some((boundaries, implicit_outer, geometry)) = ir
-                .geometry
-                .surfaces
-                .get(support_index.0)
-                .and_then(|surface| surface.geometry.solved())
-                .zip(boundaries)
-                .zip(implicit_outer)
-                .map(|((geometry, boundaries), implicit_outer)| {
-                    (boundaries, implicit_outer, geometry)
-                })
-                .filter(|(boundaries, _, _)| {
+            let Some(support_surface) = ir.geometry.surfaces.get(support_index.0) else {
+                continue;
+            };
+            let Some((boundaries, implicit_outer)) =
+                boundaries.zip(implicit_outer).filter(|(boundaries, _)| {
                     !boundaries.is_empty()
                         && boundaries.iter().all(|curve| {
                             step_instance_id(curve.as_str())
@@ -2140,10 +2146,11 @@ pub(super) fn decode(
                 continue;
             };
             let surface_index = SurfaceIndex(ir.geometry.surfaces.len());
-            let copied_geometry = geometry.clone();
+            let geometry =
+                SurfaceGeometry::Solved(copied_surface(support_surface.geometry.solved()));
             ir.geometry.surfaces.push(Surface {
                 id: surface.clone(),
-                geometry: SurfaceGeometry::Solved(copied_geometry),
+                geometry,
                 source_object: None,
             });
             let _attached = procedural_admission.add_surface(
@@ -2227,25 +2234,25 @@ pub(super) fn decode(
             let Some(transform) = transformation_operators.get(&operator_step).copied() else {
                 continue;
             };
-            let Some(basis) = ir
-                .geometry
-                .surfaces
-                .get(parent_index.0)
-                .and_then(|surface| surface.geometry.solved())
-            else {
+            let Some(parent) = ir.geometry.surfaces.get(parent_index.0) else {
                 continue;
             };
-            let basis = basis.clone();
-            let Ok(placed) =
-                cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
-            else {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "SURFACE_REPLICA #{id} nests past the admitted inline basis depth"
-                )));
-                past_nesting.insert(id);
-                continue;
+            let geometry = match parent.geometry.solved() {
+                Some(basis) => {
+                    let Ok(placed) = cadmpeg_ir::geometry::PlacedSurface::try_new(
+                        Box::new(basis.clone()),
+                        transform,
+                    ) else {
+                        losses.push(StepLossCode::DecodeWarning.note(format!(
+                            "SURFACE_REPLICA #{id} nests past the admitted inline basis depth"
+                        )));
+                        past_nesting.insert(id);
+                        continue;
+                    };
+                    SolvedSurfaceGeometry::Transformed(placed)
+                }
+                None => SolvedSurfaceGeometry::Unknown { record: None },
             };
-            let geometry = SolvedSurfaceGeometry::Transformed(placed);
             let surface = SurfaceId::from(ids::data(kind!("surface"), id));
             let surface_index = SurfaceIndex(ir.geometry.surfaces.len());
             ir.geometry.surfaces.push(Surface {
@@ -4398,8 +4405,8 @@ fn trimmed_curve_parameter_range(
 
 /// Orders a directed STEP trim. A closed basis may cross its parameter seam, so
 /// the endpoint that follows the declared traversal moves onto the next branch
-/// of the periodic `domain` first. The flag is false when the ordered interval
-/// runs against the traversal.
+/// of the periodic `domain` first. The flag is true when the trim follows
+/// increasing parameters.
 fn directed_parameter_range(
     domain: Option<[f64; 2]>,
     mut start: f64,
@@ -4413,11 +4420,10 @@ fn directed_parameter_range(
             start = shift_periodic_parameter(start, domain);
         }
     }
-    let [from, to] = if sense { [start, end] } else { [end, start] };
-    if from <= to {
-        ([from, to], true)
+    if start <= end {
+        ([start, end], sense)
     } else {
-        ([to, from], false)
+        ([end, start], false)
     }
 }
 
@@ -5319,12 +5325,13 @@ fn decode_pcurve_geometry(
                     );
                     records.insert(placement);
                     PcurveGeometry::Parabola(geometry_or_none!(
-                        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(vertex)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
-                            geometry_or_none!(PositiveReal::new(focal_distance)),
+                        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
+                            vertex,
+                            cadmpeg_ir::units::FinitePoint2::from(x_axis).get(),
+                            cadmpeg_ir::units::FinitePoint2::from(y_axis).get(),
+                            focal_distance,
                         )
+                        .ok()
                     ))
                 }
                 "HYPERBOLA" => {
@@ -5435,6 +5442,11 @@ fn decode_pcurve_geometry(
                     for record in basis_records {
                         records.insert(record);
                     }
+                    let distance = if crate::geometry::pcurve_record_runs_back(&basis) {
+                        distance.negated()
+                    } else {
+                        distance
+                    };
 
                     PcurveGeometry::Offset(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::OffsetPcurve::from_finite_parts(
@@ -5619,13 +5631,10 @@ fn procedural_surface_parameter_scales(
         let key = surface_id.as_str().to_string();
         let key = geometry_or_none!(SurfaceId::mint(key).ok());
         active.insert(key);
-        let Some(solved) = geometry.solved() else {
-            return Ok(None);
-        };
         match surface_geometry_parameter_scales(
             lookup,
             surface_id,
-            solved,
+            geometry.solved(),
             length_scale,
             angle_scale,
             source_curve_parameter_scales,
@@ -5648,6 +5657,14 @@ fn procedural_surface_parameter_scales(
     }
 }
 
+/// The geometry a surface on `support` states before its construction is
+/// attached: that of its support, where the support states one.
+fn copied_surface(support: Option<&SolvedSurfaceGeometry>) -> SolvedSurfaceGeometry {
+    support
+        .cloned()
+        .unwrap_or(SolvedSurfaceGeometry::Unknown { record: None })
+}
+
 enum SurfaceScaleStep<'a> {
     Value(Option<[f64; 2]>),
     Support(&'a SurfaceId),
@@ -5656,25 +5673,24 @@ enum SurfaceScaleStep<'a> {
 fn surface_geometry_parameter_scales<'a>(
     lookup: &mut SurfaceScaleLookup<'a>,
     surface_id: &SurfaceId,
-    geometry: &SolvedSurfaceGeometry,
+    geometry: Option<&SolvedSurfaceGeometry>,
     length_scale: f64,
     angle_scale: f64,
     source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
     ctx: &DecodeContext<'_>,
 ) -> Result<SurfaceScaleStep<'a>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
-    let geometry = geometry.unplaced();
+    let geometry = geometry.map(SolvedSurfaceGeometry::unplaced);
     let scales = match geometry {
-        SolvedSurfaceGeometry::Plane(_) => Some([length_scale, length_scale]),
-        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+        Some(SolvedSurfaceGeometry::Plane(_)) => Some([length_scale, length_scale]),
+        Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)) => {
             Some([angle_scale, length_scale])
         }
-        SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_) => {
+        Some(SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_)) => {
             Some([angle_scale, angle_scale])
         }
-        SolvedSurfaceGeometry::Nurbs(_) => Some([1.0, 1.0]),
-        SolvedSurfaceGeometry::Transformed(_) => None,
-        SolvedSurfaceGeometry::Unknown { .. } => {
+        Some(SolvedSurfaceGeometry::Nurbs(_)) => Some([1.0, 1.0]),
+        None | Some(SolvedSurfaceGeometry::Unknown { .. }) => {
             lookup.index.extend(lookup.ir);
             let Some(procedural) = lookup
                 .index
@@ -5696,7 +5712,7 @@ fn surface_geometry_parameter_scales<'a>(
             )
             .map(SurfaceScaleStep::Value);
         }
-        SolvedSurfaceGeometry::Polygonal(_) => None,
+        Some(SolvedSurfaceGeometry::Transformed(_) | SolvedSurfaceGeometry::Polygonal(_)) => None,
     };
     Ok(SurfaceScaleStep::Value(scales))
 }
@@ -5854,32 +5870,6 @@ fn directrix_geometry_parameter_scale(
         SolvedCurveGeometry::Degenerate(_)
         | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => Ok(None),
-    }
-}
-
-pub(super) fn surface_periodic_domains(geometry: &SolvedSurfaceGeometry) -> [Option<[f64; 2]>; 2] {
-    match geometry {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some([0.0, std::f64::consts::TAU]), None],
-        SolvedSurfaceGeometry::Torus(_) => [
-            Some([0.0, std::f64::consts::TAU]),
-            Some([0.0, std::f64::consts::TAU]),
-        ],
-        SolvedSurfaceGeometry::Nurbs(surface) => [
-            surface
-                .u_periodic()
-                .then(|| knot_domain(surface.u_degree(), surface.u_knots(), surface.u_count()))
-                .flatten(),
-            surface
-                .v_periodic()
-                .then(|| knot_domain(surface.v_degree(), surface.v_knots(), surface.v_count()))
-                .flatten(),
-        ],
-        SolvedSurfaceGeometry::Transformed(placed) => surface_periodic_domains(placed.basis()),
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [None, None],
     }
 }
 

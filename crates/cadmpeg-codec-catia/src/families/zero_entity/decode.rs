@@ -123,7 +123,7 @@ fn append_oriented_wire_curve(
         Option<cadmpeg_ir::geometry::legacy_cache::FitTolerance>,
     )>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let geometry = if let Some((definition, cache_fit_tolerance)) = procedural {
+    let procedural = if let Some((mut definition, cache_fit_tolerance)) = procedural {
         let construction_id =
             ProceduralCurveId::mint(format!("{}-construction", curve_id.as_str()))
                 .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -136,39 +136,15 @@ fn append_oriented_wire_curve(
             Exactness::Derived,
         )?;
         annotations.derived(&construction_id, "definition")?;
-        let mut definition = definition;
-        let cached =
-            match cache_fit_tolerance.map(cadmpeg_ir::geometry::legacy_cache::LegacyCache::new) {
-                Some(cache) => definition
-                    .set_legacy_cache(cache)
-                    .map_err(|error| error.to_string()),
-                None => {
-                    definition.clear_legacy_cache();
-                    Ok(())
-                }
-            };
-        let admitted = match cached {
-            Ok(()) => Ok(ProceduralCurve::new(construction_id.clone(), definition)),
-            Err(error) => Err(error),
-        };
-        match admitted {
-            Ok(procedural) => {
-                let cache = match geometry {
-                    CurveGeometry::Procedural { cache, .. } => cache,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => None,
-                    CurveGeometry::Solved(geometry) => Some(geometry),
-                };
-                admission.charge()?;
-                ir.geometry.procedural_curves.push(procedural);
-                CurveGeometry::Procedural {
-                    construction: construction_id,
-                    cache,
-                }
-            }
-            Err(error) => return Err(cadmpeg_core::CodecError::malformed(error)),
+        match cache_fit_tolerance.map(cadmpeg_ir::geometry::legacy_cache::LegacyCache::new) {
+            Some(cache) => definition
+                .set_legacy_cache(cache)
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            None => definition.clear_legacy_cache(),
         }
+        Some(ProceduralCurve::new(construction_id, definition))
     } else {
-        geometry
+        None
     };
     annotate(
         annotations,
@@ -180,13 +156,25 @@ fn append_oriented_wire_curve(
     )?;
     annotations.derived(&curve_id, "geometry")?;
     admission.charge()?;
-    ir.geometry.curves.push(Curve {
+    let mut curve = Curve {
         parameter_range: None,
         id: curve_id,
         geometry,
         source_object: None,
-    });
-    Ok(())
+    };
+    let Some(procedural) = procedural else {
+        ir.geometry.curves.push(curve);
+        return Ok(());
+    };
+    admission.charge()?;
+    // A curve that another construction defines gives this one its cache.
+    if let CurveGeometry::Procedural { cache, .. } = curve.geometry {
+        curve.geometry =
+            CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
+    }
+    ir.geometry
+        .add_constructed_curve(curve, procedural)
+        .map_err(cadmpeg_core::CodecError::malformed)
 }
 
 fn copy_zero_procedural_definition(

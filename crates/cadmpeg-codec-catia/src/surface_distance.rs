@@ -7,8 +7,6 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
-use crate::surfacic_mesh::analytic_distance;
-
 /// Whether `point` lies on `solved` within `allowance`. `parameters` are those
 /// of [`on_nurbs_surface`].
 pub(crate) fn on_surface(
@@ -21,7 +19,9 @@ pub(crate) fn on_surface(
     if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
         return on_nurbs_surface(ctx, nurbs, point, allowance, parameters);
     }
-    Ok(analytic_distance(ctx, solved, point)?.is_some_and(|distance| distance <= allowance))
+    Ok(solved
+        .signed_distance(point)
+        .is_some_and(|distance| distance.abs() <= allowance))
 }
 
 /// Whether `point` lies on `nurbs` within `allowance`.
@@ -47,30 +47,6 @@ pub(crate) fn on_nurbs_surface(
         *parameters = Some(found.get());
     }
     Ok(found.is_some())
-}
-
-/// The distance of `point` from an analytic surface, or `None` for another
-/// surface kind or where the projection has no finite point.
-pub(crate) fn solved_distance(
-    ctx: &DecodeContext<'_>,
-    solved: &SolvedSurfaceGeometry,
-    point: Point3,
-) -> Result<Option<f64>, ResourceLimit> {
-    let Some(parameters) = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)
-    else {
-        return Ok(None);
-    };
-    let parameters = parameters.get();
-    Ok(
-        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point_solved(
-            ctx,
-            solved,
-            parameters.u,
-            parameters.v,
-        ))?
-        .map(|at| at.get().distance(point))
-        .filter(|distance| distance.is_finite()),
-    )
 }
 
 /// Whether the box of a mesh holds the box of stored vertices.

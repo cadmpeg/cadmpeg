@@ -13,7 +13,7 @@ use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::{
     bounded_nearest_intervals, curve_tangent_solved, finite_or_refusal,
     interval_distance_to_parameter, nearest_boundary_witness, nurbs_curve_parameter_domain,
-    nurbs_curve_parameter_near_point, nurbs_curve_speed_bound_about, BoundaryWitness,
+    nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point, BoundaryWitness,
     MAX_NURBS_SEARCH_INTERVALS,
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -212,13 +212,9 @@ impl<'curve> CurveInverter<'curve> {
         };
         match result {
             Search::Witness(parameter) => Ok(parameter),
-            Search::Stateless => nurbs_curve_parameter_near_point(
-                ctx,
-                self.curve,
-                point,
-                tolerance.get(),
-                seed.get(),
-            ),
+            Search::Stateless => {
+                nurbs_curve_witness_near_point(ctx, self.curve, point, tolerance.get(), seed.get())
+            }
         }
     }
 

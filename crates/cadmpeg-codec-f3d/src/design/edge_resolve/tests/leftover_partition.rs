@@ -129,14 +129,10 @@ fn partition(
 /// The selections and losses of a scope read through the Fillet scope
 /// resolution.
 fn resolve_scope(scope: &Scope) -> ([GroupEdges; 2], Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let resolved = crate::test_support::with_decode_context(|ctx| {
-        fillet_scope_groups(
-            &scope_groups(scope, [Some(RADIUS), Some(RADIUS)]),
-            inputs(scope),
-            ctx,
-        )
-    })
-    .unwrap();
+    let resolved = fillet_scope_groups(
+        &scope_groups(scope, [Some(RADIUS), Some(RADIUS)]),
+        inputs(scope),
+    );
     let mut losses = Vec::new();
     let mut selections = Vec::new();
     for selection in resolved {
@@ -272,17 +268,14 @@ fn bounded_face_group_keeps_the_edge_that_an_edge_group_selects() {
     let mut scope = scope();
     scope.identities[1].resolved_edge_slots = vec![101, 102, 103];
     scope.identities[2].resolved_edge_slots = vec![101, 104, 105];
-    let face_group = plain(
-        treatment_edges(
-            &scope.groups[1],
-            &scope.groups,
-            &scope.operands,
-            &scope.identities,
-            Some(7),
-            Some(RADIUS),
-        )
-        .unwrap(),
-    );
+    let face_group = plain(treatment_edges(
+        &scope.groups[1],
+        &scope.groups,
+        &scope.operands,
+        &scope.identities,
+        Some(7),
+        Some(RADIUS),
+    ));
     let face_selection = historical(&[101, 102, 103, 104, 105]);
     assert_eq!(face_group, face_selection);
     let mut selections = [historical(&[101]), face_group];

@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{
-    owner, sole_placement, Occurrence, ProductDefinition, ProductDefinitionKind,
+    sole, Occurrence, Placements, ProductDefinition, ProductDefinitionKind,
 };
 use cadmpeg_ir::report::loss::{LossKind, LossNote};
 use cadmpeg_ir::report::Severity;
@@ -30,8 +30,8 @@ use crate::test_support::{
 use crate::EdrawingsCodec;
 
 fn parent_placement<'a>(ir: &'a CadIr, occurrence: &Occurrence) -> Option<&'a Occurrence> {
-    let definition = owner(&ir.model.product_definitions, &occurrence.id).unwrap();
-    sole_placement(&ir.model.occurrences, &definition.id)
+    let placements = Placements::new(&ir.model.product_definitions, &ir.model.occurrences);
+    sole(placements.of(&placements.owner(&occurrence.id).unwrap().id))
 }
 
 fn decode(bytes: &[u8]) -> DecodeResult {
@@ -197,12 +197,13 @@ fn an_assembly_decodes_to_definitions_occurrences_and_bodies() {
         .collect();
     assert_eq!(labels, [Some("Cube-1"), Some("Box-1")]);
 
+    let placements = Placements::new(&ir.model.product_definitions, &ir.model.occurrences);
     let rows: Vec<_> = ir
         .model
         .occurrences
         .iter()
         .map(|o| {
-            let owner = owner(&ir.model.product_definitions, &o.id).unwrap();
+            let owner = placements.owner(&o.id).unwrap();
             let parent = ir
                 .model
                 .product_definitions

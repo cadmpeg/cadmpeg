@@ -5,7 +5,6 @@ use crate::test_support::decode;
 use crate::test_support::decoded_with;
 use cadmpeg_test_support::EditableDecodeResult;
 
-use super::card;
 use super::curve_entity;
 use super::encode_file;
 use super::ensure_version_support;
@@ -52,15 +51,10 @@ use cadmpeg_ir::CadIr;
 use std::f64::consts::TAU;
 use std::time::UNIX_EPOCH;
 
-#[test]
-fn generated_card_sequence_exhaustion_is_not_implemented() {
-    let error = card(b"", b'D', 10_000_000).expect_err("seven-digit sequence field");
-    assert!(matches!(error, CodecError::NotImplemented(_)));
-}
-
+use crate::card::write::FreeFormat;
 use crate::loss::IgesLossCode;
 use crate::test_support::plan_at;
-use crate::test_support::test_cards::fixed_ascii_with_global;
+use crate::test_support::test_cards::{fixed_ascii_with_global, laid_out};
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_inner_loop_file;
 use crate::test_support::test_solids_and_structure::parametrically_bounded_plane_file;
@@ -253,6 +247,7 @@ mod physical_dependence;
 mod quarantine;
 mod revolved_restatement;
 mod roundtrip;
+mod spline_pcurves;
 mod swept;
 
 /// Asserts that the IGES 5.3 curve entity of `geometry` over `span` is not
@@ -1092,7 +1087,7 @@ fn generated_reals_round_trip_without_writer_quantization() {
 fn generated_parameter_cards_preserve_field_boundaries() {
     let token = number(real(f64::MAX));
     let parameters = format!("128,{token},{token},{token},{token};");
-    let fragments = crate::parameter::layout_parameter_cards(parameters.as_bytes())
+    let fragments = laid_out(FreeFormat::Parameter, parameters.as_bytes(), (b',', b';'))
         .expect("ordinary generated real tokens fit one card");
     assert!(fragments.len() > 1);
     assert!(fragments.iter().all(|fragment| fragment.len() <= 64));
@@ -1107,7 +1102,7 @@ fn generated_parameter_cards_preserve_field_boundaries() {
 #[test]
 fn generated_parameter_field_wider_than_a_card_is_refused() {
     let parameters = format!("{};", "1".repeat(65));
-    let error = crate::parameter::layout_parameter_cards(parameters.as_bytes())
+    let error = laid_out(FreeFormat::Parameter, parameters.as_bytes(), (b',', b';'))
         .expect_err("a field wider than the data area must fail");
     assert!(error.to_string().contains("field exceeds one card"));
 }

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::{self, Flips};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
@@ -206,10 +207,10 @@ pub(super) fn repair(
     if roles.is_empty() {
         return Ok(0);
     }
-    let Some(flips) = solve_boundary_orientation_constraints(ctx, ir.geometry.loops.len(), &uses)?
-    else {
-        return Ok(0);
-    };
+    let Orientation {
+        flips,
+        mut unsettled,
+    } = settle_orientation(&vec![None; ir.geometry.loops.len()], &uses);
     let unstated = |image: &PcurveUse| {
         pcurves
             .get(&image.pcurve)
@@ -218,40 +219,44 @@ pub(super) fn repair(
             .map(Some)
             .ok_or(())
     };
-    let mut boundary_plans = Vec::new();
-    let mut coedge_plans = Vec::new();
+    let mut plans = Vec::new();
     for (index, loop_) in ir.geometry.loops.iter().enumerate() {
-        if !flips[index] {
+        let group = flips.groups[index];
+        if !flips.flipped[index] || unsettled[group] {
             continue;
         }
-        if loop_.coedges().is_empty() {
-            return Ok(0);
-        }
-        for id in loop_.coedges() {
-            let index = coedges[id];
-            let coedge = &ir.geometry.coedges[index];
-            let mut images = coedge.pcurves.clone();
-            if coedge.use_curve.is_some() || reverse_uses(&mut images, unstated).is_err() {
-                return Ok(0);
+        let reversed = || {
+            let mut uses = Vec::with_capacity(loop_.coedges().len());
+            for id in loop_.coedges() {
+                let index = coedges[id];
+                let coedge = &ir.geometry.coedges[index];
+                let mut images = coedge.pcurves.clone();
+                if coedge.use_curve.is_some() || reverse_uses(&mut images, unstated).is_err() {
+                    return None;
+                }
+                uses.push((index, images));
             }
-            coedge_plans.push((index, images));
+            let mut boundary = loop_.boundary.clone();
+            (!uses.is_empty() && boundary.reverse(unstated).is_ok()).then_some((uses, boundary))
+        };
+        match reversed() {
+            Some((uses, boundary)) => plans.push((index, uses, boundary)),
+            None => unsettled[group] = true,
         }
-        let mut boundary = loop_.boundary.clone();
-        if boundary.reverse(unstated).is_err() {
-            return Ok(0);
-        }
-        boundary_plans.push((index, boundary));
     }
+    let settled = |index: usize| !unsettled[flips.groups[index]];
+    plans.retain(|(index, _, _)| settled(*index));
+    roles.retain(|(_, role)| role.stated().all(|id| settled(loops[id])));
     let changed = roles
         .iter()
         .filter(|(index, role)| ir.geometry.faces[*index].loops != *role)
         .count();
-    for (index, images) in coedge_plans {
-        let coedge = &mut ir.geometry.coedges[index];
-        coedge.sense = coedge.sense.reversed();
-        coedge.pcurves = images;
-    }
-    for (index, boundary) in boundary_plans {
+    for (index, uses, boundary) in plans {
+        for (index, images) in uses {
+            let coedge = &mut ir.geometry.coedges[index];
+            coedge.sense = coedge.sense.reversed();
+            coedge.pcurves = images;
+        }
         ir.geometry.loops[index].boundary = boundary;
     }
     for (index, role) in roles {
@@ -289,70 +294,44 @@ fn signed_area(points: &[Point3], plane: &PlaneSurface) -> f64 {
         * 0.5
 }
 
-/// Whether each boundary reverses so that every edge used twice is used once in
-/// each direction. `None` when no choice does that, or an edge has more uses.
-fn solve_boundary_orientation_constraints(
-    ctx: &DecodeContext<'_>,
-    boundary_count: usize,
-    edge_uses: &HashMap<usize, Vec<(usize, bool)>>,
-) -> Result<Option<Vec<bool>>, CodecError> {
-    let mut constraints = ctx.alloc_filled(
-        boundary_count,
-        Vec::<(usize, bool)>::new(),
-        "catia standard boundary constraints",
-    )?;
-    for uses in edge_uses.values() {
-        let [(left_node, left_reversed), (right_node, right_reversed)] = uses.as_slice() else {
-            if uses.len() == 1 {
-                continue;
-            }
-            return Ok(None);
-        };
-        if *left_node >= boundary_count || *right_node >= boundary_count {
-            return Ok(None);
-        }
-        let parity = left_reversed == right_reversed;
-        if left_node == right_node {
-            if parity {
-                return Ok(None);
-            }
-        } else {
-            constraints[*left_node].push((*right_node, parity));
-            constraints[*right_node].push((*left_node, parity));
-        }
-    }
+/// The loops to reverse so that the two uses of an edge run opposite ways.
+struct Orientation {
+    flips: Flips,
+    /// The groups of [`Flips::groups`] that keep their loops as they are: no
+    /// choice of flips satisfies them, or one of their edges has more than two
+    /// uses.
+    unsettled: Vec<bool>,
+}
 
-    let mut flips = ctx.alloc_filled(boundary_count, None, "catia standard boundary flips")?;
-    let mut result = Vec::new();
-    for root in 0..boundary_count {
-        if let Some(flip) = flips[root] {
-            result.push(flip);
-            continue;
-        }
-        flips[root] = Some(false);
-        let mut stack = Vec::new();
-        stack.push((root, false));
-        while let Some((face, flip)) = stack.pop() {
-            for &(neighbor, parity) in &constraints[face] {
-                let required = flip ^ parity;
-                match flips[neighbor] {
-                    Some(existing) if existing != required => return Ok(None),
-                    Some(_) => {}
-                    None => {
-                        flips[neighbor] = Some(required);
-                        stack.push((neighbor, required));
-                    }
-                }
+/// The [`Orientation`] of the loops, from the flip that `seeds` fixes for each
+/// one, and from the loop and the direction of each use of an edge.
+fn settle_orientation(
+    seeds: &[Option<bool>],
+    edge_uses: &HashMap<usize, Vec<(usize, bool)>>,
+) -> Orientation {
+    let mut pairs = Vec::new();
+    let mut crowded = Vec::new();
+    for uses in edge_uses.values() {
+        match uses.as_slice() {
+            [] | [_] => {}
+            [(left, left_reversed), (right, right_reversed)] => {
+                pairs.push((*left, *right, left_reversed == right_reversed));
             }
+            uses => crowded.extend(uses.iter().map(|(user, _)| *user)),
         }
-        result.push(false);
     }
-    Ok(Some(result))
+    let flips = disjoint_set::flips(seeds, pairs.iter().copied());
+    let mut unsettled = vec![false; seeds.len()];
+    let conflicting = flips.conflicts.iter().map(|&position| pairs[position].0);
+    for index in conflicting.chain(crowded) {
+        unsettled[flips.groups[index]] = true;
+    }
+    Orientation { flips, unsettled }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{project_source_point, solve_boundary_orientation_constraints};
+    use super::{project_source_point, settle_orientation};
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
@@ -364,13 +343,30 @@ mod tests {
             (1, vec![(1, false), (2, true)]),
         ]);
 
+        let orientation = settle_orientation(&[None; 4], &edge_uses);
+        assert_eq!(orientation.flips.flipped, [false, true, true, false]);
+        assert_eq!(orientation.unsettled, [false; 4]);
+    }
+
+    #[test]
+    fn a_contradiction_holds_back_only_the_loops_it_joins() {
+        let edge_uses = HashMap::from([
+            // Two edges between the loops 0 and 1 ask for opposite choices.
+            (0, vec![(0, false), (1, false)]),
+            (1, vec![(0, false), (1, true)]),
+            // Three loops use one edge.
+            (2, vec![(2, false), (3, true), (4, true)]),
+            (3, vec![(5, true), (6, true)]),
+        ]);
+
+        let orientation = settle_orientation(&[None; 7], &edge_uses);
         assert_eq!(
-            crate::test_support::with_service_context(|ctx| {
-                solve_boundary_orientation_constraints(ctx, 4, &edge_uses)
-            })
-            .expect("solve boundary orientation constraints"),
-            Some(vec![false, true, true, false])
+            orientation.unsettled,
+            [true, false, true, true, true, false, false]
         );
+        assert_eq!(orientation.flips.groups[1], 0);
+        assert_eq!(orientation.flips.groups[6], 5);
+        assert!(orientation.flips.flipped[6]);
     }
 
     #[test]

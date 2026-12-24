@@ -13,7 +13,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
-use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
@@ -39,6 +39,7 @@ minter!(constraint_id, SketchConstraintId, "sketch-constraint");
 minter!(parameter_id, ParameterId, "parameter");
 minter!(product_id, ProductDefinitionId, "product");
 minter!(occurrence_id, OccurrenceId, "occurrence");
+minter!(attribute_id, AttributeId, "attribute");
 
 pub(super) fn container_id(key: &str) -> Option<ContainerId> {
     ContainerId::mint(format!("solidcraft:design:container#{key}")).ok()
@@ -246,7 +247,7 @@ fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>
     selection(picks).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
 }
 
-/// The scalar as a native option; a blank text has none.
+/// The scalar as a native option.
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
     Some(match value {
         Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
@@ -254,7 +255,7 @@ pub(super) fn option(value: &Value) -> Option<NativeOption> {
             Some(integer) => NativeOption::Integer(Dimension::Literal(integer)),
             None => NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?)),
         },
-        Value::String(value) => NativeOption::Text(Dimension::Literal(text(value)?)),
+        Value::String(value) => NativeOption::text(value.as_str()),
         Value::Null | Value::Array(_) | Value::Object(_) => return None,
     })
 }
@@ -262,32 +263,37 @@ pub(super) fn option(value: &Value) -> Option<NativeOption> {
 /// The longest list or record that a native operation keeps as text.
 const NATIVE_TEXT_LIMIT: usize = 1024;
 
-/// The fields of `record` not in `skip`, as native options. A list or a
-/// record is kept as its text when it is short.
-pub(super) fn options(record: &Value, skip: &[&str]) -> NativeOptions {
-    let mut options = NativeOptions::new();
-    let Some(object) = record.as_object() else {
-        return options;
-    };
-    for (key, value) in object {
-        if skip.contains(&key.as_str()) {
+/// The fields of one record as native options, and the names of the fields
+/// that no option states.
+#[derive(Default)]
+pub(super) struct Stated {
+    pub(super) options: NativeOptions,
+    pub(super) omitted: Vec<String>,
+}
+
+/// The fields of `record` not in `skip`. A list or a record is kept as its
+/// text when it is short. A null states nothing.
+pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
+    let mut stated = Stated::default();
+    for (key, value) in record.as_object().into_iter().flatten() {
+        if skip.contains(&key.as_str()) || value.is_null() {
             continue;
         }
-        let value = match value {
+        let option = match value {
             Value::Array(_) | Value::Object(_) => {
                 let source = value.to_string();
-                if source.len() > NATIVE_TEXT_LIMIT {
-                    continue;
-                }
-                option(&Value::String(source))
+                (source.len() <= NATIVE_TEXT_LIMIT).then(|| NativeOption::text(source))
             }
             _ => option(value),
         };
-        if let (Some(name), Some(value)) = (codec_name(key), value) {
-            options.insert(name, value);
+        match codec_name(key).zip(option) {
+            Some((name, option)) => {
+                stated.options.insert(name, option);
+            }
+            None => stated.omitted.push(key.clone()),
         }
     }
-    options
+    stated
 }
 
 #[cfg(test)]

@@ -197,6 +197,17 @@ fn a_datum_face_recipe_reads_the_faces_of_the_input_state() {
 }
 
 #[test]
+fn only_an_input_state_that_names_one_face_drops_the_faces_of_past_bodies() {
+    for (token, past) in [("4", vec![]), ("6", vec![face(98)])] {
+        let mut operand = operand();
+        operand.past_candidate_faces = vec![face(98)];
+        let kind = DesignFeatureKind::WorkPlane;
+        let bound = bind(operand, kind, None, [100, 200], history(10, token));
+        assert_eq!(bound.past_candidate_faces, past, "{token}");
+    }
+}
+
+#[test]
 fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_none() {
     // Another recipe's token.
     let other = bind(

@@ -1195,7 +1195,12 @@ fn jpeg_candidate_walk_matches_independent_marker_walks() {
         for start in 0..bytes.len() {
             if bytes[start..].starts_with(&[0xff, 0xd8, 0xff]) {
                 assert_eq!(
-                    walk.extent(start),
+                    walk.extent(start).map(|(end, frame)| (
+                        end,
+                        frame.width,
+                        frame.height,
+                        frame.components
+                    )),
                     reference_jpeg_extent(&bytes, start),
                     "case {case} start {start}"
                 );

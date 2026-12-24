@@ -10,21 +10,19 @@
 
 use std::cmp::Ordering;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 
 /// Relative slack within which a range end counts as a knot-domain end.
 pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
 /// Relative spread within which a pcurve coordinate counts as constant.
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;
-/// Relative distance within which a rebuilt conic pcurve meets its source.
-const REBUILT_PCURVE_TOLERANCE: f64 = 1e-9;
 /// Relative distance within which two curve pieces meet end to end.
 pub(super) const JOIN_GAP: f64 = 1e-9;
 /// Most arcs one parameter range is split into.
@@ -93,20 +91,6 @@ pub(super) fn conic_arcs(range: [f64; 2], hyperbolic: bool) -> Result<RationalAr
              {MAX_ARCS}"
         )
     })
-}
-
-/// The rational NURBS curve that equals `center + x cos t + y sin t`, or
-/// `center + x cosh t + y sinh t`, over `range`.
-pub(super) fn trigonometric_curve(
-    center: Point3,
-    x: Vector3,
-    y: Vector3,
-    hyperbolic: bool,
-    range: [f64; 2],
-) -> Result<NurbsCurve, String> {
-    conic_arcs(range, hyperbolic)?
-        .curve(center, x, y)
-        .map_err(|error| error.to_string())
 }
 
 /// How an analytic surface parameter maps onto its NURBS parameter.
@@ -309,29 +293,9 @@ pub(super) fn plane_patch(
     .map_err(|error| error.to_string())
 }
 
-/// The point of the pcurve `geometry` at `parameter`.
-fn pcurve_point(
-    ctx: &DecodeContext<'_>,
-    geometry: &PcurveGeometry,
-    parameter: f64,
-) -> Result<Point2, String> {
-    match cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-        geometry,
-        parameter,
-    )) {
-        Ok(Some(point)) => Ok(point.get()),
-        Ok(None) => Err(format!("the pcurve has no finite point at {parameter}")),
-        Err(limit) => Err(format!(
-            "the evaluation of the pcurve at {parameter} is refused: {limit:?}"
-        )),
-    }
-}
-
 /// The clamped 2D spline (in x and y) that equals the pcurve `geometry`
 /// over `range`, a range in its own parameter that may run backward.
 pub(super) fn pcurve_spline(
-    ctx: &DecodeContext<'_>,
     geometry: &PcurveGeometry,
     range: [f64; 2],
 ) -> Result<HomogeneousSpline, String> {
@@ -339,92 +303,23 @@ pub(super) fn pcurve_spline(
     if forward[0].partial_cmp(&forward[1]) != Some(Ordering::Less) {
         return Err("the pcurve's parameter interval is empty".into());
     }
-    let lift = |point: Point2| Point3::new(point.u, point.v, 0.0);
-    let vector = |point: Point2| Vector3::new(point.u, point.v, 0.0);
-    let spline = match geometry {
-        PcurveGeometry::Line(_) => HomogeneousSpline::line(
-            lift(pcurve_point(ctx, geometry, forward[0])?),
-            lift(pcurve_point(ctx, geometry, forward[1])?),
-            forward,
-        ),
-        PcurveGeometry::Nurbs { nurbs } => HomogeneousSpline::from(nurbs)
-            .restricted(forward, RANGE_ROUNDING)
-            .map_err(|error| error.to_string())?,
-        PcurveGeometry::Circle(_) | PcurveGeometry::Ellipse(_) | PcurveGeometry::Harmonic(_) => {
-            // center + x cos t + y sin t, read from its points at 0, pi/2, pi.
-            let at_zero = pcurve_point(ctx, geometry, 0.0)?;
-            let at_quarter = pcurve_point(ctx, geometry, std::f64::consts::FRAC_PI_2)?;
-            let at_half = pcurve_point(ctx, geometry, std::f64::consts::PI)?;
-            let center = Point2::new(0.5 * (at_zero.u + at_half.u), 0.5 * (at_zero.v + at_half.v));
-            let x = Point2::new(at_zero.u - center.u, at_zero.v - center.v);
-            let y = Point2::new(at_quarter.u - center.u, at_quarter.v - center.v);
-            let curve = trigonometric_curve(lift(center), vector(x), vector(y), false, forward)?;
-            HomogeneousSpline::from(&curve)
-        }
-        PcurveGeometry::Parabola(_) => {
-            // vertex + x t^2 + y t, read from its points at -1, 0, 1.
-            let before = pcurve_point(ctx, geometry, -1.0)?;
-            let vertex = pcurve_point(ctx, geometry, 0.0)?;
-            let after = pcurve_point(ctx, geometry, 1.0)?;
-            let x = Point2::new(
-                0.5 * (after.u + before.u) - vertex.u,
-                0.5 * (after.v + before.v) - vertex.v,
-            );
-            let y = Point2::new(0.5 * (after.u - before.u), 0.5 * (after.v - before.v));
-            HomogeneousSpline::parabola(lift(vertex), vector(x), vector(y).scale(0.5), forward)
-        }
-        PcurveGeometry::Hyperbola(_) => {
-            // center + x cosh t + y sinh t, read from its points at -1, 0, 1.
-            let before = pcurve_point(ctx, geometry, -1.0)?;
-            let at_zero = pcurve_point(ctx, geometry, 0.0)?;
-            let after = pcurve_point(ctx, geometry, 1.0)?;
-            let (cosh, sinh) = (1.0_f64.portable_cosh(), 1.0_f64.portable_sinh());
-            let even = Point2::new(0.5 * (after.u + before.u), 0.5 * (after.v + before.v));
-            let x = Point2::new(
-                (even.u - at_zero.u) / (cosh - 1.0),
-                (even.v - at_zero.v) / (cosh - 1.0),
-            );
-            let center = Point2::new(at_zero.u - x.u, at_zero.v - x.v);
-            let y = Point2::new(
-                0.5 * (after.u - before.u) / sinh,
-                0.5 * (after.v - before.v) / sinh,
-            );
-            let curve = trigonometric_curve(lift(center), vector(x), vector(y), true, forward)?;
-            HomogeneousSpline::from(&curve)
-        }
-        _ => return Err("the pcurve kind has no rational form the writer builds".into()),
-    };
-    // A rebuilt pcurve must agree with the source at its ends and middle.
-    if !matches!(geometry, PcurveGeometry::Nurbs { .. }) {
-        check_pcurve_ends(ctx, geometry, &spline, forward)?;
+    if geometry.harmonic_axes().is_some() {
+        conic_arcs(forward, false)?;
     }
+    let nurbs = geometry
+        .to_nurbs(forward, MAX_ARCS)
+        .map_err(|error| match error {
+            SplineFormError::Kind => {
+                "the pcurve kind has no rational form the writer builds".into()
+            }
+            error => error.to_string(),
+        })?;
+    let spline = HomogeneousSpline::from(&nurbs);
     Ok(if range[0] > range[1] {
         spline.reversed()
     } else {
         spline
     })
-}
-
-fn check_pcurve_ends(
-    ctx: &DecodeContext<'_>,
-    geometry: &PcurveGeometry,
-    spline: &HomogeneousSpline,
-    range: [f64; 2],
-) -> Result<(), String> {
-    let ends = [
-        (range[0], spline.points().next()),
-        (range[1], spline.points().next_back()),
-    ];
-    for (parameter, pole) in ends {
-        let expected = pcurve_point(ctx, geometry, parameter)?;
-        let pole = pole.ok_or("the rebuilt pcurve has no control point")?;
-        let scale = 1.0 + expected.u.abs().max(expected.v.abs());
-        let tolerance = REBUILT_PCURVE_TOLERANCE * scale;
-        if (pole.x - expected.u).abs() > tolerance || (pole.y - expected.v).abs() > tolerance {
-            return Err("the rebuilt pcurve does not meet its source at its ends".into());
-        }
-    }
-    Ok(())
 }
 
 /// The pcurve `spline` carried into the parameters of an analytic surface's

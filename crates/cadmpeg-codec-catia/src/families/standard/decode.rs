@@ -21,7 +21,6 @@ mod point_table;
 mod sphere_charts;
 pub(crate) mod stored_boundaries;
 mod stream_surfaces;
-mod surface_membership;
 use edge_geometry::{
     attach_standard_circles, attach_standard_lines, point_on_surface, standard_pcurve_geometry,
 };
@@ -35,6 +34,7 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
 use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::eval::foot::rounding_at;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -51,6 +51,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
+use cadmpeg_ir::math::planar::{circle_intersections, circle_touch};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{
@@ -84,8 +85,9 @@ use crate::families::standard::fbb;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
-use crate::nurbs::nurbs_surface_parameter_domain;
+use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
 use crate::solve::matching::{distinct_domain_matching, retain_distinct_matching_supports};
+use crate::surface_distance::on_nurbs_surface;
 use crate::variant::Variant;
 use crate::wire::records::ConsolidatedRecord;
 
@@ -110,10 +112,6 @@ const STANDARD_FACE_BOUNDS_TOLERANCE: f64 = 2e-3;
 const PLANE_AXIS_PARALLEL_MIN_COSINE: f64 = 0.999;
 const NURBS_SURFACE_MEMBERSHIP_TOLERANCE: f64 = 2e-3;
 
-const NURBS_SURFACE_SEEDS_PER_SPAN: usize = 3;
-const NURBS_SURFACE_MAX_SEEDS: usize = 256;
-const NURBS_SURFACE_REFINEMENT_ITERATIONS: usize = 24;
-const NURBS_SURFACE_BACKTRACK_STEPS: usize = 8;
 /// Losses that the report of several populations states once for the file.
 const STANDARD_FILE_LOSSES: [CatiaLossCode; 4] = [
     CatiaLossCode::GeometryCarrierSummary,
@@ -872,10 +870,11 @@ fn refine_consolidated_analytic_surfaces(
     let cones = unique_by_key(
         crate::families::b2::records::b2_cones_from_records(bytes, records),
         |cone| {
+            let surface = cone.surface_from_apex()?;
             Some((
-                quantized_point(cone.apex.get().into())?,
+                quantized_point(surface.origin().get().into())?,
                 quantized_axis(cone.frame.axis().get())?,
-                quantized(cone.half_angle.get())?,
+                quantized(surface.half_angle().get())?,
             ))
         },
     );
@@ -923,20 +922,14 @@ fn refine_consolidated_analytic_surfaces(
                     bits(*cone_surface.frame().axis().as_raw()),
                     cone_surface.half_angle().get().to_bits(),
                 );
-                exactly_one(&cones, &key).map(|cone| {
-                    (
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                            cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                                cone.apex,
-                                cone.frame.into(),
-                                cadmpeg_ir::scalar::NonNegativeLength::ZERO,
-                                cadmpeg_ir::scalar::PositiveReal::ONE,
-                                cone.half_angle,
-                            ),
-                        )),
-                        cone.pos,
-                    )
-                })
+                exactly_one(&cones, &key)
+                    .and_then(|cone| Some((cone.surface_from_apex()?, cone.pos)))
+                    .map(|(cone, pos)| {
+                        (
+                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
+                            pos,
+                        )
+                    })
             }
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) => {
                 let key = (
@@ -1097,6 +1090,13 @@ mod consolidated_analytic_refinement_tests {
     fn cylinder_and_cone_refinement_use_their_complete_exact_frames() {
         let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
         bytes.extend_from_slice(&crate::test_support::test_b2::b2_cone_stream());
+        // The record has the radius 4 at (1, 2, 3) and its rulings 0.25 above the
+        // radial plane.
+        let half_angle = std::f64::consts::FRAC_PI_2 - 0.25;
+        let apex_height = 3.0 - 4.0 * 0.25_f64.tan();
+        let coarse = |value: f64| {
+            f64::from(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
+        };
         let mut surfaces = vec![
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -1109,12 +1109,12 @@ mod consolidated_analytic_refinement_tests {
             ))),
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(1.0, 2.0, 3.0),
+                    Point3::new(1.0, 2.0, coarse(apex_height)),
                     Vector3::new(0.0, 0.0, 1.0),
                     Vector3::new(1.0, 0.0, 0.0),
                     0.0,
                     1.0,
-                    f64::from(0.25_f32),
+                    coarse(half_angle),
                 )
                 .expect("valid ConeSurface fixture"),
             ))),
@@ -1136,7 +1136,11 @@ mod consolidated_analytic_refinement_tests {
             })
         );
         assert!(
-            matches!(surfaces[1], Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))) if { cone_surface.half_angle().get() == 0.25 })
+            matches!(surfaces[1], Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
+            if {
+                cone_surface.half_angle().get() == half_angle
+                    && cone_surface.origin().get() == Point3::new(1.0, 2.0, apex_height)
+            })
         );
     }
 
@@ -2839,38 +2843,14 @@ fn try_decode_standard_population<'a>(
                                 "procedural-support-definition"
                             ),
                             support_object_id, ProceduralSurfaceId::mint));
-                        let attached = if let Some(surface) =
-                            surfaces.iter_mut().find(|surface| surface.id == support_id)
+                        let procedural =
+                            ProceduralSurface::new(construction, definition, Some(record_bounds));
+                        if surfaces.iter_mut()
+                            .find(|surface| surface.id == support_id)
+                            .is_some_and(|surface| surface.attach(&procedural).is_ok())
                         {
-                            let cache = std::mem::replace(
-                                &mut surface.geometry,
-                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                                    record: None,
-                                }),
-                            );
-                            match cache {
-                                SurfaceGeometry::Solved(cache) => {
-                                    surface.geometry = SurfaceGeometry::Procedural {
-                                        construction: construction.clone(),
-                                        cache: Some(cache),
-                                    };
-                                    true
-                                }
-                                cache @ SurfaceGeometry::Procedural { .. } => {
-                                    surface.geometry = cache;
-                                    false
-                                }
-                            }
-                        } else {
-                            false
-                        };
-                        if attached {
                             admitted!(admission.charge());
-                            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                                construction,
-                                definition,
-                                Some(record_bounds),
-                            ));
+                            ir.geometry.procedural_surfaces.push(procedural);
                         }
                         procedural_supports.insert(support_object_id, support_id.clone());
                         support_id
@@ -2924,45 +2904,23 @@ fn try_decode_standard_population<'a>(
                 )
             }
         };
-        let cacheless = matches!(&definition, ProceduralSurfaceDefinition::RollingBallJet(_));
-        let attached = if let Some(surface_record) = surfaces.iter_mut()
-            .find(|candidate| candidate.id == surface) {
-            if cacheless {
-                surface_record.geometry = SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                };
-                true
-            } else if matches!(surface_record.geometry, SurfaceGeometry::Solved(_)) {
-                let construction = procedural_id.clone();
-                let cache = std::mem::replace(
-                    &mut surface_record.geometry,
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                );
-                if let SurfaceGeometry::Solved(cache) = cache {
-                    surface_record.geometry = SurfaceGeometry::Procedural {
-                        construction,
-                        cache: Some(cache),
-                    };
-                    true
-                } else {
-                    surface_record.geometry = cache;
-                    false
+        let procedural = ProceduralSurface::new(procedural_id, definition, record_bounds);
+        let attached = surfaces
+            .iter_mut()
+            .find(|candidate| candidate.id == surface)
+            .is_some_and(|carrier| {
+                // A rolling-ball jet states its whole surface; the geometry
+                // decoded beside it is not that surface's cache.
+                if matches!(procedural.definition(), ProceduralSurfaceDefinition::RollingBallJet(_)) {
+                    carrier.geometry =
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
                 }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        admitted!(annotate(&mut annotations, &procedural_id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
+                carrier.attach(&procedural).is_ok()
+            });
+        admitted!(annotate(&mut annotations, &procedural.id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
         if attached {
             admitted!(admission.charge());
-            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                procedural_id,
-                definition,
-                record_bounds,
-            ));
+            ir.geometry.procedural_surfaces.push(procedural);
         }
     }
     ir.geometry.surfaces = surfaces;
@@ -5213,42 +5171,30 @@ fn refine_planar_circle_intersection_vertices(
                 let c1_2d = to_2d(c1);
                 let c2_2d = to_2d(c2);
                 let q_old = to_2d(p_old);
-                let dx = c2_2d[0] - c1_2d[0];
-                let dy = c2_2d[1] - c1_2d[1];
-                let dist = dx.hypot(dy);
+                let dist = (c2_2d[0] - c1_2d[0]).hypot(c2_2d[1] - c1_2d[1]);
                 if !dist.is_finite() || dist <= MIN_CIRCLE_CENTER_SEPARATION_MM {
                     continue;
                 }
-                let ex = [dx / dist, dy / dist];
-                let ey = [-ex[1], ex[0]];
-                let proj = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist);
-                let h_sq = r1 * r1 - proj * proj;
-                let shallow_ext_overlap =
-                    r1 + r2 > dist && (r1 + r2 - dist) <= SHALLOW_TANGENCY_OVERLAP_MM;
-                let shallow_int_overlap = dist > (r1 - r2).abs()
-                    && (dist - (r1 - r2).abs()) <= SHALLOW_TANGENCY_OVERLAP_MM;
-                let is_shallow_tangency =
-                    h_sq > 0.0 && (shallow_ext_overlap || shallow_int_overlap);
-                let candidates_2d: Vec<[f64; 2]> = if h_sq >= 0.0 {
-                    let h = h_sq.sqrt();
-                    vec![
-                        [
-                            c1_2d[0] + proj * ex[0] + h * ey[0],
-                            c1_2d[1] + proj * ex[1] + h * ey[1],
-                        ],
-                        [
-                            c1_2d[0] + proj * ex[0] - h * ey[0],
-                            c1_2d[1] + proj * ex[1] - h * ey[1],
-                        ],
-                    ]
-                } else if (dist - (r1 + r2)).abs() <= TANGENCY_SLOP_MM
-                    || (dist - (r1 - r2).abs()).abs() <= TANGENCY_SLOP_MM
-                {
-                    vec![[c1_2d[0] + proj * ex[0], c1_2d[1] + proj * ex[1]]]
-                } else {
-                    continue;
-                };
-                let (cand_2d, max_snap) = if is_shallow_tangency && candidates_2d.len() == 2 {
+                let [first, second] = [c1_2d, c2_2d].map(|[u, v]| Point2::new(u, v));
+                let crossings = circle_intersections(first, r1, second, r2).unwrap_or_default();
+                let touch = crossings
+                    .iter()
+                    .all(Option::is_none)
+                    .then(|| circle_touch(first, r1, second, r2, TANGENCY_SLOP_MM))
+                    .flatten();
+                let candidates_2d = crossings
+                    .into_iter()
+                    .chain([touch])
+                    .flatten()
+                    .map(|point| {
+                        let Point2 { u, v } = point.get();
+                        [u, v]
+                    })
+                    .collect::<Vec<_>>();
+                let is_shallow_tangency = crossings.iter().all(Option::is_some)
+                    && ((r1 + r2 - dist) <= SHALLOW_TANGENCY_OVERLAP_MM
+                        || (dist - (r1 - r2).abs()) <= SHALLOW_TANGENCY_OVERLAP_MM);
+                let (cand_2d, max_snap) = if is_shallow_tangency {
                     // For a shallow tangent circle overlap lens, pick the exact
                     // intersection point that lies on the approach side of BOTH
                     // arcs (shortening both arcs so they meet cleanly without
@@ -5345,38 +5291,24 @@ fn refine_planar_circle_intersection_vertices(
                     }
                     for face in support.faces {
                         if let Some(surface) = face_surface(ir, bindings, surface_indices, face) {
-                            match &surface.geometry {
-                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(pl)) => {
-                                    let plane_normal = *pl.frame().axis().as_raw();
-                                    let plane_origin = pl.origin().get();
-                                    let old_err =
-                                        p_old.vector_from(plane_origin).dot(plane_normal).abs();
-                                    let new_err =
-                                        p_new.vector_from(plane_origin).dot(plane_normal).abs();
-                                    if new_err > old_err + MAX_OTHER_DEGRADATION_MM {
-                                        ok = false;
-                                        break;
-                                    }
-                                }
-                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl))
-                                    if snap_dist > MAX_F32_SNAP_MM =>
-                                {
-                                    let cyl_axis = *cyl.frame().axis().as_raw();
-                                    let cyl_origin = cyl.origin().get();
-                                    let cyl_radius = cyl.radius().get();
-                                    let radial_err = |pt: Point3| {
-                                        let offset = pt.vector_from(cyl_origin);
-                                        let rad = offset - cyl_axis.scale(offset.dot(cyl_axis));
-                                        (rad.norm() - cyl_radius).abs()
-                                    };
-                                    if radial_err(p_new)
-                                        > radial_err(p_old) + MAX_OTHER_DEGRADATION_MM
-                                    {
-                                        ok = false;
-                                        break;
-                                    }
-                                }
-                                _ => {}
+                            let surface = match &surface.geometry {
+                                SurfaceGeometry::Solved(
+                                    plane @ SolvedSurfaceGeometry::Plane(_),
+                                ) => plane,
+                                SurfaceGeometry::Solved(
+                                    cylinder @ SolvedSurfaceGeometry::Cylinder(_),
+                                ) if snap_dist > MAX_F32_SNAP_MM => cylinder,
+                                _ => continue,
+                            };
+                            if surface
+                                .signed_distance(p_new)
+                                .zip(surface.signed_distance(p_old))
+                                .is_some_and(|(new, old)| {
+                                    new.abs() > old.abs() + MAX_OTHER_DEGRADATION_MM
+                                })
+                            {
+                                ok = false;
+                                break;
                             }
                         }
                     }
@@ -6104,39 +6036,33 @@ fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 3]>
     Some(bounds)
 }
 
-fn point_outside_nurbs_control_bounds(point: Point3, surface: &NurbsSurface) -> bool {
+fn point_outside_nurbs_control_bounds(point: Point3, surface: &NurbsSurface, reach: f64) -> bool {
     nurbs_surface_control_bounds(surface).is_some_and(|bounds| {
         [point.x, point.y, point.z]
             .into_iter()
             .enumerate()
             .any(|(axis, coordinate)| {
-                coordinate < bounds[axis][0] - NURBS_SURFACE_MEMBERSHIP_TOLERANCE
-                    || coordinate > bounds[axis][1] + NURBS_SURFACE_MEMBERSHIP_TOLERANCE
+                coordinate < bounds[axis][0] - reach || coordinate > bounds[axis][1] + reach
             })
     })
 }
 
+/// Whether `point` lies on `surface` within the membership tolerance, or within
+/// the rounding of coordinates that no longer resolve it.
 fn point_on_nurbs_surface(
     ctx: &DecodeContext<'_>,
     point: Point3,
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    let reach = NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0));
     // Positive weights bound the surface by its control net.
-    if point_outside_nurbs_control_bounds(point, surface) {
+    if point_outside_nurbs_control_bounds(point, surface, reach) {
         return Ok(false);
     }
-    // A bound cannot exclude a point on the surface, and splits to its limit
-    // to find that out.
-    if surface_membership::nearest_pole_witnesses_point(ctx, surface, point)? {
-        return Ok(true);
-    }
-    // A witness search confirms a miss only by exhausting every seed; a
-    // subdivided control-net bound proves most misses directly.
-    if surface_membership::nurbs_surface_excludes_point(surface, point) {
-        return Ok(false);
-    }
-    let distance = surface_membership::nurbs_surface_witness_distance(ctx, surface, point)?;
-    Ok(distance.is_some_and(|distance| distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE))
+    // The search from the nearest pole finds most points on the surface before
+    // the complete search splits the surface into patches.
+    let mut parameters = nearest_pole_parameters(surface, point);
+    on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
 fn invariant_face_carrier_bindings(
@@ -6588,34 +6514,6 @@ mod circle_axis_tests {
     }
 
     #[test]
-    fn anisotropic_surface_chart_retains_its_point_witness() {
-        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-        let u = NurbsSurfaceAxis::new(1, vec![0., 0., 1e-10, 1e-10], false);
-        let v = NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false);
-        let surface = NurbsSurface::from_lanes(
-            u,
-            v,
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0., 0., 0.), Point3::new(0., 1., 0.)],
-                    vec![Point3::new(1., 0., 0.), Point3::new(1., 1., 0.)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .expect("anisotropic nurbs surface");
-        let residual = super::surface_membership::nurbs_surface_witness_distance(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &surface,
-            Point3::new(0.3, 0.4, 0.),
-        )
-        .expect("witness evaluation accepts the fixture")
-        .expect("witness distance for a point on the surface");
-        assert!(residual <= super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE);
-    }
-
-    #[test]
     fn population_scope_retains_and_rescopes_weighted_pcurve_ids() {
         assert!(super::is_standard_population_owned_id(
             "catia:standard:coedge#1:0:0"
@@ -6845,5 +6743,7 @@ mod circle_axis_tests {
 
 #[cfg(test)]
 mod numerical_range_tests;
+#[cfg(test)]
+mod surface_point_tests;
 
 use cadmpeg_ir::schema::EntitySchema;

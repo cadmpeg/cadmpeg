@@ -1166,7 +1166,7 @@ fn a_cut_acts_on_the_members_of_its_body_group() {
     assert_eq!(names(&targets(&stated)), [141]);
 }
 
-/// A join of a solid with the empty state makes a new body.
+/// A join with the empty state makes a new body.
 #[test]
 fn the_first_join_makes_a_new_body() {
     let join = Form {
@@ -1802,6 +1802,7 @@ mod direction_to_target;
 mod opaque_walls;
 mod plane_targets;
 mod side_controls;
+mod spatial_profile;
 mod symmetric_measure;
 mod tapered_through_all;
 mod target_place;

@@ -25,7 +25,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameValue, InputReference,
+    Construction, ConstructionInput, FrameValue, InputReference, ScalarDimension,
 };
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -33,26 +33,24 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId, SpatialSketchId};
+use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    Derivation, DerivationMode, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
+    Derivation, DerivationMode, EntityDefinition, EntityForm, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial,
     SpatialSketch,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
-};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+use cadmpeg_ir::design::stated_relation::{StatedRelation, Statement};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::ids::{Identity, IdentityKeyTail, ProductDefinitionId};
+use cadmpeg_ir::ids::{IdentityKeyTail, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use self::points::Points;
-use self::relations::{Measure, Value};
 use super::timeline;
 use crate::design::constraints::scalar_close;
 use crate::design::features::Feature as Stored;
@@ -895,60 +893,35 @@ fn restate(
         });
     }
     derived.charge(&record.id.to_string(), losses);
-    for constraint in &held.constraints {
-        points.locate(scope.ctx, &relations::operands(&constraint.definition).1)?;
+    let stated = held
+        .constraints
+        .iter()
+        .map(|constraint| relations::stated(&constraint.definition))
+        .collect::<Vec<_>>();
+    for (_, stated) in &stated {
+        points.locate(scope.ctx, &stated.places())?;
     }
     out.entities.extend(points.minted(&record.id));
-    let reserved: HashSet<_> = held.constraints.iter().map(|c| &c.id).collect();
-    for constraint in &held.constraints {
+    for (constraint, (name, stated)) in held.constraints.iter().zip(&stated) {
         if layouts.consumed(&constraint.id) {
             continue;
         }
-        if let Some(pairs) = relations::coincidences(&constraint.definition, &points) {
-            if pairs.is_empty() {
-                losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
-                    "sketch relation {} names one point for all operands; the point states the coincidence",
-                    constraint.id
-                )));
-                continue;
-            }
-            let ids = (1..pairs.len())
-                .map(|index| {
-                    SketchConstraintId::from(Identity::from(constraint.id.clone()).with_key_tail(
-                        &IdentityKeyTail::percent_encode(&format!("/coincident/{index}")),
-                    ))
-                })
-                .collect::<Vec<_>>();
-            if !ids.iter().any(|id| reserved.contains(id)) {
-                let ids = std::iter::once(constraint.id.clone()).chain(ids);
-                out.constraints
-                    .extend(ids.zip(pairs).map(|(id, relation)| SketchConstraint {
-                        id,
-                        sketch: record.id.clone(),
-                        relation,
-                        name: None,
-                        active: None,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
-                        native_ref: constraint.native_ref.clone().and_then(native_record_id),
-                    }));
-                continue;
-            }
-        }
-        let (relation, unbound) = relation(constraint, owner, scope, &points, &anchor, out);
-        if let SketchRelation::Coincident {
-            a: Operand::Entity(a),
-            b: Operand::Entity(b),
-        } = &relation
-        {
-            if a == b {
-                losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
-                    "sketch relation {} names the point entity {a} for both operands; the point states the coincidence, and the design holds no relation record for it",
-                    constraint.id
-                )));
-                continue;
-            }
-        }
+        let (statement, unbound) = relation(
+            constraint,
+            (name, stated),
+            owner,
+            scope,
+            &mut points,
+            &anchor,
+            out,
+        );
+        let Statement::Relations(relation, _) = &statement else {
+            losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
+                "sketch relation {} names one point for all operands; the point states the coincidence, and the design holds no relation record for it",
+                constraint.id
+            )));
+            continue;
+        };
         if matches!(relation, SketchRelation::Native { .. }) {
             losses.push(F3dLossCode::DesignSketchRelationNative.note(format!(
                 "sketch relation {} has no typed relation of its operands and value; it states its native kind",
@@ -961,45 +934,24 @@ fn restate(
                 constraint.id
             )));
         }
-        if points.unplaced(&relations::operands(&constraint.definition).1) {
+        if points.unplaced(&stated.places()) {
             losses.push(F3dLossCode::DesignSketchLocusUnplaced.note(format!(
                 "sketch relation {} names an end of a closed or unbounded curve, the center of a curve that has none, or a point whose minted id another entity holds; it states the curve",
                 constraint.id
             )));
         }
-        let companion = relations::offset_companion(&constraint.definition, &relation)
-            .map(|relation| ("/opposite-offset", relation))
-            .or_else(|| {
-                matches!(relation, SketchRelation::Radial { .. })
-                    .then(|| relations::companion(&constraint.definition, &points))
-                    .flatten()
-                    .map(|relation| ("/equal", relation))
-            });
-        out.constraints.push(SketchConstraint {
-            id: constraint.id.clone(),
-            sketch: record.id.clone(),
-            relation,
-            name: None,
-            active: None,
-            native_options: relations::native_options(&constraint.definition),
-            source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone().and_then(native_record_id),
-        });
-        if let Some((tail, relation)) = companion {
-            out.constraints.push(SketchConstraint {
-                id: SketchConstraintId::from(
-                    Identity::from(constraint.id.clone())
-                        .with_key_tail(&IdentityKeyTail::percent_encode(tail)),
-                ),
-                sketch: record.id.clone(),
-                relation,
-                name: None,
-                active: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
-            });
-        }
+        out.constraints.extend(
+            statement.constraints(
+                constraint.id.clone(),
+                &record.id,
+                relations::native_options(&constraint.definition),
+                constraint
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
+            ),
+        );
     }
     out.records.push(Sketch {
         loops: Vec::new(),
@@ -1145,8 +1097,9 @@ pub(crate) fn restate_derivation_sources(
     *losses = updated;
 }
 
-/// The relation that states `constraint` of the sketch of `owner`, and
-/// whether it is a dimension that binds no design parameter of the scope.
+/// The statement of `constraint` of the sketch of `owner`, which `stated`
+/// reads with its name, and whether it is a dimension that binds no design
+/// parameter of the scope.
 /// A native relation that names a parameter measures the quantity of that
 /// design parameter, else of the value its parameter record stores. A
 /// reference dimension whose parameter is no design parameter of the scope
@@ -1155,16 +1108,14 @@ pub(crate) fn restate_derivation_sources(
 /// an operand that names no entity in a selection anchored at `at`.
 fn relation(
     constraint: &sketches::SketchConstraint,
+    (name, stated): (&str, &StatedRelation<'_, Planar>),
     owner: &FeatureId,
     scope: &Scope<'_>,
-    points: &Points<'_>,
+    points: &mut Points<'_>,
     at: &Anchor,
     out: &mut Sketches,
-) -> (SketchRelation<Planar>, bool) {
+) -> (Statement<Planar>, bool) {
     let kind = &constraint.definition;
-    if let Some(relation) = relations::geometric(kind, points) {
-        return (relation, false);
-    }
     let bind = |parameter: &ParameterId, of: ValueKind, value: f64| {
         scope
             .parameters
@@ -1181,11 +1132,12 @@ fn relation(
             scalar_close(stored, -value).then_some(true)
         }
     };
-    if let Some(pattern) = relations::pattern(kind, points, &bind) {
-        return pattern;
+    if let Some((pattern, unbound)) = relations::pattern(kind, points, &bind) {
+        return (Statement::Relations(pattern, Vec::new()), unbound);
     }
-    let measure = relations::measure(kind, |parameter| {
-        scope
+    let parameter = relations::parameter(kind);
+    let quantity = parameter.and_then(|parameter| match kind {
+        sketches::SketchConstraintDefinition::Native { .. } => scope
             .parameters
             .iter()
             .find(|candidate| &candidate.id == parameter)
@@ -1193,36 +1145,35 @@ fn relation(
                 Some(ValueKind::Quantity(quantity)) => Some(quantity),
                 _ => None,
             })
-            .or_else(|| scope.records.stored_quantity(parameter))
+            .or_else(|| scope.records.stored_quantity(parameter)),
+        _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
-    let (parameter, quantity) = match measure {
-        Measure::Nothing => return (relations::native(kind, Vec::new(), points, at), false),
-        Measure::Unread => return (relations::native(kind, Vec::new(), points, at), true),
-        Measure::Parameter(parameter, quantity) => (parameter, quantity),
-    };
+    let mut bound = parameter.is_none();
     let reference = constraint.driving == Some(false);
-    let bound = scope.parameters.iter().any(|candidate| {
-        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
-    }) || out.parameters.iter().any(|minted| &minted.id == parameter)
-        || (reference && mint(parameter, quantity, owner, scope, out));
-    let value = if bound {
-        Some(Value::Parameter(parameter.clone()))
-    } else if reference {
-        None
-    } else {
-        scope
-            .records
-            .stored_value(parameter, quantity)
-            .map(Value::Stored)
-    };
-    let relation = value
-        .as_ref()
-        .and_then(|value| relations::dimension(kind, value, points))
+    let value = parameter.zip(quantity).and_then(|(parameter, quantity)| {
+        bound = scope.parameters.iter().any(|candidate| {
+            &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
+        }) || out.parameters.iter().any(|minted| &minted.id == parameter)
+            || (reference && mint(parameter, quantity, owner, scope, out));
+        if bound {
+            ScalarDimension::bound(parameter.clone(), quantity)
+        } else if reference {
+            None
+        } else {
+            let stored = scope.records.stored_value(parameter, quantity)?;
+            ScalarDimension::literal(stored, quantity)
+        }
+    });
+    let statement = stated
+        .typed(points, value.as_ref(), reference)
+        .or_else(|| relations::compound(kind, value.as_ref(), points))
         .unwrap_or_else(|| {
-            let value = value.and_then(|value| value.scalar(quantity));
-            relations::native(kind, value.into_iter().collect(), points, at)
+            let stored = relations::stored(kind, points, at);
+            let values = value.into_iter().collect();
+            let kind = relations::qualified(name);
+            Statement::Relations(stated.native(kind, stored, points, values), Vec::new())
         });
-    (relation, !bound)
+    (statement, !bound)
 }
 
 /// Mint the `Driven` parameter `parameter` of `quantity` for a reference
@@ -1255,28 +1206,19 @@ fn mint(
                 .chain(&out.parameters)
                 .all(|known| known.name.as_ref() != Some(name))
         });
+    let value = scope.records.stored_value(parameter, quantity);
     out.parameters.push(DesignParameter {
-        id: parameter.clone(),
-        scope: scope.definition.clone(),
-        owner: Some(ParameterOwner::Feature(owner.clone())),
-        position: None,
         name,
-        kind: Some(ValueKind::Quantity(quantity)),
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: scope
-            .records
-            .stored_value(parameter, quantity)
-            .map(ParameterValue::Number),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: stored
             .map(|stored| stored.record.clone())
             .and_then(native_record_id),
+        ..DesignParameter::driven(
+            parameter.clone(),
+            scope.definition.clone(),
+            owner.clone(),
+            quantity,
+            value,
+        )
     });
     true
 }

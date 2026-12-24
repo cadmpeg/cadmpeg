@@ -61,7 +61,6 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
 }
 
 fn agrees(envelope: &Envelope, frame: PositionalCylinderFrame) -> Option<()> {
-    let origin = frame.frame().origin();
     let axis = frame.frame().axis();
     let u = frame.frame().ref_direction();
     let v = <[f64; 3]>::from(
@@ -72,30 +71,21 @@ fn agrees(envelope: &Envelope, frame: PositionalCylinderFrame) -> Option<()> {
         .chain(axis)
         .all(|value| matches!(value, -1.0 | 0.0 | 1.0))
         .then_some(())?;
-    let radius = frame.radius().get();
-    let scale = origin
+    let scale = frame
+        .frame()
+        .origin()
         .into_iter()
         .chain(envelope.corners.into_iter().flatten())
-        .chain([radius])
+        .chain([frame.radius().get()])
         .map(f64::abs)
         .fold(1.0, f64::max);
-    for coordinate in 0..3 {
-        let mut minimum = f64::INFINITY;
-        let mut maximum = f64::NEG_INFINITY;
-        for angle in envelope.angular {
-            for height in envelope.axial {
-                let value = origin[coordinate]
-                    + radius * (u[coordinate] * angle.cos() + v[coordinate] * angle.sin())
-                    + axis[coordinate] * height;
-                minimum = minimum.min(value);
-                maximum = maximum.max(value);
-            }
-        }
+    let patch = frame.patch_box([envelope.angular, envelope.axial]);
+    for (coordinate, computed) in patch.into_iter().enumerate() {
         let stored = [
             envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
             envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),
         ];
-        ([minimum, maximum]
+        (computed
             .into_iter()
             .zip(stored)
             .all(|(a, b)| a.is_finite() && (a - b).abs() <= EPS_SURFACE_AGREEMENT * scale))

@@ -198,6 +198,16 @@ fn pattern(
             == SldprtLossCode::DesignOperandUnread.kind()
             && note.message.contains("the seeds of a pattern")));
     }
+    let unsided = matches!(&pattern.layout, PatternLayout::Linear(layout)
+        if [Some(&layout.first), layout.second.as_ref()].into_iter().flatten().any(|run|
+            run.direction.resolved.is_some() && run.run.sides.is_none()));
+    assert_eq!(
+        super::noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_some_and(|note| {
+            note.message
+                .contains("the sense of a direction of a linear pattern")
+        }),
+        unsided
+    );
     let noted = |code: SldprtLossCode| {
         typed
             .operations

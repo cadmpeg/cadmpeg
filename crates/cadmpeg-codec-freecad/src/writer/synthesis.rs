@@ -6,10 +6,9 @@ use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    stale_current_geometry, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    lowering::lowering_report, stale_current_geometry, ArenaCoverage, ArenaDisposition,
+    ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
-use cadmpeg_ir::report::export::{FeatureLowering, LoweringOutcome, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -20,6 +19,15 @@ pub(super) fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
     losses.push(
         FreecadLossCode::WriterRecordOmitted.note(format!("FCStd export omits {id}: {reason}")),
     );
+}
+
+/// Notes each text of `builder` that the document holds without its control
+/// characters.
+pub(super) fn note_shortened_texts(losses: &mut Vec<LossNote>, builder: &FcstdDocumentBuilder) {
+    for (object, property) in builder.shortened_texts() {
+        let id = format!("control characters in {object}.{property}");
+        dropped(losses, &id, "XML has no form for them");
+    }
 }
 
 pub(super) fn value(
@@ -147,6 +155,15 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     synthesize(input).map(|written| written.body)
 }
 
+/// Writes a document of which `FreeCAD` can hold each body.
+pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    let written = synthesize(input)?;
+    match written.first_refused {
+        Some(refused) => Err(CodecError::NotImplemented(refused)),
+        None => Ok(written.body),
+    }
+}
+
 /// Writes the evaluated bodies of a design whose history has no `FreeCAD`
 /// form for `reason`, and reports the history as lost. A document with no
 /// body that `FreeCAD` can hold keeps the refusal of its history.
@@ -172,17 +189,9 @@ pub(super) fn plan_without_history(
     losses.extend(stale_current_geometry(ir, "FCStd"));
     losses.append(&mut body.losses);
     body.losses = losses;
-    body.lowering = (!ir.design.features.is_empty()).then(|| LoweringReport {
-        features: ir
-            .design
-            .features
-            .iter()
-            .map(|feature| {
-                FeatureLowering::for_feature(feature, LoweringOutcome::Omitted, Vec::new())
-            })
-            .collect(),
-        freeze_boundaries: Vec::new(),
-    });
+    if !ir.design.features.is_empty() {
+        body.lowering = Some(lowering_report(ir, [], [])?);
+    }
     Ok(body)
 }
 
@@ -385,6 +394,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     }
     coverage.product_definitions = ArenaDisposition::Reported;
     coverage.occurrences = ArenaDisposition::Reported;
+    note_shortened_texts(&mut losses, &builder);
     let mut body = ExportBody::synthesized(
         builder.archive_bytes()?,
         ir,
