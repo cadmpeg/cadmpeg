@@ -2784,7 +2784,7 @@ mod tests {
                     &mut bytes.clone(),
                     &records[0],
                     edit,
-                    super::CacheTarget::First,
+                    super::CacheTarget::Solved,
                 )
                 .map_err(|error| error.to_string())
         };
