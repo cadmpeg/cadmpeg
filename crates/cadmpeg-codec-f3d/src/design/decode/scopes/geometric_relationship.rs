@@ -154,9 +154,10 @@ impl<'a> Reader<'a, '_> {
     }
 
     /// The operation table that an operand locator names, and the pose that the
-    /// locator stores.
+    /// locator stores. A locator has no paired header: its typed path record
+    /// follows it.
     fn locator(&self, index: u32) -> Option<(u32, Option<Pose>)> {
-        let bytes = self.frame(index)?;
+        let bytes = self.open_frame(index)?;
         if !self.has_type(index, LOCATOR_TYPE, 5) {
             return None;
         }
@@ -350,15 +351,17 @@ impl<'a> Reader<'a, '_> {
         ))
     }
 
-    /// The pose that an operation table stores for `scope_index`.
+    /// The pose that `scope_index` moves the occurrence of an operation table to.
     fn pose(&self, table: u32, scope_index: u32) -> Option<Pose> {
         if let Some(history) = self.history(table) {
             let mut own = history
                 .entries
                 .iter()
-                .filter(|entry| entry.operation_record_index == u64::from(scope_index));
-            let entry = own.next()?;
-            return (own.next().is_none() && !entry.removed()).then_some(entry.matrix);
+                .enumerate()
+                .filter(|(_, entry)| entry.operation_record_index == u64::from(scope_index));
+            let (at, entry) = own.next()?;
+            return (own.next().is_none() && !entry.removed() && !repeats_pose(&history, at))
+                .then_some(entry.matrix);
         }
         let bytes = self.open_frame(table)?;
         let mut found = None;
@@ -378,15 +381,15 @@ impl<'a> Reader<'a, '_> {
         found
     }
 
-    /// Whether the entries of `table` are read and none of them is of
-    /// `scope_index`.
+    /// Whether the entries of `table` are read and none of them moves its
+    /// occurrence for `scope_index`.
     fn keeps_pose(&self, table: u32, scope_index: u32) -> bool {
         self.history(table).is_some_and(|history| {
             !history.entries.is_empty()
-                && history
-                    .entries
-                    .iter()
-                    .all(|entry| entry.operation_record_index != u64::from(scope_index))
+                && history.entries.iter().enumerate().all(|(at, entry)| {
+                    entry.operation_record_index != u64::from(scope_index)
+                        || repeats_pose(&history, at)
+                })
         })
     }
 
@@ -416,6 +419,18 @@ fn same_pose(left: &Pose, right: &Pose) -> bool {
     })
 }
 
+/// The pose that `history` gives its occurrence before the entry `at`.
+fn pose_before(history: &PoseHistory, at: usize) -> Pose {
+    at.checked_sub(1)
+        .map_or(IDENTITY_ROWS, |before| history.entries[before].matrix)
+}
+
+/// Whether the entry `at` of `history` states the pose before it again.
+fn repeats_pose(history: &PoseHistory, at: usize) -> bool {
+    let entry = &history.entries[at];
+    !entry.removed() && same_pose(&pose_before(history, at), &entry.matrix)
+}
+
 /// The poses that `history` gives an operand before the scope `scope_index`:
 /// that of the entry before the entry of the scope, or that of every entry
 /// where the scope has none.
@@ -425,8 +440,7 @@ fn poses_before(history: &PoseHistory, scope_index: u32) -> Vec<Pose> {
         .iter()
         .position(|entry| entry.operation_record_index == u64::from(scope_index));
     match own {
-        Some(0) => vec![IDENTITY_ROWS],
-        Some(at) => vec![history.entries[at - 1].matrix],
+        Some(at) => vec![pose_before(history, at)],
         None => history.entries.iter().map(|entry| entry.matrix).collect(),
     }
 }

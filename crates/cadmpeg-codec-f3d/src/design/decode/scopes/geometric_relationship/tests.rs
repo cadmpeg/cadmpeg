@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::layout::{
+    assembly_wide_operand_path_identity_locator as identity_locator,
+    assembly_wide_operand_path_locator as locator_prefix,
+};
 use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
@@ -12,11 +16,16 @@ const TABLE_B: u32 = 202;
 const COMPONENT: u32 = 203;
 const TIMESTAMP: u32 = 204;
 const LOCATOR_A: u32 = 205;
-const LOCATOR_B: u32 = 206;
+const LOCATOR_B: u32 = 208;
 const TRAILER: u32 = 900;
 const FIRST_CONSTRAINT: u32 = 300;
-/// Records that one constraint adds, with its eight locators.
-const CONSTRAINT_STRIDE: u32 = 20;
+/// Records that one constraint can add, with its eight locators.
+const CONSTRAINT_STRIDE: u32 = 40;
+/// Records of one locator: the locator, its typed path, and the wrapper of the
+/// path.
+const LOCATOR_RECORDS: u32 = 3;
+const PATH_TYPE: &str = "96CBEA21-17E0-4BCB-BA77-04EA87B47934";
+const WRAPPER_TYPE: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 /// Agreement of two points computed from the same pose chain.
 const EPS_SAME_POINT: f64 = 1e-12;
 const ASSET_A: u8 = 0x41;
@@ -60,12 +69,16 @@ struct Displaced {
     /// The pose that the scope gives it: a translation along X, or the
     /// identity marker for zero. The scope moves neither operand without one.
     solved: Option<f64>,
+    /// Whether the table of the first operand states its pose again for the
+    /// scope.
+    repeated: bool,
 }
 
 const DISPLACED: Displaced = Displaced {
     stored: 5.0,
     flag: 0,
     solved: Some(2.0),
+    repeated: false,
 };
 /// The operation that creates each occurrence.
 const CREATION: u32 = 90;
@@ -148,6 +161,46 @@ impl Stream {
         self.header(index, *b"301");
         self.bytes.extend_from_slice(&body[11..]);
         self.types.insert(u64::from(index), (guid, version));
+    }
+
+    /// A locator that names `table` and ends in `word`, with the pose of
+    /// `displaced`. Its typed path and the wrapper of the path follow it.
+    fn locator(&mut self, index: u32, table: u32, displaced: Option<Displaced>, word: u32) {
+        let (length, backlink, wrapper, last) = if displaced.is_some() {
+            (
+                posed_locator::LEN,
+                posed_locator::SCOPE_BACKLINK,
+                posed_locator::WRAPPER_REFERENCE,
+                posed_locator::DISCRIMINATOR,
+            )
+        } else {
+            (
+                locator::LEN,
+                identity_locator::SCOPE_BACKLINK,
+                identity_locator::WRAPPER_REFERENCE,
+                identity_locator::DISCRIMINATOR,
+            )
+        };
+        self.open(index, (LOCATOR_TYPE, 5), length, |bytes| {
+            bytes[locator_prefix::PREFIX_WORD..][..4].copy_from_slice(&3_u32.to_le_bytes());
+            put_reference(bytes, locator::OPERATION_TABLE, table);
+            bytes[locator::IDENTITY_FLAG] = displaced.map_or(1, |displaced| displaced.flag);
+            if let Some(displaced) = displaced {
+                put_reals(
+                    bytes,
+                    posed_locator::TRANSFORM,
+                    &translation(displaced.stored),
+                );
+            }
+            put_reference(bytes, backlink, SCOPE);
+            put_reference(bytes, wrapper, index + 2);
+            bytes[last..][..4].copy_from_slice(&word.to_le_bytes());
+        });
+        self.open(index + 1, (PATH_TYPE, 4), 425, |bytes| bytes[21] = 1);
+        self.open(index + 2, (WRAPPER_TYPE, 1), 37, |bytes| {
+            bytes[22] = 1;
+            put_reference(bytes, 26, index + 1);
+        });
     }
 }
 
@@ -252,8 +305,8 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
     let [relation, owner, group_a, group_b, selection_ga, selection_gb] =
         [0, 1, 2, 3, 4, 5].map(|lane| base + lane);
     let [point_a, point_b, selection_pa, selection_pb] = [6, 7, 8, 9].map(|lane| base + lane);
-    let group_locators = [10, 11, 12, 13].map(|lane| base + lane);
-    let point_locators = [14, 15, 16, 17].map(|lane| base + lane);
+    let group_locators = [0, 1, 2, 3].map(|lane| base + 10 + lane * LOCATOR_RECORDS);
+    let point_locators = [4, 5, 6, 7].map(|lane| base + 10 + lane * LOCATOR_RECORDS);
     stream.closed(owner, (OWNER_TYPE, 0), 104, |_| {});
     for (lane, locator_index) in group_locators.into_iter().chain(point_locators).enumerate() {
         let table = if lane % 2 == 0 {
@@ -264,18 +317,7 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
             TABLE_B
         };
         let displaced = variant.displaced.filter(|_| table == TABLE_B);
-        let length = displaced.map_or(locator::LEN, |_| posed_locator::LEN);
-        stream.closed(locator_index, (LOCATOR_TYPE, 5), length, |bytes| {
-            put_reference(bytes, locator::OPERATION_TABLE, table);
-            bytes[locator::IDENTITY_FLAG] = displaced.map_or(1, |displaced| displaced.flag);
-            if let Some(displaced) = displaced {
-                put_reals(
-                    bytes,
-                    posed_locator::TRANSFORM,
-                    &translation(displaced.stored),
-                );
-            }
-        });
+        stream.locator(locator_index, table, displaced, 0);
     }
     for (selection_index, asset) in [
         (selection_ga, ASSET_A),
@@ -386,14 +428,13 @@ fn build(variant: Variant) -> Built {
     stream.closed(COMPONENT, (COMPONENT_TYPE, 7), 20, |_| {});
     stream.closed(TIMESTAMP, (TIMESTAMP_TYPE, 1), 20, |_| {});
     for (locator_index, table) in [(LOCATOR_A, TABLE_A), (LOCATOR_B, TABLE_B)] {
-        stream.closed(locator_index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
-            put_reference(bytes, locator::OPERATION_TABLE, table);
-            bytes[locator::IDENTITY_FLAG] = 1;
-        });
+        stream.locator(locator_index, table, None, 2);
     }
     stream.open(ROOT_TABLE, (TABLE_TYPE, 4), 60, |_| {});
     if let Some(displaced) = variant.displaced {
-        let first = numbered_table(1, &[(CREATION, 0.0)]);
+        let mut entries = vec![(CREATION, 0.0)];
+        entries.extend(displaced.repeated.then_some((SCOPE, 0.0)));
+        let first = numbered_table(1, &entries);
         let mut entries = vec![(CREATION, DISPLACED.stored)];
         entries.extend(displaced.solved.map(|shift| (SCOPE, shift)));
         let second = numbered_table(2, &entries);
@@ -576,6 +617,31 @@ fn a_scope_moves_an_operand_to_the_identity_pose_or_moves_neither_operand() {
     })
     .unwrap();
     assert_eq!(unmoved.moved_operand(), None);
+    assert!(unmoved
+        .operands
+        .iter()
+        .all(|operand| operand.pose.is_none()));
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+/// An entry that states the pose before it again moves nothing.
+#[test]
+fn a_repeated_pose_in_an_operation_table_is_no_move() {
+    let (moved, losses) = read_displaced(Displaced {
+        repeated: true,
+        ..DISPLACED
+    })
+    .unwrap();
+    assert_eq!(moved.moved_operand(), Some(1));
+    assert!(moved.operands[0].pose.is_none());
+    assert!(losses.is_empty(), "{losses:?}");
+
+    let (unmoved, losses) = read_displaced(Displaced {
+        solved: Some(DISPLACED.stored),
+        repeated: true,
+        ..DISPLACED
+    })
+    .unwrap();
     assert!(unmoved
         .operands
         .iter()

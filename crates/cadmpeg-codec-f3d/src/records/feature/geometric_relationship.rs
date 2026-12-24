@@ -74,9 +74,9 @@ pub(crate) struct DesignGeometricOperand {
     /// where the table names no known occurrence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) occurrence_path: Vec<u32>,
-    /// The pose that the table stores for this scope: row-major, with the
-    /// translation in centimetres. Only the moved operand stores one; neither
-    /// does where the scope moves no operand.
+    /// The pose that the scope moves the operand to: row-major, with the
+    /// translation in centimetres. Only the moved operand has one; neither
+    /// operand does where the scope moves none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
