@@ -497,12 +497,13 @@ fn is_derive_document(definition: &ProductDefinition) -> bool {
 /// document at that version, first one that the decode read (`cadir-v11.md`
 /// §8.1), and remove the definition of the derive. A loss names that
 /// definition with the others at the version, or the document that keeps its own
-/// definition, which a member of an `archive` can hold.
+/// definition, which a member of an `archive` can hold. Returns the removed
+/// definitions.
 pub(crate) fn unite(
     ir: &mut CadIr,
     archive: bool,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<ProductDefinitionId>, CodecError> {
     let definitions = &mut ir.model.product_definitions;
     let mut held = definitions
         .iter()
@@ -550,7 +551,7 @@ pub(crate) fn unite(
                     ""
                 };
                 format!(
-                    "no other definition is read as the derive source `{name}`, and {} states it as an external document{member}. The decoder does not compare the DERIVED rows of the reference table",
+                    "no other definition is read as the derive source `{name}`, and {} states it as an external document{member}. The decoder does not compare the derived references that no other derive links",
                     definition.id
                 )
             }
@@ -561,7 +562,7 @@ pub(crate) fn unite(
         }
     }
     if united.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     definitions.retain(|definition| !united.contains_key(&definition.id));
     let name = |document: &mut DefinitionRef| {
@@ -588,7 +589,7 @@ pub(crate) fn unite(
             *members = Members::new(picks).map_err(CodecError::malformed)?;
         }
     }
-    Ok(())
+    Ok(united.into_keys().collect())
 }
 
 /// The definitions of [`define`] whose document identity is the lineage that

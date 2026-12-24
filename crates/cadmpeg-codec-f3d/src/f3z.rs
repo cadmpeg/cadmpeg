@@ -67,7 +67,7 @@ pub(crate) fn decode_input_with<'a>(
     drop(design);
     let mut decoded =
         crate::decode::finish_standalone(ctx, token, root.window(), prepared, full_native)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     drop(scan_arena);
     Ok(decoded)
 }
@@ -86,8 +86,35 @@ pub(crate) fn decode_scanned(
     }
     let followed = derives::single::resolve(ctx, scan)?;
     let mut decoded = crate::decode::decode_scanned_single(ctx, token, scan)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     Ok(decoded)
+}
+
+/// Links the derives of the single document `decoded` to the definitions of
+/// their source documents. The two forms of a derive record give one document
+/// at one version one definition.
+fn link_derives(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    followed: &derives::Followed,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    derives::single::apply(ctx, token, followed, decoded)?;
+    let removed = crate::design_v11::derived_context::unite(
+        &mut decoded.ir,
+        false,
+        &mut decoded.body.losses,
+    )?;
+    if !removed.is_empty() {
+        let removed = removed
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let annotations = &mut decoded.source_fidelity.annotations;
+        annotations.retain_entities(|id| !removed.contains(id));
+        decoded.ir.finalize();
+    }
+    Ok(())
 }
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {

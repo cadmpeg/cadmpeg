@@ -662,7 +662,7 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             ""
         };
         F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "no other definition is read as the derive source `Source v17`, and {own} states it as an external document{tail}. The decoder does not compare the DERIVED rows of the reference table (DR-4509)."
+            "no other definition is read as the derive source `Source v17`, and {own} states it as an external document{tail}. The decoder does not compare the derived references that no other derive links (DR-4509)."
         ))
     };
     let by_version = |id: &ProductDefinitionId| {

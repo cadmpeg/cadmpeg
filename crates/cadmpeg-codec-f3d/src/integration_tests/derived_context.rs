@@ -2,10 +2,11 @@
 //! A `DerivedContext` record as a timeline item, from its stream bytes to the
 //! linked feature.
 
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 
 use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
@@ -200,6 +201,110 @@ fn with_references(design: Vec<u8>, table: &str) -> Vec<u8> {
     zip.start_file("RedirectionsStream.dat", stored).unwrap();
     zip.write_all(table.as_bytes()).unwrap();
     zip.finish().unwrap().into_inner()
+}
+
+/// `design` with the Design stream of `other`, and its blob under another name,
+/// as the second ones.
+fn with_design_stream(design: Vec<u8>, other: &[u8]) -> Vec<u8> {
+    let mut source = zip::ZipArchive::new(Cursor::new(other)).unwrap();
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(design)).unwrap();
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let utf16 = |text: &str| {
+        text.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let (first, second) = (utf16("synthetic"), utf16("secondary"));
+    for (from, to) in [
+        (
+            "Design1/BulkStream.dat",
+            "FusionDesignSegmentType2/BulkStream.dat",
+        ),
+        (
+            "Design1/MetaStream.dat",
+            "FusionDesignSegmentType2/MetaStream.dat",
+        ),
+        (
+            "Breps.BlobParts/BREP.synthetic.smbh",
+            "Breps.BlobParts/BREP.secondary.smbh",
+        ),
+    ] {
+        let mut content = Vec::new();
+        let mut entry = source
+            .by_name(&format!("FusionAssetName[Active]/{from}"))
+            .unwrap();
+        entry.read_to_end(&mut content).unwrap();
+        while let Some(at) = content.windows(first.len()).position(|text| text == first) {
+            content[at..at + second.len()].copy_from_slice(&second);
+        }
+        zip.start_file(format!("FusionAssetName[Active]/{to}"), stored)
+            .unwrap();
+        zip.write_all(&content).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// One Design stream stores an `ExternalDerived` record and the other one two
+/// `DerivedContext` records with the version URN of the reference of the first
+/// one, or with another version.
+#[test]
+fn the_two_derive_records_of_one_source_version_link_one_external_document() {
+    let everything = DecodeDemand::everything();
+    for (version, shared) in [(7, true), (8, false)] {
+        let version = format!("urn:adsk.wipprod:fs.file:vf.Source?version={version}");
+        let older = design_of_names(&[NAME, "Renamed v17"], GUID, Some(&version));
+        let bytes = with_design_stream(super::external_derive::body_derive(), &older);
+        for demand in [everything, everything.with_native(NativeDemand::None)] {
+            let result = decode(&bytes, demand);
+            let ir = result.ir();
+            let external = ir
+                .model
+                .product_definitions
+                .iter()
+                .filter(|row| matches!(row.storage, Storage::External(_)))
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>();
+            let bracket = crate::xref::document_definition_id("Bracket.f3d");
+            assert!(external.contains(&bracket.as_str()));
+            assert_eq!(external.len(), if shared { 1 } else { 2 });
+            let linked = ir
+                .design
+                .features
+                .iter()
+                .filter_map(|feature| match &feature.definition.operation {
+                    FeatureOperation::Stored {
+                        origin: StoredOrigin::Linked(link),
+                        ..
+                    } => Some(link),
+                    _ => None,
+                })
+                .map(
+                    |link| match link.source.as_ref().map(|source| &source.picks) {
+                        Some(Picks::Named(picks)) => match &picks.as_slice()[0].context {
+                            Some(PickContext::Definition(document)) => document,
+                            context => panic!("a pick in a document: {context:?}"),
+                        },
+                        _ => link.document.as_ref().expect("a document"),
+                    },
+                )
+                .filter(|document| document.definition == bracket)
+                .count();
+            assert_eq!(linked, if shared { 3 } else { 1 });
+            let (_, others) = assumed(&result);
+            let united = format!(
+                "the derive links {bracket} as the source `{NAME}` by its stored version URN alone (DR-4509)."
+            );
+            assert_eq!(others.contains(&united.as_str()), shared);
+            assert_eq!(
+                others.iter().any(|loss| loss.starts_with("no other")),
+                !shared
+            );
+            let annotations = &result.source_fidelity().annotations;
+            let marked = annotations.exactness().keys().map(|key| key.owner());
+            let marked = marked.filter(|id| id.contains("derive:document#"));
+            assert_eq!(marked.count(), usize::from(!shared));
+        }
+    }
 }
 
 /// The definition that a design references at the version keeps its own name.

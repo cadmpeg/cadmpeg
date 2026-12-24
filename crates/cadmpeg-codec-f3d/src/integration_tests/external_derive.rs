@@ -60,6 +60,12 @@ fn design(elements: &[(u64, &str)], referenced: &str) -> Vec<u8> {
     )
 }
 
+/// A design that derives one body of the document `Bracket.f3d`, whose
+/// reference names the version 7 of the cloud file `Source`.
+pub(super) fn body_derive() -> Vec<u8> {
+    design(&[(275, BODY_TYPE)], ASSET)
+}
+
 /// `bytes` with the reference extension `extension` in its manifest.
 fn with_references(bytes: &[u8], extension: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
