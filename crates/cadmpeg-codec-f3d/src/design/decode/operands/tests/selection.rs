@@ -995,6 +995,7 @@ fn sketch_profile_region_selection_derives_companion_after_header_shaped_member(
 }
 
 mod counted_frames;
+mod short_members;
 
 /// A loop of curves `ids` followed by its exterior byte.
 fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {

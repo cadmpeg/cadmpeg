@@ -169,3 +169,36 @@ fn sketch_scope_requires_the_placement_type_version_and_stream() {
         assert!(!linked(&changed, &scope), "mutation {mutation}");
     }
 }
+
+#[test]
+fn the_members_of_a_linked_region_selection_have_a_size_of_their_kind() {
+    use crate::design::decode::operands::sketch_profiles::bind_sketch_profiles;
+    use crate::test_support::multiple_profiles::{
+        fixture_with_nested_records, kind_zero_selection,
+    };
+
+    for member_len in [32, 40] {
+        let (archive, mut scope, headers, entities) =
+            fixture_with_nested_records(1, None, &|bytes, record| {
+                kind_zero_selection(bytes, record, member_len);
+            });
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            bind_sketch_profiles(
+                scan,
+                std::slice::from_mut(&mut scope),
+                &headers,
+                &entities,
+                &mut Vec::new(),
+            )
+            .unwrap()
+        });
+        let profile = scope.extrude_profile().unwrap();
+        let mut selection = profile.region_selection.clone().unwrap();
+        assert!(super::profile_region_link(&scope, profile, &selection));
+        selection.regions[0].members[0].kind = 2;
+        assert_eq!(
+            super::profile_region_link(&scope, profile, &selection),
+            member_len == 40
+        );
+    }
+}

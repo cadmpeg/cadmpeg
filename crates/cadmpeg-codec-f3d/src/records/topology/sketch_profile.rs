@@ -551,7 +551,7 @@ struct DesignSketchProfileRegionMemberWire {
     curve_primary_id_offset: u64,
     /// The member words from offset 8 in source order: a zero word, the
     /// secondary curve identity, a zero word, three incidence values, and two
-    /// zero words.
+    /// zero words. A short member does not store the two last words.
     incidence_words: [u32; 8],
     /// Byte offset of the first incidence word.
     incidence_words_offset: u64,
@@ -561,8 +561,24 @@ struct DesignSketchProfileRegionMemberWire {
 const ASSUMED_MEMBER_KIND: u32 = 0;
 
 /// Native member-kind word admitted on a profile-region curve member.
-pub(crate) fn valid_member_kind(kind: u32) -> bool {
+fn valid_member_kind(kind: u32) -> bool {
     matches!(kind, ASSUMED_MEMBER_KIND | 2 | 3)
+}
+
+/// The sizes of a profile-region curve member in bytes. All members of one
+/// selection have one size.
+pub(crate) const MEMBER_LENS: [usize; 2] = [
+    crate::layout::sketch_profile_region_member::LEN,
+    crate::layout::sketch_profile_short_region_member::LEN,
+];
+
+/// Whether a profile-region curve member of `len` bytes can have `kind`.
+pub(crate) fn valid_member_form(kind: u32, len: usize) -> bool {
+    if len == crate::layout::sketch_profile_short_region_member::LEN {
+        kind == ASSUMED_MEMBER_KIND
+    } else {
+        valid_member_kind(kind)
+    }
 }
 
 impl TryFrom<DesignSketchProfileRegionMemberWire> for DesignSketchProfileRegionMember {

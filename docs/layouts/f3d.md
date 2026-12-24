@@ -3876,6 +3876,21 @@ The member repeats within each selected region. Region and member counts and the
 | 20 | 12 | `incidence_words` | `u32[3]` | little | spec | three incidence values |
 | 32 | 8 | `zero_words_2` | `u32[2]` | little | spec | two zero u32 values |
 
+## `sketch_profile_short_region_member`
+
+Spec §3.1 · layout: byte offsets · size: 32 B
+
+The fields have the offsets of the 40-byte member. The kind is `0`.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 kind `0`, `2`, or `3` |
+| 4 | 4 | `curve_primary_id` | `u32` | little | spec | the nonzero u32 primary persistent Sketch-curve identity |
+| 8 | 4 | `zero_word_after_primary` | `u32` | little | spec | a zero u32 |
+| 12 | 4 | `curve_secondary_id` | `u32` | little | spec | the u32 secondary persistent Sketch-curve identity |
+| 16 | 4 | `zero_word_after_secondary` | `u32` | little | spec | a second zero u32 |
+| 20 | 12 | `incidence_words` | `u32[3]` | little | spec | three incidence values |
+
 ## `base_feature_class_377_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 363 B

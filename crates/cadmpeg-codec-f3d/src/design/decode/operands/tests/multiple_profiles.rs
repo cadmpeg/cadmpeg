@@ -157,20 +157,19 @@ fn profile_of_an_unregistered_sketch_remains_native_with_one_loss() {
 
 #[test]
 fn members_of_kind_zero_report_the_assumed_kind_where_the_operand_is_read() {
-    use crate::test_support::multiple_profiles::{fixture_with_nested_records, region_selection};
+    use crate::test_support::multiple_profiles::{
+        fixture_with_nested_records, kind_zero_selection,
+    };
 
-    for (count, code) in [
-        (1, "feature.profile-entry-kind-assumed"),
-        (2, "feature.extrude-profile-sketch-absent"),
+    for (count, member_len, code) in [
+        (1, 40, "feature.profile-entry-kind-assumed"),
+        (1, 32, "feature.profile-entry-kind-assumed"),
+        (2, 40, "feature.extrude-profile-sketch-absent"),
+        (2, 32, "feature.extrude-profile-sketch-absent"),
     ] {
         let (archive, mut scope, headers, mut entities) =
             fixture_with_nested_records(count, None, &|bytes, record| {
-                region_selection(bytes, record, &[(5, 0, true)], [0, 1, 1]);
-                // The member, its exterior byte, the count of the atomic
-                // regions and the companion header end the records.
-                let kind_at = bytes.len() - 11 - 4 - 1 - 40;
-                assert_eq!(bytes[kind_at], 3);
-                bytes[kind_at] = 0;
+                kind_zero_selection(bytes, record, member_len);
             });
         entities.retain(|entity| entity.entity_id.as_str() != "0_173");
         let losses = bound_losses(&archive, &mut scope, &headers, &entities);
