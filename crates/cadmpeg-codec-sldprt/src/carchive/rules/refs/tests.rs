@@ -368,3 +368,37 @@ fn hops_between_a_vertex_and_the_next_edge_belong_to_the_edge_that_holds_the_ver
     let (bytes, further, _) = vertex_then("moEdgeRef_c");
     assert_eq!(read(&bytes), Ok((further, 4)));
 }
+
+/// An edge reference can hold a vertex before its own hops. The counted hops of the vertex are
+/// not the edge's.
+#[test]
+fn an_edge_reference_leaves_out_the_hops_of_the_vertex_that_it_holds() {
+    let declare = crate::test_support::carchive::inline_declaration;
+    let words = |words: &[u32]| words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let hop = |local: u32| {
+        let own: Vec<u8> = words(&[7, 11, local]);
+        let class = [&declare("moSimpleSurfIdRep_c")[..], &[0, 0]].concat();
+        [&class[..], &declare("moFR_c"), &[0, 0], &own].concat()
+    };
+    let mut bytes = declare("moEdgeRef_c");
+    let head: Vec<u8> = words(&[1, 0, 2, 0x200, 7]);
+    bytes.extend(head);
+    bytes.extend(super::MARKER);
+    bytes.extend(declare("moVertexRef_c"));
+    bytes.extend([0xff; 8]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 26]);
+    bytes.extend(hop(1));
+    bytes.extend([0; 12]);
+    bytes.extend([hop(2), hop(3)].concat());
+    bytes.extend([0; 8]);
+    bytes.extend(declare("moEdgeRef_c"));
+    read_with(&bytes, Some(13000), |reader| {
+        reader.ptr(None).expect("the reference reads");
+        let [(_, lists)] = &reader.edge_refs[..] else {
+            panic!("one edge, not {:?}", reader.edge_refs)
+        };
+        let locals = lists.iter().map(|list| list.last().copied());
+        assert_eq!(locals.collect::<Vec<_>>(), [Some(2), Some(3)]);
+    });
+}
