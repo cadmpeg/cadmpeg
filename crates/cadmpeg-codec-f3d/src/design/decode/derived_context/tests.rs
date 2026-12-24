@@ -66,7 +66,7 @@ impl Frame {
         self.bytes.extend_from_slice(&record.to_le_bytes());
         self.fixed(&[1]);
         if form == DerivedContextForm::Urn {
-            self.fixed(&[0; 4]);
+            self.bytes.extend_from_slice(&[0; 4]);
             self.text(if in_source { ASSET } else { OTHER_ASSET });
         } else {
             let key = if in_source { KEY } else { KEY + 1 };
@@ -75,9 +75,9 @@ impl Frame {
         self.fixed(&[0]);
         lp_ascii(&mut self.bytes, type_guid);
         if form == DerivedContextForm::Urn {
-            self.guid();
+            self.text(UNKEPT);
             self.fixed(&[1]);
-            self.guid();
+            self.text(UNKEPT);
             self.text(if in_source { URN } else { OTHER_URN });
         } else {
             self.fixed(&[0]);
@@ -188,7 +188,7 @@ fn scope(
     let other = if form == DerivedContextForm::Urn {
         DesignDerivedIdentity::File {
             asset: OTHER_ASSET.to_owned(),
-            version_urn: OTHER_URN.to_owned(),
+            version_urn: Some(OTHER_URN.to_owned()),
         }
     } else {
         DesignDerivedIdentity::Occurrence(KEY + 1)
@@ -276,9 +276,9 @@ fn matches_source_identity(bytes: &[u8], form: DerivedContextForm) -> Option<boo
     body.matches_source_identity
 }
 
-/// `bytes` with the runs `from` of the ordinals `which` replaced by `to`.
+/// `bytes` with the runs `from` of the increasing ordinals `which` replaced by
+/// `to`.
 fn replaced(bytes: &[u8], from: &[u8], to: &[u8], which: &[usize]) -> Vec<u8> {
-    assert_eq!(from.len(), to.len());
     let runs = bytes
         .windows(from.len())
         .enumerate()
@@ -286,9 +286,9 @@ fn replaced(bytes: &[u8], from: &[u8], to: &[u8], which: &[usize]) -> Vec<u8> {
         .map(|(at, _)| at)
         .collect::<Vec<_>>();
     let mut out = bytes.to_vec();
-    for run in which {
+    for run in which.iter().rev() {
         let at = runs[*run];
-        out[at..at + to.len()].copy_from_slice(to);
+        out.splice(at..at + from.len(), to.iter().copied());
     }
     out
 }
@@ -363,6 +363,44 @@ fn a_cloud_file_element_is_compared_where_both_its_identities_agree() {
     assert_eq!(body(OTHER_ASSET, URN), None);
 }
 
+#[test]
+fn a_cloud_file_element_is_read_in_each_form_of_a_cross_document_reference() {
+    let entries: [(u32, &[Option<Body>]); 1] = [(490, &[Some((855, true))])];
+    let bytes = frame(DerivedContextForm::Urn, ASSET, &[], &entries).bytes;
+    let asset = [&[1, 0, 0, 0, 0], &text(ASSET)[..]].concat();
+    let segment = [&[1, 5, 0, 0, 0], &text(ASSET)[..]].concat();
+    let link = |name: &str| [&text(name)[..], &[1], &text(UNKEPT)].concat();
+    let tail = [&[1], &text(UNKEPT)[..], &text(URN)].concat();
+    let read = |from: &[u8], to: &[u8], which: &[usize]| {
+        let changed = replaced(&bytes, from, to, which);
+        let parsed = parse(&changed, RECORD, DerivedContextForm::Urn).expect("a record");
+        let body = parsed.scopes[0].sources[0].clone().expect("a body");
+        (parsed.source_version_urn, body.matches_source_identity)
+    };
+    let stated = (Some(URN.to_owned()), Some(true));
+    assert_eq!(read(&asset, &segment, &[0, 1]), stated);
+    let named = link(&format!("{UNKEPT}_{URN}"));
+    assert_eq!(read(&link(UNKEPT), &named, &[0, 1]), stated);
+    // Two elements without a version URN agree in their asset GUID.
+    assert_eq!(read(&tail, &[0], &[0, 1]), (None, Some(true)));
+    assert_eq!(read(&tail, &[0], &[0]), (None, None));
+    assert_eq!(read(&tail, &[0], &[1]), (stated.0, None));
+}
+
+#[test]
+fn a_reference_of_a_record_can_store_the_type_of_its_target() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let mut typed = [&[1], &482u64.to_le_bytes()[..]].concat();
+    let plain = [&typed[..], &[0; 2]].concat();
+    lp_ascii(&mut typed, BODY_TYPE);
+    typed.extend_from_slice(&[0; 2]);
+    let changed = replaced(&bytes, &plain, &typed, &[0]);
+    assert!(parse(&changed, RECORD, DerivedContextForm::Key).is_some());
+    let another_segment = [&plain[..10], &[1, 5, 0, 0, 0]].concat();
+    let changed = replaced(&bytes, &plain, &another_segment, &[0]);
+    assert_eq!(parse(&changed, RECORD, DerivedContextForm::Key), None);
+}
+
 /// `bytes` with the last text `from` replaced by `to`, of any length.
 fn with_text(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
     let from = text(from);
@@ -391,6 +429,11 @@ fn a_cloud_file_element_with_a_text_off_its_form_leaves_the_record_unread() {
     assert!(reads(OTHER_ASSET, UNKEPT) && reads(OTHER_URN, "a"));
     assert!(!reads(OTHER_ASSET, "9999abcd-2222-4333-8444-55555555555g"));
     assert!(!reads(OTHER_URN, ""));
+    let element = |record: u64| [&[1], &record.to_le_bytes()[..], &[1]].concat();
+    for record in [3, 855] {
+        let changed = replaced(&bytes, &element(record), &element(0), &[0]);
+        assert_eq!(parse(&changed, RECORD, DerivedContextForm::Urn), None);
+    }
 }
 
 #[test]

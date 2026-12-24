@@ -517,16 +517,25 @@ pub(crate) fn unite(
         .filter_map(|row| document(row)?.path.as_ref())
         .map(NonBlankString::as_str)
         .collect::<Vec<_>>();
-    let shown = |(id, held): &(&ProductDefinitionId, &ExternalDocument)| match &held.path {
-        Some(path) => message_name(path.as_str(), known.iter().copied()).into_owned(),
-        None => id.as_str().to_owned(),
+    let shown = |row: &ProductDefinition| {
+        let kind = match row.storage {
+            Storage::External(_) => "external document",
+            _ => "document",
+        };
+        match document(row).and_then(|held| held.path.as_ref()) {
+            Some(path) => {
+                let name = message_name(path.as_str(), known.iter().copied());
+                format!("{kind} {name}")
+            }
+            None => format!("{kind} {}", row.id),
+        }
     };
     let mut by_version = BTreeMap::<_, Vec<_>>::new();
     for row in held {
         if let Some((version, held)) =
             document(row).and_then(|held| Some((held.version.as_ref()?, held)))
         {
-            by_version.entry(version).or_default().push((&row.id, held));
+            by_version.entry(version).or_default().push((row, held));
         }
     }
     let mut united = BTreeMap::new();
@@ -537,6 +546,7 @@ pub(crate) fn unite(
             .and_then(|source| Some((source, by_version.get(source.version.as_ref()?)?)))
             .into_iter()
             .flat_map(|(source, rows)| rows.iter().filter(|(_, held)| same_lineage(source, held)))
+            .map(|(row, _)| *row)
             .collect::<Vec<_>>();
         let assumed = match same.as_slice() {
             [first, others @ ..] => {
@@ -552,7 +562,7 @@ pub(crate) fn unite(
                     ),
                 };
                 format!(
-                    "the derive links {} as the source `{name}` by its stored version URN alone{others}",
+                    "the derive links the {} as the source `{name}` by its stored version URN alone{others}",
                     shown(first)
                 )
             }
@@ -569,8 +579,8 @@ pub(crate) fn unite(
             }
         };
         losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!("{assumed} (DR-4509).")));
-        if let Some((first, _)) = same.first() {
-            united.insert(definition.id.clone(), (*first).clone());
+        if let Some(first) = same.first() {
+            united.insert(definition.id.clone(), first.id.clone());
         }
     }
     if united.is_empty() {

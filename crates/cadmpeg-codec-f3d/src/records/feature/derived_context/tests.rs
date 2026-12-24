@@ -23,6 +23,8 @@ fn record() -> serde_json::Value {
                       "other_identity": { "occurrence": 7 } },
                     { "kind": "body", "record_index": 861, "other_identity": { "file": {
                         "asset": ZERO_GUID, "version_urn": "urn:example:file?version=3" } } },
+                    { "kind": "body", "record_index": 862, "other_identity": { "file": {
+                        "asset": ZERO_GUID } } },
                     null
                 ]
             }
@@ -93,6 +95,10 @@ fn a_source_element_off_its_rules_is_refused() {
         ("matches_source_identity", serde_json::Value::Null),
         ("other_identity", serde_json::Value::Null),
         ("other_identity", cadmpeg_core::json!({ "occurrence": 7 })),
+        (
+            "other_identity",
+            cadmpeg_core::json!({ "file": { "asset": ZERO_GUID, "version_urn": null } }),
+        ),
         ("kind", cadmpeg_core::json!("face")),
         ("other", cadmpeg_core::json!(1)),
     ] {

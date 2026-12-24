@@ -294,7 +294,7 @@ fn the_two_derive_records_of_one_source_version_link_one_external_document() {
             assert_eq!(linked, if shared { 3 } else { 1 });
             let (_, others) = assumed(&result);
             let united = format!(
-                "the derive links Bracket.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                "the derive links the external document Bracket.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
             );
             let losses = &result.report().losses;
             assert!(losses
@@ -389,7 +389,7 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
                 assert_eq!(
                     assumed(&result).1,
                     [format!(
-                        "the derive links child.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                        "the derive links the external document child.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
                     )]
                 );
             } else {

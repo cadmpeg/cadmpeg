@@ -23,7 +23,7 @@ cadmpeg_core::named_optional_field!(
 /// version of its base type `ExternalDerived`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DerivedContextForm {
-    /// A source element with an asset GUID and the URN of a cloud file.
+    /// A source element that is a cross-document reference.
     Urn,
     /// A source element with a source occurrence identity.
     Key,
@@ -43,6 +43,8 @@ impl DerivedContextForm {
     }
 }
 
+cadmpeg_core::named_optional_field!(deserialize_version_urn, String, "version_urn");
+
 /// The kind of a source element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,8 +59,17 @@ pub(crate) enum DesignDerivedSourceKind {
 pub(crate) enum DesignDerivedIdentity {
     /// A source occurrence identity.
     Occurrence(u64),
-    /// An asset GUID and the URN of a cloud file with its version.
-    File { asset: String, version_urn: String },
+    /// An asset GUID and the URN of a cloud file with its version, which is
+    /// absent where the element stores none.
+    File {
+        asset: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_version_urn"
+        )]
+        version_urn: Option<String>,
+    },
 }
 
 /// A source element that a derive operation names for one of its scopes.

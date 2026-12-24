@@ -667,7 +667,7 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
     };
     let by_version = |id: &ProductDefinitionId| {
         F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "the derive links {id} as the source `Source v17` by its stored version URN alone (DR-4509)."
+            "the derive links the external document {id} as the source `Source v17` by its stored version URN alone (DR-4509)."
         ))
     };
     for (rows, archive, target, expected) in [
@@ -719,13 +719,21 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
         let rows = read.map(|read| held(&keys.next().unwrap().to_string(), Some(VERSION), read));
         let ids = rows.clone().map(|row| row.id);
         let (ir, losses) = united(rows.to_vec(), false);
-        let [first, second, third] = order.map(|at| &ids[at]);
+        let first = &ids[order[0]];
         assert_eq!(named(&ir), vec![first.clone(); 3]);
         assert_eq!(defined(&ir), ids);
+        let [first, second, third] = order.map(|at| {
+            let kind = if read[at] {
+                "document"
+            } else {
+                "external document"
+            };
+            format!("{kind} {}", ids[at])
+        });
         assert_eq!(
             losses,
             [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                "the derive links {first} as the source `Source v17` by its stored version URN alone, and these definitions have the same one: {second}, {third} (DR-4509)."
+                "the derive links the {first} as the source `Source v17` by its stored version URN alone, and these definitions have the same one: {second}, {third} (DR-4509)."
             ))]
         );
     }
@@ -739,21 +747,31 @@ fn a_loss_names_a_document_by_the_file_name_of_its_path() {
         "folder-b/Source.f3d",
         "folder-c/Other.f3d",
     ];
-    let rows = paths.map(|path| {
-        let mut row = held(path, Some(VERSION), false);
-        let Storage::External(document) = &mut row.storage else {
-            panic!("an external document: {row:?}");
+    let at = |key: &str, path: &str, read: bool| {
+        let mut row = held(key, Some(VERSION), read);
+        let (Storage::File { document, .. } | Storage::External(document)) = &mut row.storage
+        else {
+            panic!("a document: {row:?}");
         };
         document.path = NonBlankString::new(path);
         row
-    });
-    let (_, losses) = united(rows.to_vec(), false);
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
     };
-    assert!(!loss.message.contains("folder"), "{}", loss.message);
-    assert_eq!(loss.message.matches("Source.f3d (").count(), 2);
-    assert!(loss.message.contains(", Other.f3d (DR-4509)."));
+    let message = |rows: &[ProductDefinition]| {
+        let (_, losses) = united(rows.to_vec(), false);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert!(!loss.message.contains("folder"), "{}", loss.message);
+        loss.message.clone()
+    };
+    let text = message(&paths.map(|path| at(path, path, false)));
+    assert_eq!(text.matches("external document Source.f3d (").count(), 2);
+    assert!(text.contains(", external document Other.f3d (DR-4509)."));
+    // A reference to a document that the decode also read.
+    let path = paths[0];
+    let text = message(&[at("reference", path, false), at("file", path, true)]);
+    assert!(text.contains("links the document Source.f3d as"));
+    assert!(text.contains(": external document Source.f3d (DR-4509)."));
 }
 
 #[test]

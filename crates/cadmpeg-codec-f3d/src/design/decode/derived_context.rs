@@ -9,7 +9,7 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{lp_ascii_strict, lp_utf16_bounded};
+use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{
     external_element, BODY_TYPE, EXTERNAL_DERIVE_TYPE, SKETCH_TYPE,
@@ -26,7 +26,6 @@ pub(crate) const CONTEXT_TYPE: &str = "428956BD-1956-4BAF-A4F8-D01D0C465FF1";
 const CONTEXT_VERSION: u32 = 2;
 const KIND: &str = "DerivedContext";
 const HEADER_LEN: usize = 11;
-const GUID_LEN: usize = 36;
 /// The fewest bytes of a local reference.
 const REFERENCE_LEN: usize = 11;
 const TEXT_UNITS: std::ops::RangeInclusive<usize> = 1..=1024;
@@ -111,18 +110,10 @@ impl Fields<'_> {
         self.text().filter(|text| is_guid_hyphenated(text))
     }
 
-    fn type_guid(&mut self) -> Option<String> {
-        let (text, end) = lp_ascii_strict(self.frame, self.at, GUID_LEN..=GUID_LEN)?;
-        self.at = end;
-        Some(text.to_owned())
-    }
-
     /// The target of a local reference.
     fn reference(&mut self) -> Option<u32> {
-        self.literal(&[1])?;
-        let target = u32::try_from(self.long()?).ok()?;
-        self.zeros(2)?;
-        (target != 0).then_some(target)
+        let (target, _) = take_reference(self.frame, &mut self.at)?.into_local()?;
+        u32::try_from(target).ok().filter(|target| *target != 0)
     }
 
     /// A zero byte, or the local reference in its place.
@@ -138,19 +129,24 @@ impl Fields<'_> {
 
     fn element(&mut self, form: DerivedContextForm) -> Option<Element> {
         let (record, type_guid, identity) = if form == DerivedContextForm::Urn {
-            self.literal(&[1])?;
-            let record = self.long().filter(|record| *record != 0)?;
-            self.literal(&[1])?;
-            self.zeros(4)?;
-            let asset = self.guid()?;
-            self.zeros(1)?;
-            let type_guid = self.type_guid()?;
-            self.guid()?;
-            self.literal(&[1])?;
-            self.guid()?;
-            let version_urn = self.text()?;
+            let element = take_reference(self.frame, &mut self.at)?;
+            let type_guid = element.document_type()?.to_owned();
+            let Reference::CrossDocument {
+                target,
+                asset_guid,
+                version,
+                ..
+            } = element
+            else {
+                return None;
+            };
+            let asset = asset_guid.to_string();
+            let version_urn = version.map(|(_, urn)| urn.to_string());
+            if target == 0 || !is_guid_hyphenated(&asset) || version_urn.as_deref() == Some("") {
+                return None;
+            }
             (
-                record,
+                target,
                 type_guid,
                 DesignDerivedIdentity::File { asset, version_urn },
             )
@@ -213,7 +209,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
             version_urn,
         }) => {
             repeated.eq_ignore_ascii_case(&asset).then_some(())?;
-            Some(version_urn.clone())
+            version_urn.clone()
         }
         Some(DesignDerivedIdentity::Occurrence(_)) | None => None,
     };
