@@ -194,6 +194,7 @@ fn multiloop_fallback_selects_smallest_profile() {
                 history_state_id: None,
                 previous_history_state_id: None,
                 cut: false,
+                reach: None,
             },
         )
         .unwrap();
@@ -254,6 +255,7 @@ fn multiloop_fallback_fails_when_member_not_curve() {
                 history_state_id: None,
                 previous_history_state_id: None,
                 cut: false,
+                reach: None,
             },
         )
         .unwrap();
