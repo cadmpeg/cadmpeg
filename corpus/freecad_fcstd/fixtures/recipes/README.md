@@ -9,6 +9,11 @@ F06b: rectangle x=20..30, z=0..40, revolved 270 degrees about Z.
 F15b: the same rectangle, 90 degrees on the first side and 45 on the second.
 F15c: the same rectangle, a symmetric total sweep of 180 degrees.
 
+Patterns of a hole, each a MultiTransform of two linear patterns with pitch 10:
+
+F05a: 3 by 2 holes.
+F05b: 4 by 2 holes.
+
 Sheet metal base wall and fold, made with the SheetMetal add-on:
 
 S08a: sheet metal base wall, 2 mm thick and 40 mm long, from an open profile of 50 mm and 30 mm, bend radius 1 mm.

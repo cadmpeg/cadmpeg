@@ -4822,6 +4822,18 @@ sha256 = "c93f661f5c170d57155c0c1fafd0d7cc9348e2f1f2b5b56b067938e9875e7b68"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box at (20, 10, 0) and a cylinder; sketches S1 to S5 on offset, offset-from-face, angle, midplane and tangent construction planes, S6 on the box top face, and S2b on the face-offset plane after its offset changed from 5 to 8 mm. Each sketch origin is the foot of the perpendicular from the design origin to its plane."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/recipes/0.21.2-F05a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "0.21.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "7ecbc46a1cff5d8c8998cbd40c86f2104ab151746e0270c7bf3e8e2af37d9859"
+notes = "CC0 recipe F05a. Grid of 3 by 2 holes, a MultiTransform of two linear patterns."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/recipes/0.21.2-S02f.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -4856,6 +4868,18 @@ acquisition_date = "2026-12-23"
 license = "CC0-1.0"
 sha256 = "1d2db48cb073138d6eeb890e4f800929624563456f41513d3e3fc2dca8fe4b06"
 notes = "CC0 recipe S12a, SheetMetal add-on. flattened 2 mm sheet with a cutout, folded 90 degrees along a sketched line, bend radius 1 mm."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-F05b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "f3b471671ab9bbb81f8baee5302ae22d04bf15b2cd8574f16a1ef7223f7af2de"
+notes = "CC0 recipe F05b. F05a with 4 by 2 holes."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/recipes/1.0.2-S02f.FCStd"
