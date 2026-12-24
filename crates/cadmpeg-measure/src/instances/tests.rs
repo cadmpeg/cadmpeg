@@ -85,6 +85,59 @@ fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() 
 }
 
 #[test]
+fn skips_an_occurrence_placed_after_the_rollback() {
+    use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+    use cadmpeg_ir::design::ops::assembly::Place;
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::design::refs::Member;
+
+    let feature = FeatureId::mint("test:design:feature#place").unwrap();
+    let member = Member::Feature(feature.clone());
+    let mut ir = two_level_assembly();
+    ir.design.features.push(Feature {
+        id: feature,
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Place(Box::new(Place {
+                occurrence: occ("owner_b"),
+                placement: None,
+                scale: None,
+                base: None,
+                constraints: Vec::new(),
+                packaged: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        unstated: None,
+        native_ref: None,
+    });
+    for (rollback, count) in [(Rollback::Before(member.clone()), 1), (Rollback::End, 2)] {
+        ir.design.containers = vec![Container::Ordered {
+            id: ContainerId::mint("test:design:timeline#place").unwrap(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: vec![member.clone()],
+            folders: Vec::new(),
+            rollback: Some(rollback),
+            placement: None,
+        }];
+        let instances = enumerate_instances(&ir).unwrap();
+        assert_eq!(instances.len(), count);
+        assert_eq!(instances[0].chain[0], &occ("owner_a"));
+    }
+}
+
+#[test]
 fn skips_external_and_inactive_and_uses_instance_bodies() {
     let mut ir = two_level_assembly();
     let body = ir.geometry.bodies[0].id.clone();

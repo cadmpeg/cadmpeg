@@ -529,6 +529,7 @@ fn a_corner_seams_corner_selections_are_normalized_in_pair_order() {
                 relief: None,
                 rule: None,
             },
+            allowance: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }))

@@ -10,6 +10,12 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{feature, operation, picks, rows, wire};
 use crate::F3dCodec;
 
+/// Tolerance in millimetres for one node of a region boundary.
+const NODE_TOLERANCE_MM: f64 = 1.0e-6;
+
+/// Tolerance in square millimetres for the area of a region.
+const AREA_TOLERANCE_MM2: f64 = 1.0e-6;
+
 /// The decoded IR of a corpus file as JSON, after checking that the neutral
 /// model validates.
 fn decoded(bytes: &[u8]) -> serde_json::Value {
@@ -111,6 +117,115 @@ fn the_stored_rings_of_a_fusion_extrude_state_its_profiles_without_an_assumption
                     .losses
                     .iter()
                     .any(|loss| loss.code == code.kind()),
+                "{code:?}"
+            );
+        }
+    }
+}
+
+/// A sketch point of the wire form.
+fn point(value: &serde_json::Value) -> [f64; 2] {
+    ["u", "v"].map(|axis| value[axis].as_f64().expect("sketch coordinate"))
+}
+
+/// The ends of the line or line fragment that a boundary use names.
+fn line_ends(ir: &serde_json::Value, boundary_use: &serde_json::Value) -> [[f64; 2]; 2] {
+    if let [start, end] = rows(&boundary_use["fragment"]["ends"]) {
+        return [point(start), point(end)];
+    }
+    let entity = rows(&ir["design"]["sketch_entities"])
+        .iter()
+        .find(|entity| entity["id"] == boundary_use["entity"])
+        .expect("sketch entity");
+    let value = &entity["definition"]["value"];
+    let curve = value.get("solved").unwrap_or(value);
+    assert_eq!(curve["kind"], "line", "{entity}");
+    [
+        point(&curve["value"]["start"]),
+        point(&curve["value"]["end"]),
+    ]
+}
+
+/// The area inside a ring of lines.
+fn ring_area(ir: &serde_json::Value, ring: &serde_json::Value) -> f64 {
+    let meet = |left: [f64; 2], right: [f64; 2]| {
+        (left[0] - right[0]).hypot(left[1] - right[1]) <= NODE_TOLERANCE_MM
+    };
+    let mut lines = rows(ring)
+        .iter()
+        .map(|boundary_use| line_ends(ir, boundary_use))
+        .collect::<Vec<_>>();
+    let [start, mut at] = lines.pop().expect("a boundary use");
+    let mut doubled = start[0] * at[1] - at[0] * start[1];
+    while !lines.is_empty() {
+        let next = lines
+            .iter()
+            .position(|[from, to]| meet(*from, at) || meet(*to, at))
+            .expect("the ring goes on");
+        let [from, to] = lines.swap_remove(next);
+        let end = if meet(from, at) { to } else { from };
+        doubled += at[0] * end[1] - end[0] * at[1];
+        at = end;
+    }
+    assert!(meet(at, start), "the ring closes");
+    doubled.abs() / 2.0
+}
+
+/// Fusion lists these profile areas for each Extrude.
+#[test]
+fn the_regions_of_a_fusion_extrude_have_the_areas_of_its_profiles() {
+    let cases: [(&[u8], &[f64], bool); 2] = [
+        // Two more lines run along the bottom side of a divided rectangle.
+        (
+            include_bytes!("../../../../corpus/f3d/region_overlapping_lines.f3d"),
+            &[80.0, 120.0],
+            true,
+        ),
+        // A line joins the two holes.
+        (
+            include_bytes!("../../../../corpus/f3d/region_two_holes_joined_by_line.f3d"),
+            &[380.0],
+            false,
+        ),
+    ];
+    for (bytes, expected, coincident) in cases {
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode the corpus file");
+        let ir = wire(result.ir());
+        let extrude = operation(feature(&ir, "Ext"), "extrude");
+        let mut areas = picks(&extrude["profile"])
+            .iter()
+            .map(|pick| {
+                assert_eq!(pick["target"]["kind"], "sketch_region", "{pick}");
+                let region = &pick["target"]["value"]["region"];
+                let holes = rows(&region["holes"])
+                    .iter()
+                    .map(|hole| ring_area(&ir, hole))
+                    .sum::<f64>();
+                ring_area(&ir, &region["outer"]) - holes
+            })
+            .collect::<Vec<_>>();
+        areas.sort_by(f64::total_cmp);
+        assert_eq!(areas.len(), expected.len(), "{areas:?}");
+        for (area, expected) in areas.iter().zip(expected) {
+            assert!((area - expected).abs() <= AREA_TOLERANCE_MM2, "{areas:?}");
+        }
+        for (code, charged) in [
+            (
+                F3dLossCode::FeatureProfileCoincidentDirectionAssumed,
+                coincident,
+            ),
+            (F3dLossCode::FeatureProfileRegionDivisionAssumed, false),
+            (F3dLossCode::FeatureProfileRegionUnresolved, false),
+        ] {
+            assert_eq!(
+                result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == code.kind()),
+                charged,
                 "{code:?}"
             );
         }

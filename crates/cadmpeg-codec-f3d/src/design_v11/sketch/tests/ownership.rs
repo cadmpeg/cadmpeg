@@ -435,3 +435,34 @@ fn the_sketch_of_a_placement_is_listed_by_the_result_owner_of_its_container() {
     scope.result_sketches = vec![34];
     assert!(listed(std::slice::from_ref(&scope), &placements).is_empty());
 }
+
+#[test]
+fn the_feature_that_holds_a_sketch_is_found_by_the_entity_of_the_sketch() {
+    use super::super::owners;
+    let placement = crate::test_support::region_selection::sketch_placement();
+    let planar = crate::record_ids::neutral_sketch_id(&placement);
+    let spatial = crate::record_ids::neutral_spatial_sketch_id(&placement);
+    let placements = [placement];
+    let stream = crate::ids::native_stream(&placements[0].id).unwrap();
+    let holder = |operation| bare_feature(FeatureId::mint(FIRST).unwrap(), operation);
+    let of_first = |stored: &[Stored<'_>], feature: Feature| {
+        owners(&placements, stored, std::iter::once(&feature))
+            == HashMap::from([((stream, 42), &feature.id)])
+    };
+    assert!(of_first(
+        &[],
+        holder(FeatureOperation::Sketch(planar.clone()))
+    ));
+    assert!(of_first(
+        &[],
+        holder(FeatureOperation::SpatialSketch(spatial.clone()))
+    ));
+    // A listed Sketch feature takes its sketch as its operation later.
+    let listed = Stored {
+        id: FeatureId::mint(FIRST).unwrap(),
+        sketch: Some((planar, spatial)),
+        ..sketch_feature()
+    };
+    assert!(of_first(&[listed], unresolved_sketch(FIRST)));
+    assert!(!of_first(&[sketch_feature()], unresolved_sketch(FIRST)));
+}

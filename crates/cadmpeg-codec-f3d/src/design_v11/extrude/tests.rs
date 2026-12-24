@@ -18,6 +18,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::Exactness;
 
 use super::*;
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
     datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
     Document, Stated, STREAM,
@@ -1059,6 +1060,43 @@ fn a_start_on_no_face_is_an_offset_only_before_a_face() {
         let stated = document.groups([held]).stated();
         let origin = extrude(&stated).origin.as_ref();
         assert_eq!(matches!(origin, Some(ExtrudeOrigin::Offset(_))), offset);
+    }
+}
+
+/// A group that does not close before the end faces is the start group where
+/// the profile and the bodies are read. It can else be one of these.
+#[test]
+fn a_start_group_that_does_not_close_is_no_start_on_no_face() {
+    let bodies = group(6, 140, &[141], DesignOperandRole::BODIES_A);
+    for (operation, held, unclosed, offset) in [
+        (DesignExtrudeOperation::NewBody, None, 110, false),
+        (DesignExtrudeOperation::NewBody, None, 130, true),
+        (DesignExtrudeOperation::Cut, Some(bodies), 110, false),
+        (DesignExtrudeOperation::Cut, None, 110, true),
+    ] {
+        let form = Form {
+            start: DesignExtrudeStart::FromFace,
+            operation,
+            ..to(DesignExtrudeExtent::OneSidedToFace)
+        };
+        let mut document = length(document(form), "ProfileOffset", 2.0);
+        let scope = &mut document.records.design_parameter_scopes[0];
+        *scope = with_unclosed(
+            scope.clone(),
+            &[100, 101, 110, 120, 121, 130, 140, 141],
+            &[unclosed],
+        );
+        let stated = document
+            .groups(std::iter::once(end(3, 120, 121)).chain(held))
+            .stated();
+        let origin = extrude(&stated).origin.as_ref();
+        assert_eq!(matches!(origin, Some(ExtrudeOrigin::Offset(_))), offset);
+        assert_eq!(stated.lost("the start faces"), !offset);
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed),
+            offset
+        );
+        assert_eq!(names(target(limits(&stated).1).0), [121]);
     }
 }
 

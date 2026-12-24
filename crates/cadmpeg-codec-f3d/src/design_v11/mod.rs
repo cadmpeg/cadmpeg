@@ -103,6 +103,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
@@ -417,6 +418,7 @@ pub(crate) fn project_with_states(
             }
         }
     }
+    paste_tails(&records.design_feature_timelines, &mut tails);
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -517,6 +519,21 @@ pub(crate) fn project_with_states(
         &places,
         timelines,
         scopes.values().flat_map(|(_, projected)| &projected.items),
+    );
+    let stated = parameters::with_sketch_owners(
+        stated,
+        &places,
+        &crate::design::parameters::sketch_owners(
+            &records.design_parameter_owners,
+            &records.design_dimension_annotation_frames,
+        ),
+        &sketch::owners(
+            &records.design_sketch_placements,
+            &stored,
+            scopes
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
+        ),
     );
     let stated = stated.as_ref();
     let joints = joint_inputs(
@@ -987,6 +1004,7 @@ pub(crate) fn project_with_states(
                     }
                 }
             }
+            paste_tails(&records.design_feature_timelines, &mut tails);
             let projection =
                 states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
@@ -1142,6 +1160,7 @@ pub(crate) struct StateTailsIndex<'a> {
     derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
+    timelines: &'a [DesignFeatureTimeline],
 }
 
 impl<'a> StateTailsIndex<'a> {
@@ -1189,6 +1208,7 @@ impl<'a> StateTailsIndex<'a> {
             derived,
             thread_results,
             entries,
+            timelines: &records.design_feature_timelines,
         }
     }
 
@@ -1227,7 +1247,42 @@ impl<'a> StateTailsIndex<'a> {
                 },
             );
         }
+        paste_tails(self.timelines, &mut out);
         out
+    }
+}
+
+/// Gives each paste object of `timelines` the state, the preceding state and
+/// the history of the `Base Feature` scope that its tail links. An object that
+/// stores a state of its own keeps it, and a linked scope that stores no
+/// state, or one that it flags as no result, gives none. An object whose own
+/// tail flags no result takes none.
+fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::Tails<'a>) {
+    for timeline in timelines {
+        let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+            continue;
+        };
+        for paste in timeline.pastes() {
+            let item = (stream, paste.record_index);
+            let own = tails.get(&item).copied();
+            let flags = own
+                .and_then(|own| own.flags)
+                .or_else(|| timeline.item_tail(paste.record_index).copied());
+            if flags.is_some_and(|flags| flags.no_result) {
+                continue;
+            }
+            let stated = tails
+                .get(&(stream, paste.scope_record_index))
+                .copied()
+                .filter(|scope| {
+                    scope.state.is_some() && !scope.flags.is_some_and(|flags| flags.no_result)
+                });
+            let Some(scope) = stated.filter(|_| own.is_none_or(|own| own.state.is_none())) else {
+                continue;
+            };
+            let linked = own.map_or(scope.linked, |own| own.linked);
+            tails.insert(item, states::Tail { linked, ..scope });
+        }
     }
 }
 

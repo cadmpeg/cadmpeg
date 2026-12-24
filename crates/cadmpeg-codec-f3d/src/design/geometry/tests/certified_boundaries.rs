@@ -127,3 +127,32 @@ fn certified_loops_apart_are_disjoint_and_nested_or_crossing_ones_are_not() {
         assert_eq!(other.is_provably_disjoint(&first), apart, "{offset}");
     }
 }
+
+#[test]
+fn a_whole_circle_holds_the_points_inside_it_at_the_height_of_its_ends() {
+    use std::f64::consts::TAU;
+    let center = Point2::new(14.0, 5.0);
+    let radius = PositiveLength::new(3.0).unwrap();
+    for first in [0.0, 0.3, 4.0] {
+        for (start_angle, end_angle) in [(first, first + TAU), (first + TAU, first)] {
+            let circle = super::super::CertifiedProfileLoop::from_segments([PlanarSegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            }])
+            .unwrap();
+            let height = 3.0 * first.sin();
+            for v in [height.next_down(), height, height.next_up()] {
+                for (u, inside) in [(-9.0, false), (0.0, true), (9.0, false)] {
+                    let point = Point2::new(center.u + u, center.v + v);
+                    assert_eq!(
+                        circle.contains_point(point),
+                        inside,
+                        "{point:?} from {start_angle} to {end_angle}"
+                    );
+                }
+            }
+        }
+    }
+}

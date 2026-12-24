@@ -42,7 +42,10 @@
 //! evaluation holds the state that each history has at it, and a loss
 //! names it. The evaluations before it take the current poses and
 //! membership, and a loss names them, unless the item only creates the
-//! occurrences that it places. Another item that stores no state id
+//! occurrences that it places. A body removal that stores no state id, and
+//! at which the stored states of the histories of its bodies meet, has an
+//! evaluation: the state that each history holds at it, without the bodies
+//! that it removes. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
 //! evaluation, and a loss names it. An item that makes several components
 //! takes the state of each in the history of that component (`owned`).
@@ -100,6 +103,7 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -979,6 +983,9 @@ enum Moves {
     /// As `Yes`, for an item with no state id, in a scope with histories: it leaves
     /// each history at the state the walk stands at.
     Holds,
+    /// It changes no occurrence. It removes bodies, stores no state id, and
+    /// leaves each history at the state the walk stands at.
+    Removes,
 }
 
 impl Moves {
@@ -1008,8 +1015,13 @@ impl Entry<'_> {
         self.state_of == StateOf::Item
             && !self.stateless
             && !self.current
-            && (matches!(self.kind, Kind::Bound { .. } | Kind::Owned { .. })
-                || self.moves == Moves::Holds)
+            && (matches!(self.kind, Kind::Bound { .. } | Kind::Owned { .. }) || self.keeps_states())
+    }
+
+    /// The item stores no state id, and its evaluation holds the state of
+    /// every history at it.
+    fn keeps_states(&self) -> bool {
+        matches!(self.moves, Moves::Holds | Moves::Removes)
     }
 
     /// The item changes a state that the walk does not read.
@@ -1582,7 +1594,7 @@ fn plan_histories(
             let mut removed = Vec::new();
             for (offset, mut item) in (from..).zip(planned.split_off(from)) {
                 let entry = &entries[item.entry];
-                if entry.moves == Moves::Holds
+                if entry.keeps_states()
                     || entry
                         .kind
                         .parts()
@@ -1662,6 +1674,123 @@ fn plan_histories(
         },
         stopped,
     )
+}
+
+/// The number of bodies that the body removal `feature` selects, where it
+/// lists them.
+fn selected_bodies(
+    ir: &CadIr,
+    feature: &FeatureId,
+    configuration: Option<&ConfigurationId>,
+) -> Option<usize> {
+    let definition = ir.feature_definition_in(feature, configuration).ok()?;
+    let FeatureOperation::DeleteBodies(delete) = &definition.operation else {
+        return None;
+    };
+    let Picks::Named(picks) = &delete.bodies.picks else {
+        return None;
+    };
+    Some(picks.as_slice().len())
+}
+
+/// Marks each item of `entries` that stores no state id and removes a body
+/// of `consumed`, where the stored states show that it changes none of the
+/// histories of its bodies, whose heads are `heads`, and where each body that
+/// it selects leaves the states at it. `others` holds the positions of the
+/// members that have no entry and can change a state. `selected` gives the
+/// number of bodies that an item selects, where it is known. `keeps` says
+/// whether each state of a history after one of its states holds the records
+/// of that state.
+fn mark_removals(
+    entries: &mut [Entry<'_>],
+    heads: &[Option<i64>],
+    others: &[usize],
+    consumed: &[Consumed],
+    selected: impl Fn(&FeatureId) -> Option<usize>,
+    keeps: impl Fn(usize, i64) -> Result<bool, CodecError>,
+) -> Result<(), CodecError> {
+    // Each history is compared from its last item alone.
+    let mut compared = BTreeMap::<usize, bool>::new();
+    let mut keeps = |history: usize, state: i64| match compared.get(&history) {
+        Some(&kept) => Ok(kept),
+        None => keeps(history, state).inspect(|&kept| {
+            compared.insert(history, kept);
+        }),
+    };
+    let mut removals = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if !entry.deletes() || entry.stateless {
+            continue;
+        }
+        let leaving = consumed
+            .iter()
+            .map(|consumed| consumed.leaving(entry.position))
+            .collect::<Vec<_>>();
+        let nodes = leaving.iter().flatten().collect::<BTreeSet<_>>().len();
+        let mut removes =
+            selected(entry.feature).is_some_and(|selected| selected > 0 && selected <= nodes);
+        for (history, (nodes, head)) in leaving.iter().zip(heads).enumerate() {
+            removes = removes
+                && (nodes.is_empty()
+                    || meet_at(entries, index, history, *head, others, &mut keeps)?);
+        }
+        if removes {
+            removals.push(index);
+        }
+    }
+    for index in removals {
+        entries[index].moves = Moves::Removes;
+    }
+    Ok(())
+}
+
+/// Whether the stored states show that the item `at` of `entries` leaves the
+/// history `history` with the head `head` at the state before the next item of
+/// that history, or at the head where none is after it. The state after the
+/// last item of the history before `at` is then that state, or, where none is
+/// after `at`, one whose records each later state holds, as `keeps` says of a
+/// history and one of its states. Where no item of the history is before `at`,
+/// no item before the next one can be the unread maker of a state: none has an
+/// unplaced state, none is at a position of `others`, and no further such
+/// removal is after `at`.
+fn meet_at(
+    entries: &[Entry<'_>],
+    at: usize,
+    history: usize,
+    head: Option<i64>,
+    others: &[usize],
+    keeps: &mut impl FnMut(usize, i64) -> Result<bool, CodecError>,
+) -> Result<bool, CodecError> {
+    let bound = |entry: &Entry<'_>| {
+        entry
+            .kind
+            .parts()
+            .find(|part| part.history == history)
+            .map(|part| (part.state, part.previous))
+    };
+    let next = (at + 1..entries.len()).find(|&index| bound(&entries[index]).is_some());
+    if let Some((state, _)) = entries[..at].iter().rev().find_map(bound) {
+        return match next.and_then(|next| bound(&entries[next])) {
+            Some((_, previous)) => Ok(previous == Some(state)),
+            None => Ok(head == Some(state) || keeps(history, state)?),
+        };
+    }
+    let end = next.unwrap_or(entries.len());
+    let unplaced = entries[..end].iter().any(|entry| {
+        entry.open.is_some()
+            || !entry.stateless
+                && match &entry.kind {
+                    Kind::Ambiguous { stored, .. } => stored.contains(&history),
+                    kind => kind.unplaced(),
+                }
+    });
+    let removal = entries[at + 1..end].iter().any(|entry| {
+        entry.deletes() && !entry.stateless && entry.deleted_in.is_none_or(|found| found == history)
+    });
+    let other = others
+        .iter()
+        .any(|&other| next.is_none_or(|next| other < entries[next].position));
+    Ok(!unplaced && !removal && !other)
 }
 
 /// Marks the items of `entries` whose state is the current state: the item
@@ -1751,6 +1880,9 @@ struct Consumed {
     /// The timeline index of the first consumer of each body, by body-map
     /// key, or `None` where no timeline item consumes it.
     placed: BTreeMap<u64, Option<usize>>,
+    /// The timeline index of each consumer of a body, with the key of the body
+    /// and the entity suffix of the body browser node that the consumer names.
+    nodes: BTreeSet<(usize, u64, u64)>,
     /// The Design stream and record index of the consuming scopes that select
     /// each body, by key.
     scopes: BTreeMap<u64, BTreeSet<(String, u64)>>,
@@ -1893,6 +2025,18 @@ impl Consumed {
         }
         let unowned = &self.unowned;
         self.placed.retain(|key, _| !unowned.contains(key));
+    }
+
+    /// The entity suffixes of the body browser nodes whose bodies leave the
+    /// states at the item at the timeline index `position`.
+    fn leaving(&self, position: usize) -> BTreeSet<u64> {
+        self.nodes
+            .iter()
+            .filter(|(consumer, key, _)| {
+                *consumer == position && self.placed.get(key) == Some(&Some(position))
+            })
+            .map(|(_, _, node)| *node)
+            .collect()
     }
 
     /// The keys of every consumed body of the head.
@@ -2113,7 +2257,9 @@ fn poses_assumed(
 ) -> Option<LossNote> {
     let movers = entries
         .iter()
-        .filter(|entry| entry.moves != Moves::No && !entry.stateless && !entry.creates)
+        .filter(|entry| {
+            matches!(entry.moves, Moves::Yes | Moves::Holds) && !entry.stateless && !entry.creates
+        })
         .collect::<Vec<_>>();
     let last = movers.iter().map(|entry| entry.position).max()?;
     let before = emitted
@@ -2971,6 +3117,18 @@ impl<'r> Reader<'r, '_> {
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
+        mark_removals(
+            &mut entries,
+            &heads,
+            &others,
+            &consumed,
+            |feature| selected_bodies(ir, feature, configuration),
+            |index, state| {
+                histories[index]
+                    .blob
+                    .with_blob(|blob| stored_states::same_records_since(self.ctx, blob, state))
+            },
+        )?;
         let blobs = histories
             .iter()
             .map(|history| history.name)
@@ -3306,11 +3464,16 @@ impl<'r> Reader<'r, '_> {
                     .or_default()
                     .extend(scopes.map(|scope| (stream.to_owned(), *scope)));
             }
-            let consumer = binding
+            let listed = binding
                 .consumers
                 .iter()
-                .filter_map(|consumer| positions.get(&(stream, *consumer)).copied())
-                .min();
+                .filter_map(|consumer| positions.get(&(stream, *consumer)).copied());
+            out[at].nodes.extend(
+                listed
+                    .clone()
+                    .map(|position| (position, key, binding.entity_suffix)),
+            );
+            let consumer = listed.min();
             out[at].unlisted_scope |= binding
                 .consumers
                 .iter()
