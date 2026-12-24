@@ -311,7 +311,7 @@ pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
         })
         .filter_map(|member| match member {
             Member::Feature(id) => ir.design.features.iter().find(|row| row.id == *id),
-            _ => None,
+            Member::Container(_) => None,
         })
         .filter_map(|feature| match &feature.definition.operation {
             FeatureOperation::Joint(joint) => Some(&**joint),
