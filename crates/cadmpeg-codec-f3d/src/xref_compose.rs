@@ -395,6 +395,7 @@ pub(crate) mod operation_pose {
         DesignComponentOccurrence, F3dLossCode, LossNote, NativeToken, Occurrence, Transform,
         XrefReference,
     };
+    use crate::tree::{pose_below, world_pose, InstanceTree};
     use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables, PathRecord};
 
     type TargetPathEntry<'a> = (&'a [u64], Option<&'a OperationPose>);
@@ -593,7 +594,7 @@ pub(crate) mod operation_pose {
                     break;
                 }
                 return world
-                    .compose(captured_local(captured, pose)?)
+                    .compose(pose_below(captured, pose)?)
                     .map_err(|_| CodecError::malformed("F3D operation pose overflow"));
             }
             Ok(pose)
@@ -1030,7 +1031,7 @@ pub(crate) mod operation_pose {
     struct Placement<'a> {
         occurrences: &'a [Occurrence],
         index: BTreeMap<&'a str, usize>,
-        parents: BTreeMap<cadmpeg_ir::ids::OccurrenceId, cadmpeg_ir::ids::OccurrenceId>,
+        tree: InstanceTree,
         candidates: BTreeMap<usize, (Option<usize>, Transform)>,
         protected: &'a BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     }
@@ -1043,15 +1044,7 @@ pub(crate) mod operation_pose {
         }
 
         fn parent(&self, i: usize) -> Result<Option<usize>, CodecError> {
-            match self.parents.get(&self.occurrence(i)?.id) {
-                Some(occurrence) => self
-                    .index
-                    .get(occurrence.as_str())
-                    .copied()
-                    .map(Some)
-                    .ok_or_else(|| CodecError::malformed("F3D operation pose has no owner")),
-                None => Ok(None),
-            }
+            self.occurrence(i).map(|_| self.tree.parent(i))
         }
 
         /// The occurrence that places the archive member that holds the occurrence `i`.
@@ -1091,7 +1084,7 @@ pub(crate) mod operation_pose {
                 let Some(parent) = parent else { break };
                 i = parent;
             }
-            compose_chain(chain)
+            Ok(world_pose(&chain)?)
         }
 
         fn candidate_world(&self, i: usize) -> Result<Transform, CodecError> {
@@ -1140,8 +1133,8 @@ pub(crate) mod operation_pose {
             boundary: Option<usize>,
             records: &'r BTreeMap<String, Transform>,
         ) -> Result<Option<(usize, &'r str)>, CodecError> {
-            let mut at = self.parent(i)?;
-            while let Some(j) = at.filter(|_| at != boundary) {
+            let inside = |&j: &usize| Some(j) != boundary;
+            for j in self.tree.owners(i).take_while(inside) {
                 let record = self
                     .occurrence(j)?
                     .native_ref
@@ -1152,7 +1145,6 @@ pub(crate) mod operation_pose {
                         return Ok(Some((j, key.as_str())));
                     }
                 }
-                at = self.parent(j)?;
             }
             Ok(None)
         }
@@ -1170,9 +1162,11 @@ pub(crate) mod operation_pose {
             let containing = path
                 .split_last()
                 .map_or(&[][..], |(_, containing)| containing);
-            let mut at = self.parent(i)?;
+            let mut owners = self.tree.owners(i);
             for expected in containing.iter().rev() {
-                let Some(j) = at else { return Ok(false) };
+                let Some(j) = owners.next() else {
+                    return Ok(false);
+                };
                 let Some(owner) = self
                     .occurrence(j)?
                     .native_ref
@@ -1186,26 +1180,22 @@ pub(crate) mod operation_pose {
                 {
                     return Ok(false);
                 }
-                at = self.parent(j)?;
             }
             Ok(true)
         }
 
-        fn placed_world(&self, mut i: usize) -> Result<Transform, CodecError> {
-            let mut chain = Vec::new();
-            loop {
-                if chain.len() > self.occurrences.len() {
-                    return Err(CodecError::malformed("F3D operation pose owner cycle"));
-                }
-                chain.push(if self.candidates.contains_key(&i) {
-                    self.local(i)?
-                } else {
-                    self.occurrence(i)?.transform.unwrap_or_default()
-                });
-                let Some(parent) = self.parent(i)? else { break };
-                i = parent;
-            }
-            compose_chain(chain)
+        fn placed_world(&self, i: usize) -> Result<Transform, CodecError> {
+            let chain = std::iter::once(i)
+                .chain(self.tree.owners(i))
+                .map(|i| {
+                    if self.candidates.contains_key(&i) {
+                        self.local(i)
+                    } else {
+                        Ok(self.occurrence(i)?.transform.unwrap_or_default())
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(world_pose(&chain)?)
         }
 
         fn local(&self, i: usize) -> Result<Transform, CodecError> {
@@ -1213,20 +1203,8 @@ pub(crate) mod operation_pose {
                 Some(j) => self.world(j, false)?,
                 None => Transform::identity(),
             };
-            let target = self.world(i, false)?;
-            parent
-                .try_inverse_affine()
-                .and_then(|inverse| inverse.compose(target))
-                .map_err(|_| CodecError::malformed("F3D operation pose inverse"))
+            Ok(pose_below(parent, self.world(i, false)?)?)
         }
-    }
-
-    /// The placement of `pose` in the container whose table states `captured`.
-    fn captured_local(captured: Transform, pose: Transform) -> Result<Transform, CodecError> {
-        captured
-            .try_inverse_affine()
-            .and_then(|inverse| inverse.compose(pose))
-            .map_err(|_| CodecError::malformed("F3D operation pose inverse"))
     }
 
     /// The pose of a two-element component-path record, where it is finite in
@@ -1236,17 +1214,6 @@ pub(crate) mod operation_pose {
             crate::xref::IDENTITY_ROWS,
             crate::records::xref::XrefPlacementTransform::rows,
         ))
-    }
-
-    fn compose_chain(chain: Vec<Transform>) -> Result<Transform, CodecError> {
-        chain
-            .into_iter()
-            .rev()
-            .try_fold(Transform::identity(), |world, local| {
-                world
-                    .compose(local)
-                    .map_err(|_| CodecError::malformed("F3D operation pose overflow"))
-            })
     }
 
     #[cfg(test)]
@@ -1408,14 +1375,13 @@ pub(crate) mod operation_pose {
                 streams.insert(r.id.clone(), s.to_owned());
             }
         }
-        let parents = crate::tree::parent_ids_in_members(
-            &ir.model.product_definitions,
-            &ir.model.occurrences,
-            instance_scopes,
-        );
         let mut placement = Placement {
             occurrences: &ir.model.occurrences,
-            parents,
+            tree: InstanceTree::new(
+                &ir.model.product_definitions,
+                &ir.model.occurrences,
+                instance_scopes,
+            ),
             index: ir
                 .model
                 .occurrences
@@ -1514,7 +1480,7 @@ pub(crate) mod operation_pose {
                     ) {
                         // Both tables state the captured position. The later move of the
                         // container carries what it contains.
-                        candidate = (Some(container), captured_local(captured, matrix)?);
+                        candidate = (Some(container), pose_below(captured, matrix)?);
                         carried.insert(i, container);
                         unconfirmed.insert(i);
                     }

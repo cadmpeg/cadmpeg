@@ -168,7 +168,6 @@ pub(crate) fn append_entity_facts(target: &mut entity::Facts, mut source: entity
     target.body_payloads.append(&mut source.body_payloads);
     target.face_keys.append(&mut source.face_keys);
     target.body_modifiers.append(&mut source.body_modifiers);
-    target.entity_count += source.entity_count;
     target.unresolved_face_colors += source.unresolved_face_colors;
 }
 

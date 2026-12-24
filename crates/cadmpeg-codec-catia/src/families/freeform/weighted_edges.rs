@@ -9,6 +9,7 @@ use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
@@ -21,7 +22,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
-use super::{ConsolidatedCarrierChart, FamilyEntityAdmission, RevolutionChart};
+use super::{ConsolidatedCarrierChart, FamilyEntityAdmission};
 use crate::families::b2::records::{
     b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_edge_nodes_from_records,
     b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_spheres_from_records,
@@ -340,8 +341,8 @@ struct LiftedPlanContext<'a> {
     cones: &'a HashMap<usize, crate::families::b2::records::B2Cone>,
     spheres: &'a HashMap<usize, crate::families::b2::records::B2Sphere>,
     tori: &'a HashMap<usize, crate::families::b2::records::B2Torus>,
-    b2_revolutions: &'a HashMap<usize, (NurbsSurface, RevolutionChart)>,
-    face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RevolutionChart)>,
+    b2_revolutions: &'a HashMap<usize, (NurbsSurface, RationalArc)>,
+    face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RationalArc)>,
     loop_faces: &'a HashMap<cadmpeg_ir::ids::LoopId, cadmpeg_ir::ids::FaceId>,
     faces: &'a HashMap<cadmpeg_ir::ids::FaceId, &'a cadmpeg_ir::topology::Face>,
     surfaces: &'a HashMap<cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
@@ -536,14 +537,14 @@ fn resolve_support_surface_and_chart<'a>(
 fn reparameterize_revolution_pcurve(
     ctx: &DecodeContext<'_>,
     pcurve: &PcurveGeometry,
-    rev_chart: RevolutionChart,
+    turn: RationalArc,
     range: [f64; 2],
 ) -> Result<Option<PcurveGeometry>, CodecError> {
     if let PcurveGeometry::Line(line) = pcurve {
         let origin = line.origin().get();
         let direction = *line.direction().as_raw();
         if direction.v == 0.0 {
-            let mapped_v = rev_chart.map_v(origin.v);
+            let mapped_v = turn.parameter_from_even(origin.v);
             if mapped_v.is_finite() {
                 if let Ok(mapped) = LinePcurve::try_new(Point2::new(origin.u, mapped_v), direction)
                 {
@@ -560,7 +561,7 @@ fn reparameterize_revolution_pcurve(
                 ctx, pcurve, t,
             ))?;
             Ok::<_, ResourceLimit>(uv.and_then(|uv| {
-                let mapped_v = rev_chart.map_v(uv.get().v);
+                let mapped_v = turn.parameter_from_even(uv.get().v);
                 mapped_v.is_finite().then_some([uv.get().u, mapped_v, 0.0])
             }))
         },
@@ -803,11 +804,11 @@ fn build_general_lifted_plan(
                 continue;
             }
             if attach_nurbs_pcurve {
-                if let ConsolidatedCarrierChart::Revolution(rev_chart) = chart {
+                if let ConsolidatedCarrierChart::Revolution(turn) = chart {
                     if let Some(warped) = reparameterize_revolution_pcurve(
                         ctx,
                         &pcurve_out,
-                        rev_chart,
+                        turn,
                         curve_range.endpoints(),
                     )? {
                         pcurve_out = warped;

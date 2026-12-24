@@ -1169,7 +1169,7 @@ fn push_angle_param(
     use cadmpeg_ir::design::parameter::{
         DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
     };
-    use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
     let id: cadmpeg_ir::design::ids::ParameterId = format!("test:angle:parameter#{key}")
@@ -1178,10 +1178,7 @@ fn push_angle_param(
         .unwrap();
     let mag = Node::Number {
         value: NonNegativeReal::new(rad.abs()).unwrap(),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Rad,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: Unit::from(UnitSymbol::Rad),
     };
     let node = if rad < 0.0 {
         Node::Unary {

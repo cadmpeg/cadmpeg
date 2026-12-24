@@ -165,6 +165,8 @@ pub enum LaneAttemptStop {
     Budget,
     /// The attempt ran to its end without a certified lane.
     Geometry(crate::xt::issue::LaneGeometryFailure),
+    /// The completion ended without an attempt on the lane.
+    Unreached,
 }
 
 /// The attempt outcomes of every intersection lane side, keyed by procedural
@@ -293,10 +295,19 @@ impl CompletionLedger {
         self.raises.borrow().clone()
     }
 
-    /// The attempt log of the decode.
+    /// The attempt log of the decode. When the decode `derives` lanes, the log
+    /// also names each lane of `ir` that is open and that no attempt reached.
     #[must_use]
-    pub(crate) fn into_attempts(self) -> LaneAttemptLog {
-        self.attempts.into_inner()
+    pub(crate) fn into_attempts(self, ir: &CadIr, derives: bool) -> LaneAttemptLog {
+        let mut attempts = self.attempts.into_inner();
+        if derives {
+            for (procedural, side, _) in crate::xt::issue::open_intersection_lanes(ir) {
+                attempts
+                    .entry((procedural.clone(), side))
+                    .or_insert(LaneAttemptStop::Unreached);
+            }
+        }
+        attempts
     }
 }
 

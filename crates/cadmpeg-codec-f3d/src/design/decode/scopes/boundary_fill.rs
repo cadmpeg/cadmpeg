@@ -9,7 +9,6 @@ use crate::records::feature::boundary_fill::{
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 const CELL_TYPE_GUID: &str = "233D4E1B-1C2F-4622-96A0-0027622078CB";
@@ -19,7 +18,7 @@ pub(super) fn decode(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignBoundaryFill>, CodecError> {
     let bounds = usize::try_from(scope.byte_offset())
         .ok()
@@ -33,7 +32,7 @@ pub(super) fn decode(
 fn decode_prefix(
     ctx: &DecodeContext<'_>,
     prefix: View<'_>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignBoundaryFill>, CodecError> {
     let Some((operation_word, lists)) = operation_prefix(prefix) else {
         return Ok(None);
@@ -133,7 +132,7 @@ impl Operands<'_> {
 fn read_operands<'a>(
     mut view: View<'a>,
     has_removal: bool,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<Operands<'a>> {
     let has_type = |index: NonZeroU32, guid: &str| {
         types

@@ -9,8 +9,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::{PropertyBlock, PropertyValue};
 use crate::container::ContainerScan;
-use crate::design::decode::property_block::{PropertyBlock, PropertyValue};
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
 use crate::metastream::{next_indexed_record_offset, RecordIndex};
 use crate::records::scene::ROOT_INSTANCE_NAME;

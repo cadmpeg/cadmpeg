@@ -26,6 +26,8 @@ pub(super) struct Key<'a> {
     depth: usize,
     skip_value: bool,
     raw: bool,
+    /// Whether a zero of either sign is written as one value.
+    unsigned_zero: bool,
     /// The strings the map held no image for, where the key records them.
     missed: Option<Vec<String>>,
 }
@@ -41,8 +43,16 @@ impl<'a> Key<'a> {
             depth: 0,
             skip_value: false,
             raw: false,
+            unsigned_zero: false,
             missed: None,
         }
+    }
+
+    /// A key under which values that differ only in the sign of a zero are
+    /// equal.
+    pub(super) fn equating_zeros(mut self) -> Self {
+        self.unsigned_zero = true;
+        self
     }
 
     /// A key that also records each string the map holds no image for: the
@@ -114,6 +124,12 @@ impl<'a> Key<'a> {
     fn float(&mut self, value: f64) {
         if value.is_finite() {
             self.out.push(b'e');
+            // Adding zero turns -0.0 into 0.0 and keeps every other value.
+            let value = if self.unsigned_zero {
+                value + 0.0
+            } else {
+                value
+            };
             self.out.extend_from_slice(&value.to_bits().to_le_bytes());
         } else {
             self.out.push(b'n');

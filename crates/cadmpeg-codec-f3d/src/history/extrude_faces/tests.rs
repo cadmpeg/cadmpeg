@@ -127,7 +127,7 @@ impl Fixture {
     fn faces_end(&self) -> TravelEnd {
         TravelEnd::Faces {
             group: self.group.id.clone(),
-            offset: 0.0,
+            offset: Some(0.0),
         }
     }
 

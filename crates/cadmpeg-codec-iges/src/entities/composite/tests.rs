@@ -7,8 +7,8 @@ use crate::test_support::test_neutral_topology::{
     add_curve, add_edge, add_point, add_vertex, x_axis_line,
 };
 use crate::test_support::{
-    assert_lossless, code_count, code_has_text, decode, mentions, nurbs_curve_at, reports_text,
-    GLOBAL_V4_0, GLOBAL_V5_0,
+    assert_lossless, code_count, code_has_text, decode, mentions, reports_text, GLOBAL_V4_0,
+    GLOBAL_V5_0,
 };
 
 use cadmpeg_core::decode::DecodeArena;
@@ -55,10 +55,10 @@ fn composite_degradation_reasons_render_at_the_admitted_loss_boundary() {
     );
     assert_eq!(
         CompositeRefusal::Elevation(CompositeCurveError::Elevation(
-            DegreeElevationError::SpansDoNotJoin
+            DegreeElevationError::HomogeneousControlNet
         ))
         .to_string(),
-        "a child does not raise to the composite degree: the elevated Bezier spans do not join"
+        "a child does not raise to the composite degree: the child states no usable homogeneous control net"
     );
     assert_eq!(
         CompositeRefusal::Other(CompositeCurveError::EmptyChildList).to_string(),
@@ -94,8 +94,7 @@ fn composite_index_admits_added_entity_nodes_and_identity_keys() {
 use super::{
     bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance, close, close_with_tolerance,
     composite_child_type_allowed, composite_line_font_valid, composite_logical_connector_use_valid,
-    composite_minimum_child_count, composite_use_flag_valid, elevate_nurbs_to_degree,
-    CompositeIndex,
+    composite_minimum_child_count, composite_use_flag_valid, CompositeIndex,
 };
 
 #[test]
@@ -910,27 +909,6 @@ fn composite_index_lookups_match_the_unindexed_scan() {
         )
         .expect("carrier lanes pair")
         .is_none());
-    });
-}
-
-#[test]
-fn rational_linear_degree_elevation_preserves_the_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let mut curve = test_nurbs(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-            Some(vec![1.0, 3.0]),
-        );
-        let before = nurbs_curve_at(&curve, 0.25)
-            .expect("valid rational linear NURBS evaluates before degree elevation");
-        elevate_nurbs_to_degree(decode_ctx, &mut curve, [0.0, 1.0], 2, None)
-            .expect("elevation lanes pair");
-        let after = nurbs_curve_at(&curve, 0.25)
-            .expect("valid rational quadratic NURBS evaluates after degree elevation");
-        assert!(before.distance(after) <= 1.0e-12);
-        assert_eq!(curve.control_points()[1], Point3::new(1.5, 0.0, 0.0));
-        assert_eq!(curve.pole_rows().weights(), Some(vec![1.0, 2.0, 3.0]));
     });
 }
 

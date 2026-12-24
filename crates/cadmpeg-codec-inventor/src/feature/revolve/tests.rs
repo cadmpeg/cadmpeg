@@ -115,6 +115,7 @@ mod axis_side {
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::units::FinitePoint2;
 
@@ -240,12 +241,22 @@ mod axis_side {
 
     /// One curve in the same plane as [`square`], as a one-entity profile loop.
     fn single_verdict(geometry: &PlanarCurve, axis: &Axis) -> Option<bool> {
-        let entity = entity(0, geometry.clone());
-        let sketch = sketch(vec![vec![CurveUse {
-            entity: entity.id.clone(),
-            reversed: false,
-        }]]);
-        let entities = [entity];
+        loop_verdict(std::slice::from_ref(geometry), axis)
+    }
+
+    /// The curves in the same plane as [`square`], as one profile loop.
+    fn loop_verdict(curves: &[PlanarCurve], axis: &Axis) -> Option<bool> {
+        let entities: Vec<_> = (0..)
+            .zip(curves)
+            .map(|(index, curve)| entity(index, curve.clone()))
+            .collect();
+        let sketch = sketch(vec![entities
+            .iter()
+            .map(|entity| CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
+            })
+            .collect()]);
         profile_crosses_axis(
             &profile(&entities),
             axis,
@@ -292,6 +303,60 @@ mod axis_side {
         assert_eq!(single_verdict(&arc(300.0, 240.0), &along_u), Some(false));
         assert_eq!(single_verdict(&arc(290.0, 250.0), &along_u), Some(false));
         assert_eq!(single_verdict(&arc(-10.0, 190.0), &along_u), Some(false));
+    }
+
+    #[test]
+    fn an_ellipse_crosses_the_axis_by_its_drawn_part() {
+        // Axis along u: side = v. The minor radius of 1 lies across the axis.
+        let along_u = axis([0.0; 3], [-1.0, 0.0, 0.0]);
+        let angle = |degrees: f64| cadmpeg_ir::scalar::Angle::new(degrees.to_radians());
+        let ellipse = |height: f64, range: Option<[f64; 2]>| PlanarCurve::Ellipse {
+            center: point(0.0, height),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).expect("axis"),
+            radii: [3.0, 1.0]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).expect("radius")),
+            range: range.map(|ends| ends.map(|end| angle(end).expect("angle"))),
+        };
+        assert_eq!(single_verdict(&ellipse(0.8, None), &along_u), Some(true));
+        assert_eq!(single_verdict(&ellipse(1.2, None), &along_u), Some(false));
+        let upper = ellipse(0.8, Some([0.0, 180.0]));
+        assert_eq!(single_verdict(&upper, &along_u), Some(false));
+    }
+
+    #[test]
+    fn a_spline_bounds_the_profile_by_its_poles() {
+        let along_u = axis([0.0; 3], [-1.0, 0.0, 0.0]);
+        let spline = |heights: [f64; 3]| {
+            PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    [0.0, 1.0, 2.0]
+                        .into_iter()
+                        .zip(heights)
+                        .map(|(u, v)| Point2::new(u, v))
+                        .collect(),
+                    None,
+                    false,
+                )
+                .expect("spline"),
+            )
+        };
+        let line = |height: f64| PlanarCurve::Line {
+            start: point(2.0, height),
+            end: point(0.0, height),
+        };
+        let above = spline([1.0, 4.0, 1.0]);
+        assert_eq!(
+            loop_verdict(&[above.clone(), line(1.0)], &along_u),
+            Some(false)
+        );
+        assert_eq!(loop_verdict(&[above, line(-1.0)], &along_u), Some(true));
+        // Poles on both sides do not show on which side the curve runs.
+        assert_eq!(
+            loop_verdict(&[spline([1.0, -1.0, 1.0]), line(1.0)], &along_u),
+            None
+        );
     }
 
     #[test]
