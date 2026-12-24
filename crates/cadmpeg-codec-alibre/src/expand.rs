@@ -47,14 +47,14 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
-    self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
+    self, Assembly, Constraint, Datum, DatumKind, Inclusion, MateKind, Placement, Target,
     DEFAULT_CONFIGURATION, DEFAULT_UNITS,
 };
-use crate::autograph::FaceRecord;
 use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::{merge_component, scoped_datums};
+use crate::operands::{self, Elements};
 use crate::part21;
 
 /// Deepest nesting of subassemblies that one expansion reads. A subassembly
@@ -129,11 +129,8 @@ struct Build {
     unplaced: Vec<(u32, String)>,
     /// Whether the components are read for the datums that constraints name.
     wants_datums: bool,
-    /// The datums of each component definition, by definition.
-    datums: BTreeMap<ProductDefinitionId, Datums>,
-    /// The signatures of the face records of each component definition that a
-    /// later feature split, by definition.
-    split: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
+    /// The elements of each component definition that a constraint can name.
+    elements: BTreeMap<ProductDefinitionId, Elements>,
     /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
     /// The occurrences of the flexible inclusions.
@@ -193,17 +190,17 @@ pub(crate) fn decode_assembly<'a>(
     anchor: Option<&str>,
     expansion: &mut Expansion,
 ) -> Result<Decoded, CodecError> {
-    decode_assembly_with_datums(ctx, token, root, container, anchor, expansion, None)
+    decode_assembly_with_elements(ctx, token, root, container, anchor, expansion, None)
 }
 
-fn decode_assembly_with_datums<'a>(
+fn decode_assembly_with_elements<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
     anchor: Option<&str>,
     expansion: &mut Expansion,
-    datums: Option<&mut Datums>,
+    elements: Option<&mut Elements>,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
     if anchor.is_none() {
@@ -233,8 +230,8 @@ fn decode_assembly_with_datums<'a>(
         ));
     }
     let model = assembly::read(&part)?;
-    if let Some(values) = datums {
-        *values = assembly::datums(&part);
+    if let Some(elements) = elements {
+        elements.datums = assembly::datums(&part);
     }
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
@@ -258,8 +255,7 @@ fn decode_assembly_with_datums<'a>(
         ordinals: BTreeMap::new(),
         unplaced: Vec::new(),
         wants_datums: !model.constraints.is_empty(),
-        datums: BTreeMap::new(),
-        split: BTreeMap::new(),
+        elements: BTreeMap::new(),
         grounded: BTreeSet::new(),
         flexible: BTreeSet::new(),
         nested: BTreeMap::new(),
@@ -710,8 +706,7 @@ fn component(
         Loaded::Decoded {
             opened,
             decoded,
-            datums,
-            split,
+            elements,
             members,
         } => {
             let scope = format!("m{}", next(&mut build.scopes)?);
@@ -755,11 +750,13 @@ fn component(
                 }
             }
             build.nested.insert(merged.definition.clone(), nested);
-            build.datums.insert(
+            build.elements.insert(
                 merged.definition.clone(),
-                scoped_datums(ctx, &scope, datums)?,
+                Elements {
+                    datums: scoped_datums(ctx, &scope, elements.datums)?,
+                    refused: elements.refused,
+                },
             );
-            build.split.insert(merged.definition.clone(), split);
             merged.definition
         }
         Loaded::Absent => {
@@ -788,8 +785,7 @@ enum Loaded<'a> {
     Decoded {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
-        datums: Datums,
-        split: BTreeSet<String>,
+        elements: Elements,
         /// The occurrences of a subassembly by member GUID; empty for a part.
         members: BTreeMap<String, OccurrenceId>,
     },
@@ -856,11 +852,10 @@ fn load<'a>(
     );
     expansion.stack.pop();
     match result {
-        Ok(FileDecode::Decoded(decoded, datums, split)) => Ok(Loaded::Decoded {
+        Ok(FileDecode::Decoded(decoded, elements)) => Ok(Loaded::Decoded {
             opened,
             decoded,
-            datums,
-            split,
+            elements,
             members: expansion.members.take().unwrap_or_default(),
         }),
         Ok(FileDecode::OtherDocument(actual)) => {
@@ -885,7 +880,7 @@ fn load<'a>(
 
 /// What reading one component file gave.
 enum FileDecode {
-    Decoded(Box<Decoded>, Datums, BTreeSet<String>),
+    Decoded(Box<Decoded>, Elements),
     /// The file states another document GUID than the inclusion references.
     OtherDocument(String),
 }
@@ -907,27 +902,26 @@ fn decode_file<'a>(
             return Ok(FileDecode::OtherDocument(actual));
         }
     }
-    let mut datums = Datums::new();
-    let mut split = BTreeSet::new();
+    let mut elements = Elements::default();
     let decoded = match container.kind() {
-        DocumentKind::Part => crate::decode::decode_part_with_datums(
+        DocumentKind::Part => crate::decode::decode_part_with_elements(
             ctx,
             token,
             view,
             &container,
-            wants_datums.then_some((&mut datums, &mut split)),
+            wants_datums.then_some(&mut elements),
         )?,
-        DocumentKind::Assembly => decode_assembly_with_datums(
+        DocumentKind::Assembly => decode_assembly_with_elements(
             ctx,
             token,
             view,
             &container,
             Some(id),
             expansion,
-            wants_datums.then_some(&mut datums),
+            wants_datums.then_some(&mut elements),
         )?,
     };
-    Ok(FileDecode::Decoded(Box::new(decoded), datums, split))
+    Ok(FileDecode::Decoded(Box::new(decoded), elements))
 }
 
 /// The occurrence an inclusion places, stated in the build; its identity.
@@ -1148,45 +1142,7 @@ fn operand(
         ));
     };
     let signature = &target.signature;
-    // A datum is named by its GUID and a face by its face record.
-    let key = if is_guid_hyphenated(signature) {
-        signature.to_ascii_uppercase()
-    } else if let Some(record) = FaceRecord::from_signature(signature) {
-        record.signature()
-    } else {
-        return Err(format!(
-            "the topology signature {signature:?} of the component {file} is neither the GUID of a datum nor the face record of a face; the decode reads no other form"
-        ));
-    };
-    let Some(datums) = build.datums.get(prototype) else {
-        return Err(format!(
-            "the component {file} is not decoded, so {signature} is unknown"
-        ));
-    };
-    let Some(datum) = datums.get(&key) else {
-        return Err(if is_guid_hyphenated(signature) {
-            format!("the GUID {signature} names no datum of {file}")
-        } else if build
-            .split
-            .get(prototype)
-            .is_some_and(|split| split.contains(&key))
-        {
-            format!(
-                "the face record {signature} of {file} was split by a later feature, so it names no single face (alibre.md section 4.7)"
-            )
-        } else {
-            format!(
-                "the face record {signature} names no face of {file} that the part names (alibre.md section 4.7)"
-            )
-        });
-    };
-    if datum.kind != wanted {
-        return Err(format!(
-            "{signature} names a {} of {file}, where the mate needs one of the kind {}",
-            datum.kind.word(),
-            wanted.word()
-        ));
-    }
+    let datum = operands::named(build.elements.get(prototype), file, signature, wanted)?;
     let frame = datum_frame(datum).map_err(|why| format!("{signature} of {file}: {why}"))?;
     let in_assembly = inclusion
         .placement
