@@ -100,6 +100,7 @@ pub(crate) fn project(
         reads.parameters,
         records,
         &parameters::count_parameters(reads.nodes),
+        losses,
     )?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;

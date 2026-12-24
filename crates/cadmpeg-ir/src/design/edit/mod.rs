@@ -73,7 +73,7 @@ use crate::CadIr;
 pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
 pub use effective::ResolvedOccurrence;
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
-pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
+pub(crate) use eval::{check_types, kind_type, ExpressionSite, Type};
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
 pub(crate) use history::ContainerOrder;
 pub use history::{DependencyEdgeKind, DependencyNode};
@@ -83,10 +83,10 @@ pub use states::ExtentIndex;
 /// kind (§5.13). Each reference must have a known neutral kind. No cache is
 /// required, and this check does not evaluate the expression.
 #[must_use]
-pub fn parameter_expression_matches<'a>(
-    node: &Node<ParameterRef>,
+pub fn parameter_expression_matches<'a, R>(
+    node: &Node<R>,
     kind: &ValueKind,
-    kind_of: &dyn Fn(&ParameterRef) -> Option<&'a ValueKind>,
+    kind_of: &dyn Fn(&R) -> Option<&'a ValueKind>,
 ) -> bool {
     check_types(node, ExpressionSite::Parameter, &|reference| {
         kind_of(reference)

@@ -80,11 +80,7 @@ fn each_operator_and_function_has_its_neutral_form() {
             ValueKind::Boolean,
             "not $4 and $2 != 1 or $5 == \"a\"",
         ),
-        (
-            "#5_ == (#3_>1)",
-            ValueKind::Boolean,
-            "if($4, $2 > 1, not ($2 > 1))",
-        ),
+        ("#5_ == (#3_>1)", ValueKind::Boolean, "$4 == ($2 > 1)"),
         ("\"a\"", ValueKind::Text, "\"a\""),
         ("#4_ *2+int(#3_)", ValueKind::Integer, "$3 * 2 + trunc($2)"),
     ] {

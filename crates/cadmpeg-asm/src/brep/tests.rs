@@ -28,6 +28,7 @@ use cadmpeg_ir::topology::{Loop, Shell};
 use std::collections::HashMap;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
+const NO_RECORDS: &[Record] = &[];
 
 fn exact_circle_directrix() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     let center = Point3::new(2.0, 3.0, 4.0);
@@ -878,7 +879,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
-    let view = RecordTableView::new(None, &[]).expect("record table");
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
     collect_attributes(
         entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
@@ -971,7 +972,7 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
-    let view = RecordTableView::new(None, &[]).expect("record table");
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
     collect_attributes(
         entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
@@ -1502,7 +1503,7 @@ fn a_non_finite_attribute_double_is_refused() {
         offset: 0,
         len: 0,
     };
-    let view = RecordTableView::new(None, &[]).expect("record table");
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
     let error = source_attribute(
         &record,
         AttributeTarget::Document,

@@ -301,10 +301,7 @@ fn configuration_id(key: &str) -> ConfigurationId {
 fn millimeters(value: f64) -> Expression {
     Expression::Neutral(Neutral(Node::Number {
         value: NonNegativeReal::new(value).unwrap_or_else(|| panic!("{value} is not a length")),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: Unit::from(UnitSymbol::Mm),
     }))
 }
 

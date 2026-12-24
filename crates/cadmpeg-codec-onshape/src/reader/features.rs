@@ -1350,9 +1350,9 @@ pub(super) fn map(
                 .get("expression")
                 .and_then(Value::as_str)
                 .is_some_and(|expression| {
-                    super::expression::referenced(expression).iter().any(|var| {
-                        history.unresolved.contains(var)
-                            || !history.variables().any(|p| p.name == *var)
+                    super::expression::variables(expression).any(|(_, name)| {
+                        history.unresolved.contains(name)
+                            || !history.variables().any(|p| p.name == name)
                     })
                 });
             let tabled = history.tabled(name, dimension).filter(|_| !suppressed);

@@ -35,7 +35,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
-use crate::design::assembly::operand_keys::{KeyedChildren, KeyedOccurrences, OperandKeys};
 use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
@@ -49,6 +48,7 @@ use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
     ScopeMotion,
 };
+use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
 
 mod geometric_relationship;
 
@@ -198,7 +198,8 @@ impl<'a> Places<'a> {
         let mut at = start;
         let mut below = Vec::new();
         for key in keys {
-            let Some(Some(child)) = self.by_definition.step(&&at.prototype, key.as_ref()) else {
+            let Some(Named::Child(child)) = self.by_definition.step(&&at.prototype, key.as_ref())
+            else {
                 break;
             };
             at = &self.occurrences[child];
