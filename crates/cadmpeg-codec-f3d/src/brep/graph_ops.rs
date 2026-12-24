@@ -170,8 +170,8 @@ impl Brep {
 
     /// Adds each tag group of `past` with those of its Design references whose
     /// names no face or edge of the current bodies carries. A name is a token
-    /// with its integer and a Design reference. Each face group that loses a
-    /// reference stays whole in `replaced_subentity_tags`.
+    /// with its integer, a discriminator and a Design reference. Each face
+    /// group that loses a reference stays whole in `replaced_subentity_tags`.
     pub(crate) fn add_past_tags(&mut self, mut past: Vec<PersistentSubentityTag>) {
         let held = self
             .persistent_subentity_tags
@@ -506,10 +506,16 @@ impl Brep {
 }
 
 /// The name of a tag group for one of its Design references: whether it is on
-/// a face, its token with the integer, and the reference.
-fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, i64) {
+/// a face, its token with the integer, its discriminator, and the reference.
+fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u32, i64) {
     let on_face = matches!(tag.target, AttributeTarget::Face(_));
-    (on_face, tag.token.as_str(), tag.token_integer, reference)
+    (
+        on_face,
+        tag.token.as_str(),
+        tag.token_integer,
+        tag.discriminator,
+        reference,
+    )
 }
 
 /// The tag groups `tags` with the ids that [`Brep::qualify_ids`] gives the

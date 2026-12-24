@@ -37,7 +37,7 @@ const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
 
 /// The sine of the angle whose cosine is `1 - EPS_DATUM_INPUT_AXIS`.
-const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
+pub(crate) const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 /// The entity that a recipe selects, by history.
 struct Found {

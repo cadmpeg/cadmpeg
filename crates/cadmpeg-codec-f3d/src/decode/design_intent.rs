@@ -1876,6 +1876,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &scope_histories,
         ctx,
     )?;
+    crate::history::feature_outputs::state_inserted_body_kinds(
+        &mut design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);
     }

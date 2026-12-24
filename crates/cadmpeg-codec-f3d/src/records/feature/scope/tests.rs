@@ -881,6 +881,7 @@ fn work_plane_scope_display_name_wire_validates_bounds_and_kind() {
     scope.linked_scopes = vec![74, 75];
     scope.result_sketches = vec![76];
     scope.identity_history = Some("body.smbh".into());
+    scope.inserted_body_kind = Some(cadmpeg_ir::topology::BodyKind::Sheet);
     let wire = json::to_value(&scope).unwrap();
     let owned = json::to_value(DesignParameterScopeSerde::from(scope.clone())).unwrap();
     assert_eq!(wire, owned);
