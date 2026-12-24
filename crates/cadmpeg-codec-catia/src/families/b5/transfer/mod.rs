@@ -229,6 +229,16 @@ pub(in crate::families) struct GroupTransfer {
     pub(in crate::families) refused_alone: BTreeSet<u32>,
 }
 
+fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
+    let mut odd = HashSet::new();
+    for member in graph.loops.values().flat_map(|loop_| &loop_.members) {
+        if !odd.remove(&member.edge) {
+            odd.insert(member.edge);
+        }
+    }
+    odd.is_empty()
+}
+
 /// Transfer each group whose own faces, loops, and edges close as one body.
 /// The graph keeps the faces and loops of the groups that transfer.
 pub(in crate::families) fn transfer_groups(
@@ -296,8 +306,12 @@ pub(in crate::families) fn transfer_groups(
         for body in &mut plan.ownership.bodies {
             body.group = Some(group.object_id);
             body.hidden = !group.shown;
-            if body.kind == BodyKind::Solid && !group.solid {
+            // The ownership chain states a volume. Each edge of a volume has an
+            // even number of uses, also more than two.
+            if !group.solid && body.kind == BodyKind::Solid {
                 body.kind = BodyKind::Sheet;
+            } else if group.solid && each_edge_has_even_uses(graph) {
+                body.kind = BodyKind::Solid;
             }
         }
         match &mut planned {
