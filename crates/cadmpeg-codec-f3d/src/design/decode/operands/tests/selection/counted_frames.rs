@@ -610,7 +610,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     profile_work: &profile_work,
                     ctx: decode_ctx,
                 }
-                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
+                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false, reach: None }).unwrap(),
             crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchProfiles {
                 sketch: ref actual_sketch,
                 ref profiles,
@@ -667,7 +667,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     profile_work: &profile_work,
                     ctx: decode_ctx,
                 }
-                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
+                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false, reach: None }).unwrap(),
             crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchProfiles {
                 sketch: ref actual_sketch,
                 ref profiles,
@@ -686,7 +686,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     profile_work: &profile_work,
                     ctx: decode_ctx,
                 }
-                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
+                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false, reach: None }).unwrap(),
             crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchSelection {
                 sketch: ref actual_sketch,
                 selections: ref actual_selections,
@@ -706,7 +706,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     profile_work: &profile_work,
                     ctx: decode_ctx,
                 }
-                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false }).unwrap(),
+                .scoped(&[]), crate::design::profile_select::ExtrudeTransition { history_state_id: None, previous_history_state_id: None, cut: false, reach: None }).unwrap(),
             crate::design::profiles::ProfileRef::Planar(crate::design::profiles::PlanarProfileRef::SketchProfiles {
                 sketch: ref actual_sketch,
                 ref profiles,
