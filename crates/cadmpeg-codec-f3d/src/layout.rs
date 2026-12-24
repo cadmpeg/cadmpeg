@@ -9856,14 +9856,8 @@ pub(crate) mod legacy_attributed_external_placement_prefix {
 pub(crate) mod legacy_attributed_external_placement_empty_attributes {
     /// Record length in bytes. Spec §1.4.
     pub(crate) const LEN: usize = 5;
-    /// Offset of `marker` (`u8`). Spec §1.4.
-    pub(crate) const MARKER: usize = 0;
     /// Stated value of `marker` (`u8`). Spec §1.4.
     pub(crate) const MARKER_VALUE: u8 = 1;
-    /// Offset of `count` (`u32`, little-endian). Spec §1.4.
-    pub(crate) const COUNT: usize = 1;
-    /// Stated value of `count` (`u32`). Spec §1.4.
-    pub(crate) const COUNT_VALUE: u32 = 0x0000_0000;
 }
 
 /// Byte offsets for the `legacy_attributed_external_placement_attributes` record.
@@ -9875,60 +9869,20 @@ pub(crate) mod legacy_attributed_external_placement_empty_attributes {
 /// ```
 pub(crate) mod legacy_attributed_external_placement_attributes {
     /// Record length in bytes. Spec §1.4.
+    #[cfg(test)]
     pub(crate) const LEN: usize = 137;
     /// Offset of `count` (`u32`, little-endian). Spec §1.4.
     #[cfg(test)]
     pub(crate) const COUNT: usize = 1;
-    /// Stated value of `count` (`u32`). Spec §1.4.
-    pub(crate) const COUNT_VALUE: u32 = 0x0000_0003;
-    /// Offset of `parent_name_length` (`u32`, little-endian). Spec §1.4.
-    pub(crate) const PARENT_NAME_LENGTH: usize = 5;
-    /// Stated value of `parent_name_length` (`u32`). Spec §1.4.
-    pub(crate) const PARENT_NAME_LENGTH_VALUE: u32 = 0x0000_000d;
-    /// Stated value of `parent_name` (`bytes[13]`). Spec §1.4.
-    pub(crate) const PARENT_NAME_VALUE: [u8; 13] = *b"GatedByParent";
-    /// Offset of `parent_type_length` (`u32`, little-endian). Spec §1.4.
-    pub(crate) const PARENT_TYPE_LENGTH: usize = 22;
-    /// Stated value of `parent_type_length` (`u32`). Spec §1.4.
-    pub(crate) const PARENT_TYPE_LENGTH_VALUE: u32 = 0x0000_0015;
-    /// Stated value of `parent_type` (`bytes[21]`). Spec §1.4.
-    pub(crate) const PARENT_TYPE_VALUE: [u8; 21] = *b"IntrinsicMetaTypebool";
     /// Offset of `parent_value` (`u8`). Spec §1.4.
+    #[cfg(test)]
     pub(crate) const PARENT_VALUE: usize = 47;
-    /// Stated value of `parent_value` (`u8`). Spec §1.4.
-    pub(crate) const PARENT_VALUE_VALUE: u8 = 0;
-    /// Offset of `resolution_name_length` (`u32`, little-endian). Spec §1.4.
-    pub(crate) const RESOLUTION_NAME_LENGTH: usize = 48;
-    /// Stated value of `resolution_name_length` (`u32`). Spec §1.4.
-    pub(crate) const RESOLUTION_NAME_LENGTH_VALUE: u32 = 0x0000_000e;
-    /// Stated value of `resolution_name` (`bytes[14]`). Spec §1.4.
-    pub(crate) const RESOLUTION_NAME_VALUE: [u8; 14] = *b"ResolutionTime";
-    /// Offset of `resolution_type_length` (`u32`, little-endian). Spec §1.4.
-    pub(crate) const RESOLUTION_TYPE_LENGTH: usize = 66;
-    /// Stated value of `resolution_type_length` (`u32`). Spec §1.4.
-    pub(crate) const RESOLUTION_TYPE_LENGTH_VALUE: u32 = 0x0000_0018;
-    /// Stated value of `resolution_type` (`bytes[24]`). Spec §1.4.
-    pub(crate) const RESOLUTION_TYPE_VALUE: [u8; 24] = *b"IntrinsicMetaTypeHString";
     /// Offset of `resolution_value` (`u32`, little-endian). Spec §1.4.
+    #[cfg(test)]
     pub(crate) const RESOLUTION_VALUE: usize = 94;
-    /// Stated value of `resolution_value` (`u32`). Spec §1.4.
-    pub(crate) const RESOLUTION_VALUE_VALUE: u32 = 0x0000_0000;
-    /// Offset of `self_name_length` (`u32`, little-endian). Spec §1.4.
-    pub(crate) const SELF_NAME_LENGTH: usize = 98;
-    /// Stated value of `self_name_length` (`u32`). Spec §1.4.
-    pub(crate) const SELF_NAME_LENGTH_VALUE: u32 = 0x0000_0009;
-    /// Stated value of `self_name` (`bytes[9]`). Spec §1.4.
-    pub(crate) const SELF_NAME_VALUE: [u8; 9] = *b"SelfGated";
-    /// Offset of `self_type_length` (`u32`, little-endian). Spec §1.4.
-    pub(crate) const SELF_TYPE_LENGTH: usize = 111;
-    /// Stated value of `self_type_length` (`u32`). Spec §1.4.
-    pub(crate) const SELF_TYPE_LENGTH_VALUE: u32 = 0x0000_0015;
-    /// Stated value of `self_type` (`bytes[21]`). Spec §1.4.
-    pub(crate) const SELF_TYPE_VALUE: [u8; 21] = *b"IntrinsicMetaTypebool";
     /// Offset of `self_value` (`u8`). Spec §1.4.
+    #[cfg(test)]
     pub(crate) const SELF_VALUE: usize = 136;
-    /// Stated value of `self_value` (`u8`). Spec §1.4.
-    pub(crate) const SELF_VALUE_VALUE: u8 = 0;
 }
 
 /// Byte offsets for the `legacy_attributed_external_placement_members` record.
