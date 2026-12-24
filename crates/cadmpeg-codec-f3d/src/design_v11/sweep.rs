@@ -8,13 +8,13 @@ use cadmpeg_ir::design::ops::swept::{
     SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, NativeOption, NativeOptions, Thickness, ThinWall, WallSide,
+    BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
-use super::body::{output, Source, MM_PER_CM};
+use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
 use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -178,7 +178,7 @@ pub(super) fn sweep(
             NativeOption::Bool(Dimension::Literal(true)),
         );
     }
-    let targets = source.unread_targets(construction.operation);
+    let targets = targets(construction.operation, source);
     Some(FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(match profile {
             Some(profile) => profile,
@@ -213,6 +213,20 @@ pub(super) fn sweep(
         native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The bodies that the sweep acts on: the members of its one body group.
+fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
+    source.targets(operation, source.holds_bodies(), |source| {
+        let mut groups = source
+            .read
+            .groups(source.scope)
+            .iter()
+            .copied()
+            .filter(|group| names_bodies(group.role()));
+        let group = groups.next().filter(|_| groups.next().is_none());
+        source.members(group, TARGET_BODIES)
+    })
 }
 
 /// The scaling law that a guide rail gives the section. Without scaling there

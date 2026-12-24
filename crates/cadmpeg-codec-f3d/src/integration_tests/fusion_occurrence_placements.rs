@@ -136,6 +136,70 @@ fn a_second_occurrence_takes_its_component_path_pose_over_its_closing_matrix() {
     assert!(current_poses(&result));
 }
 
+/// A paste whose placement is not the one that the copy stores is still the
+/// `Place` of that copy, and a loss names the placement.
+#[test]
+fn a_paste_places_the_occurrence_of_its_relation_at_any_pasted_placement() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+
+    const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
+    let archive = include_bytes!("../../../../corpus/f3d/occurrence_moved_second_instance.f3d");
+    let bulk = std::cell::RefCell::new(Vec::new());
+    crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
+        *bulk.borrow_mut() = payload.to_vec();
+        payload.to_vec()
+    });
+    let bulk = bulk.into_inner();
+    let mut kind = Vec::new();
+    crate::test_support::lp_utf16(&mut kind, "CopyPaste");
+    let kinds = bulk
+        .windows(kind.len())
+        .enumerate()
+        .filter(|(_, window)| *window == kind)
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    let [kind_at] = kinds[..] else {
+        panic!("one CopyPaste scope: {kinds:?}")
+    };
+    // The history word, the reference table, three zero bytes, the null key and
+    // the last three matrix rows stand between the X translation and the kind.
+    let translation_at = kind_at - 4 - 15 - 3 - 76 - 3 * 32 - 8;
+    let stored = f64::from_le_bytes(bulk[translation_at..translation_at + 8].try_into().unwrap());
+    assert!((stored + 1.5).abs() < TOLERANCE_MM);
+    let mut moved = bulk.clone();
+    moved[translation_at..translation_at + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+
+    let mut placed = Vec::new();
+    for (payload, omitted) in [(&bulk, 0), (&moved, 1)] {
+        let result = decoded(&super::configuration_wire::replaced(
+            archive, DESIGN, payload,
+        ));
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("CopyPaste B:2"))
+            .expect("the paste of B:2");
+        let FeatureOperation::Place(place) = &feature.definition.operation else {
+            panic!("a place: {:?}", feature.definition.operation)
+        };
+        placed.push(place.occurrence.clone());
+        let losses = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
+                    && loss.message.contains(feature.id.as_str())
+                    && loss.message.contains("the pasted placement")
+            })
+            .count();
+        assert_eq!(losses, omitted);
+    }
+    assert_eq!(placed[0], placed[1]);
+}
+
 /// The component path from before the move into the component names the
 /// occurrence as root-contained.
 #[test]

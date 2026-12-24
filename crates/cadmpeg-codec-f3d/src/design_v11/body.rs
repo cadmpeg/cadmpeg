@@ -283,13 +283,6 @@ impl<'a> Source<'a> {
         groups.any(|group| names_bodies(group.role()))
     }
 
-    /// The bodies that the operation acts on, where no reader selects them.
-    pub(super) fn unread_targets(&mut self, operation: DesignExtrudeOperation) -> Targets {
-        self.targets(operation, self.holds_bodies(), |source| {
-            source.unread(TARGET_BODIES)
-        })
-    }
-
     /// The one group of the scope that has members and `role`.
     pub(super) fn group(
         &self,
