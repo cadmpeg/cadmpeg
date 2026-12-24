@@ -21,10 +21,10 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
 
@@ -108,11 +108,10 @@ fn frame(
     reversed: bool,
     profile: &Profile,
 ) -> Result<FrameValue, String> {
-    let direction = Vector3::from(axis.direction);
-    let z = if reversed {
-        Vector3::new(-direction.x, -direction.y, -direction.z)
+    let z_axis = if reversed {
+        axis.direction.negated()
     } else {
-        direction
+        axis.direction
     };
     let origin = axis.origin.get();
     let centre = centre(profile).ok_or_else(|| "the profile has no curve".to_owned())?;
@@ -121,28 +120,14 @@ fn frame(
         centre.y - origin.y,
         centre.z - origin.z,
     );
-    let along = offset.dot(z);
-    let radial = Vector3::new(
-        offset.x - along * z.x,
-        offset.y - along * z.y,
-        offset.z - along * z.z,
-    );
+    let radial = z_axis.perpendicular_part(offset);
     if radial.norm() <= EPS_OFF_AXIS {
         return Err("the profile centre lies on the axis".to_owned());
     }
     let x_axis = UnitVector3::normalized(radial)
         .ok_or_else(|| "the profile centre has no direction from the axis".to_owned())?;
-    let z_axis =
-        UnitVector3::normalized(z).ok_or_else(|| "the axis direction is not a unit".to_owned())?;
-    let y_axis = UnitVector3::normalized(Vector3::from(z_axis).cross(Vector3::from(x_axis)))
-        .ok_or_else(|| "the helix frame has no y axis".to_owned())?;
-    Ok(FrameValue {
-        origin: FinitePoint3::new(Point3::new(origin.x, origin.y, origin.z))
-            .ok_or_else(|| "the axis point is not finite".to_owned())?,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
+    FrameValue::from_axes(axis.origin, z_axis, x_axis)
+        .ok_or_else(|| "the helix frame has no y axis".to_owned())
 }
 
 fn helix(
@@ -548,11 +533,8 @@ pub(crate) fn project(
                 .get(&id)
                 .and_then(|&i| ir.design.features.get_mut(i))
             {
-                let native_options = match &mut feature.definition.operation {
-                    FeatureOperation::Native { native_options, .. }
-                    | FeatureOperation::Unresolved { native_options, .. } => native_options,
-                    FeatureOperation::HelicalSweep(sweep) => &mut sweep.native_options,
-                    _ => continue,
+                let Some(native_options) = feature.definition.operation.native_options_mut() else {
+                    continue;
                 };
                 for (after, name) in [
                     (helix_options::FIRST_LIMIT, "first_limit"),

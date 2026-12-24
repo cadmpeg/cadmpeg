@@ -2,13 +2,12 @@
 //! Trace the closed loops of the pieces that the entries of stored rings name.
 
 use super::{
-    collect_coincident_cuts, collect_crossing_cuts, curve_pieces, full_segment, CountedMembers,
-    CurvePieces, FULL_CIRCLE_SPAN_TOLERANCE,
+    collect_coincident_cuts, collect_crossing_cuts, full_segment, CountedMembers, CurvePieces,
+    FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::geometry::{
     arrangement_focus_bounds, bounds_meet, certified_pieces_separated, collinear_line_segments,
-    point_boundary_segment_distance, point_distance, sketch_geometry_point, CertifiedProfileLoop,
-    ProfileBoundarySegment, ProfileGeometryWork,
+    point_distance, sketch_geometry_point, CertifiedProfileLoop, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
@@ -16,6 +15,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
 
@@ -89,11 +89,11 @@ impl Edge<'_> {
         self.entries.swap(0, 1);
     }
 
-    fn segment(&self) -> Option<ProfileBoundarySegment> {
+    fn segment(&self) -> Option<PlanarSegment> {
         match self.curve.geometry {
             SketchGeometry::Curve(PlanarCurve::Line { .. }) => {
                 let [start, end] = self.ends;
-                Some(ProfileBoundarySegment::Line { start, end })
+                Some(PlanarSegment::Line { start, end })
             }
             SketchGeometry::Curve(
                 PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
@@ -104,7 +104,7 @@ impl Edge<'_> {
                 } else {
                     (low, high)
                 };
-                Some(ProfileBoundarySegment::Arc {
+                Some(PlanarSegment::Arc {
                     center: center.get(),
                     radius,
                     start_angle,
@@ -134,7 +134,7 @@ fn ring_edges<'a>(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Edge<'a>>>, CodecError> {
-    let mut curves = Vec::<(&SketchEntity, ProfileBoundarySegment)>::new();
+    let mut curves = Vec::<(&SketchEntity, PlanarSegment)>::new();
     for (use_, _) in ring {
         if curves.iter().any(|(curve, _)| curve.id() == &use_.entity) {
             continue;
@@ -162,7 +162,7 @@ fn ring_edges<'a>(
                 collect_crossing_cuts(segment, other, tolerance, &mut cuts);
             }
         }
-        let Some(partition) = curve_pieces(curve, &cuts, tolerance, ctx)? else {
+        let Some(partition) = CurvePieces::of(curve, &cuts, tolerance) else {
             return Ok(None);
         };
         let Some(mut named) = named_directions(ring, curve, &partition) else {
@@ -171,14 +171,14 @@ fn ring_edges<'a>(
         let charged = edges
             .len()
             .checked_add(entities.len())
-            .and_then(|count| count.checked_mul(partition.pieces.len()))
+            .and_then(|count| count.checked_mul(partition.ranges.len()))
             .and_then(|count| count.checked_add(curves.len()))
             .is_some_and(|count| work.arrangement.charge_by(count));
         if !charged {
             work.arrangement_skipped.set(true);
             return Ok(None);
         }
-        if let ProfileBoundarySegment::Line { start, end } = segment {
+        if let PlanarSegment::Line { start, end } = segment {
             let point = |parameter: f64| {
                 Point2::new(
                     start.u + parameter * (end.u - start.u),
@@ -189,7 +189,7 @@ fn ring_edges<'a>(
                 leaves_line(point(parameter), segment, sketch, entities, tolerance)
             });
         }
-        for (range, against) in partition.pieces.iter().zip(&named) {
+        for (range, against) in partition.ranges.iter().zip(&named) {
             let [low, high] = *range;
             let (Some(from), Some(to), Some(middle)) = (
                 sketch_geometry_point(&curve.geometry, low, ctx)?,
@@ -258,7 +258,7 @@ fn named_directions(
     curve: &SketchEntity,
     partition: &CurvePieces,
 ) -> Option<Vec<Option<bool>>> {
-    let mut named = vec![None; partition.pieces.len()];
+    let mut named = vec![None; partition.ranges.len()];
     for (use_, [ordinal, count]) in ring.iter().filter(|(use_, _)| &use_.entity == curve.id()) {
         if usize::try_from(*count).ok()? != named.len() {
             return None;
@@ -301,7 +301,7 @@ fn join_along_line(
 /// not run along `line`.
 fn leaves_line(
     node: Point2,
-    line: &ProfileBoundarySegment,
+    line: &PlanarSegment,
     sketch: &Sketch,
     entities: &[SketchEntity],
     tolerance: f64,
@@ -313,7 +313,7 @@ fn leaves_line(
             None | Some(PlanarCurve::Point(_)) => false,
             Some(_) => match full_segment(entity) {
                 Some(segment) => {
-                    point_boundary_segment_distance(node, &segment) <= tolerance
+                    segment.distance(node) <= tolerance
                         && collinear_line_segments(line, &segment, tolerance).is_none()
                 }
                 None => arrangement_focus_bounds(entity)
@@ -382,12 +382,12 @@ fn directed_loops(
 }
 
 /// Twice the signed area between `segment` and `about`.
-fn doubled_area(segment: &ProfileBoundarySegment, about: Point2) -> f64 {
+fn doubled_area(segment: &PlanarSegment, about: Point2) -> f64 {
     match segment {
-        ProfileBoundarySegment::Line { start, end } => {
+        PlanarSegment::Line { start, end } => {
             (start.u - about.u) * (end.v - about.v) - (end.u - about.u) * (start.v - about.v)
         }
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center,
             radius,
             start_angle,

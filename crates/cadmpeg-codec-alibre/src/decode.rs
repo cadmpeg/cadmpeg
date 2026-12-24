@@ -440,9 +440,6 @@ fn unknown_record_loss(id: &str) -> Option<LossNote> {
     } else if id.contains(":brep:shell#") {
         (AlibreLossCode::TopologyShellUnprojected,
             "shell has no admissible members or owner; shell omitted from region references; source record retained")
-    } else if id.contains(":brep:face#") {
-        (AlibreLossCode::TopologyFaceOwnerUnprojected,
-            "standalone source face has no shell owner required by the IR; face omitted; source record retained")
     } else if id.contains(":brep:untyped-record#") {
         (AlibreLossCode::SourceRecordNameUnresolved,
             "record name has no leading component; identity uses its record-table index; source record retained")
@@ -482,10 +479,6 @@ mod tests {
             (
                 "alibre:brep:shell#3",
                 AlibreLossCode::TopologyShellUnprojected,
-            ),
-            (
-                "alibre:brep:face#9",
-                AlibreLossCode::TopologyFaceOwnerUnprojected,
             ),
             (
                 "alibre:brep:untyped-record#12",

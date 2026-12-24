@@ -2,6 +2,7 @@
 //! Point and analytic curve entity projection.
 
 use super::curve_conversion::angularly_equal;
+use super::free_edge::{FreeEdge, FreeSpan};
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
@@ -18,9 +19,8 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::{
-    Body, BodyKind, Edge, IncreasingParameterInterval, Point, Region, Shell, Vertex,
-};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::topology::{IncreasingParameterInterval, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
@@ -31,6 +31,8 @@ use std::fmt;
 
 // resource-cap: MAX_TRANSFORM_DEPTH = 4
 const MAX_TRANSFORM_DEPTH: usize = 64;
+/// The operation that the entity charges of this module name.
+const GEOMETRY_OPERATION: &str = "iges_geometry_primitives";
 const COMPUTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const CURVE_PLANE_NORMAL_EPSILON: f64 = 1.0e-10;
 
@@ -1853,24 +1855,13 @@ pub(super) fn source_object(
 const TYPE126_PARALLEL_THRESHOLD: usize = 64;
 const TYPE126_CHUNK: usize = 32;
 
-struct StagedType126 {
-    sequence: u32,
-    stem: crate::ids::Stem,
-    start_point: Point,
-    end_point: Point,
-    start_vertex: Vertex,
-    end_vertex: Vertex,
-    curve: Curve,
-    edge: Edge,
-}
-
 fn stage_type126_entry(
     entry: &DirectoryEntry,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
-) -> Result<(Vec<LossNote>, Option<StagedType126>), CodecError> {
+) -> Result<(Vec<LossNote>, Option<FreeEdge>), CodecError> {
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
     let Some(record) = records.get(&entry.sequence).copied() else {
@@ -2265,62 +2256,19 @@ fn stage_type126_entry(
             format_args!("closed spline flag disagrees with evaluated endpoints"),
         );
     }
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let start_point_id = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-    let end_point_id = crate::ids::point(&stem.tail(crate::ids::Word::End));
-    let start_vertex_id = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-    let end_vertex_id = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-    let curve_id = crate::ids::curve(&stem);
-    let edge_id = crate::ids::edge(&stem);
-
-    ctx.charge_entities(2, "iges_geometry_primitives")?;
-    let start_point = Point::new(start_point_id.clone(), start, None);
-    let end_point = Point::new(end_point_id.clone(), end, None);
-
-    ctx.charge_entities(2, "iges_geometry_primitives")?;
-    let start_vertex = Vertex {
-        id: start_vertex_id.clone(),
-        point: start_point_id,
-        tolerance: None,
-    };
-    let end_vertex = Vertex {
-        id: end_vertex_id.clone(),
-        point: end_point_id,
-        tolerance: None,
-    };
-
-    ctx.charge_entities(1, "iges_geometry_primitives")?;
-    let curve = Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        source_object: Some(source_object(entry)?),
-    };
-
-    ctx.charge_entities(1, "iges_geometry_primitives")?;
-    let edge = Edge {
-        id: edge_id,
-        carrier: cadmpeg_ir::topology::EdgeCarrier::Bounded(curve_id, parameter_interval.into()),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            start_vertex_id,
-            end_vertex_id,
-        )),
-        tolerance: None,
-    };
-
-    Ok((
-        losses,
-        Some(StagedType126 {
-            sequence: entry.sequence,
-            stem,
-            start_point,
-            end_point,
-            start_vertex,
-            end_vertex,
-            curve,
-            edge,
-        }),
-    ))
+    let staged = FreeEdge::stage(
+        ctx,
+        GEOMETRY_OPERATION,
+        entry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        FreeSpan {
+            start,
+            end: Some(end),
+            parameter_range: Some(parameter_interval.endpoints()),
+            tolerance: None,
+        },
+    )?;
+    Ok((losses, Some(staged)))
 }
 
 pub(crate) fn project_geometry(
@@ -2642,74 +2590,33 @@ pub(crate) fn project_geometry(
         if angularly_equal(angle, 0.0) {
             angle = std::f64::consts::TAU;
         }
-        let stem = crate::ids::Stem::directory(entry.sequence);
-        let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-        sequences.record_point(&start_point, &stem);
-        let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-        sequences.record_point(&end_point, &stem);
-        let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-        let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-        let curve = crate::ids::curve(&stem);
-        let edge = crate::ids::edge(&stem);
-
-        ctx.charge_entities(2, "iges_geometry_primitives")?;
-        ir.geometry.points.extend([
-            Point::new(start_point.clone(), start, None),
-            Point::new(end_point.clone(), end, None),
-        ]);
-
-        ctx.charge_entities(2, "iges_geometry_primitives")?;
-        ir.geometry.vertices.extend([
-            Vertex {
-                id: start_vertex.clone(),
-                point: start_point,
+        let circle = cadmpeg_ir::geometry::analytic::CircleCurve::new(
+            center,
+            axis.and_then(|axis| {
+                ref_direction.and_then(|reference| OrthonormalFrame3::from_units(axis, reference))
+            })
+            .ok_or_else(|| {
+                CodecError::malformed(
+                    "CircleCurve.axis/ref_direction must form an orthonormal frame",
+                )
+            })?,
+            PositiveLength::new(radius).ok_or_else(|| {
+                CodecError::malformed("CircleCurve.radius must be positive and finite")
+            })?,
+        );
+        let staged = FreeEdge::stage(
+            ctx,
+            GEOMETRY_OPERATION,
+            entry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+            FreeSpan {
+                start,
+                end: Some(end),
+                parameter_range: Some([0.0, angle]),
                 tolerance: None,
             },
-            Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: None,
-            },
-        ]);
-        sequences.record_curve(&curve, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_primitives")?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    center,
-                    axis.and_then(|axis| {
-                        ref_direction
-                            .and_then(|reference| OrthonormalFrame3::from_units(axis, reference))
-                    })
-                    .ok_or_else(|| {
-                        CodecError::malformed(
-                            "CircleCurve.axis/ref_direction must form an orthonormal frame",
-                        )
-                    })?,
-                    PositiveLength::new(radius).ok_or_else(|| {
-                        CodecError::malformed("CircleCurve.radius must be positive and finite")
-                    })?,
-                ),
-            )),
-            source_object: Some(source_object(entry)?),
-        });
-
-        ctx.charge_entities(1, "iges_geometry_primitives")?;
-        ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, angle]))
-                .map_err(CodecError::malformed)?,
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                start_vertex,
-                end_vertex,
-            )),
-            tolerance: None,
-        });
-
-        wire_edges.push(edge);
+        )?;
+        wire_edges.push(staged.push(ir, &mut sequences));
         decoded.insert(entry.sequence);
     }
     for entry in directory
@@ -2774,7 +2681,7 @@ pub(crate) fn project_geometry(
         let point = crate::ids::point(&crate::ids::Stem::directory(entry.sequence));
         sequences.record_point(&point, &crate::ids::Stem::directory(entry.sequence));
 
-        ctx.charge_entities(1, "iges_geometry_primitives")?;
+        ctx.charge_entities(1, GEOMETRY_OPERATION)?;
         ir.geometry.points.push(Point::new(
             point.clone(),
             position,
@@ -2786,7 +2693,7 @@ pub(crate) fn project_geometry(
         {
             let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
 
-            ctx.charge_entities(1, "iges_geometry_primitives")?;
+            ctx.charge_entities(1, GEOMETRY_OPERATION)?;
             ir.geometry.vertices.push(Vertex {
                 id: vertex.clone(),
                 point,
@@ -2914,7 +2821,7 @@ pub(crate) fn project_geometry(
         let point = crate::ids::point(&crate::ids::Stem::directory(entry.sequence));
         sequences.record_point(&point, &crate::ids::Stem::directory(entry.sequence));
 
-        ctx.charge_entities(1, "iges_geometry_primitives")?;
+        ctx.charge_entities(1, GEOMETRY_OPERATION)?;
         ir.geometry.points.push(Point::new(
             point.clone(),
             position,
@@ -2926,7 +2833,7 @@ pub(crate) fn project_geometry(
         {
             let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
 
-            ctx.charge_entities(1, "iges_geometry_primitives")?;
+            ctx.charge_entities(1, GEOMETRY_OPERATION)?;
             ir.geometry.vertices.push(Vertex {
                 id: vertex.clone(),
                 point,
@@ -3026,93 +2933,55 @@ pub(crate) fn project_geometry(
         let direction = UnitVector3::normalized_with_length(delta)
             .map(|(direction, _)| direction)
             .ok_or_else(|| CodecError::malformed("LineCurve.direction must have unit length"))?;
-        let stem = crate::ids::Stem::directory(entry.sequence);
-        let curve = crate::ids::curve(&stem);
-        sequences.record_curve(&curve, entry.sequence);
+        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::new(start, direction),
+        ));
+        if entry.form == 0 {
+            let staged = FreeEdge::stage(
+                ctx,
+                GEOMETRY_OPERATION,
+                entry,
+                geometry,
+                FreeSpan {
+                    start,
+                    end: Some(end),
+                    parameter_range: Some([0.0, length]),
+                    tolerance: None,
+                },
+            )?;
+            wire_edges.push(staged.push(ir, &mut sequences));
+        } else {
+            let curve = crate::ids::curve(&crate::ids::Stem::directory(entry.sequence));
+            sequences.record_curve(&curve, entry.sequence);
 
-        ctx.charge_entities(1, "iges_geometry_primitives")?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::new(start, direction),
-            )),
-            source_object: Some(source_object(entry)?),
-        });
-        if entry.form != 0 {
-            decoded.insert(entry.sequence);
-            continue;
+            ctx.charge_entities(1, GEOMETRY_OPERATION)?;
+            ir.geometry.curves.push(Curve {
+                parameter_range: None,
+                id: curve,
+                geometry,
+                source_object: Some(source_object(entry)?),
+            });
         }
-        let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-        sequences.record_point(&start_point, &stem);
-        let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-        sequences.record_point(&end_point, &stem);
-        let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-        let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-        let edge = crate::ids::edge(&stem);
-
-        ctx.charge_entities(2, "iges_geometry_primitives")?;
-        ir.geometry.points.extend([
-            Point::new(start_point.clone(), start, None),
-            Point::new(end_point.clone(), end, None),
-        ]);
-
-        ctx.charge_entities(2, "iges_geometry_primitives")?;
-        ir.geometry.vertices.extend([
-            Vertex {
-                id: start_vertex.clone(),
-                point: start_point,
-                tolerance: None,
-            },
-            Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: None,
-            },
-        ]);
-
-        ctx.charge_entities(1, "iges_geometry_primitives")?;
-        ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, length]))
-                .map_err(CodecError::malformed)?,
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                start_vertex,
-                end_vertex,
-            )),
-            tolerance: None,
-        });
-
-        wire_edges.push(edge);
         decoded.insert(entry.sequence);
     }
     let type126_entries: Vec<&DirectoryEntry> = directory
         .iter()
         .filter(|entry| entry.entity_type == 126 && (0..=5).contains(&entry.form))
         .collect();
-    let mut commit_type126 = |entry_losses: Vec<LossNote>, staged: Option<StagedType126>| {
-        losses.extend(entry_losses);
-        if let Some(staged) = staged {
-            sequences.record_point(&staged.start_point.id, &staged.stem);
-            sequences.record_point(&staged.end_point.id, &staged.stem);
-            sequences.record_curve(&staged.curve.id, staged.sequence);
-            ir.geometry
-                .points
-                .extend([staged.start_point, staged.end_point]);
-            ir.geometry
-                .vertices
-                .extend([staged.start_vertex, staged.end_vertex]);
-            ir.geometry.curves.push(staged.curve);
-            wire_edges.push(staged.edge.id.clone());
-            ir.geometry.edges.push(staged.edge);
-            decoded.insert(staged.sequence);
-        }
-    };
+    let mut commit_type126 =
+        |entry: &DirectoryEntry, (entry_losses, staged): (Vec<LossNote>, Option<FreeEdge>)| {
+            losses.extend(entry_losses);
+            if let Some(staged) = staged {
+                wire_edges.push(staged.push(ir, &mut sequences));
+                decoded.insert(entry.sequence);
+            }
+        };
     if type126_entries.len() < TYPE126_PARALLEL_THRESHOLD {
         for entry in type126_entries {
-            let (entry_losses, staged) =
-                stage_type126_entry(entry, &entries, &records, global, ctx)?;
-            commit_type126(entry_losses, staged);
+            commit_type126(
+                entry,
+                stage_type126_entry(entry, &entries, &records, global, ctx)?,
+            );
         }
     } else {
         let chunks: Vec<&[&DirectoryEntry]> = type126_entries.chunks(TYPE126_CHUNK).collect();
@@ -3122,9 +2991,9 @@ pub(crate) fn project_geometry(
                 .map(|entry| stage_type126_entry(entry, &entries, &records, global, ctx))
                 .collect::<Result<Vec<_>, CodecError>>()
         });
-        for chunk_result in results {
-            for (entry_losses, staged) in chunk_result? {
-                commit_type126(entry_losses, staged);
+        for (chunk, staged) in chunks.iter().zip(results) {
+            for (entry, staged) in chunk.iter().zip(staged?) {
+                commit_type126(entry, staged);
             }
         }
     }
@@ -3191,36 +3060,17 @@ pub(crate) fn project_geometry(
 
     let mut free_geometry_shell = None;
     if !wire_edges.is_empty() || !free_vertices.is_empty() {
-        let body = crate::ids::body(&crate::ids::Stem::word(crate::ids::Word::FreeGeometry));
-        let region = crate::ids::region(&crate::ids::Stem::word(crate::ids::Word::FreeGeometry));
-        let shell = crate::ids::shell(&crate::ids::Stem::word(crate::ids::Word::FreeGeometry));
-
-        ctx.charge_entities(1, "iges_geometry_wire_topology")?;
-        ir.geometry.bodies.push(Body {
-            id: body.clone(),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: Some("IGES free geometry".into()),
-            color: None,
-            visible: None,
-            unstated: None,
-        });
-        let region_shells = vec![shell.clone()];
-
-        ctx.charge_entities(1, "iges_geometry_wire_topology")?;
-        ir.geometry
-            .regions
-            .push(Region::new(region.clone(), body, region_shells));
-
-        ctx.charge_entities(1, "iges_geometry_wire_topology")?;
-        if wire_edges.is_empty() && free_vertices.is_empty() {
-            return Err(CodecError::malformed(
-                cadmpeg_ir::members::BodySelectionError::Empty,
-            ));
+        ctx.charge_entities(3, "iges_geometry_wire_topology")?;
+        let stem = crate::ids::Stem::word(crate::ids::Word::FreeGeometry);
+        let ids = WireBodyIds {
+            body: crate::ids::body(&stem),
+            region: crate::ids::region(&stem),
+            shell: crate::ids::shell(&stem),
+        };
+        free_geometry_shell = Some(ids.shell.clone());
+        if let Some(body) = ir.geometry.push_wire_body(ids, wire_edges, free_vertices) {
+            body.name = Some("IGES free geometry".into());
         }
-        let shell = Shell::with_members(shell, region, wire_edges, free_vertices);
-        free_geometry_shell = Some(shell.id.clone());
-        ir.geometry.shells.push(shell);
     }
 
     let (trimming_projection, trimming_vertex_derivations) = super::trimming::project(
