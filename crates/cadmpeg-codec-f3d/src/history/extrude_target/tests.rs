@@ -107,7 +107,7 @@ fn fixture() -> (
     (travel, sketch, scope, group, operand)
 }
 
-fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
+pub(super) fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     topology.faces.push(face);
     topology.surfaces.push(face + 10000);
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
@@ -121,7 +121,10 @@ fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     });
 }
 
-fn state(id: i64, mut topology: AsmHistoricalTopology) -> crate::test_support::history::State {
+pub(super) fn state(
+    id: i64,
+    mut topology: AsmHistoricalTopology,
+) -> crate::test_support::history::State {
     topology.faces.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.face_surfaces.sort_by_key(|binding| binding.entity);

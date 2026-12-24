@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Targets in another component.
+
+use cadmpeg_ir::design::selection::{PathStep, PickContext, StepRef};
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::transform::Transform;
+
+use super::*;
+use crate::design_v11::body::tests::occurrence;
+use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
+use crate::records::sketch_placement::SketchPlacementMatrix;
+
+const PLACEMENT: &str = "f3d:Side1TargetPlacement";
+
+fn place(key: &str, z: f64) -> DesignOccurrencePlace {
+    let mut rows = SketchPlacementMatrix::IDENTITY.rows();
+    rows[2][3] = z;
+    DesignOccurrencePlace {
+        keys: vec![key.to_owned().try_into().unwrap()],
+        placement: rows.try_into().unwrap(),
+    }
+}
+
+/// An Extrude in occurrence 1, 10 mm above the root, to a face of occurrence
+/// 2, which was 17 mm above the root at the pick and is `z` above it now.
+fn to_other_component(z: f64) -> Document {
+    let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, true)
+        .groups([end(1, 120, 121)])
+        .occurrences(&["1", "2"]);
+    for (occurrence, (name, z)) in document
+        .occurrences
+        .iter_mut()
+        .zip([("own", 10.0), ("a", z)])
+    {
+        occurrence.prototype =
+            ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap();
+        occurrence.transform = Transform::affine([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, z],
+        ]);
+    }
+    document.records.design_face_operands[0]
+        .resolved_face_slots
+        .clear();
+    let scope = &mut document.records.design_parameter_scopes[0];
+    let face = scope.input_states[0].entities.remove(0);
+    scope.extrude_mut().unwrap().extrude_limit_faces = vec![DesignExtrudeLimitFace {
+        group_record_index: 120,
+        record_index: 121,
+        own: place("1", 1.0),
+        target: place("2", 1.7),
+        brep_source: "a.smbh".into(),
+        state_id: 3,
+        face,
+    }];
+    document
+}
+
+#[test]
+fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
+    let stated = to_other_component(17.0).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let [pick] = picks(target(limits(&stated).1).0) else {
+        panic!("one pick")
+    };
+    let Some(PickContext::Occurrence(path)) = &pick.context else {
+        panic!("a path from the root: {pick:?}")
+    };
+    let step = PathStep {
+        occurrence: StepRef::Occurrence(occurrence("2")),
+        configuration: None,
+    };
+    assert_eq!(path.0, [step]);
+    let Some(InlineSurface::Plane(plane)) = pick.witness.as_ref().and_then(|w| w.surface.as_ref())
+    else {
+        panic!("a plane witness: {pick:?}")
+    };
+    // The plane is in the frame of its component.
+    assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
+    assert!(extrude(&stated)
+        .native_options
+        .keys()
+        .all(|name| name.as_str() != PLACEMENT));
+}
+
+#[test]
+fn a_target_component_that_moved_since_the_pick_keeps_its_placement_at_the_pick() {
+    let stated = to_other_component(30.0).stated();
+    assert!(stated.lost("the placement that the component of a target of the extent had"));
+    let kept = extrude(&stated)
+        .native_options
+        .iter()
+        .find(|(name, _)| name.as_str() == PLACEMENT);
+    let Some((_, NativeOption::Frame(frame))) = kept else {
+        panic!("the placement at the pick: {kept:?}")
+    };
+    assert_eq!(frame.origin.get(), Point3::new(0.0, 0.0, 7.0));
+}
+
+#[test]
+fn a_target_in_an_occurrence_that_the_design_does_not_hold_stays_native() {
+    let mut document = to_other_component(17.0);
+    document.records.design_parameter_scopes[0]
+        .extrude_mut()
+        .unwrap()
+        .extrude_limit_faces[0]
+        .target = place("3", 1.7);
+    let stated = document.stated();
+    let [pick] = picks(target(limits(&stated).1).0) else {
+        panic!("one pick")
+    };
+    assert_eq!((pick.context.as_ref(), pick.witness.as_ref()), (None, None));
+}
+
+#[test]
+fn the_offset_of_a_target_in_another_component_runs_along_its_outward_normal() {
+    let document = length(to_other_component(17.0), "Side1Offset", 2.0);
+    let stated = document.stated();
+    let offset = target(limits(&stated).1).1;
+    assert_eq!(offset, Some(&LimitOffset::Distance(negated(0))));
+}

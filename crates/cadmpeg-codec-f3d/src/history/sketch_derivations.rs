@@ -928,7 +928,7 @@ fn unique_typed_frame(
 /// Locate the unique indexed header frame for `record_index` whose class tag
 /// resolves in `meta_types` to `expected_guid` at a version that `accepts`
 /// takes; also returns that version.
-fn unique_typed_frame_where(
+pub(crate) fn unique_typed_frame_where(
     offsets: &IndexedRecordOffsets,
     meta_types: &[(String, u32)],
     bytes_len: usize,

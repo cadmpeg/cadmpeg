@@ -3,6 +3,7 @@
 
 mod at_target;
 mod chain;
+mod other_component;
 
 use cadmpeg_ir::design::construction::{
     kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -956,7 +957,8 @@ fn to_group(
             None => plane,
         });
     }
-    let target = source.members(Some(group), TARGET);
+    let mut target = source.members(Some(group), TARGET);
+    other_component::state(group, side, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
         // The offset of an inclined target has two readings (DR-461).
         let turn = facing(group, source)

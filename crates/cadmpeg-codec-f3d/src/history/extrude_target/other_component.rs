@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bind the Extrude terminations that select a face of another component.
+
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
+
+use super::{changed_faces, exact_plane, sole};
+use crate::design::decode::operands::limit_places::LimitPlaces;
+use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrusions::Extrusion;
+use crate::history::combine_tools::component_of_context;
+use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
+use crate::history::face_recipe::own_name::named_faces;
+use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
+use crate::history::face_resolution::{effective_faces, historical_brep_source};
+use crate::history::face_selections::extrude_selection_state;
+use crate::history::recipe_index::RecipeTopologyCache;
+use crate::history_records::states::unique_history_state;
+use crate::history_records::{AsmDeltaState, AsmHistoricalPlane, AsmHistory};
+use crate::ids::{document_prefix, native_stream};
+use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use crate::records::recipes::DesignComponentNamingSpace;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::face::DesignFaceOperand;
+
+pub(crate) struct Inputs<'a> {
+    pub(crate) groups: &'a [DesignConstructionOperandGroup],
+    /// The two components of each group that selects in another component.
+    pub(crate) places: &'a HashMap<String, LimitPlaces>,
+    pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
+    pub(crate) scopes: &'a [DesignParameterScope],
+    pub(crate) timelines: &'a [DesignFeatureTimeline],
+    pub(crate) histories: &'a [AsmHistory],
+    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) linear_tolerance: f64,
+    pub(crate) angular_tolerance: f64,
+}
+
+/// The limit faces that lie in other components, each with the id of its
+/// Extrude scope.
+pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
+
+/// The authored position of each scope, by its stream and record.
+type Ordinals<'a> = HashMap<(&'a str, u32), u64>;
+
+/// The face of another component that each termination group of `extrusions`
+/// selects, where no reference of its recipe names a face of the history of the
+/// Extrude. The operand of such a face keeps no face of that history.
+pub(crate) fn bind(
+    extrusions: &[Extrusion<'_>],
+    operands: &mut [DesignFaceOperand],
+    inputs: &Inputs<'_>,
+) -> Result<(LimitFaces, Vec<LossNote>), CodecError> {
+    let mut found = Vec::new();
+    let mut losses = Vec::new();
+    if inputs.places.is_empty() {
+        return Ok((found, losses));
+    }
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
+    for extrusion in extrusions {
+        let ends = match &extrusion.travel.sides {
+            TravelSides::One(end) => [Some(end), None],
+            TravelSides::Two(first, second) => [Some(first), Some(second)],
+            TravelSides::Symmetric(_) | TravelSides::Unread => [None, None],
+        };
+        for end in ends.into_iter().flatten() {
+            let TravelEnd::Faces { group, offset } = end else {
+                continue;
+            };
+            let (Some(places), Some(group)) = (
+                inputs.places.get(group),
+                sole(inputs.groups.iter().filter(|held| held.id == *group)),
+            ) else {
+                continue;
+            };
+            let Some(operand) = sole(operands.iter_mut().filter(|operand| {
+                operand.scope_record_index == group.scope_record_index
+                    && operand.group_record_index() == Some(group.record_index)
+                    && native_stream(&operand.id) == native_stream(&group.id)
+            })) else {
+                continue;
+            };
+            let face = inputs.face(
+                extrusion.scope,
+                (group, places, *offset),
+                operand,
+                &ordinals,
+                &mut losses,
+            )?;
+            if let Some(face) = face {
+                operand.resolved_face_slots.clear();
+                operand.resolved_active_face = None;
+                found.push((extrusion.scope.id.clone(), face));
+            }
+        }
+    }
+    Ok((found, losses))
+}
+
+/// State `faces` on their scopes.
+pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
+    for (id, face) in faces {
+        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
+            continue;
+        };
+        if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
+            extrude.extrude_limit_faces.push(face);
+        }
+    }
+}
+
+impl Inputs<'_> {
+    fn face(
+        &self,
+        scope: &DesignParameterScope,
+        (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
+        operand: &DesignFaceOperand,
+        ordinals: &Ordinals<'_>,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
+        if operand
+            .recipe_references
+            .iter()
+            .any(|reference| !effective_faces(reference).is_empty())
+        {
+            return Ok(None);
+        }
+        let entered = component_of_context(
+            native_stream(&group.id),
+            places.target.context.as_str(),
+            self.naming_spaces,
+        )
+        .and_then(|component| component.history(document_prefix(&group.id), self.histories))
+        .and_then(|history| Some((history, self.entered_state(scope, history, ordinals)?)))
+        .and_then(|(history, state)| {
+            Some((
+                historical_brep_source(&history.id)?,
+                state.state_id,
+                history.topology(state)?,
+            ))
+        });
+        let Some((brep_source, state_id, topology)) = entered else {
+            return Ok(None);
+        };
+        let mut named_operand = operand.clone();
+        let mut recipes = RecipeTopologyCache::default();
+        for reference in &mut named_operand.recipe_references {
+            bind_historical_recipe_reference_candidates(reference, &topology, &mut recipes)?;
+        }
+        let named = named_faces(&named_operand, &topology);
+        let placement = places.target.place.placement_in(&places.own.place);
+        let caps = self.caps(scope);
+        let confirmed = sole(named.iter().copied().filter(|slot| {
+            exact_plane(&topology, *slot)
+                .zip(placement)
+                .is_some_and(|(plane, placement)| self.ends_at(&caps, plane, placement, offset))
+        }));
+        let slot = confirmed
+            .or_else(|| sole(named.iter().copied()))
+            .or_else(|| {
+                let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+                FaceRecipeIndex::new(&topology)
+                    .resolve_own_name(&named_operand, &topology, &work)
+                    .ok()?
+            });
+        let sample = slot.and_then(|slot| {
+            topology
+                .face_samples
+                .iter()
+                .find(|sample| sample.face == slot)
+        });
+        let Some(sample) = sample else {
+            return Ok(None);
+        };
+        if confirmed.is_none() {
+            losses.push(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+                "Extrude termination {} selects face {} of state {state_id} of BREP stream {brep_source} by the names of the first prefix operand of its recipe; the face lies in another component, and no stored cap confirms it alone.",
+                operand.id, sample.face
+            )));
+        }
+        Ok(Some(DesignExtrudeLimitFace {
+            group_record_index: group.record_index,
+            record_index: operand.record_index(),
+            own: places.own.place.clone(),
+            target: places.target.place.clone(),
+            brep_source: brep_source.to_owned(),
+            state_id,
+            face: crate::history::input_states::face(sample),
+        }))
+    }
+
+    /// The state of `history` before `scope`: that of the last scope before it
+    /// in the timeline that commits to the history. A scope that can commit to
+    /// several histories leaves the state open.
+    fn entered_state<'h>(
+        &self,
+        scope: &DesignParameterScope,
+        history: &'h AsmHistory,
+        ordinals: &Ordinals<'_>,
+    ) -> Option<&'h AsmDeltaState> {
+        let stream = native_stream(&scope.id)?;
+        let position = *ordinals.get(&(stream, scope.record_index))?;
+        let mut last: Option<(u64, bool, i64)> = None;
+        for other in self.scopes {
+            if native_stream(&other.id) != Some(stream) {
+                continue;
+            }
+            let Some((&at, state_id)) = ordinals
+                .get(&(stream, other.record_index))
+                .zip(other.history_state_id())
+            else {
+                continue;
+            };
+            let stored = history
+                .states()
+                .iter()
+                .any(|state| state.state_id == state_id);
+            if !stored || at >= position || last.is_some_and(|(held, ..)| held >= at) {
+                continue;
+            }
+            let commits = match self.scope_histories.get(&other.id) {
+                Some(bound) if *bound != history.id => continue,
+                Some(_) => true,
+                None => unique_history_state(self.histories, state_id).is_some(),
+            };
+            last = Some((at, commits, state_id));
+        }
+        let (_, commits, state_id) = last?;
+        if !commits {
+            return None;
+        }
+        sole(
+            history
+                .states()
+                .iter()
+                .filter(|state| state.state_id == state_id),
+        )
+    }
+
+    /// The planes of the faces that `scope` makes or changes, in the frame of
+    /// its component.
+    fn caps(&self, scope: &DesignParameterScope) -> Vec<AsmHistoricalPlane> {
+        let read = || -> Option<Vec<AsmHistoricalPlane>> {
+            let state = extrude_selection_state(scope, self.scope_histories, self.histories)?;
+            let history = &self.histories[state.history];
+            let current = &history.states()[state.state];
+            let previous = &history.states()[state.previous];
+            let changed = changed_faces(self.histories, history, current, previous)?;
+            let after = history.topology(current)?;
+            Some(
+                changed
+                    .iter()
+                    .filter_map(|slot| exact_plane(&after, *slot).cloned())
+                    .collect(),
+            )
+        };
+        read().unwrap_or_default()
+    }
+
+    /// Whether one of `caps` lies at `offset` from `plane`, moved by
+    /// `placement`.
+    fn ends_at(
+        &self,
+        caps: &[AsmHistoricalPlane],
+        plane: &AsmHistoricalPlane,
+        placement: Transform,
+        offset: f64,
+    ) -> bool {
+        let moved = placement
+            .apply_point(plane.origin)
+            .zip(placement.apply_normal(plane.normal));
+        let Some((origin, normal)) = moved else {
+            return false;
+        };
+        let (origin, normal) = (origin.get(), *normal.as_raw());
+        caps.iter().any(|cap| {
+            let distance = cap.origin.vector_from(origin).dot(normal).abs();
+            (cap.normal.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
+                && (distance - offset.abs()).abs() <= self.linear_tolerance
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

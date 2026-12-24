@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The target face of an Extrude side in another component (f3d.md §3.1).
+
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{Members, Picked, Picks, SetSelection};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::UnitVector3;
+
+use super::super::body::Source;
+use super::super::read::{LimitReach, Read};
+use super::Group;
+use crate::pose_agreement::transforms_agree;
+
+const POSE_TRANSLATION_MM: f64 = 1.0e-4;
+const POSE_ROTATION: f64 = 1.0e-9;
+
+/// State in `target`, the pick of the member of `group`, the component of the
+/// face and the face in the frame of that component. Where the component has
+/// moved since the pick, its placement at the pick is a native option of
+/// `side`.
+pub(super) fn state(
+    group: &Group,
+    side: usize,
+    target: &mut SetSelection,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) {
+    let Some(limit) = Read::limit_face(source.scope, group) else {
+        return;
+    };
+    let Some(LimitReach { context, placement }) = source.read.limit_reach(limit, source.component)
+    else {
+        return;
+    };
+    let Picks::Named(members) = &target.picks else {
+        return;
+    };
+    let [pick] = members.as_slice() else {
+        return;
+    };
+    let Ok(members) = Members::new(vec![Picked {
+        context,
+        witness: Some(limit.face.witness.clone()),
+        ..pick.clone()
+    }]) else {
+        return;
+    };
+    target.picks = Picks::Named(members);
+    let Some(picked) = limit.target.placement_in(&limit.own) else {
+        return;
+    };
+    let stands = placement.is_some_and(|placement| {
+        transforms_agree(placement, picked, POSE_TRANSLATION_MM, POSE_ROTATION)
+    });
+    if stands {
+        return;
+    }
+    let key = [
+        cadmpeg_ir::codec_name!("f3d:Side1TargetPlacement"),
+        cadmpeg_ir::codec_name!("f3d:Side2TargetPlacement"),
+    ][side]
+        .clone();
+    if let Some(frame) = Some(picked)
+        .filter(Transform::is_proper_rigid)
+        .and_then(frame)
+    {
+        native_options.insert(key, NativeOption::Frame(frame));
+    }
+    source
+        .unread
+        .push("the placement that the component of a target of the extent had at the pick");
+}
+
+/// The frame that `placement` moves the model frame to.
+fn frame(placement: Transform) -> Option<FrameValue> {
+    let axis = |x, y, z| UnitVector3::new(placement.apply_vector(Vector3::new(x, y, z))?.get());
+    Some(FrameValue {
+        origin: placement.apply_point(Point3::new(0.0, 0.0, 0.0))?,
+        x_axis: axis(1.0, 0.0, 0.0)?,
+        y_axis: axis(0.0, 1.0, 0.0)?,
+        z_axis: axis(0.0, 0.0, 1.0)?,
+    })
+}

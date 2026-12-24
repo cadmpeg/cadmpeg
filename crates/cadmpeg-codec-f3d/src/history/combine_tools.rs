@@ -219,8 +219,8 @@ pub(crate) fn tool_occurrence_losses(
         .collect()
 }
 
-/// The component that the context of a body operand names.
-struct OperandComponent<'a> {
+/// The component that a context GUID names.
+pub(super) struct OperandComponent<'a> {
     record_index: u64,
     blob_names: &'a [String],
 }
@@ -228,7 +228,11 @@ struct OperandComponent<'a> {
 impl OperandComponent<'_> {
     /// The history of the component in the document with the prefix
     /// `document`, when it has exactly one.
-    fn history<'h>(&self, document: &str, histories: &'h [AsmHistory]) -> Option<&'h AsmHistory> {
+    pub(super) fn history<'h>(
+        &self,
+        document: &str,
+        histories: &'h [AsmHistory],
+    ) -> Option<&'h AsmHistory> {
         let [blob] = self.blob_names else {
             return None;
         };
@@ -245,17 +249,25 @@ fn component<'a>(
     operand: &DesignBodyRecipeOperand,
     naming_spaces: &'a [DesignComponentNamingSpace],
 ) -> Option<OperandComponent<'a>> {
-    let stream = crate::ids::native_stream(&operand.id);
+    component_of_context(
+        crate::ids::native_stream(&operand.id),
+        operand.context_id.as_str(),
+        naming_spaces,
+    )
+}
+
+/// The one component of the Design stream `stream` with the body context
+/// `context`.
+pub(super) fn component_of_context<'a>(
+    stream: Option<&str>,
+    context: &str,
+    naming_spaces: &'a [DesignComponentNamingSpace],
+) -> Option<OperandComponent<'a>> {
     let mut matching = naming_spaces
         .iter()
         .filter(|space| crate::ids::native_stream(&space.id) == stream)
         .filter_map(|space| Some((space.component_record_index, space.body_context.as_ref()?)))
-        .filter(|(_, context)| {
-            context
-                .uuid
-                .as_str()
-                .eq_ignore_ascii_case(operand.context_id.as_str())
-        });
+        .filter(|(_, held)| held.uuid.as_str().eq_ignore_ascii_case(context));
     let (record_index, context) = matching.next()?;
     matching
         .all(|(other, _)| other == record_index)

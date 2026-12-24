@@ -3850,6 +3850,18 @@ sha256 = "219f5281149e2df22adfd9fd50986f584c95752e673ca21ac13d51a025530329"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then a two-sided New Body Extrude of a 10 x 10 mm rectangle on its top face: side one 3 mm along +Z, side two to the bottom face of the box. The new body spans z 0 to z 13, 1300 mm³."
 
 [[file]]
+filename = "f3d/extrude_to_moved_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "1a94d851625408cfa8d3e94b441407a09366594d1c52552966ee013f087ad6f6"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box and stands 7 mm above the root by a captured position. In component B, an Extrude of a 20 x 15 mm rectangle on XY ends at the bottom face of the box, 2100 mm³ from z 0 to z 7. A later Hole cuts the box."
+
+[[file]]
 filename = "f3d/extrude_two_sided_signs.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

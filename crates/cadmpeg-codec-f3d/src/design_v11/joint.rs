@@ -51,6 +51,7 @@ use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMo
 use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
 };
+use crate::records::mesh::DesignOccurrenceKey;
 
 mod geometric_relationship;
 
@@ -86,6 +87,15 @@ pub(super) struct Places<'a> {
     /// The occurrences each definition lists.
     children: HashMap<&'a ProductDefinitionId, Vec<&'a Occurrence>>,
     pub(super) keys: OperandKeys<'a>,
+}
+
+/// The end of a path of occurrence keys.
+pub(super) struct NamedPlace<'a> {
+    pub(super) path: OccurrencePath,
+    /// The definition that the last occurrence places.
+    pub(super) definition: &'a ProductDefinitionId,
+    /// The placement of that definition in the first owner, where it is finite.
+    pub(super) placement: Option<Transform>,
 }
 
 impl<'a> Places<'a> {
@@ -152,6 +162,41 @@ impl<'a> Places<'a> {
                 })
                 .collect(),
         ))
+    }
+
+    /// What the occurrences that `keys` name below `owner`, outermost first,
+    /// lead to. `None` where a key names no single child.
+    pub(super) fn named(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        owner: &'a ProductDefinitionId,
+    ) -> Option<NamedPlace<'a>> {
+        let mut named = NamedPlace {
+            path: OccurrencePath(Vec::new()),
+            definition: owner,
+            placement: Some(Transform::identity()),
+        };
+        for key in keys {
+            let mut children = self
+                .children
+                .get(named.definition)?
+                .iter()
+                .copied()
+                .filter(|child| self.keys.names(child, key.as_str()));
+            let (Some(child), None) = (children.next(), children.next()) else {
+                return None;
+            };
+            named.path.0.push(PathStep {
+                occurrence: StepRef::Occurrence(child.id.clone()),
+                configuration: None,
+            });
+            named.definition = &child.prototype;
+            named.placement = named.placement.and_then(|held| match child.transform {
+                Some(transform) => held.compose(transform).ok(),
+                None => Some(held),
+            });
+        }
+        Some(named)
     }
 
     /// The path from `owner` to the one occurrence of `home`; `None` where
