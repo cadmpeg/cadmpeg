@@ -39,6 +39,19 @@ sha256 = "69c6aa00699cb8d8bb4014b48eb7c419352c49f360cffb45075f31e152f989ba"
 notes = "Blank-document exact geometry, persistent names, sketch constraints, design properties, product link, and spreadsheet."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/text_profile.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_text_profile_fixture.py"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "8e1fa48dbb91f40e5e6da10e6651fa375d473d67baa5b20f15d04c9027838141"
+notes = "Blank-document Draft ShapeString texts of the DejaVu Sans font, padded and revolved by PartDesign steps."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/techdraw_annotations.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
