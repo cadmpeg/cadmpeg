@@ -11,7 +11,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::scene::{Object, Scene};
+use super::tree::{Object, SegmentTree};
 use super::walk::{Faces, Points, Shell};
 
 /// Millimetres per metre.
@@ -153,13 +153,16 @@ pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
 }
 
 /// Resolves object `id` to its source shell and the affine to apply.
-fn resolve<'a>(scene: &Scene<'a>, id: u32) -> Result<(Shell<'a>, Option<[f32; 12]>), ShellError> {
+fn resolve<'a>(
+    tree: &SegmentTree<'a>,
+    id: u32,
+) -> Result<(Shell<'a>, Option<[f32; 12]>), ShellError> {
     let mut current = id;
     let mut affine: Option<[f32; 12]> = None;
     for _ in 0..MAX_INSTANCE_CHAIN {
-        match scene.objects.get(&current).map(|stored| stored.object) {
+        match tree.objects.get(&current).map(|stored| stored.object) {
             None => return Err(ShellError::Missing),
-            Some(Object::Shell(shell)) => return Ok((shell, affine)),
+            Some(Object::Shell(stored)) => return Ok((stored.shell, affine)),
             Some(Object::Instance(instance)) => {
                 if affine.is_some() {
                     // A chained instance would need a composed affine; the
@@ -177,13 +180,13 @@ fn resolve<'a>(scene: &Scene<'a>, id: u32) -> Result<(Shell<'a>, Option<[f32; 12
 /// Appends the shell of object `id` to `mesh`. `world` is applied after the
 /// instance affine. Triangles flip when `world` mirrors.
 pub(super) fn append_shell(
-    scene: &Scene<'_>,
+    tree: &SegmentTree<'_>,
     id: u32,
     world: Option<&[f32; 12]>,
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
-    let (shell, affine) = resolve(scene, id)?;
+    let (shell, affine) = resolve(tree, id)?;
     let strips = strips(&shell)?;
     let points = vertices(&shell)?;
     let mut triangles = Vec::new();

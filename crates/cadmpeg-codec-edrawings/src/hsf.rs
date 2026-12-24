@@ -3,13 +3,15 @@
 //!
 //! [`decode_body`] walks the inflated model stream with exact record length
 //! rules ([`walk`]), collects library bodies, tree nodes, and the object store
-//! ([`scene`]), decodes shells into meshes ([`shape`]), and emits bodies,
+//! ([`tree`]), extracts structural nodes, library bodies, and display states
+//! ([`structure`]), decodes shells into meshes ([`shape`]), and emits bodies,
 //! product definitions, and occurrences ([`emit`]). The stream stores display
 //! meshes only, so every body is a faceted B-rep.
 
 mod emit;
-mod scene;
 mod shape;
+mod structure;
+mod tree;
 mod walk;
 
 use std::collections::BTreeSet;
@@ -22,7 +24,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::dialect::Grammar;
 use crate::loss::EdrawingsLossCode;
-use scene::{Object, Scene, Span};
+use structure::Structure;
+use tree::{Object, SegmentTree, Span};
 
 /// Part kind of an object record of the store.
 const OBJECT_PART: &str = "model-object";
@@ -32,13 +35,13 @@ const NODE_PART: &str = "tree-node";
 /// Gives up the record or segment at `span` of the model stream.
 fn give_up_span(
     ctx: &DecodeContext<'_>,
-    scene: &Scene<'_>,
+    tree: &SegmentTree<'_>,
     kind: &'static str,
     span: Span,
     cause: Cause,
     error: CodecError,
 ) -> Result<GivenUpPart, CodecError> {
-    let bytes = scene
+    let bytes = tree
         .stream
         .get(span.start..span.end)
         .ok_or_else(|| CodecError::malformed("a record lies outside the model stream"))?;
@@ -66,8 +69,8 @@ pub(crate) fn decode_body(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Result<bool, (Cause, CodecError)>, CodecError> {
-    let scene = match Scene::collect(body, grammar) {
-        Ok(scene) => scene,
+    let tree = match SegmentTree::collect(body, grammar) {
+        Ok(tree) => tree,
         Err(error) => {
             return Ok(Err((
                 error.cause,
@@ -75,8 +78,9 @@ pub(crate) fn decode_body(
             )));
         }
     };
+    let structure = Structure::from_tree(&tree);
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();
-    let sources: BTreeSet<u64> = scene
+    let sources: BTreeSet<u64> = tree
         .objects
         .values()
         .filter_map(|stored| match stored.object {
@@ -85,8 +89,8 @@ pub(crate) fn decode_body(
         })
         .collect();
     let mut unplaced_slots = 0usize;
-    for slot in &scene.orphan_slots {
-        let Some(stored) = scene
+    for slot in &structure.orphan_slots {
+        let Some(stored) = tree
             .objects
             .get(slot)
             .filter(|_| !sources.contains(&u64::from(*slot)))
@@ -96,7 +100,7 @@ pub(crate) fn decode_body(
         };
         given_up.push(give_up_span(
             ctx,
-            &scene,
+            &tree,
             OBJECT_PART,
             stored.span,
             Cause::Undecoded,
@@ -110,10 +114,10 @@ pub(crate) fn decode_body(
             "{unplaced_slots} shell slots lie outside every library body and were not transferred"
         )));
     }
-    for (id, span) in &scene.duplicate_objects {
+    for (id, span) in &tree.duplicate_objects {
         given_up.push(give_up_span(
             ctx,
-            &scene,
+            &tree,
             OBJECT_PART,
             *span,
             Cause::Unreadable,
@@ -122,14 +126,14 @@ pub(crate) fn decode_body(
             )),
         )?);
     }
-    if scene.annotation_objects > 0 {
+    let annotation_objects = tree.annotation_object_count();
+    if annotation_objects > 0 {
         losses.push(EdrawingsLossCode::AnnotationNotTransferred.note(format!(
-            "{} geometry and image side objects, the 2D annotation of the model, were read and not \
-             transferred (EDR-18)",
-            scene.annotation_objects
+            "{annotation_objects} geometry and image side objects, the 2D annotation of the model, were read and not \
+             transferred (EDR-18)"
         )));
     }
-    let transferred = emit::emit(ctx, &scene, ir, losses, given_up)?;
+    let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;
     ir.finalize();
     Ok(Ok(transferred))
 }

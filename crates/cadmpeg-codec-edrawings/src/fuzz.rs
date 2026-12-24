@@ -40,7 +40,7 @@ pub fn stream<'a>(ctx: &DecodeContext<'a>, member: View<'a>) -> Result<(), Codec
     .map(|_| ())
 }
 
-/// Exercise the model stream walker, the scene collector, and the CADIR
+/// Exercise the model stream walker, segment tree, structure extraction, and CADIR
 /// emitter over raw inflated stream bytes, once under each grammar.
 pub fn model<'a>(ctx: &DecodeContext<'a>, body: View<'a>) -> Result<(), CodecError> {
     for grammar in [
