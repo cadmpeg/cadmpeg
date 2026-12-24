@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The target face of an Extrude side in another component (f3d.md §3.1).
+//! The faces of other components that limit an Extrude (f3d.md §3.1).
 
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, Picked, Picks, SetSelection};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -11,19 +12,38 @@ use cadmpeg_ir::units::UnitVector3;
 use super::super::body::Source;
 use super::super::read::{LimitReach, Read};
 use super::Group;
+use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
 
+/// The limit of an Extrude that a face of another component states.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum FaceLimit {
+    Start,
+    /// The end of the first or of the second side.
+    Side(usize),
+}
+
+impl FaceLimit {
+    fn placement_option(self) -> CodecName {
+        match self {
+            Self::Start => cadmpeg_ir::codec_name!("f3d:StartFacePlacement"),
+            Self::Side(0) => cadmpeg_ir::codec_name!("f3d:Side1TargetPlacement"),
+            Self::Side(_) => cadmpeg_ir::codec_name!("f3d:Side2TargetPlacement"),
+        }
+    }
+}
+
 /// State in `target`, the pick of the member of `group`, the component of the
 /// face and the face in the frame of that component. Where the present
 /// placement of the component is not the stored one, the stored one is a
-/// native option of `side`. The stored one is relative to the stored component
-/// of the Extrude, so it is no option of an Extrude of another component.
+/// native option of `limited`. The stored one is relative to the stored
+/// component of the Extrude, so it is no option of an Extrude of another component.
 pub(super) fn state(
     group: &Group,
-    side: usize,
+    limited: FaceLimit,
     target: &mut SetSelection,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
@@ -57,8 +77,14 @@ pub(super) fn state(
         source.assume(
             F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
             format_args!(
-                "a side of the extent ends at face {} of state {} of BREP stream {} by the names of the first prefix operand of its recipe; the face lies in another component, and no stored cap confirms it alone",
-                limit.face.slot, limit.state_id, limit.brep_source
+                "{} at face {} of state {} of BREP stream {} by the names of the first prefix operand of its recipe; the face lies in another component, and no stored cap confirms it alone",
+                match limited {
+                    FaceLimit::Start => "the extent starts",
+                    FaceLimit::Side(_) => "a side of the extent ends",
+                },
+                limit.face.slot,
+                limit.state_id,
+                limit.brep_source
             ),
         );
     }
@@ -70,25 +96,30 @@ pub(super) fn state(
     if stands && own_confirmed {
         return;
     }
-    let key = [
-        cadmpeg_ir::codec_name!("f3d:Side1TargetPlacement"),
-        cadmpeg_ir::codec_name!("f3d:Side2TargetPlacement"),
-    ][side]
-        .clone();
     let stated = own_confirmed && picked.is_proper_rigid();
     let frame = stated.then(|| frame(picked)).flatten();
     if let Some(frame) = frame {
-        native_options.insert(key, NativeOption::Frame(frame));
+        native_options.insert(limited.placement_option(), NativeOption::Frame(frame));
     }
-    source
-        .unread
-        .push("the stored placement of the component of a target of the extent");
+    source.unread.push(match limited {
+        FaceLimit::Start => "the stored placement of the component of the start face",
+        FaceLimit::Side(_) => "the stored placement of the component of a target of the extent",
+    });
 }
 
 /// Whether the face of another component that `group` selects has its place by
 /// its name alone: no stored cap confirms the face at the stored placements.
 pub(super) fn is_placed_by_name(group: &Group, source: &Source<'_>) -> bool {
     Read::limit_face(source.scope, group).is_some_and(|limit| limit.by_own_name)
+}
+
+/// Whether the start of an Extrude with the limits `faces` has its place by the
+/// name of a face of another component alone.
+pub(super) fn starts_by_name(faces: &LimitGroups<'_>, source: &Source<'_>) -> bool {
+    faces
+        .start
+        .iter()
+        .any(|group| is_placed_by_name(group, source))
 }
 
 /// The frame that `placement` moves the model frame to.

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
 use super::{changed_faces, crosses_travel, exact_plane, profile_frame, sole, transitions};
@@ -29,6 +30,7 @@ use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use crate::records::topology::face::DesignFaceOperand;
 
 pub(crate) struct Inputs<'a> {
@@ -49,8 +51,16 @@ pub(crate) struct Inputs<'a> {
 /// Extrude scope.
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
 
-/// The face of another component that each termination group of `extrusions`
-/// selects, where no reference of its recipe names a face of the history of the
+/// A limit of an Extrude that selects a face, with the stored offset.
+#[derive(Clone, Copy)]
+enum FaceLimit {
+    /// The start. `None` where the offset does not read.
+    Start(Option<f64>),
+    End(f64),
+}
+
+/// The face of another component that each start or termination group of
+/// `extrusions` selects, where no reference of its recipe names a face of the history of the
 /// Extrude. The operand of such a face keeps no face of that history.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
@@ -68,14 +78,15 @@ pub(crate) fn bind(
             TravelSides::Two(first, second) => [Some(first), Some(second)],
             TravelSides::Symmetric(_) | TravelSides::Unread => [None, None],
         };
-        for end in ends.into_iter().flatten() {
-            let TravelEnd::Faces { group, offset } = end else {
-                continue;
-            };
-            let (Some(places), Some(group)) = (
-                inputs.places.get(group),
-                sole(inputs.groups.iter().filter(|held| held.id == *group)),
-            ) else {
+        let ends = ends.into_iter().flatten().filter_map(|end| match end {
+            TravelEnd::Faces { group, offset } => {
+                let group = sole(inputs.groups.iter().filter(|held| held.id == *group))?;
+                Some((group, FaceLimit::End(*offset)))
+            }
+            _ => None,
+        });
+        for (group, limit) in inputs.start(extrusion).into_iter().chain(ends) {
+            let Some(places) = inputs.places.get(&group.id) else {
                 continue;
             };
             let Some(operand) = sole(operands.iter_mut().filter(|operand| {
@@ -85,7 +96,7 @@ pub(crate) fn bind(
             })) else {
                 continue;
             };
-            let face = inputs.face(extrusion, (group, places, *offset), operand, &ordinals)?;
+            let face = inputs.face(extrusion, (group, places, limit), operand, &ordinals)?;
             if let Some(face) = face {
                 operand.resolved_face_slots.clear();
                 operand.resolved_active_face = None;
@@ -109,10 +120,28 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
 }
 
 impl Inputs<'_> {
+    /// The one start group of `extrusion`, and its offset.
+    fn start(
+        &self,
+        extrusion: &Extrusion<'_>,
+    ) -> Option<(&DesignConstructionOperandGroup, FaceLimit)> {
+        let scope = extrusion.scope;
+        let group = sole(self.groups.iter().filter(|group| {
+            group.scope_record_index == scope.record_index
+                && native_stream(&group.id) == native_stream(&scope.id)
+                && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Start)
+        }))?;
+        let offset = match extrusion.travel.start {
+            TravelStart::Faces { offset, .. } => Some(offset),
+            _ => None,
+        };
+        Some((group, FaceLimit::Start(offset)))
+    }
+
     fn face(
         &self,
         extrusion: &Extrusion<'_>,
-        (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
+        (group, places, limit): (&DesignConstructionOperandGroup, &LimitPlaces, FaceLimit),
         operand: &DesignFaceOperand,
         ordinals: &ScopeOrder<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
@@ -152,11 +181,20 @@ impl Inputs<'_> {
         }
         let named = named_faces(&named_operand, &topology);
         let placement = places.target.place.placement_in(&places.own.place);
-        let caps = self.caps(extrusion);
+        let caps = match limit {
+            FaceLimit::Start(_) => self.new_planes(extrusion),
+            FaceLimit::End(_) => self.caps(extrusion),
+        };
+        let agrees = |plane: &AsmHistoricalPlane, placement| match limit {
+            FaceLimit::Start(offset) => offset.is_some_and(|offset| {
+                self.starts_at(extrusion, &caps, moved(plane, placement), offset)
+            }),
+            FaceLimit::End(offset) => self.ends_at(&caps, moved(plane, placement), offset),
+        };
         let confirmed = sole(named.iter().copied().filter(|slot| {
             exact_plane(&topology, *slot)
                 .zip(placement)
-                .is_some_and(|(plane, placement)| self.ends_at(&caps, plane, placement, offset))
+                .is_some_and(|(plane, placement)| agrees(plane, placement))
         }));
         let slot = confirmed
             .or_else(|| sole(named.iter().copied()))
@@ -301,21 +339,36 @@ impl Inputs<'_> {
     }
 
     /// The planes of the end caps of `extrusion`, in the frame of its component:
-    /// the faces that it makes or changes across its travel and away from its
-    /// start. A plane in which it changes or removes a face of the state before
-    /// it is none, because that face can lie there without an end cap. There is
-    /// none where the start is no plane of a sketch.
+    /// its new planes away from its start. There is none where the start is no
+    /// plane of a sketch.
     fn caps(&self, extrusion: &Extrusion<'_>) -> Vec<AsmHistoricalPlane> {
+        let Some(frame) = profile_frame(&extrusion.profile, self.sketches) else {
+            return Vec::new();
+        };
+        let start = match extrusion.travel.start {
+            TravelStart::ProfilePlane => frame.origin.get(),
+            TravelStart::Offset(offset) => {
+                frame.origin.get().translated(frame.normal.get(), offset)
+            }
+            TravelStart::Faces { .. } | TravelStart::Unread => return Vec::new(),
+        };
+        let Some(sweep) = frame.normal.get().unit() else {
+            return Vec::new();
+        };
+        let tolerances = (self.linear_tolerance, self.angular_tolerance);
+        let mut planes = self.new_planes(extrusion);
+        planes.retain(|plane| crosses_travel(plane, start, sweep, tolerances));
+        planes
+    }
+
+    /// The planes across the travel of `extrusion` of the faces that it makes
+    /// or changes, in the frame of its component. A plane in which it changes
+    /// or removes a face of the state before it is none, because that face can
+    /// lie there without a cap.
+    fn new_planes(&self, extrusion: &Extrusion<'_>) -> Vec<AsmHistoricalPlane> {
         let read = || -> Option<Vec<AsmHistoricalPlane>> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
             let sweep = frame.normal.get().unit()?;
-            let start = match extrusion.travel.start {
-                TravelStart::ProfilePlane => frame.origin.get(),
-                TravelStart::Offset(offset) => {
-                    frame.origin.get().translated(frame.normal.get(), offset)
-                }
-                TravelStart::Faces { .. } | TravelStart::Unread => return None,
-            };
             let state =
                 extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
             let history = &self.histories[state.history];
@@ -328,47 +381,88 @@ impl Inputs<'_> {
                 .flat_map(|faces| faces.updated.iter().chain(&faces.deleted))
                 .filter_map(|slot| exact_plane(&before, *slot))
                 .collect::<Vec<_>>();
-            let tolerances = (self.linear_tolerance, self.angular_tolerance);
-            let caps = changed_faces(self.histories, history, current, previous)?
+            let across = |plane: &AsmHistoricalPlane| {
+                (plane.normal.dot(sweep).abs() - 1.0).abs() <= self.angular_tolerance
+            };
+            let planes = changed_faces(self.histories, history, current, previous)?
                 .into_iter()
                 .filter_map(|slot| exact_plane(&after, slot))
-                .filter(|cap| crosses_travel(cap, start, sweep, tolerances))
+                .filter(|plane| across(plane))
                 .filter(|cap| {
                     !earlier.iter().any(|plane| {
-                        (plane.normal.dot(sweep).abs() - 1.0).abs() <= self.angular_tolerance
+                        across(plane)
                             && plane.origin.vector_from(cap.origin).dot(sweep).abs()
                                 <= self.linear_tolerance
                     })
                 })
                 .cloned()
                 .collect();
-            Some(caps)
+            Some(planes)
         };
         read().unwrap_or_default()
     }
 
-    /// Whether one of `caps` lies at `offset` from `plane`, moved by
-    /// `placement`.
+    /// Whether one of `caps` lies at `offset` from the plane `target`.
     fn ends_at(
         &self,
         caps: &[AsmHistoricalPlane],
-        plane: &AsmHistoricalPlane,
-        placement: Transform,
+        target: Option<(Point3, Vector3)>,
         offset: f64,
     ) -> bool {
-        let moved = placement
-            .apply_point(plane.origin)
-            .zip(placement.apply_normal(plane.normal));
-        let Some((origin, normal)) = moved else {
+        let Some((origin, normal)) = target else {
             return false;
         };
-        let (origin, normal) = (origin.get(), *normal.as_raw());
         caps.iter().any(|cap| {
             let distance = cap.origin.vector_from(origin).dot(normal).abs();
             (cap.normal.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
                 && (distance - offset.abs()).abs() <= self.linear_tolerance
         })
     }
+
+    /// Whether `extrusion` runs from the plane `start`, moved by `offset` to
+    /// either side: one of `caps`, planes across the travel, lies there, and
+    /// one lies at the stored distance from there in the direction of the
+    /// travel. Only a distance on one side states both planes.
+    fn starts_at(
+        &self,
+        extrusion: &Extrusion<'_>,
+        caps: &[AsmHistoricalPlane],
+        start: Option<(Point3, Vector3)>,
+        offset: f64,
+    ) -> bool {
+        let read = || -> Option<bool> {
+            let (origin, normal) = start?;
+            let TravelSides::One(TravelEnd::Distance { length, .. }) = extrusion.travel.sides
+            else {
+                return None;
+            };
+            let frame = profile_frame(&extrusion.profile, self.sketches)?;
+            let sweep = frame.normal.get().unit()?;
+            let travel = extrusion.travel.sign()? * length;
+            if (normal.dot(sweep).abs() - 1.0).abs() > self.angular_tolerance {
+                return None;
+            }
+            let has_cap = |height: f64| {
+                caps.iter().any(|cap| {
+                    (cap.origin.vector_from(origin).dot(sweep) - height).abs()
+                        <= self.linear_tolerance
+                })
+            };
+            Some(
+                [offset, -offset]
+                    .into_iter()
+                    .any(|height| has_cap(height) && has_cap(height + travel)),
+            )
+        };
+        read().unwrap_or_default()
+    }
+}
+
+/// A point and the normal of `plane`, moved by `placement`.
+fn moved(plane: &AsmHistoricalPlane, placement: Transform) -> Option<(Point3, Vector3)> {
+    let origin = placement.apply_point(plane.origin)?;
+    let normal = placement.apply_normal(plane.normal)?;
+    Some((origin.get(), *normal.as_raw()))
 }
 
 #[cfg(test)]

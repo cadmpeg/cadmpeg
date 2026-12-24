@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Targets in another component.
 
-use cadmpeg_ir::design::selection::{PathStep, PickContext, StepRef};
+use cadmpeg_ir::design::selection::{PathStep, PickContext, Picked, StepRef};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::transform::Transform;
 
@@ -31,18 +31,37 @@ fn step(key: &str) -> PathStep {
 
 /// The stored placement of the target that `stated` keeps.
 fn kept(stated: &Stated) -> Option<&NativeOption> {
+    option(stated, PLACEMENT)
+}
+
+fn option<'a>(stated: &'a Stated, key: &str) -> Option<&'a NativeOption> {
     extrude(stated)
         .native_options
         .iter()
-        .find(|(name, _)| name.as_str() == PLACEMENT)
+        .find(|(name, _)| name.as_str() == key)
         .map(|(_, option)| option)
 }
 
 /// An Extrude in occurrence 1, 10 mm above the root, to a face of occurrence
 /// 2, which was 17 mm above the root at the pick and is `z` above it now.
 fn to_other_component(z: f64) -> Document {
-    let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, true)
-        .groups([end(1, 120, 121)])
+    limited(to(DesignExtrudeExtent::OneSidedToFace), end(1, 120, 121), z)
+}
+
+/// An Extrude in occurrence 1 that starts at the face of
+/// [`to_other_component`].
+fn from_other_component(z: f64) -> Document {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    let group = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    limited(form, group, z)
+}
+
+fn limited(form: Form, group: DesignConstructionOperandGroup, z: f64) -> Document {
+    let mut document = over_face(form, UP, true)
+        .groups([group])
         .occurrences(&["1", "2"]);
     for (occurrence, (name, z)) in document
         .occurrences
@@ -250,4 +269,58 @@ fn a_target_in_an_unknown_occurrence_gives_no_direction() {
     let stated = document.stated();
     assert_eq!(reversed(&stated), Some(false));
     assert!(stated.noted(DIRECTION));
+}
+
+/// The pick of the start face, and its offset.
+fn start(stated: &Stated) -> (&Picked, Option<&Dimension<Length>>) {
+    let Some(ExtrudeOrigin::Faces { faces, offset }) = &extrude(stated).origin else {
+        panic!("a start face")
+    };
+    let [pick] = picks(faces) else {
+        panic!("one pick")
+    };
+    (pick, offset.as_ref())
+}
+
+#[test]
+fn a_start_in_another_component_states_its_occurrence_and_its_plane() {
+    const START: &str = "f3d:StartFacePlacement";
+    const STORED: &str = "the stored placement of the component of the start face";
+    for (z, stands) in [(17.0, true), (30.0, false)] {
+        let stated = length(from_other_component(z), "ProfileOffset", 2.0).stated();
+        let (pick, offset) = start(&stated);
+        assert!(pick.context.is_some(), "{z}: {pick:?}");
+        let Some(InlineSurface::Plane(plane)) =
+            pick.witness.as_ref().and_then(|held| held.surface.as_ref())
+        else {
+            panic!("a plane witness: {pick:?}")
+        };
+        assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
+        // The outward normal of the face runs against the travel.
+        assert_eq!(offset, Some(&negated(0)));
+        assert_eq!(stated.lost(STORED), !stands, "{z}");
+        let placement = option(&stated, START);
+        assert_eq!(placement.is_none(), stands, "{z}: {placement:?}");
+        assert_eq!(kept(&stated), None);
+    }
+}
+
+#[test]
+fn a_start_in_another_component_by_its_own_name_is_charged() {
+    for by_own_name in [false, true] {
+        let mut document = from_other_component(17.0);
+        document.records.design_parameter_scopes[0]
+            .extrude_mut()
+            .unwrap()
+            .extrude_limit_faces[0]
+            .by_own_name = by_own_name;
+        let stated = document.stated();
+        let charged = stated.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind()
+                && loss
+                    .message
+                    .contains("the extent starts at face 7 of state 3")
+        });
+        assert_eq!(charged, by_own_name);
+    }
 }

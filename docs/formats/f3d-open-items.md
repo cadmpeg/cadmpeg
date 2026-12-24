@@ -3895,26 +3895,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
-### DR-326. Extrude start face on another component's body
-
-**Question.** Which identity in a role-`0x0000001100000000` start group names the selected face when that face belongs to a body of another component, and in which ASM history and state is it resolved?
-
-**Known.** The group uses the 143-byte direct construction-group frame of `f3d.md` §3.1. Its sole member is a bounded-face recipe operand, and its two auxiliary records each carry one u64 entity identity. The recipe's references resolve no face in the input state of the Extrude's own history. The two auxiliary identities also occur in a second history, as a surface and a pcurve. The surface carries one planar face, and the coedge of the pcurve lies on a different face. In the Extrude's own history, both identities occur as coedges, first inserted after the Extrude's state. Each auxiliary identity occurs in both histories. No single history holds both identities on one face. Both auxiliary records use the compact placement form with variant byte `1`; neither carries a rigid transform. The decoder keeps the start face native.
-
-The group also uses a 144-byte counted frame with one bounded-face member. Recipes of 12, 14, and 72 prefix references occur in this form; every prefix reference has an empty face lane in the preceding state that the owning scope names. Several start groups of one design can share an auxiliary identity: three groups store the ordered pairs `(a, b)`, `(c, a)`, and `(d, b)`. Each auxiliary path has compact placement with variant `1`.
-
-The Design type table registers each auxiliary identity as an entity of Fusion type `549FBB80-B890-473E-A5C0-415D3D9BF4E6`, version `4`. The 72-byte component-context record in `f3d.md` §3.1, "Records the timeline context names," has this type and version.
-
-For a termination group, `f3d.md` §3.1 "**Extrude targets in another component.**" gives the components that the two auxiliary records name, their placements, and the history and state of the recipe.
-
-The bounded-face programs of these groups have 13, 23, and 12 nodes. The first two programs each have five one-clause nodes. The third program has twelve two-clause nodes. DR-335 covers the one-clause binding.
-
-**Need.** Evidence that a start group uses the reading of a termination group. Designs with two components, A placed once in B. B's first `Extrude` starts from a planar face of a body in A and extends a sketch profile 5 mm. Save one design per selected face of A: the top face, a side face, and a face that a later feature of A changes. Save a further design where A is placed twice and the face of one occurrence is selected. Each save needs the start group frame, its auxiliary records, the ASM histories of both components, and the occurrence transforms of A in B.
-
-**Conflict.** `f3d.md` §3.1 names the sole member of a 143-byte direct construction-group frame a persistent entity-selection operand. In this group it is a bounded-face recipe operand, and the decoder reads it as a face operand.
-
-**Note.** None.
-
 ### DR-327. Separator byte and wrapper identity of a 130-byte circular-pattern axis record
 
 **Question.** Does the `u8 1` that a 130-byte two-wrapper circular-pattern axis record stores between its references to the axis-record indexes plus two and plus one encode the direction of travel? Which topology does the persistent identity of its wrappers name?
@@ -4174,11 +4154,11 @@ The selected historical slots of an extent group can have zero or several model 
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
-### DR-4687. Placements in the locators of an Extrude target
+### DR-4687. Placements in the locators of an Extrude limit
 
-**Question.** In which frame does a locator of an `Extrude` termination group place a component below another occurrence, and does a later move of the component change the matrix that the locator stores?
+**Question.** In which frame does a locator of an `Extrude` start or termination group place a component below another occurrence, and does a later move of the component change the matrix that the locator stores?
 
-**Known.** `f3d.md` §3.1 "**Extrude targets in another component.**" gives the locators. The decoder reads each matrix as the placement of the component in the root component when the target was picked, whatever the depth of the path. Where a stored end cap lies in the plane of the target that these placements give, they hold for the state of the `Extrude`. A target without such a cap reports `feature.face-recipe-own-name-assumed`. Placements that differ from the present ones stay a native option under `feature.design-operand-omitted`.
+**Known.** `f3d.md` §3.1 "**Extrude targets in another component.**" gives the locators. The decoder reads each matrix as the placement of the component in the root component when the target was picked, whatever the depth of the path. Where a stored end cap lies in the plane of the target that these placements give, they hold for the state of the `Extrude`. A target without such a cap reports `feature.face-recipe-own-name-assumed`. The same holds for a start face with the caps of its distance ("**Extrude starts in another component.**"). Placements that differ from the present ones stay a native option under `feature.design-operand-omitted`.
 
 **Need.** An `Extrude` in one component to a face of another component whose parent occurrence stands away from identity. The same design with the target component moved by a second captured position after the `Extrude`, saved before and after the move.
 

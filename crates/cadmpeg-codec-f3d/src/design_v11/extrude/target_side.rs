@@ -93,8 +93,8 @@ pub(super) fn between(
 /// Whether the one target of a two-sided extrusion with another extent lies on
 /// its own side of the start, with and without its offset: the first side runs
 /// in the direction that `reversed` states, and the second side against it. A
-/// target of another component that has its place by its name alone is on no
-/// known side. An extrusion of another form holds no such target.
+/// target or a start of another component that has its place by its name alone
+/// gives no known side. An extrusion of another form holds no such target.
 pub(super) fn on_sides(
     reversed: bool,
     prologue: DesignExtrudePrologue,
@@ -115,6 +115,7 @@ pub(super) fn on_sides(
     if faces
         .end()
         .is_some_and(|group| other_component::is_placed_by_name(group, source))
+        || other_component::starts_by_name(faces, source)
     {
         return false;
     }

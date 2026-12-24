@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The components that the termination groups of an Extrude name
+//! The components that the start and termination groups of an Extrude name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
 use std::collections::hash_map::Entry;
@@ -23,7 +23,6 @@ use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TY
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 
 /// Type of the record between a locator and its occurrence path.
 const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -32,7 +31,7 @@ const MATRIX_LEN: usize = 16 * size_of::<f64>();
 /// Most occurrence keys of one path.
 const OCCURRENCE_KEY_LIMIT: u32 = 64;
 
-/// The component that one locator of a termination group names.
+/// The component that one locator of a start or termination group names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlace {
     /// The body context of the component.
@@ -40,16 +39,17 @@ pub(crate) struct LimitPlace {
     pub(crate) place: DesignOccurrencePlace,
 }
 
-/// The two components of a termination group that selects a face of another
-/// component than the one that the Extrude works in.
+/// The two components of a start or termination group that selects a face of
+/// another component than the one that the Extrude works in.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
     pub(crate) target: LimitPlace,
 }
 
-/// The components of each termination group with one member whose two locators
-/// name different components and whose member names the second one, by group.
+/// The components of each start or termination group with one member whose two
+/// locators name different components and whose member names the second one, by
+/// group.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     groups: &[DesignConstructionOperandGroup],
@@ -57,11 +57,11 @@ pub(crate) fn read(
     let mut readers = HashMap::new();
     let mut places = HashMap::new();
     for group in groups {
-        let ([member], [own, target], Some(DesignExtrudeFaceRole::Termination)) = (
-            group.members(),
-            group.frame.auxiliary_records.as_slice(),
-            group.extrude_face_role(),
-        ) else {
+        if group.extrude_face_role().is_none() {
+            continue;
+        }
+        let ([member], [own, target]) = (group.members(), group.frame.auxiliary_records.as_slice())
+        else {
             continue;
         };
         let Some(stream) = native_stream(&group.id) else {

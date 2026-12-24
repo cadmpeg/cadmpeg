@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{bind, Inputs, LimitFaces};
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
-use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::extrude_target::tests::{add_plane, fixture, state};
 use crate::history_records::{
@@ -16,7 +16,12 @@ use crate::records::feature::scope::{
 use crate::records::identity::Located;
 use crate::records::recipes::{DesignComponentBodyContext, DesignComponentNamingSpace};
 use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use crate::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+};
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{
@@ -90,9 +95,14 @@ fn other_component_with(twin: Option<f64>) -> AsmHistory {
 
 /// The Extrude makes a cap in the plane z = `cap`.
 fn own_component(cap: f64) -> AsmHistory {
+    own_planes([0.0, cap])
+}
+
+/// The Extrude makes two faces, at these heights.
+fn own_planes([first, second]: [f64; 2]) -> AsmHistory {
     let mut after = AsmHistoricalTopology::default();
-    add_plane(&mut after, 500, 0.0);
-    add_plane(&mut after, 501, cap);
+    add_plane(&mut after, 500, first);
+    add_plane(&mut after, 501, second);
     history(
         "b",
         vec![state(2, after), state(1, AsmHistoricalTopology::default())],
@@ -191,6 +201,24 @@ fn run_after(
     offset: f64,
     order: [u32; 2],
 ) -> LimitFaces {
+    let end = TravelEnd::Faces {
+        group: GROUP.into(),
+        offset,
+    };
+    let travel = travel(DesignExtrudeOperation::NewBody, TravelSides::One(end));
+    let usage = DesignExtrudeFaceRole::Termination;
+    run_travel(sources, histories, operand, (travel, usage), order)
+}
+
+/// [`run_after`], where the Extrude runs along `travel` and the group has the
+/// role `usage`.
+fn run_travel(
+    sources: &[(DesignParameterScope, Option<&str>)],
+    histories: &[AsmHistory],
+    operand: &mut DesignFaceOperand,
+    (travel, usage): (ExtrudeTravel, DesignExtrudeFaceRole),
+    order: [u32; 2],
+) -> LimitFaces {
     let sketch = fixture().1;
     let extrude = (source_scope(EXTRUDE_RECORD, 2), Some("b"));
     let bound = || std::iter::once(&extrude).chain(sources);
@@ -201,14 +229,14 @@ fn run_after(
     let mut group: DesignConstructionOperandGroup =
         json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &[110])).unwrap();
     group.record_index = 100;
-    let end = TravelEnd::Faces {
-        group: GROUP.into(),
-        offset,
+    group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::Faces,
+        usage,
     };
     let extrusion = extrusion(
         &scopes[0],
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone())),
-        travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
+        travel,
     );
     bind(
         std::slice::from_ref(&extrusion),
@@ -451,5 +479,54 @@ fn a_linked_scope_stands_at_the_item_that_links_it() {
         let sources = vec![(linked, Some("a")), (linking, Some("b"))];
         assert!(run_created(&sources, [EXTRUDE_RECORD, LINKING]).is_empty());
         assert_eq!(run_created(&sources, [LINKING, EXTRUDE_RECORD]).len(), 1);
+    }
+}
+
+/// Bind an Extrude that starts `offset` from the face in [`other_component`],
+/// which lies at z = 7 in the component of the Extrude, and runs 5 mm.
+fn run_start(planes: [f64; 2], offset: f64, reversed: Option<bool>) -> LimitFaces {
+    let end = TravelEnd::Distance {
+        length: 5.0,
+        drafted: false,
+    };
+    let travel = ExtrudeTravel {
+        start: TravelStart::Faces {
+            group: GROUP.into(),
+            offset,
+        },
+        reversed,
+        ..travel(DesignExtrudeOperation::NewBody, TravelSides::One(end))
+    };
+    let source = (source_scope(SOURCE_RECORD, 3), Some("a"));
+    run_travel(
+        std::slice::from_ref(&source),
+        &[other_component(), own_planes(planes)],
+        &mut operand(),
+        (travel, DesignExtrudeFaceRole::Start),
+        AUTHORED,
+    )
+}
+
+#[test]
+fn the_two_caps_of_a_distance_confirm_the_face_that_starts_it() {
+    let (up, down) = (Some(false), Some(true));
+    for (planes, offset, reversed, confirmed) in [
+        ([7.0, 12.0], 0.0, up, true),
+        ([9.0, 14.0], 2.0, up, true),
+        ([10.0, 5.0], -2.0, up, true),
+        ([7.0, 2.0], 0.0, down, true),
+        // The face lies in the plane of the end, or in the plane of no cap.
+        ([2.0, 7.0], 0.0, up, false),
+        ([7.0, 13.0], 0.0, up, false),
+        ([8.0, 13.0], 0.0, up, false),
+        ([7.0, 12.0], 0.0, None, false),
+    ] {
+        let faces = run_start(planes, offset, reversed);
+        let [(_, face)] = faces.as_slice() else {
+            panic!("one limit face: {faces:?}");
+        };
+        let case = format!("{planes:?} {offset} {reversed:?}");
+        assert_eq!((face.face.slot, face.state_id), (100, 3), "{case}");
+        assert_eq!(face.by_own_name, !confirmed, "{case}");
     }
 }
