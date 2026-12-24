@@ -667,7 +667,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
     target: &CadIr,
     native: &F3dNative,
 ) -> Result<ParameterSource, Failure> {
-    let root = super::root_scope(target);
+    let root = target.root_scope();
     let planned = |held: &Held| {
         root.map_or_else(
             || ParameterPlan {

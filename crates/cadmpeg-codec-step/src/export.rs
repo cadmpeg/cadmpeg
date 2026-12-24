@@ -6160,10 +6160,6 @@ impl Builder<'_> {
                 ),
             );
         }
-        // Count `design`, which a CADIR JSON rewrite keeps. The old model
-        // arenas are not on that wire, so a count of them made a direct write
-        // and a JSON write disagree. Feature input and result topologies have
-        // no design arena.
         let joints = self
             .ir
             .design
@@ -6176,42 +6172,11 @@ impl Builder<'_> {
                 )
             })
             .count();
-        let design_arenas = [
-            ("scope", self.ir.design.scopes.len()),
-            ("container", self.ir.design.containers.len()),
-            ("feature", self.ir.design.features.len() - joints),
-            ("sketch", self.ir.design.sketches.len()),
-            ("sketch entity", self.ir.design.sketch_entities.len()),
-            ("sketch constraint", self.ir.design.sketch_constraints.len()),
-            ("spatial sketch", self.ir.design.spatial_sketches.len()),
-            (
-                "spatial sketch entity",
-                self.ir.design.spatial_sketch_entities.len(),
-            ),
-            (
-                "spatial sketch constraint",
-                self.ir.design.spatial_sketch_constraints.len(),
-            ),
-            ("parameter", self.ir.design.parameters.len()),
-            ("spreadsheet", self.ir.design.spreadsheets.len()),
-            ("sheet metal rule", self.ir.design.sheet_metal_rules.len()),
-            ("configuration", self.ir.design.configurations.len()),
-            ("arrangement", self.ir.design.arrangements.len()),
-            ("evaluation", self.ir.design.evaluations.len()),
-        ];
-        let design_record_count = design_arenas.iter().map(|(_, count)| count).sum::<usize>();
-        if design_record_count > 0 {
-            let details = design_arenas
-                .iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(kind, count)| format!("{kind}={count}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+        let features = self.ir.design.features.len() - joints;
+        if features > 0 {
             self.loss(
                 StepLossCode::ParametricDesignRecordsOmitted,
-                format!(
-                    "{design_record_count} parametric/design record(s) were not represented in STEP: {details}"
-                ),
+                format!("{features} design feature(s) were not represented in STEP"),
             );
         }
         if !self.ir.model.assets.is_empty() {

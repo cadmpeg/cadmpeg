@@ -277,12 +277,6 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
         .map(|configuration| &configuration.id)
         .filter(|id| Some(*id) != active.as_ref())
         .map(ToString::to_string)
-        .chain(
-            ir.design
-                .evaluations
-                .iter()
-                .map(|evaluation| evaluation.id.to_string()),
-        )
     {
         assert!(
             losses.iter().any(|loss| {
@@ -292,6 +286,14 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
             "{id}: {losses:#?}"
         );
     }
+    assert!(!ir.design.evaluations.is_empty());
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted"
+                && loss.message.contains("`design.evaluations`")
+        }),
+        "{losses:#?}"
+    );
 }
 
 /// The two configurations of [`two_configurations`], with the partition of

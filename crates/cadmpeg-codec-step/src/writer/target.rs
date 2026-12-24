@@ -684,8 +684,8 @@ pub(crate) fn recover_tolerant_edges<'a>(
 ///
 /// `Builder::note_unrepresented` in `export.rs` charges a specific loss for
 /// every arena or record the graph does not carry. Arenas charged as a whole
-/// are `Dropped`. Design records are counted there from `design`, so the
-/// wrapper does not charge them again.
+/// are `Dropped`, the design features among them, whose joints have a loss of
+/// their own.
 fn coverage(schema: StepSchema) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let ap242 = |supported: bool| if supported { Written } else { Reported };
@@ -724,7 +724,10 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         physics_scenes: Omitted,
         solver_settings: Omitted,
         declared_measures: Reported,
-        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Dropped),
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions {
+            features: Dropped,
+            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+        },
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

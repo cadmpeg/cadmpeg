@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Differences of two designs, and the check of the written part.
+//! The check of the written part.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::serde_erase::to_json_value;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::edits::{identity, Comparison};
 use cadmpeg_ir::document::Design;
 use serde_json::{Map, Value};
 
@@ -18,39 +19,6 @@ pub(super) fn json(design: &Design) -> Result<Value, CodecError> {
     })
 }
 
-/// The member of a design's wire form, and how its records are told apart.
-fn identity(record: &Value) -> Option<&str> {
-    record
-        .get("id")
-        .or_else(|| record.pointer("/value/id"))
-        .or_else(|| record.get("definition"))
-        .and_then(Value::as_str)
-}
-
-/// The records of an arena by id; `None` where the member is no arena.
-fn records(arena: &Value) -> Option<BTreeMap<&str, &Value>> {
-    arena
-        .as_array()?
-        .iter()
-        .map(|record| Some((identity(record)?, record)))
-        .collect()
-}
-
-/// How two wire values are compared.
-#[derive(Clone, Copy)]
-pub(super) struct Comparison {
-    /// The relative difference up to which two numbers are one value.
-    tolerance: f64,
-    /// The fields that hold what the rest of their design derives.
-    derived: &'static [&'static str],
-}
-
-/// A document with its source: the edits derive the status of a state.
-pub(super) const DOCUMENT: Comparison = Comparison {
-    tolerance: 0.0,
-    derived: &["status"],
-};
-
 /// The relative difference by which the write and the decode of a number
 /// round it.
 const WRITE_ROUNDING: f64 = 1.0e-9;
@@ -62,119 +30,6 @@ const READ_BACK: Comparison = Comparison {
     tolerance: WRITE_ROUNDING,
     derived: &["members", "resolved", "resolved_in", "status"],
 };
-
-/// The path of each difference of `read` from `stored`, with what it is
-/// where the path does not say it. A value that `replayed` holds is none.
-pub(super) fn residue(
-    comparison: Comparison,
-    read: &Value,
-    stored: &Value,
-    replayed: &Value,
-) -> Vec<(String, Option<String>)> {
-    let mut found = Vec::new();
-    let absent = Value::Null;
-    let arenas = [read, stored]
-        .into_iter()
-        .filter_map(Value::as_object)
-        .flat_map(Map::keys)
-        .collect::<BTreeSet<_>>();
-    for arena in arenas {
-        let [read, stored, replayed] =
-            [read, stored, replayed].map(|design| design.get(arena).unwrap_or(&absent));
-        let path = format!("design.{arena}");
-        let (Some(read_records), Some(stored_records), Some(replayed_records)) =
-            (records(read), records(stored), records(replayed))
-        else {
-            comparison.differences(&path, [read, stored, replayed], &mut found);
-            continue;
-        };
-        let ids = read_records
-            .keys()
-            .chain(stored_records.keys())
-            .collect::<BTreeSet<_>>();
-        for id in ids {
-            let path = format!("{path}[{id}]");
-            let replayed = replayed_records.get(id);
-            match (read_records.get(id), stored_records.get(id)) {
-                (Some(read), Some(stored)) => {
-                    let replayed = replayed.unwrap_or(stored);
-                    comparison.differences(&path, [read, stored, replayed], &mut found);
-                }
-                (Some(read), None) if !replayed.is_some_and(|made| comparison.same(read, made)) => {
-                    found.push((path, Some("added".to_owned())));
-                }
-                (None, Some(_)) if replayed.is_some() => {
-                    found.push((path, Some("removed".to_owned())));
-                }
-                _ => {}
-            }
-        }
-    }
-    found
-}
-
-impl Comparison {
-    /// Whether two wire values are one value.
-    fn same(self, left: &Value, right: &Value) -> bool {
-        match (left, right) {
-            (Value::Number(left), Value::Number(right)) => match (left.as_f64(), right.as_f64()) {
-                (Some(left), Some(right)) => {
-                    let scale = left.abs().max(right.abs()).max(1.0);
-                    (left - right).abs() <= self.tolerance * scale
-                }
-                _ => left == right,
-            },
-            (Value::Array(left), Value::Array(right)) => {
-                left.len() == right.len()
-                    && left
-                        .iter()
-                        .zip(right)
-                        .all(|(left, right)| self.same(left, right))
-            }
-            (Value::Object(left), Value::Object(right)) => {
-                let counts = |key: &str| !self.derived.contains(&key);
-                left.iter()
-                    .filter(|(key, _)| counts(key))
-                    .all(|(key, left)| right.get(key).is_some_and(|right| self.same(left, right)))
-                    && right
-                        .keys()
-                        .filter(|key| counts(key))
-                        .all(|key| left.contains_key(key))
-            }
-            (left, right) => left == right,
-        }
-    }
-
-    /// The path of each field where the first of `values` is neither of the
-    /// others.
-    fn differences(
-        self,
-        path: &str,
-        values: [&Value; 3],
-        found: &mut Vec<(String, Option<String>)>,
-    ) {
-        let [read, stored, replayed] = values;
-        if self.same(read, stored) || self.same(read, replayed) {
-            return;
-        }
-        let (Value::Object(read), Value::Object(stored)) = (read, stored) else {
-            found.push((path.to_owned(), None));
-            return;
-        };
-        let absent = Value::Null;
-        for key in read.keys().chain(stored.keys()).collect::<BTreeSet<_>>() {
-            if self.derived.contains(&key.as_str()) {
-                continue;
-            }
-            let values = [
-                read.get(key).unwrap_or(&absent),
-                stored.get(key).unwrap_or(&absent),
-                replayed.get(key).unwrap_or(&absent),
-            ];
-            self.differences(&format!("{path}.{key}"), values, found);
-        }
-    }
-}
 
 /// The arenas a written part is compared in.
 const COMPARED: [&str; 10] = [
@@ -303,7 +158,7 @@ impl Expected {
         without_offsets(&mut read, &self.resized);
         without_cleared_values(&mut read, &self.replayed);
         let mut found = if self.strict {
-            residue(READ_BACK, &read, &self.stored, &self.replayed)
+            READ_BACK.residue(&read, &self.stored, &self.replayed)
         } else {
             Vec::new()
         };
@@ -312,24 +167,24 @@ impl Expected {
             let pointer = format!("/{arena}/{place}{field}");
             let [read, replayed] =
                 [&read, &self.replayed].map(|design| design.pointer(&pointer).unwrap_or(&absent));
-            let path = format!("design.{arena}[{arena}#{place}]{}", field.replace('/', "."));
-            READ_BACK.differences(&path, [read, replayed, replayed], &mut found);
+            READ_BACK.differences(
+                arena,
+                Some(&format!("{arena}#{place}")),
+                &field.replace('/', "."),
+                [read, replayed, replayed],
+                &mut found,
+            );
         }
         found.sort();
         found.dedup();
-        found.retain(|(path, _)| {
+        found.retain(|edit| {
+            let path = edit.path();
             !self.derived.iter().any(|(start, field)| {
                 path.strip_prefix(start.as_str())
                     .is_some_and(|rest| rest.contains(field))
             })
         });
-        Ok(found
-            .into_iter()
-            .map(|(path, why)| match why {
-                Some(why) => format!("{path} ({why})"),
-                None => path,
-            })
-            .collect())
+        Ok(found.iter().map(ToString::to_string).collect())
     }
 }
 
@@ -509,6 +364,3 @@ fn rename(value: &mut Value, names: &HashMap<String, String>) {
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
-
-#[cfg(test)]
-mod tests;
