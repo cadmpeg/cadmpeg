@@ -76,6 +76,8 @@ mod fast_nurbs;
 mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
+/// Cubic B-spline approximation of planar offsets.
+pub mod offset_nurbs;
 mod pole_hull_bounds;
 mod polyline;
 pub(crate) mod projected_curve;
@@ -4124,7 +4126,15 @@ fn model_curve_differential_by_id_inner(
                 ProceduralCurveDefinition::Helix(helix) => {
                     return helix_differential(helix, parameter);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_differential(
+                            admission, index, offset, parameter,
+                        );
+                    }
+                }
             }
         }
         if let Some(cache) = curve.geometry.solved_cache() {
@@ -4204,7 +4214,13 @@ fn model_curve_differential_point_by_id_inner(
                     return helix_differential(helix, parameter)
                         .map(|differential| differential.point);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_point(admission, index, offset, parameter);
+                    }
+                }
             }
         }
         let solved = curve.geometry.solved().ok_or(EvaluationFailure::NoValue)?;

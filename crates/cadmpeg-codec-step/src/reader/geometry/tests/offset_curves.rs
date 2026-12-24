@@ -3,6 +3,8 @@
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, model_curve_point_by_id};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
@@ -40,7 +42,13 @@ fn offsets(extra: &str) -> DecodeResult {
     ))
 }
 
+/// The curves on an offset of the line or the circle are exact. The others
+/// have a fitted spline, which keeps to the tolerance of the document.
 fn assert_point(decoded: &DecodeResult, curve: u64, parameter: f64, expected: Point3) {
+    let tolerance = match curve {
+        20 | 21 | 26 => EPS,
+        _ => decoded.ir().tolerances.linear.get(),
+    };
     let actual = model_curve_point_by_id(
         EvaluationAdmission::Standard,
         &ModelIndex::build(decoded.ir()),
@@ -50,7 +58,7 @@ fn assert_point(decoded: &DecodeResult, curve: u64, parameter: f64, expected: Po
     .unwrap_or_else(|failure| panic!("curve #{curve} at {parameter}: {failure:?}"))
     .get();
     assert!(
-        actual.distance(expected) < EPS,
+        actual.distance(expected) <= tolerance,
         "curve #{curve} at {parameter}: {actual:?} is not {expected:?}"
     );
 }
@@ -94,6 +102,63 @@ fn an_offset_curve_lies_beside_its_basis_curve() {
         assert_point(&decoded, 23, t, beside_spline(t, 0.0));
     }
     assert_valid(decoded.ir());
+}
+
+#[test]
+fn the_offset_of_an_ellipse_or_a_spline_has_a_fitted_spline_and_its_rule() {
+    let decoded = offsets(
+        "#30=GEOMETRIC_SET('',(#22,#23));
+#31=SHAPE_REPRESENTATION('',(#30),#42);",
+    );
+    let geometry = &decoded.ir().geometry;
+    for (id, periodic) in [(22, true), (23, false)] {
+        let id = CurveId::mint(format!("step:data:curve#{id}")).unwrap();
+        let curve = geometry.curves.iter().find(|curve| curve.id == id).unwrap();
+        let Some(SolvedCurveGeometry::Nurbs(spline)) = curve.geometry.solved_cache() else {
+            panic!("{id}: {:?}", curve.geometry);
+        };
+        assert_eq!(spline.periodic(), periodic, "{id}");
+        let rule = curve.geometry.procedural_construction().unwrap();
+        let rule = geometry
+            .procedural_curves
+            .iter()
+            .find(|procedural| procedural.id == *rule)
+            .unwrap();
+        let ProceduralCurveDefinition::SpatialOffset(offset) = rule.definition() else {
+            panic!("{id}: {:?}", rule.definition());
+        };
+        assert_eq!(offset.distance().get(), DISTANCE);
+        let error = rule.cache_fit_tolerance().unwrap().get();
+        assert!(error > 0.0 && error <= decoded.ir().tolerances.linear.get());
+    }
+}
+
+/// A spline with a corner has two offsets there, apart from each other. No
+/// solved curve joins them, so the rule stands alone.
+#[test]
+fn the_offset_of_a_spline_with_a_corner_has_its_rule_alone() {
+    let decoded = offsets(
+        "#24=B_SPLINE_CURVE_WITH_KNOTS('',1,(#6,#7,#8),.UNSPECIFIED.,.F.,.F.,(2,1,2),(0.,1.,2.),.UNSPECIFIED.);
+#25=OFFSET_CURVE_3D('',#24,0.5,.F.,#2);
+#30=GEOMETRIC_SET('',(#25));
+#31=SHAPE_REPRESENTATION('',(#30),#42);",
+    );
+    let id = CurveId::mint("step:data:curve#25").unwrap();
+    let curve = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == id)
+        .unwrap();
+    assert!(curve.geometry.procedural_construction().is_some());
+    assert!(curve.geometry.solved().is_none());
+    assert_point(&decoded, 25, 0.5, Point3::new(0.5, 0.5, 0.0));
+    assert!(
+        decoded.report().losses.is_empty(),
+        "{:?}",
+        decoded.report().losses
+    );
 }
 
 #[test]

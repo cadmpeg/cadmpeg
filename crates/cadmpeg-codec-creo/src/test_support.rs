@@ -550,7 +550,6 @@ pub(crate) fn axis_line_section_definition() -> FeatureDefinition {
     }
 }
 
-/// The placement, revolve operation and extent of feature 40.
 /// The volume that the face senses of the one body of `ir` enclose, where its
 /// loops agree with them.
 pub(crate) fn face_sense_volume(ir: &cadmpeg_ir::document::CadIr) -> f64 {
@@ -565,6 +564,7 @@ pub(crate) fn face_sense_volume(ir: &cadmpeg_ir::document::CadIr) -> f64 {
     measured.value().value.get()
 }
 
+/// The placement, revolve operation and extent of feature 40.
 pub(crate) fn push_revolve_of_section_40(scan: &mut ContainerScan<'_>) {
     scan.features.section_transforms.push(
         crate::placement::FeatureSectionTransform::new(

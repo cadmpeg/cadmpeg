@@ -8,12 +8,13 @@ use super::{
     entity_type, inherited_attribute, listed_pcurves, named_parameter, record_values,
     step_instance_id, RecordExt, ValueExt, SURFACE_CURVE_NAMES,
 };
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
-use cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError;
+use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
@@ -53,6 +54,13 @@ pub(super) use self::units::{context_angle_unit_symbol, context_length_unit_symb
 const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
 const EPS_GEOMETRY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
+
+/// The evaluation work that the splines of all offset curves of a file may use, where the
+/// share of its records is less.
+const OFFSET_FIT_WORK: usize = 1 << 26;
+/// The share of one record in the work of [`OFFSET_FIT_WORK`]. A control point is a record, and
+/// adds one span to a spline and to each offset of it.
+const OFFSET_FIT_WORK_PER_RECORD: usize = 1 << 10;
 
 macro_rules! geometry_or_none {
     ($value:expr) => {
@@ -1100,9 +1108,16 @@ pub(super) fn decode(
         }
     }
     let mut curve_parameter_offsets = BTreeMap::<u64, f64>::new();
-    // For an offset without a solved form, and a replica of one, the curve
-    // whose parameter it has.
+    // For an offset that is no curve of the kind of its basis, and a replica
+    // of one, the curve whose parameter it has.
     let mut curve_parameter_sources = BTreeMap::<u64, u64>::new();
+    let offset_fit_work = WorkBudget::new(
+        exchange
+            .records()
+            .len()
+            .saturating_mul(OFFSET_FIT_WORK_PER_RECORD)
+            .max(OFFSET_FIT_WORK),
+    );
     let mut invalid_curves = BTreeMap::new();
     let mut invalid_surfaces = BTreeMap::new();
     for (id, record) in exchange.entities_any(LeafCurveEntity::NAMES) {
@@ -1601,42 +1616,56 @@ pub(super) fn decode(
         let curve = CurveId::from(ids::data(kind!("curve"), id));
         let curve_index = CurveIndex(ir.geometry.curves.len());
         let construction = ProceduralCurveId::from(ids::construction(kind!("offset_curve"), id));
-        let procedural =
+        let mut definition =
             match cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction::try_from_parts(
                 source,
                 distance * unit_scales.length([id]).get(),
                 reference_direction,
                 self_intersect,
-            )
-            .map(|admitted_payload| {
-                ProceduralCurve::new(
-                    construction.clone(),
-                    ProceduralCurveDefinition::SpatialOffset(admitted_payload),
-                )
-            }) {
-                Ok(procedural) => procedural,
+            ) {
+                Ok(admitted_payload) => ProceduralCurveDefinition::SpatialOffset(admitted_payload),
                 Err(error) => {
                     losses.push(StepLossCode::DecodeWarning
                             .note(format!("curve construction #{id}: {error}")));
                     continue;
                 }
             };
-        let solved = carrier_index
+        let basis = carrier_index
             .curves
             .get(&source_step)
             .and_then(|index| ir.geometry.curves.get(index.0))
-            .and_then(|source| source.geometry.solved())
-            .and_then(|source| procedural.definition().plane_offset()?.solve(source));
-        let geometry = if let Some(solved) = solved {
+            .and_then(|source| source.geometry.solved());
+        let offset = definition.plane_offset().zip(basis);
+        let geometry = if let Some(solved) = offset.and_then(|(offset, basis)| offset.solve(basis))
+        {
             CurveGeometry::Solved(solved)
         } else {
             let source = curve_parameter_sources.get(&source_step).copied();
             curve_parameter_sources.insert(id, source.unwrap_or(source_step));
+            let linear = ir.tolerances.linear;
+            let fit = offset
+                .map(|(offset, basis)| offset_nurbs(ctx, &offset, basis, linear, &offset_fit_work))
+                .transpose()?
+                .flatten();
+            if fit.is_none() && offset_fit_work.exhausted() {
+                losses.push(StepLossCode::DecodeWarning.note(format!(
+                    "OFFSET_CURVE_3D #{id} has no solved spline: the work limit for the offsets \
+                     of the file is spent"
+                )));
+            }
+            let cache = match fit {
+                Some(OffsetFit { curve, error }) => {
+                    definition.set_legacy_cache(LegacyCache::new(error))?;
+                    Some(SolvedCurveGeometry::Nurbs(curve))
+                }
+                None => None,
+            };
             CurveGeometry::Procedural {
-                construction,
-                cache: None,
+                construction: construction.clone(),
+                cache,
             }
         };
+        let procedural = ProceduralCurve::new(construction, definition);
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),

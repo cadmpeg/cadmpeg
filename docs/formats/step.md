@@ -1564,11 +1564,20 @@ parameter of its basis curve.
 
 CADIR decision: the offset of a line is a line, and the offset of a circle about
 `V` is a circle about the same axis whose radius is smaller by `d` where `V`
-points along the axis and larger by `d` where it points against it. The IR
-stores that carrier. The offset of any other basis has no solved carrier: it is
-evaluated through its basis curve, and a `CURVE_REPLICA` or a `TRIMMED_CURVE` of
-it is too. A Cartesian select needs a solved carrier, so a trim of such an
-offset takes its parameter selects.
+points along the axis and larger by `d` where it points against it. An offset by
+zero is its basis curve. The IR stores that carrier.
+
+CADIR decision: the offset of any other basis keeps its rule, and has as solved
+carrier a cubic B-spline with the parameter of the basis, fitted within a share
+of the linear tolerance of the document. The construction states the distance
+that the fit reached. The fit follows the full turn of an ellipse and the knot
+domain of a spline, and divides each span of the spline until it meets the
+tolerance. There is no solved carrier when the basis has no bounded domain (a
+parabola or a hyperbola), when the offset jumps at a corner of the basis, or when
+the work for the fits of the file is spent, which adds a `step/decode.warning`
+loss. The offset is then evaluated through its basis curve, and a
+`CURVE_REPLICA` or a `TRIMMED_CURVE` of it is too. A trim of it takes its
+parameter selects, because a Cartesian select needs a solved carrier.
 
 ISO 10303-42 defines `TRIMMED_CURVE` as a selected portion of an unchanged
 basis curve. Trim selects are parameter values, Cartesian points, or both.

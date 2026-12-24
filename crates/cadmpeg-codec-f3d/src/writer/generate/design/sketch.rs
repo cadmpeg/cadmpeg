@@ -53,7 +53,7 @@ const FULL_TURN: f64 = std::f64::consts::TAU;
 /// Why a sketch whose plane is parallel to no origin plane is not written.
 const TILTED: &str = "lies on a plane tilted from every origin plane";
 /// Why a point loses the role it holds in a curve.
-const OFF_ROLE: &str = "the point lies off that place of the curve, so the writer stores the curve with a point of its own there";
+const OFF_ROLE: &str = "the point lies off that place of the curve, so the curve does not use it";
 /// The expression of a construction plane's `ExtraOffset` parameter (f3d.md
 /// §3.1, "Offset parameters").
 const EXTRA_OFFSET: &str = "0.00 mm";

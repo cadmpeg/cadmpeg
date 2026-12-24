@@ -151,6 +151,7 @@ impl ProceduralCurveDefinition {
             Self::Subset(payload) => payload.legacy_cache(),
             Self::VectorOffset(payload) => payload.legacy_cache(),
             Self::TwoSidedOffset(payload) => payload.legacy_cache(),
+            Self::SpatialOffset(payload) => payload.legacy_cache(),
             Self::Spring(payload) => payload.legacy_cache(),
             Self::SurfaceOffset(payload) => payload.legacy_cache(),
             Self::Exact { cache }
@@ -164,7 +165,6 @@ impl ProceduralCurveDefinition {
             | Self::Deformable(_)
             | Self::Projection(_)
             | Self::Offset(_)
-            | Self::SpatialOffset(_)
             | Self::Replica { .. }
             | Self::BlendSpine { .. } => None,
         }
@@ -184,6 +184,7 @@ impl ProceduralCurveDefinition {
             Self::Subset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::VectorOffset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::TwoSidedOffset(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::SpatialOffset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::Spring(payload) => payload.legacy_cache_slot_mut(),
             Self::SurfaceOffset(payload) => payload.legacy_cache_slot_mut(),
             Self::Exact { cache }
@@ -197,7 +198,6 @@ impl ProceduralCurveDefinition {
             | Self::Deformable(_)
             | Self::Projection(_)
             | Self::Offset(_)
-            | Self::SpatialOffset(_)
             | Self::Replica { .. }
             | Self::BlendSpine { .. } => None,
         }
