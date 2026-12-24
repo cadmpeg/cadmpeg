@@ -142,7 +142,8 @@ pub(crate) fn prove(
     let Some(Operation::Sketch(profile)) = operation(history, profile) else {
         return Err(Unproven::Reason("the profile is no planar sketch"));
     };
-    let pieces = pieces(history, path)?;
+    let near = members(profile).concat().first().copied();
+    let pieces = pieces(history, path, &profile.frame, near)?;
     // One face holds one profile curve on one piece at most, so this bounds
     // the work by the number of faces.
     let curves = profile
@@ -155,9 +156,11 @@ pub(crate) fn prove(
             "the body stores fewer faces than the profile gives along the path",
         ));
     }
-    let mut last = Unproven::Reason("no free end of the path lies on the plane of the profile");
-    for pieces in chains(&pieces, &profile.frame, resolution) {
-        match along(faces, profile, &pieces, resolution) {
+    let mut last = Unproven::Reason(
+        "no free end and no closed loop of the path meets the plane of the profile",
+    );
+    for chain in chains(&pieces, &profile.frame, near, resolution) {
+        match along(faces, profile, &chain, resolution) {
             Ok(shape) => return Ok(shape),
             Err(reason) => last = reason,
         }
@@ -169,8 +172,14 @@ fn operation(history: &History, at: usize) -> Option<&Operation> {
     history.features.get(at).map(|feature| &feature.operation)
 }
 
-/// The curves of the path sketches in list order.
-fn pieces(history: &History, path: &[usize]) -> Result<Vec<Piece>, Unproven> {
+/// The curves of the path sketches in list order. A full circle starts where
+/// it meets the plane of the `profile`, on the side of `near`.
+fn pieces(
+    history: &History,
+    path: &[usize],
+    profile: &Frame,
+    near: Option<Point3>,
+) -> Result<Vec<Piece>, Unproven> {
     let mut pieces = Vec::new();
     for at in path {
         match operation(history, *at) {
@@ -185,8 +194,8 @@ fn pieces(history: &History, path: &[usize]) -> Result<Vec<Piece>, Unproven> {
                         Curve::Arc {
                             center, start, end, ..
                         } => pieces.push(arc(&sketch.frame, center, start, end)?),
-                        Curve::Circle { .. } => {
-                            return Err(Unproven::Reason("the path holds a full circle"))
+                        Curve::Circle { center, radius } => {
+                            pieces.push(ring(&sketch.frame, center, radius, profile, near)?);
                         }
                     }
                 }
@@ -218,9 +227,71 @@ fn arc(frame: &Frame, center: Vec2, start: Vec2, end: Vec2) -> Result<Piece, Unp
     })
 }
 
+/// The full turn of a circle from the point where it meets the plane of the
+/// `profile`. Of the two such points, it is the one nearer to `near`.
+fn ring(
+    frame: &Frame,
+    center: Vec2,
+    radius: f64,
+    profile: &Frame,
+    near: Option<Point3>,
+) -> Result<Piece, Unproven> {
+    let apart =
+        Unproven::Reason("a full circle of the path does not meet the plane of the profile");
+    let normal = Vector3::from(profile.z);
+    let middle = placed(frame, center);
+    // The height of the point at an angle is `rise + reach * cos(angle - top)`.
+    let rise = height(profile, middle);
+    let (along_x, along_y) = (
+        radius * Vector3::from(frame.x).dot(normal),
+        radius * Vector3::from(frame.y).dot(normal),
+    );
+    let reach = along_x.portable_hypot(along_y);
+    let (Some(near), true) = (near, reach > 0.0 && rise.abs() <= reach) else {
+        return Err(apart);
+    };
+    let top = along_y.portable_atan2(along_x);
+    let aside = (-rise / reach).portable_acos();
+    let at = |angle: f64| {
+        let (sine, cosine) = angle.portable_sin_cos();
+        [center[0] + radius * cosine, center[1] + radius * sine]
+    };
+    let [one, other] = [at(top + aside), at(top - aside)];
+    let start = if placed(frame, one).distance(near) <= placed(frame, other).distance(near) {
+        one
+    } else {
+        other
+    };
+    let Piece::Arc {
+        start,
+        end,
+        center,
+        axis,
+        ..
+    } = arc(frame, center, start, start)?
+    else {
+        return Err(apart);
+    };
+    Ok(Piece::Arc {
+        start,
+        end,
+        center,
+        axis,
+        angle: TAU,
+    })
+}
+
+/// The pieces of a path in the order that a sweep takes them.
+struct Chain {
+    pieces: Vec<Piece>,
+    /// Whether the last piece ends where the first one starts.
+    closed: bool,
+}
+
 /// The path from each of its free ends that lies on the plane of the profile.
-/// A path that branches or closes has none.
-fn chains(pieces: &[Piece], profile: &Frame, resolution: f64) -> Vec<Vec<Piece>> {
+/// A closed path starts at its joint on that plane that is nearest to `near`,
+/// in both directions. A path that branches has no chain.
+fn chains(pieces: &[Piece], profile: &Frame, near: Option<Point3>, resolution: f64) -> Vec<Chain> {
     let meet = |a: Point3, b: Point3| a.distance(b) <= resolution;
     let touching = |at: Point3| {
         pieces
@@ -233,28 +304,61 @@ fn chains(pieces: &[Piece], profile: &Frame, resolution: f64) -> Vec<Vec<Piece>>
     if ends.iter().any(|end| touching(*end) > 2) {
         return Vec::new();
     }
-    ends.iter()
-        .filter(|end| touching(**end) == 1 && height(profile, **end).abs() <= resolution)
-        .filter_map(|start| {
-            let mut rest = pieces.to_vec();
-            let mut chain = Vec::with_capacity(rest.len());
-            let mut at = *start;
-            while !rest.is_empty() {
-                let next = rest
-                    .iter()
-                    .position(|piece| piece.ends().iter().any(|end| meet(*end, at)))?;
-                let piece = rest.remove(next);
-                let piece = if meet(piece.ends()[0], at) {
-                    piece
-                } else {
-                    piece.reversed()
-                };
-                at = piece.ends()[1];
-                chain.push(piece);
-            }
-            Some(chain)
+    let on_plane = |end: Point3| height(profile, end).abs() <= resolution;
+    let closed = ends.iter().all(|end| touching(*end) == 2);
+    let starts = if closed {
+        let nearest = near.and_then(|near| {
+            ends.iter()
+                .copied()
+                .filter(|end| on_plane(*end))
+                .min_by(|a, b| a.distance(near).total_cmp(&b.distance(near)))
+        });
+        nearest.into_iter().collect::<Vec<_>>()
+    } else {
+        ends.iter()
+            .copied()
+            .filter(|end| touching(*end) == 1 && on_plane(*end))
+            .collect()
+    };
+    starts
+        .into_iter()
+        .flat_map(|start| {
+            pieces
+                .iter()
+                .enumerate()
+                .filter(move |(_, piece)| piece.ends().iter().any(|end| meet(*end, start)))
+                .filter_map(move |(first, _)| walk(pieces, first, start, resolution))
         })
+        .map(|pieces| Chain { pieces, closed })
         .collect()
+}
+
+/// All of `pieces` one after the other from `start`, the piece at `first`
+/// before the others. `None` where they do not form one path.
+fn walk(pieces: &[Piece], first: usize, start: Point3, resolution: f64) -> Option<Vec<Piece>> {
+    let mut rest = pieces.to_vec();
+    let mut chain = Vec::with_capacity(rest.len());
+    let mut next = first;
+    let mut at = start;
+    loop {
+        let piece = rest.remove(next);
+        let piece = if piece.ends()[0].distance(at) <= resolution {
+            piece
+        } else {
+            piece.reversed()
+        };
+        at = piece.ends()[1];
+        chain.push(piece);
+        if rest.is_empty() {
+            return Some(chain);
+        }
+        next = rest.iter().position(|piece| {
+            piece
+                .ends()
+                .iter()
+                .any(|end| end.distance(at) <= resolution)
+        })?;
+    }
 }
 
 /// The points of each curve of the profile.
@@ -303,12 +407,32 @@ fn members(profile: &Sketch) -> Vec<Vec<Point3>> {
         .collect()
 }
 
-/// Carries the profile along `pieces` and gives each stored face to one curve
-/// of the profile on one piece, or to one end.
+/// The turn of a section from the direction `before` a joint of the path to the
+/// one `after` it, about the line normal to both. `None` where the joint is no
+/// corner.
+fn corner(before: Vector3, after: Vector3) -> Result<Option<Turn>, Unproven> {
+    let across = before.cross(after);
+    let (sine, cosine) = (across.norm(), before.dot(after));
+    if sine > SMOOTH_SINE {
+        let axis = across.unit().and_then(UnitVector3::new).ok_or(BENT)?;
+        Ok(Some(Turn::new(axis, sine.portable_atan2(cosine))))
+    } else if cosine < 0.0 {
+        Err(BENT)
+    } else {
+        Ok(None)
+    }
+}
+
+const BENT: Unproven =
+    Unproven::Reason("a piece of the path has no direction, or turns straight back");
+
+/// Carries the profile along the path and gives each stored face to one curve
+/// of the profile on one piece, or to one end. A closed path has no end: the
+/// section comes back to its start.
 fn along(
     faces: &[StoredFace<'_>],
     profile: &Sketch,
-    pieces: &[Piece],
+    chain: &Chain,
     resolution: f64,
 ) -> Result<SweepShape, Unproven> {
     let mut free = faces.iter().collect::<Vec<_>>();
@@ -330,7 +454,7 @@ fn along(
         "no flat stored face closes the body at an end of the path, across the section there",
     );
     let mut members = members(profile);
-    let (Some(first), false) = (pieces.first(), members.is_empty()) else {
+    let (Some(first), false) = (chain.pieces.first(), members.is_empty()) else {
         return Err(Unproven::Reason("the profile or the path holds no curve"));
     };
     let start = first.ends()[0];
@@ -344,33 +468,26 @@ fn along(
             }
             Curve::Line { .. } | Curve::Arc { .. } => false,
         });
-    if !take(&members.concat(), true) {
+    let [departs, _] = first.tangents().ok_or(BENT)?;
+    if departs.dot(Vector3::from(profile.frame.z)).abs() <= SMOOTH_SINE {
+        return Err(Unproven::Reason(
+            "the path starts along the plane of the profile",
+        ));
+    }
+    let placed_first = members.concat();
+    if !chain.closed && !take(&placed_first, true) {
         return Err(no_cap);
     }
-    let bent = Unproven::Reason("a piece of the path has no direction, or turns straight back");
     let mut turns = false;
     let mut corners = 0;
     let mut before: Option<Vector3> = None;
-    for piece in pieces {
-        let Some([leaves, arrives]) = piece.tangents() else {
-            return Err(bent);
-        };
-        if let Some(before) = before {
-            let across = before.cross(leaves);
-            let (sine, cosine) = (across.norm(), before.dot(leaves));
-            if sine > SMOOTH_SINE {
-                let Some(axis) = across.unit().and_then(UnitVector3::new) else {
-                    return Err(bent);
-                };
-                let turn = Turn::new(axis, sine.portable_atan2(cosine));
-                let corner = piece.ends()[0];
-                for point in members.iter_mut().flatten() {
-                    *point = turn.point(corner, *point);
-                }
-                corners += 1;
-            } else if cosine < 0.0 {
-                return Err(bent);
+    for piece in &chain.pieces {
+        let [leaves, arrives] = piece.tangents().ok_or(BENT)?;
+        if let Some(turn) = before.map_or(Ok(None), |before| corner(before, leaves))? {
+            for point in members.iter_mut().flatten() {
+                *point = turn.point(piece.ends()[0], *point);
             }
+            corners += 1;
         }
         for member in &members {
             let grid = (0..=PATH_PARTS)
@@ -391,7 +508,24 @@ fn along(
         turns |= matches!(piece, Piece::Arc { .. });
         before = Some(arrives);
     }
-    if !take(&members.concat(), true) {
+    if chain.closed {
+        if let Some(turn) = before.map_or(Ok(None), |before| corner(before, departs))? {
+            for point in members.iter_mut().flatten() {
+                *point = turn.point(start, *point);
+            }
+            corners += 1;
+        }
+        let returns = members
+            .iter()
+            .flatten()
+            .zip(&placed_first)
+            .all(|(last, first)| last.distance(*first) <= resolution);
+        if !returns {
+            return Err(Unproven::Reason(
+                "the section does not come back to its start on the closed path",
+            ));
+        }
+    } else if !take(&members.concat(), true) {
         return Err(no_cap);
     }
     if !free.is_empty() {

@@ -55,7 +55,7 @@ The faces do not show a twist, because the circle is centred on the path, or the
 
 A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path made only of `LINEXYZ` primitives selects spatial line entities in primitive order. A path with an arc or spline reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
 
-**Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a fixed section orientation, a taper, a corner type on a path with a sharp corner, a path of several sketches, and a square profile, which shows a twist), with the attributes compared against the settings.
+**Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a fixed section orientation, a taper, a corner type on a path with a sharp corner, a closed path, a path of several sketches, and a square profile, which shows a twist), with the attributes compared against the settings.
 
 ### ALB-14. Chamfer side and controls
 

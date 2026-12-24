@@ -291,17 +291,85 @@ fn a_path_with_no_free_end_on_the_profile_proves_nothing() {
         end: [30.0, -20.0],
     };
     let away = vec![TURN, LAST];
-    for path in [
-        vec![FIRST, TURN, LAST, back],
-        vec![FIRST, TURN, LAST, branch],
-        away,
-    ] {
-        assert!(refusal(centred(), path, &tube()).contains("no free end of the path"));
+    for path in [vec![FIRST, TURN, LAST, branch], away] {
+        assert!(refusal(centred(), path, &tube()).contains("no free end and no closed loop"));
     }
+    let closed = vec![FIRST, TURN, LAST, back];
+    assert!(refusal(centred(), closed, &tube()).contains("keeps its size"));
+}
+
+/// A circle of 10 mm radius through the origin, which leaves it along x.
+const RING: Curve = Curve::Circle {
+    center: [0.0, BEND],
+    radius: BEND,
+};
+
+#[test]
+fn a_full_circle_as_a_path_needs_no_end_faces() {
+    let surfaces = [torus([0.0, BEND, 0.0], BEND, RADIUS)];
+    assert_eq!(
+        compare(centred(), vec![RING], &surfaces),
+        Ok(SweepShape {
+            turns: true,
+            twist_shows: false,
+            corners: 0,
+        })
+    );
+}
+
+/// The path of a square of 30 mm, from the profile along x.
+fn frame_path() -> Vec<Curve> {
+    let corners = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]];
+    (0..4)
+        .map(|at| Curve::Line {
+            start: corners[at],
+            end: corners[(at + 1) % 4],
+        })
+        .collect()
 }
 
 #[test]
-fn a_full_circle_as_a_path_proves_nothing() {
-    let path = circle([0.0, 0.0]);
-    assert!(refusal(centred(), path, &tube()).contains("full circle"));
+fn a_closed_path_counts_the_corner_at_its_start() {
+    let surfaces = [
+        cylinder([0.0; 3], X, RADIUS),
+        cylinder([30.0, 0.0, 0.0], Y, RADIUS),
+        cylinder([0.0, 30.0, 0.0], X, RADIUS),
+        cylinder([0.0; 3], Y, RADIUS),
+    ];
+    let mut path = frame_path();
+    path.rotate_left(1);
+    assert_eq!(
+        compare(centred(), path, &surfaces),
+        Ok(SweepShape {
+            turns: true,
+            twist_shows: false,
+            corners: 4,
+        })
+    );
+}
+
+#[test]
+fn a_closed_path_with_end_faces_proves_nothing() {
+    let surfaces = [
+        torus([0.0, BEND, 0.0], BEND, RADIUS),
+        plane([0.0; 3], X),
+        plane([0.0; 3], X),
+    ];
+    assert!(refusal(centred(), vec![RING], &surfaces)
+        .contains("a face that no curve of the profile gives"));
+}
+
+#[test]
+fn a_path_that_starts_along_the_profile_plane_proves_nothing() {
+    let along = Curve::Line {
+        start: [0.0, 0.0],
+        end: [0.0, 30.0],
+    };
+    assert!(refusal(centred(), vec![along], &tube()).contains("along the plane of the profile"));
+}
+
+#[test]
+fn a_full_circle_off_the_profile_plane_proves_nothing() {
+    let path = circle([30.0, 0.0]);
+    assert!(refusal(centred(), path, &tube()).contains("does not meet the plane of the profile"));
 }
