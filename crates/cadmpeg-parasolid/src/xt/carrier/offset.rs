@@ -23,6 +23,7 @@ use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide,
     nurbs::{NurbsPoleGrid, NurbsSurface},
     pcurve::PcurveGeometry,
+    periods::unwrap_lane,
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -2544,7 +2545,7 @@ pub(crate) fn intersection_side(
                     Point2::new(u, v)
                 })
                 .collect::<Vec<_>>();
-            unwrap_periodic_lane(periods, &mut model);
+            unwrap_lane(periods, &mut model);
             model
                 .into_iter()
                 .map(|point| FinitePoint2::new(point).map(FinitePoint2::get))

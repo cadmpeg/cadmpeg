@@ -9,9 +9,21 @@ use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::Transform;
 
-const ORIGIN: Point3 = Point3::new(0.0, 0.0, 0.0);
-const AXIS: Vector3 = Vector3::new(0.0, 0.0, 1.0);
-const REFERENCE: Vector3 = Vector3::new(1.0, 0.0, 0.0);
+const ORIGIN: Point3 = Point3 {
+    x: 0.0,
+    y: 0.0,
+    z: 0.0,
+};
+const AXIS: Vector3 = Vector3 {
+    x: 0.0,
+    y: 0.0,
+    z: 1.0,
+};
+const REFERENCE: Vector3 = Vector3 {
+    x: 1.0,
+    y: 0.0,
+    z: 0.0,
+};
 const U_TURN: [Option<f64>; 2] = [Some(TAU), None];
 
 fn sphere() -> SolvedSurfaceGeometry {

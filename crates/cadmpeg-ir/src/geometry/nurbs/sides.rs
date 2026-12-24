@@ -108,7 +108,7 @@ impl NaturalBoundary {
     /// Whether the curve of `side` is an edge of the loop.
     #[must_use]
     pub const fn has_edge(&self, side: usize) -> bool {
-        !self.collapsed[side] && !(side >= 2 && self.is_seam(side))
+        !(self.collapsed[side] || side >= 2 && self.is_seam(side))
     }
 
     /// Whether the patch closes on itself, so that the loop bounds nothing.

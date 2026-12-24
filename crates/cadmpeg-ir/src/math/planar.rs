@@ -627,19 +627,15 @@ mod tests {
         assert!(!encloses(diamond, [-2.0, -1.0]));
     }
 
-    /// The crossing of a flat side rounds onto the point, and the sign of the
-    /// orientation still tells the two sides apart.
+    /// The side crosses the ray at a third, which lies above its nearest f64.
     #[test]
     fn a_crossing_next_to_the_point_keeps_its_side() {
         let (start, end) = (Point2::new(0.0, 0.0), Point2::new(1.0, 3.0));
-        let third = 1.0 / 3.0;
+        let third = 1.0_f64 / 3.0;
         for (u, crosses) in [
             (third.next_down(), true),
+            (third, true),
             (third.next_up(), false),
-            (
-                third,
-                orientation(start, end, Point2::new(third, 1.0)) == Some(Ordering::Greater),
-            ),
         ] {
             assert_eq!(ray_crosses(Point2::new(u, 1.0), start, end), crosses);
             assert_eq!(ray_crosses(Point2::new(u, 1.0), end, start), crosses);

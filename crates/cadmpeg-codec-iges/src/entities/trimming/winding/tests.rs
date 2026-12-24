@@ -4,7 +4,7 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};

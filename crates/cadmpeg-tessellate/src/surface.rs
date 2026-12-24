@@ -13,10 +13,10 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, finite_or_refusal, model_curve_point_by_id,
     nurbs_domain_knots, nurbs_surface_isocurve, nurbs_surface_parameter_near_point,
-    EvaluationFailure, ModelSurfaceEvaluator, SurfaceParameterAxis, SurfacePartials,
+    EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials,
 };
 use cadmpeg_ir::geometry::nurbs::sides::side_gap;
-use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
