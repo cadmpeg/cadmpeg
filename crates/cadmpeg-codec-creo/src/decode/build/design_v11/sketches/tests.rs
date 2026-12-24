@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::decode::section::relation::{LocusPair, SameCoordinate};
+use crate::decode::section::relation::{LocusPair, SameCoordinate, SectionRelation};
 use crate::decode::section::test_support;
 use crate::decode::section::{SectionEntity, SectionFrame};
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -7,6 +7,7 @@ use cadmpeg_ir::units::{UnitVector2, UnitVector3};
 
 use super::*;
 use crate::decode::sketch::axis::SectionAxis;
+use cadmpeg_ir::design::ids::SketchConstraintId;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, DistanceAxis, RadialMeasure, SketchRelation,
 };
@@ -424,6 +425,83 @@ fn a_coincidence_of_one_point_with_itself_states_no_relation() {
         loci: [SketchLocus::End(id("line")), SketchLocus::Start(id("arc"))],
     });
     assert_eq!(row.statement, Statement::OnePoint);
+}
+
+#[test]
+fn a_loss_names_each_relation_that_the_design_states_with_less() {
+    let mut section = section();
+    let rows = [
+        SectionRelationKind::CoincidentLoci {
+            loci: [SketchLocus::End(id("line")), SketchLocus::Start(id("arc"))],
+        },
+        SectionRelationKind::EqualDistance {
+            first: LocusPair {
+                first: SketchLocus::Start(id("line")),
+                second: SketchLocus::End(id("line")),
+            },
+            second: LocusPair {
+                first: SketchLocus::Center(id("line")),
+                second: SketchLocus::End(id("arc")),
+            },
+        },
+        SectionRelationKind::Native {
+            native_kind: cadmpeg_core::nonblank_literal!("creo:relation:24"),
+            entities: vec![id("line")],
+            parameter: Some(parameter("unread")),
+            indexed: false,
+        },
+    ];
+    section.relations = (1..)
+        .zip(rows)
+        .map(|(row, kind)| SectionRelation {
+            id: SketchConstraintId::mint(format!("creo:model:sketch_constraint#917:{row}"))
+                .expect("constraint id"),
+            kind,
+            active: None,
+        })
+        .collect();
+    let sections = [section];
+    let scan = crate::test_support::empty_container_scan();
+    let owners = Owners::new(&scan, &[], &sections).expect("owners");
+    let names = Names::new(&scan, []);
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(ctx, &sections, &[], &owners, &names, &mut ir, &mut losses)
+    })
+    .expect("sketches");
+    let named = losses
+        .iter()
+        .map(|loss| {
+            let row = loss.message.rsplit(": ").next().expect("relation");
+            (loss.code.clone(), row)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        named,
+        [
+            (
+                CreoLossCode::SectionRelationSinglePoint.kind(),
+                "creo:model:sketch_constraint#917:1"
+            ),
+            (
+                CreoLossCode::SectionRelationLocusUnplaced.kind(),
+                "creo:model:sketch_constraint#917:2"
+            ),
+            (
+                CreoLossCode::SectionRelationValueUnread.kind(),
+                "creo:model:sketch_constraint#917:3"
+            ),
+        ]
+    );
+    let stated = ir.design.sketch_constraints.iter();
+    assert_eq!(
+        stated.map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        [
+            "creo:model:sketch_constraint#917:2",
+            "creo:model:sketch_constraint#917:3"
+        ]
+    );
 }
 
 #[test]

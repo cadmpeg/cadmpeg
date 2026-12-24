@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -46,6 +46,7 @@ use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
     OriginClassification, OriginEntity,
 };
+use crate::design::face_resolve::placement_origin;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
@@ -2247,6 +2248,16 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Option<Vector3> {
+        Some(self.plane_face(scope, group)?.1)
+    }
+
+    /// A point and the outward normal of the one plane face that `group`
+    /// selects.
+    pub(super) fn plane_face(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<(Point3, Vector3)> {
         let [member] = group.members() else {
             return None;
         };
@@ -2259,11 +2270,12 @@ impl<'a> Read<'a> {
             return None;
         };
         let normal = Vector3::from(*plane.frame().axis());
-        Some(if face.reversed {
+        let outward = if face.reversed {
             normal.scale(-1.0)
         } else {
             normal
-        })
+        };
+        Some((plane.origin().get(), outward))
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -2430,14 +2442,97 @@ impl<'a> Read<'a> {
 
     /// The unit normal of the sketch that holds the profile of `scope`.
     pub(super) fn profile_normal(&self, scope: &'a DesignParameterScope) -> Option<Vector3> {
+        Some(self.profile_plane(scope)?.1)
+    }
+
+    /// A point and the unit normal of the plane of the profile sketch.
+    pub(super) fn profile_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<(Point3, Vector3)> {
+        let placement = self.profile_placement(scope)?;
+        let rows = placement.transform();
+        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+        Some((placement_origin(placement, false), normal))
+    }
+
+    /// Discs that hold the curves of the sketch that holds the profile of
+    /// `scope`, each as its centre in model space and its radius. Construction
+    /// curves bound no profile. `None` where the sketch has no curve, or one of
+    /// another kind than a line, a circle, or an ellipse.
+    pub(super) fn profile_sketch_discs(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<Vec<(Point3, f64)>> {
+        let sketch = crate::record_ids::neutral_sketch_id(self.profile_placement(scope)?);
+        let frame = self.sketch_planes.get(&sketch)?.as_ref()?;
+        let mut discs = Vec::new();
+        for entity in self
+            .planar_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch && entity.construction != Some(true))
+        {
+            match entity.definition.solved_curve()? {
+                PlanarCurve::Point(_) => {}
+                PlanarCurve::Line { start, end } => {
+                    discs.extend([start, end].map(|end| (frame.model_point(end.get()), 0.0)));
+                }
+                PlanarCurve::Circle { center, radius }
+                | PlanarCurve::Arc { center, radius, .. }
+                | PlanarCurve::Ellipse {
+                    center,
+                    radii: [radius, _],
+                    ..
+                } => discs.push((frame.model_point(center.get()), radius.get())),
+                _ => return None,
+            }
+        }
+        (!discs.is_empty()).then_some(discs)
+    }
+
+    /// Whether the component of the profile sketch, or of `scope` where no sketch
+    /// holds the profile, owns the scope `plane`. A sketch without a known scope
+    /// has the component of `scope` only in a document of one component.
+    pub(super) fn shares_profile_component(
+        &self,
+        scope: &'a DesignParameterScope,
+        plane: &DesignParameterScope,
+    ) -> bool {
+        let holder = match self.profile_placement(scope) {
+            None => Some(scope),
+            Some(placement) => placement
+                .scope_record_index
+                .and_then(|sketch| self.scope(scope, sketch))
+                .or_else(|| self.has_one_component(scope).then_some(scope)),
+        };
+        holder.is_some_and(|holder| holder.product_owner == plane.product_owner)
+    }
+
+    /// Whether the document of `scope` has one component.
+    fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
+        let stream = native_stream(&scope.id);
+        let mut components = self
+            .index
+            .records
+            .design_component_naming_spaces
+            .iter()
+            .filter(|space| native_stream(&space.id) == stream)
+            .map(|space| space.component_record_index);
+        let first = components.next();
+        self.scope.spanned.len() == 1 && components.all(|component| Some(component) == first)
+    }
+
+    fn profile_placement(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSketchPlacement> {
         let profile = scope.extrude_profile().or_else(|| {
             self.group(scope, DesignOperandRole::PROFILE)?
                 .sketch_profile
                 .as_ref()
         })?;
         let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
-        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
-        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
+        *self.index.sketch_placements.get(&key)?
     }
 
     /// The profile that `group` selects: the sketch or its regions, where the
@@ -2645,7 +2740,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let index = Index::new(
             &document.records,
@@ -2833,7 +2928,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let mut index = Index::new(
             &document.records,

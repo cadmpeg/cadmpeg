@@ -1167,7 +1167,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/AngleLimit"
             }
           },
@@ -28682,7 +28682,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/LengthLimit"
             }
           },
@@ -45323,6 +45323,11 @@
             "third": {
               "description": "Third support side of the intersection.",
               "$ref": "#/$defs/IntcurveSupportSide"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45378,6 +45383,11 @@
             "light_direction": {
               "description": "Native model-space light direction.",
               "$ref": "#/$defs/Vector3"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45583,6 +45593,11 @@
             "tail": {
               "description": "Native projection tail.",
               "$ref": "#/$defs/ProjectionTail"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -46409,7 +46424,7 @@
               "maxItems": 2
             },
             "transposed": {
-              "description": "Whether the source parameter directions are transposed.",
+              "description": "Whether the first surface parameter turns about the axis and the second\nruns along the directrix. When false, the first runs along the\ndirectrix.",
               "type": "boolean"
             },
             "cache": {

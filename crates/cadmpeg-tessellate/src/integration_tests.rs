@@ -19,6 +19,7 @@ use face_records::{
     bilinear_patch, push_corners, push_face, push_loop, push_polygon_side, push_side, push_surface,
 };
 
+mod arc_edges;
 mod degenerate_edges;
 mod derived_pcurves;
 mod face_records;

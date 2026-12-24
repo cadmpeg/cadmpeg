@@ -3461,7 +3461,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         if !mesh_sources.is_empty()
-            && ((admitted.kind_name() != "Convert Mesh" && mesh_operation.is_none())
+            && ((!matches!(admitted.kind_name(), "Convert Mesh" | "GenerateFaceGroups")
+                && mesh_operation.is_none())
                 || mesh_sources.iter().any(|source| {
                     source.members.len() != source.bodies.len()
                         || source.members.len() != source.selections.len()

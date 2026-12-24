@@ -801,6 +801,7 @@ fn procedural_curve_admission_failures_keep_the_carrier() {
             SilhouetteKind::Standard {},
             SurfaceId::mint("f3d:brep:entity#support").unwrap(),
             Vector3::new(0.0, 0.0, 0.0),
+            None,
         ),
         Err(
             cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
@@ -1025,7 +1026,12 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
             [0.0, 1.0]
         );
     }
-    assert_eq!(out.stats.invalid_use_curve_intervals(), 1);
+    assert_eq!(
+        out.stats
+            .other_record_kinds
+            .get(crate::brep::stats::INVALID_USE_CURVE_INTERVAL),
+        Some(&1)
+    );
     assert_eq!(out.tolerant_coedge_parameters.len(), 3);
     assert!(matches!(out.tolerant_coedge_parameters[0].extension,
         TolerantCoedgeExtension::EmbeddedCurve { parameter_range: Some(range), .. } if range.get() == [1.0, 0.0]));
