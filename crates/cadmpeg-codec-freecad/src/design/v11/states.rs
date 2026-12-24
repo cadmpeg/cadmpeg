@@ -1070,18 +1070,6 @@ fn shown_curve(geometry: &CurveGeometry) -> Result<&SolvedCurveGeometry, &CurveG
     geometry.solved().ok_or(geometry)
 }
 
-/// A shown geometry as a key states it.
-struct Shown<'a, S, G>(Result<&'a S, &'a G>);
-
-impl<S: Serialize, G: Serialize> Serialize for Shown<'_, S, G> {
-    fn serialize<W: serde::Serializer>(&self, serializer: W) -> Result<W::Ok, W::Error> {
-        match self.0 {
-            Ok(solved) => serializer.serialize_newtype_variant("Shown", 0, "solved", solved),
-            Err(geometry) => serializer.serialize_newtype_variant("Shown", 1, "full", geometry),
-        }
-    }
-}
-
 /// The carrier that produces each procedural construction, by construction:
 /// the carrier whose geometry names it.
 #[derive(Default)]
@@ -1649,7 +1637,8 @@ fn named<T: Carrier>(
 trait Carrier: Record + Sized {
     /// Append to `key` what matching compares of the record of `side`: its
     /// wire value but its id and `source_object`, and the constructions that
-    /// produce it.
+    /// produce it. A carrier states its construction without the id, which
+    /// pairs only through the carrier.
     fn content(&self, _side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
         key.value(self, &["id", "source_object"])
     }
@@ -1673,7 +1662,7 @@ impl Carrier for Edge {}
 
 impl Carrier for Surface {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        key.value(&Shown(shown(&self.geometry)), &[])?;
+        key.value(&self.geometry.solved(), &[])?;
         match side.surface_producers.get(self.id.as_str()) {
             Some(construction) => {
                 key.tag(b'(');
@@ -1695,10 +1684,7 @@ impl Carrier for Surface {
 
 impl Carrier for Curve {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        key.value(
-            &(Shown(shown_curve(&self.geometry)), &self.parameter_range),
-            &[],
-        )?;
+        key.value(&(self.geometry.solved(), &self.parameter_range), &[])?;
         match side.curve_producers.get(self.id.as_str()) {
             Some(construction) => {
                 key.tag(b'(');

@@ -6,14 +6,17 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_parasolid::xt::encode::{CarrierId, NamedCarriers};
 
 /// The records that the topology of each body of a geometry uses: its regions,
 /// shells, faces, loops, coedges, edges and vertices, and the points, surfaces,
-/// curves and parameter-space curves that these name.
+/// curves and parameter-space curves that these name. A carrier with no solved
+/// cache is written as its construction, so the carriers that its record names
+/// are among them.
 ///
-/// A surface that only a construction names, such as the support of a blend,
-/// is not among them. The encoder writes the face from the solved surface, but
-/// refuses a partition with a carrier that it has no record for.
+/// A surface that only the construction of a solved carrier names, such as the
+/// support of a blend, is not. The encoder writes the face from the solved
+/// surface, but refuses a partition with a carrier that it has no record for.
 pub(super) struct BodyRecords<'a> {
     geometry: &'a Topology,
     by_body: HashMap<&'a BodyId, HashSet<&'a str>>,
@@ -55,11 +58,13 @@ impl<'a> BodyRecords<'a> {
             .iter()
             .map(|vertex| (&vertex.id, vertex))
             .collect::<HashMap<_, _>>();
+        let named = NamedCarriers::new(geometry);
         for region in &geometry.regions {
             let Some(records) = by_body.get_mut(&region.body) else {
                 continue;
             };
             records.insert(region.id.as_str());
+            let mut carriers = BTreeSet::new();
             let mut edge_ids = Vec::new();
             let mut vertex_ids = Vec::new();
             for shell_id in region.stated_shells() {
@@ -71,7 +76,7 @@ impl<'a> BodyRecords<'a> {
                 vertex_ids.extend(shell.free_vertices());
                 for face in faces_by_shell.get(shell_id).into_iter().flatten() {
                     records.insert(face.id.as_str());
-                    records.insert(face.surface.as_str());
+                    carriers.insert(CarrierId::Surface(&face.surface));
                     for loop_id in face.loops.stated() {
                         records.insert(loop_id.as_str());
                         let Some(loop_) = loops.get(loop_id) else {
@@ -85,7 +90,8 @@ impl<'a> BodyRecords<'a> {
                             };
                             edge_ids.push(&coedge.edge);
                             records.extend(coedge.pcurves.iter().map(|use_| use_.pcurve.as_str()));
-                            records.extend(coedge.use_curve.iter().map(|use_| use_.curve.as_str()));
+                            let use_curve = coedge.use_curve.iter();
+                            carriers.extend(use_curve.map(|use_| CarrierId::Curve(&use_.curve)));
                         }
                     }
                 }
@@ -95,9 +101,11 @@ impl<'a> BodyRecords<'a> {
                 let Some(edge) = edges.get(edge_id) else {
                     continue;
                 };
-                records.extend(edge.curve().map(cadmpeg_ir::ids::CurveId::as_str));
+                carriers.extend(edge.curve().map(CarrierId::Curve));
                 vertex_ids.extend(edge.vertices());
             }
+            named.extend(&mut carriers);
+            records.extend(carriers.into_iter().map(CarrierId::as_str));
             for vertex_id in vertex_ids {
                 records.insert(vertex_id.as_str());
                 records.extend(vertices.get(vertex_id).map(|vertex| vertex.point.as_str()));

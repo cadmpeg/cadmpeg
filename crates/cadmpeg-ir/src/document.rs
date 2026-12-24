@@ -932,44 +932,21 @@ macro_rules! declare_topology {
                 let mut topology = Self {
                     $($field: model_read_value!(wire, $field),)*
                 };
-                if !procedural_surfaces.is_empty() {
-                    let mut admission = procedural::ReconstructedAdmission::new(topology.surfaces.iter().map(|carrier| {
-                        (carrier.id.as_str(), carrier.geometry.procedural_construction().map(|id| id.as_str()))
-                    }));
-                    for wire in procedural_surfaces {
-                        let (owner, procedural) = wire.into_parts();
-                        let id = procedural.id.as_str().to_owned();
-                        let slot = match admission.owner("surface", owner.as_str(), &id) {
-                            Ok(slot) => slot,
-                            Err(error) => {
-                                refused("procedural_surfaces", &id, error.to_string())?;
-                                continue;
-                            }
-                        };
-                        admission.accept(&id);
-                        if let Err(error) = topology.attach_procedural_surface(&owner, slot, procedural) {
-                            refused("procedural_surfaces", &id, error.to_string())?;
-                        }
+                let mut admission = procedural::ProceduralAdmission::new(&topology);
+                for wire in procedural_surfaces {
+                    let (owner, procedural) = wire.into_parts();
+                    let id = procedural.id.as_str().to_owned();
+                    let attached = admission.add_surface(&mut topology, &owner, procedural);
+                    if let Some(error) = procedural::refusal(attached) {
+                        refused("procedural_surfaces", &id, error)?;
                     }
                 }
-                if !procedural_curves.is_empty() {
-                    let mut admission = procedural::ReconstructedAdmission::new(topology.curves.iter().map(|carrier| {
-                        (carrier.id.as_str(), carrier.geometry.procedural_construction().map(|id| id.as_str()))
-                    }));
-                    for wire in procedural_curves {
-                        let (owner, procedural) = wire.into_parts();
-                        let id = procedural.id.as_str().to_owned();
-                        let slot = match admission.owner("curve", owner.as_str(), &id) {
-                            Ok(slot) => slot,
-                            Err(error) => {
-                                refused("procedural_curves", &id, error.to_string())?;
-                                continue;
-                            }
-                        };
-                        admission.accept(&id);
-                        if let Err(error) = topology.attach_procedural_curve(&owner, slot, procedural) {
-                            refused("procedural_curves", &id, error.to_string())?;
-                        }
+                for wire in procedural_curves {
+                    let (owner, procedural) = wire.into_parts();
+                    let id = procedural.id.as_str().to_owned();
+                    let attached = admission.add_curve(&mut topology, &owner, procedural);
+                    if let Some(error) = procedural::refusal(attached) {
+                        refused("procedural_curves", &id, error)?;
                     }
                 }
                 Ok(topology)
@@ -2542,50 +2519,28 @@ impl Topology {
                 Ok(owner_index)
             },
         )?;
-        self.attach_procedural_surface(owner, index, procedural)
+        self.attach_procedural_surface(index, procedural)
     }
 
     fn attach_procedural_surface(
         &mut self,
-        owner: &SurfaceId,
         index: usize,
         procedural: ProceduralSurface,
     ) -> Result<(), ProceduralCarrierError> {
-        let surface = &mut self.surfaces[index];
-        match &surface.geometry {
-            SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            } if construction.as_str() == procedural.id.as_str() => {
-                if procedural.cache_fit_tolerance().is_some() {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "direct procedural surface {owner} cannot carry a solved-cache tolerance"
-                    )));
-                }
-            }
-            SurfaceGeometry::Procedural { construction, .. } => {
-                return Err(ProceduralCarrierError::new(format!(
-                    "surface {owner} is already owned by procedural construction {construction}"
-                )));
-            }
-            SurfaceGeometry::Solved(_) => {
-                let construction = procedural.id.clone();
-                let previous = std::mem::replace(
-                    &mut surface.geometry,
-                    SurfaceGeometry::Procedural {
-                        construction,
-                        cache: None,
-                    },
-                );
-                if let (
-                    SurfaceGeometry::Solved(geometry),
-                    SurfaceGeometry::Procedural { cache, .. },
-                ) = (previous, &mut surface.geometry)
-                {
-                    *cache = Some(geometry);
-                }
-            }
-        }
+        self.surfaces[index].attach(&procedural)?;
+        self.procedural_surfaces.push(procedural);
+        Ok(())
+    }
+
+    /// Append a new surface with the construction that defines it. The model
+    /// holds neither identity yet.
+    pub fn add_constructed_surface(
+        &mut self,
+        mut surface: Surface,
+        procedural: ProceduralSurface,
+    ) -> Result<(), ProceduralCarrierError> {
+        surface.attach(&procedural)?;
+        self.surfaces.push(surface);
         self.procedural_surfaces.push(procedural);
         Ok(())
     }
@@ -2622,48 +2577,28 @@ impl Topology {
                 Ok(owner_index)
             },
         )?;
-        self.attach_procedural_curve(owner, index, procedural)
+        self.attach_procedural_curve(index, procedural)
     }
 
     fn attach_procedural_curve(
         &mut self,
-        owner: &CurveId,
         index: usize,
         procedural: ProceduralCurve,
     ) -> Result<(), ProceduralCarrierError> {
-        let curve = &mut self.curves[index];
-        match &mut curve.geometry {
-            CurveGeometry::Procedural {
-                construction,
-                cache: None,
-            } if construction.as_str() == procedural.id.as_str() => {
-                if procedural.cache_fit_tolerance().is_some() {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "direct procedural curve {owner} cannot carry a solved-cache tolerance"
-                    )));
-                }
-            }
-            CurveGeometry::Procedural { construction, .. } => {
-                return Err(ProceduralCarrierError::new(format!(
-                    "curve {owner} is already owned by procedural construction {construction}"
-                )));
-            }
-            CurveGeometry::Solved(_) => {
-                let construction = procedural.id.clone();
-                let previous = std::mem::replace(
-                    &mut curve.geometry,
-                    CurveGeometry::Procedural {
-                        construction,
-                        cache: None,
-                    },
-                );
-                if let (CurveGeometry::Solved(geometry), CurveGeometry::Procedural { cache, .. }) =
-                    (previous, &mut curve.geometry)
-                {
-                    *cache = Some(geometry);
-                }
-            }
-        }
+        self.curves[index].attach(&procedural)?;
+        self.procedural_curves.push(procedural);
+        Ok(())
+    }
+
+    /// Append a new curve with the construction that defines it. The model
+    /// holds neither identity yet.
+    pub fn add_constructed_curve(
+        &mut self,
+        mut curve: Curve,
+        procedural: ProceduralCurve,
+    ) -> Result<(), ProceduralCarrierError> {
+        curve.attach(&procedural)?;
+        self.curves.push(curve);
         self.procedural_curves.push(procedural);
         Ok(())
     }

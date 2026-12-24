@@ -92,7 +92,7 @@ pub enum Carrier<'a> {
 }
 
 impl<'a> Carrier<'a> {
-    fn id(self) -> &'a Identity {
+    pub(crate) fn id(self) -> &'a Identity {
         match self {
             Self::Surface(row) => row.id.as_ref(),
             Self::Curve(row) => row.id.as_ref(),
@@ -101,7 +101,8 @@ impl<'a> Carrier<'a> {
         }
     }
 
-    fn visit_references(
+    /// Visits each identity that the geometry or the definition names.
+    pub(crate) fn visit_references(
         self,
         ctx: &DecodeContext<'_>,
         visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
