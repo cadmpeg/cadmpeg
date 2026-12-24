@@ -124,6 +124,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureConstructionIntersectionUnread,
     FeatureSweepCurvePathAssumed,
     FeatureMirrorLayoutAssumed,
+    FeatureBodyPatternAssumed,
     FamilyMemberUnread,
     FamilyReplacementAssumed,
     FamilyOccurrenceMismatch,
@@ -534,6 +535,10 @@ impl SolidEdgeLossCode {
             }
             Self::FeatureMirrorLayoutAssumed => (
                 "feature.mirror-layout-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureBodyPatternAssumed => (
+                "feature.body-pattern-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePlaneConstructionAssumed => (
@@ -980,6 +985,13 @@ mod tests {
                 .code
                 .local_code(),
             "sketch.relation-disagrees"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FeatureBodyPatternAssumed
+                .note("")
+                .code
+                .local_code(),
+            "feature.body-pattern-assumed"
         );
     }
 }

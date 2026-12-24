@@ -401,9 +401,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which relation identifies a listed feature or body for a mirror seed outside the feature list?
 
-**Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part that the copy list of an earlier mirror names is a copy that this mirror made (§8.2). The decoder states the earlier mirror as the seed when all of its copies are seeds. CADIR has no pick for one copy of an implicit mirror with several seeds, so a seed list with only some of the copies stays unresolved. Another unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
+**Known.** An unlisted `CLSID_JMPart` named by the copy list of an earlier mirror or by the result groups of an earlier smart pattern is a copy that this group made (§8.2, §8.3). The decoder states the earlier group as the seed when all of its copies are seeds. CADIR has no pick for one copy of an implicit pattern or mirror with several seeds, so a seed list with only some of the copies stays unresolved. A `JMSmartPatternFunction` group stores its occurrence name separator `1` at offset 92 and the first occurrence name length `8` at offset 96, so offset 96 can coincide with an unrelated `NameServer` object when read as a mirror seed slot. Other unlisted seed classes remain unresolved and name the seed class in the loss.
 
-**Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to the body. Repeat with fast mirror. Compare the seed class, direct links and feature-list membership after each edit.
+**Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to a body, and a copy that mirrors only one copy of an earlier multi-seed mirror. Compare the seed class, direct links, and feature-list membership after each edit.
 
 ### DR-4389. Lists of pattern and mirror groups without a carrier
 
@@ -413,21 +413,37 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
 
-### DR-4389A. Smart pattern groups
+### DR-4389A. Smart pattern skipped instances and remaining header words
 
-**Question.** How does a smart pattern group store more than one seed, what do the two words after each occurrence name state, and which fields hold the counts, the spacing and the directions?
+**Question.** How does a smart pattern group store a skipped occurrence, and what do the three header words at offset 44 state?
 
-**Known.** Section 8.3 states the occurrence entries, the seed and the result list of a group with one seed. The decoder uses them only to find the copies that the group made. The group itself stays unresolved with `feature.pattern-unread`.
+**Known.** Section 8.3 states the occurrence entries, the seed count and seed list, the result groups, and the driver slot at function-name end + 68. When the driver is a `CLSID_JProfile` with one `CLSID_JPattern2d`, the decoder reads the layout and checks that its instance count equals the occurrence count `n`. When the counts disagree, the group stays unresolved with `feature.pattern-unread`.
 
-**Need.** A smart rectangular pattern of one cutout, then a copy with a second cutout in the pattern, a copy with one suppressed occurrence, and copies with only a count or only a spacing changed. Compare the group objects and their result groups.
+**Need.** Save a smart rectangular pattern of one cutout, then a copy with one occurrence suppressed, and a copy with only the suppression reversed. Compare the occurrence entries, header words, result list, and `CLSID_JPattern2d` counts.
 
-### DR-4389B. Parts of an owner that no navigator section names
+### DR-4389B. Procedural features under a `PROCEDURE` part owner
 
-**Question.** Is a part that a `CLSID_JMPartOwner` object with the name `PROCEDURE` holds a feature?
+**Question.** Which objects held by a `CLSID_JMPartOwner` named `PROCEDURE` represent independent model features that belong in the design timeline?
 
-**Known.** A part with the function `JMSTSMMaterialThicknessAssocFunction` can be absent from all sections of the navigator. Its predecessor slot (§4.2) names a `Double Value Object` and not a feature, and no part names it as predecessor. The owner that holds it is not the owner of a section. The decoder charges `feature.unlisted` for the part.
+**Known.** Section 4.1 states the `PROCEDURE` owner entry layout. Objects absent from the feature navigator can belong to this owner, including `JMThreadFunction`, `JMDMSectionAssocFunction`, `JMSTSMMaterialThicknessAssocFunction`, `JMMirrorCopyFunction`, `JMSmartPatternFunction`, and `JMUserDefinedPatternFunction` groups together with their carrier parts, result groups, and child holes. A `CLSID_JMPatternDefinition` with `SEPatternDefRectCircAssocFunc` can appear alongside a procedural `JMSmartPatternFunction`. The decoder charges `feature.unlisted` and states the `PROCEDURE` owner count.
 
-**Need.** A sheet-metal part with a material thickness from the gage table, then a copy with only the thickness changed. Compare the owner and the part.
+**Need.** Save a sheet-metal part with a material thickness from the gage table and a part with a synchronous mirror, a synchronous smart pattern, and a procedural thread. Compare the `PROCEDURE` owner entries, navigator sections, and exported geometry after changing one parameter of each.
+
+### DR-4525. Curve-driven smart pattern (`CLSID_JMPattern3dCurve`)
+
+**Question.** Which fields of `CLSID_JMPattern3dCurve` state the drive curve, orientation mode, counts, spacing, and alignment of a curve-driven smart pattern?
+
+**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object carries the counted function name `JMPattern3dCurveAssocFunc` followed by reference triples naming a `CLSID_JMTopologyProxy` and several `Double Value Object` records. The group stays unresolved with `feature.pattern-unread`.
+
+**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the count, only the spacing, only the alignment mode, and only the anchor point. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
+
+### DR-4526. Body pattern carrier (`JMBodyPatternFunction`)
+
+**Question.** Does `JMBodyPatternFunction` always share the `JMFastPatternFunction` profile layout and seed semantics for whole-body patterns?
+
+**Known.** A `JMGroupDummyFastPatternFunction` wrapper group can name a `CLSID_JMPart` with function `JMBodyPatternFunction` at name end + 40 and a `JMPartCopyFunction` seed at name end + 68 (§8.1). The carrier stores a `CLSID_JProfile` with a `CLSID_JPattern2d` at function-name end + 68. The decoder reads it as a pattern of the seed under `feature.body-pattern-assumed`.
+
+**Need.** Save parts with rectangular and circular body patterns of a body copy and of a protrusion body, with copies changing only count, only spacing, and only join/copy mode. Compare the carrier slots and `CLSID_JPattern2d` parameters.
 
 ### DR-3811. Empty profile-side selection with several profiles
 
