@@ -954,8 +954,9 @@ from the fixed face is not compared.
 Each other flat pattern stays a native member of its Body with blocking loss
 `feature.sheet-metal-flat-pattern-not-transferred`, which names the object and the reason:
 `GenerateBendCuts` is set; `MaterialSheet` is not `_manual`; `KFactorStandard` is not `ansi`; no Body
-holds it, it is the `Tip`, or it unfolds no feature of its Body; a surface other than a plane or a
-cylinder joins the fixed face; or the shape does not agree.
+holds it, it is the `Tip`, or it unfolds no feature of its Body; another feature of its Body names it
+in `BaseFeature` or `baseObject`, so it is a step of the folded history; a surface other than a plane
+or a cylinder joins the fixed face; or the shape does not agree.
 
 ## 9. Product structure
 
