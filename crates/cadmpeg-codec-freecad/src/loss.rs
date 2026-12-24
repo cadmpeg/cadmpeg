@@ -86,6 +86,11 @@ pub(crate) enum FreecadLossCode {
     FeatureAxisLineAssumed,
     /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
+    /// The numbers of a `Draft` array do not state the layout of its copies.
+    FeatureArrayLayoutUnstated,
+    /// The copies of a polar `Draft` array of 360 degrees are read as equal
+    /// steps of a full turn.
+    FeatureArrayFullTurnAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// A sheet metal object cannot be stated in the design layer.
@@ -145,6 +150,9 @@ pub(crate) enum FreecadLossCode {
     ParameterStageNotTransferred,
     /// A bound enumeration configuration table is not stated as configurations.
     ParameterConfigurationTableNotTransferred,
+    /// No design parameter holds the target of an `ExpressionEngine` entry;
+    /// the entry stays in the native record.
+    ParameterBindingUnheld,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -274,6 +282,8 @@ impl FreecadLossCode {
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureAxisLineAssumed => "feature.axis-line-assumed",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
+            Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
+            Self::FeatureArrayFullTurnAssumed => "feature.array-full-turn-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureSheetMetalNotTransferred => "feature.sheet-metal-not-transferred",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
@@ -289,6 +299,7 @@ impl FreecadLossCode {
             Self::ParameterConfigurationTableNotTransferred => {
                 "parameter.configuration-table-not-transferred"
             }
+            Self::ParameterBindingUnheld => "parameter.binding-unheld",
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
@@ -381,6 +392,7 @@ impl FreecadLossCode {
             | Self::ParameterDependencyDropped
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
+            | Self::ParameterBindingUnheld
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -390,6 +402,8 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -465,6 +479,8 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureSheetMetalNotTransferred
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
@@ -482,6 +498,7 @@ impl FreecadLossCode {
             | Self::ParameterDependencyDropped
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
+            | Self::ParameterBindingUnheld
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -589,6 +606,8 @@ mod tests {
                 "feature.operand-not-transferred",
                 "feature.axis-line-assumed",
                 "feature.array-copies-unstated",
+                "feature.array-layout-unstated",
+                "feature.array-full-turn-assumed",
                 "feature.native-value-omitted",
                 "feature.sheet-metal-not-transferred",
                 "feature.output-not-stated",
@@ -610,6 +629,7 @@ mod tests {
                 "parameter.dependency-dropped",
                 "parameter.stage-not-transferred",
                 "parameter.configuration-table-not-transferred",
+                "parameter.binding-unheld",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.conic-normal-assumed",
