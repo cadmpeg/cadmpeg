@@ -656,7 +656,7 @@ fn a_binding_reads_a_parameter_by_label_through_a_link_and_as_a_number() {
 /// no stored file shows.
 #[test]
 fn index_and_name_bindings_of_one_constraint_agree_or_conflict() {
-    for (indexed, named, text) in [("6 mm", "6 mm", "6"), ("6 mm", "7 mm", "12")] {
+    for (indexed, named, text) in [("6 mm * 2", "6 mm * 2", "6"), ("6 mm * 2", "7 mm", "12")] {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object name="Sketch" type="Sketcher::SketchObject"/></Objects>
