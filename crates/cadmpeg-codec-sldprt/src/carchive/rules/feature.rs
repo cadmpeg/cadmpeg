@@ -3864,7 +3864,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             let lists = r.lists_from(end);
             WalkedThreadEnd::Face(lists.and_then(|lists| lists.into_iter().next()))
         }
-        Some(_) => WalkedThreadEnd::Edge,
+        Some(_) => WalkedThreadEnd::Edge(r.lists_from(end)),
         None => WalkedThreadEnd::Stated,
     };
     if face.obj_class() == Some("moSingleFaceRef_w") {

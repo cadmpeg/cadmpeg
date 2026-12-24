@@ -621,7 +621,8 @@ pub(crate) enum WalkedThreadEnd {
     Stated,
     /// A face, with its list.
     Face(Option<Vec<u32>>),
-    Edge,
+    /// An edge, with the lists of its faces.
+    Edge(Option<Vec<Vec<u32>>>),
 }
 
 /// The place of a component in an assembly, from a `moReferenceChain_c` object.
