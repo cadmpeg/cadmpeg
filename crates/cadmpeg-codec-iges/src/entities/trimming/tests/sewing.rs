@@ -464,13 +464,36 @@ fn faces_that_state_one_arc_in_two_forms_are_sewn() {
 }
 
 /// A disk fills the round hole of a square. Both faces state the rim only in
-/// parameter space, as one full circle in the same direction.
+/// parameter space, as one full circle in the same direction. The second pair of
+/// rims has the first quarter and the last quarter over more than half of the
+/// parameters.
 #[test]
 fn a_full_circle_is_shared_in_the_direction_it_runs() {
+    let arc = "100,0,0.5,0.5,0.75,0.5,0.75,0.5;".to_owned();
+    let spline = |[first, second, third]: [f64; 3]| {
+        let root = std::f64::consts::FRAC_1_SQRT_2;
+        format!(
+            "126,8,2,1,1,0,0,0,0,0,{first},{first},{second},{second},{third},{third},1,1,1,\
+             1,{root},1,{root},1,{root},1,{root},1,\
+             0.75,0.5,0,0.75,0.75,0,0.5,0.75,0,0.25,0.75,0,0.25,0.5,0,\
+             0.25,0.25,0,0.5,0.25,0,0.75,0.25,0,0.75,0.5,0,0,1,0,0,1;"
+        )
+    };
+    let uneven = [spline([0.55, 0.7, 0.85]), spline([0.15, 0.3, 0.45])];
+    for [of_disk, of_hole] in [[arc.clone(), arc], uneven] {
+        check_disk_in_hole(&of_disk, &of_hole);
+    }
+}
+
+/// Decodes the disk and the square plate with their rims in parameter space.
+fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
     let child = |entity_type, label, status, parameters: &str| {
         entity(entity_type, 0, label, status, parameters.into())
     };
-    let rim = "100,0,0.5,0.5,0.75,0.5,0.75,0.5;";
+    let rim = |parameters: &str| {
+        let entity_type = parameters[..3].parse().expect("an entity type");
+        child(entity_type, "RIM", "00010500", parameters)
+    };
     let entities = [
         child(
             128,
@@ -479,7 +502,7 @@ fn a_full_circle_is_shared_in_the_direction_it_runs() {
             "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,1,1,1,1,\
              0,0,0,4,0,0,0,4,0,4,4,0,0,1,0,1;",
         ),
-        child(100, "RIM", "00010500", rim),
+        rim(of_disk),
         child(142, "DISKBND", "00010000", "142,0,1,3,0,1;"),
         child(144, "DISK", "00000000", "144,1,1,0,5;"),
         child(110, "SOUTH", "00010500", "110,0,0,0,1,0,0;"),
@@ -488,7 +511,7 @@ fn a_full_circle_is_shared_in_the_direction_it_runs() {
         child(110, "WEST", "00010500", "110,0,1,0,0,0,0;"),
         child(102, "SQUARE", "00010500", "102,4,9,11,13,15;"),
         child(142, "OUTER", "00010000", "142,0,1,17,0,1;"),
-        child(100, "RIM", "00010500", rim),
+        rim(of_hole),
         child(142, "HOLE", "00010000", "142,0,1,21,0,1;"),
         child(144, "PLATE", "00000000", "144,1,1,1,19,23;"),
     ];

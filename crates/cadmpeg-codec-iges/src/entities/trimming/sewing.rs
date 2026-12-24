@@ -1831,6 +1831,26 @@ fn measure_shared_edge_deviation(
     Ok(max_dev)
 }
 
+/// The points between the ends of `edge` that divide its length into
+/// [`EDGE_SAMPLES`] equal parts. The parameters of an edge can run fast over one
+/// part of its curve and slowly over another.
+fn points_at_equal_lengths(edge: &EdgeDescriptor) -> Vec<Point3> {
+    let part = edge.length / EDGE_SAMPLES_F64;
+    let mut points = Vec::with_capacity(EDGE_SAMPLES);
+    let mut to_next = part;
+    for ends in edge.samples.windows(2) {
+        let chord = ends[1].vector_from(ends[0]);
+        let length = chord.norm();
+        while to_next <= length {
+            points.push(ends[0].translated(chord, to_next / length));
+            to_next += part;
+        }
+        to_next -= length;
+    }
+    points.truncate(EDGE_SAMPLES - 1);
+    points
+}
+
 /// Whether `right` runs along the curve of `left`, and if so whether it runs
 /// against it. `on_edge` tells whether points lie on the curve of an edge within
 /// a tolerance.
@@ -1850,9 +1870,9 @@ fn edges_match(
         // A closed edge has the same ends in both directions.
         (true, true) => {
             let apart = |(left, right): (&Point3, &Point3)| left.distance(*right);
-            let along: f64 = left.samples.iter().zip(&right.samples).map(apart).sum();
-            let reversed = right.samples.iter().rev();
-            let back: f64 = left.samples.iter().zip(reversed).map(apart).sum();
+            let [left, right] = [left, right].map(points_at_equal_lengths);
+            let along: f64 = left.iter().zip(&right).map(apart).sum();
+            let back: f64 = left.iter().zip(right.iter().rev()).map(apart).sum();
             back <= along
         }
         (_, opposite) => opposite,
