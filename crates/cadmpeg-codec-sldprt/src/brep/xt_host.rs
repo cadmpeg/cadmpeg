@@ -319,7 +319,7 @@ fn decode_site_prefix<'a>(
             .iter()
             .map(|body| StreamInput {
                 body_offset: body.header.body_offset,
-                deltas: crate::parasolid::is_deltas_stream(body.header),
+                deltas: crate::parasolid::stream_kind(body.header) == DescriptionKind::Deltas,
                 part_stream: body.stream.clone(),
             })
             .collect(),

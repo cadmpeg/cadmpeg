@@ -14,6 +14,7 @@ use cadmpeg_ir::document::Design;
 
 use super::{Patcher, Unwritable};
 use crate::design_v11::parameters::LITERAL_UNITS;
+use crate::equation::quoted;
 use crate::history::literals::{dimension_display, parse_parameter_literal};
 
 /// The text of an edited expression, before the value it has is known.
@@ -111,7 +112,7 @@ impl Patcher<'_> {
             Some(owner) => format!("{name}@{owner}"),
             None => name.as_str().to_owned(),
         };
-        Ok(format!("\"{}\"", name.replace('"', "\"\"")))
+        Ok(quoted(&name))
     }
 }
 

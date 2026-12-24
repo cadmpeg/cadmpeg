@@ -10,9 +10,8 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
-    circular_pattern_axes, compact_line_reference_directions, declared_line_reference_directions,
-    line_blocks, linear_pattern_display_directions, temporary_axis_reference,
-    typed_linear_pattern_dimensions, without_rounding, TypedRun,
+    circular_pattern_axes, line_blocks, linear_pattern_display_directions,
+    temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
@@ -507,12 +506,11 @@ impl<'a> Object<'a> {
         heads.next().is_none().then_some(flags)
     }
 
-    /// The one or two directions of the linear pattern. One or two line
-    /// blocks in the interval, with the reverse flags and the head of the
-    /// first direction's reference before the first block, give the lines of
-    /// the directions in order, their segments and their flags. Otherwise the
-    /// framed line references or the display dimensions give the directions
-    /// without a segment or a flag.
+    /// The one or two directions of the linear pattern: the line blocks of the
+    /// interval, or the display dimensions where it holds none. One or two
+    /// line blocks with the reverse flags and the head of the first
+    /// direction's reference before the first block also give the segments
+    /// and the flags, in order.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
         let blocks = line_blocks(payload, self.start, self.end, self.part_version);
@@ -531,40 +529,21 @@ impl<'a> Object<'a> {
                 })
                 .collect();
         }
-        let interval = u64_from_index(self.start)..u64_from_index(self.end);
-        let declarations = self.lane.classes.iter().filter(|class| {
-            class.name == "moLineRef_w"
-                && class.offset > interval.start
-                && class.offset < interval.end
-        });
-        let mut directions = Vec::new();
-        let mut excluded_handles = Vec::new();
-        for class in declarations {
-            let declared = declared_line_reference_directions(payload, class.offset, self.end);
-            directions.extend(declared);
-            if let Ok(offset) = usize::try_from(class.offset) {
-                excluded_handles.extend([offset + 136, offset + 144]);
-            }
-        }
-        directions.extend(compact_line_reference_directions(
-            payload,
-            self.start,
-            self.end,
-            &excluded_handles,
-        ));
-        if directions.is_empty() {
+        let directions = if blocks.is_empty() {
             let spacing = |name: &str| {
                 let text = self.record.parameters.get(name)?;
                 parse_positive_dimension_length_mm(text).map(|value| value.get() / 1000.0)
             };
-            directions.extend(linear_pattern_display_directions(
+            linear_pattern_display_directions(
                 payload,
                 self.start,
                 self.end,
                 &self.lane.names,
                 [spacing("D3"), spacing("D4")],
-            ));
-        }
+            )
+        } else {
+            blocks.iter().map(|block| block.line.direction).collect()
+        };
         let mut unique = Vec::<UnitVector3>::new();
         for direction in directions {
             let direction = without_rounding(direction);

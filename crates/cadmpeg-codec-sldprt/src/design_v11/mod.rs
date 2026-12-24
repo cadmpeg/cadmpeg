@@ -634,39 +634,23 @@ pub(crate) fn project(
         folders_dropped = dropped;
         typed = state(&mut timeline)?;
     }
-    let removed = timeline
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(_, feature)| typed.sketches.block_instances.contains_key(&feature.id))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let mut folders = Vec::new();
-    for mut folder in std::mem::take(&mut timeline.folders) {
-        let kept = timeline
-            .features
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| {
-                u32::try_from(*index)
-                    .is_ok_and(|index| index >= folder.first && index <= folder.last)
-                    && !removed.contains(index)
-            })
-            .map(|(index, _)| index - removed.iter().filter(|removed| **removed < index).count())
-            .collect::<Vec<_>>();
-        let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
-            continue;
-        };
-        let (Ok(first), Ok(last)) = (u32::try_from(*first), u32::try_from(*last)) else {
-            continue;
-        };
-        folder.first = first;
-        folder.last = last;
-        folders.push(folder);
-    }
-    timeline.folders = folders;
     let instances = &typed.sketches.block_instances;
     let restated = |feature: &FeatureId| instances.contains_key(feature);
+    let (folders, emptied) = order::keep_folders(
+        &timeline.folders,
+        timeline
+            .features
+            .iter()
+            .map(|feature| !restated(&feature.id)),
+    );
+    timeline.folders = folders;
+    if !emptied.is_empty() {
+        losses.push(SldprtLossCode::DesignFolderDropped.note(format!(
+            "{} feature folders hold only sketch-block instances, which the sketches state: {}",
+            emptied.len(),
+            emptied.join(", ")
+        )));
+    }
     leave_timeline(
         restated,
         &mut timeline.features,

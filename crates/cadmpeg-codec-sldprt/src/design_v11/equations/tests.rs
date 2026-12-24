@@ -356,7 +356,7 @@ fn a_line_is_a_quoted_name_an_expression_and_a_trailing_comment() {
     assert_eq!(line::parse("\"D1\" 2"), Parsed::Malformed);
     assert_eq!(line::parse("\"D1\" = \"open"), Parsed::Malformed);
     assert_eq!(line::parse("\"D1\" = 'comment only"), Parsed::Malformed);
-    assert_eq!(line::quoted("a \"b\""), "\"a \"\"b\"\"\"");
+    assert_eq!(crate::equation::quoted("a \"b\""), "\"a \"\"b\"\"\"");
 }
 
 fn id(name: &str) -> ParameterId {
@@ -474,8 +474,14 @@ fn an_expression_outside_the_grammar_or_its_kind_has_no_tree() {
     assert_eq!(translated("(\"L\"", length, mm), None);
     let deep = "(".repeat(100) + "\"L\"" + &")".repeat(100);
     assert_eq!(translated(&deep, length, mm), None);
-    let long = "\"L\"".to_owned() + &" + \"B\"".repeat(200);
-    assert_eq!(translated(&long, length, mm), None);
+}
+
+#[test]
+fn a_long_run_of_terms_is_one_sum() {
+    let text = "\"L\"".to_owned() + &" + \"B\"".repeat(200);
+    let tree = "$0".to_owned() + &" + $1".repeat(200);
+    let millimetres = Some(UnitSymbol::Mm);
+    assert_eq!(translated(&text, Quantity::LENGTH, millimetres), Some(tree));
 }
 
 const KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">

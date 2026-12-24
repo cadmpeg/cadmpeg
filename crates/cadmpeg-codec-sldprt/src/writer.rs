@@ -452,7 +452,7 @@ pub(crate) fn write_semantic_with_records(
     fit_feature_input_renames(&mut renames, &mut cut);
     let saved_properties = default_properties::PropertyReads::default();
     let stored = saved_properties.read(retained_records, annotations, source_image, ctx)?;
-    for (id, held) in default_properties::unwritten(&normalized, &stored) {
+    for (id, held) in default_properties::unwritten(&normalized, &stored, histories)? {
         unwritten.record(&id, Unwritten::SavedProperty, held);
     }
     let retained_partition = retained_partition(
