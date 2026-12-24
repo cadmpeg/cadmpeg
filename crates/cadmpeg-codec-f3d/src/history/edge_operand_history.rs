@@ -1230,7 +1230,9 @@ fn resolve_swept_edge_in_topology<'a>(
                 edge_contexts,
             )
         } else {
+            // The faces of the first side can still select the edge.
             own_edge
+                .filter(|_| crate::design::edge_resolve::resolved_edge_operand(operand).is_none())
         };
         if let Some((edge, reading)) = named {
             operand.resolved_edge_slot = Some(edge);
@@ -1311,11 +1313,10 @@ pub(super) fn unique_open_boundary_recipe_edge(
             .filter_map(free_edges)
             .flatten()
             .collect::<BTreeSet<_>>();
-        let edge = super::own_edge::sole(&marked)
-            .or_else(|| {
-                let mut marks = own.iter().filter_map(free_edges);
-                super::own_edge::sole(&marks.find(|edges| !edges.is_empty())?)
-            })?;
+        let edge = super::own_edge::sole(&marked).or_else(|| {
+            let mut marks = own.iter().filter_map(free_edges);
+            super::own_edge::sole(&marks.find(|edges| !edges.is_empty())?)
+        })?;
         return Some((edge, EdgeReading::FirstNamed));
     }
     super::own_edge::named_edge(&named, references, Some(structure), topology)
