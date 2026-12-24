@@ -297,14 +297,16 @@ fn foot<const N: usize, E>(
         let rounding = rounding_at(here.point.get());
         let next = if way <= rounding {
             None
-        } else if way * way > 2.0 * rounding * here.distance {
-            nearer(&search.axes, target, &here, step, search.trials, &mut jet)?
-        } else if way < contracted {
-            contracted = way;
-            trial(&search.axes, target, &here, FiniteReal::ONE, step, &mut jet)?
-                .filter(|next| next.distance <= here.distance + rounding)
+        } else if way <= 2.0 * rounding * (here.distance / way) {
+            if way < contracted {
+                contracted = way;
+                trial(&search.axes, target, &here, FiniteReal::ONE, step, &mut jet)?
+                    .filter(|next| next.distance <= here.distance + rounding)
+            } else {
+                None
+            }
         } else {
-            None
+            nearer(&search.axes, target, &here, step, search.trials, &mut jet)?
         };
         let Some(next) = next else {
             here.settled = true;

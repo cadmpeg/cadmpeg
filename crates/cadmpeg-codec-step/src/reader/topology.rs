@@ -4971,7 +4971,7 @@ fn pcurve_declared_endpoint_fit(
     let Some(last) = surface_selection_point(ctx, index, surface_id, last_uv.u, last_uv.v)? else {
         return Ok(None);
     };
-    let misses = EndMisses::new([first, last], [start, end]);
+    let misses = EndMisses::of_known_images([first, last], [start, end]);
     Ok(Some(misses.along.min(misses.against)))
 }
 
@@ -4997,7 +4997,9 @@ fn pcurve_declared_endpoint_fit_directed(
     let Some(last) = surface_selection_point(ctx, index, surface_id, last_uv.u, last_uv.v)? else {
         return Ok(None);
     };
-    Ok(Some(EndMisses::new([first, last], [start, end]).along))
+    Ok(Some(
+        EndMisses::of_known_images([first, last], [start, end]).along,
+    ))
 }
 
 /// The pcurve point at `parameter`. A non-finite offset-pcurve point is

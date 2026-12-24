@@ -18,7 +18,7 @@ use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, MAX_GEOMETRY_NESTING,
 };
 use crate::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
-use crate::index::ModelIndex;
+use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
 use crate::topology::PcurveUse;
 use crate::transform::Transform2;
@@ -469,12 +469,15 @@ fn a_trim_must_reach_both_vertices_of_its_edge() {
             isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
         }];
+        let owner = coedge.owner_loop.clone();
         let index = ModelIndex::new_model_only(&ir);
+        let owner = index.loops(owner.as_str(), StandardIndex).unwrap();
+        let face = index.faces(owner.face.as_str(), StandardIndex).unwrap();
         assert_eq!(
             trims_meet_vertices(
                 &ir,
                 &index,
-                &[&ir.geometry.faces[0]],
+                &[face],
                 [[0.0, 10.0], [0.0, 10.0]],
                 RESIDUAL,
                 &Approximator::new(&ir, &context).evaluation,

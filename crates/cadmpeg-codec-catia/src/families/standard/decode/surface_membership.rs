@@ -9,6 +9,7 @@ use super::{
     NURBS_SURFACE_REFINEMENT_ITERATIONS, NURBS_SURFACE_SEEDS_PER_SPAN,
 };
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use cadmpeg_ir::eval::decode::nurbs_surface_point;
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{finite_or_refusal, nurbs_surface_partials};
 use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, split};
@@ -35,8 +36,16 @@ fn refine_nurbs_surface_point(
         reach: NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
     };
     let foot = surface_foot(&search, point, seed.coordinates(), |[u, v]| {
-        finite_or_refusal(nurbs_surface_partials(ctx, surface, u.get(), v.get()))
-            .map(|partials| partials.map(FootJet::from))
+        let (u, v) = (u.get(), v.get());
+        let partials = finite_or_refusal(nurbs_surface_partials(ctx, surface, u, v))?;
+        if let Some(partials) = partials {
+            return Ok(Some(FootJet::from(partials)));
+        }
+        let point = finite_or_refusal(nurbs_surface_point(ctx, surface, u, v))?;
+        Ok::<_, ResourceLimit>(point.map(|point| FootJet {
+            point,
+            partials: None,
+        }))
     })?;
     Ok(foot.map(|foot| foot.distance))
 }

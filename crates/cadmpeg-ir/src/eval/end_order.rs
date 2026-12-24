@@ -49,8 +49,7 @@ impl EndOrder {
 }
 
 /// How far the images of the two ends of a range lie from the two ends of an
-/// edge, for both orders. Each miss is the larger of its two distances, and is
-/// not a number where one of them is not.
+/// edge, for both orders. Each miss is the larger of its two distances.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EndMisses {
     /// The miss with the first image at the start of the edge.
@@ -61,9 +60,32 @@ pub struct EndMisses {
 
 impl EndMisses {
     /// The misses of `images`, in the order of the range, against `ends`, the
-    /// start and the end of the edge.
+    /// start and the end of the edge. A miss is not a number where one of its
+    /// distances is not.
     #[must_use]
-    pub fn new([first, second]: [Point3; 2], [start, end]: [Point3; 2]) -> Self {
+    pub fn new(images: [Point3; 2], ends: [Point3; 2]) -> Self {
+        Self::by(images, ends, |first, second| {
+            if first.is_nan() || first >= second {
+                first
+            } else {
+                second
+            }
+        })
+    }
+
+    /// The misses of [`Self::new`] where the image of one end can have no
+    /// value: a distance that is not a number leaves the miss to the other
+    /// end.
+    #[must_use]
+    pub fn of_known_images(images: [Point3; 2], ends: [Point3; 2]) -> Self {
+        Self::by(images, ends, f64::max)
+    }
+
+    fn by(
+        [first, second]: [Point3; 2],
+        [start, end]: [Point3; 2],
+        larger: fn(f64, f64) -> f64,
+    ) -> Self {
         Self {
             along: larger(first.distance(start), second.distance(end)),
             against: larger(first.distance(end), second.distance(start)),
@@ -90,14 +112,6 @@ impl EndMisses {
 #[must_use]
 pub fn sense_from_inside(probe: Point3, [early, late]: [Point3; 2]) -> Option<Sense> {
     nearer(probe.distance(early), probe.distance(late))
-}
-
-fn larger(first: f64, second: f64) -> f64 {
-    if first.is_nan() || first >= second {
-        first
-    } else {
-        second
-    }
 }
 
 fn nearer(along: f64, against: f64) -> Option<Sense> {
@@ -154,7 +168,15 @@ mod tests {
         let unknown = point(f64::NAN, 0.0);
         for images in [[START, unknown], [unknown, END]] {
             assert_eq!(EndMisses::new(images, [START, END]).within(f64::MAX), None);
+            assert_eq!(
+                EndMisses::of_known_images(images, [START, END]).within(0.1),
+                Some(EndOrder::Along)
+            );
         }
+        assert_eq!(
+            EndMisses::of_known_images([unknown; 2], [START, END]).within(f64::MAX),
+            None
+        );
     }
 
     #[test]

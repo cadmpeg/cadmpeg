@@ -4233,7 +4233,6 @@ fn pcurve_lift_reaches_endpoints(
     if matches!(surface, SolvedSurfaceGeometry::Unknown { .. }) {
         return Ok(false);
     }
-    // A non-finite lift is measured as a finite one is.
     let lift = |parameter| {
         let uv = match cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
@@ -4252,7 +4251,7 @@ fn pcurve_lift_reaches_endpoints(
     let (Some(start), Some(end)) = (lift(range[0])?, lift(range[1])?) else {
         return Ok(false);
     };
-    Ok(EndMisses::new([start, end], endpoints)
+    Ok(EndMisses::of_known_images([start, end], endpoints)
         .within(allowance)
         .is_some())
 }
