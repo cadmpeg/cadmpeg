@@ -275,18 +275,19 @@ snap names a frame: `frame` (an `origin`, a `z` axis, and an `x` axis), or
 `point` (a point with an optional `z`, default +Z, and `x`). Frames of the
 other snaps (`face_center`, `circle_center`, `edge`, and the plane snaps)
 come from the model. By default the two z axes oppose, as two faces meet;
-`flip` makes them agree. `offset_xy` moves the frame of `a` along its x and
-y, `offset` moves the frame of `b` along its z, and `angle` turns it about
-z. `values` hold the current degrees of freedom (an angle for `revolute`, a
-distance for `slider`, an angle and a distance for `cylindrical`) and
-`limits` hold one range, or `null`, for each. With `A` and `B` the frames of
-`a` and `b`, `A * T(x, y, 0) = B * T(0, 0, offset) * Rz(angle) * F`, where `F`
-is the half turn about x, or no turn with `flip`.
+`flip` makes them agree. `offset_xy`, `offset` and `angle` place the frame of
+`b` in the frame of `a`. With `A` and `B` the two frames,
+`B = A * T(x, y, offset) * Rz(angle) * F`, where `F` is the half turn about x,
+or no turn with `flip`. Where both snaps name a datum plane or axis, `F` is no
+turn, or the half turn with `flip`. `values` hold the current degrees of
+freedom (an angle for `revolute`, a distance for `slider`, an angle and a
+distance for `cylindrical`). They move `b` about and along the z axis of `a`,
+start from `offset` and `angle`, and do not include them. `limits` hold one
+range of a minimum and a maximum, or `null`, for each value.
 
-CADIR decision: the offset of a joint is that of `b` from `a`. `x` and `y` are
-`offset_xy`. `z` and the angle are `offset` and `angle` where the z axes
-oppose, and their negatives where `flip` is set. A joint that states no sense
-is written in the sense in which the placed frames lie.
+CADIR decision: the offset and the limits of a joint are `offset_xy`,
+`offset`, `angle` and `limits` as stored, with or without `flip`. A joint that
+states no sense is written in the sense in which the placed frames lie.
 
 CADIR decision: a joint names an occurrence and not its copy, so a joint on an
 occurrence inside a component that is placed several times is stated on the

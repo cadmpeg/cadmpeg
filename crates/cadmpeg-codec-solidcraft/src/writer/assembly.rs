@@ -420,8 +420,7 @@ pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
 }
 
 /// The record of `joint`, with the transform of an occurrence by `placement`.
-/// The z axes of a joint record oppose, and `flip` makes them agree. The
-/// offset along z and the angle move `b`, so they change sign with `flip`.
+/// The z axes of a joint record oppose, and `flip` makes them agree.
 pub(super) fn joint_record(
     joint: &cadmpeg_ir::design::ops::shared::Joint,
     id: u64,
@@ -481,9 +480,8 @@ pub(super) fn joint_record(
         )
     };
     let flip = joint.opposed(&placement) != Some(true);
-    let moved = |value: f64| if flip { 0.0 - value } else { value };
     Ok(
-        json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": moved(length(&offset.z)?), "angle": moved(angle), "flip": flip}),
+        json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": length(&offset.z)?, "angle": angle, "flip": flip}),
     )
 }
 
@@ -610,7 +608,7 @@ mod tests {
             ([1.0, 1.0, 1.0], true, 0.0),
             ([1.0, -1.0, -1.0], false, 0.0),
             ([-1.0, 1.0, -1.0], false, PI),
-            ([-1.0, -1.0, 1.0], true, -PI),
+            ([-1.0, -1.0, 1.0], true, PI),
         ] {
             let record = joint_placed(&ir, |id| {
                 if id.as_str().ends_with("#1") {

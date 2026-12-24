@@ -128,12 +128,11 @@ fn a_joint_limit_that_is_no_range_is_charged() {
     }
 }
 
-/// A joint record moves `a` by `offset_xy`, and `b` by `offset` and `angle`.
-/// The neutral offset is that of `b` from `a`, so it keeps the two values of
-/// `b` where the z axes oppose and reverses them where the axes agree.
+/// `offset_xy`, `offset` and `angle` place the frame of `b` in the frame of
+/// `a`, with either sense of the two z axes.
 #[test]
 fn the_offset_of_a_joint_is_that_of_its_second_frame_from_the_first() {
-    for (flip, z, angle) in [(false, 10.0, 0.5), (true, -10.0, -0.5)] {
+    for flip in [false, true] {
         let snap = json!({"type": "point", "point": [0.0, 0.0, 0.0]});
         let document = json!({
             "format": "solidcraft/57", "name": "Pair", "units": "mm", "params": [], "features": [],
@@ -163,8 +162,8 @@ fn the_offset_of_a_joint_is_that_of_its_second_frame_from_the_first() {
             &JointOffset {
                 x: length(1.0),
                 y: length(2.0),
-                z: length(z),
-                angle: Some(Dimension::Literal(Angle::new(angle).unwrap())),
+                z: length(10.0),
+                angle: Some(Dimension::Literal(Angle::new(0.5).unwrap())),
             },
             "flip {flip}"
         );
