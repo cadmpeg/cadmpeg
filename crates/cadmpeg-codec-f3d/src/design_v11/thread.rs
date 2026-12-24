@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::dressup::{
     Bore, Hole, HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -75,7 +75,7 @@ pub(super) fn thread(
     Some(FeatureOperation::Thread(Box::new(Thread {
         face,
         start: None,
-        spec: spec(stored, length, source.read),
+        spec: spec(stored, length, hand(stored, source.read)),
         native_options: options(stored),
         source_settings: NativeOptions::new(),
     })))
@@ -103,7 +103,7 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let thread = spec(stored, extent(stored, length), source.read);
+    let thread = spec(stored, extent(stored, length), hand(stored, source.read));
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
@@ -209,11 +209,11 @@ fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
         .collect()
 }
 
-fn spec(
-    stored: &DesignThreadConstruction,
-    length: Option<ThreadLength>,
-    read: &Read<'_>,
-) -> ThreadSpec {
+fn hand(stored: &DesignThreadConstruction, read: &Read<'_>) -> Hand {
+    helix_hand::stated(stored, || helix_hand::paths(read.procedural_surfaces()))
+}
+
+fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>, hand: Hand) -> ThreadSpec {
     let millimetres = |value| PositiveLength::new(value * MM_PER_CM).map(Dimension::Literal);
     ThreadSpec {
         standard: Some(StandardSize {
@@ -226,9 +226,7 @@ fn spec(
         minor_diameter: millimetres(stored.diameters.minor()),
         pitch_diameter: millimetres(stored.diameters.pitch()),
         pitch: millimetres(stored.pitch.get()),
-        hand: Some(helix_hand::stated(stored, || {
-            helix_hand::paths(read.procedural_surfaces())
-        })),
+        hand: Some(hand),
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
     }

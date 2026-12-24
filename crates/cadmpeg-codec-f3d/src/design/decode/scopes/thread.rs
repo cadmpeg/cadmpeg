@@ -369,8 +369,7 @@ fn thread_members(
             owners,
             layout_assumed: typed
                 || !zero_block
-                || !(layout.entries && layout.designation_copy && layout.hole)
-                || (external && full_length && hole.is_some()),
+                || !(layout.entries && layout.designation_copy && layout.hole),
             hand,
             face_group_record_indices,
         },
@@ -429,19 +428,27 @@ pub(super) fn thread_losses(
     stored: &StoredThread,
     owners: &[crate::records::parameters::DesignParameterOwner],
 ) -> impl Iterator<Item = LossNote> {
-    let layout = stored.construction.layout_assumed.then(|| {
-        crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
-            "Thread scope {} has another layout than type version 5, or is external with a Hole and the full-length flag; its members, with its side, hand, full-length and modeled flags, are read with the assumption that they have the order and the meaning of that version (DR-142).",
+    let construction = &stored.construction;
+    let assumed = if construction.layout_assumed {
+        Some(crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
+            "Thread scope {} has another layout than type version 5; its members, with its side, full-length and modeled flags, and its hand where no helical face states it, are read with the assumption that they have the order and the meaning of that version (DR-142).",
             scope.id
-        ))
-    });
-    let owner = (!stored.construction.owners_hold(scope, owners)).then(|| {
+        )))
+    } else {
+        (construction.external && construction.full_length && construction.hole.is_some()).then(|| {
+            crate::loss::F3dLossCode::ThreadFullLengthAssumed.note(format!(
+                "Thread scope {} is external, names a Hole and stores full-length flag 1; it is read as a thread along the full face length, as in a thread without a Hole (DR-142).",
+                scope.id
+            ))
+        })
+    };
+    let owner = (!construction.owners_hold(scope, owners)).then(|| {
         crate::loss::F3dLossCode::ThreadOwnerUnresolved.note(format!(
             "Thread scope {} names a length or an offset owner that its reference table does not list, or whose record is absent or does not have the ordinal and the value of its member; the length and the start of the thread come from the owner with the ordinal of each, or are not stated.",
             scope.id
         ))
     });
-    layout
+    assumed
         .into_iter()
         .chain(owner)
         .chain(thread_modeled_flag_loss(scope, stored))

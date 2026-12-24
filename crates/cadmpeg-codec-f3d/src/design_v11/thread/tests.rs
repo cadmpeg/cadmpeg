@@ -174,7 +174,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "layout_assumed": false, "hand": "right", "face_group_record_indices": [10]
     }))
     .unwrap();
-    let projected = spec(&construction, None);
+    let projected = spec(&construction, None, Hand::Right);
     for (actual, expected) in [
         (projected.major_diameter, 12.7),
         (projected.minor_diameter, 11.0),
@@ -194,7 +194,7 @@ fn metric_pitch_stays_in_millimetres() {
     construction.designation = NonBlankString::new("M6x1").unwrap();
     construction.pitch = cadmpeg_ir::scalar::PositiveReal::new(0.1).unwrap();
     assert_eq!(
-        spec(&construction, None).pitch,
+        spec(&construction, None, Hand::Right).pitch,
         PositiveLength::new(1.0).map(Dimension::Literal)
     );
 }

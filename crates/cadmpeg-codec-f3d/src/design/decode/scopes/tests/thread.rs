@@ -2,6 +2,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+use crate::bytes::{take_reference, Reference};
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::design::decode::scopes::thread::{
@@ -513,6 +514,23 @@ fn a_null_group_reference_is_refused() {
 }
 
 #[test]
+fn a_reference_to_another_segment_is_refused() {
+    let record = Record::version_two();
+    let mut bytes = record.bytes();
+    let group_at = bytes.len() - 11;
+    *bytes.last_mut().unwrap() = 1;
+    bytes.extend(1u32.to_le_bytes());
+    let mut end = group_at;
+    let reference = take_reference(&bytes, &mut end);
+    assert!(matches!(reference, Some(Reference::CrossSegment { .. })));
+    assert_eq!(end, bytes.len());
+    assert_eq!(
+        record.decode_bytes(&bytes).err(),
+        Some(ThreadRefusal::Members)
+    );
+}
+
+#[test]
 fn the_paired_header_ends_the_record() {
     let record = Record::version_two();
     let bytes = record.bytes();
@@ -672,7 +690,7 @@ fn a_member_that_type_version_five_does_not_settle_charges_an_assumed_layout() {
         ),
         (full(1, 0), false),
         (full(0, HOLE), false),
-        (full(1, HOLE), true),
+        (full(1, HOLE), false),
         (Record::entries_without_copy(), true),
     ] {
         let stored = record.decode().ok().unwrap();
@@ -680,7 +698,9 @@ fn a_member_that_type_version_five_does_not_settle_charges_an_assumed_layout() {
         let codes = thread_losses(&scope(&record.table()), &stored, &owners(0.0, 2.0))
             .map(|loss| loss.code)
             .collect::<Vec<_>>();
-        let expected = if assumed {
+        let expected = if record.side == 1 && record.hole == Some(HOLE) {
+            vec![F3dLossCode::ThreadFullLengthAssumed.kind()]
+        } else if assumed {
             vec![
                 F3dLossCode::ThreadLayoutAssumed.kind(),
                 F3dLossCode::ThreadModeledFlagAssumed.kind(),
