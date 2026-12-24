@@ -984,6 +984,11 @@ pub(crate) struct Reader<'b> {
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     /// The value that the handle of the display dimension being read holds.
     pub(crate) handle_value: Option<f64>,
+    /// The numbers of the features that the block of each feature object names as its children, by
+    /// the number of the feature, in stream order.
+    pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
+    /// The number of each feature read, by the position of its tag.
+    pub(crate) feature_numbers: LayeredMap<usize, u32>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1208,6 +1213,8 @@ pub(crate) struct Snapshot {
     mesh_sources: usize,
     displayed: usize,
     handle_value: Option<f64>,
+    feature_children: usize,
+    feature_numbers: LayeredMap<usize, u32>,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1295,6 +1302,8 @@ impl<'b> Reader<'b> {
             mesh_sources: Vec::new(),
             displayed: Vec::new(),
             handle_value: None,
+            feature_children: Vec::new(),
+            feature_numbers: LayeredMap::default(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1430,6 +1439,8 @@ impl<'b> Reader<'b> {
             mesh_sources: self.mesh_sources.len(),
             displayed: self.displayed.len(),
             handle_value: self.handle_value,
+            feature_children: self.feature_children.len(),
+            feature_numbers: self.feature_numbers.clone(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1505,6 +1516,8 @@ impl<'b> Reader<'b> {
         self.mesh_sources.truncate(snapshot.mesh_sources);
         self.displayed.truncate(snapshot.displayed);
         self.handle_value = snapshot.handle_value;
+        self.feature_children.truncate(snapshot.feature_children);
+        self.feature_numbers = snapshot.feature_numbers;
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -2471,6 +2484,28 @@ impl<'b> Reader<'b> {
             _ => {}
         }
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
+    }
+
+    /// Keep the features among `children`, the objects of the block of the open feature.
+    pub(crate) fn note_children(&mut self, children: &V) {
+        let numbers = &self.feature_numbers;
+        let number = |child: &V| match child {
+            V::Ptr(child) => match &**child {
+                Ptr::Ref { index, .. } => numbers.get(self.positions.get(index)?).copied(),
+                Ptr::Obj { value, .. } => u32::try_from(value.get("oid").as_int()?).ok(),
+                Ptr::Null => None,
+            },
+            _ => None,
+        };
+        let children = children.as_list().unwrap_or_default().iter();
+        let children = children.filter_map(number).collect::<Vec<_>>();
+        let feature = self
+            .open
+            .last()
+            .and_then(|(_, at)| numbers.get(at).copied());
+        if let Some(feature) = feature.filter(|_| !children.is_empty()) {
+            self.feature_children.push((feature, children));
+        }
     }
 
     /// What the component whose tag stands at `at` names.
