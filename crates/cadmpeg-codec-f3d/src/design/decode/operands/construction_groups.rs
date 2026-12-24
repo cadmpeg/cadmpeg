@@ -51,7 +51,7 @@ use std::collections::{HashMap, HashSet};
 /// registers with the point-data type is a point-data record and not a group;
 /// any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {
@@ -62,7 +62,10 @@ pub(super) fn reference_group_parse(
     }
 }
 
-fn is_point_data_record(stream_types: &HashMap<u64, (&str, u32)>, record_index: u32) -> bool {
+fn is_point_data_record(
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    record_index: u32,
+) -> bool {
     stream_types
         .get(&u64::from(record_index))
         .is_some_and(|(type_guid, _)| {
