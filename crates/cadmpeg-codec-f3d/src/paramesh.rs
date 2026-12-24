@@ -105,6 +105,8 @@ const ELEMENT_PACKED_DIRECTION_CODE: u32 = 5;
 /// Element code of one delta-coded value per triangle.
 const ELEMENT_TRIANGLE_DELTA: u64 = 7;
 const ELEMENT_TRIANGLE_DELTA_CODE: u32 = 7;
+/// Role of the triangle channel that joins triangles into quads.
+const ROLE_QUADS: u32 = 3;
 /// Bytes of one [`ELEMENT_PACKED_DIRECTION`] element.
 const PACKED_DIRECTION_BYTES: u32 = 8;
 
@@ -227,6 +229,8 @@ pub(crate) enum MeshElements {
     PackedDirection { values: Vec<u8> },
     /// Delta-coded triangle values.
     TriangleDelta(TriangleDeltaStream),
+    /// Delta-coded quad numbers. `-1` marks a triangle outside every quad.
+    QuadNumbers { values: Vec<u8> },
     /// Elements with an unresolved layout.
     Opaque { code: u32, values: Vec<u8> },
 }
@@ -243,7 +247,7 @@ impl MeshElements {
                 ..
             } => Some(16),
             Self::PackedDirection { .. } => Some(PACKED_DIRECTION_BYTES),
-            Self::TriangleDelta(_) => Some(4),
+            Self::TriangleDelta(_) | Self::QuadNumbers { .. } => Some(4),
             Self::Opaque { .. } => None,
         }
     }
@@ -259,7 +263,7 @@ impl MeshElements {
                 ..
             } => ELEMENT_QUAD_CODE,
             Self::PackedDirection { .. } => ELEMENT_PACKED_DIRECTION_CODE,
-            Self::TriangleDelta(_) => ELEMENT_TRIANGLE_DELTA_CODE,
+            Self::TriangleDelta(_) | Self::QuadNumbers { .. } => ELEMENT_TRIANGLE_DELTA_CODE,
             Self::Opaque { code, .. } => *code,
         }
     }
@@ -268,6 +272,7 @@ impl MeshElements {
         match self {
             Self::Float { values, .. }
             | Self::PackedDirection { values }
+            | Self::QuadNumbers { values }
             | Self::Opaque { values, .. } => values,
             Self::TriangleDelta(stream) => stream.values(),
         }
@@ -2306,6 +2311,11 @@ fn registry_attributes(
                 ELEMENT_PACKED_DIRECTION => MeshElements::PackedDirection {
                     values: stream.bytes.clone(),
                 },
+                ELEMENT_TRIANGLE_DELTA if registration.role == ROLE_QUADS => {
+                    MeshElements::QuadNumbers {
+                        values: stream.bytes.clone(),
+                    }
+                }
                 ELEMENT_TRIANGLE_DELTA => {
                     MeshElements::TriangleDelta(TriangleDeltaStream::new(stream.bytes.clone())?)
                 }
@@ -3234,6 +3244,55 @@ mod tests {
             &registry,
             &[("r0", delta_descriptor(), terminal_delta_values(&[0, 2]))],
             2,
+        )));
+    }
+
+    /// The first two triangles make quad 1 and the third is in no quad.
+    #[test]
+    fn a_quad_channel_with_a_triangle_outside_every_quad_keeps_the_mesh() {
+        const RESOURCE: &str = "2060d08b-7434-4786-9506-b0ee951bb9dc";
+        let registry = resource_channel_entry(
+            REGISTRY_TRIANGLE_CHANNEL,
+            3,
+            RESOURCE,
+            ELEMENT_TRIANGLE_DELTA,
+            "r0",
+        );
+        // Quad numbers 1, 1, -1.
+        let numbers = [0i32, -2, -1]
+            .into_iter()
+            .flat_map(i32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let vertices = [
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.5, 2.0, 0.0,
+        ];
+        // Corners 0 1 2, 0 2 3, 3 2 4.
+        let corners = [1, 1, -2, 2, 1, 0, -1, 2, 4];
+        let mesh = decode_mesh_container(&container_with_registry(
+            &vertices,
+            &corners,
+            &registry,
+            &[("r0", delta_descriptor(), numbers.clone())],
+        ))
+        .expect("quad mesh");
+        assert_eq!(mesh.triangles, [[0, 1, 2], [0, 2, 3], [3, 2, 4]]);
+        let [attribute] = mesh.attributes.as_slice() else {
+            panic!("one attribute channel");
+        };
+        assert!(matches!(
+            attribute.elements,
+            MeshElements::QuadNumbers { .. }
+        ));
+        assert_eq!(attribute.addressing.domain(), MeshAttributeDomain::Triangle);
+        assert_eq!((attribute.role, attribute.element_code()), (3, 7));
+        assert_eq!(attribute.values(), numbers);
+        assert!(mesh.triangle_groups.is_empty());
+
+        assert_malformed(decode_mesh_container(&container_with_registry(
+            &vertices,
+            &corners,
+            &registry,
+            &[("r0", delta_descriptor(), numbers[4..].to_vec())],
         )));
     }
 

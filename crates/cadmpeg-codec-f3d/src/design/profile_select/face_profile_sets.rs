@@ -28,6 +28,9 @@
 use crate::history_records::sole_relation_members;
 use std::collections::{HashMap, HashSet};
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -494,23 +497,23 @@ enum Carrier<'a> {
 /// The surface carrier of each face of one topology.
 pub(super) struct FacePlanes<'a> {
     topology: &'a AsmHistoricalTopology,
-    surfaces: HashMap<i64, Option<i64>>,
-    planes: HashMap<i64, Option<&'a AsmHistoricalPlane>>,
-    curved: HashSet<i64>,
+    surfaces: FastMap<i64, Option<i64>>,
+    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+    curved: FastSet<i64>,
     /// The index of `topology`, once the loops of a face are read.
     index: std::cell::OnceCell<HistoricalTopologyIndex<'a>>,
 }
 
 impl<'a> FacePlanes<'a> {
     pub(super) fn of(topology: &'a AsmHistoricalTopology) -> Self {
-        let mut planes: HashMap<i64, Option<&AsmHistoricalPlane>> = HashMap::new();
+        let mut planes: FastMap<i64, Option<&AsmHistoricalPlane>> = FastMap::default();
         for plane in &topology.surface_planes {
             planes
                 .entry(plane.surface)
                 .and_modify(|unique| *unique = None)
                 .or_insert(Some(plane));
         }
-        let mut surfaces: HashMap<i64, Option<i64>> = HashMap::new();
+        let mut surfaces: FastMap<i64, Option<i64>> = FastMap::default();
         for binding in &topology.face_surfaces {
             surfaces
                 .entry(binding.entity)

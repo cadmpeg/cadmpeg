@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local geometry from source-selected outer `DataBloc` fields.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::checked::{ExactDeviation, ExactHypotUnitVector3, UnitFrame3, UnitVector2};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
+use crate::wire::tokens::{ordinal_entry, tag_entry};
 
 pub(super) fn chart(
     entity: &CatiaEntityRecord,
@@ -131,14 +132,12 @@ fn selected<T>(
             _ => {}
         }
         if field_start {
-            let index = if code == 0x32 {
-                payload.u32_le().ok_or(MalformedField)?.checked_sub(1)
-            } else if (0x34..=0xe4).contains(&code) {
-                Some(u32::from(code - 0x34))
+            let entry = if code == 0x32 {
+                ordinal_entry(payload.u32_le().ok_or(MalformedField)?)
             } else {
-                None
+                tag_entry(code)
             };
-            if index == Some(schema_index) {
+            if entry == Some(index_from_u32(schema_index)) {
                 compact_counter(&mut payload).ok_or(MalformedField)?;
                 let values = parse(&mut payload).ok_or(MalformedField)?;
                 if selected.replace(values).is_some() {
@@ -147,7 +146,7 @@ fn selected<T>(
                 field_start = true;
                 continue;
             }
-            if index.is_some() {
+            if entry.is_some() {
                 field_start = false;
                 continue;
             }

@@ -129,7 +129,8 @@ impl<'c, 'a> StateViews<'c, 'a> {
     }
 
     /// Decode the state of `ordinal`. The walk that finds its record map
-    /// stops at the state and charges every state it passes.
+    /// charges the changes of each state it passes and stops at the state,
+    /// which charges its records.
     fn decode(
         &self,
         ctx: &DecodeContext<'_>,
@@ -146,20 +147,25 @@ impl<'c, 'a> StateViews<'c, 'a> {
         let mut visited = 0_usize;
         let mut bounded = false;
         let mut versions = None;
-        let walk = walk_entity_versions_until(views, *active_count, archived_ids, |_, map| {
-            if !self.work.charge_by(work_units(map.len())) {
-                bounded = true;
-                return false;
-            }
+        let walk = walk_entity_versions_until(views, *active_count, archived_ids, |view, map| {
             let at = state_count
                 .checked_sub(visited + 1)
                 .and_then(|at| u32::try_from(at).ok());
             visited += 1;
-            if at == Some(ordinal) {
-                versions = Some(map.clone());
+            let found = at == Some(ordinal);
+            let records = if found {
+                map.len()
+            } else {
+                views[view].changes.len()
+            };
+            if !self.work.charge_by(work_units(records)) {
+                bounded = true;
                 return false;
             }
-            true
+            if found {
+                versions = Some(map.clone());
+            }
+            !found
         });
         if bounded {
             return Ok(StateModel::Bounded(StateLimit::Work));

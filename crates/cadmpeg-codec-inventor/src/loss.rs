@@ -262,6 +262,8 @@ pub(crate) enum InventorLossCode {
     FeatureCornerSeamNative,
     FeatureCornerSeamControlsAssumed,
     FeatureCornerSeamGapMeasureAssumed,
+    /// Two selected edges read as the two walls of one corner.
+    FeatureCornerSeamPairingAssumed,
     /// A corner with several attachment edges reads as unchanged because no generated name has its source.
     FeatureCornerUnchangedEdgesAssumed,
     /// A corner reads as unchanged from a control, relief, and secondary form whose effect is not proven.
@@ -303,6 +305,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalWallAttachmentRefused,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
+    /// Contour plate-side `(2, 1)` reads as the side opposite to `(2, 0)`.
+    FeatureSheetMetalContourSideAssumed,
     /// An attached contour keeps its setback and width controls unresolved.
     FeatureSheetMetalContourPositionUnresolved,
     /// The legacy feature record of a contour flange stays native; the note
@@ -836,6 +840,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalBendControlsNative => "feature.sheet-metal-bend-controls-native",
             Self::FeatureCornerSeamNative => "feature.corner-seam-native",
             Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
+            Self::FeatureCornerSeamPairingAssumed => "feature.corner-seam-pairing-assumed",
             Self::FeatureCornerUnchangedEdgesAssumed => "feature.corner-unchanged-edges-assumed",
             Self::FeatureCornerTreatmentAssumed => "feature.corner-treatment-assumed",
             Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
@@ -880,6 +885,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
             }
+            Self::FeatureSheetMetalContourSideAssumed => "feature.sheet-metal-contour-side-assumed",
             Self::FeatureSheetMetalContourPositionUnresolved => {
                 "feature.sheet-metal-contour-position-unresolved"
             }
@@ -1160,6 +1166,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureCornerSeamNative
             | Self::FeatureCornerSeamGapMeasureAssumed
+            | Self::FeatureCornerSeamPairingAssumed
             | Self::FeatureCornerUnchangedEdgesAssumed
             | Self::FeatureCornerTreatmentAssumed
             | Self::FeatureCornerSeamControlsAssumed
@@ -1182,6 +1189,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalPlateAttachmentNotStored
             | Self::FeatureSheetMetalWallAttachmentRefused
             | Self::FeatureSheetMetalContourControlsRetained
+            | Self::FeatureSheetMetalContourSideAssumed
             | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
             | Self::FeatureSheetMetalFoldControlsRetained
@@ -1477,6 +1485,7 @@ mod tests {
                 "feature.corner-seam-native",
                 "feature.corner-seam-controls-assumed",
                 "feature.corner-seam-gap-measure-assumed",
+                "feature.corner-seam-pairing-assumed",
                 "feature.corner-unchanged-edges-assumed",
                 "feature.corner-treatment-assumed",
                 "feature.sheet-metal-corner-effect-native",
@@ -1498,6 +1507,7 @@ mod tests {
                 "feature.sheet-metal-plate-attachment-not-stored",
                 "feature.sheet-metal-wall-attachment-refused",
                 "feature.sheet-metal-contour-controls-retained",
+                "feature.sheet-metal-contour-side-assumed",
                 "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
                 "feature.sheet-metal-fold-controls-retained",
