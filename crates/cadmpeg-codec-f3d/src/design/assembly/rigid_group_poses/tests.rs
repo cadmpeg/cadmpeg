@@ -995,6 +995,43 @@ fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_int
 }
 
 #[test]
+fn a_member_without_a_computable_pose_keeps_its_pose_and_the_group_places_the_others() {
+    for (held_by_itself, unit) in [(true, 1.0), (false, f64::MAX)] {
+        let pose = translate(unit, 0.0, 0.0);
+        let (mut ir, scope_id) = linked_group(def_id("holder"), pose);
+        ir.model.occurrences[1].transform = None;
+        ir.model.occurrences[3].transform = Some(pose);
+        if held_by_itself {
+            let mut inner = ProductDefinition::new(def_id("inner"), Storage::Embedded);
+            inner.occurrences = vec![occ_id("holder")];
+            ir.model.product_definitions[0].occurrences.pop();
+            ir.model.product_definitions.push(inner);
+            ir.model.occurrences[3].prototype = def_id("inner");
+        }
+        let joints = group(
+            &scope_id,
+            &member("a", Transform::identity()),
+            &[
+                member("b", translate(4.0, 0.0, 0.0)),
+                member("child", Transform::identity()),
+            ],
+        );
+        let mut losses = Vec::new();
+        assert_eq!(state(&mut ir, &joints, &mut losses), 1);
+        assert_transform_close(
+            ir.model.occurrences[1].transform.unwrap(),
+            translate(6.0, 0.0, 0.0),
+        );
+        assert_eq!(ir.model.occurrences[3].transform, Some(pose));
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&F3dLossCode::AssemblyRigidGroupMemberUnplaced.kind()]
+        );
+        assert!(losses[0].message.starts_with(&format!("{scope_id}: 1 ")));
+    }
+}
+
+#[test]
 fn a_linked_holder_keeps_its_pose_where_the_group_names_its_contained_occurrence() {
     let linked = crate::xref::document_definition_id("linked.f3d");
     let placed = translate(500.0, 0.0, 0.0);

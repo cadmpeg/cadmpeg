@@ -974,10 +974,9 @@ pub(crate) fn legacy_as_built_421_generation(
 pub(crate) struct AssemblyJointProjection {
     pub(crate) joints: Vec<ScopeJoint>,
     pub(crate) losses: Vec<LossNote>,
-    /// The losses of the values that the joint features of the design layer
-    /// state: an enabled rest position, and a motion that no joint form
-    /// states.
-    design_stated: Vec<LossNote>,
+    /// The loss of the enabled rest positions, which the joint features of the
+    /// design layer state.
+    design_stated: Option<LossNote>,
 }
 
 impl AssemblyJointProjection {
@@ -987,7 +986,7 @@ impl AssemblyJointProjection {
     pub(crate) fn take_losses(&mut self, depth: DecodeDepth) -> Vec<LossNote> {
         let mut losses = std::mem::take(&mut self.losses);
         if depth < DecodeDepth::Design {
-            losses.append(&mut self.design_stated);
+            losses.extend(self.design_stated.take());
         }
         losses
     }
@@ -1201,7 +1200,6 @@ pub(crate) fn project_assembly_joints_with_paths(
         }
     }
     let mut losses = Vec::new();
-    let mut design_stated = Vec::new();
     if assumed_extended_typed_tails != 0 {
         losses.push(F3dLossCode::AssemblyExtendedTypedTailAssumed.note(format!(
             "{assumed_extended_typed_tails} Design assembly relation(s) assume the extra tail reference uses the common 51-byte typed spelling with the same role as its plain spelling; its target and location remain native."
@@ -1232,7 +1230,7 @@ pub(crate) fn project_assembly_joints_with_paths(
     }
     if undecoded_motion_count != 0 {
         let reasons = undecoded_motions.into_iter().collect::<Vec<_>>().join("; ");
-        design_stated.push(F3dLossCode::AssemblyJointMotionUndecoded.note(format!(
+        losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note(format!(
             "{undecoded_motion_count} Design assembly joint(s) have a motion that does not map to a joint kind ({reasons})."
         )));
     }
@@ -1251,11 +1249,11 @@ pub(crate) fn project_assembly_joints_with_paths(
             "{malformed_rest_joints} projected Design assembly joint(s) have a stored rest that is malformed; the rest was refused and the limit lanes were retained."
         )));
     }
-    if resting_joints != 0 {
-        design_stated.push(F3dLossCode::AssemblyJointRestUnprojected.note(format!(
+    let design_stated = (resting_joints != 0).then(|| {
+        F3dLossCode::AssemblyJointRestUnprojected.note(format!(
             "{resting_joints} projected Design assembly joint(s) enable a rest position; the neutral joint does not carry it, which is retained natively."
-        )));
-    }
+        ))
+    });
     if root_contexts != 0 {
         losses.push(F3dLossCode::AssemblyRootPathIdentitiesNative.note(format!(
             "{root_contexts} projected Design assembly joint scope(s) retain root operand identity GUIDs natively; their meanings are not defined."
@@ -3324,10 +3322,11 @@ mod tests {
                 ..motion(&[2], [0, 0])
             },
         ] {
-            let project = || project(std::slice::from_ref(&unmapped));
-            assert!(matches!(kind(&project()), JointMotion::Native(_)));
-            assert_eq!(at(project(), DecodeDepth::Geometry), [undecoded.clone()]);
-            assert!(at(project(), DecodeDepth::Design).is_empty());
+            for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
+                let projection = project(std::slice::from_ref(&unmapped));
+                assert!(matches!(kind(&projection), JointMotion::Native(_)));
+                assert_eq!(at(projection, depth), [undecoded.clone()]);
+            }
         }
     }
 

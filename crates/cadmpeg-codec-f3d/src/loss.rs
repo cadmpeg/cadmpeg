@@ -313,8 +313,8 @@ pub(crate) enum F3dLossCode {
     /// carrier stores the identity marker.
     AssemblyJointOriginIdentityMarkerDiscarded,
     /// Design assembly joints projected as fixed, because their joint record's
-    /// motion is not decoded, or, in a decode below the design depth, joints
-    /// whose freedom codes do not map to a joint kind.
+    /// motion is not decoded, or joints with a native motion, because their
+    /// freedom codes do not map to a joint kind.
     AssemblyJointMotionUndecoded,
     /// Projected Design assembly joints whose stored rest is malformed, or
     /// enabled in a decode below the design depth. The neutral joint carries
@@ -330,6 +330,10 @@ pub(crate) enum F3dLossCode {
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
+    /// Rigid-group members whose pose cannot be computed, because their owners
+    /// hold each other or a pose is not finite or has no inverse: the group
+    /// does not place them.
+    AssemblyRigidGroupMemberUnplaced,
     /// An `As-built` scope of two members stated as a rigid joint, whose joint
     /// record has version 3.
     AssemblyRigidJointAssumed,
@@ -1917,6 +1921,7 @@ impl F3dLossCode {
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
+            Self::AssemblyRigidGroupMemberUnplaced => "assembly.rigid-group-member-unplaced",
             Self::AssemblyRigidJointAssumed => "assembly.rigid-joint-assumed",
             Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
             Self::AssemblyJointOwnerUnread => "assembly.joint-owner-unread",
@@ -3076,6 +3081,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupMemberUnplaced
             | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
@@ -4245,6 +4251,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupMemberUnplaced
             | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
@@ -4657,6 +4664,7 @@ mod tests {
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
                 "assembly.rigid-group-majority-assumed",
+                "assembly.rigid-group-member-unplaced",
                 "assembly.rigid-joint-assumed",
                 "assembly.rigid-group-assumed",
                 "assembly.joint-owner-unread",
