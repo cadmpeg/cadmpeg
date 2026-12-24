@@ -886,6 +886,7 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         (&[13], false, below, None, false, &[10], false),
         (&[13], false, below, None, false, &[12, 10], true),
         (&[12], false, below, None, false, &[12, 10], false),
+        (&[12], false, below, None, false, &[10], false),
         (&[], true, below, None, false, &[10], false),
         (&[], true, below, None, false, &[12, 10], true),
         // At the document root. Entity 50 is the root component.

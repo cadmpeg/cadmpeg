@@ -565,7 +565,10 @@ fn a_superseded_table_of_a_container_states_no_captured_position() {
     for row in &mut carried[..3] {
         row[3] += 3.0;
     }
-    for (chain, expected) in [(&LEAF_CHAIN[..2], carried), (&LEAF_CHAIN[1..2], recorded())] {
+    for (chain, expected, superseded) in [
+        (&LEAF_CHAIN[..2], carried, false),
+        (&LEAF_CHAIN[1..2], recorded(), true),
+    ] {
         let tables = [(chain, tabled()), (&LEAF_CHAIN[..], recorded())];
         let decided = decide(
             &carriers,
@@ -582,6 +585,12 @@ fn a_superseded_table_of_a_container_states_no_captured_position() {
             .notes(F3dLossCode::OperationPoseFrameAssumed)
             .iter()
             .any(|note| note.contains("stands at its component-path record")));
+        let [native, older] = [
+            F3dLossCode::OperationPoseNative,
+            F3dLossCode::OperationPoseSuperseded,
+        ]
+        .map(|code| decided.notes(code).len());
+        assert_eq!((native, older), if superseded { (0, 1) } else { (1, 0) });
     }
 }
 
