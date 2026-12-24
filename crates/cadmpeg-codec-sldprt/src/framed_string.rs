@@ -21,7 +21,7 @@ pub(crate) struct FramedString {
 }
 
 /// Marker opening a framed string.
-const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
+pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Count byte selecting the `u16` count frame.
 const WIDE_COUNT: u8 = 0xff;
 /// Count selecting the `u32` count frame.

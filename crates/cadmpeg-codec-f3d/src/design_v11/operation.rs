@@ -29,7 +29,7 @@ const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
         Some(TimelineMarker::ComponentCreation),
     ),
     (
-        "21E03EC1-0E53-406D-A852-6D088D4D1E95",
+        crate::records::entity_header::PIN_TYPE_GUID,
         "Ground",
         Some(TimelineMarker::Grounding),
     ),
@@ -98,6 +98,7 @@ pub(super) fn family(kind: &Kind) -> Family {
             OperationFamily::Split
         }
         Kind::RemoveBody => OperationFamily::DeleteBodies,
+        Kind::ReverseNormal => OperationFamily::ReverseBodies,
         Kind::Move | Kind::Scale => OperationFamily::TransformBodies,
         Kind::MoveFace => OperationFamily::MoveFaces,
         Kind::DeleteFace | Kind::SurfaceDeleteFace => OperationFamily::DeleteFaces,
@@ -116,6 +117,7 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::ContourFlange
         | Kind::Hem
         | Kind::Bend
+        | Kind::ConvertToSheetMetal
         | Kind::Unfold
         | Kind::Refold => OperationFamily::SheetMetal,
         Kind::GenerateFaceGroups | Kind::CombineFaceGroups => OperationFamily::Mesh,
@@ -144,7 +146,6 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::CopyPasteBodies
         | Kind::BaseFeature
         | Kind::BaseMeshFeature
-        | Kind::ReverseNormal
         | Kind::CustomFeature
         | Kind::Native(_) => return Family::Native(kind.as_str().to_owned(), None),
     };
@@ -174,6 +175,14 @@ mod tests {
         ] {
             assert_eq!(type_family(guid), Family::Native(name.to_owned(), None));
         }
+    }
+
+    #[test]
+    fn a_reverse_normal_registration_establishes_a_reversal() {
+        assert_eq!(
+            type_family("693D6578-4BCE-44F8-B15A-2CE5162A23EE"),
+            Family::Typed(OperationFamily::ReverseBodies)
+        );
     }
 
     #[test]

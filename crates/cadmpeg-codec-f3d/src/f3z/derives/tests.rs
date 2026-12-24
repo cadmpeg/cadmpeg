@@ -137,33 +137,47 @@ fn derive_link_states_the_selected_source_elements_instead_of_the_document() {
 struct ScopeRecord {
     id: String,
     record_index: u64,
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<Label>,
 }
 
-#[test]
-fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
-    let ctx = service_decode_context();
+#[derive(serde::Serialize)]
+struct Label {
+    value: &'static str,
+    offset: u64,
+}
+
+/// A document with the derived base scopes [`SCOPE`] and [`OTHER`], each with
+/// one stored feature, where the tail of [`SCOPE`] stores `label`.
+fn derived_document(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    label: Option<&'static str>,
+) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
-            &ctx,
+            ctx,
             "design_parameter_scopes",
-            &[
-                ScopeRecord {
-                    id: SCOPE.to_owned(),
-                    record_index: 10,
-                },
-                ScopeRecord {
-                    id: OTHER.to_owned(),
-                    record_index: 20,
-                },
-            ],
+            &[(SCOPE, 10, label), (OTHER, 20, None)].map(|(id, record_index, label)| ScopeRecord {
+                id: id.to_owned(),
+                record_index,
+                kind: "Derived Base Feature",
+                label: label.map(|value| Label { value, offset: 7 }),
+            }),
         )
         .unwrap();
     ir.design.features = vec![
         feature(0, stored(StoredOrigin::Base {}), Some(SCOPE)),
         feature(1, stored(StoredOrigin::Base {}), Some(OTHER)),
     ];
+    ir
+}
+
+/// The followed derive record of [`SCOPE`] with the source elements
+/// `elements`, two of which are bodies.
+fn followed(elements: Vec<u64>) -> Followed {
     let derive = DesignExternalDerive {
         record_index: 5,
         source_asset_guid: "11111111-2222-3333-4444-555555555555".into(),
@@ -171,7 +185,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
         derived_name: "Derived from source".into(),
         scope_records: vec![10],
         result_count: 1,
-        source_targets: vec![3, 275, 276],
+        source_targets: elements,
         body_targets: vec![275, 276],
         sketch_targets: Vec::new(),
     };
@@ -185,6 +199,14 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     followed
         .identities
         .insert("Source.f3d".into(), ExternalDocument::default());
+    followed
+}
+
+#[test]
+fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
+    let ctx = service_decode_context();
+    let mut ir = derived_document(&ctx, None);
+    let followed = followed(vec![275, 276]);
     let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
         .note(format!("derived base {SCOPE} has no source"))];
     let mut notes = Vec::new();
@@ -225,6 +247,80 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     assert!(losses.is_empty());
     assert_eq!(notes.len(), 1);
     assert!(notes[0].contains("1 stored feature(s) linked") && notes[0].contains("external"));
+    assert_eq!(
+        ir.model.product_definitions[0].label.as_deref(),
+        Some("source")
+    );
+    assert_eq!(
+        ir.design.features[0].name.as_deref(),
+        Some("Derived from source")
+    );
+    assert_ne!(
+        ir.design.features[1].name.as_deref(),
+        Some("Derived from source")
+    );
+}
+
+#[test]
+fn the_timeline_item_of_a_derive_takes_the_label_of_its_scope_before_the_record_name() {
+    for (label, name) in [
+        (Some("My bracket"), "My bracket"),
+        (None, "Derived from source"),
+    ] {
+        let ctx = service_decode_context();
+        let mut ir = derived_document(&ctx, label);
+        let kind = crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+        let mut item = feature(
+            2,
+            FeatureOperation::Native {
+                kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).unwrap(),
+                marker: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            },
+            Some("f3d:Design/BulkStream.dat:design-feature-timeline#1"),
+        );
+        item.id = FeatureId::mint("f3d:design:timeline-item#1:5").unwrap();
+        // The scope of the derive has no feature of its own.
+        ir.design.features = vec![item];
+        apply(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &followed(vec![275, 276]),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(ir.design.features[0].name.as_deref(), Some(name));
+        assert!(matches!(
+            &ir.design.features[0].definition.operation,
+            FeatureOperation::Stored { .. }
+        ));
+    }
+}
+
+#[test]
+fn a_derive_keeps_the_scope_label_and_reports_the_elements_that_its_link_leaves_out() {
+    let ctx = service_decode_context();
+    let mut ir = derived_document(&ctx, Some("My bracket"));
+    ir.design.features[0].name = Some("My bracket".into());
+    let mut losses = Vec::new();
+    apply(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &followed(vec![275, 276, 300, 300]),
+        &mut losses,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(ir.design.features[0].name.as_deref(), Some("My bracket"));
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(loss.code, F3dLossCode::FeatureDesignOperandOmitted.kind());
+    assert!(loss.message.contains("does not state 1 source element(s)"));
 }
 
 #[test]

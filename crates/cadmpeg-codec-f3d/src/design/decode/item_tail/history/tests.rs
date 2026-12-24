@@ -87,7 +87,11 @@ impl Stored<'_> {
 #[test]
 fn the_version_of_the_scope_base_type_gives_the_zeros_after_the_key() {
     let row = |version| design_type(SCOPE, None, version, "Fusion", vec![]);
-    let zeros = |types: &[_]| ScopeBlocks::new(types).layout;
+    let zeros = |types: &[_]| {
+        ScopeBlocks::new(types)
+            .layout
+            .map(|it| (it.version, it.key_zeros))
+    };
     assert_eq!(zeros(&[row(1)]), Some((1, 1)));
     assert_eq!(zeros(&[row(3)]), Some((3, 3)));
     assert_eq!(zeros(&[row(4)]), Some((4, 3)));

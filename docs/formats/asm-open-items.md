@@ -357,13 +357,13 @@ If one coedge of a valid pair is dropped because its face carrier is unavailable
 
 **Question.** Which native member gives an ASM body's `Solid`, `Sheet`, or `General` kind?
 
-**Known.** `asm.md` §5.2 documents the body flags/history field and topology links but does not define a body-kind member. `classify_body_kinds` in `brep/geometry.rs` sets `Wire` or `General` from visible topology, then labels a face-bearing body `Solid` through `faced_body_kind`: every counted edge has as many forward as reversed coedge uses, and at least one edge is counted. Edges that collapse to a point (null or `degenerate_curve` carrier and one vertex, `asm.md` §6.3) are not counted, because a point loop at a cone apex or sphere pole bounds no area. A non-manifold edge with a balanced partner cycle (`asm.md` §5.2) closes its faces like a two-use edge. Any other face-bearing body is `Sheet`. The rule runs only after model transfer and records no inference or loss. The source-less F3D writer applies the same rule to refuse a body whose declared kind contradicts its topology.
+**Known.** `asm.md` §5.2 documents the body flags/history field and topology links but does not define a body-kind member. `classify_body_kinds` in `brep/geometry.rs` sets `Wire` or `General` from visible topology, then labels a face-bearing body `Solid` through `EdgeBalance` in `cadmpeg_ir::topology::edge_balance`: every counted edge has as many forward as reversed coedge uses, and at least one edge is counted. Edges that collapse to a point (null or `degenerate_curve` carrier and one vertex, `asm.md` §6.3) are not counted, because a point loop at a cone apex or sphere pole bounds no area. A non-manifold edge with a balanced partner cycle (`asm.md` §5.2) closes its faces like a two-use edge. Any other face-bearing body is `Sheet`. The rule runs only after model transfer and records no inference or loss. The source-less F3D writer applies the same rule to refuse a body whose declared kind contradicts its topology.
 
 A closed body with all faces single-sided and one lump and shell can have apex point loops, or a four-use edge where two pieces of material touch along a line. An exact two-use rule labels both as `Sheet`. If a closed sheet or a body with a non-manifold internal face has balanced edge uses, the rule emits `Solid`. If a solid has a missing coedge, it emits `Sheet`. Face sidedness does not enter the rule, and no decoded closed body has double-sided faces. The same topological count can therefore still select different native body meanings without reading a source discriminator.
 
 **Need.** A body-kind field, an authoritative topology invariant, or a specimen with a body whose stored metadata separates solid and sheet states must settle the rule. Until then the neutral body kind is an inference from the output graph.
 
-**Note.** QA sweep locations: `classify_body_kinds`, `faced_body_kind`, and `collapsed_edges` in `crates/cadmpeg-asm/src/brep/geometry.rs`, called from `decode_with_purpose` in `crates/cadmpeg-asm/src/brep/mod.rs`. The balance rule is valid for two-manifold solids, for touching-material edges, and for apex point loops, but that does not establish it for all bodies.
+**Note.** QA sweep locations: `classify_body_kinds` and `collapsed_edges` in `crates/cadmpeg-asm/src/brep/geometry.rs`, called from `decode_with_purpose` in `crates/cadmpeg-asm/src/brep/mod.rs`, and `EdgeBalance` in `crates/cadmpeg-ir/src/topology/edge_balance.rs`. The balance rule is valid for two-manifold solids, for touching-material edges, and for apex point loops, but that does not establish it for all bodies.
 
 ### TG-03. Normal sign of an analytic procedural carrier
 
@@ -523,7 +523,7 @@ projection.
 
 **Question.** Which native records own a SAT shell with no admissible member or owner, a standalone face, and a body-owned wire?
 
-**Known.** The SAT decoder omits a shell with no admissible member or owner and a standalone face with no shell owner, and charges each one `record.undecoded` with the source record retained. It omits a body-owned wire, retains its source record, and charges `TopologyWireOwnerUnprojected`.
+**Known.** The decoder of every ACIS and ASM stream gives up a standalone face with no shell owner as one `record.undecoded` part over its source record. The part names the face, its surface, and each loop, coedge, pcurve, edge, curve, vertex, and point that only the face reaches. The SAT decoder gives up a shell with no admissible member or owner in the same way. It omits a body-owned wire, retains its source record, and charges `TopologyWireOwnerUnprojected`.
 
 **Need.** Native specimens or an authoritative ownership rule must give each record its neutral owner or confirm the ownerless case. Until then these records stay unprojected.
 

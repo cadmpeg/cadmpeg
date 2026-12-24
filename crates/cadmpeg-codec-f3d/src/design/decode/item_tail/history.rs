@@ -10,7 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{
-    DesignTimelineItemHistory, SegmentTypeData, DESIGN_MODULE_FUSION,
+    DesignTimelineItemHistory, ScopeBaseVersion, SegmentTypeData, DESIGN_MODULE_FUSION,
 };
 use crate::records::feature::scope_layout::sole;
 
@@ -20,10 +20,9 @@ const TEXT_UNITS: usize = 256;
 
 /// The blocks of one Design stream.
 pub(super) struct ScopeBlocks {
-    /// The version of the scope base type, and the zero bytes between the
-    /// occurrence key and the reference count that it selects. `None` where
-    /// the type table gives no one version with a specified layout.
-    layout: Option<(u32, usize)>,
+    /// The version of the scope base type. `None` where the type table gives
+    /// no one version with known members.
+    layout: Option<ScopeBaseVersion>,
     /// The records whose types have the scope base type in their chain of
     /// base types.
     records: HashSet<u64>,
@@ -40,11 +39,7 @@ impl ScopeBlocks {
         }))
         .map(|row| row.version);
         Self {
-            layout: version.and_then(|version| match version {
-                1 => Some((version, 1)),
-                3 | 4 => Some((version, 3)),
-                _ => None,
-            }),
+            layout: version.and_then(ScopeBaseVersion::new),
             records: scope_records(types),
         }
     }
@@ -59,11 +54,13 @@ impl ScopeBlocks {
         previous_state: Option<u32>,
         assumed: &mut AssumedBlocks,
     ) -> Option<DesignTimelineItemHistory> {
-        let (scope_base_version, key_zeros) =
-            self.layout.filter(|_| self.records.contains(&item))?;
-        let block = read(head, key_zeros)?;
-        if scope_base_version != 4 {
-            let items = assumed.versions.entry(scope_base_version).or_default();
+        let layout = self.layout.filter(|_| self.records.contains(&item))?;
+        let block = read(head, layout.key_zeros)?;
+        if let Some(form) = layout.assumed {
+            let (_, items) = assumed
+                .versions
+                .entry(layout.version)
+                .or_insert_with(|| (form, Vec::new()));
             items.push(item);
         }
         if block.other_references {
@@ -71,7 +68,7 @@ impl ScopeBlocks {
         }
         let mut named = HashSet::from([item]);
         Some(DesignTimelineItemHistory {
-            scope_base_version,
+            scope_base_version: layout.version,
             state: block.state,
             associated_scopes: block
                 .associated
@@ -87,8 +84,9 @@ impl ScopeBlocks {
 /// (DR-4533).
 #[derive(Default)]
 pub(super) struct AssumedBlocks {
-    /// By a version of the scope base type other than 4.
-    versions: BTreeMap<u32, Vec<u64>>,
+    /// By version of the scope base type, the layout that the decoder assumes
+    /// and the items.
+    versions: BTreeMap<u32, (&'static str, Vec<u64>)>,
     /// The items whose reference lists hold a null reference or a reference
     /// with a type GUID.
     references: Vec<u64>,
@@ -103,12 +101,7 @@ impl AssumedBlocks {
                 items.join(", ")
             )
         };
-        let layouts = self.versions.iter().map(|(version, items)| {
-            let layout = if *version == 1 {
-                "the layout of version 4 with one zero byte after the occurrence key"
-            } else {
-                "the layout of version 4"
-            };
+        let layouts = self.versions.iter().map(|(version, (layout, items))| {
             format!(
                 "{}, of version {version} of the base type, are assumed to have {layout}",
                 blocks(items)

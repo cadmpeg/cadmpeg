@@ -62,6 +62,7 @@ fn a_timeline_item_history_matches_its_owned_wire() {
         r#"{"scope_base_version":4,"state":null}"#,
         r#"{"scope_base_version":4,"previous_state":null}"#,
         r#"{"scope_base_version":4,"next_state":5}"#,
+        r#"{"scope_base_version":2,"state":5}"#,
     ] {
         assert!(with(refused).is_err(), "{refused}");
     }

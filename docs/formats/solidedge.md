@@ -2556,12 +2556,6 @@ that fails this test. A carrier kept this way charges the assumption losses of
 its reading. A clamped support boundary can lie in the section plane without
 containing the edge vertices.
 
-A support surface can be a surface that no face uses. The decoder states such a
-surface only where the stated curve keeps its intersection construction. Where
-the two supports solve to an analytic or NURBS curve, or the curve stays
-unknown, the surface is left out and adds
-`curve.intersection-support-dropped`.
-
 A support surface can be a surface that no face uses. The decoder states such
 an analytic or NURBS surface only where the stated curve keeps its
 intersection construction. Where the two supports solve to an analytic or

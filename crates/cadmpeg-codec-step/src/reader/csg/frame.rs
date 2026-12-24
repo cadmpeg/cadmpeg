@@ -2,6 +2,7 @@
 //! Right-handed frames and rigid motions for CSG primitives.
 
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -33,8 +34,9 @@ impl Frame {
     /// The frame at `origin` whose z axis is `axis`, with an x axis chosen
     /// perpendicular to it.
     pub(super) fn about(origin: Point3, axis: Vector3) -> Option<Self> {
-        let z = unit(axis)?;
-        let x = perpendicular(z)?;
+        let axis = UnitVector3::normalized(axis)?;
+        let z = *axis.as_raw();
+        let x = *ReferenceRule::STEP_CSG.direction(axis).as_raw();
         Some(Self {
             origin,
             x,
@@ -63,18 +65,6 @@ impl Frame {
 /// `vector` scaled to unit length, or `None` for a zero or non-finite one.
 pub(super) fn unit(vector: Vector3) -> Option<Vector3> {
     vector.unit().filter(Vector3::is_finite)
-}
-
-/// A unit direction perpendicular to the unit vector `axis`.
-pub(super) fn perpendicular(axis: Vector3) -> Option<Vector3> {
-    let seed = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if axis.y.abs() <= axis.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    unit(axis.cross(seed))
 }
 
 /// `point` turned by `angle` radians about the line through `center` along

@@ -35,6 +35,7 @@ fn item_tail(
                 associated_scopes: associated.to_vec(),
                 previous_state: Some(3),
             }),
+            parameter_owner_record_indices: Vec::new(),
         }])
         .unwrap();
     let histories = scopes
@@ -108,6 +109,7 @@ fn a_scope_that_two_items_associate_gives_neither_a_state() {
             associated_scopes: vec![20],
             previous_state: None,
         }),
+        parameter_owner_record_indices: Vec::new(),
     };
     let state_beside = |items: Vec<DesignTimelineItemTail>, linking: Option<u32>| {
         let mut scopes = vec![base_feature(20, Some(7))];

@@ -18,6 +18,7 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 
 use super::reduce::{DroppedRecords, Unwritable};
 pub(super) fn validate_source_less_procedural_carriers(target: &CadIr) -> Result<(), CodecError> {
@@ -1624,14 +1625,17 @@ pub(super) fn derived_body_kinds(
         } else if has_wires {
             cadmpeg_ir::topology::BodyKind::General
         } else {
-            cadmpeg_asm::brep::geometry::faced_body_kind(
-                geometry
-                    .coedges
-                    .iter()
-                    .filter(|coedge| coedge_ids.contains(&coedge.id))
-                    .map(|coedge| (&coedge.edge, coedge.sense)),
-                collapsed,
-            )
+            let mut uses = EdgeBalance::default();
+            for coedge in &geometry.coedges {
+                if coedge_ids.contains(&coedge.id) && !collapsed(&coedge.edge) {
+                    uses.add(&coedge.edge, coedge.sense);
+                }
+            }
+            if uses.closes() == Some(true) {
+                cadmpeg_ir::topology::BodyKind::Solid
+            } else {
+                cadmpeg_ir::topology::BodyKind::Sheet
+            }
         }
     };
     geometry.bodies.iter().map(derive).collect()
