@@ -20,12 +20,21 @@ const BASE_WALL: (&str, &str) = ("SheetMetalBaseCmd", "SMBaseBend");
 /// The module and class of the `Proxy` of a fold along a sketched line.
 const FOLD: (&str, &str) = ("SheetMetalFoldCmd", "SMFoldWall");
 
+/// The module and class of the `Proxy` of a wall bent up from plate edges.
+const WALL: (&str, &str) = ("SheetMetalCmd", "SMBendWall");
+/// The module and class of the `Proxy` of a corner relief.
+const CORNER_RELIEF: (&str, &str) = ("SheetMetalCornerReliefCmd", "SMCornerRelief");
+/// The module and class of the `Proxy` of a flat pattern.
+const FLAT_PATTERN: (&str, &str) = ("SheetMetalUnfoldCmd", "SMUnfold");
+
 /// The scalar properties of a base wall that no other class stores.
 const BASE_WALL_PARAMETERS: &[&str] = &["Thickness"];
 /// The scalar properties of a fold.
 const FOLD_PARAMETERS: &[&str] = &["angle", "radius", NEUTRAL_FACTOR];
 /// The property that stores the neutral factor, a number without a unit.
 pub(super) const NEUTRAL_FACTOR: &str = "kfactor";
+/// The property of a flat pattern that stores the neutral factor.
+const FLAT_NEUTRAL_FACTOR: &str = "KFactor";
 
 /// A base wall: a sheet along an open sketch profile.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,9 +89,18 @@ pub(super) fn parameter_names(properties: &[&PropertyRecord]) -> &'static [&'sta
         BASE_WALL_PARAMETERS
     } else if is_class(properties, FOLD) {
         FOLD_PARAMETERS
+    } else if is_class(properties, WALL) || is_class(properties, CORNER_RELIEF) {
+        &[NEUTRAL_FACTOR]
+    } else if is_class(properties, FLAT_PATTERN) {
+        &[FLAT_NEUTRAL_FACTOR]
     } else {
         &[]
     }
+}
+
+/// Whether the parameter `name` of a sheet metal object is a neutral factor.
+pub(super) fn is_neutral_factor(name: &str) -> bool {
+    matches!(name, NEUTRAL_FACTOR | FLAT_NEUTRAL_FACTOR)
 }
 
 /// The sheet metal operation of a `FeaturePython` object. `None` where the
