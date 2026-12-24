@@ -39,7 +39,7 @@ fn single_pass_bulkstream_matches_legacy_binding() {
     ];
     let index = crate::materials::index_body_bindings(&bindings);
     assert_eq!(
-        crate::materials::resolved_body_for_map_pair_indexed(
+        crate::materials::binding_for_map_pair(
             &index,
             "f3d:Design/BulkStream.dat:body-binding#100",
             7,
@@ -48,12 +48,12 @@ fn single_pass_bulkstream_matches_legacy_binding() {
             108,
         )
         .unwrap()
-        .as_ref()
+        .and_then(|binding| binding.body.as_ref())
         .map(cadmpeg_ir::ids::BodyId::as_str),
         Some("f3d:model:body#1")
     );
     assert_eq!(
-        crate::materials::resolved_body_for_map_pair_indexed(
+        crate::materials::binding_for_map_pair(
             &index,
             "f3d:Design/Other/BulkStream.dat:body-binding#200",
             7,
@@ -62,11 +62,11 @@ fn single_pass_bulkstream_matches_legacy_binding() {
             208,
         )
         .unwrap()
-        .as_ref()
+        .and_then(|binding| binding.body.as_ref())
         .map(cadmpeg_ir::ids::BodyId::as_str),
         Some("f3d:model:body#2")
     );
-    assert!(crate::materials::resolved_body_for_map_pair_indexed(
+    assert!(crate::materials::binding_for_map_pair(
         &index,
         "f3d:Design/BulkStream.dat:body-binding#999",
         7,
@@ -76,7 +76,7 @@ fn single_pass_bulkstream_matches_legacy_binding() {
     )
     .unwrap()
     .is_none());
-    assert!(crate::materials::resolved_body_for_map_pair_indexed(
+    assert!(crate::materials::binding_for_map_pair(
         &index,
         "f3d:Design/Other/BulkStream.dat:body-binding#300",
         7,
