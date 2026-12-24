@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::design::feature::{boolean_field, BooleanField, FeatureOperation};
 use crate::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use crate::design::selection::Anchor;
-use crate::document::CadIr;
 use crate::report::check::Finding;
 use crate::topology::BodyKind;
 
@@ -36,6 +35,13 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
         .iter()
         .map(|body| (body.id.as_str(), &body.kind))
         .collect();
+    let mut regions_of = BTreeMap::<&str, Vec<&str>>::new();
+    for region in &ir.geometry.regions {
+        regions_of
+            .entry(region.body.as_str())
+            .or_default()
+            .push(region.id.as_str());
+    }
     for feature in &ir.design.features {
         let id = feature.id.as_str();
         let site = Site {
@@ -60,7 +66,7 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
             if !joins {
                 continue;
             }
-            let Some(bodies) = input_bodies(ir, states, &state, &kinds) else {
+            let Some(bodies) = input_bodies(states, &state, &kinds, &regions_of) else {
                 continue;
             };
             let solid = builds_solid(operation);
@@ -94,10 +100,10 @@ struct InputBody<'a> {
 
 /// The bodies of a stored state; `None` where a chain does not resolve.
 fn input_bodies<'a>(
-    ir: &'a CadIr,
     states: &States<'a>,
     state: &Stored<'a>,
     kinds: &BTreeMap<&'a str, &'a BodyKind>,
+    regions_of: &BTreeMap<&'a str, Vec<&'a str>>,
 ) -> Option<Vec<InputBody<'a>>> {
     let current = |extent: &Extent<'a>| {
         extent
@@ -107,19 +113,25 @@ fn input_bodies<'a>(
             .filter_map(|body| Some((body.as_str(), *kinds.get(body.as_str())?)))
             .collect::<Vec<_>>()
     };
-    let mut regions: BTreeMap<&str, &str> = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect();
-    let bodies: BTreeMap<&str, &BodyKind> = match state {
-        Stored::Extents(extents) => extents.iter().flat_map(|extent| current(extent)).collect(),
+    let current_regions = |bodies: &BTreeMap<&'a str, &'a BodyKind>| {
+        bodies
+            .keys()
+            .filter_map(|body| Some((*body, regions_of.get(body)?)))
+            .flat_map(|(body, regions)| regions.iter().map(move |region| (*region, body)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let (bodies, regions): (BTreeMap<&str, &BodyKind>, BTreeMap<&str, &str>) = match state {
+        Stored::Extents(extents) => {
+            let bodies: BTreeMap<&str, &BodyKind> =
+                extents.iter().flat_map(|extent| current(extent)).collect();
+            let regions = current_regions(&bodies);
+            (bodies, regions)
+        }
         Stored::Evaluation(evaluation) => {
             let chain = states.chain(evaluation)?;
             let mut bodies: BTreeMap<&str, &BodyKind> =
                 chain.bottom.into_iter().flat_map(current).collect();
-            regions.retain(|_, body| bodies.contains_key(*body));
+            let mut regions = current_regions(&bodies);
             for (records, removed) in chain.layers.iter().rev() {
                 bodies.retain(|body, _| !removed.contains(body));
                 bodies.extend(
@@ -136,7 +148,7 @@ fn input_bodies<'a>(
                         .map(|region| (region.id.as_str(), region.body.as_str())),
                 );
             }
-            bodies
+            (bodies, regions)
         }
     };
     let filled: BTreeSet<&str> = regions.into_values().collect();
