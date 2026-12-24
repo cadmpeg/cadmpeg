@@ -1167,7 +1167,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/AngleLimit"
             }
           },
@@ -28682,7 +28682,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/LengthLimit"
             }
           },

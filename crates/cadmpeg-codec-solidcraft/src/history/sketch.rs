@@ -244,7 +244,7 @@ fn fit_spline(curve: &Value) -> bool {
 }
 
 /// The positions of the points that a spline record indexes.
-fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
+pub(super) fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
     curve
         .get("pts")?
         .as_array()?

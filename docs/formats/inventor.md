@@ -1202,7 +1202,7 @@ The following sizing forms have controls `[0, form, 0, 0, 0, 0]` and the stated 
 | 19 | `ANSI Unified Screw Threads` | `0x18f2` | `<size>-<count> <series>` | inches | threads per inch |
 | 21 | `ANSI Metric M Profile` | `0x10ea`, `0x10ee` | `M<diameter>x<pitch>` | millimetres | millimetres |
 
-In these forms, the nominal-size and pitch fields are positive finite decimals with ASCII digits and an optional decimal point. The metric designation has two decimal values equal to the nominal-size and pitch fields. In the Unified designation, size is a positive decimal or a fraction of two positive decimals, count is the positive decimal threads-per-inch value, and series is `UNC` or `UNF`. Its size equals the nominal-size field, and its count equals the pitch field. One inch equals 25.4 millimetres. The Unified axial pitch in millimetres is 25.4 divided by the threads-per-inch value.
+In these forms, the nominal-size and pitch fields are positive finite decimals with ASCII digits and an optional decimal separator, which is a point or a comma. The metric designation has two decimal values equal to the nominal-size and pitch fields. In the Unified designation, size is a positive decimal or a fraction of two positive decimals, count is the positive decimal threads-per-inch value, and series is `UNC` or `UNF`. Its size equals the nominal-size field, and its count equals the pitch field. One inch equals 25.4 millimetres. The Unified axial pitch in millimetres is 25.4 divided by the threads-per-inch value.
 
 Feature-label class identifier `ecf481729c4d5f925f2192b4a83096ac` identifies Thicken. Its 18-slot property vector has these roles:
 

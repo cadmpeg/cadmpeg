@@ -546,10 +546,7 @@ impl Projection<'_> {
                     reversed: Some(Dimension::Literal(*reversed)),
                 }),
                 origin: Some(ExtrudeOrigin::ProfilePlane),
-                span: Some(Span::Between {
-                    start: Box::new(Limit::AtOrigin),
-                    end: Box::new(self.limit(*end)),
-                }),
+                span: Some(Span::one_side(self.limit(*end))),
                 draft: None,
                 fit: None,
                 outside: None,
@@ -588,10 +585,7 @@ impl Projection<'_> {
                         }),
                         ..Construction::default()
                     }),
-                    span: Some(Span::Between {
-                        start: Box::new(Limit::AtOrigin),
-                        end: Box::new(Limit::Amount(self.dimension(*angle))),
-                    }),
+                    span: Some(Span::one_side(Limit::Amount(self.dimension(*angle)))),
                     fit: None,
                     output: output(),
                     native_options: BTreeMap::new(),
