@@ -10,7 +10,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::dressup::part_edges;
 use super::operand::{Links, ReadEdges};
-use super::PropertyRecord;
+use super::{property, PropertyRecord};
 
 /// The edges of one treatment in sets of one size.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +33,12 @@ pub(super) struct ReadSizedEdges {
     pub(super) against: Option<Vec<bool>>,
 }
 
+/// Whether an object of class `kind` stores rows of edges and their sizes.
+pub(super) fn stores_rows(kind: &str, properties: &[&PropertyRecord]) -> bool {
+    matches!(kind, "Part::Fillet" | "Part::Chamfer")
+        && property(properties, "Edges").is_some_and(|edges| !edges.side_entries().is_empty())
+}
+
 /// The sized edges of an object of class `kind`. `None` where an edge is
 /// stored twice, or where a number is no edge or no size.
 pub(super) fn read(
@@ -50,7 +56,7 @@ pub(super) fn read(
     let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
     let ReadEdges::Named {
         base,
-        numbers: Some((property, _)),
+        numbers: Some((rows, _)),
         ..
     } = edges
     else {
@@ -84,7 +90,7 @@ pub(super) fn read(
             .map(|(sizes, numbers)| ReadSizedEdges {
                 edges: ReadEdges::Named {
                     base: base.clone(),
-                    numbers: Some((property.clone(), numbers)),
+                    numbers: Some((rows.clone(), numbers)),
                     resolved: Vec::new(),
                 },
                 sizes,

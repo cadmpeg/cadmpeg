@@ -379,6 +379,18 @@ pub(crate) fn transfer(
             None if cleanup.is_some() && stored => ReadOperation::Stored,
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
         };
+        if matches!(operation, ReadOperation::Stored)
+            && edge_sizes::stores_rows(&object.type_name, &owned)
+        {
+            losses.push(document_loss(
+                crate::loss::FreecadLossCode::FeatureOperandNotTransferred,
+                format!(
+                    "{}: the numbers and sizes of its edges are not read, and its stored shape stands for them",
+                    object.id()
+                ),
+                Some(object.id().as_str()),
+            ));
+        }
         let cleanup = cleanup.unwrap_or_default();
         append_operation_parameters(ctx, &mut reads, reads_start, object, &owned)?;
         let mut shape_payloads = owned

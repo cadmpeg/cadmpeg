@@ -1665,7 +1665,8 @@ The rows of `Edges` with the same two values are one set of the feature, in the 
 row. A `Part::Fillet` row with two different radii is a set by itself: `radius1` is at the start of
 the edge's curve and `radius2` at its end, whichever way the faces go along the edge
 (`part_edge_sizes.FCStd`). An `Edges` property that repeats an edge, or that has a value that is not
-positive, states no sets.
+positive, states no sets. The feature is then a stored shape, and the decoder emits
+`feature.operand-not-transferred`.
 The first size of a chamfer with two sizes, and the distance of one with a distance and an angle, is
 on the first face of the edge in the order of the shape, for `Part::Chamfer` and for
 `PartDesign::Chamfer` without `FlipDirection`; `FlipDirection` puts it on the other face

@@ -107,10 +107,27 @@ fn part_chamfer_edges_of_different_sizes_are_sets_of_one_feature() {
 }
 
 #[test]
-fn a_part_dressup_that_repeats_an_edge_states_no_sets() {
+fn a_part_dressup_whose_rows_are_not_read_keeps_its_shape_and_charges_them() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 
-    let rows = [(1, 2.0, 2.0), (1, 1.0, 1.0)];
-    let (operation, _) = dressup_with("Edges", "PartFillet", &rows);
-    assert!(!matches!(operation, Operation::Fillet(_)));
+    for (entry, object, rows) in [
+        ("Edges", "PartFillet", [(1, 2.0, 2.0), (1, 1.0, 1.0)]),
+        ("Edges", "PartFillet", [(1, 2.0, 2.0), (2, 0.0, 1.0)]),
+        ("Edges1", "PartChamfer", [(1, 2.0, 2.0), (0, 1.0, 1.0)]),
+    ] {
+        let (operation, losses) = dressup_with(entry, object, &rows);
+        assert!(
+            matches!(operation, Operation::Stored { .. }),
+            "{operation:?}"
+        );
+        let charged = losses
+            .iter()
+            .filter(|loss| {
+                loss.code.local_code() == "feature.operand-not-transferred"
+                    && loss.message.contains(object)
+                    && loss.message.contains("numbers and sizes of its edges")
+            })
+            .count();
+        assert_eq!(charged, 1, "{losses:?}");
+    }
 }
