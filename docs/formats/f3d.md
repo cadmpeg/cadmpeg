@@ -1578,6 +1578,7 @@ The class-409 zero-body form has, relative to its primary indexed header, offset
 A new-component group item (`54F9ACE8-B5B8-4A6E-B582-64F629511DE4`) stores no ASM history state.
 A grounding item (`21E03EC1-0E53-406D-A852-6D088D4D1E95`) stores no ASM history state.
 A timeline group item (`A917FE80-93D6-45AD-B741-93BB1ACA5E61`) stores no ASM history state.
+A component Remove item (`D3DC9613-9714-4DBE-99C4-0A76DB3327F1`) has the kind `RemoveInstance` or `DeleteInstance` and removes one occurrence of a component.
 A body-to-component object (`56225BC7-69B7-446A-9AEA-6AA25BC7806E`) takes its ASM history state from its owned `Base Feature` scope.
 A paste object (`BA3059E4-4B23-4D02-9D18-E7BB95C991F3`) takes its ASM history state from its owned `Base Feature` scope.
 A component-mirror item (`71BBEDD5-81F8-4585-816B-05908C207204`) owns one `Derived Base Feature` scope for each mirrored component. Each scope with result bodies commits its states to the one history that holds them, and the Design body map names the BREP blob of that history for each result body that it lists.
