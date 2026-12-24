@@ -124,6 +124,8 @@ Built through the Fusion API in Fusion `2706.1.17` with the root component activ
 | `timeline_marker_after_occurrence.f3d` | 3 of 5 | Timeline contains `Sketch1`, `Extrude1`, an occurrence of a new empty component, `Sketch2`, and `Extrude2`, with the marker directly after the occurrence |
 | `timeline_position_rolled_back.f3d` | 6 of 7 | Components `A` and `B` hold one box each; the captured position `Position1` of the moved `B` is rolled back |
 | `timeline_position_suppressed.f3d` | 7 of 7 | The same design with `Position1` suppressed |
+| `component_cut_paste_rolled_back.f3d` | 5 of 6 | Component `A` holds a `40 × 30 × 10 mm` box, and the empty component `X` stands at `(100, 0, 0) mm`; the item that cuts and pastes `A:1` into `X:1` is rolled back. The API lists occurrences `A:1` at the origin and `X:1`, both in the root |
+| `component_and_cut_paste_rolled_back.f3d` | 3 of 8 | The same design with a `10 mm` cube in `X`; the marker stands before the item that creates `X`. The API lists occurrence `A:1` at the origin of the root and its body alone |
 | `timeline_group_suppressed.f3d` | — | `Sketch3` and `Extrude3` cut a `5 mm` hole at `(15, 15) mm` through `T` inside suppressed timeline group `HoleGroup`; the API reports both items suppressed |
 
 ## Extrude fixtures
@@ -626,6 +628,15 @@ Built through the Fusion API in Fusion `2706.1.17`. Unless noted, a `40 × 40 ×
 | `optimized_symmetric_pattern.f3d` | Quantity `3` at `10 mm`, `Symmetric`; copies at `−10, 0, +10 mm` (`−10 mm` cuts plate edge) | 1 | `7842.92` | 10 |
 | `optimized_symmetric_extent_pattern.f3d` | Quantity `3`, `Extent` `20 mm`, `Symmetric`; copies at `−20, 0, +20 mm` (`−20 mm` lies outside plate) | 1 | `7874.34` | 8 |
 | `two_target_pattern.f3d` | Two plates at `x = 0..40 mm` and `41..81 mm` with one `21 × 4 mm` slot cut through both, patterned along `Y`, quantity `3` at `10 mm`, `Compute Adjust` | 2 | `14800` | 36 |
+
+#### Direction two without a picked entity
+
+Built through the Fusion API in Fusion `2706.1.17`. A `200 × 200 × 5 mm` plate has a `4 mm` hole cut at `(20, 20) mm`. One rectangular pattern repeats the cut with distance type `Extent`. Direction one is the `X` construction axis. Direction two has no picked entity, quantity `6` and distance `50 mm`; Fusion chooses its sense.
+
+| File | Direction one | Copy coordinates (mm) | Volume (mm³) | Faces |
+| --- | --- | --- | ---: | ---: |
+| `pattern_unpicked_direction_two.f3d` | Quantity `1` | `y = 20, 10, 0, −10, −20, −30` | `199842.92` | 10 |
+| `pattern_zero_distance_direction_one.f3d` | Quantity `3` at `0 mm` | `y = 20, 30, 40, 50, 60, 70`, three at each place | `199623.01` | 12 |
 
 #### Symmetric pattern directions
 
