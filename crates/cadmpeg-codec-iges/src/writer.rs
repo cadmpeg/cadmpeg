@@ -730,7 +730,7 @@ fn synthesize(
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
     let (bounded, unbounded_losses) = if brep {
-        unbounded_uses::omit_unbounded_uses(restated.as_ref())
+        unbounded_uses::bound_or_omit_uses(restated.as_ref())
     } else {
         (Cow::Borrowed(restated.as_ref()), Vec::new())
     };
