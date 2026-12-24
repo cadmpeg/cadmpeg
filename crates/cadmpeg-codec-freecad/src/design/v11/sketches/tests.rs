@@ -1290,6 +1290,122 @@ fn a_constraint_form_no_typed_relation_holds_stays_native() {
     );
 }
 
+/// `BODY_SKETCH` with `geometry` after its three curves and `constraint`
+/// after its seven constraints.
+fn with_constraint(geometry: &[&str], constraint: &str) -> String {
+    BODY_SKETCH
+        .replace(
+            r#"<GeometryList count="3">"#,
+            &format!(r#"<GeometryList count="{}">"#, 3 + geometry.len()),
+        )
+        .replace(
+            "</GeometryList>",
+            &format!("{}</GeometryList>", geometry.concat()),
+        )
+        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
+        .replace(
+            "</ConstraintList>",
+            &format!("{constraint}</ConstraintList>"),
+        )
+}
+
+#[test]
+fn a_perpendicularity_at_two_ends_states_the_curves_and_the_shared_point() {
+    let arc = r#"<Geometry type="Part::GeomArcOfCircle"><ArcOfCircle CenterX="10" CenterY="7" Radius="2" StartAngle="4.71238898038469" EndAngle="6.283185307179586"/><Construction value="0"/></Geometry>"#;
+    for (first, first_position, second, second_position, curves, ends) in [
+        (3, 1, 1, 2, ["4", "2"], ["4:start", "2:end"]),
+        (1, 2, 3, 1, ["2", "4"], ["2:end", "4:start"]),
+        (0, 2, 1, 1, ["1", "2"], ["1:end", "2:start"]),
+    ] {
+        let document = with_constraint(
+            &[arc],
+            &format!(
+                r#"<Constrain Name="square" Type="10" First="{first}" FirstPos="{first_position}" Second="{second}" SecondPos="{second_position}" Value="4.71238898038469" IsActive="0"/>"#
+            ),
+        );
+        assert!(!charges(
+            &document,
+            crate::loss::FreecadLossCode::DesignSketchRelationNative,
+            "fcstd:design:sketch-constraint#Sketch:8"
+        ));
+        let ir = decode(&document);
+        let constraint = |id: &str| {
+            ir.design
+                .sketch_constraints
+                .iter()
+                .find(|constraint| constraint.id.as_str() == id)
+                .unwrap_or_else(|| panic!("{id}"))
+        };
+        let perpendicular = constraint("fcstd:design:sketch-constraint#Sketch:8");
+        assert_eq!(
+            perpendicular.relation,
+            SketchRelation::Perpendicular {
+                a: point(curves[0]),
+                b: point(curves[1]),
+            }
+        );
+        assert_eq!(perpendicular.name.as_deref(), Some("square"));
+        assert!(perpendicular
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("fcstd:value")));
+        let shared = constraint("fcstd:design:sketch-constraint#Sketch:8:ends");
+        assert_eq!(
+            shared.relation,
+            SketchRelation::Coincident {
+                a: point(ends[0]),
+                b: point(ends[1]),
+            }
+        );
+        assert_eq!(shared.name, None);
+        for constraint in [perpendicular, shared] {
+            assert_eq!(constraint.active, Some(Dimension::Literal(false)));
+        }
+    }
+}
+
+#[test]
+fn a_native_constraint_names_the_fact_it_lacks() {
+    for (constraint, fact) in [
+        (
+            r#"<Constrain Name="" Type="10" First="0" FirstPos="2" Second="1" SecondPos="0"/>"#,
+            "is a perpendicularity at a point",
+        ),
+        (
+            r#"<Constrain Name="" Type="9" First="0" FirstPos="0" Second="1" SecondPos="0" Third="0" ThirdPos="2" Value="1.5"/>"#,
+            "measures an angle at a point of two curves",
+        ),
+        (
+            r#"<Constrain Name="" Type="4" First="0" FirstPos="0" Second="9" SecondPos="0"/>"#,
+            "names GeoId 9 at PointPos 0",
+        ),
+        (
+            r#"<Constrain Name="" Type="19" First="2" FirstPos="0" Value="1"/>"#,
+            "names a circle that no active alignment makes a spline pole",
+        ),
+        (
+            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0"/>"#,
+            "stores no InternalAlignmentType and index",
+        ),
+        (
+            r#"<Constrain Name="" First="1" FirstPos="0"/>"#,
+            "stores no Type",
+        ),
+        (
+            r#"<Constrain Name="" Type="40" First="1" FirstPos="0"/>"#,
+            "has a Type that the decoder does not know",
+        ),
+    ] {
+        assert!(
+            charges(
+                &with_constraint(&[], constraint),
+                crate::loss::FreecadLossCode::DesignSketchRelationNative,
+                &format!("fcstd:design:sketch-constraint#Sketch:8 {fact}")
+            ),
+            "{constraint}"
+        );
+    }
+}
+
 #[test]
 fn a_constraint_on_a_point_the_curve_does_not_store_states_the_curve() {
     let document = BODY_SKETCH

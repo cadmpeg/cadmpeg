@@ -57,6 +57,9 @@ use crate::design::{
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 
+mod missing_fact;
+mod perpendicular;
+
 /// The sketches of a document, read from their geometry, constraint, and
 /// link records.
 #[derive(Debug, Default)]
@@ -462,13 +465,7 @@ fn sketch(
         } else {
             let stated = relation(&view, constraint, &unlinked);
             if stated.native {
-                let cause = if constraint.code.and_then(quantity).is_some()
-                    && constraint.parameter.is_none()
-                {
-                    "stores no readable Value"
-                } else {
-                    "has no typed relation of its stored operands"
-                };
+                let cause = missing_fact::missing_fact(&view, constraint);
                 losses.push(FreecadLossCode::DesignSketchRelationNative.note(format!(
                     "sketch constraint {} {cause}; it states its native kind",
                     constraint.id
@@ -542,6 +539,18 @@ fn sketch(
             source_settings,
             native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
+        if let Some((id, relation)) = stated.ends {
+            out.constraints.push(SketchConstraint {
+                id,
+                sketch: record.id.clone(),
+                relation,
+                name: None,
+                active: constraint.active.map(Dimension::Literal),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: constraint.native_ref.clone().and_then(native_record_id),
+            });
+        }
     }
     let object = record.native_ref.as_deref();
     let mut source_settings = NativeOptions::new();
@@ -675,6 +684,7 @@ fn alignment_relation(alignment: &StoredAlignment, native_options: &mut NativeOp
         bound: false,
         unplaced: false,
         angle_at_point: None,
+        ends: None,
     }
 }
 
@@ -796,8 +806,11 @@ struct Stated {
     /// The relation states a curve for a point whose position is not
     /// stored.
     unplaced: bool,
-    /// The angle a pointwise tangency stores.
+    /// The angle a pointwise tangency or perpendicularity stores.
     angle_at_point: Option<Angle>,
+    /// A second relation that the constraint states, with its id: the ends
+    /// that a perpendicularity at two ends makes one point.
+    ends: Option<(SketchConstraintId, SketchRelation<Planar>)>,
 }
 
 /// The quantity of the value of a constraint of type `code`.
@@ -822,6 +835,20 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
         .value
         .and_then(Angle::new)
         .filter(|angle| angle.get() != 0.0);
+    let at_ends = perpendicular::at_ends(view, stored).and_then(|at_ends| {
+        let id = SketchConstraintId::mint(format!("{}:ends", stored.id.as_str())).ok()?;
+        Some((at_ends, id))
+    });
+    if let Some((at_ends, id)) = at_ends {
+        return Stated {
+            relation: at_ends.curves,
+            native: false,
+            bound: false,
+            unplaced: false,
+            angle_at_point: at_point,
+            ends: Some((id, at_ends.ends)),
+        };
+    }
     let typed = stored.code.and_then(|code| {
         typed(
             view,
@@ -838,6 +865,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
             bound: value.is_some(),
             unplaced: false,
             angle_at_point,
+            ends: None,
         };
     }
     let kind = crate::design::constraint_kind_name(stored);
@@ -876,6 +904,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
         bound: value.is_some(),
         unplaced: stored.operands.iter().any(|operand| view.unplaced(operand)),
         angle_at_point: None,
+        ends: None,
     }
 }
 

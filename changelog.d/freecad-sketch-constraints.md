@@ -1,0 +1,1 @@
+A FreeCAD constraint that makes two sketch curves perpendicular at their ends is a perpendicular relation and a shared end point. The report names what a constraint lacks when it stays in its FreeCAD form.

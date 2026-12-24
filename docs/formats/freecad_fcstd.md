@@ -612,6 +612,14 @@ locus from the sketch root point. The persisted endpoint-one selector of an isol
 to the point entity, not to a nonexistent curve endpoint. Negative indices resolve through the
 ordered external-reference entities. Invalid indices, unresolved operands, and future family codes
 remain explicit native relations rather than being guessed.
+A perpendicular constraint whose two operands each name an end of a curve makes the two ends one point
+and the curves perpendicular there. In `corpus/freecad_fcstd/fixtures/cam/cam-1.1.4.FCStd`, sketch
+`Sketch003`, constraint index 16 relates the start of an arc to the end of a line; no other constraint
+joins these ends, the stored ends coincide, and the line passes through the arc center. CADIR decision:
+for two lines, or a line and a circular arc, this constraint is a `Perpendicular` relation of the curves
+and a `Coincident` relation of the ends, whose id is the id of the first with `:ends`. The stored `Value`
+angle is the source option `value` of the first. At other points or on other curves the constraint stays
+native. Loss `design.sketch-relation-native` names the fact that a native constraint lacks.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.
