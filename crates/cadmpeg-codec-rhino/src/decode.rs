@@ -23,8 +23,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
@@ -1939,34 +1938,10 @@ impl<'a> DecodeContext<'a> {
                     .checked_add(mesh.triangle_count())
                     .ok_or_else(|| COPY_ELEMENT_BUDGET_EXCEEDED.to_owned())?,
             )?;
-            mesh.edit_vertices(|vertex| {
-                *vertex = transform
-                    .apply_point(*vertex)
-                    .ok_or_else(|| {
-                        cadmpeg_ir::tessellation::TessellationError::EditRefused(
-                            "instance mesh vertex transform produced a non-finite coordinate"
-                                .to_string(),
-                        )
-                    })?
-                    .get();
-                Ok(())
-            })
-            .map_err(|error| error.to_string())?;
-            if !mesh.vertex_normals().is_empty() {
-                mesh.edit_normals(|value| {
-                    *value = transform
-                        .apply_normal(*value)
-                        .map(cadmpeg_ir::math::Vector3::from)
-                        .ok_or_else(|| {
-                            cadmpeg_ir::tessellation::TessellationError::EditRefused(
-                                "mesh normal transform could not produce a finite unit normal"
-                                    .to_string(),
-                            )
-                        })?;
-                    Ok(())
-                })
+            *mesh = mesh
+                .clone()
+                .placed(transform)
                 .map_err(|error| error.to_string())?;
-            }
 
             let id = mesh.id.as_str().to_string();
             links.push(id);

@@ -1762,6 +1762,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
+    crate::history::trim_pieces::bind(
+        &mut design.design_surface_trim_operations,
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
