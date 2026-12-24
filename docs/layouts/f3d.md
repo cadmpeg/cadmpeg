@@ -9236,7 +9236,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 196 B
 
-Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind.
+Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind. In a `Base Feature` scope that a paste object owns, a 51-byte typed reference to the object stands at offset 194 in place of the null reference slot, and the size is 246.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`

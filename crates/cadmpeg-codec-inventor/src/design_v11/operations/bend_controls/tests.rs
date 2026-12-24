@@ -37,6 +37,7 @@ fn bend() -> FeatureOperation {
             transition_form: TransitionForm::StyleDefault,
             transition_radius: nonnegative(23.0),
         },
+        allowance: None,
         native_options: NativeOptions::from([
             (
                 cadmpeg_ir::codec_name!("inventor:relief_width"),

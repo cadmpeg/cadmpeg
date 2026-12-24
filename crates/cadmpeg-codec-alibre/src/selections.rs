@@ -243,6 +243,22 @@ fn face_attributes<'a>(
         )
 }
 
+/// The pick of the vertex where three faces meet.
+fn meeting(faces: [&Named; 3]) -> Picked {
+    Picked {
+        target: PickTarget::Entity(TopoName::Meeting {
+            faces: faces.map(|face| face.name.clone()).into(),
+            index: None,
+        }),
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    }
+}
+
 impl Selections {
     /// The selections of `autograph` against the faces of `ir`, where the
     /// state of a face record is a state of `history` whose feature is
@@ -466,6 +482,8 @@ impl Selections {
         })
     }
 
+    /// The end of the edge that `signature` selects on the sketch plane, where
+    /// the edge lies between two side faces of one extrusion.
     pub(crate) fn fillet_start(&self, signature: &str) -> Option<Picked> {
         let Target::Edge(a, b) = self.autograph.target(signature)? else {
             return None;
@@ -494,18 +512,24 @@ impl Selections {
         if caps.next().is_some() {
             return None;
         }
-        Some(Picked {
-            target: PickTarget::Entity(TopoName::Meeting {
-                faces: BTreeSet::from([a.name.clone(), b.name.clone(), cap.name.clone()]),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
+        Some(meeting([a, b, cap]))
+    }
+
+    /// The end of the edge that `signature` selects at the face `end`, by the
+    /// names of the three faces that meet there.
+    pub(crate) fn corner(&self, signature: &str, end: &FaceId) -> Option<Picked> {
+        let Target::Edge(a, b) = self.autograph.target(signature)? else {
+            return None;
+        };
+        let (records, _) = self.named.iter().find(|(_, entry)| entry.face == *end)?;
+        let [record] = records.as_slice() else {
+            return None;
+        };
+        Some(meeting([
+            self.whole(a)?,
+            self.whole(b)?,
+            self.whole(*record)?,
+        ]))
     }
 
     /// The edge that `signature` selects, as a pick of the edge by the names
