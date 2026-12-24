@@ -1111,7 +1111,10 @@ the number of copies. The array states its copies in one of two carriers:
   `i` in the frame of the array. It replaces the placement of the base: the first entry of a new
   array is equal to that placement. `ScaleList`, `VisibilityList`, and `LinkTransform` have their
   link-array meaning.
-- An array that copies the shape of its base stores no placement in `PlacementList`. Its `Shape`
+- An array that copies the shape of its base stores it in `Shape`. Its `PlacementList` is empty,
+  or holds the full placement of each copy of the `Shape`, in the same order, as in
+  `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd`. A list that places other copies than the
+  `Shape` leaves the copies unstated. The `Shape`
   is a forward compound whose children are forward uses of one shape. The location of each child
   is a factor chain that starts with the placement of the base and the inverse of that placement,
   and the remaining factors move the copy. The chain proves that the shape is in the frame of the
@@ -1136,21 +1139,22 @@ motion composed before the placement of copy 0:
   then Y, then X. Stored lists of arrays with two directions above one copy settle this order for
   each pair of directions.
 - A polar array has the count `NumberPolar`, `Angle` in degrees, `Axis`, and `Center`. The copy at
-  step i is turned about the line through `Center` along `Axis` by i · `Angle` / (`NumberPolar` − 1),
-  positive by the right-hand rule. The stored lists with an `Angle` of 180 and two copies settle the
-  divisor. A half turn gives the same placement in both senses, so the sense is inferred from the
-  rounding residue of those lists: the sine of π leaves an offset and a quaternion scalar whose signs
-  are those of a right-hand turn. The step of an `Angle` of 360 is an
-  [open item](freecad_fcstd-open-items.md) (AR-01).
+  step i is turned about the line through `Center` along `Axis` by i · `Angle` / d, positive by the
+  right-hand rule. For an `Angle` of 360 the divisor d is `NumberPolar`, so the steps are equal. For
+  any other `Angle`, -360 included, d is `NumberPolar` − 1, so the last copy stands `Angle` from the
+  first. The arrays of `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd` show both divisors and the
+  sense: four copies at 360 stand at 0, 90, 180, and 270 degrees, three at 360 at 0, 120, and 240,
+  four at -360 at 0, -120, -240, and -360, and four at 180 at 0, 60, 120, and 180.
 
 An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
-order, within 1e-9 in each rotation entry and 1e-7 mm in each position. A reading that is inferred
-is thus tested on each array of three or more copies. Copy 0 is the seed. It is an occurrence of the
+order, within 1e-9 in each rotation entry and 1e-7 mm in each position. Copy 0 is the seed. It is an occurrence of the
 definition of the array that no feature creates, as `Base` stays an object of its own. The other
 copies are the instances, and the feature names the definition of the array as its `component`, so
 that the layout is in the frame of the copies. Each ortho direction with more than one copy, or with
 a count that an expression binds, is a run in the order X, Y, Z. Two runs are a linear layout, and a
-third is a second linear stage. A polar layout is a circular layout with a `Span`.
+third is a second linear stage. A polar layout is a circular layout with a `Span`. A `Span` of a
+full turn has equal steps (CADIR §6.5), so an array with an `Angle` of -360, whose last copy stands
+on its first, is not a `ComponentPattern`: its copies stay placed, and one loss names the reason.
 
 An expression that binds a count, an angle, a component of an interval, or a component of the axis or
 the center is a parameter of the feature, and the layout names it. A pitch follows the component of an
@@ -1165,10 +1169,10 @@ not zero; its copies are scaled; or its numbers do not give a stored placement.
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
-`Count` is absent or different from the number of placements; the array stores both carriers or
-neither; a value does not read; the stored compound does not have the form above; another object
-takes the stored shape as an operand; the chain of bases returns to the array; or the base is
-such an array and stores no shape.
+`Count` is absent or different from the number of placements; the array stores neither carrier, or a
+`PlacementList` and a `Shape` that place different copies; a value does not read; the stored compound
+does not have the form above; another object takes the stored shape as an operand; the chain of
+bases returns to the array; or the base is such an array and stores no shape.
 
 A `Part::Mirroring` whose `Source` is an `App::Part`, an assembly, or an array of its own container
 is a mirrored product where `MirrorPlane` selects nothing, `Placement` is the identity, and no
