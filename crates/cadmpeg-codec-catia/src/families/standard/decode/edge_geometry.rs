@@ -8,6 +8,7 @@ use cadmpeg_ir::topology::wire_body::WireBodyIds;
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;
 pub(super) mod display_samples;
+mod loop_winding;
 pub(super) mod sphere_lunes;
 
 use super::{
