@@ -577,7 +577,7 @@ fn a_profile_body_takes_the_extent_of_its_holding_object() {
             owner: 80,
         },
     ];
-    let ends = HashMap::from([(10, 60)]);
+    let ends = HashMap::from([(10, 60)]).into();
     assert_eq!(
         super::super::sketch_profiles(&bodies, &ends),
         [super::super::SketchProfile {
