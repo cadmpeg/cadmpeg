@@ -427,10 +427,8 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
- "flate2",
  "roxmltree",
  "serde",
- "zip",
 ]
 
 [[package]]

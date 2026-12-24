@@ -862,7 +862,7 @@ fn native_persistent_subentity_attribute(
         for reference in &tag.design_references {
             native_i64(records, *reference);
         }
-        native_i64(records, 0);
+        native_i64(records, i64::from(tag.discriminator));
     }
     Ok(())
 }

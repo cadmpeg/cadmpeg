@@ -61,6 +61,7 @@ fn tag(token: &str, face: i64) -> PersistentSubentityTag {
         selector: 1,
         token: cadmpeg_core::text::NonBlankString::new(token.to_owned()).unwrap(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![301],
         ordinal: 0,
     }

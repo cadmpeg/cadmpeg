@@ -35,6 +35,7 @@ use crate::nurbs::proc_surface::{
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::AttributeTarget;
+use cadmpeg_ir::eval::edge_range::canonical_conic_range;
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -4369,29 +4370,21 @@ pub(super) fn emit_edges_dense(
             .ref_at(pos, r, 8)
             .filter(|&c| reach.has_index(view, c, R_CURVE));
         let param_range = match (view.double_at(pos, r, 4), view.double_at(pos, r, 6)) {
-            (Some(mut a), Some(mut b)) => {
+            (Some(a), Some(b)) => {
+                let mut range = [a, b];
                 if let Some((c_pos, curve_record)) = curve
                     .and_then(|c| view.pos_of(c))
                     .map(|cp| (cp, records[cp].as_ref()))
                 {
                     if view.kinds[c_pos] == RecordKind::Ellipse {
-                        let sweep = b - a;
-                        let full_period =
-                            (sweep.abs() - std::f64::consts::TAU).abs() < EPS_EMIT_EMIT_EDGES_E9;
-                        if !full_period {
-                            a = a.rem_euclid(std::f64::consts::TAU);
-                            if std::f64::consts::TAU - a < EPS_EMIT_EMIT_EDGES_E9 {
-                                a = 0.0;
-                            }
-                            b = a + sweep;
-                        }
+                        range =
+                            canonical_conic_range(range, EPS_EMIT_EMIT_EDGES_E9).unwrap_or(range);
                     } else if view.kinds[c_pos] == RecordKind::Straight {
                         let scale = straight_parameter_scale(curve_record);
-                        a *= scale * LEN_TO_MM;
-                        b *= scale * LEN_TO_MM;
+                        range = range.map(|parameter| parameter * (scale * LEN_TO_MM));
                     }
                 }
-                Some([a, b])
+                Some(range)
             }
             _ => None,
         };

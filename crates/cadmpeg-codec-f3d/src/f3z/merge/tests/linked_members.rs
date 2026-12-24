@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::decode::joint_descent::{bind_linked_operand, JointChildren};
+use crate::decode::joint_descent::bind_linked_operand;
 use crate::records::feature::scope_joint::{Operand, OperandContainer};
+use crate::tree::operand_keys::KeyedChildren;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::OccurrenceId;
 use std::collections::BTreeMap;
@@ -23,7 +24,7 @@ fn direct_linked_member_selects_the_decoded_source_insertion() {
         "synthetic-joint",
         &assets,
         &BTreeMap::new(),
-        &JointChildren::new(),
+        &KeyedChildren::new(),
         &mut losses,
     );
     assert!(
@@ -37,7 +38,8 @@ fn depth_two_proxy_descends_by_the_source_occurrence_key() {
     let root = OccurrenceId::mint("f3d:model:occurrence#source-insertion").unwrap();
     let child = OccurrenceId::mint("f3d:model:occurrence#source-child").unwrap();
     let assets = BTreeMap::from([(root.clone(), ASSET.to_owned())]);
-    let children = BTreeMap::from([((root, CHILD.to_owned()), Some(&child))]);
+    let mut children = KeyedChildren::new();
+    children.insert(root, CHILD, &child);
     let mut operand = external(vec![CHILD.to_owned()]);
     let mut losses = Vec::new();
     bind_linked_operand(
@@ -65,7 +67,7 @@ fn missing_source_keeps_the_member_unjoined_with_a_named_loss() {
         "synthetic-joint",
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &JointChildren::new(),
+        &KeyedChildren::new(),
         &mut losses,
     );
     assert_eq!(operand, original);
@@ -96,7 +98,7 @@ fn repeated_source_insertions_do_not_select_an_arbitrary_member() {
         "synthetic-joint",
         &assets,
         &BTreeMap::new(),
-        &JointChildren::new(),
+        &KeyedChildren::new(),
         &mut losses,
     );
     assert_eq!(operand, original);
@@ -123,10 +125,9 @@ fn repeated_proxy_members_select_insertions_by_the_first_occurrence_key() {
             "44444444-4444-4444-8444-444444444444".to_owned(),
         ),
     ]);
-    let children = BTreeMap::from([
-        ((first.clone(), CHILD.to_owned()), Some(&first_child)),
-        ((second.clone(), CHILD.to_owned()), Some(&second_child)),
-    ]);
+    let mut children = KeyedChildren::new();
+    children.insert(first.clone(), CHILD, &first_child);
+    children.insert(second.clone(), CHILD, &second_child);
     for (root, expected) in [(&first, &first_child), (&second, &second_child)] {
         let mut operand = external(vec![CHILD.to_owned()]);
         operand.object = root_keys[root].clone();
@@ -172,7 +173,7 @@ fn a_recreated_local_two_key_member_is_not_rebound_as_a_source_member() {
         "synthetic-joint",
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &JointChildren::new(),
+        &KeyedChildren::new(),
         &mut losses,
     );
     assert_eq!(operand, original);

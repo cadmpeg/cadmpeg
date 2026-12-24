@@ -110,7 +110,7 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
 }
 
 #[test]
-fn control_one_requires_the_three_property_envelope() {
+fn control_one_requires_a_property() {
     use crate::layout::legacy_attributed_external_placement_attributes as attributes;
     use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
     use crate::layout::legacy_attributed_external_placement_members as members;
@@ -138,6 +138,56 @@ fn control_one_requires_the_three_property_envelope() {
                 .is_some(),
             admitted
         );
+    }
+}
+
+#[test]
+fn an_attributed_placement_admits_either_value_of_each_gate() {
+    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    for local in [None, Some(crate::xref::IDENTITY_ROWS)] {
+        for (parent, own) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let mut frame =
+                crate::test_support::legacy_attributed_external_placement(role, true, local);
+            frame[prefix::LEN + attributes::PARENT_VALUE] = parent;
+            frame[prefix::LEN + attributes::SELF_VALUE] = own;
+            assert_exact_placement(frame, local, role);
+        }
+    }
+}
+
+#[test]
+fn an_attributed_placement_reads_any_property_block() {
+    use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let mut properties = vec![1];
+    properties.extend(2_u32.to_le_bytes());
+    crate::test_support::lp_ascii(&mut properties, "SelfGated");
+    crate::test_support::lp_ascii(&mut properties, "IntrinsicMetaTypebool");
+    properties.push(1);
+    crate::test_support::lp_ascii(&mut properties, "pt_tag");
+    crate::test_support::lp_ascii(&mut properties, "IntrinsicMetaTypeuint64");
+    properties.extend(9_u64.to_le_bytes());
+    for (local, control) in [
+        (None, 0_u16),
+        (None, 1),
+        (Some(crate::xref::IDENTITY_ROWS), 0),
+        (Some(crate::xref::IDENTITY_ROWS), 1),
+    ] {
+        let mut frame =
+            crate::test_support::legacy_attributed_external_placement(role, false, local);
+        frame[prefix::LEN + empty::LEN + members::CONTROL..][..2]
+            .copy_from_slice(&control.to_le_bytes());
+        frame.splice(
+            prefix::LEN..prefix::LEN + empty::LEN,
+            properties.iter().copied(),
+        );
+        assert_exact_placement(frame, local, role);
     }
 }
 

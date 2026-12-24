@@ -386,27 +386,22 @@ pub(super) fn classify_members<'a>(
                                 crate::container::scan_member_metadata(local, view, member_path)
                             })?;
                         member_scan.set_lineage_members(lineage.clone());
-                        crate::f3z_observer::timed(&mut timing.layers, || {
-                            crate::report::classify_layers(&member_scan)
-                        })
-                        .map(|(layers, losses)| {
-                            let metadata = with_metadata.then(|| {
-                                crate::f3z_observer::timed(&mut timing.metadata, || {
-                                    Box::new(member_metadata(
-                                        &local_checkpoint,
-                                        &arena,
-                                        &member_scan,
-                                    ))
-                                })
+                        let (layers, losses) =
+                            crate::f3z_observer::timed(&mut timing.layers, || {
+                                crate::report::classify_layers(&member_scan)
                             });
-                            (
-                                layers,
-                                losses,
-                                member_scan.declared_working_bytes(),
-                                metadata,
-                                member_scan.design_asset_guid().map(str::to_owned),
-                            )
-                        })
+                        let metadata = with_metadata.then(|| {
+                            crate::f3z_observer::timed(&mut timing.metadata, || {
+                                Box::new(member_metadata(&local_checkpoint, &arena, &member_scan))
+                            })
+                        });
+                        Ok((
+                            layers,
+                            losses,
+                            member_scan.declared_working_bytes(),
+                            metadata,
+                            member_scan.design_asset_guid().map(str::to_owned),
+                        ))
                     })
                 })
             };

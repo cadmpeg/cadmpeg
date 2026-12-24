@@ -5,7 +5,7 @@ use super::{
     SurfaceOffsetCurveConstruction, ThreeSurfaceIntersectionCurvePayload,
 };
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use crate::geometry::legacy_cache::CacheContract;
+use crate::geometry::legacy_cache::{CacheContract, LegacyCache};
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use crate::geometry::procedural_curves::{
     DeformableCurveData, DeformableCurveSource, DirectedParameterRange, ProceduralCurveDefinition,
@@ -44,6 +44,22 @@ fn spatial_offset_keeps_its_admitted_unit_reference_direction() {
         None,
     )
     .is_err());
+}
+
+#[test]
+fn a_spatial_offset_states_the_tolerance_of_its_solved_cache() {
+    let source = CurveId::mint("synthetic:test:curve#spatial-offset").unwrap();
+    let mut definition = ProceduralCurveDefinition::SpatialOffset(
+        SpatialOffsetCurveConstruction::try_new(source, 2.0, Vector3::new(0.0, 0.0, 1.0), None)
+            .unwrap(),
+    );
+    assert_eq!(definition.legacy_cache(), None);
+    let cache = LegacyCache::try_new(2.5e-6).unwrap();
+    definition.set_legacy_cache(cache).unwrap();
+    let wire = json::to_value(&definition).unwrap();
+    let read = json::from_value::<ProceduralCurveDefinition>(wire).unwrap();
+    assert_eq!(read, definition);
+    assert_eq!(read.legacy_cache(), Some(cache));
 }
 
 fn context(range: [f64; 2]) -> IntcurveSupportContext {

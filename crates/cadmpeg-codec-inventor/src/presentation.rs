@@ -16,9 +16,7 @@ use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{
-    RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState, SegmentKind,
-};
+use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 
 const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
@@ -519,13 +517,10 @@ pub(crate) fn inventory<'a>(
         if !matches!(segment.kind, SegmentKind::PmApp | SegmentKind::PmGraphics) {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.version_major() else {
             continue;
         };
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         reference_targets.add_segment(
@@ -593,16 +588,15 @@ pub(crate) fn inventory<'a>(
                 _ => continue,
             };
             if let Err(error) = parsed {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor presentation issue")?;
-                issues.push(RecordIssue {
-                    family: RecordIssueFamily::Presentation,
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                RecordIssue::admit(
+                    ctx,
+                    &mut issues,
+                    RecordIssueFamily::Presentation,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor presentation issue",
+                    error,
+                )?;
             }
         }
     }

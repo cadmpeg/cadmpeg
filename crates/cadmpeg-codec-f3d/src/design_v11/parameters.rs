@@ -4,7 +4,9 @@
 //! A parameter of the design is a parameter of the scope of the document
 //! that holds it: a model parameter owned by the feature of a timeline item,
 //! or a user parameter. `Host` names the feature that takes a parameter of a
-//! companion scope with no timeline item. Another model parameter whose owner
+//! companion scope with no timeline item. The feature of a timeline item
+//! without a parameter scope owns the parameters whose owner records the item
+//! names. Another model parameter whose owner
 //! is unresolved or is a feature with no timeline item, a parameter with a
 //! blank name, and a parameter of a document with no scope of its own are no
 //! parameters of the design, and one loss per class names them. Its value is
@@ -23,11 +25,12 @@ pub(crate) mod formula;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
-use cadmpeg_ir::design::expr::{Node, UnaryOp};
+use cadmpeg_ir::design::expr::{parse, Node};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
@@ -37,12 +40,15 @@ use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::design::parameters::{design_no_unit, Display, Host, Owner, Parameter, Value};
+use crate::design::parameters::{
+    design_no_unit, item_owners, Display, Host, Owner, Parameter, Value,
+};
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::parameters::{
     DesignParameter as NativeParameter, DesignParameterOwner as NativeOwner,
 };
@@ -92,6 +98,47 @@ pub(crate) fn owner_places(
                     evaluated: parameter.evaluated_value(),
                 },
             ))
+        })
+        .collect()
+}
+
+/// `stated` with the feature of a timeline item without a parameter scope as
+/// the owner of each parameter whose owner record that item names. `items`
+/// gives the stream and the record of the item of each feature.
+pub(super) fn with_item_owners<'a, 'b>(
+    stated: &'a [Parameter],
+    places: &HashMap<String, OwnerPlace>,
+    timelines: &[DesignFeatureTimeline],
+    items: impl Iterator<Item = (&'b FeatureId, &'b (String, u64))>,
+) -> Cow<'a, [Parameter]> {
+    let named = item_owners(timelines);
+    if named.is_empty() {
+        return Cow::Borrowed(stated);
+    }
+    let features = items
+        .map(|(feature, (stream, record))| ((stream.as_str(), *record), feature))
+        .collect::<HashMap<_, _>>();
+    let feature = |parameter: &Parameter| {
+        if !matches!(parameter.owner, Owner::Unresolved(_)) {
+            return None;
+        }
+        let place = places.get(&parameter.record)?;
+        let (stream, item) = (place.list.0.as_str(), u64::from(place.list.1));
+        if !named.contains(&(stream, item, u64::from(place.owner_index))) {
+            return None;
+        }
+        features
+            .get(&(stream, item))
+            .map(|feature| FeatureId::clone(feature))
+    };
+    stated
+        .iter()
+        .map(|parameter| {
+            let mut parameter = parameter.clone();
+            if let Some(feature) = feature(&parameter) {
+                parameter.owner = Owner::Feature(feature);
+            }
+            parameter
         })
         .collect()
 }
@@ -367,23 +414,11 @@ fn record(
     }
 }
 
+/// The unit of the Fusion symbol product `text`, and its quantity.
 pub(super) fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
-    let Node::Number { ref unit, .. } =
-        cadmpeg_ir::design::expr::parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?
-    else {
-        return None;
-    };
-    let mut quantity = Quantity::REAL;
-    for factor in &unit.0 {
-        let (_, base) = factor.symbol.canonical();
-        let power = factor.power.get();
-        quantity.length = quantity
-            .length
-            .checked_add(base.length.checked_mul(power)?)?;
-        quantity.mass = quantity.mass.checked_add(base.mass.checked_mul(power)?)?;
-        quantity.angle = quantity.angle.checked_add(base.angle.checked_mul(power)?)?;
-        quantity.time = quantity.time.checked_add(base.time.checked_mul(power)?)?;
-    }
+    let node = parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?;
+    let (_, unit) = node.as_literal()?;
+    let (_, quantity) = unit.canonical()?;
     Some((unit.clone(), quantity))
 }
 
@@ -420,16 +455,5 @@ pub(crate) fn literal(text: &str, kind: Option<&ValueKind>) -> Option<Node<Param
         }
         unit
     };
-    let number = Node::Number {
-        value: NonNegativeReal::new(signed.abs())?,
-        unit,
-    };
-    Some(if signed.is_sign_negative() && signed != 0.0 {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(number),
-        }
-    } else {
-        number
-    })
+    Node::literal(signed, unit)
 }

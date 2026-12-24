@@ -7,7 +7,7 @@ mod rse_native_projection;
 use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
@@ -19,11 +19,12 @@ use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDept
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, Model, SourceMeta, Topology};
 use cadmpeg_ir::hash::sha256_hex;
-use cadmpeg_ir::ids::{ProductDefinitionId, UnknownId};
+use cadmpeg_ir::ids::{AttributeId, IdentityKey, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
@@ -58,7 +59,7 @@ use crate::native::{
     RevisionPayloadForm, RevisionRecord, SegmentRegistryRecord, StorageBandRecord,
     StructuralIssueRecord, VersionTupleRecord,
 };
-use crate::property_set::{PropertySection, PropertySetState, PropertyValue};
+use crate::property_set::{Property, PropertySection, PropertySetState, PropertyValue};
 use crate::protein::ProteinState;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{DatabaseState, DocumentKind, ParsedState};
@@ -243,20 +244,18 @@ fn decode_container<'a>(
                                 .and_then(|set_name| built_in_property_name(set_name, property.id))
                                 .map(str::to_owned)
                         });
-                        let native_id = format!(
-                            "inventor:property:value#{}-{section_ordinal}-{}",
-                            descriptor.stream.directory_id(),
-                            property.id
-                        );
-                        let scalar_value = property.scalar.clone();
+                        let key = IdentityKey::from(descriptor.stream.directory_id())
+                            .dash(section_ordinal)
+                            .dash(property.id);
                         if document_properties {
                             metadata.consider(
                                 &section.fmtid,
-                                property.id,
+                                &key,
                                 property_name.as_deref(),
-                                scalar_value.as_deref(),
+                                property,
                             );
                         }
+                        let native_id = format!("inventor:property:value#{key}");
                         if is_preview(&section.fmtid, property.id, property_name.as_deref()) {
                             if let Some((bytes, media_type)) = preview_bytes(&property.value) {
                                 let ordinal = ir.model.assets.len();
@@ -281,7 +280,7 @@ fn decode_container<'a>(
                             property_id: property.id,
                             name: property_name,
                             value_kind: property_value_kind(&property.value),
-                            scalar_value,
+                            scalar_value: property.scalar.clone(),
                             raw_len: cadmpeg_core::decode::u64_from_index(
                                 property.raw.window().len(),
                             ),
@@ -339,6 +338,12 @@ fn decode_container<'a>(
             entity_count,
             &mut admitted_entities,
         )?);
+        project_named_properties(
+            ctx,
+            &mut ir,
+            std::mem::take(&mut metadata.named),
+            &mut admitted_entities,
+        )?;
     }
     let storage_bands = container
         .rse
@@ -1447,13 +1452,8 @@ fn decode_container<'a>(
             .rse
             .segments
             .iter()
-            .filter_map(|segment| match &segment.bulk {
-                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
-                    crate::rse::RecordFrameState::Framed(table) => Some(table.unread.len()),
-                    crate::rse::RecordFrameState::Unavailable(_) => None,
-                },
-                crate::rse::SegmentBulkState::Malformed(_) => None,
-            })
+            .filter_map(|segment| segment.record_table())
+            .map(|table| table.unread.len())
             .sum::<usize>();
         if unread_pmdc_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
@@ -1464,13 +1464,7 @@ fn decode_container<'a>(
             .rse
             .segments
             .iter()
-            .filter_map(|segment| match &segment.bulk {
-                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
-                    crate::rse::RecordFrameState::Framed(table) => Some(table),
-                    crate::rse::RecordFrameState::Unavailable(_) => None,
-                },
-                crate::rse::SegmentBulkState::Malformed(_) => None,
-            })
+            .filter_map(|segment| segment.record_table())
             .flat_map(|table| table.records.iter().chain(&table.unread))
             .filter(|record| record.selector_assumed)
             .fold((0_usize, 0_usize), |(past, unpaged), record| {
@@ -1505,17 +1499,12 @@ fn decode_container<'a>(
             if crate::pmdc::record_version_supported(version) {
                 continue;
             }
-            let records = match &segment.bulk {
-                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
-                    crate::rse::RecordFrameState::Framed(table) => {
-                        format!(
-                            "{} stored record(s)",
-                            table.records.len() + table.unread.len()
-                        )
-                    }
-                    crate::rse::RecordFrameState::Unavailable(_) => "unframed records".to_owned(),
-                },
-                crate::rse::SegmentBulkState::Malformed(_) => "unframed records".to_owned(),
+            let records = match segment.record_table() {
+                Some(table) => format!(
+                    "{} stored record(s)",
+                    table.records.len() + table.unread.len()
+                ),
+                None => "unframed records".to_owned(),
             };
             losses.push(InventorLossCode::RsePmDcVersionUnread.note(format!(
                 "PmDc segment {} has segment major version {version}, which has no record grammar; its {records}, with the feature timeline, sketches, and parameters, are retained unread.",
@@ -1930,16 +1919,22 @@ fn decode_container<'a>(
                         presentation_projection.unresolved_defaults
                     )));
                 }
-                if !material_catalog.duplicate_guids.is_empty() {
+                if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
-                        "The Protein catalog contains {} duplicate asset GUID(s); ambiguous texture joins were refused.",
-                        material_catalog.duplicate_guids.len()
+                        "The Protein catalog contains {} GUID(s) that name different textures; their texture joins were refused.",
+                        material_catalog.ambiguous_textures.len()
                     )));
                 }
-                if material_catalog.untyped_distance_properties != 0 {
+                if !material_catalog.invalid_transparencies.is_empty() {
+                    losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
+                        "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
+                        material_catalog.invalid_transparencies.len()
+                    )));
+                }
+                if material_catalog.untyped_distances != 0 {
                     losses.push(InventorLossCode::MaterialDistanceUnitUntyped.note(format!(
                         "{} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted.",
-                        material_catalog.untyped_distance_properties
+                        material_catalog.untyped_distances
                     )));
                 }
             }
@@ -2799,11 +2794,39 @@ fn project_root_product(
     definition.title.clone_from(&metadata.title);
     definition.description.clone_from(&metadata.description);
     definition.part_number.clone_from(&metadata.part_number);
-    definition.bom_properties = cadmpeg_core::text::named_entries(
-        "inventor:document:product#root",
-        metadata.bom_properties.clone(),
-    )?;
+    if let Some(category) = &metadata.category {
+        definition.bom_properties.insert(
+            cadmpeg_core::nonblank_literal!("Category"),
+            category.clone(),
+        );
+    }
     Ok(definition)
+}
+
+/// States each named property as an attribute of the root definition.
+fn project_named_properties(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    named: Vec<NamedProperty>,
+    admitted_entities: &mut u64,
+) -> Result<(), CodecError> {
+    ctx.admit_entities(
+        cadmpeg_core::decode::u64_from_index(ir.entity_count() + named.len()),
+        admitted_entities,
+        "admit Inventor document properties",
+    )?;
+    ir.model
+        .attributes
+        .extend(named.into_iter().map(|property| SourceAttribute {
+            id: AttributeId::compose(
+                &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
+                property.key,
+            ),
+            target: AttributeTarget::ProductDefinition(root_product_id()).into(),
+            name: property.name,
+            values: vec![Some(property.value)],
+        }));
+    Ok(())
 }
 
 /// Gives up, as an `rse-record` part of a typed record of `family`, the
@@ -2926,12 +2949,7 @@ fn rse_record_frame<'s, 'a>(
         .segments
         .iter()
         .find(|segment| segment.pair.token.as_str() == token)?;
-    let crate::rse::SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return None;
-    };
-    let crate::rse::RecordFrameState::Framed(table) = &bulk.records else {
-        return None;
-    };
+    let table = segment.record_table()?;
     let frame = table
         .records
         .iter()
@@ -3699,10 +3717,15 @@ const FMTID_DESIGN_TRACKING_CONTROL: [u8; 16] = [
     0x30, 0xfb, 0x61, 0xd8, 0x36, 0x31, 0xd1, 0x11, 0x9e, 0x92, 0x00, 0x60, 0xb0, 0x3c, 0x1c, 0xa6,
 ];
 
+const FMTID_DOCUMENT_SUMMARY: [u8; 16] = [
+    0x00, 0x80, 0xf5, 0x8c, 0x66, 0xda, 0xe6, 0x4a, 0x8f, 0xf0, 0x7b, 0x58, 0x40, 0x6f, 0xb0, 0x49,
+];
+
 const CONFLICT_TITLE: u8 = 1;
 const CONFLICT_AUTHOR: u8 = 2;
 const CONFLICT_DESCRIPTION: u8 = 4;
 const CONFLICT_PART_NUMBER: u8 = 8;
+const CONFLICT_CATEGORY: u8 = 16;
 const SECTION_CODE_PAGE: u32 = 1;
 const SECTION_SET_NAME: u32 = 255;
 const SECTION_LOCALE: u32 = 0x8000_0000;
@@ -3713,90 +3736,77 @@ struct MetadataProjection {
     author: Option<String>,
     description: Option<String>,
     part_number: Option<String>,
+    category: Option<String>,
     /// Bits set when two nonempty values of one summary field disagree.
     conflicts: u8,
-    bom_properties: BTreeMap<String, String>,
-    bom_conflicts: BTreeSet<String>,
+    /// The named properties outside the summary fields, in source order.
+    named: Vec<NamedProperty>,
+    /// The name, the type and the text of each property in `named`.
+    stated: HashSet<(String, std::mem::Discriminant<AttributeValue>, String)>,
     unmapped: usize,
+}
+
+/// A document property that no field of the root definition holds.
+struct NamedProperty {
+    /// The key of the native property record.
+    key: IdentityKey,
+    name: String,
+    value: AttributeValue,
 }
 
 impl MetadataProjection {
     fn consider(
         &mut self,
         fmtid: &[u8; 16],
-        property_id: u32,
+        key: &IdentityKey,
         name: Option<&str>,
-        value: Option<&str>,
+        property: &Property<'_>,
     ) {
-        let Some(value) = value.filter(|value| !value.is_empty()) else {
+        let Some(text) = property.scalar.as_deref().filter(|text| !text.is_empty()) else {
             return;
         };
-        if is_section_parameter(property_id) || is_control_identifier(fmtid, property_id) {
+        if is_section_parameter(property.id) || is_control_identifier(fmtid, property.id) {
             return;
         }
-        if fmtid == &FMTID_INVENTOR_SUMMARY && property_id == 2 {
-            observe_unique(
-                &mut self.title,
-                &mut self.conflicts,
-                CONFLICT_TITLE,
-                value,
-                &mut self.unmapped,
-            );
-            return;
-        }
-        if fmtid == &FMTID_INVENTOR_SUMMARY && property_id == 4 {
-            observe_unique(
-                &mut self.author,
-                &mut self.conflicts,
-                CONFLICT_AUTHOR,
-                value,
-                &mut self.unmapped,
-            );
-            return;
-        }
-        if fmtid == &FMTID_DESIGN_TRACKING && property_id == 29 {
-            observe_unique(
-                &mut self.description,
-                &mut self.conflicts,
-                CONFLICT_DESCRIPTION,
-                value,
-                &mut self.unmapped,
-            );
-            return;
-        }
-        if fmtid == &FMTID_DESIGN_TRACKING && property_id == 5 {
-            observe_unique(
-                &mut self.part_number,
-                &mut self.conflicts,
-                CONFLICT_PART_NUMBER,
-                value,
-                &mut self.unmapped,
-            );
-            return;
-        }
-        if let Some(name) = name {
-            self.observe_named(name, value);
-        } else {
-            self.unmapped += 1;
-        }
-    }
-
-    fn observe_named(&mut self, name: &str, value: &str) {
-        if self.bom_conflicts.contains(name) {
-            return;
-        }
-        if let Some(existing) = self.bom_properties.get(name) {
-            if existing == value {
+        let (slot, conflict) = match (fmtid, property.id) {
+            (&FMTID_INVENTOR_SUMMARY, 2) => (&mut self.title, CONFLICT_TITLE),
+            (&FMTID_INVENTOR_SUMMARY, 4) => (&mut self.author, CONFLICT_AUTHOR),
+            (&FMTID_DOCUMENT_SUMMARY, 2) => (&mut self.category, CONFLICT_CATEGORY),
+            (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, CONFLICT_PART_NUMBER),
+            (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, CONFLICT_DESCRIPTION),
+            _ => {
+                self.observe_named(key, name, text, property);
                 return;
             }
-        } else {
-            self.bom_properties
-                .insert(name.to_owned(), value.to_owned());
+        };
+        observe_unique(
+            slot,
+            &mut self.conflicts,
+            conflict,
+            text,
+            &mut self.unmapped,
+        );
+    }
+
+    fn observe_named(
+        &mut self,
+        key: &IdentityKey,
+        name: Option<&str>,
+        text: &str,
+        property: &Property<'_>,
+    ) {
+        let (Some(name), Some(value)) = (name, property.attribute_value()) else {
+            self.unmapped += 1;
             return;
+        };
+        let kind = std::mem::discriminant(&value);
+        if self.stated.insert((name.to_owned(), kind, text.to_owned())) {
+            self.named.push(NamedProperty {
+                key: key.clone(),
+                name: name.to_owned(),
+                value,
+            });
         }
-        self.bom_properties.remove(name);
-        self.bom_conflicts.insert(name.to_owned());
-        self.unmapped += 1;
     }
 
     /// Puts the summary fields into `attributes`, and gives the names of the
@@ -3882,10 +3892,7 @@ fn known_property_set_fmtid(set_name: &str) -> Option<[u8; 16]> {
             0x64, 0xb7,
         ]),
         "Inventor Summary Information" => Some(FMTID_INVENTOR_SUMMARY),
-        "Inventor Document Summary Information" => Some([
-            0x00, 0x80, 0xf5, 0x8c, 0x66, 0xda, 0xe6, 0x4a, 0x8f, 0xf0, 0x7b, 0x58, 0x40, 0x6f,
-            0xb0, 0x49,
-        ]),
+        "Inventor Document Summary Information" => Some(FMTID_DOCUMENT_SUMMARY),
         "Design Tracking Properties" => Some(FMTID_DESIGN_TRACKING),
         "_Private Model Information" => Some(MODEL_INFORMATION_FMTID),
         _ => None,

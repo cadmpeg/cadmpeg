@@ -7,6 +7,7 @@ use std::process::Command;
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, SourceMode};
@@ -28,7 +29,9 @@ use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeDraft};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
-use cadmpeg_ir::design::parameter::{DimensionDisplay, ParameterDefinition, Tolerance};
+use cadmpeg_ir::design::parameter::{
+    DimensionDisplay, ParameterDefinition, ParameterOwner, Tolerance,
+};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, Fragment, PickTarget, Picks, PrincipalEntity, Selection, SketchRegion,
@@ -799,7 +802,7 @@ fn source_less_pad_uses_live_arithmetic_without_a_geometry_or_parameter_cache() 
 }
 
 #[test]
-fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_caches() {
+fn arithmetic_rejects_domain_errors_and_incompatible_quantities_despite_caches() {
     let mut ir = authored_design(false);
     for (text, reason) in [
         ("$0 / 0", "division by zero"),
@@ -809,7 +812,47 @@ fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_c
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
         expect_bodies_without_history(&ir, reason);
     }
-    ir.design.parameters[1].definition = formula("$0 * 2", &[&ir.design.parameters[0].id]);
+}
+
+/// A spreadsheet cannot hold a cycle. The first parameter of it that has a
+/// stored value is written as that value, and a cycle with no stored value
+/// refuses the history.
+#[test]
+fn a_parameter_that_closes_a_cycle_is_written_as_its_stored_value() {
+    let mut ir = authored_design(false);
+    let ids = [0, 1].map(|index: usize| ir.design.parameters[index].id.clone());
+    ir.design.parameters[0].definition = formula("$0 + 1[mm]", &[&ids[1]]);
+    ir.design.parameters[1].definition = formula("$0 * 2", &[&ids[0]]);
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let first = ids.iter().min().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(first.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        if parameter.id == *first {
+            parameter.value = None;
+        }
+    }
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let other = ids.iter().max().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(other.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        parameter.value = None;
+    }
     expect_bodies_without_history(&ir, "cyclic reference");
 }
 
@@ -957,7 +1000,7 @@ fn every_level_maps_to_one_level_only_for_a_single_profile_loop() {
 }
 
 #[test]
-fn parametric_unsupported_histories_refuse_without_topology_fallback() {
+fn bodies_are_written_without_each_unsupported_history() {
     let base = authored_design(false);
 
     let mut unresolved_target = base.clone();
@@ -1181,32 +1224,120 @@ fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_refused() {
     );
 }
 
+type Edit = fn(&mut cadmpeg_ir::CadIr);
+
+/// Edits that each repeat an identity or name an absent record, with the text
+/// of the refusal.
+fn malformed_edits() -> [(Edit, &'static str); 11] {
+    [
+        (
+            |ir| ir.design.features.push(ir.design.features[0].clone()),
+            "duplicate container or feature id",
+        ),
+        (
+            |ir| ir.design.parameters.push(ir.design.parameters[0].clone()),
+            "duplicate parameter id",
+        ),
+        (
+            |ir| ir.design.sketches.push(ir.design.sketches[0].clone()),
+            "duplicate sketch",
+        ),
+        (
+            |ir| {
+                let entity = ir.design.sketch_entities[0].clone();
+                ir.design.sketch_entities.push(entity);
+            },
+            "duplicate entity",
+        ),
+        (
+            |ir| ir.design.sketch_entities[0].sketch = design::sketch_id("Absent"),
+            "has no sketch",
+        ),
+        (
+            |ir| ir.design.sketch_constraints[0].sketch = design::sketch_id("Absent"),
+            "has no sketch",
+        ),
+        (
+            |ir| ir.design.sketches[0].owner = design::feature_id("Absent"),
+            "unresolved owner",
+        ),
+        (
+            |ir| {
+                design::feature(ir, "Sketch").definition.operation =
+                    FeatureOperation::Sketch(design::sketch_id("Absent"));
+            },
+            "has no sketch",
+        ),
+        (
+            |ir| {
+                let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+                    panic!("timeline is ordered")
+                };
+                members.push(Member::Feature(design::feature_id("Absent")));
+            },
+            "missing or repeated feature",
+        ),
+        (
+            |ir| {
+                ir.design.parameters[0].owner =
+                    Some(ParameterOwner::Feature(design::feature_id("Absent")));
+            },
+            "unresolved owner",
+        ),
+        (
+            |ir| {
+                let absent =
+                    ParameterId::mint("synthetic:test:parameter#absent").expect("parameter id");
+                ir.design.parameters[0].definition = formula("$0", &[&absent]);
+            },
+            "unresolved parameter reference",
+        ),
+    ]
+}
+
 #[test]
 fn a_malformed_history_is_refused_although_the_document_has_bodies() {
-    let base = authored_design(false);
-    let mut repeated = base.clone();
-    let feature = repeated.design.features[0].clone();
-    repeated.design.features.push(feature);
-    let mut unowned = base.clone();
-    unowned.design.sketch_entities[0].sketch = design::sketch_id("Absent");
-    let mut dangling = base;
-    let absent = ParameterId::mint("synthetic:test:parameter#absent").expect("parameter id");
-    dangling.design.parameters[0].definition = formula("$0", &[&absent]);
-    for (ir, text) in [
-        (repeated, "duplicate container or feature id"),
-        (unowned, "has no sketch"),
-        (dangling, "unresolved parameter reference"),
-    ] {
-        assert!(!ir.geometry.bodies.is_empty());
-        let refused = FcstdCodec
-            .plan(EncodeInput::new(&ir, None))
-            .expect_err("a malformed history gives no file");
-        assert!(refused.to_string().contains(text), "{refused}");
-        assert!(matches!(
-            super::super::parametric::plan(&ir),
-            Err(cadmpeg_core::CodecError::Malformed(_))
-        ));
+    // Edits that FreeCAD has no form for, from the first check to the last.
+    let unsupported: [Edit; 4] = [
+        |_| (),
+        |ir| ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members),
+        |ir| ir.design.parameters[0].tolerance = Some(Tolerance::Basic),
+        |ir| design::feature(ir, "Pad").suppressed = Some(Dimension::Literal(true)),
+    ];
+    for (malform, text) in malformed_edits() {
+        for also in unsupported {
+            let mut ir = authored_design(false);
+            also(&mut ir);
+            malform(&mut ir);
+            assert!(!ir.geometry.bodies.is_empty());
+            let refused = FcstdCodec
+                .plan(EncodeInput::new(&ir, None))
+                .expect_err("a malformed history gives no file");
+            assert!(refused.to_string().contains(text), "{text}: {refused}");
+            assert!(matches!(
+                super::super::parametric::plan(&ir),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ));
+        }
     }
+}
+
+#[test]
+fn bodies_are_written_where_a_model_attribute_owns_a_parameter() {
+    let mut ir = authored_design(false);
+    let id: cadmpeg_ir::ids::AttributeId = "synthetic:test:attribute#Height"
+        .try_into()
+        .expect("identity");
+    let parameter = &mut ir.design.parameters[0];
+    parameter.owner = Some(ParameterOwner::Attribute(id.clone()));
+    let value = AttributeValue::Parameter(parameter.id.clone());
+    ir.model.attributes.push(SourceAttribute {
+        id,
+        target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
+        name: "Height".into(),
+        values: vec![Some(value)],
+    });
+    expect_bodies_without_history(&ir, "belongs to model attribute");
 }
 
 #[test]
@@ -1449,7 +1580,7 @@ fn parametric_refuses_parameter_tolerance_and_display() {
 }
 
 #[test]
-fn parametric_unstated_scope_prevents_static_body_fallback() {
+fn bodies_are_written_without_a_history_of_unstated_scope() {
     let mut ir = design::cube();
     assert!(!ir.geometry.bodies.is_empty());
     encoded(&ir);

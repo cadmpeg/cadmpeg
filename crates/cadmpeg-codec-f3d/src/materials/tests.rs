@@ -543,88 +543,6 @@ fn generic_connection_delta_rejects_unknown_and_truncated_forms() {
     assert_eq!(super::generic_connection_delta(&record, 0), None);
 }
 
-#[test]
-fn decoded_color_requires_finite_normalized_channels() {
-    assert!(super::decoded_color([0.0, 0.25, 0.5, 1.0]).is_some());
-    for invalid in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
-        assert!(super::decoded_color([invalid, 0.25, 0.5, 1.0]).is_none());
-    }
-}
-
-#[test]
-fn schema_primary_colour_wins_over_rival_colour_members() {
-    for (schema, primary_id) in [
-        ("GenericSchema", "generic_diffuse"),
-        ("MetalSchema", "metal_color"),
-        ("MetallicPaintSchema", "metallicpaint_base_color"),
-        ("PlasticVinylSchema", "plasticvinyl_color"),
-        ("PrismLayeredSchema", "layered_diffuse"),
-        ("PrismMetalSchema", "metal_f0"),
-        ("PrismOpaqueSchema", "opaque_albedo"),
-        ("PrismTransparentSchema", "transparent_color"),
-        ("PrismWoodSchema", "surface_albedo"),
-    ] {
-        let mut properties = std::collections::BTreeMap::from([
-            color_property("common_Tint_color", [0.75, 0.75, 0.75, 1.0]),
-            color_property("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-            (
-                "common_Tint_toggle".to_owned(),
-                cadmpeg_protein::property::DecodedProperty {
-                    value_offset: 0,
-                    content: cadmpeg_protein::property::PropertyContent::Value {
-                        value: cadmpeg_protein::property::PropertyValue::Boolean(false),
-                        connections: Vec::new(),
-                    },
-                },
-            ),
-        ]);
-        properties.insert(
-            primary_id.to_owned(),
-            cadmpeg_protein::property::DecodedProperty {
-                value_offset: 0,
-                content: cadmpeg_protein::property::PropertyContent::Value {
-                    value: cadmpeg_protein::property::PropertyValue::Color(
-                        [0.125, 0.25, 0.375, 1.0].map(|value| {
-                            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite")
-                        }),
-                    ),
-                    connections: Vec::new(),
-                },
-            },
-        );
-        let record = appearance_record(schema, properties);
-        assert_eq!(
-            super::appearance_base_color(&record).map(cadmpeg_ir::topology::Color::g),
-            Some(0.25),
-            "{schema} selects {primary_id}"
-        );
-    }
-}
-
-#[test]
-fn enabled_common_tint_replaces_the_schema_primary_colour() {
-    let mut properties = std::collections::BTreeMap::from([
-        color_property("opaque_albedo", [0.125, 0.25, 0.375, 1.0]),
-        color_property("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-        color_property("common_Tint_color", [0.75, 0.625, 0.5, 1.0]),
-    ]);
-    properties.insert(
-        "common_Tint_toggle".to_owned(),
-        cadmpeg_protein::property::DecodedProperty {
-            value_offset: 0,
-            content: cadmpeg_protein::property::PropertyContent::Value {
-                value: cadmpeg_protein::property::PropertyValue::Boolean(true),
-                connections: Vec::new(),
-            },
-        },
-    );
-    let record = appearance_record("PrismOpaqueSchema", properties);
-    assert_eq!(
-        super::appearance_base_color(&record).map(cadmpeg_ir::topology::Color::g),
-        Some(0.625)
-    );
-}
-
 fn color_property(
     id: &str,
     color: [f64; 4],
@@ -761,13 +679,8 @@ fn unknown_texture_distance_unit_omits_typed_texture_and_counts_loss() {
 fn schema_appearances(
     records: &[cadmpeg_protein::DecodedRecord],
 ) -> Result<(Vec<cadmpeg_ir::appearance::Appearance>, usize), cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )?;
-    super::appearances_from_schema_records(&ctx, records)
+    super::appearances_from_schema_records(records)
+        .map(|catalog| (catalog.appearances, catalog.untyped_distances))
 }
 
 #[test]

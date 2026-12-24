@@ -184,7 +184,7 @@ fn implicit_outer<'a>(tables: &ModelTables<'a>, face: &Face) -> ImplicitOuter<'a
     let Some(support) = support else {
         return ImplicitOuter::Unwritable("the support has no solved carrier");
     };
-    match geometry::emitted_basis(support) {
+    match support.unplaced() {
         SolvedSurfaceGeometry::Plane(_)
         | SolvedSurfaceGeometry::Cylinder(_)
         | SolvedSurfaceGeometry::Cone(_) => ImplicitOuter::Unwritable("the support is unbounded"),

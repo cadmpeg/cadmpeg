@@ -5819,6 +5819,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Whether the source classifies the result as self-intersecting.",
           "type": "boolean",
           "default": null
+        },
+        "cache": {
+          "description": "Solved-cache fit contract this construction states itself.",
+          "default": null,
+          "$ref": "#/$defs/LegacyCache"
         }
       },
       "additionalProperties": false,
@@ -6548,7 +6553,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "maxItems": 2
         },
         "transposed": {
-          "description": "Whether the source parameter directions are transposed.",
+          "description": "Whether the first surface parameter turns about the axis and the second\nruns along the directrix. When false, the first runs along the\ndirectrix.",
           "type": "boolean"
         },
         "cache": {

@@ -5,7 +5,7 @@
 //! [`cadmpeg_ir::diff`] reports as empty against the pre-write document.
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use std::io::Cursor;
@@ -466,14 +466,18 @@ fn semantic_writer_maps_a_normalized_line_generatrix_pcurve_to_source_domain() {
     const EPS_PCURVE_SOURCE_DOMAIN: f64 = 1.0e-12;
     test_ctx!(ctx);
 
-    let original = decode(trimmed_surface_of_revolution_file());
+    let mut original = decode(trimmed_surface_of_revolution_file()).ir().clone();
+    for surface in &mut original.geometry.surfaces {
+        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
+            *cache = None;
+        }
+    }
     let pcurve = original
-        .ir()
         .geometry
         .pcurves
         .first()
         .expect("procedural line generatrix pcurve");
-    let source = super::super::source_pcurve(&ctx, &TopologyIndex::new(original.ir()), pcurve)
+    let source = super::super::source_pcurve(&ctx, &TopologyIndex::new(&original), pcurve)
         .expect("procedural pcurve source-domain mapping");
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &source.geometry else {
         panic!("expected a NURBS source pcurve");
@@ -481,7 +485,7 @@ fn semantic_writer_maps_a_normalized_line_generatrix_pcurve_to_source_domain() {
     assert!((nurbs.control_points()[0].u - 0.5).abs() < EPS_PCURVE_SOURCE_DOMAIN);
     assert!((nurbs.control_points()[0].v - 0.3).abs() < EPS_PCURVE_SOURCE_DOMAIN);
 
-    let mut source_without_record_bounds = original.ir().clone();
+    let mut source_without_record_bounds = original.clone();
     for procedural in &mut source_without_record_bounds.geometry.procedural_surfaces {
         {
             let replacement: Option<[Option<f64>; 4]> = None;

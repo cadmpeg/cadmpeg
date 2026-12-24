@@ -1586,6 +1586,19 @@ fn a_mesh_operation_class_guid_selects_its_family() {
         super::family::from_type_guid("68691143-5ee3-428e-9cd3-f728e4718559"),
         Some(DesignFeatureKind::native("MeshRepair"))
     );
+    for (guid, family) in [
+        ("62B85DC3-27B5-47BA-9F13-B2527B72EE49", "Convert Mesh"),
+        ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", "MeshCombine"),
+        ("E3EB3760-4362-48D6-ABF3-698B0C12C5A9", "MeshPlaneCut"),
+        ("57A2E341-A23A-469D-B41D-59B57A9AD8B8", "MeshRemove"),
+        ("6B6FDE2E-D9B9-4866-9D07-3123C919B0D2", "MeshSeparate"),
+        ("86133A9B-B604-4283-B9BA-C5D365F72763", "MeshTessellate"),
+    ] {
+        assert_eq!(
+            super::scope_feature_kind("NomTraduit", super::family::from_type_guid(guid).as_ref()),
+            Some(DesignFeatureKind::native(family))
+        );
+    }
 }
 
 #[test]

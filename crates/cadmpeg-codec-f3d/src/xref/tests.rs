@@ -1179,16 +1179,7 @@ fn refused_attributed_legacy_placements_keep_a_placement_loss() {
         members_start + members::IDENTITY_FLAG,
     ] {
         let mut body = valid.clone();
-        body[offset] = if [
-            prefix::LEN + attributes::PARENT_VALUE,
-            prefix::LEN + attributes::SELF_VALUE,
-        ]
-        .contains(&offset)
-        {
-            1
-        } else {
-            2
-        };
+        body[offset] = 2;
         if offset == members_start + members::ORDINAL {
             body[offset..offset + 4].copy_from_slice(&0_u32.to_le_bytes());
         }

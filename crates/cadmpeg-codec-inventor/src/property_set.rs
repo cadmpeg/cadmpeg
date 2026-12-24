@@ -14,6 +14,7 @@ use cadmpeg_container::property_set::{
 };
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
@@ -73,6 +74,33 @@ pub(crate) struct Property<'a> {
 pub(crate) enum PropertyValue<'a> {
     Dictionary,
     Typed { type_code: u16, value: Value<'a> },
+}
+
+impl Property<'_> {
+    /// The scalar value as a source attribute states it.
+    pub(crate) fn attribute_value(&self) -> Option<AttributeValue> {
+        let PropertyValue::Typed { value, .. } = self.value else {
+            return None;
+        };
+        match value {
+            Value::Signed(value) => Some(AttributeValue::Integer(value)),
+            Value::Unsigned(value) | Value::Filetime(value) => {
+                Some(i64::try_from(value).map_or_else(
+                    |_| AttributeValue::String(value.to_string()),
+                    AttributeValue::Integer,
+                ))
+            }
+            Value::Float(value) => AttributeValue::float(value),
+            Value::Bool(value) => Some(AttributeValue::Boolean(value != 0)),
+            Value::Text(_)
+            | Value::Guid(_)
+            | Value::Empty
+            | Value::Binary(_)
+            | Value::Clipboard { .. }
+            | Value::Vector { .. }
+            | Value::Unknown => self.scalar.clone().map(AttributeValue::String),
+        }
+    }
 }
 
 /// Whether `path` names a root stream with the name of an OLE property-set
