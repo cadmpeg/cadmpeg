@@ -39,6 +39,7 @@ fn limit() -> DesignExtrudeLimitFace {
             reversed: false,
             plain_edge: false,
         },
+        by_own_name: false,
     }
 }
 

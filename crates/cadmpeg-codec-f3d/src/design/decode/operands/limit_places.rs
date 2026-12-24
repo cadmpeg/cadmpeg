@@ -11,9 +11,8 @@ use cadmpeg_core::CodecError;
 
 use super::construction_groups::{rigid_transform_at, take_record_reference};
 use crate::container::ContainerScan;
-use crate::design::decode::meta::metadata_for_bulk_stream;
+use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_where};
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
-use crate::history::sketch_derivations::unique_typed_frame_where;
 use crate::ids::native_stream;
 use crate::layout::assembly_root_operand_path as root_path;
 use crate::metastream::IndexedRecordOffsets;

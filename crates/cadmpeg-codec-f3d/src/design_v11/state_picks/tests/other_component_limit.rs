@@ -52,6 +52,7 @@ fn resolved(reached: bool) -> (Picked, usize) {
                     reversed: false,
                     plain_edge: false,
                 },
+                by_own_name: false,
             }],
             ..DesignExtrudeScope::default()
         })),

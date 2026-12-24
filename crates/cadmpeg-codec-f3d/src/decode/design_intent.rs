@@ -1762,7 +1762,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
-    let (limit_faces, limit_losses) = crate::history::extrude_target::other_component::bind(
+    let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
         &crate::history::extrude_target::other_component::Inputs {
@@ -1781,7 +1781,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             angular_tolerance: geometry.tolerances.angular.get(),
         },
     )?;
-    losses.extend(limit_losses);
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,
         &extrusions,

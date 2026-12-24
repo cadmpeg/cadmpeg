@@ -22,7 +22,6 @@ use crate::test_support::history::{
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -144,11 +143,7 @@ fn operand() -> DesignFaceOperand {
 
 /// Bind the Extrude to the face in [`other_component`], where its history is
 /// [`own_component`].
-fn run(
-    operand: &mut DesignFaceOperand,
-    (cap, offset): (f64, f64),
-    order: [u32; 2],
-) -> (LimitFaces, Vec<LossNote>) {
+fn run(operand: &mut DesignFaceOperand, (cap, offset): (f64, f64), order: [u32; 2]) -> LimitFaces {
     run_in(
         &[other_component(), own_component(cap)],
         operand,
@@ -165,7 +160,7 @@ fn run_in(
     operand: &mut DesignFaceOperand,
     offset: f64,
     order: [u32; 2],
-) -> (LimitFaces, Vec<LossNote>) {
+) -> LimitFaces {
     let sketch = fixture().1;
     let kind = DesignFeatureKind::Extrude;
     let source = format!("{STREAM}:scope#{SOURCE_RECORD}");
@@ -217,7 +212,7 @@ const AUTHORED: [u32; 2] = [SOURCE_RECORD, EXTRUDE_RECORD];
 fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
     for ends in [(7.0, 0.0), (9.0, 2.0), (5.0, -2.0)] {
         let mut operand = operand();
-        let (faces, losses) = run(&mut operand, ends, AUTHORED);
+        let faces = run(&mut operand, ends, AUTHORED);
         let [(scope, face)] = faces.as_slice() else {
             panic!("one limit face: {faces:?}");
         };
@@ -226,33 +221,29 @@ fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
         assert_eq!((face.brep_source.as_str(), face.state_id), ("a.smbh", 3));
         assert_eq!((face.face.slot, face.face.reversed), (100, true));
         assert_eq!(face.target.keys[0].as_str(), TARGET);
-        assert!(losses.is_empty(), "{losses:?}");
+        assert!(!face.by_own_name);
         assert_eq!(operand.resolved_active_face, None);
     }
 }
 
 #[test]
-fn a_named_face_that_no_cap_confirms_is_charged() {
+fn a_named_face_that_no_cap_confirms_is_selected_by_its_own_name() {
     // 17 is the plane of the face in the root component.
     for cap in [6.0, 17.0] {
-        let (faces, losses) = run(&mut operand(), (cap, 0.0), AUTHORED);
-        assert_eq!(faces.len(), 1);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
+        let faces = run(&mut operand(), (cap, 0.0), AUTHORED);
+        let [(_, face)] = faces.as_slice() else {
+            panic!("one limit face: {faces:?}");
         };
-        assert_eq!(
-            loss.code.local_code(),
-            "feature.face-recipe-own-name-assumed"
-        );
-        assert!(loss.message.contains("face 100 of state 3"), "{loss:?}");
+        assert_eq!((face.face.slot, face.state_id), (100, 3));
+        assert!(face.by_own_name);
     }
 }
 
 #[test]
 fn a_component_without_a_state_before_the_extrude_gives_no_face() {
     let mut operand = operand();
-    let (faces, losses) = run(&mut operand, (7.0, 0.0), [EXTRUDE_RECORD, SOURCE_RECORD]);
-    assert!(faces.is_empty() && losses.is_empty());
+    let faces = run(&mut operand, (7.0, 0.0), [EXTRUDE_RECORD, SOURCE_RECORD]);
+    assert!(faces.is_empty());
     assert!(operand.resolved_active_face.is_some());
 }
 
@@ -260,8 +251,8 @@ fn a_component_without_a_state_before_the_extrude_gives_no_face() {
 fn a_recipe_that_names_a_face_of_its_own_history_keeps_its_reading() {
     let mut operand = operand();
     operand.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
-    let (faces, losses) = run(&mut operand, (7.0, 0.0), AUTHORED);
-    assert!(faces.is_empty() && losses.is_empty());
+    let faces = run(&mut operand, (7.0, 0.0), AUTHORED);
+    assert!(faces.is_empty());
     assert!(operand.resolved_active_face.is_some());
 }
 
@@ -271,12 +262,12 @@ fn only_an_end_cap_tells_two_faces_of_one_name_apart() {
     // The start plane, and a plane beyond the target.
     for twin in [-7.0, 4.0] {
         let histories = [other_component_with(Some(twin)), own_component(7.0)];
-        let (faces, losses) = run_in(&histories, &mut operand(), 0.0, AUTHORED);
+        let faces = run_in(&histories, &mut operand(), 0.0, AUTHORED);
         let [(_, face)] = faces.as_slice() else {
             panic!("one limit face: {faces:?}");
         };
         assert_eq!(face.face.slot, 100, "{twin}");
-        assert!(losses.is_empty(), "{losses:?}");
+        assert!(!face.by_own_name);
     }
 }
 
@@ -298,10 +289,10 @@ fn an_updated_face_of_the_cut_body_confirms_no_target() {
     updated.record_ref = 1600;
     let own = history("b", vec![after, state(1, before)]);
     let histories = [other_component_with(Some(4.0)), own];
-    let (faces, losses) = run_in(&histories, &mut operand(), 0.0, AUTHORED);
+    let faces = run_in(&histories, &mut operand(), 0.0, AUTHORED);
     assert!(
         faces.iter().all(|(_, face)| face.face.slot != 104),
         "{faces:?}"
     );
-    assert_eq!(losses.len(), faces.len());
+    assert!(faces.iter().all(|(_, face)| face.by_own_name));
 }

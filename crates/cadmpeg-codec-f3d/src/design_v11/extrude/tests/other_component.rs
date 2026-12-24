@@ -53,6 +53,7 @@ fn to_other_component(z: f64) -> Document {
         brep_source: "a.smbh".into(),
         state_id: 3,
         face,
+        by_own_name: false,
     }];
     document
 }
@@ -111,6 +112,33 @@ fn a_target_in_an_occurrence_that_the_design_does_not_hold_stays_native() {
         panic!("one pick")
     };
     assert_eq!((pick.context.as_ref(), pick.witness.as_ref()), (None, None));
+}
+
+#[test]
+fn a_face_by_its_own_name_is_charged_where_the_pick_states_it() {
+    for (key, count) in [("2", 1), ("3", 0)] {
+        let mut document = to_other_component(17.0);
+        let limit = &mut document.records.design_parameter_scopes[0]
+            .extrude_mut()
+            .unwrap()
+            .extrude_limit_faces[0];
+        limit.target = place(key, 1.7);
+        limit.by_own_name = true;
+        let stated = document.stated();
+        let [pick] = picks(target(limits(&stated).1).0) else {
+            panic!("one pick")
+        };
+        assert_eq!(usize::from(pick.witness.is_some()), count, "{key}");
+        let charged = stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind())
+            .collect::<Vec<_>>();
+        assert_eq!(charged.len(), count, "{key}: {charged:?}");
+        assert!(charged
+            .iter()
+            .all(|loss| loss.message.contains("of state 3 of BREP stream a.smbh")));
+    }
 }
 
 #[test]
