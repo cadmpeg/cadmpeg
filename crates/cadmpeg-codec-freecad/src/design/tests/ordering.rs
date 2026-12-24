@@ -7,6 +7,7 @@ use std::fmt::Write;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
+use crate::design::names::Names;
 use crate::native::{ObjectRecord, PropertyRecord};
 
 type Ordering = Result<(BTreeMap<String, u64>, BTreeSet<String>), String>;
@@ -151,13 +152,13 @@ fn graph(document: &str) -> crate::persistence::Graph {
 
 fn owned_ordering(result: Result<(HashMap<&str, u64>, BTreeSet<String>), CodecError>) -> Ordering {
     result
-        .map(|(ordinals, cycle_affected)| {
+        .map(|(ordinals, in_cycle)| {
             (
                 ordinals
                     .into_iter()
                     .map(|(id, ordinal)| (id.to_owned(), ordinal))
                     .collect(),
-                cycle_affected,
+                in_cycle,
             )
         })
         .map_err(|error| error.to_string())
@@ -198,6 +199,7 @@ fn orderings(graph: &crate::persistence::Graph) -> (Ordering, Ordering) {
         owned_ordering(super::super::feature_ordinals(
             &graph.objects,
             &properties_by_owner,
+            &Names::new(&graph.objects, &graph.properties),
             &parent_by_member,
             &std::collections::HashSet::new(),
         )),
@@ -216,7 +218,7 @@ fn pairwise_feature_ordinals<'a>(
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     parent_by_member: &HashMap<&'a str, FeatureId>,
 ) -> Result<(HashMap<&'a str, u64>, BTreeSet<String>), CodecError> {
-    use super::super::{expression_identifiers, feature_id, is_body, is_design_object};
+    use super::super::{feature_id, is_body, is_design_object};
     let design_objects = objects
         .iter()
         .filter(|object| {
@@ -256,8 +258,7 @@ fn pairwise_feature_ordinals<'a>(
                 .flatten()
                 .flat_map(|property| property.values())
                 .filter_map(|value| value.attributes.get("expression"))
-                .flat_map(|expression| expression_identifiers(expression))
-                .filter_map(|identifier| identifier.split_once('.').map(|(owner, _)| owner))
+                .filter_map(|expression| expression.split_once('.').map(|(owner, _)| owner))
                 .filter_map(|owner| object_by_name.get(owner))
                 .all(|dependency| {
                     dependency.id() == object.id() || emitted.contains(dependency.id().as_str())
@@ -346,11 +347,52 @@ fn design_object_ordering_matches_the_pairwise_selection() {
             }
         }
         let graph = graph(&generated_document(&objects));
-        let (kahn, pairwise) = orderings(&graph);
-        assert_eq!(kahn, pairwise, "case {case}");
-        cycles += usize::from(kahn.is_ok_and(|(_, cycle_affected)| !cycle_affected.is_empty()));
+        let (ordered, pairwise) = orderings(&graph);
+        let (ordinals, in_cycle) = ordered.expect("ordinals");
+        let (pairwise, cycle_affected) = pairwise.expect("pairwise ordinals");
+        assert_eq!(
+            in_cycle.is_empty(),
+            cycle_affected.is_empty(),
+            "case {case}"
+        );
+        if in_cycle.is_empty() {
+            assert_eq!(ordinals, pairwise, "case {case}");
+        } else {
+            assert!(in_cycle.is_subset(&cycle_affected), "case {case}");
+            assert!(ordinals.keys().eq(pairwise.keys()), "case {case}");
+            let distinct = ordinals.values().collect::<BTreeSet<_>>();
+            assert_eq!(distinct.len(), ordinals.len(), "case {case}");
+            cycles += 1;
+        }
     }
     assert!(cycles > 10, "only {cycles} cases exercised a cycle");
+}
+
+/// Only the objects of a cycle are in it. The cycle opens at its first object,
+/// and an object that depends on the cycle follows the object it depends on.
+#[test]
+fn a_reader_of_a_cycle_follows_it_and_is_not_in_it() {
+    let mut objects = (0..4)
+        .map(|_| GeneratedObject::new("PartDesign::Feature"))
+        .collect::<Vec<_>>();
+    objects[0].dependencies.insert(3);
+    objects[1].dependencies.insert(2);
+    objects[2].dependencies.insert(3);
+    objects[3].dependencies.insert(1);
+    let graph = graph(&generated_document(&objects));
+    let (ordinals, in_cycle) = orderings(&graph).0.expect("ordinals");
+    let ids = graph
+        .objects
+        .iter()
+        .map(|object| object.id().as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        in_cycle.iter().map(String::as_str).collect::<Vec<_>>(),
+        ids[1..]
+    );
+    let mut order = ids.clone();
+    order.sort_by_key(|id| ordinals[*id]);
+    assert_eq!(order, [ids[1], ids[3], ids[0], ids[2]]);
 }
 
 #[test]
@@ -375,9 +417,10 @@ fn design_object_ordering_is_linear_in_a_reverse_dependency_chain() {
             .or_default()
             .push(property);
     }
-    let (ordinals, cycle_affected) = super::super::feature_ordinals(
+    let (ordinals, in_cycle) = super::super::feature_ordinals(
         &graph.objects,
         &properties_by_owner,
+        &Names::new(&graph.objects, &graph.properties),
         &HashMap::new(),
         &std::collections::HashSet::new(),
     )
@@ -388,7 +431,7 @@ fn design_object_ordering_is_linear_in_a_reverse_dependency_chain() {
         .map(|object| cadmpeg_core::decode::u64_from_index(object.order))
         .collect::<Vec<_>>();
     source_ordinals.sort_unstable();
-    assert!(cycle_affected.is_empty());
+    assert!(in_cycle.is_empty());
     for (index, object) in graph.objects.iter().enumerate() {
         assert_eq!(
             ordinals[object.id().as_str()],

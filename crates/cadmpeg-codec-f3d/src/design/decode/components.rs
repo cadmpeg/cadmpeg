@@ -9,8 +9,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::{PropertyBlock, PropertyValue};
 use crate::container::ContainerScan;
-use crate::design::decode::property_block::{PropertyBlock, PropertyValue};
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
 use crate::metastream::{next_indexed_record_offset, RecordIndex};
 use crate::records::scene::ROOT_INSTANCE_NAME;
@@ -1606,6 +1606,8 @@ pub(crate) struct StreamComponents {
     /// Component definition placed by the root instance, when exactly one names it.
     pub(crate) root_component: Option<u64>,
     pub(crate) root_instances: std::collections::BTreeSet<u64>,
+    /// The occurrence record of each occurrence number.
+    pub(crate) occurrence_numbers: std::collections::BTreeMap<u32, u64>,
     /// Later revisions of a component definition record whose context binding
     /// is not the one that defines the component.
     pub(crate) revised_definitions: usize,
@@ -1627,11 +1629,12 @@ pub(crate) struct StreamComponents {
 
 impl StreamComponents {
     /// The definition of the root component: the one that the root instance
-    /// places, or the only one of a stream whose root instance names none.
-    pub(crate) fn root_definition(&self) -> Option<&ComponentDefinition> {
+    /// names, or the only one where no root instance names a component.
+    pub(crate) fn root(&self) -> Option<&ComponentDefinition> {
         match self.root_component {
-            Some(record) => self.roots.get(&record),
-            None => self.roots.values().next().filter(|_| self.roots.len() == 1),
+            Some(root) => self.roots.get(&root),
+            None if self.roots.len() == 1 => self.roots.values().next(),
+            None => None,
         }
     }
 
@@ -1746,7 +1749,7 @@ pub(crate) fn unbound_naming_spaces_loss(
     count: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note(format!(
-        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced."
+        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, and whose root instance names no other component, the root definition is assumed to stand for that component."
     )))
 }
 
@@ -1845,6 +1848,9 @@ pub(crate) fn decode_local_components(
         let index = RecordIndex::new(bytes, &meta)?;
         components.unadmitted_paths = crate::xref::unread_component_paths(&index, Some(magic));
         components.stored_paths = crate::xref::stored_component_paths(&index);
+        if components.stored_paths != 0 {
+            components.occurrence_numbers = crate::xref::operation_pose::occurrence_numbers(scan)?;
+        }
         out.insert(scope, components);
     }
     Ok(out)
@@ -2186,6 +2192,30 @@ mod tests {
         let placed = exact_component_occurrence(&placed, 0, "f3d:Design/BulkStream.dat")
             .expect("placed occurrence");
         assert_eq!(placed.owner_entity, 277);
+    }
+
+    /// The only bound component is the root unless the root instance names the
+    /// definition record of another one.
+    #[test]
+    fn a_root_instance_of_an_unbound_component_leaves_no_bound_root() {
+        let mut components = super::StreamComponents::default();
+        let part = super::ComponentDefinition {
+            root_entity: 10,
+            context_uuid: "11111111-1111-1111-1111-111111111111"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            name: None,
+        };
+        components.roots.insert(11, part.clone());
+        for (named, root) in [
+            (None, Some(&part)),
+            (Some(11), Some(&part)),
+            (Some(31), None),
+        ] {
+            components.root_component = named;
+            assert_eq!(components.root(), root, "{named:?}");
+        }
     }
 
     #[test]

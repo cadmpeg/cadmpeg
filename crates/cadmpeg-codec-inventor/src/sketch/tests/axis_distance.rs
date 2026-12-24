@@ -83,8 +83,6 @@ fn a_projected_distance_to_an_axis_line_is_doubled() {
             id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#4")
                 .expect("parameter id"),
             owner: None,
-            source_ordinal: 0,
-            closure_ordinal: 0,
             name: "d0".into(),
             expression: "1".into(),
             dependencies: Vec::new(),

@@ -4,7 +4,6 @@
 //! `commands::convert` loads, checks, and writes the edited document.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroI8;
 
 use anyhow::anyhow;
 use cadmpeg_ir::design::configuration::ParameterOverride;
@@ -15,7 +14,7 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::Position;
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -25,12 +24,6 @@ use serde::Serialize;
 use crate::application::document::{DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 use crate::design_projection::{self, DesignIndex};
-
-/// The power of the unit that `--set` states.
-const UNIT_POWER: NonZeroI8 = match NonZeroI8::new(1) {
-    Some(power) => power,
-    None => panic!("1 is not zero"),
-};
 
 /// A `--set` or `--config` request of one `edit` invocation.
 pub(crate) enum EditRequest<'a> {
@@ -1138,10 +1131,7 @@ fn parse_number(name: &str, text: &str) -> Result<Literal, ApplicationError> {
         else {
             return Err(value_syntax(name, text, Some(rest)));
         };
-        Unit(vec![UnitFactor {
-            symbol,
-            power: UNIT_POWER,
-        }])
+        Unit::from(symbol)
     };
     Ok(Literal::Number { value, unit })
 }

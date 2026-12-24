@@ -39,7 +39,6 @@ use super::{History, Source};
 use crate::design::feature::ReadFeature;
 use crate::design::operand::ReadProfile;
 use crate::design::operation::ReadOperation;
-use crate::design::placed;
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::id_key;
@@ -502,7 +501,10 @@ fn rings<'a>(
     used: &mut BTreeSet<&'a EdgeId>,
 ) -> Result<Vec<Ring>, Reason> {
     let surface = records.surfaces.get(&face.surface).ok_or(MISSING)?;
-    let shown = placed::surface(surface);
+    let shown = surface
+        .geometry
+        .solved()
+        .and_then(SolvedSurfaceGeometry::flattened);
     let Some(SolvedSurfaceGeometry::Plane(plane)) = shown.as_deref() else {
         return Err("a face of its stored shape is not flat");
     };
@@ -627,7 +629,12 @@ fn curve(
             .zip(ends)
             .all(|(point, end)| end.distance(point) <= tolerance)
     };
-    match placed::curve(carrier).as_deref() {
+    match carrier
+        .geometry
+        .solved()
+        .and_then(SolvedCurveGeometry::flattened)
+        .as_deref()
+    {
         Some(SolvedCurveGeometry::Line(line)) => {
             let (origin, direction) = (line.origin(), Vector3::from(line.direction()));
             if !meets(range.map(|parameter| {

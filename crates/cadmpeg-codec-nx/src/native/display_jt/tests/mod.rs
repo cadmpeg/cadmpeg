@@ -45,30 +45,6 @@ fn high_degree_lane_count(representation: &[u8], bindings: u64) -> Option<usize>
 }
 
 #[test]
-fn transformed_jt_geometry_holds_checked_points_and_normals() {
-    let identity = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let point = super::transform_jt_point(identity, [1.0, -2.0, 3.0]).unwrap();
-    assert_eq!(
-        point.get(),
-        cadmpeg_ir::math::Point3::new(1000.0, -2000.0, 3000.0)
-    );
-    let normal = super::transform_jt_normal(identity, [3.0, 4.0, 0.0]).unwrap();
-    assert_eq!(
-        *normal.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.6, 0.8, 0.0)
-    );
-    assert!(super::transform_jt_normal(identity, [0.0, 0.0, 0.0]).is_none());
-    let mut overflow = identity;
-    overflow[3][0] = f64::MAX;
-    assert!(super::transform_jt_point(overflow, [1.0, 0.0, 0.0]).is_none());
-}
-
-#[test]
 fn numerical_followup_jt_transform_accepts_extreme_finite_scales() {
     for scale in [1.0_f32, 1e20, 1e-30] {
         let mut body = 1_u16.to_le_bytes().to_vec();
@@ -1284,6 +1260,38 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
     );
     assert_eq!(tessellations[0].1, 120);
 
+    let mirrored = DisplayJtGeometricTransformAttribute {
+        matrix: super::JtTransformMatrix::try_from([
+            [-2.0, 0.0, 0.0, 0.0],
+            [0.0, 3.0, 0.0, 0.0],
+            [0.0, 0.0, 4.0, 0.0],
+            [0.01, 0.02, 0.03, 1.0],
+        ])
+        .unwrap(),
+        ..inputs.transforms[0].clone()
+    };
+    let mirrored = crate::test_support::with_decode_context(|ctx| {
+        super::display_jt_tessellations(
+            ctx,
+            &super::DisplayJtTessellationInputs {
+                transforms: &[mirrored],
+                ..inputs
+            },
+            &mut Vec::new(),
+        )
+    })
+    .expect("mirrored scene binding");
+    let mirrored = &mirrored[0].0;
+    assert!((mirrored.vertices()[1].x - 8.0).abs() < EPS_JT_TRANSFORMED_VERTEX);
+    assert_eq!(mirrored.triangles(), vec![[0, 2, 1]]);
+    assert_eq!(
+        mirrored.vertex_normals()[..2],
+        [
+            cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
+        ]
+    );
+
     // Each node path retains its own copy of the mesh lanes.
     let mesh = &tessellations[0].0;
     let copy = mesh.vertex_count() * std::mem::size_of::<cadmpeg_ir::units::FinitePoint3>()
@@ -1619,7 +1627,7 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
         source_offset: 0,
     };
     let mut path = super::DisplayJtPath {
-        matrix: [[0.0; 4]; 4],
+        placement: cadmpeg_ir::transform::Transform::identity(),
         final_transform: false,
         diffuse: [None; 4],
         override_vertex_colors: None,

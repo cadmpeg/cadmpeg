@@ -1748,6 +1748,10 @@ character, point, vector, direction, axis, tag, and Unicode storage. The
 that XMT. Declaration order and physical adjacency take no part in the join.
 The declaration identity is the type-80 XMT.
 
+When a byte scan finds a declaration whose `identifier` names a type-79 record,
+and a later field of that declaration is outside its domain, the declaration
+states no class. Its type-81 records then have no class.
+
 A type-99 record holds a nonzero `name_count`, and every reference is non-null.
 The list resolves a type-80 `field_names` reference when exactly one type-99
 record in the stream has that XMT, its `name_count` equals the declaration
@@ -1755,11 +1759,34 @@ record in the stream has that XMT, its `name_count` equals the declaration
 value record. The resolved names correspond positionally to the declaration
 field codes.
 
-In a type-81 record, `flags` is in `1..=0x20`, `xmt` is non-null, and `sequence`
+In a type-81 record, `flags` is in `0..=0x20`, `xmt` is non-null, and `sequence`
 is nonzero. The reference lane holds five leading references and `flags`
-trailing references. The first leading reference is the owner identity. The
-other leading references are structural and carry no field value. Trailing
+trailing references. A record with `flags = 0` belongs to a class that declares
+no fields, and states only its class and its owner. The leading references are
+the owner, the next and the previous record of that owner, and the next and the
+previous record of the same definition. They carry no field value. Trailing
 reference `i` addresses declared field `i`.
+
+A reference lane has a plain or a prefixed form (§1). In the prefixed form, one
+byte `00` or `01` comes before each reference, the first of these bytes is `01`,
+and one more such byte ends the record. That last byte can be the first byte of
+the next record tag. A plain lane whose owner index is in `256..=511` also starts
+with `01`. A byte scan reads the lane in both forms:
+
+- When only one form reads, the lane has that form. A prefix byte other than
+  `00` and `01`, or an invalid pointer, excludes a form.
+- When the plain form reads and the bytes end inside the prefixed form, the lane
+  is plain if a record starts at its end, and incomplete if none does.
+- When both forms read, the lane has the form at whose end a record starts. For
+  the prefixed form, the record starts after the last byte or at that byte.
+- When this is true of both forms or of neither, the transmit description
+  selects the form: plain in a partition or a plain transmit, and prefixed in
+  other streams.
+
+A record starts at the tag of a known node type, at the terminator, and at the
+end of the bytes. A tag value inside a reference lane does not start a record. A
+byte scan reads a type-81 record with `flags = 0` only when its owner is
+non-null, because a value lane can hold the value 81 before the value 0.
 
 Every counted value record is a complete frame: the count is nonzero, the XMT
 is non-null, and the payload holds exactly `count` elements. Type-83 values are
@@ -1779,6 +1806,10 @@ reference, or a family mismatch leaves the field unassigned.
 A type-81 `definition` reference selects a class when exactly one type-80
 declaration in the stream has that XMT. A missing or repeated declaration
 identity leaves the class unassigned.
+
+When a byte scan finds several records of one type with the same XMT and the same
+fields, they are copies of one record. The records of an XMT that states
+different fields assign nothing.
 
 The host rules for attribute-list ownership, class-qualified field names, and
 the named system attribute families are in [`siemens_nx.md`](siemens_nx.md)

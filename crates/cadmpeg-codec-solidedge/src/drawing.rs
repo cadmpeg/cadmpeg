@@ -17,7 +17,10 @@ use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet,
     SheetSize, View as DrawingView, ViewDerivation,
 };
+use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
@@ -1473,12 +1476,32 @@ use crate::layout::{
     drawing_arc as ca, drawing_conic_header as cp, drawing_segment_header as cs,
     drawing_spline_header as sp, drawing_spline_tail as st,
 };
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::units::UnitVector2;
 
 /// The largest deviation from length 1 of a stored view direction.
 const UNIT_LENGTH_TOLERANCE: f64 = 1e-9;
 /// The largest dot product of the two stored view directions.
 const ORTHOGONALITY_TOLERANCE: f64 = 1e-9;
+
+/// The circle or the ellipse that a curve record states, or the piece of it
+/// between the parameters of `range`.
+fn conic(raw: &[u8], range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
+    let read = |at| View::f64_le_at(raw, at);
+    let center = [read(cl::X)? * 1000.0, read(cl::Y)? * 1000.0];
+    let radius = PositiveLength::new(read(cc::RADIUS)? * 1000.0)?;
+    let (sin, cos) = read(cp::ROTATION)?.portable_sin_cos();
+    let ratio = read(cp::RATIO)?;
+    if !(0.0 < ratio && ratio <= 1.0) {
+        return None;
+    }
+    DrawingCurveGeometry::conic_piece(
+        FiniteVector::new(center)?,
+        UnitVector2::new([cos, sin])?,
+        [radius, PositiveLength::new(radius.get() * ratio)?],
+        range,
+    )
+}
 
 fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     let read = |at| View::f64_le_at(raw, at);
@@ -1501,47 +1524,9 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             ));
         }
         kind @ (0x73 | 0x74) => {
-            let x = read(cl::X)? * 1000.0;
-            let y = read(cl::Y)? * 1000.0;
-            let radius = PositiveLength::new(read(cc::RADIUS)? * 1000.0)?;
-            let rotation = read(cp::ROTATION)?;
-            let ratio = read(cp::RATIO)?;
-            if !(0.0 < ratio && ratio <= 1.0) {
-                return None;
-            }
-            let center = point(x, y)?;
-            let make = |range: Option<[f64; 2]>| -> Option<DrawingCurveGeometry> {
-                if ratio == 1.0 {
-                    if let Some([first, last]) = range {
-                        let at = |t: f64| {
-                            point(
-                                x + radius.get() * (t + rotation).cos(),
-                                y + radius.get() * (t + rotation).sin(),
-                            )
-                        };
-                        return Some(DrawingCurveGeometry::Arc {
-                            center,
-                            radius,
-                            start: at(first)?,
-                            middle: at(f64::midpoint(first, last))?,
-                            end: at(last)?,
-                        });
-                    }
-                    return Some(DrawingCurveGeometry::Circle { center, radius });
-                }
-                Some(DrawingCurveGeometry::Ellipse {
-                    center,
-                    major: UnitVector2::new([rotation.cos(), rotation.sin()])?,
-                    radii: [radius, PositiveLength::new(radius.get() * ratio)?],
-                    range: match range {
-                        Some([first, last]) => Some([Angle::new(first)?, Angle::new(last)?]),
-                        None => None,
-                    },
-                })
-            };
             if kind == 0x74 {
                 size = ca::LEN;
-                geometries.push((make(Some(arc_parameters(raw)?))?, None));
+                geometries.push((conic(raw, Some(arc_parameters(raw)?))?, None));
             } else if *raw.get(cp::FORM)? == 6 {
                 let count = bounded_len(
                     u64::from(View::u32_le_at(raw, cs::COUNT)?),
@@ -1562,18 +1547,17 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                         read(angles + i * 8)?
                     };
                     geometries.push((
-                        make(Some([start, end]))?,
+                        conic(raw, Some([start, end]))?,
                         interval_display(*raw.get(cs::LEN + i)?).0,
                     ));
                     start = end;
                 }
             } else {
                 size = cc::LEN;
-                geometries.push((make(None)?, None));
+                geometries.push((conic(raw, None)?, None));
             }
         }
         0x7f => {
-            use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
             let count = bounded_len(
                 u64::from(View::u32_le_at(raw, sp::COUNT)?),
                 16,
@@ -1595,19 +1579,20 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             }
             let mut points = Vec::new();
             for i in 0..count {
-                points.push([
+                points.push(Point2::new(
                     read(sp::LEN + i * 16)? * 1000.0,
                     read(sp::LEN + i * 16 + 8)? * 1000.0,
-                ]);
+                ));
             }
             let mut knots = Vec::new();
             for i in 0..knot_count {
                 knots.push(read(knots_at + i * 8)?);
             }
-            let nurbs = PcurveNurbs::new(
+            let nurbs = PcurveNurbs::from_lanes(
                 order.checked_sub(1)?,
                 knots,
-                spline_poles(&points, weights.as_deref())?,
+                points,
+                weights,
                 raw[tail + st::CLOSED] != 0,
             )
             .ok()?;
@@ -1646,31 +1631,6 @@ fn spline_weights(raw: &[u8], poles: usize) -> Option<(Option<Vec<f64>>, usize)>
         .map(|i| View::f64_le_at(raw, first + i * 8).filter(|w| w.is_finite() && *w > 0.0))
         .collect::<Option<Vec<_>>>()?;
     Some((Some(weights), end))
-}
-
-fn spline_poles(
-    points: &[[f64; 2]],
-    weights: Option<&[f64]>,
-) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles> {
-    use cadmpeg_ir::geometry::pcurve::{PcurveNurbsPoles, WeightedPole2};
-    use cadmpeg_ir::math::Point2;
-    let point = |p: &[f64; 2]| Point2::new(p[0], p[1]);
-    let Some(weights) = weights else {
-        return Some(PcurveNurbsPoles::Polynomial {
-            points: points.iter().map(point).collect(),
-        });
-    };
-    let points = points
-        .iter()
-        .zip(weights)
-        .map(|(p, &weight)| {
-            Some(WeightedPole2 {
-                point: point(p),
-                weight: cadmpeg_ir::scalar::NonZeroReal::new(weight)?,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(PcurveNurbsPoles::Rational { points })
 }
 
 fn arc_parameters(raw: &[u8]) -> Option<[f64; 2]> {
@@ -1763,15 +1723,14 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             View::f64_le_at(raw, cl::PARAMETER_START)?,
             View::f64_le_at(raw, cl::PARAMETER_END)?,
         ),
-        DrawingCurveGeometry::Ellipse { .. } if kind == 0x74 => {
-            let [first, last] = arc_parameters(raw)?;
-            (first, last)
-        }
-        DrawingCurveGeometry::Circle { .. } | DrawingCurveGeometry::Ellipse { .. } => {
-            (0.0, std::f64::consts::TAU)
-        }
-        DrawingCurveGeometry::Arc { .. } => {
-            let [first, last] = arc_parameters(raw)?;
+        DrawingCurveGeometry::Circle { .. }
+        | DrawingCurveGeometry::Arc { .. }
+        | DrawingCurveGeometry::Ellipse { .. } => {
+            let [first, last] = if kind == 0x74 {
+                arc_parameters(raw)?
+            } else {
+                [0.0, std::f64::consts::TAU]
+            };
             (first, last)
         }
         DrawingCurveGeometry::Nurbs { nurbs } => {
@@ -1842,120 +1801,19 @@ fn trim_curve(
                 end: point(x + dx * end, y + dy * end)?,
             })
         }
-        DrawingCurveGeometry::Circle { center, radius }
-        | DrawingCurveGeometry::Arc { center, radius, .. } => {
-            let rotation = View::f64_le_at(raw, cp::ROTATION)?;
-            let [x, y] = center.get();
-            let at = |t: f64| {
-                point(
-                    x + radius.get() * (t + rotation).cos(),
-                    y + radius.get() * (t + rotation).sin(),
-                )
-            };
-            Some(DrawingCurveGeometry::Arc {
-                center: *center,
-                radius: *radius,
-                start: at(start)?,
-                middle: at(f64::midpoint(start, end))?,
-                end: at(end)?,
+        DrawingCurveGeometry::Circle { .. }
+        | DrawingCurveGeometry::Arc { .. }
+        | DrawingCurveGeometry::Ellipse { .. } => conic(raw, Some([start, end])),
+        DrawingCurveGeometry::Nurbs { nurbs } => {
+            let part = HomogeneousSpline::from(nurbs)
+                .restricted([start, end], RANGE_ROUNDING)
+                .ok()?;
+            Some(DrawingCurveGeometry::Nurbs {
+                nurbs: part.into_pcurve().ok()?,
             })
-        }
-        DrawingCurveGeometry::Ellipse {
-            center,
-            major,
-            radii,
-            ..
-        } => Some(DrawingCurveGeometry::Ellipse {
-            center: *center,
-            major: *major,
-            radii: *radii,
-            range: Some([Angle::new(start)?, Angle::new(end)?]),
-        }),
-        DrawingCurveGeometry::Nurbs { .. } => {
-            trim_spline(raw, start, end).map(|nurbs| DrawingCurveGeometry::Nurbs { nurbs })
         }
         DrawingCurveGeometry::Polyline { .. } => None,
     }
-}
-
-fn trim_spline(
-    raw: &[u8],
-    start: f64,
-    end: f64,
-) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbs> {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    let count = bounded_len(
-        u64::from(View::u32_le_at(raw, sp::COUNT)?),
-        16,
-        raw.get(sp::LEN..)?.len(),
-    )?;
-    let (weights, count_at) = spline_weights(raw, count)?;
-    let mut points = (0..count)
-        .map(|i| {
-            let weight = weights.as_ref().map_or(Some(1.0), |w| w.get(i).copied())?;
-            Some([
-                View::f64_le_at(raw, sp::LEN + i * 16)? * 1000.0 * weight,
-                View::f64_le_at(raw, sp::LEN + i * 16 + 8)? * 1000.0 * weight,
-                weight,
-            ])
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let knots_at = count_at.checked_add(4)?;
-    let count = bounded_len(
-        u64::from(View::u32_le_at(raw, count_at)?),
-        8,
-        raw.get(knots_at..)?.len(),
-    )?;
-    let mut knots = (0..count)
-        .map(|i| View::f64_le_at(raw, knots_at + i * 8))
-        .collect::<Option<Vec<_>>>()?;
-    let tail = knots_at.checked_add(count.checked_mul(8)?)?;
-    let degree = usize::from(*raw.get(tail + st::ORDER)?).checked_sub(1)?;
-    for parameter in [start, end] {
-        while knots.iter().filter(|k| **k == parameter).count() <= degree {
-            let span = knots
-                .iter()
-                .rposition(|k| *k <= parameter)?
-                .min(points.len().checked_sub(1)?);
-            let multiplicity = knots.iter().filter(|k| **k == parameter).count();
-            let mut inserted = Vec::new();
-            for i in 0..=points.len() {
-                let point = if i <= span.checked_sub(degree)? {
-                    *points.get(i)?
-                } else if i > span.checked_sub(multiplicity)? {
-                    *points.get(i.checked_sub(1)?)?
-                } else {
-                    let alpha =
-                        (parameter - *knots.get(i)?) / (*knots.get(i + degree)? - *knots.get(i)?);
-                    let a = points.get(i.checked_sub(1)?)?;
-                    let b = points.get(i)?;
-                    [
-                        (1.0 - alpha) * a[0] + alpha * b[0],
-                        (1.0 - alpha) * a[1] + alpha * b[1],
-                        (1.0 - alpha) * a[2] + alpha * b[2],
-                    ]
-                };
-                inserted.push(point);
-            }
-            knots.insert(span + 1, parameter);
-            points = inserted;
-        }
-    }
-    let first = knots.iter().position(|k| *k == start)?;
-    let last = knots.iter().position(|k| *k == end)?;
-    let points = points.get(first..last)?;
-    let poles: Vec<_> = points.iter().map(|p| [p[0] / p[2], p[1] / p[2]]).collect();
-    let trimmed_weights: Option<Vec<_>> = weights.map(|_| points.iter().map(|p| p[2]).collect());
-    let knots = knots
-        .get(first..last.checked_add(degree.checked_add(1)?)?)?
-        .to_vec();
-    PcurveNurbs::new(
-        u32::try_from(degree).ok()?,
-        knots,
-        spline_poles(&poles, trimmed_weights.as_deref())?,
-        false,
-    )
-    .ok()
 }
 
 const TEXT_BOX_CLASS: &str = "CLSID_JTextBox";
