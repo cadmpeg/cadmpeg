@@ -10,7 +10,7 @@ cadmpeg_core::named_optional_field!(deserialize_carrier, DesignSilhouetteDirecti
 pub(crate) struct DesignSilhouetteSplit {
     pub(crate) mode_word: u32,
     /// Whether the transition of the split divides a body and adds new faces in
-    /// one plane alone.
+    /// one plane alone, which holds the outline along the direction.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) planar_cut: bool,
     #[serde(

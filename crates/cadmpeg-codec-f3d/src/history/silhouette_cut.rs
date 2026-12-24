@@ -4,11 +4,15 @@
 use crate::history_records::states::{
     bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state_pair,
 };
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{
+    AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+};
 use crate::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{BTreeSet, HashMap};
 
 /// Largest distance, in millimetres, between the planes of the new faces.
@@ -17,19 +21,29 @@ const EPS_SILHOUETTE_CUT_MM: f64 = 1.0e-6;
 /// Largest sine of the angle between the normals of these planes.
 const EPS_SILHOUETTE_CUT_SINE: f64 = 1.0e-9;
 
-/// State for each `SilhouetteSplit` whether its transition is a planar cut.
+/// Largest distance, in millimetres, of the centre of a divided surface from
+/// the plane that holds its outline.
+const EPS_SILHOUETTE_OUTLINE_MM: f64 = 1.0e-5;
+
+/// Largest sine of the angle between the normal of the new faces and that of
+/// the plane that holds the outline of a divided surface.
+const EPS_SILHOUETTE_OUTLINE_SINE: f64 = 1.0e-6;
+
+/// State for each `SilhouetteSplit` whether its transition cuts by the plane of
+/// its outline.
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) {
     for scope in scopes {
-        if !matches!(
-            scope.payload(),
-            DesignScopePayload::SilhouetteSplit(Some(_))
-        ) {
+        let DesignScopePayload::SilhouetteSplit(Some(operation)) = scope.payload() else {
             continue;
-        }
+        };
+        let direction = operation
+            .carrier
+            .as_ref()
+            .and_then(|carrier| Vector3::from(carrier.direction.map(FiniteReal::get)).unit());
         let planar = scope
             .history_state_id()
             .zip(effective_scope_previous_history_state_id(scope, histories))
@@ -43,7 +57,8 @@ pub(crate) fn bind(
             .and_then(|(history, state, previous)| {
                 Some((history.topology(previous)?, history.topology(state)?))
             })
-            .is_some_and(|(before, after)| is_planar_cut(&before, &after));
+            .zip(direction)
+            .is_some_and(|((before, after), direction)| is_planar_cut(&before, &after, direction));
         if let DesignScopePayloadMut::SilhouetteSplit(Some(operation)) = scope.payload_mut() {
             operation.planar_cut = planar;
         }
@@ -64,9 +79,14 @@ fn face_names(topology: &AsmHistoricalTopology) -> BTreeSet<(i64, &str, i64)> {
         .collect()
 }
 
-/// Whether the transition from `before` to `after` adds a body, and every face
-/// that carries no name of a face of `before` lies in one plane.
-fn is_planar_cut(before: &AsmHistoricalTopology, after: &AsmHistoricalTopology) -> bool {
+/// Whether the transition from `before` to `after` adds a body, every face
+/// that carries no name of a face of `before` lies in one plane, and this plane
+/// holds the outline along the unit vector `direction`.
+fn is_planar_cut(
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+    direction: Vector3,
+) -> bool {
     if after.bodies.len() <= before.bodies.len() {
         return false;
     }
@@ -79,10 +99,14 @@ fn is_planar_cut(before: &AsmHistoricalTopology, after: &AsmHistoricalTopology) 
         .filter(|(_, token, reference)| earlier.contains(&(*token, *reference)))
         .map(|(face, ..)| face)
         .collect::<BTreeSet<_>>();
-    let planes = after
+    let caps = after
         .faces
         .iter()
-        .filter(|face| !divided.contains(*face) && !before.faces.contains(face))
+        .copied()
+        .filter(|face| !divided.contains(face) && !before.faces.contains(face))
+        .collect::<BTreeSet<_>>();
+    let planes = caps
+        .iter()
         .map(|face| face_plane(*face, after))
         .collect::<Option<Vec<_>>>();
     let Some([first, others @ ..]) = planes.as_deref() else {
@@ -97,7 +121,128 @@ fn is_planar_cut(before: &AsmHistoricalTopology, after: &AsmHistoricalTopology) 
             .unit()
             .is_some_and(|along| along.cross(normal).norm() <= EPS_SILHOUETTE_CUT_SINE)
             && other.origin.vector_from(first.origin).dot(normal).abs() <= EPS_SILHOUETTE_CUT_MM
-    })
+    }) && holds_outline(after, &caps, first.origin, normal, direction)
+}
+
+/// Whether the plane of the faces `caps` holds the outline along `direction` on
+/// every face that meets one of them at an edge. At least one of these faces
+/// must have an outline that fixes the plane.
+fn holds_outline(
+    topology: &AsmHistoricalTopology,
+    caps: &BTreeSet<i64>,
+    origin: Point3,
+    normal: Vector3,
+    direction: Vector3,
+) -> bool {
+    let loop_faces = topology
+        .face_loops
+        .iter()
+        .flat_map(|row| {
+            row.member_refs
+                .iter()
+                .map(move |loop_| (*loop_, row.owner_ref))
+        })
+        .collect::<HashMap<_, _>>();
+    let uses = topology
+        .coedge_topology
+        .iter()
+        .filter_map(|coedge| Some((coedge.edge, *loop_faces.get(&coedge.owner_loop)?)))
+        .collect::<Vec<_>>();
+    let cut_edges = uses
+        .iter()
+        .filter(|(_, face)| caps.contains(face))
+        .map(|(edge, _)| *edge)
+        .collect::<BTreeSet<_>>();
+    let pieces = uses
+        .iter()
+        .filter(|(edge, face)| cut_edges.contains(edge) && !caps.contains(face))
+        .map(|(_, face)| *face)
+        .collect::<BTreeSet<_>>();
+    let mut fixed = false;
+    for piece in pieces {
+        let Some(sample) = topology
+            .face_samples
+            .iter()
+            .find(|sample| sample.face == piece)
+        else {
+            return false;
+        };
+        match outline(&sample.surface, direction) {
+            Outline::Everywhere => {}
+            Outline::Plane { through, along }
+                if along.cross(normal).norm() <= EPS_SILHOUETTE_OUTLINE_SINE
+                    && through.vector_from(origin).dot(normal).abs()
+                        <= EPS_SILHOUETTE_OUTLINE_MM =>
+            {
+                fixed = true;
+            }
+            Outline::Plane { .. } | Outline::Unread => return false,
+        }
+    }
+    fixed
+}
+
+/// Where the normal of a surface is perpendicular to a direction.
+#[derive(Debug, PartialEq)]
+enum Outline {
+    /// At every point.
+    Everywhere,
+    /// On one plane, given by a point and its unit normal.
+    Plane { through: Point3, along: Vector3 },
+    /// Nowhere, or on curves that are not read as one plane.
+    Unread,
+}
+
+/// The outline of `surface` along the unit vector `direction`.
+fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
+    let across = |axis: Vector3, factor: f64| direction - axis.scale(factor * direction.dot(axis));
+    let (through, along) = match surface {
+        HistoricalFaceSurface::Plane(plane) => {
+            let normal = Vector3::from(*plane.frame().axis());
+            return if normal.dot(direction).abs() <= EPS_SILHOUETTE_OUTLINE_SINE {
+                Outline::Everywhere
+            } else {
+                Outline::Unread
+            };
+        }
+        HistoricalFaceSurface::Cylinder(cylinder) => {
+            let along = across(Vector3::from(*cylinder.frame().axis()), 1.0);
+            if along.norm() <= EPS_SILHOUETTE_OUTLINE_SINE {
+                return Outline::Everywhere;
+            }
+            (cylinder.origin().get(), along)
+        }
+        // The normal at `x` from the apex is parallel to
+        // `x - (1 + slope^2) (x . axis) axis`, which is a symmetric map of `x`.
+        HistoricalFaceSurface::Cone(cone) if cone.ratio().get() == 1.0 => {
+            let axis = Vector3::from(*cone.frame().axis());
+            let slope = cone.half_angle().get().tan();
+            let apex = cone
+                .origin()
+                .get()
+                .translated(axis, -cone.radius().get() / slope);
+            if !apex.is_finite() {
+                return Outline::Unread;
+            }
+            (apex, across(axis, slope.mul_add(slope, 1.0)))
+        }
+        HistoricalFaceSurface::Sphere(sphere) => (sphere.center().get(), direction),
+        // Along the axis the outline is the two equators. Across the axis, the
+        // plane normal to the direction holds two circles of the tube.
+        HistoricalFaceSurface::Torus(torus) => {
+            let axis = Vector3::from(*torus.frame().axis());
+            if direction.cross(axis).norm() > EPS_SILHOUETTE_OUTLINE_SINE
+                && direction.dot(axis).abs() > EPS_SILHOUETTE_OUTLINE_SINE
+            {
+                return Outline::Unread;
+            }
+            (torus.center().get(), direction)
+        }
+        HistoricalFaceSurface::Cone(_) | HistoricalFaceSurface::Nurbs(_) => return Outline::Unread,
+    };
+    along
+        .unit()
+        .map_or(Outline::Unread, |along| Outline::Plane { through, along })
 }
 
 /// The plane of `face`, where its surface is a plane.
