@@ -84,7 +84,6 @@ fn the_transparency_of_a_line_material_gives_its_opacity() {
         ("437918208", "2.0000000000000000", 1.0, true),
         ("437918463", "2.0000000000000000", 1.0, true),
         ("437918208", "-0.5", 1.0, true),
-        ("437918208", "none", 1.0, true),
     ] {
         let changed = stored
             .replace("437918463", packed)

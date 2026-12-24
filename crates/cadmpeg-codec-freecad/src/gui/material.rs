@@ -154,7 +154,7 @@ pub(super) fn primitive_color(
             losses,
             FreecadLossCode::AppearanceStateNotTransferred,
             format_args!(
-                "FCStd provider {provider_name} {material} stores the transparency {:?}, which is not a number in [0, 1]; its color is taken as opaque",
+                "FCStd provider {provider_name} {material} stores the transparency {:?}, which is outside [0, 1]; its color is taken as opaque",
                 element.attribute("transparency").unwrap_or_default()
             ),
             provenance,
