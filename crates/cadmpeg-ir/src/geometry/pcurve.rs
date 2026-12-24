@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod construction;
 pub mod evaluator;
+mod natural_cubic;
 mod scaling_admitted;
 
 fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {

@@ -78,12 +78,10 @@ impl Clone for CurveChart<'_> {
 /// The leaf of a curve's placement chain and the chain's composed placement.
 fn leaf(geometry: &SolvedCurveGeometry) -> Measure<(&SolvedCurveGeometry, Placement)> {
     let mut chain = Placement::identity();
-    let mut current = geometry;
-    while let SolvedCurveGeometry::Transformed(placed) = current {
-        chain = Placement::of(*placed.transform())?.then(chain)?;
-        current = placed.basis();
+    for transform in geometry.placements() {
+        chain = Placement::of(*transform)?.then(chain)?;
     }
-    Ok((current, chain))
+    Ok((geometry.unplaced(), chain))
 }
 
 fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {

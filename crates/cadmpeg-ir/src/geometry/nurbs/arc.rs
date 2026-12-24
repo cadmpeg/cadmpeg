@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Rational quadratic forms of circular and hyperbolic arcs.
+//! Quadratic forms of circular, hyperbolic and parabolic arcs.
 //!
 //! An arc that a source states by its angle, or by its hyperbolic parameter,
 //! is exactly a rational quadratic B-spline of equal spans. The parameter of
 //! that spline is not the stated parameter: the two agree only where a span
 //! starts or ends. [`RationalArc`] holds the spline and the map between them.
+//!
+//! A parabola is a polynomial of its parameter, so [`parabola_poles`] keep it.
 
 use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
 use crate::math::portable::Portable;
@@ -29,6 +31,23 @@ const TURN_ROUNDING: f64 = 1.0e-12;
 /// The most joints that one stretch of a parameter-space curve reports: a
 /// curve of more turns has no use for them.
 const JOINTS: u32 = 64;
+
+/// The Bezier poles of the parabola `vertex + x t² + 2 y t` over `range`, at the
+/// same parameter.
+#[must_use]
+pub fn parabola_poles<const N: usize>(
+    vertex: [f64; N],
+    x: [f64; N],
+    y: [f64; N],
+    [first, last]: [f64; 2],
+) -> [[f64; N]; 3] {
+    // Each vector takes one parameter at a time, so a product of a small vector
+    // and large parameters stays finite.
+    let pole = |a: f64, b: f64| {
+        std::array::from_fn(|axis| vertex[axis] + (x[axis] * a * b + (y[axis] * a + y[axis] * b)))
+    };
+    [pole(first, first), pole(first, last), pole(last, last)]
+}
 
 /// The conic that an arc follows, and the parameter that states it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -22,7 +22,7 @@ use surface_local::{
 
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
-use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls};
+use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls, split_into};
 use crate::geometry::nurbs::bounds::speed_bound_by;
 use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use crate::geometry::pcurve::PcurveGeometry;
@@ -95,8 +95,8 @@ mod sweep_law;
 mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
-pub use basis::differentiate_window_const;
 use basis::fill_bspline_basis;
+pub use basis::{differentiate_window_const, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
@@ -710,12 +710,12 @@ fn split_rational_surface_patch(
         for line in 0..line_count {
             let row = line * v_count;
             let controls = &patch.controls[row..row + v_count];
-            bezier::split_homogeneous_bezier_into(
+            split_into(
                 controls,
                 fraction.get(),
                 &mut first_controls[row..row + v_count],
                 &mut second_controls[row..row + v_count],
-            )?;
+            );
         }
     } else if u_count <= STACK_CONTROLS {
         let mut column = [[0.0; 4]; STACK_CONTROLS];
@@ -725,12 +725,12 @@ fn split_rational_surface_patch(
             for (u, slot) in column.iter_mut().enumerate().take(u_count) {
                 *slot = patch.controls[u * v_count + line];
             }
-            bezier::split_homogeneous_bezier_into(
+            split_into(
                 &column[..u_count],
                 fraction.get(),
                 &mut left_col[..u_count],
                 &mut right_col[..u_count],
-            )?;
+            );
             for u in 0..u_count {
                 first_controls[u * v_count + line] = left_col[u];
                 second_controls[u * v_count + line] = right_col[u];
@@ -744,12 +744,7 @@ fn split_rational_surface_patch(
             for (u, slot) in column.iter_mut().enumerate() {
                 *slot = patch.controls[u * v_count + line];
             }
-            bezier::split_homogeneous_bezier_into(
-                &column,
-                fraction.get(),
-                &mut left_col,
-                &mut right_col,
-            )?;
+            split_into(&column, fraction.get(), &mut left_col, &mut right_col);
             for u in 0..u_count {
                 first_controls[u * v_count + line] = left_col[u];
                 second_controls[u * v_count + line] = right_col[u];
