@@ -16,7 +16,6 @@ use cadmpeg_ir::topology::{Face, LoopBoundaryRole, Sense};
 use super::face_emit::ModelTables;
 use super::natural_bound::{NaturalBound, PatchSides};
 use super::{Builder, FastMap};
-use crate::geometry;
 
 /// What a face's implicit outer boundary needs in STEP.
 enum ImplicitOuter<'a> {
