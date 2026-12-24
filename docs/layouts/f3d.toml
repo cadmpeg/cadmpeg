@@ -44957,7 +44957,7 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
 kind = "byte"
 section = "3.1"
 anchor = "With presence byte `1` an empty property block"
-size = 42
+size = 29
 
 [[record.field]]
 name = "indexed_header"
@@ -44990,34 +44990,11 @@ anchor = "u32 `0` at offset 21"
 value = 0
 
 [[record.field]]
-name = "one_word"
+name = "curve_count"
 offset = 25
 type = "u32"
 source = "spec"
-anchor = "u32 `1` at offset 25"
-value = 1
-
-[[record.field]]
-name = "first_curve"
-offset = 29
-type = "u64"
-source = "spec"
-anchor = "the curve index at offset 29"
-
-[[record.field]]
-name = "group_marker"
-offset = 37
-type = "u8"
-source = "spec"
-anchor = "byte `1` at offset 37"
-value = 1
-
-[[record.field]]
-name = "group_count"
-offset = 38
-type = "u32"
-source = "spec"
-anchor = "`g` at offset 38"
+anchor = "`c` is at offset 25"
 
 [[record]]
 name = "rib_scope_head_no_block"
@@ -45025,7 +45002,7 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
 kind = "byte"
 section = "3.1"
 anchor = "With presence byte `0` the head stores no property block"
-size = 38
+size = 25
 
 [[record.field]]
 name = "indexed_header"
@@ -45050,34 +45027,11 @@ anchor = "the property-block presence byte at offset 20"
 value = 0
 
 [[record.field]]
-name = "one_word"
+name = "curve_count"
 offset = 21
 type = "u32"
 source = "spec"
-anchor = "u32 `1` at offset 21"
-value = 1
-
-[[record.field]]
-name = "first_curve"
-offset = 25
-type = "u64"
-source = "spec"
-anchor = "the u64 record index of the first profile sketch curve at offset 25"
-
-[[record.field]]
-name = "group_marker"
-offset = 33
-type = "u8"
-source = "spec"
-anchor = "byte `1` at offset 33"
-value = 1
-
-[[record.field]]
-name = "group_count"
-offset = 34
-type = "u32"
-source = "spec"
-anchor = "the u32 profile-group count `g` at offset 34"
+anchor = "the u32 curve count `c` at offset 21"
 
 [[record]]
 name = "web_scope_head"
@@ -45085,7 +45039,7 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
 kind = "byte"
 section = "3.1"
 anchor = "The Web scope head stores the extend byte at offset 21 or 25"
-size = 43
+size = 30
 
 [[record.field]]
 name = "indexed_header"
@@ -45125,34 +45079,11 @@ source = "spec"
 anchor = "The Web scope head stores the extend byte at offset 21 or 25"
 
 [[record.field]]
-name = "one_word"
+name = "curve_count"
 offset = 26
 type = "u32"
 source = "spec"
-anchor = "u32 `1` at offset 22 or 26"
-value = 1
-
-[[record.field]]
-name = "first_curve"
-offset = 30
-type = "u64"
-source = "spec"
-anchor = "the curve index at offset 26 or 30"
-
-[[record.field]]
-name = "group_marker"
-offset = 38
-type = "u8"
-source = "spec"
-anchor = "byte `1` at offset 34 or 38"
-value = 1
-
-[[record.field]]
-name = "group_count"
-offset = 39
-type = "u32"
-source = "spec"
-anchor = "`g` at offset 35 or 39"
+anchor = "at offset 22 or 26"
 
 [[record]]
 name = "web_scope_head_no_block"
@@ -45160,7 +45091,7 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
 kind = "byte"
 section = "3.1"
 anchor = "The Web scope head stores the extend byte at offset 21 or 25"
-size = 39
+size = 26
 
 [[record.field]]
 name = "indexed_header"
@@ -45192,80 +45123,76 @@ source = "spec"
 anchor = "The Web scope head stores the extend byte at offset 21 or 25"
 
 [[record.field]]
-name = "one_word"
+name = "curve_count"
 offset = 22
 type = "u32"
 source = "spec"
-anchor = "u32 `1` at offset 22 or 26"
-value = 1
+anchor = "at offset 22 or 26"
+
+[[record]]
+name = "rib_curve_entry"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
+kind = "byte"
+section = "3.1"
+anchor = "`c` nine-byte curve entries follow the head"
+size = 9
 
 [[record.field]]
-name = "first_curve"
-offset = 26
+name = "curve"
+offset = 0
 type = "u64"
 source = "spec"
-anchor = "the curve index at offset 26 or 30"
+anchor = "the u64 record index of a sketch curve at entry offset 0"
 
 [[record.field]]
-name = "group_marker"
-offset = 34
+name = "flag"
+offset = 8
 type = "u8"
 source = "spec"
-anchor = "byte `1` at offset 34 or 38"
-value = 1
-
-[[record.field]]
-name = "group_count"
-offset = 35
-type = "u32"
-source = "spec"
-anchor = "`g` at offset 35 or 39"
+anchor = "a flag byte, `0` or `1`, at entry offset 8"
 
 [[record]]
 name = "rib_wall_controls"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
 kind = "byte"
 section = "3.1"
-anchor = "Five wall-control bytes follow the group references"
+anchor = "Five wall-control bytes, each `0` or `1`, follow the group references"
 size = 5
 
 [[record.field]]
-name = "zero_first"
+name = "control_0"
 offset = 0
 type = "u8"
 source = "spec"
-anchor = "Five wall-control bytes follow the group references: zero"
-value = 0
+anchor = "Five wall-control bytes, each `0` or `1`"
 
 [[record.field]]
 name = "flipped"
 offset = 1
 type = "u8"
 source = "spec"
-anchor = "the flip byte"
+anchor = "Byte 1 is the flip byte"
 
 [[record.field]]
-name = "zero_second"
+name = "control_2"
 offset = 2
 type = "u8"
 source = "spec"
-anchor = "the flip byte, zero, the symmetry byte"
-value = 0
+anchor = "Five wall-control bytes, each `0` or `1`"
 
 [[record.field]]
 name = "symmetric"
 offset = 3
 type = "u8"
 source = "spec"
-anchor = "the symmetry byte"
+anchor = "byte 3 is the symmetry byte"
 
 [[record.field]]
-name = "zero_third"
+name = "control_4"
 offset = 4
 type = "u8"
 source = "spec"
-anchor = "the symmetry byte, and zero"
-value = 0
+anchor = "Five wall-control bytes, each `0` or `1`"
 
 [[record]]
 name = "rib_scope_tail"

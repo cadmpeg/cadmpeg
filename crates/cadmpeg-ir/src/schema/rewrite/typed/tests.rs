@@ -374,3 +374,51 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
     assert!(map.identity("f3d:bad").is_err());
     assert!(map.finish().is_err());
 }
+
+#[test]
+fn bijective_prefix_apply_identity_matches_admit_text_for_short_and_long_ids() {
+    let ctx_arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &ctx_arena, &policy)
+        .expect("context");
+
+    let short = crate::ids::Identity::try_from_str("f3d:model:face#42").expect("short identity");
+    let long_key = "k".repeat(220);
+    let long_text = format!("f3d:model:face#{long_key}");
+    let long = crate::ids::Identity::try_from_str(&long_text).expect("long identity");
+    let other = crate::ids::Identity::try_from_str("other:model:edge#9").expect("other identity");
+
+    assert_eq!(
+        short,
+        crate::ids::Identity::new("f3d:model:face#42").unwrap()
+    );
+    assert_eq!(long, crate::ids::Identity::new(&long_text).unwrap());
+    assert_eq!(
+        crate::ids::Identity::try_from_str("f3d:bad"),
+        crate::ids::Identity::new("f3d:bad")
+    );
+
+    let fallback_calls = std::cell::Cell::new(0_usize);
+    let mut map = IdentityMap::bijective_prefix("f3d:", "brep/ns/", |source: &str| {
+        fallback_calls.set(fallback_calls.get() + 1);
+        Ok(format!("f3d:fallback:{}", source.replace(':', "_")))
+    })
+    .expect("valid bijective prefix");
+
+    let rewritten_short = short.clone().rewrite_identities(&ctx, &mut map).unwrap();
+    assert_eq!(rewritten_short.as_str(), "f3d:brep/ns/model:face#42");
+    assert_eq!(rewritten_short, map.identity_value(short.as_str()).unwrap());
+
+    let rewritten_long = long.clone().rewrite_identities(&ctx, &mut map).unwrap();
+    assert_eq!(
+        rewritten_long.as_str(),
+        format!("f3d:brep/ns/model:face#{long_key}")
+    );
+    assert_eq!(rewritten_long, map.identity_value(long.as_str()).unwrap());
+    assert_eq!(fallback_calls.get(), 0);
+
+    let rewritten_other = other.rewrite_identities(&ctx, &mut map).unwrap();
+    assert_eq!(rewritten_other.as_str(), "f3d:fallback:other_model_edge#9");
+    assert_eq!(fallback_calls.get(), 1);
+    map.finish().unwrap();
+}

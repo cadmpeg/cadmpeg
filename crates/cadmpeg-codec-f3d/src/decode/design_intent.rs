@@ -2744,6 +2744,7 @@ fn extend_related_design_records(
             tags: geometry.persistent_subentity_tags,
         },
         &design.asm_histories,
+        timelines,
         &mut scope_history_losses,
     );
     let owner_sources = owner_sources_res?;
@@ -2829,21 +2830,6 @@ fn extend_related_design_records(
     swept.vertex_operands?;
     design.design_edge_treatment_vertex_operands = vertex_operands;
     let face_history_losses = swept.face_losses?;
-    crate::history::sketch_derivations::resolve_sketch_derivation_sources(
-        ctx,
-        scan,
-        &mut design.sketch_derivations,
-        &crate::history::sketch_derivations::SourceResolutionInputs {
-            scopes: &design.design_parameter_scopes,
-            timelines,
-            headers: &design.design_record_headers,
-            recipes: &prereqs.construction_recipes,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            sketch_points,
-            sketch_curves: sketch_curve_identities,
-        },
-    )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
@@ -2901,6 +2887,28 @@ fn extend_related_design_records(
         &prereqs.design_entity_headers,
         &mut profile_losses,
         &mut placement_given_up,
+    )?;
+    crate::history::sketch_derivations::resolve_sketch_derivation_sources(
+        ctx,
+        scan,
+        &mut design.sketch_derivations,
+        &crate::history::sketch_derivations::SourceResolutionInputs {
+            scopes: &design.design_parameter_scopes,
+            timelines,
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            sketch_points,
+            sketch_curves: sketch_curve_identities,
+            sketch_placements: &design.design_sketch_placements,
+            foot_origins:
+                &crate::design::decode::placement_construction::work_planes::foot_origin_placements(
+                    &design.design_sketch_placements,
+                    &design.design_parameter_scopes,
+                    &design.design_placement_constructions,
+                ),
+        },
     )?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
     let mut stream_lengths = std::collections::HashMap::new();
