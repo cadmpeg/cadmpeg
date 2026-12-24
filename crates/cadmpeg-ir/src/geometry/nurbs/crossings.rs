@@ -70,6 +70,7 @@ const MIN_TANGENT_SPEED_FACTOR: f64 = 1.0e-12;
 
 /// Greatest number of times a piece is halved to find how far it turns about a
 /// point off it.
+// resource-cap: MAX_TURN_DEPTH = 4
 const MAX_TURN_DEPTH: u32 = 48;
 
 /// The half of the eight Gauss points of the interval from -1 to 1 above 0,
