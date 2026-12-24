@@ -1886,6 +1886,7 @@ fn a_geometry_decode_states_no_design_record() {
 }
 
 mod constraint_tests;
+mod ownership_tests;
 mod profile_tests;
 mod roster_curve_tests;
 

@@ -250,6 +250,39 @@ fn first_instance_type26_radius_override_replaces_prototype_radii() {
 }
 
 #[test]
+fn first_instance_cone_takes_the_signs_that_its_row_envelope_proves() {
+    // One half of a countersink. The prototype alone reads the apex height as
+    // positive; the row's envelope holds only for the negative one.
+    let envelope = [
+        24, 40, 189, 243, 182, 69, 161, 202, 165, 17, 80, 208, 229, 96, 65, 137, 40, 223, 150, 135,
+        43, 2, 12, 74, 40, 182, 240, 6, 141, 184, 186, 203, 47, 10, 0, 222, 105, 120, 212, 253,
+        243, 182, 40, 190, 158, 27, 8, 154, 2, 118, 150, 45, 14, 86, 4, 24, 148,
+    ];
+    let local_system = [
+        16, 24, 230, 15, 24, 15, 24, 72, 17, 0, 65, 156, 14, 190, 223, 164, 63, 104, 47, 10, 0,
+    ];
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x25, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&envelope);
+    payload.push(0xe3);
+    payload.extend_from_slice(b"srf_prim_ptr(cone)\0\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend_from_slice(&local_system);
+    payload.extend_from_slice(b"\xe0\x01half_angle\0");
+    payload.extend_from_slice(&[116, 33, 251, 84, 68, 45, 40]);
+    payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+
+    let result = crate::test_support::decode_prt(&build_prt("c", &[("ND:0:VisibGeom:0", payload)]));
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
+    let Some(SolvedSurfaceGeometry::Cone(cone)) = surface.geometry.solved() else {
+        panic!("first cone instance: {:?}", surface.geometry);
+    };
+    let origin = cone.origin().get();
+    assert_eq!([origin.x, origin.z], [-4.25, 3.25]);
+    assert!((origin.y + 0.0274).abs() < 1.0e-9, "{}", origin.y);
+}
+
+#[test]
 fn first_instance_torus_radii_are_in_millimeters_at_ir_admission() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);

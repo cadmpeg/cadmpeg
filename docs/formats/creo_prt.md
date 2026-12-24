@@ -726,7 +726,9 @@ row's owner and `list_id` is the owner's identifier. `list_type = 62` is the
 its `quilt_id`. A null `list_id` with `list_type = f6` names no owner; the
 surface does not bound a body's material region. Any other tail leaves the
 row's owner unresolved. When a surface row has no owner tail, a `qlt_array`
-record with `data_type = 39` still names its quilt through `first_geom_ptr`.
+record with `data_type = 39` still names its quilt through `first_geom_ptr`,
+unless its `used_by_feat_id` names a feature: that feature has used the quilt
+up, and its body owns the rows.
 Following `next_geom_ptr` over the unique `srf_array` rows from that root to
 zero resolves the quilt's surface-row identifiers when the chain is complete;
 every row in the chain is a quilt-owned face.

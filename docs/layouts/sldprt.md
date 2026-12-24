@@ -4466,7 +4466,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `source` | `u32` | little | spec | The u32 at +0 is the feature number of the datum plane that the profile lies on, or zero |
 | 4 | 4 | `time_stamp` | `u32` | little | spec | the u32 at +4 is a time stamp |
-| 8 | 2 | `reserved` | `bytes[2]` | little | spec | has the fields of `compact_component_plane_frame` · value `[0, 0]` |
+| 8 | 2 | `reserved` | `bytes[2]` | little | spec | Zero, or the u16 handle of the plane object where the source is not zero. |
 | 10 | 4 | `selector` | `u32` | little | spec | has the fields of `compact_component_plane_frame` · value `0` |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | has the fields of `compact_component_plane_frame` · value `1` |
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |

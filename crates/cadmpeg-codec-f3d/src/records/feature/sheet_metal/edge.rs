@@ -1,4 +1,6 @@
 use super::DesignEdgeFlangeOperation;
+use crate::layout::edge_flange_full_edge_wrapper as full_edge_wrapper;
+use crate::layout::edge_flange_two_offset_wrapper as two_offset_wrapper;
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::PositiveReal;
 use serde::{Deserialize, Serialize};
@@ -45,6 +47,13 @@ pub(crate) struct DesignReferenceEdgeFlange {
         deserialize_with = "deserialize_flipped"
     )]
     pub(crate) flipped: Option<Located<bool>>,
+    /// Whether the corners between the walls of the scope are mitered.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mitered"
+    )]
+    pub(crate) mitered: Option<Located<bool>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -111,6 +120,7 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_angle_owner, Located<u32>, "angle_owner");
 cadmpeg_core::named_optional_field!(deserialize_height_owner, Located<u32>, "height_owner");
 cadmpeg_core::named_optional_field!(deserialize_flipped, Located<bool>, "flipped");
+cadmpeg_core::named_optional_field!(deserialize_mitered, Located<bool>, "mitered");
 cadmpeg_core::named_optional_field!(
     deserialize_height_offset_owner,
     Located<u32>,
@@ -124,7 +134,7 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_settings, Located<u32>, "settings");
 cadmpeg_core::named_optional_field!(deserialize_aggregate_group, Located<u32>, "aggregate_group");
 cadmpeg_core::named_optional_field!(deserialize_result_count, Located<u32>, "result_count");
-rewrite_native_record!(DesignReferenceEdgeFlange, []; {bend_position, edge_count, height_datum, flipped, radius_control, angle_owner, height_owner, height_offset_owner, height_target_group, settings, aggregate_group, result_count, edges, results});
+rewrite_native_record!(DesignReferenceEdgeFlange, []; {bend_position, edge_count, height_datum, flipped, mitered, radius_control, angle_owner, height_owner, height_offset_owner, height_target_group, settings, aggregate_group, result_count, edges, results});
 
 impl DesignReferenceEdgeFlange {
     pub(crate) fn valid_for_scope(
@@ -163,10 +173,10 @@ impl DesignReferenceEdgeFlange {
                 .result_count
                 .as_ref()
                 .is_none_or(|count| usize::try_from(count.value).ok() == Some(self.results.len()))
-            && self
-                .flipped
-                .as_ref()
-                .is_none_or(|field| within(field.offset, 1))
+            && [self.flipped.as_ref(), self.mitered.as_ref()]
+                .into_iter()
+                .flatten()
+                .all(|field| within(field.offset, 1))
             && self.height_offset_owner.is_some() == self.height_target_group.is_some()
             && [
                 self.angle_owner.as_ref(),
@@ -193,10 +203,11 @@ impl DesignReferenceEdgeFlange {
                     .into_iter()
                     .flatten()
                     .all(member)
-                    && edge
-                        .wrapper_member_count
-                        .as_ref()
-                        .is_none_or(|count| count.value == 5)
+                    && match edge.wrapper_member_count.as_ref().map(|count| count.value) {
+                        None | Some(two_offset_wrapper::MEMBER_COUNT_VALUE) => true,
+                        Some(full_edge_wrapper::MEMBER_COUNT_VALUE) => edge.is_unbounded(),
+                        Some(_) => false,
+                    }
             })
             && self.results.iter().enumerate().all(|(ordinal, result)| {
                 result
@@ -256,6 +267,22 @@ pub(crate) struct DesignReferenceFlangeEdge {
         deserialize_with = "deserialize_second_boundary"
     )]
     pub(crate) second_boundary: Option<Located<u32>>,
+}
+impl DesignReferenceFlangeEdge {
+    fn is_unbounded(&self) -> bool {
+        self.first_owner.is_none()
+            && self.second_owner.is_none()
+            && self.first_boundary.is_none()
+            && self.second_boundary.is_none()
+    }
+
+    /// Whether the wrapper of the edge states the complete edge as the width.
+    pub(crate) fn spans_full_edge(&self) -> bool {
+        self.wrapper_member_count
+            .as_ref()
+            .is_some_and(|count| count.value == full_edge_wrapper::MEMBER_COUNT_VALUE)
+            && self.is_unbounded()
+    }
 }
 cadmpeg_core::named_optional_field!(deserialize_wrapper, Located<u32>, "wrapper");
 cadmpeg_core::named_optional_field!(deserialize_group, Located<u32>, "group");

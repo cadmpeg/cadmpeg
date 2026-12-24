@@ -407,28 +407,36 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
 }
 
 /// An offset start whose dimension writes no span states no side, and so no
-/// origin.
+/// origin, unless the offset is zero.
 #[test]
 fn an_offset_start_without_a_span_states_no_origin() {
-    let boss = boss(&[("D1", "10"), ("D19", "5")], None, |objects, record| {
-        objects.end_specs.insert(
-            record.to_owned(),
-            EndSpec {
-                start: Some(StartCondition::Offset),
-                start_offset: Some(StartOffset {
-                    dimension: "D19".to_owned(),
-                    span: None,
-                }),
-                ..end_spec(
-                    Some(Termination::Blind { depth_m: None }),
-                    Some(false),
-                    Some([0.0, 0.0, 1.0]),
-                )
-            },
-        );
-    });
-    assert_eq!(boss.extrude.origin, None);
-    assert!(boss.unread("the side of the profile plane where an extrude starts"));
+    let start = |size: &str| {
+        boss(&[("D1", "10"), ("D19", size)], None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: None,
+                    }),
+                    ..end_spec(
+                        Some(Termination::Blind { depth_m: None }),
+                        Some(false),
+                        Some([0.0, 0.0, 1.0]),
+                    )
+                },
+            );
+        })
+    };
+    let side = "the side of the profile plane where an extrude starts";
+    let offset = start("5");
+    assert_eq!(offset.extrude.origin, None);
+    assert!(offset.unread(side));
+    let zero = start("0");
+    let distance = Dimension::Parameter(zero.dimensions["D19"].clone());
+    assert_eq!(zero.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+    assert!(!zero.unread(side));
 }
 
 /// A start of type 1 takes the face that its reference names as the origin,
