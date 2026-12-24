@@ -5,7 +5,7 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
-    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
+    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF, SUOBLIST,
 };
 use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;
@@ -120,6 +120,14 @@ fn short_favourite(r: &Reader<'_>) -> bool {
 /// `swVersion` is below [`NAMED_STRING_VERSION`]: it has the short form.
 fn sketch_favourite(r: &Reader<'_>) -> bool {
     before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
+}
+
+/// Whether a `suObList` with a count from 1 and a first entry that is an object stands at `at`.
+fn object_list_at(r: &Reader<'_>, at: usize) -> bool {
+    isclass(r, at, SUOBLIST).unwrap_or(false)
+        && r.tagged_class_at(at).is_some()
+        && r.pu16(at + 2).is_ok_and(|count| count > 0)
+        && objat(r, at + 4)
 }
 
 /// `moFavoriteHandle_c`.
@@ -322,7 +330,14 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     } else {
         50
     };
-    let short = if fl & 0x10080 == 0 && !objat(r, r.p + l) {
+    let short = if fl == 0
+        && ver_or(r, 99999) < FAVOURITE_LAST_STRING_VERSION
+        && r.zeros(r.p, FAV_OLD_DISPLAY_TAIL)
+        && object_list_at(r, r.p + FAV_OLD_DISPLAY_TAIL)
+    {
+        // The list's first entry stands four bytes after its tag, where the longer tail ends.
+        Some(FAV_OLD_DISPLAY_TAIL)
+    } else if fl & 0x10080 == 0 && !objat(r, r.p + l) {
         [28_usize, 30]
             .into_iter()
             .find(|&k| objat(r, r.p + k))

@@ -408,6 +408,30 @@ fn a_favourite_handle_before_11000_ends_42_bytes_after_its_zero_flag_word_before
     }
 }
 
+/// The end of a favourite handle at `version` with the zero flag word, 42 zero bytes and an object
+/// list of `count` entries whose first is a face, with the end of the flag word.
+fn end_before_an_object_list(version: u32, count: u16) -> (Result<usize, Stop>, usize) {
+    let mut list = 0x8001_u16.to_le_bytes().to_vec();
+    list.extend(count.to_le_bytes());
+    list.extend(0x8002_u16.to_le_bytes());
+    let (bytes, flag_end) = zero_flag_handle_after(favourite_handle_head(40), [0; 42], &list);
+    let known = HashMap::from([(1, "suObList".into()), (2, "moCompFace_c".into())]);
+    let end = read_with_classes(&bytes, known, 3, Some(version), |reader| {
+        favhandle(reader).map(|_| reader.p)
+    });
+    (end, flag_end)
+}
+
+#[test]
+fn a_favourite_handle_before_11000_ends_42_bytes_after_its_zero_flag_word_before_an_object_list() {
+    for version in [9000, 10000] {
+        let (end, flag_end) = end_before_an_object_list(version, 1);
+        assert_eq!(end, Ok(flag_end + 42), "{version}");
+    }
+    let (end, flag_end) = end_before_an_object_list(9000, 0);
+    assert_ne!(end, Ok(flag_end + 42));
+}
+
 #[test]
 fn a_favourite_handle_tail_of_42_bytes_needs_a_display_after_it() {
     let (bytes, flag_end) = zero_flag_handle(b"\xff\xff\x01\x00\x0f\x00moCompFeature_c");

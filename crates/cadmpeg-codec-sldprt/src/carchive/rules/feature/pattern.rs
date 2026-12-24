@@ -9,7 +9,7 @@ use super::{
     objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT, PMARK,
     REVOLVE_HEAD_REACH,
 };
-use crate::carchive::reader::{bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{bad, PatternBodyEnd, Ptr, Reader, Res, Stop, V};
 use cadmpeg_core::decode::View;
 
 /// The most bytes before a pattern's matrix index helper.
@@ -382,22 +382,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         reader.ptr(Some(&["moPMarkRecord_c"]))?;
     }
     if class != "moCirPattern_c" {
-        if let Some(&(_, at)) = reader.open.last() {
-            reader.pattern_seeds.push(PatternSeedList {
-                at,
-                seeds: Vec::new(),
-                parameters: Vec::new(),
-                axis: None,
-                body_sources: None,
-                axis_line: false,
-                axis_reference: None,
-                axis_entity: None,
-                body_carrier: None,
-                other_sources: false,
-                mirror_plane: None,
-                reverse: None,
-            });
-        }
+        reader.open_pattern_seeds();
     }
     let seeds = reader.ptr(Some(&["suObList"]))?;
     reader.note_pattern_seeds(&seeds);

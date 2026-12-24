@@ -1516,6 +1516,7 @@ fn pattern_seeds_name_map_indices_through_positions() {
         axis_entity: None,
         body_carrier: None,
         mirror_plane: None,
+        copies: Vec::new(),
         reverse: None,
         other_sources: true,
     }];

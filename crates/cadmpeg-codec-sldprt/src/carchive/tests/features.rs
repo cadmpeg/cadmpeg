@@ -74,6 +74,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         axis_entity: None,
         body_carrier: None,
         mirror_plane: None,
+        copies: Vec::new(),
         reverse: None,
         other_sources: false,
     }];
@@ -96,6 +97,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
             axis_entity: None,
             body_carrier: None,
             mirror_plane: None,
+            copies: Vec::new(),
             reverse: None,
             other_sources: false,
         }]
