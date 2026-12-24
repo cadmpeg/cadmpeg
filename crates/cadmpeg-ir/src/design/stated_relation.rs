@@ -293,7 +293,7 @@ where
     }
 }
 
-impl<'a, S: SketchSpace> StatedRelation<'a, S>
+impl<'a, S: SketchSpace + Clone> StatedRelation<'a, S>
 where
     S::Entity: Eq + Hash,
 {
@@ -650,7 +650,7 @@ fn each<S: SketchSpace>(
 /// A group of points forms a chain. In a group with curves the first point
 /// lies on every other member. More than two members must have a point, and
 /// each must be read as a point or a curve.
-fn coincident<S: SketchSpace>(
+fn coincident<S: SketchSpace + Clone>(
     members: &[Place<'_, S::Entity>],
     places: &mut impl SketchPlaces<S>,
 ) -> Option<Statement<S>>
@@ -800,11 +800,7 @@ impl StoredOperand<'_> {
 
     /// What the record stores of `operands` beside the records that they
     /// name, each under its position.
-    pub fn options(
-        codec: &CodecId,
-        operands: impl IntoIterator<Item = Self>,
-    ) -> impl Iterator<Item = (CodecName, NativeOption)> {
-        let codec = codec.clone();
+    pub fn options(codec: &CodecId, operands: impl IntoIterator<Item = Self>) -> NativeOptions {
         operands
             .into_iter()
             .enumerate()
@@ -820,11 +816,12 @@ impl StoredOperand<'_> {
                 ]
                 .into_iter()
                 .filter_map(|(name, value)| {
-                    let name = CodecName::new(&codec, &format!("operand.{position}.{name}"))?;
+                    let name = CodecName::new(codec, &format!("operand.{position}.{name}"))?;
                     Some((name, value?))
                 })
                 .collect::<Vec<_>>()
             })
+            .collect()
     }
 }
 

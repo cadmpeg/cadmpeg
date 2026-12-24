@@ -290,5 +290,4 @@ pub(super) fn operand_options(operands: &[SketchNativeOperand]) -> NativeOptions
         &cadmpeg_ir::codec_id!("sldprt"),
         operands.iter().map(StoredOperand::from),
     )
-    .collect()
 }

@@ -1,7 +1,6 @@
 //! Unary, binary, axis, and line operand resolution tests.
 
 use super::marker;
-use crate::design_read::parameters::Parameter;
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchCoordinateAxis};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;

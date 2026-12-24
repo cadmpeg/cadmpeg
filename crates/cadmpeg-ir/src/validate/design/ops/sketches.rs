@@ -15,9 +15,9 @@ use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
-    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
+    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextAlign, TextLayout,
+    TextVerticalBox,
 };
-use crate::design::ops::sketch::{SketchPolygon, SketchSlot, TextAlign};
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
 use crate::geometry::InlineCurve;
 use crate::math::Vector3;
