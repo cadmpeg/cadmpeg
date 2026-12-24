@@ -983,7 +983,8 @@ fn part_properties_mass_and_scene_units_are_transferred() {
             "{D511A408-89F1-4138-8BAE-FC2721E6DBAE}".to_owned()
         ))])
     );
-    let Some([Some(AttributeValue::Float(height))]) = value("SizeboxHeight").as_deref() else {
+    let height = value("SizeboxHeight");
+    let Some([Some(AttributeValue::Float(height))]) = height.as_deref() else {
         panic!("the box height is a number");
     };
     assert!((height.get() - 0.075).abs() <= EPS_POINT_MM);
