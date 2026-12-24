@@ -6844,32 +6844,14 @@ pub(crate) mod component_insert_grouped_identity_carrier {
 
 /// Byte offsets for the `new_component_group_prefix` record.
 ///
-/// Spec §3.1. Record length 36 B.
+/// Spec §3.1. Record length 21 B.
 ///
 /// ```text
-/// The prefix ends after the local occurrence-step reference; the group continues.
+/// The prefix ends after the flag; the row list follows.
 /// ```
 pub(crate) mod new_component_group_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 36;
-    /// Offset of `step_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const STEP_REFERENCE: usize = 25;
-}
-
-/// Byte offsets for the `new_component_group_prefix_flagged` record.
-///
-/// Spec §3.1. Record length 40 B.
-///
-/// ```text
-/// The prefix ends after the local occurrence-step reference; the group continues.
-/// ```
-pub(crate) mod new_component_group_prefix_flagged {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 40;
-    /// Offset of `extension_flag` (`u8`). Spec §3.1.
-    pub(crate) const EXTENSION_FLAG: usize = 20;
-    /// Offset of `step_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const STEP_REFERENCE: usize = 29;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 20;
 }
 
 /// Byte offsets for the `canvas_geometry_prefix` record.
