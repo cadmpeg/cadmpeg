@@ -5,14 +5,14 @@
 //! interval of a use that states none ends where the curve evaluates through
 //! the face surface to the edge vertices, within the edge, vertex and pcurve
 //! fit tolerances and at least within the resolution of the target.
+//!
 //! The use takes the edge interval when the pcurve shares the edge curve's
 //! parameter, then the domain of a spline, and otherwise the pcurve parameters
-//! of the vertices' surface parameters. Of
-//! the arcs of a harmonic pcurve between those parameters, the use takes the
-//! arc whose middle lies nearest the middle of the edge curve. A line on a
-//! B-spline surface whose vertex surface parameters reach no interval takes
-//! the line parameters whose surface points lie nearest the vertices inside
-//! the knot rectangle.
+//! of the vertices' surface parameters. Of the arcs of a harmonic pcurve
+//! between those parameters, the use takes the arc whose middle lies nearest
+//! the middle of the edge curve. A line on a B-spline surface whose vertex
+//! surface parameters reach no interval takes the line parameters whose surface
+//! points lie nearest the vertices inside the knot rectangle.
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;

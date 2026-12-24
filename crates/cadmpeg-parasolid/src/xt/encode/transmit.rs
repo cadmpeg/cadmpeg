@@ -904,7 +904,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     }
     let chart_index = intersection::ChartIndex::new(sources.ir);
     let ir = sources.ir;
-    let lane_index = std::cell::OnceCell::new();
+    let index = ModelIndex::new_model_only(ir);
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let lane_budget = GeometryWorkBudget::from_context(
@@ -952,11 +952,9 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })?;
                 let chart_xmt = sources.take()?;
                 let limits = [sources.take()?, sources.take()?];
-                let lanes = chart.transferred_lanes(
-                    lane_index.get_or_init(|| ModelIndex::new_model_only(ir)),
-                    &lane_budget,
-                    |surface| !unattached.contains(&(&curve.id, surface)),
-                )?;
+                let lanes = chart.transferred_lanes(&index, &lane_budget, |surface| {
+                    !unattached.contains(&(&curve.id, surface))
+                })?;
                 let data = match support_lane_values(sources, &chart, lanes) {
                     Some(values) => Some(intersection::SupportData::new(sources.take()?, values)),
                     None => None,
@@ -969,7 +967,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })
             }
             geometry => {
-                if let Some(plan) = surface_curve_plan(sources, geometry)? {
+                if let Some(plan) = surface_curve_plan(sources, &index, geometry)? {
                     plan
                 } else {
                     return Err(CodecError::NotImplemented(format!(
@@ -988,8 +986,8 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         )?;
         sources.curve_plans.insert(curve.id.clone(), plan);
     }
-    allocate_pcurves(sources)?;
-    allocate_edge_trims(sources)?;
+    allocate_pcurves(sources, &index)?;
+    allocate_edge_trims(sources, &index)?;
     let display = DisplayIndex::of(sources.ir);
     for face in &sources.ir.geometry.faces {
         let Some(color) = display.stated(&face.id).and_then(|look| look.color) else {
@@ -1220,9 +1218,8 @@ impl<'a> FinIntervals<'a> {
 }
 
 /// Allocate the parameter-space curve records and their surface-curve bindings.
-fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
+fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result<(), CodecError> {
     let fin_intervals = FinIntervals::new(sources.ir);
-    let index = ModelIndex::new_model_only(sources.ir);
     let surfaces: BTreeMap<&SurfaceId, &cadmpeg_ir::geometry::Surface> = sources
         .ir
         .geometry
@@ -1285,7 +1282,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 ends: TrimEnds::new(
                     parameters,
                     points,
-                    fin_positions(&index, coedge),
+                    fin_positions(index, coedge),
                     sources.profile,
                 ),
             });
@@ -1381,7 +1378,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         });
         let trim = interval.filter(|_| !whole || sense == Sense::Reversed);
         let fin_curve = if let Some(interval) = trim {
-            let points = pcurve_points(&index, &surface.geometry, &pcurve.geometry, interval)?;
+            let points = pcurve_points(index, &surface.geometry, &pcurve.geometry, interval)?;
             let trimmed = sources.take()?;
             sources.trimmed_curves.push(TrimmedCurvePlan {
                 xmt: trimmed,
@@ -1389,7 +1386,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 ends: TrimEnds::new(
                     interval.map(|value| parameters.written(value)),
                     points,
-                    fin_positions(&index, coedge),
+                    fin_positions(index, coedge),
                     sources.profile,
                 ),
             });
@@ -1408,8 +1405,10 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 /// B-spline or chart domain. The parameters are in the native unit of the
 /// basis: knot and chart parameters unscaled, a line distance in metres, and
 /// a circle or ellipse angle in radians.
-fn allocate_edge_trims(sources: &mut Sources<'_>) -> Result<(), CodecError> {
-    let index = ModelIndex::new_model_only(sources.ir);
+fn allocate_edge_trims(
+    sources: &mut Sources<'_>,
+    index: &ModelIndex<'_>,
+) -> Result<(), CodecError> {
     for edge in &sources.ir.geometry.edges {
         let cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
             continue;
@@ -1436,7 +1435,7 @@ fn allocate_edge_trims(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 ends: TrimEnds::new(
                     parameters,
                     points,
-                    edge_positions(&index, edge),
+                    edge_positions(index, edge),
                     sources.profile,
                 ),
             },
@@ -1451,6 +1450,7 @@ fn allocate_edge_trims(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 /// the B-curve domain, so the interval is written as decoded.
 fn surface_curve_plan(
     sources: &mut Sources<'_>,
+    index: &ModelIndex<'_>,
     geometry: &CurveGeometry,
 ) -> Result<Option<CurvePlan>, CodecError> {
     let CurveGeometry::Procedural {
@@ -1493,12 +1493,7 @@ fn surface_curve_plan(
     } else {
         let ends = TrimEnds::new(
             range.map(|value| basis.parameters.written(value)),
-            pcurve_points(
-                &ModelIndex::new_model_only(sources.ir),
-                surface,
-                pcurve,
-                range,
-            )?,
+            pcurve_points(index, surface, pcurve, range)?,
             None,
             sources.profile,
         );
