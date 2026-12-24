@@ -847,7 +847,7 @@ pub(super) fn vertexless_edge_on_open_carrier(
     carrier_is_open(
         ctx,
         &curve.geometry,
-        crate::eval::bounded_curve_domain(curve),
+        crate::eval::edge_range::bounded_domain(curve),
         |ends| coincidence_allowance(in_force, &[fit], magnitude(&ends)).max(binding),
     )
 }
@@ -972,7 +972,7 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             widened,
             domains: BorrowedIdentities::build(|add| {
                 for curve in &ir.geometry.curves {
-                    if let Some(domain) = crate::eval::bounded_curve_domain(curve) {
+                    if let Some(domain) = crate::eval::edge_range::bounded_domain(curve) {
                         add(curve.id.as_str(), domain);
                     }
                 }

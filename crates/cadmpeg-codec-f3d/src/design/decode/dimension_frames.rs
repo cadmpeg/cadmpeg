@@ -5,12 +5,12 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
 
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
     asset_settings_registration, decode_types, stream_types_by_class_tag, AssetSettingsRegistration,
 };
-use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
@@ -1702,7 +1702,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                     if !decoded_offsets.contains(&key) {
                         decoded_offsets.insert(key);
                         let before = u64_from_index(start)..frame.byte_offset();
-                        if after_parameter && bounds.passes_a_position(stream, before) {
+                        if after_parameter && bounds.first_position(stream, before).is_some() {
                             *past_a_position.entry(stream.to_owned()).or_default() += 1;
                         }
 
@@ -2421,12 +2421,15 @@ impl<'a> CompanionBounds<'a> {
             .is_some_and(|passed| holds_an_offset(passed, interval))
     }
 
-    /// Whether a Position scope of `stream` without ordered references starts
-    /// in `interval`.
-    pub(super) fn passes_a_position(&self, stream: &str, interval: Range<u64>) -> bool {
-        self.passed_scopes
-            .get(stream)
-            .is_some_and(|passed| holds_an_offset(passed, interval))
+    /// The offset of the first Position scope of `stream` without ordered
+    /// references that starts in `interval`.
+    pub(super) fn first_position(&self, stream: &str, interval: Range<u64>) -> Option<u64> {
+        let passed = self.passed_scopes.get(stream)?;
+        let first = passed.partition_point(|&offset| u64_from_index(offset) < interval.start);
+        passed
+            .get(first)
+            .map(|&offset| u64_from_index(offset))
+            .filter(|&offset| offset < interval.end)
     }
 }
 

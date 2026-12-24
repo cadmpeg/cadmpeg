@@ -318,21 +318,11 @@ pub(crate) fn project(
             if let (Some(profile), Some(radius), Some(amount), Some(side)) =
                 (typed_profile, radius_value, distance, projection)
             {
-                let extent = if side == 3 {
-                    Span::Symmetric {
-                        amount: Some(Dimension::Literal(amount)),
-                        measure: Some(SymmetricMeasure::Total),
-                        limit: None,
-                    }
-                } else {
-                    let origin = Box::new(Limit::AtOrigin);
-                    let amount = Box::new(Limit::Amount(Dimension::Literal(amount)));
-                    let (start, end) = if side == 1 {
-                        (amount, origin)
-                    } else {
-                        (origin, amount)
-                    };
-                    Span::Between { start, end }
+                let amount = Dimension::Literal(amount);
+                let extent = match side {
+                    1 => Span::one_side(Limit::Amount(amount)).turned(),
+                    3 => Span::symmetric(amount, SymmetricMeasure::Total),
+                    _ => Span::one_side(Limit::Amount(amount)),
                 };
                 feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                     kind: SheetMetalKind::ContourFlange {

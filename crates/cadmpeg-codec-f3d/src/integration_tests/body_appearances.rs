@@ -166,7 +166,9 @@ fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the
     for (version, tail, assumed) in [
         (10, after_reference(CONTAINER), 0),
         (12, after_reference(CONTAINER), 0),
+        (15, after_flag(CONTAINER), 0),
         (17, after_flag(CONTAINER), 0),
+        (19, after_flag(CONTAINER), 0),
         // The members of another version.
         (12, after_flag(CONTAINER), 1),
         (17, after_reference(CONTAINER), 1),
@@ -180,6 +182,24 @@ fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the
             assert_eq!(
                 body_appearance(bytes),
                 (vec![BODY_VISUAL.to_owned()], 0, assumed),
+                "version {version}, {} bytes, {library}",
+                tail.len()
+            );
+        }
+        // The library of another entry has no settled meaning.
+        for library in [
+            "9A127FB1-0000-4000-8000-000000000000",
+            "user/a/library.adsklib",
+        ] {
+            let bytes = f3d_with_body_entry(&synthetic_geometry_smbh(), version, library, &tail);
+            let expected = if assumed == 0 {
+                (vec![BODY_VISUAL.to_owned()], 0, 0)
+            } else {
+                (Vec::new(), 1, 0)
+            };
+            assert_eq!(
+                body_appearance(bytes),
+                expected,
                 "version {version}, {} bytes, {library}",
                 tail.len()
             );
@@ -200,7 +220,8 @@ fn an_unread_appearance_of_a_body_charges_a_loss() {
 }
 
 /// The library of the physical material does not change what the library after
-/// the visual token states. A visual token of a user library is not read.
+/// the visual token states. A visual token of a user library is not read outside
+/// an appearance entry.
 #[test]
 fn a_body_reads_its_appearance_beside_a_material_of_a_user_library() {
     const USER: &str = "9A127FB1-0000-4000-8000-000000000000";

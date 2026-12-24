@@ -1,0 +1,227 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "9446",
+        "crc32": "d2298a76",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 48473,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 4012
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9504",
+        "crc32": "cca9d3ff",
+        "data_offset": "4112",
+        "header_offset": "4054"
+      },
+      "expanded": 6098,
+      "kind": "deflate",
+      "name": "LinearPattern2Body.Shape.brp",
+      "role": "brep",
+      "stored": 627
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9578",
+        "crc32": "80e094a3",
+        "data_offset": "4801",
+        "header_offset": "4739"
+      },
+      "expanded": 250,
+      "kind": "deflate",
+      "name": "LinearPattern2Body.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 133
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9656",
+        "crc32": "00000000",
+        "data_offset": "5002",
+        "header_offset": "4934"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearPattern2Sketch.InternalShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9740",
+        "crc32": "269aa001",
+        "data_offset": "5064",
+        "header_offset": "5004"
+      },
+      "expanded": 1246,
+      "kind": "deflate",
+      "name": "LinearPattern2Sketch.Shape.brp",
+      "role": "brep",
+      "stored": 351
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9816",
+        "crc32": "972f5b9a",
+        "data_offset": "5479",
+        "header_offset": "5415"
+      },
+      "expanded": 219,
+      "kind": "deflate",
+      "name": "LinearPattern2Sketch.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 129
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9896",
+        "crc32": "682ef518",
+        "data_offset": "5672",
+        "header_offset": "5608"
+      },
+      "expanded": 8717,
+      "kind": "deflate",
+      "name": "LinearPattern2Seed.AddSubShape.brp",
+      "role": "brep",
+      "stored": 746
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9976",
+        "crc32": "6fc75892",
+        "data_offset": "6476",
+        "header_offset": "6418"
+      },
+      "expanded": 8943,
+      "kind": "deflate",
+      "name": "LinearPattern2Seed.Shape.brp",
+      "role": "brep",
+      "stored": 770
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10050",
+        "crc32": "00000000",
+        "data_offset": "7314",
+        "header_offset": "7246"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearPattern2Seed.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10134",
+        "crc32": "6117a8e4",
+        "data_offset": "7370",
+        "header_offset": "7316"
+      },
+      "expanded": 13607,
+      "kind": "deflate",
+      "name": "LinearPattern2.Shape.brp",
+      "role": "brep",
+      "stored": 1366
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10204",
+        "crc32": "cc432410",
+        "data_offset": "8794",
+        "header_offset": "8736"
+      },
+      "expanded": 1428,
+      "kind": "deflate",
+      "name": "LinearPattern2.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 442
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10278",
+        "crc32": "e0708a00",
+        "data_offset": "9280",
+        "header_offset": "9236"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10338",
+        "crc32": "e0708a00",
+        "data_offset": "9330",
+        "header_offset": "9285"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern2",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10399",
+        "crc32": "af12c5a0",
+        "data_offset": "9373",
+        "header_offset": "9335"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "Spacings",
+      "role": "auxiliary",
+      "stored": 7
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10453",
+        "crc32": "00000000",
+        "data_offset": "9444",
+        "header_offset": "9380"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearPattern2.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=13",
+    "physical ledger spans=106 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

@@ -18,12 +18,12 @@ use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
 };
-use super::chamfer_set::chamfer_set_list;
+use super::chamfer_set::{chamfer_set_list, ChamferVersions};
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
-use super::combine::{exact_combine_operation, MiddleLists};
+use super::combine::{exact_combine_operation, ListForm};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
@@ -81,11 +81,11 @@ use super::work_geometry::{
     ScopePlacementFrame,
 };
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::operands::construction_groups::RecordFrame;
-use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::text::design_record_id;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -261,10 +261,11 @@ struct StreamScopeContext<'a> {
     bytes: &'a [u8],
     stream: &'a str,
     records: &'a IndexedRecordOffsets,
-    stream_types: &'a HashMap<u64, (&'a str, u32)>,
+    stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
+    chamfer_versions: ChamferVersions,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
     paste_nodes: &'a super::base_feature::PasteNodes,
@@ -388,6 +389,11 @@ fn read_streams(
                     .ok()
                 })
                 .unwrap_or_default(),
+            groups: paste_metadata
+                .and_then(|metadata| {
+                    super::base_feature::paste_groups::group_sources(stream_view, metadata).ok()
+                })
+                .unwrap_or_default(),
         };
         let mut direct_joint_origin_offsets = HashSet::new();
         let mut identity_joint_origins = HashMap::new();
@@ -431,6 +437,7 @@ fn read_streams(
             class_types: &class_types,
             operation_base: super::position::operation_base_version(&class_types),
             axis_classes: &axis_classes,
+            chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
             paste_nodes: &paste_nodes,
@@ -1142,7 +1149,8 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
-            let sets = chamfer_set_list(bytes, records, &scope);
+            let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
+            let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = crate::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,
@@ -1219,12 +1227,11 @@ fn decode_header_chunk(
                 )));
         }
         {
-            let middle_lists = MiddleLists::of(&scope, class_types);
             let construction = exact_combine_operation(
                 bytes,
                 records,
                 &scope,
-                (stream_types, middle_lists),
+                (stream_types, ListForm::of(&scope, class_types)),
                 losses,
             )?;
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
@@ -1495,7 +1502,15 @@ fn decode_header_chunk(
         );
         bind_component_pattern_occurrences(&mut scope, component_occurrences)?;
         {
-            let construction = exact_copy_paste_bodies_operation(bytes, records, &scope);
+            let stated_by_owned_scope = body_owners
+                .values()
+                .flatten()
+                .any(|owner| owner.is_copy_paste(scope.record_index));
+            let construction = if stated_by_owned_scope {
+                None
+            } else {
+                exact_copy_paste_bodies_operation(bytes, records, &scope)
+            };
             if let scope::DesignScopePayloadMut::CopyPasteBodies(slot) = scope.payload_mut() {
                 *slot = construction;
             }

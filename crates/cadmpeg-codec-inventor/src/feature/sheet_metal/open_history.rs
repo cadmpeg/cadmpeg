@@ -4,12 +4,13 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 
 use crate::feature::{edge_selection::historical, history_states};
-use crate::kernel::{ActiveCarrierState, KernelFamily};
+use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
 
 pub(super) struct OpenHistory<'h, 'a> {

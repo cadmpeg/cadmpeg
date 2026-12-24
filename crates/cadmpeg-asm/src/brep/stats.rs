@@ -17,6 +17,16 @@ pub(crate) const TCOEDGE_EXTENSION_UNSETTLED: &str = "tcoedge-extension-unsettle
 /// it: the decoder keeps the parameter interval and reports the tail.
 pub(crate) const TCOEDGE_EXTENSION_TAIL_UNREAD: &str = "tcoedge-extension-tail-unread";
 
+/// Loss kind for a tolerant edge whose tolerance is not positive and finite.
+pub(crate) const TEDGE_TOLERANCE_UNRESOLVED: &str = "tedge-tolerance-unresolved";
+
+/// Loss kind for a surface construction that is not typed and whose solved
+/// cache is read.
+pub(crate) const CACHED_SURFACE_UNTYPED: &str = "cached-procedural-surface-untyped";
+
+/// Loss kind for a blend construction that is read without its native fields.
+pub(crate) const SURFACE_FIELDS_UNPROJECTED: &str = "procedural-surface-fields-unprojected";
+
 /// Counts used to construct the B-rep loss report.
 #[derive(Default, Clone)]
 pub struct Stats {
@@ -69,34 +79,6 @@ impl Stats {
     #[must_use]
     pub fn undecoded_pcurve_refs(&self) -> usize {
         self.undecoded_pcurve_kinds.values().sum()
-    }
-
-    /// Use curves omitted because their finite endpoints decrease.
-    #[must_use]
-    pub fn invalid_use_curve_intervals(&self) -> usize {
-        self.other_record_kinds
-            .get(INVALID_USE_CURVE_INTERVAL)
-            .copied()
-            .unwrap_or(0)
-    }
-
-    /// Tolerant coedges whose save format states no settled extension layout.
-    #[must_use]
-    pub fn tcoedge_extensions_unsettled(&self) -> usize {
-        self.other_record_kinds
-            .get(TCOEDGE_EXTENSION_UNSETTLED)
-            .copied()
-            .unwrap_or(0)
-    }
-
-    /// Tolerant coedges whose extension fields are not read against the
-    /// settled layout of their save format.
-    #[must_use]
-    pub fn tcoedge_extension_tails_unread(&self) -> usize {
-        self.other_record_kinds
-            .get(TCOEDGE_EXTENSION_TAIL_UNREAD)
-            .copied()
-            .unwrap_or(0)
     }
 
     /// Total count represented by `other_record_kinds`.

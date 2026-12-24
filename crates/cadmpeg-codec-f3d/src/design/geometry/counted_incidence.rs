@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
+pub(in crate::design) mod named_pieces;
+
 use super::curve_pieces::CurvePieces;
 use super::{
     point_distance, sketch_geometry_point, ArrangementCurveKind, ArrangementRing, CodecError,

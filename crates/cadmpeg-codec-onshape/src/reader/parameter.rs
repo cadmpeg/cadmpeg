@@ -99,7 +99,7 @@ pub(super) struct Parameter {
 impl Parameter {
     /// Whether its value follows from an expression the reader evaluates.
     pub(super) fn evaluated(&self) -> bool {
-        !self.definition.dependencies.is_empty() || self.definition.expression.contains('(')
+        !self.definition.dependencies.is_empty() || self.definition.computed
     }
 
     /// Whether this parameter defines an active Part Studio variable binding.
