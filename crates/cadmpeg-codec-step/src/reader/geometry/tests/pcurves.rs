@@ -275,7 +275,7 @@ fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
         (0, 7, Some([2.0, 0.0])),
         (4, 7, Some([4.0, 2.0])),
     ] {
-        let poles: String = (0..9)
+        let poles = (0..9)
             .map(|pole| {
                 let [x, y] = AROUND[(first + pole * step) % AROUND.len()];
                 let id = 81 + pole;
@@ -285,7 +285,8 @@ fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
                     5.0 * y
                 )
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         let decoded = decode_source(
             include_str!("../../../../tests/fixtures/ap214_sheet.p21")
                 .replace("#16=LINE('',#3,#13);", "#71=CARTESIAN_POINT('',(5.,0.,0.));\n#72=AXIS2_PLACEMENT_3D('',#71,#9,#10);\n#16=CIRCLE('',#72,5.);")
