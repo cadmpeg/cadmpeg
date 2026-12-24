@@ -93,6 +93,10 @@ fn to_face(offset: f64) -> TravelEnd {
 }
 
 fn plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
+    inclined_plane(topology, face, z, Vector3::new(0.0, 0.0, 1.0));
+}
+
+fn inclined_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64, normal: Vector3) {
     let surface = face + 1000;
     topology.surfaces.push(surface);
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
@@ -102,37 +106,45 @@ fn plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     topology.surface_planes.push(AsmHistoricalPlane {
         surface,
         origin: Point3::new(0.0, 0.0, z),
-        normal: Vector3::new(0.0, 0.0, 1.0),
+        normal,
     });
 }
 
-/// The face and the number of own-name losses of the limit of `travels`, an
-/// Extrude from a sketch in the plane at 0 along its normal. The own face 100
-/// lies at `own`, the bound face 104 at `bound`, and the cap 106 at `cap`. The
-/// outward normals are the plane normals. The Extrude gives the cap and each
-/// face of `updated` another record. Without `senses`, the states do not give
-/// the outward normals.
+/// [`limit_in`], where the own face 100 lies at `own`, the bound face 104 at
+/// `bound`, and the cap 106 at `cap`. The outward normals point along the travel
+/// where `forward`, and else against it. Without `forward`, the states do not
+/// give them.
 fn limit(
-    (start, sides): (TravelStart, TravelSides),
+    travels: (TravelStart, TravelSides),
     [own, bound, cap]: [f64; 3],
     updated: &[i64],
-    senses: bool,
+    forward: Option<bool>,
+) -> (Vec<i64>, usize) {
+    let (operand, mut topology) = copied_body();
+    for (face, z) in [(100, own), (104, bound), (106, cap)] {
+        plane(&mut topology, face, z);
+        if let Some(forward) = forward {
+            topology
+                .face_senses
+                .push(AsmHistoricalFaceSense { face, forward });
+        }
+    }
+    limit_in(travels, (operand, topology), updated)
+}
+
+/// The face and the number of own-name losses of the limit of an Extrude from a
+/// sketch in the plane at 0 along its normal. The Extrude gives the cap 106 and
+/// each face of `updated` another record.
+fn limit_in(
+    (start, sides): (TravelStart, TravelSides),
+    (operand, topology): (DesignFaceOperand, AsmHistoricalTopology),
+    updated: &[i64],
 ) -> (Vec<i64>, usize) {
     let usage = if matches!(start, TravelStart::Faces { .. }) {
         DesignExtrudeFaceRole::Start
     } else {
         DesignExtrudeFaceRole::Termination
     };
-    let (operand, mut topology) = copied_body();
-    for (face, z) in [(100, own), (104, bound), (106, cap)] {
-        plane(&mut topology, face, z);
-        if senses {
-            topology.face_senses.push(AsmHistoricalFaceSense {
-                face,
-                forward: true,
-            });
-        }
-    }
     let state = |state_id, link| {
         let mut state = crate::test_support::history::linked_state(state_id, link);
         state.1 = Some(topology.clone());
@@ -234,46 +246,93 @@ fn assert_limit(found: &(Vec<i64>, usize), expected: Found) {
 fn an_offset_start_compares_the_cap_at_the_offset_on_both_sides() {
     for offset in [2.0, -2.0] {
         let start = || from_face(offset);
-        let own_cap = limit(start(), [5.0, 20.0, 5.0 + offset], &[], true);
+        let own_cap = limit(start(), [5.0, 20.0, 5.0 + offset], &[], Some(true));
         assert_limit(&own_cap, OWN);
-        let bound_cap = limit(start(), [20.0, 5.0, 5.0 + offset], &[], true);
+        let bound_cap = limit(start(), [20.0, 5.0, 5.0 + offset], &[], Some(true));
         assert_limit(&bound_cap, BOUND);
         // A cap in the plane of the own face or on its other side is no
         // support for it.
         for cap in [5.0, 5.0 - offset] {
-            let other = limit(start(), [5.0, 20.0, cap], &[], true);
+            let other = limit(start(), [5.0, 20.0, cap], &[], Some(true));
             assert_limit(&other, BOUND);
         }
         // The outward normal is not known, so the side is not settled.
-        let unsettled = limit(start(), [5.0, 20.0, 5.0 + offset], &[], false);
+        let unsettled = limit(start(), [5.0, 20.0, 5.0 + offset], &[], None);
         assert_limit(&unsettled, BOUND);
     }
 }
 
+/// The offset runs along the travel in one reading, and along the outward
+/// normal of the face in the other.
 #[test]
-fn an_offset_end_compares_the_cap_at_the_offset_along_the_travel() {
+fn an_offset_end_takes_the_own_face_where_both_directions_of_the_offset_do() {
     for offset in [2.0, -2.0] {
         let one = || (TravelStart::ProfilePlane, TravelSides::One(to_face(offset)));
-        let own_cap = limit(one(), [5.0, 20.0, 5.0 + offset], &[], false);
+        let caps = [5.0 + offset, 5.0 - offset];
+        // The two directions are one.
+        let own_cap = limit(one(), [5.0, 20.0, caps[0]], &[], Some(true));
         assert_limit(&own_cap, OWN);
-        let bound_cap = limit(one(), [20.0, 5.0, 5.0 + offset], &[], false);
-        assert_limit(&bound_cap, BOUND);
-        let other = limit(one(), [5.0, 20.0, 5.0], &[], false);
+        for cap in caps {
+            for forward in [Some(false), None] {
+                let own_cap = limit(one(), [5.0, 20.0, cap], &[], forward);
+                assert_limit(&own_cap, BOUND);
+            }
+            // The cap agrees with the bound face in one of the directions.
+            let bound_cap = limit(one(), [20.0, 5.0, cap], &[100], Some(false));
+            assert_limit(&bound_cap, BOUND);
+        }
+        // No direction gives the bound face a cap, and the Extrude changes the
+        // own face.
+        let updated = limit(one(), [5.0, 20.0, 9.0], &[100], Some(false));
+        assert_limit(&updated, OWN);
+        let other = limit(one(), [5.0, 20.0, 5.0], &[], Some(true));
         assert_limit(&other, BOUND);
         // The records do not settle the direction of an offset on two sides.
         let two = (
             TravelStart::ProfilePlane,
             TravelSides::Two(to_face(offset), distance(1.0)),
         );
-        let unsettled = limit(two, [5.0, 20.0, 5.0 + offset], &[100], false);
+        let unsettled = limit(two, [5.0, 20.0, caps[0]], &[100], Some(true));
         assert_limit(&unsettled, BOUND);
+    }
+}
+
+/// The bound face of the first row has no plane.
+#[test]
+fn a_bound_face_without_a_plane_stays() {
+    for (bound, expected) in [(None, BOUND), (Some(20.0), OWN)] {
+        let (operand, mut topology) = copied_body();
+        plane(&mut topology, 100, 5.0);
+        if let Some(z) = bound {
+            plane(&mut topology, 104, z);
+        }
+        plane(&mut topology, 106, 9.0);
+        let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
+        assert_limit(&limit_in(one, (operand, topology), &[100]), expected);
+    }
+}
+
+/// A plane that is not across the travel can be that of a side wall.
+#[test]
+fn a_cap_in_an_inclined_plane_does_not_support_an_end() {
+    for (normal, expected) in [
+        (Vector3::new(0.0, 0.6, 0.8), BOUND),
+        (Vector3::new(0.0, 1.0, 0.0), BOUND),
+        (Vector3::new(0.0, 0.0, 1.0), OWN),
+    ] {
+        let (operand, mut topology) = copied_body();
+        inclined_plane(&mut topology, 100, 5.0, normal);
+        plane(&mut topology, 104, 20.0);
+        inclined_plane(&mut topology, 106, 5.0, normal);
+        let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
+        assert_limit(&limit_in(one, (operand, topology), &[]), expected);
     }
 }
 
 #[test]
 fn a_cap_at_the_start_does_not_support_an_end() {
     let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
-    assert_limit(&limit(one, [0.0, 20.0, 0.0], &[], false), BOUND);
+    assert_limit(&limit(one, [0.0, 20.0, 0.0], &[], None), BOUND);
 }
 
 #[test]
@@ -289,6 +348,6 @@ fn a_limit_without_a_state_that_supports_its_own_face_alone_keeps_the_bound_face
         ([5.0, 20.0, 5.0], &[], OWN),
     ];
     for (planes, updated, expected) in cases {
-        assert_limit(&limit(start(), planes, updated, true), expected);
+        assert_limit(&limit(start(), planes, updated, Some(true)), expected);
     }
 }

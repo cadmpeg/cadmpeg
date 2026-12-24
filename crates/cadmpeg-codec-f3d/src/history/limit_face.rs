@@ -40,7 +40,10 @@ enum Offset {
 /// A limit of an extrusion.
 struct Limit<'a> {
     group: &'a str,
-    offset: Offset,
+    /// The two readings of the stored offset. The records do not settle whether
+    /// the offset of an end runs along the outward normal of the face or along
+    /// the travel.
+    offsets: [Offset; 2],
     /// For the end of the one side of an extrusion, the start point and the
     /// travel direction, where the records state both.
     travel: Option<(Point3, Vector3)>,
@@ -84,23 +87,33 @@ impl StateChange<'_> {
             .any(|(_, distance)| distance.abs() <= self.linear_tolerance)
     }
 
-    /// Whether the states support `own` as the face of `limit` and do not
-    /// support `bound`.
+    /// Whether each reading of the offset of `limit` lets the states support
+    /// `own` as its face and not support `bound`.
     fn supports_own_alone(&self, limit: &Limit<'_>, bound: i64, own: i64) -> bool {
-        let (Ok(bound_plane), Ok(own_plane)) = (
-            self.limit_plane(bound, limit.offset),
-            self.limit_plane(own, limit.offset),
+        limit
+            .offsets
+            .iter()
+            .all(|offset| self.supports_own_at(limit, *offset, bound, own))
+    }
+
+    fn supports_own_at(&self, limit: &Limit<'_>, offset: Offset, bound: i64, own: i64) -> bool {
+        // The caps are planes, so they show nothing about a curved bound face.
+        let (Ok(Some(bound_plane)), Ok(own_plane)) = (
+            self.limit_plane(bound, offset),
+            self.limit_plane(own, offset),
         ) else {
             return false;
         };
-        if self.changed.contains(&bound) || bound_plane.is_some_and(|plane| self.has_cap(plane)) {
+        if self.changed.contains(&bound) || self.has_cap(bound_plane) {
             return false;
         }
-        // The cap at the start of an extrusion does not support its end.
-        let ahead = |(origin, _): Plane| {
+        // Neither the cap at the start of an extrusion nor a side wall supports
+        // its end.
+        let ahead = |(origin, normal): Plane| {
             limit.start
                 || limit.travel.is_some_and(|(start, direction)| {
-                    origin.vector_from(start).dot(direction) > self.linear_tolerance
+                    (normal.as_raw().dot(direction).abs() - 1.0).abs() <= self.angular_tolerance
+                        && origin.vector_from(start).dot(direction) > self.linear_tolerance
                 })
         };
         self.changed.contains(&own)
@@ -126,11 +139,11 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
     if let TravelStart::Faces { group, offset } = &travel.start {
         limits.push(Limit {
             group,
-            offset: if *offset == 0.0 {
+            offsets: [if *offset == 0.0 {
                 Offset::None
             } else {
                 Offset::Outward(*offset)
-            },
+            }; 2],
             travel: None,
             start: true,
         });
@@ -155,10 +168,12 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
         if let TravelEnd::Faces { group, offset } = end {
             limits.push(Limit {
                 group,
-                offset: match direction {
-                    _ if *offset == 0.0 => Offset::None,
-                    Some(direction) if sole => Offset::Along(direction, *offset),
-                    _ => Offset::Unsettled,
+                offsets: match direction {
+                    _ if *offset == 0.0 => [Offset::None; 2],
+                    Some(direction) if sole => {
+                        [Offset::Outward(*offset), Offset::Along(direction, *offset)]
+                    }
+                    _ => [Offset::Unsettled; 2],
                 },
                 travel: start.zip(direction).filter(|_| sole),
                 start: false,
