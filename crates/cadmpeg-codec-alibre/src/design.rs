@@ -14,9 +14,8 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::expr::{Expression, MulOp, Neutral, Node};
+use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SheetMetalRuleId, SketchConstraintId, SketchEntityId,
@@ -43,24 +42,19 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, NativeOptions, SectionCondition, SolidOutput,
 };
-use cadmpeg_ir::design::parameter::{
-    DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
-};
+use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay, ParameterOwner};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
-};
+use cadmpeg_ir::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -68,12 +62,14 @@ use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::autograph::Autograph;
+use crate::equation;
 use crate::history::{
-    parse_equation, Constraint, Curve, End, Feature as HistoryFeature, Frame, History, Operation,
-    Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
+    Constraint, Curve, End, Feature as HistoryFeature, Frame, History, Operation, Parameter,
+    ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
 };
 use crate::loft_shape;
 use crate::loss::AlibreLossCode;
+use crate::parameters::design_parameter;
 use crate::part21::Value;
 use crate::radius_law::{self, Radius, Stored};
 use crate::selections::Selections;
@@ -1236,43 +1232,6 @@ impl Projection<'_> {
         self.parameter_by_name.get(name).copied()
     }
 
-    /// The expression of a parameter that states an equation of another
-    /// parameter of its own kind, or `None` where it states none or states one
-    /// the decoder does not translate.
-    fn equation(&self, at: usize, parameter: &Parameter) -> Option<Expression> {
-        let equation = parse_equation(parameter.equation.as_deref()?)?;
-        let target = self.parameter_named(&equation.name)?;
-        let own = std::mem::discriminant(&parameter.kind);
-        let translated = matches!(parameter.kind, ParameterKind::Length | ParameterKind::Real)
-            && target != at
-            && std::mem::discriminant(&self.history.parameters[target].kind) == own;
-        if !translated {
-            return None;
-        }
-        let reference = Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(self.parameters[target].clone()),
-            through: None,
-        });
-        let node = match equation.scale {
-            None => reference,
-            Some((divides, factor)) => Node::Product {
-                first: Box::new(reference),
-                rest: vec![(
-                    if divides {
-                        MulOp::Divide
-                    } else {
-                        MulOp::Multiply
-                    },
-                    Node::Number {
-                        value: NonNegativeReal::new(factor)?,
-                        unit: Unit(Vec::new()),
-                    },
-                )],
-            },
-        };
-        Some(Expression::Neutral(Neutral(node)))
-    }
-
     /// The parameter with this name, where its kind satisfies `kind`. A
     /// parameter of another kind is named in `unread`.
     fn typed(
@@ -1407,33 +1366,11 @@ impl Projection<'_> {
         parameter: &Parameter,
         equation: Option<Expression>,
     ) -> Result<DesignParameter, CodecError> {
-        let (kind, symbol) = match parameter.kind {
-            ParameterKind::Length => (ValueKind::Quantity(Quantity::LENGTH), Some(UnitSymbol::Mm)),
-            ParameterKind::Angle => (ValueKind::Quantity(Quantity::ANGLE), Some(UnitSymbol::Rad)),
-            ParameterKind::Real => (ValueKind::Quantity(Quantity::REAL), None),
-            ParameterKind::Integer(_) => (ValueKind::Integer, None),
-        };
-        let unit = symbol.map(Unit::from);
-        let value = FiniteReal::new(parameter.value)
-            .ok_or_else(|| invalid("a parameter value is not finite"))?;
-        let definition = match equation {
-            Some(expression) => expression,
-            None => Node::stored(parameter.value, unit.clone().unwrap_or_default())
-                .map(|literal| Expression::Neutral(Neutral(literal)))
-                .ok_or_else(|| invalid("a parameter value is not finite"))?,
-        };
         let owner = self
             .owners
             .get(&at)
             .map(|&feature| ParameterOwner::Feature(self.features[feature].clone()));
         let diameter = self.diameters.contains(&at);
-        let mut source_settings = NativeOptions::new();
-        if let Some(guid) = parameter.guid.as_deref().and_then(NonBlankString::new) {
-            source_settings.insert(
-                cadmpeg_ir::codec_name!("alibre:guid"),
-                NativeOption::Text(Dimension::Literal(guid)),
-            );
-        }
         let annotations = self
             .annotations
             .get(&at)
@@ -1454,27 +1391,17 @@ impl Projection<'_> {
                 NativeOption::List(annotations),
             );
         }
-        Ok(DesignParameter {
-            id: self.parameters[at].clone(),
-            scope: self.scope.clone(),
+        let mut stated = design_parameter(
+            parameter,
+            self.parameters[at].clone(),
+            self.scope.clone(),
             owner,
-            position: None,
-            name: NonBlankString::new(parameter.name.clone()),
-            kind: Some(kind),
-            unit,
-            definition: ParameterDefinition::Expression(definition),
-            value: Some(match parameter.kind {
-                ParameterKind::Integer(number) => ParameterValue::Integer(number),
-                _ => ParameterValue::Number(value),
-            }),
-            display: diameter.then_some(DimensionDisplay::Diameter),
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options,
-            source_settings,
-            native_ref: None,
-        })
+            equation,
+            self.history.display_units,
+        )?;
+        stated.display = diameter.then_some(DimensionDisplay::Diameter);
+        stated.native_options = native_options;
+        Ok(stated)
     }
 }
 
@@ -1574,10 +1501,10 @@ pub(crate) fn project(
         }
     }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        if history.length_unit.is_some() {
-            "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
-        } else {
-            "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped"
+        match (history.display_units.length, history.display_units.angle) {
+            (Some(_), Some(_)) => "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
+            (Some(_), None) => "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+            (None, _) => "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
         },
     ));
     let mut owners = BTreeMap::new();
@@ -1801,18 +1728,10 @@ pub(crate) fn project(
             native_ref: None,
         });
     }
-    for (at, parameter) in history.parameters.iter().enumerate() {
-        let translated = projection.equation(at, parameter);
-        let unmapped = translated.is_none();
-        parameters.push(projection.parameter(at, parameter, translated)?);
-        if let Some(equation) = &parameter.equation {
-            if unmapped {
-                notes.push(AlibreLossCode::HistoryParameterEquationUnmapped.note(format!(
-                    "parameter {} states the equation {equation:?}, which is not translated; the parameter keeps its value",
-                    parameter.name
-                )));
-            }
-        }
+    let equations = equation::read(&history.parameters, &projection.parameters)?;
+    for ((at, parameter), equation) in history.parameters.iter().enumerate().zip(equations) {
+        let expression = equation::expression(parameter, equation, &mut notes);
+        parameters.push(projection.parameter(at, parameter, expression)?);
     }
     let rule = projection.sheet_metal_rule(definition, &mut notes)?;
     let timeline: ContainerId = mint("container", "timeline")?;
@@ -1828,19 +1747,14 @@ pub(crate) fn project(
         .filter(|candidate| candidate.id == *definition)
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
-    if let Some(length) = history.length_unit {
+    if let Some(system) = history.display_units.system() {
         if let Some(product) = ir
             .model
             .product_definitions
             .iter_mut()
             .find(|p| p.id == *definition)
         {
-            product.units = Some(cadmpeg_ir::design::units::UnitSystem {
-                length,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            product.units = Some(system);
         }
     }
     losses.append(&mut notes);

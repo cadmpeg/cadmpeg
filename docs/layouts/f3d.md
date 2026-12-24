@@ -11771,8 +11771,8 @@ Component aggregate of type `E03784ED-5E19-4E14-B9F2-3B07017018CD`, type version
 | 438 | 11 | `sketch_collection` | `bytes[11]` | little | spec | the record of type `30DCFC57-8E13-405B-9295-5CF74AC1FB39`, the sketch collection |
 | 449 | 11 | `record_372234a0` | `bytes[11]` | little | spec | the records of types `372234A0-2A6C-4122-8047-E74DBA04F326` |
 | 460 | 11 | `record_a8635b5f` | `bytes[11]` | little | spec | the records of types `372234A0-2A6C-4122-8047-E74DBA04F326` and `A8635B5F-1E2C-45FD-8BA9-0173B0FEB75E` |
-| 471 | 4 | `colour_word` | `u32` | little | spec | `A8635B5F-1E2C-45FD-8BA9-0173B0FEB75E` \| \| u32 \| `0` \| · value `0` |
-| 475 | 1 | `colour_flag` | `u8` | little | spec | \| u32 \| `0` \| \| u8 \| `0` \| \| 4 × f32 \| component colour · value `0` |
+| 471 | 1 | `colour_flag` | `u8` | little | spec | `A8635B5F-1E2C-45FD-8BA9-0173B0FEB75E` \| \| u8 \| `0` \| · value `0` |
+| 472 | 4 | `colour_word` | `u32` | little | spec | \| u8 \| `0` \| \| u32 \| `0` in the root component \| \| 4 × f32 \| component colour · value `0` |
 | 476 | 16 | `colour` | `f32[4]` | little | spec | component colour: red, green, blue, and alpha `1.0` |
 | 492 | 11 | `material_asset_manager` | `bytes[11]` | little | spec | component colour: red, green, blue, and alpha `1.0` \| \| reference \| the Protein asset manager \| |
 | 503 | 4 | `material_guid_length` | `u32` | little | spec | physical-material instance GUID, 36 code units · value `36` |
@@ -14629,6 +14629,7 @@ Offsets are relative to the indexed header with compact local references. Null a
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -14648,6 +14649,45 @@ Parsed by:
 Unstated regions:
 
 - `0..11` (11 B): Indexed record header.
+
+## `edge_flange_full_edge_wrapper`
+
+Spec §3.1 · layout: byte offsets · size: 73 B
+
+Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+| 11 | 13 | `zero_prefix` | `bytes[13]` | little | spec | The full-edge wrapper has the same type and version |
+| 24 | 4 | `member_count` | `u32` | little | spec | The full-edge wrapper has the same type and version · value `1` |
+| 28 | 4 | `control` | `u32` | little | spec | The full-edge wrapper has the same type and version · value `0` |
+| 32 | 11 | `main_group` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+| 43 | 4 | `null_bounds` | `bytes[4]` | little | spec | The full-edge wrapper has the same type and version |
+| 47 | 3 | `padding` | `bytes[3]` | little | spec | The full-edge wrapper has the same type and version |
+| 50 | 11 | `nested` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+| 61 | 1 | `closing_zero` | `u8` | little | spec | The full-edge wrapper has the same type and version · value `0` |
+| 62 | 11 | `owner_scope` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+
+## `edge_flange_v7_prefix`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+Offsets are relative to the primary indexed header of the scope. Extension byte `1` inserts a zero u32 before the miter flag.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
+| 20 | 1 | `extension` | `u8` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
+| 21 | 1 | `mitered` | `u8` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
 
 ## `sheet_metal_contour_short_prefix`
 

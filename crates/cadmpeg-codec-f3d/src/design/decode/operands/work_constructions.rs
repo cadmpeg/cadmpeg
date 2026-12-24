@@ -268,7 +268,7 @@ pub(crate) fn bind_work_point_input_carriers(
 
 /// Type of the tracked identity record that follows a selection's three
 /// nested records.
-const TRACKED_ENTITY_IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
+pub(crate) const TRACKED_ENTITY_IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
 /// Type of the first nested record of a recipe-selection envelope.
 const RECIPE_SELECTION_FIRST_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 /// Type of the second nested record of a recipe-selection envelope.
