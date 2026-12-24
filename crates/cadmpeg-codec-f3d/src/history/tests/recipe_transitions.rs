@@ -483,6 +483,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
             construction.extended = external.map(|external| DesignThreadExtended {
                 external,
                 right_handed: None,
+                end: None,
             });
             *slot = Some(construction);
         }

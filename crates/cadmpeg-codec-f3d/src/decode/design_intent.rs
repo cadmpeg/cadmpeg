@@ -2307,6 +2307,11 @@ fn extend_related_design_records(
         &prereqs.design_parameter_owners,
         &prereqs.construction_recipes,
     )?;
+    crate::design::decode::scopes::mirror::bind_mirror_combine(
+        scan,
+        &mut design.design_parameter_scopes,
+        &prereqs.design_types,
+    )?;
     design.design_extrude_selection_groups =
         crate::design::decode::operands::extrude_selections::decode_extrude_selection_groups(
             scan,
