@@ -270,9 +270,8 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> &[crate::carchive::references::ReferenceList] {
         let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record).map_or(&[], |(lane, start, end)| {
-            exact.reference_lists(&lane.id, &(start..end))
-        })
+        self.object_span(record)
+            .map_or(&[], |(lane, span)| exact.reference_lists(&lane.id, &span))
     }
 
     /// The bodies that the object of `record` selects, each by the
