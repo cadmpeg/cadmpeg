@@ -24,8 +24,10 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell,
+    Vertex,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
@@ -2818,26 +2820,17 @@ impl<'a> DecodeContext<'a> {
                     point: point_id.clone(),
                     tolerance: None,
                 });
-                self.session
-                    .append_geometry_mut()?
-                    .shells
-                    .push(Shell::with_free_vertex(
-                        shell_id.clone(),
-                        region_id.clone(),
-                        vertex_id.clone(),
-                    ));
-                self.session
-                    .append_geometry_mut()?
-                    .regions
-                    .push(Region::new(
-                        region_id.clone(),
-                        body_id.clone(),
-                        vec![shell_id.clone()],
-                    ));
-                self.session
-                    .append_geometry_mut()?
-                    .bodies
-                    .push(body(body_id.clone(), &display));
+                let ids = WireBodyIds {
+                    body: body_id.clone(),
+                    region: region_id.clone(),
+                    shell: shell_id.clone(),
+                };
+                push_point_body(
+                    self.session.append_geometry_mut()?,
+                    ids,
+                    vec![vertex_id.clone()],
+                    display,
+                );
                 self.annotate_point_topology(
                     &point_id, &vertex_id, &shell_id, &region_id, &body_id, scaled,
                 );
@@ -2920,21 +2913,12 @@ impl<'a> DecodeContext<'a> {
                     );
                     return Ok(false);
                 }
-                let shell =
-                    Shell::with_members(shell_id.clone(), region_id.clone(), Vec::new(), vertices);
-                self.session.append_geometry_mut()?.shells.push(shell);
-                self.session
-                    .append_geometry_mut()?
-                    .regions
-                    .push(Region::new(
-                        region_id.clone(),
-                        body_id.clone(),
-                        vec![shell_id],
-                    ));
-                self.session
-                    .append_geometry_mut()?
-                    .bodies
-                    .push(body(body_id.clone(), &display));
+                let ids = WireBodyIds {
+                    body: body_id.clone(),
+                    region: region_id,
+                    shell: shell_id,
+                };
+                push_point_body(self.session.append_geometry_mut()?, ids, vertices, display);
                 let mut annotations =
                     AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
                 for point in &self.session.document().geometry.points[point_start..] {
@@ -4548,7 +4532,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         });
         edge_ids.push(id);
     }
-    let components = face_components(expand.ctx(), resolved)?;
+    let components = face_components(resolved);
     let grouping = region_shell_groups(expand.ctx(), raw, resolved, &components)?;
     let free_vertex_indices = brep_free_vertex_indices(expand.ctx(), resolved)?;
     if !free_vertex_indices.is_empty() && grouping.shells.len() != 1 {
@@ -4615,11 +4599,8 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         Vec::<cadmpeg_ir::ids::LoopId>::new(),
         "Rhino staged Brep face loop lists",
     )?;
-    let mut coedge_positions = ctx.alloc_filled(
-        raw.trims.len(),
-        None::<usize>,
-        "Rhino staged Brep coedge positions",
-    )?;
+    let mut written_trims =
+        ctx.alloc_filled(raw.trims.len(), false, "Rhino staged Brep written trims")?;
 
     for (index, loop_record) in resolved.loops.iter().enumerate() {
         let id = {
@@ -4661,7 +4642,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                             .then(*trim_index),
                     ))
                 }?;
-                if coedge_positions[*trim_index].is_none() {
+                if !written_trims[*trim_index] {
                     staged.draft.geometry_mut().edges.push(Edge {
                         id: synthetic_id.clone(),
                         carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
@@ -4679,7 +4660,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             } else {
                 c2.get(trim_index).cloned()
             };
-            coedge_positions[*trim_index] = Some(staged.draft.geometry().coedges.len());
+            written_trims[*trim_index] = true;
             let mut pcurves = Vec::new();
             if let Some(pcurve) = pcurve {
                 let [start, end] = trim.proxy_domain.0.get();
@@ -4746,28 +4727,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             tolerance: None,
         });
     }
-    for edge_index in 0..resolved.edges.len() {
-        let uses = &resolved.edges[edge_index].trims;
-        if uses.is_empty() {
-            continue;
-        }
-        for (offset, trim_index) in uses.iter().enumerate() {
-            let next = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::CoedgeId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "coedge"),
-                    key.clone()
-                        .then(cadmpeg_ir::identity_key!(".slot-"))
-                        .then(uses[(offset + 1) % uses.len()]),
-                ))
-            }?;
-            let Some(position) = coedge_positions[*trim_index] else {
-                return Err(crate::curves::GeometryError::unpositioned(
-                    "Brep coedge position is missing",
-                ));
-            };
-            staged.draft.geometry_mut().coedges[position].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut staged.draft.geometry_mut().coedges);
     let mut regions: Vec<Region> = Vec::new();
     let mut region_indices = HashMap::<_, usize>::new();
 
@@ -5385,38 +5345,19 @@ fn scaled_tolerance(
     ))
 }
 
-fn face_components(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    resolved: &crate::brep::ResolvedBrep,
-) -> Result<Vec<usize>, crate::curves::GeometryError> {
-    let mut parent = ctx.alloc_filled(resolved.faces.len(), 0usize, "Rhino Brep face parents")?;
-    for (index, value) in parent.iter_mut().enumerate() {
-        *value = index;
-    }
-    for edge in &resolved.edges {
-        let mut faces = ctx.alloc_filled(edge.trims.len(), 0usize, "Rhino Brep edge faces")?;
-        for (face, trim) in faces.iter_mut().zip(&edge.trims) {
-            *face = resolved.loops[resolved.trims[*trim].loop_index].face;
-        }
-        for pair in faces.windows(2) {
-            disjoint_set::union(&mut parent, pair[1], pair[0]);
-        }
-    }
-    let mut roots = ctx.alloc_filled(parent.len(), 0usize, "Rhino Brep face roots")?;
-    for (index, root) in roots.iter_mut().enumerate() {
-        *root = disjoint_set::root(&mut parent, index);
-    }
-    let mut labels = ctx.alloc_filled(parent.len(), None, "Rhino Brep face labels")?;
-    let mut components = ctx.alloc_filled(parent.len(), 0usize, "Rhino Brep face components")?;
-    let mut next = 0;
-    for (component, root) in components.iter_mut().zip(roots) {
-        *component = *labels[root].get_or_insert_with(|| {
-            let label = next;
-            next += 1;
-            label
+/// The edge-connected group of each face of `resolved`.
+fn face_components(resolved: &crate::brep::ResolvedBrep) -> Vec<usize> {
+    let uses = resolved
+        .edges
+        .iter()
+        .enumerate()
+        .flat_map(|(edge, record)| {
+            record.trims.iter().map(move |trim| {
+                let face = resolved.loops[resolved.trims[*trim].loop_index].face;
+                (face, edge)
+            })
         });
-    }
-    Ok(components)
+    disjoint_set::labels(resolved.faces.len(), uses)
 }
 
 fn brep_free_vertex_indices(
@@ -6029,15 +5970,17 @@ fn color(value: [u8; 4]) -> Color {
     Color::from_rgba8(value[0], value[1], value[2], value[3]).invert_alpha()
 }
 
-fn body(id: cadmpeg_ir::ids::BodyId, display: &ObjectDisplay) -> Body {
-    Body {
-        id,
-        kind: BodyKind::General,
-        transform: None,
-        name: display.name.clone(),
-        color: display.color,
-        visible: display.visible,
-        unstated: None,
+/// Adds the body of the points of one object, as the object displays it.
+fn push_point_body(
+    geometry: &mut cadmpeg_ir::document::Topology,
+    ids: WireBodyIds,
+    vertices: Vec<cadmpeg_ir::ids::VertexId>,
+    display: ObjectDisplay,
+) {
+    if let Some(body) = geometry.push_wire_body(ids, Vec::new(), vertices) {
+        body.name = display.name;
+        body.color = display.color;
+        body.visible = display.visible;
     }
 }
 

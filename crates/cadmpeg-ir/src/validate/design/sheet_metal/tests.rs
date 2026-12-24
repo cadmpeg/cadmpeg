@@ -89,7 +89,7 @@ fn attached_dimensions_check_parameter_kind_range_and_negation() {
     use crate::design::parameter::ParameterValue;
     use crate::design::units::{Quantity, ValueKind};
     use crate::scalar::FiniteReal;
-    use crate::validate::design::fixture::parameter;
+    use crate::validate::design::fixture::{assert_no_design_finding, assert_warning, parameter};
     let mut ir = document();
     let mut length = parameter("thickness", ValueKind::Quantity(Quantity::LENGTH));
     length.value = Some(ParameterValue::Number(FiniteReal::new(0.0).unwrap()));
@@ -97,12 +97,20 @@ fn attached_dimensions_check_parameter_kind_range_and_negation() {
     value["value"]["thickness"] = json!({"kind":"parameter","value":length.id});
     ir.design.features[0].definition.operation = operation(&value);
     ir.design.parameters.push(length);
-    assert_finding(&ir, "length is outside its permitted range");
-    ir.design.parameters[0].kind = Some(ValueKind::Boolean);
-    assert_finding(&ir, "length binds a parameter of another kind");
+    assert_warning(
+        &ir,
+        "whose cached value Number(FiniteReal(0.0)) it does not admit",
+    );
+    ir.design.parameters[0].value = Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap()));
+    assert_no_design_finding(&ir);
     value["value"]["thickness"]["kind"] = json!("negated");
     ir.design.features[0].definition.operation = operation(&value);
-    assert_finding(&ir, "length requires an unsigned dimension");
+    assert_warning(
+        &ir,
+        "whose cached value Number(FiniteReal(2.0)) it does not admit",
+    );
+    ir.design.parameters[0].kind = Some(ValueKind::Boolean);
+    assert_finding(&ir, "whose kind is Boolean");
 }
 
 #[test]

@@ -69,6 +69,9 @@ pub(crate) struct XrefTable {
     /// Outgoing XREF placements in source order; empty for a leaf document.
     pub(crate) references: Vec<XrefReference>,
     pub(crate) derived_references: Vec<DerivedReference>,
+    /// The Design asset GUID of the source document of a derived reference, by
+    /// its ordinal, where the table states one.
+    pub(crate) derived_assets: std::collections::BTreeMap<u32, String>,
     pub(crate) unplaced_references: Vec<String>,
     /// Type-admitted placements that do not close under their generation grammar.
     pub(crate) placement_failures: Vec<OccurrencePlacementFailure>,
@@ -224,6 +227,18 @@ impl ReferenceFieldsJson {
             neutron_role,
             neutron_data,
             transform: None,
+        })
+    }
+
+    fn into_derived(self, ordinal: usize) -> Result<DerivedReference, CodecError> {
+        let reference = self.into_record(ordinal)?;
+        Ok(DerivedReference {
+            id: format!("f3d:derived:reference#{ordinal}"),
+            ordinal: reference.ordinal,
+            from: reference.from,
+            relative_path: reference.relative_path,
+            neutron_role: reference.neutron_role,
+            neutron_data: reference.neutron_data,
         })
     }
 }
@@ -532,15 +547,7 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
         match reference {
             ReferenceJson::Xref(fields) => admitted_references.push(fields.into_record(ordinal)?),
             ReferenceJson::Derived(fields) => {
-                let reference = fields.into_record(ordinal)?;
-                derived_references.push(DerivedReference {
-                    id: format!("f3d:derived:reference#{ordinal}"),
-                    ordinal: reference.ordinal,
-                    from: reference.from,
-                    relative_path: reference.relative_path,
-                    neutron_role: reference.neutron_role,
-                    neutron_data: reference.neutron_data,
-                });
+                derived_references.push(fields.into_derived(ordinal)?);
             }
         }
     }

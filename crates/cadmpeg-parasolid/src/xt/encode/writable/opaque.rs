@@ -10,20 +10,21 @@
 //! a curve states no curve, as an edge on a degenerate curve does, and keeps
 //! its vertices and fins.
 
-use cadmpeg_ir::disjoint_set;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::codec::write::leave_out;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, ProceduralCurveId,
-    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
+    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, ProceduralCurveId,
+    ProceduralSurfaceId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, LoopBoundary, Shell};
+use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell};
 
 use super::super::describe;
 use super::{CarrierFamily, OmissionReason, OmittedCarrier, ReducedProcedural};
@@ -395,13 +396,6 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
         )
     };
     let mut owned = ir.into_owned();
-    let omitted_faces: BTreeSet<FaceId> = owned
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| surfaces.contains(&face.surface))
-        .map(|face| face.id.clone())
-        .collect();
     let edge_set: BTreeSet<&EdgeId> = edges.iter().collect();
     for edge in &mut owned.geometry.edges {
         if edge_set.contains(&edge.id) {
@@ -417,7 +411,7 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
             coedge.use_curve = None;
         }
     }
-    let omitted = omit_faces(&mut owned, &omitted_faces);
+    let omitted = omit_faces(&mut owned, &surfaces);
     let model = &mut owned.geometry;
     model.surfaces.retain(|surface| {
         !surface
@@ -458,310 +452,113 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
     }
 }
 
-/// Split each shell of `shells` in `ir` whose faces do not connect through
-/// shared edges or vertices into one shell for each connected face set. An XT
-/// SHELL is a connected set of faces. The first set keeps the shell with its
-/// wire edges and free vertices; each other set takes a new shell in the same
-/// region.
-fn split_disconnected_shells(ir: &mut CadIr, shells: &BTreeSet<ShellId>) {
+/// Take the faces on `surfaces` out of `ir` with their loops and coedges, the
+/// edges, vertices, and parameter-space curves of those that no remaining
+/// topology uses, and the shells, regions, and bodies left empty. Each opened
+/// shell is split into its connected faces, since an XT SHELL is a connected
+/// set of faces. Return the solid bodies stated as sheet bodies, the omitted
+/// bodies, and the counts of the omitted edges, vertices, and parameter-space
+/// curve uses.
+fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission {
     let model = &mut ir.geometry;
-    let loop_faces: BTreeMap<&LoopId, &FaceId> = model
-        .loops
-        .iter()
-        .map(|loop_| (&loop_.id, &loop_.face))
-        .collect();
-    let edge_ends: BTreeMap<&EdgeId, [&VertexId; 2]> = model
-        .edges
-        .iter()
-        .filter_map(|edge| {
-            Some((
-                &edge.id,
-                edge.ends.as_ref().map(|ends| [&ends.start, &ends.end])?,
-            ))
-        })
-        .collect();
-    let mut touches: BTreeMap<&FaceId, Vec<String>> = BTreeMap::new();
-    for coedge in &model.coedges {
-        let Some(face) = loop_faces.get(&coedge.owner_loop) else {
-            continue;
-        };
-        let entry = touches.entry(face).or_default();
-        entry.push(format!("e{}", coedge.edge));
-        for vertex in edge_ends.get(&coedge.edge).into_iter().flatten() {
-            entry.push(format!("v{vertex}"));
-        }
-    }
-    for loop_ in &model.loops {
-        let entry = touches.entry(&loop_.face).or_default();
-        entry.extend(loop_.vertices().map(|vertex| format!("v{vertex}")));
-    }
-    let mut splits: Vec<(ShellId, RegionId, Vec<Vec<FaceId>>)> = Vec::new();
-    for shell in model
-        .shells
-        .iter()
-        .filter(|shell| shells.contains(&shell.id))
-    {
-        let shell_faces: Vec<FaceId> = model
-            .faces
-            .iter()
-            .filter(|face| face.shell == shell.id)
-            .map(|face| face.id.clone())
-            .collect();
-        let components = connected_faces(&shell_faces, &touches);
-        if components.len() > 1 {
-            splits.push((shell.id.clone(), shell.region.clone(), components));
-        }
-    }
-    let mut moved: BTreeMap<FaceId, ShellId> = BTreeMap::new();
-    for (shell_id, region_id, components) in splits {
-        let mut added = Vec::new();
-        for (ordinal, faces) in components.iter().enumerate().skip(1) {
-            let Ok(id) = ShellId::mint(format!("{shell_id}@component{ordinal}")) else {
-                continue;
-            };
-            if faces.is_empty() {
-                continue;
-            }
-            let shell = Shell::new(id.clone(), region_id.clone());
-            for face in faces {
-                moved.insert(face.clone(), id.clone());
-            }
-            added.push(shell);
-        }
-        if let Some(region) = model
-            .regions
-            .iter_mut()
-            .find(|region| region.id == region_id)
-        {
-            let mut after = shell_id.clone();
-            for shell in &added {
-                region.insert_shell_after(&after, shell.id.clone());
-                after = shell.id.clone();
-            }
-        }
-        model.shells.extend(added);
-    }
-    for face in &mut model.faces {
-        if let Some(shell) = moved.get(&face.id) {
-            face.shell = shell.clone();
-        }
-    }
-}
-
-/// The sets of `faces` that connect through the shared edge and vertex keys
-/// in `touches`, in the order of their first face.
-fn connected_faces(faces: &[FaceId], touches: &BTreeMap<&FaceId, Vec<String>>) -> Vec<Vec<FaceId>> {
-    let mut parent: Vec<usize> = (0..faces.len()).collect();
-    let mut owner: BTreeMap<&str, usize> = BTreeMap::new();
-    for (index, face) in faces.iter().enumerate() {
-        for key in touches.get(face).into_iter().flatten() {
-            match owner.get(key.as_str()) {
-                Some(&other) => disjoint_set::union_to_least(&mut parent, index, other),
-                None => {
-                    owner.insert(key.as_str(), index);
-                }
-            }
-        }
-    }
-    let mut components: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
-    for (index, face) in faces.iter().enumerate() {
-        let at = disjoint_set::root(&mut parent, index);
-        components.entry(at).or_default().push(face.clone());
-    }
-    components.into_values().collect()
-}
-
-/// Remove `faces` from `ir` with their loops and coedges, the edges,
-/// vertices, and parameter-space curves of those that no remaining topology
-/// uses, and the shells, regions, and bodies left empty. Return the solid
-/// bodies stated as sheet bodies, the omitted bodies, and the counts of the
-/// omitted edges, vertices, and parameter-space curve uses.
-fn omit_faces(ir: &mut CadIr, faces: &BTreeSet<FaceId>) -> OpaqueOmission {
-    if faces.is_empty() {
+    let left_out = leave_out(model, |face| surfaces.contains(&face.surface), |_| false);
+    if left_out.faces.is_empty() {
         return OpaqueOmission::default();
     }
-    let model = &mut ir.geometry;
-    let loops: BTreeSet<LoopId> = model
-        .loops
-        .iter()
-        .filter(|loop_| faces.contains(&loop_.face))
-        .map(|loop_| loop_.id.clone())
-        .collect();
-    let coedges: BTreeSet<CoedgeId> = model
-        .coedges
-        .iter()
-        .filter(|coedge| loops.contains(&coedge.owner_loop))
-        .map(|coedge| coedge.id.clone())
-        .collect();
-    let mut candidate_edges: BTreeSet<EdgeId> = BTreeSet::new();
-    let mut candidate_vertices: BTreeSet<VertexId> = BTreeSet::new();
-    let mut candidate_pcurves: BTreeSet<PcurveId> = BTreeSet::new();
-    for coedge in model
-        .coedges
-        .iter()
-        .filter(|coedge| coedges.contains(&coedge.id))
-    {
-        candidate_edges.insert(coedge.edge.clone());
-        candidate_pcurves.extend(coedge.pcurves.iter().map(|use_| use_.pcurve.clone()));
+    ShellArenas {
+        faces: &mut model.faces,
+        loops: &model.loops,
+        coedges: &model.coedges,
+        edges: &model.edges,
+        shells: &mut model.shells,
+        regions: &mut model.regions,
     }
-    for loop_ in model.loops.iter().filter(|loop_| loops.contains(&loop_.id)) {
-        candidate_vertices.extend(loop_.vertices().cloned());
-        if let LoopBoundary::Vertex { pcurves, .. } = &loop_.boundary {
-            candidate_pcurves.extend(pcurves.iter().map(|use_| use_.pcurve.clone()));
-        }
-    }
-    let omitted_pcurve_uses = model
-        .coedges
-        .iter()
-        .filter(|coedge| coedges.contains(&coedge.id))
-        .flat_map(|coedge| &coedge.pcurves)
-        .count();
-    let shells: BTreeSet<ShellId> = model
-        .faces
-        .iter()
-        .filter(|face| faces.contains(&face.id))
-        .map(|face| face.shell.clone())
-        .collect();
-    let bodies_of_shells: BTreeSet<BodyId> = model
-        .regions
-        .iter()
-        .filter(|region| region.stated_shells().any(|shell| shells.contains(shell)))
-        .map(|region| region.body.clone())
-        .collect();
-    model.faces.retain(|face| !faces.contains(&face.id));
-    model.loops.retain(|loop_| !loops.contains(&loop_.id));
-    let mut rings: BTreeMap<EdgeId, Vec<CoedgeId>> = BTreeMap::new();
-    for coedge in &model.coedges {
-        if !coedges.contains(&coedge.id) {
-            rings
-                .entry(coedge.edge.clone())
-                .or_default()
-                .push(coedge.id.clone());
-        }
-    }
-    model.coedges.retain(|coedge| !coedges.contains(&coedge.id));
-    for coedge in &mut model.coedges {
-        if !coedges.contains(&coedge.radial_next) {
-            continue;
-        }
-        if let Some(ring) = rings.get(&coedge.edge) {
-            let at = ring.iter().position(|id| id == &coedge.id).unwrap_or(0);
-            if let Some(next) = ring.get((at + 1) % ring.len()) {
-                coedge.radial_next = next.clone();
-            }
-        }
-    }
-    let faced_shells: BTreeSet<&ShellId> = model.faces.iter().map(|face| &face.shell).collect();
-    let emptied_shells: BTreeSet<ShellId> = model
-        .shells
-        .iter()
-        .filter(|shell| {
-            shells.contains(&shell.id)
-                && !faced_shells.contains(&shell.id)
-                && shell.members.is_empty()
-        })
-        .map(|shell| shell.id.clone())
-        .collect();
-    model
-        .shells
-        .retain(|shell| !emptied_shells.contains(&shell.id));
-    split_disconnected_shells(ir, &shells);
-    let model = &mut ir.geometry;
-    let mut emptied_regions: BTreeSet<RegionId> = BTreeSet::new();
-    for region in &mut model.regions {
-        let before = region.stated_shells().count();
-        region.retain_stated_shells(|shell| !emptied_shells.contains(shell));
-        if before != 0 && region.stated_shells().next().is_none() {
-            emptied_regions.insert(region.id.clone());
-        }
-    }
-    model
-        .regions
-        .retain(|region| !emptied_regions.contains(&region.id));
-    let mut emptied_bodies: BTreeSet<BodyId> = BTreeSet::new();
+    .split_shells(
+        Join::EdgeOrVertex,
+        |shell| left_out.opened_shells.contains(&shell.id),
+        |shell, ordinal, _| {
+            let tail = IdentityKeyTail::empty()
+                .dash(cadmpeg_ir::identity_key!("component"))
+                .dash(ordinal);
+            Identity::from(shell).with_key_tail(&tail).into()
+        },
+    );
     let mut sheet_bodies = Vec::new();
-    let region_bodies: BTreeSet<&BodyId> =
-        model.regions.iter().map(|region| &region.body).collect();
     for body in &mut model.bodies {
-        if !bodies_of_shells.contains(&body.id) {
-            continue;
-        }
-        if !region_bodies.contains(&body.id) {
-            emptied_bodies.insert(body.id.clone());
-        } else if body.kind == BodyKind::Solid {
+        if body.kind == BodyKind::Solid && left_out.opened_bodies.contains(&body.id) {
             body.kind = BodyKind::Sheet;
             sheet_bodies.push(body.id.to_string());
         }
     }
-    model
-        .bodies
-        .retain(|body| !emptied_bodies.contains(&body.id));
+    let bodies: BTreeSet<&BodyId> = left_out.bodies.iter().map(|body| &body.id).collect();
     for definition in &mut ir.model.product_definitions {
-        definition
-            .bodies
-            .retain(|body| !emptied_bodies.contains(body));
+        definition.bodies.retain(|body| !bodies.contains(body));
     }
+
     let used_edges: BTreeSet<&EdgeId> = model
         .coedges
         .iter()
         .map(|coedge| &coedge.edge)
         .chain(model.shells.iter().flat_map(Shell::wire_edges))
         .collect();
-    let dropped_edges: BTreeSet<EdgeId> = candidate_edges
-        .into_iter()
+    let omitted_edges: BTreeSet<&EdgeId> = left_out
+        .coedges
+        .iter()
+        .map(|coedge| &coedge.edge)
         .filter(|edge| !used_edges.contains(edge))
         .collect();
-    for edge in model
+    let edges: Vec<Edge> = model
         .edges
-        .iter()
-        .filter(|edge| dropped_edges.contains(&edge.id))
-    {
-        candidate_vertices.extend(edge.vertices().cloned());
-    }
-    model.edges.retain(|edge| !dropped_edges.contains(&edge.id));
+        .extract_if(.., |edge| omitted_edges.contains(&edge.id))
+        .collect();
     let used_vertices: BTreeSet<&VertexId> = model
         .edges
         .iter()
-        .flat_map(cadmpeg_ir::topology::Edge::vertices)
-        .chain(
-            model
-                .loops
-                .iter()
-                .flat_map(cadmpeg_ir::topology::Loop::vertices),
-        )
+        .flat_map(Edge::vertices)
+        .chain(model.loops.iter().flat_map(Loop::vertices))
         .chain(model.shells.iter().flat_map(Shell::free_vertices))
         .collect();
-    let dropped_vertices: BTreeSet<VertexId> = candidate_vertices
-        .into_iter()
+    let omitted_vertices: BTreeSet<&VertexId> = left_out
+        .loops
+        .iter()
+        .flat_map(Loop::vertices)
+        .chain(edges.iter().flat_map(Edge::vertices))
         .filter(|vertex| !used_vertices.contains(vertex))
         .collect();
+    let vertices = model.vertices.len();
     model
         .vertices
-        .retain(|vertex| !dropped_vertices.contains(&vertex.id));
-    let used_pcurves: BTreeSet<&PcurveId> = model
-        .coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| &use_.pcurve))
-        .chain(model.loops.iter().flat_map(|loop_| match &loop_.boundary {
-            LoopBoundary::Vertex { pcurves, .. } => {
-                pcurves.iter().map(|use_| &use_.pcurve).collect()
-            }
-            LoopBoundary::Ring(_) => Vec::new(),
-        }))
-        .collect();
-    let dropped_pcurves: BTreeSet<PcurveId> = candidate_pcurves
-        .into_iter()
+        .retain(|vertex| !omitted_vertices.contains(&vertex.id));
+    let used_pcurves: BTreeSet<&PcurveId> = pcurves(&model.coedges, &model.loops).collect();
+    let omitted_pcurves: BTreeSet<&PcurveId> = pcurves(&left_out.coedges, &left_out.loops)
         .filter(|pcurve| !used_pcurves.contains(pcurve))
         .collect();
     model
         .pcurves
-        .retain(|pcurve| !dropped_pcurves.contains(&pcurve.id));
+        .retain(|pcurve| !omitted_pcurves.contains(&pcurve.id));
     OpaqueOmission {
         sheet_bodies,
-        bodies: emptied_bodies.iter().map(ToString::to_string).collect(),
-        omitted_edges: dropped_edges.len(),
-        omitted_vertices: dropped_vertices.len(),
-        omitted_pcurve_uses,
+        bodies: left_out
+            .bodies
+            .iter()
+            .map(|body| body.id.to_string())
+            .collect(),
+        omitted_edges: edges.len(),
+        omitted_vertices: vertices - model.vertices.len(),
+        omitted_pcurve_uses: left_out
+            .coedges
+            .iter()
+            .map(|coedge| coedge.pcurves.len())
+            .sum(),
         ..OpaqueOmission::default()
     }
+}
+
+/// The parameter-space curves that `coedges` and the vertices of `loops` use.
+fn pcurves<'a>(coedges: &'a [Coedge], loops: &'a [Loop]) -> impl Iterator<Item = &'a PcurveId> {
+    coedges
+        .iter()
+        .flat_map(|coedge| &coedge.pcurves)
+        .chain(loops.iter().flat_map(Loop::vertex_pcurves))
+        .map(|use_| &use_.pcurve)
 }
