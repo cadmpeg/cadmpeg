@@ -281,21 +281,22 @@ impl Transform {
     }
 
     /// Whether `self` agrees with `other`: their translations lie within
-    /// `linear` of each other, and each pair of columns of their linear parts
-    /// within `angular` times the length of the longer column.
+    /// `translation` of each other, and each pair of columns of their linear
+    /// parts, the images of the axes, within `axes` times the length of the
+    /// longer column.
     #[must_use]
-    pub fn agrees_with(self, other: Self, linear: f64, angular: f64) -> bool {
+    pub fn agrees_with(self, other: Self, translation: f64, axes: f64) -> bool {
         let length = |vector: Vector3| {
             (vector.x * vector.x + vector.y * vector.y + vector.z * vector.z).sqrt()
         };
         let apart = |left: FiniteVector3, right: FiniteVector3| length(left.get() - right.get());
-        apart(self.translation(), other.translation()) <= linear
+        apart(self.translation(), other.translation()) <= translation
             && self
                 .linear_columns()
                 .into_iter()
                 .zip(other.linear_columns())
                 .all(|(left, right)| {
-                    apart(left, right) <= angular * length(left.get()).max(length(right.get()))
+                    apart(left, right) <= axes * length(left.get()).max(length(right.get()))
                 })
     }
 

@@ -145,11 +145,18 @@ fn the_axis_of_a_half_turn_has_a_positive_largest_component() {
             });
             [x, y, z, 0.0]
         });
-        let rigid = ProperRigidTransform::new(Transform::affine(rows).expect("finite"))
+        let exact = ProperRigidTransform::new(Transform::affine(rows).expect("finite"))
             .expect("a half turn");
-        let (stated, angle) = rigid.axis_angle().expect("a turn");
-        assert!((angle.get() - PI).abs() <= EPS_ROUNDING);
-        assert!((*stated.as_raw() + raw).norm() <= EPS_ROUNDING);
+        let about = |angle| {
+            Turn::new(axis, angle)
+                .transform(Point3::new(0.0, 0.0, 0.0))
+                .expect("a half turn")
+        };
+        for rigid in [exact, about(PI), about(-PI)] {
+            let (stated, angle) = rigid.axis_angle().expect("a turn");
+            assert!((angle.get() - PI).abs() <= EPS_ROUNDING);
+            assert!((*stated.as_raw() + raw).norm() <= EPS_ROUNDING);
+        }
     }
 }
 

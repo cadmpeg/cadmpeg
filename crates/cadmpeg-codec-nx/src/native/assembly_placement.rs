@@ -17,7 +17,8 @@ use crate::om::compact::CompactIndexAtom;
 
 const ENTRY_NAME: &str = "/Root/UG_PART/UG_PART";
 const ID_PREFIX: &str = "nx:assembly:placement#";
-/// Largest rounding of a stored rotation ([`Transform::rigid_deviation`]).
+/// Largest [`Transform::rigid_deviation`] of the rotation block of a frame.
+/// Bytes with a larger one are no frame.
 const EPS_PLACEMENT_ROTATION: f64 = 1e-4;
 
 cadmpeg_core::named_optional_field!(deserialize_object_record, String, "object_record");
@@ -105,8 +106,8 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
 }
 
 impl AssemblyPlacement {
-    /// The placement of the child part. A frame states its rotation in fewer
-    /// digits than binary64 holds, so this is the rotation nearest to it.
+    /// The placement of the child part, with the rotation nearest to the
+    /// stored rotation block.
     pub(super) fn transform(&self) -> Option<Transform> {
         rigid_transform(&self.matrix, self.weight)
     }

@@ -183,18 +183,19 @@ impl ProperRigidTransform {
     /// rotation. It is absent where the matrix states no turn: an angle of at
     /// most `1e-12` is the rounding of its coefficients.
     ///
-    /// The two axes of a half turn state the same rotation; the one whose
-    /// largest component is positive is returned.
+    /// The two axes of a half turn state the same rotation. The one whose
+    /// largest component is positive is returned, also where rounding makes
+    /// the angle about it larger than a half turn.
     #[must_use]
     pub fn axis_angle(&self) -> Option<(UnitVector3, Angle)> {
         const NO_TURN: f64 = 1.0e-12;
         let [w, x, y, z] = self.quaternion();
-        let axis = if w < 0.0 {
-            Vector3::new(-x, -y, -z)
+        let (cosine, axis) = if w < -NO_TURN {
+            (-w, Vector3::new(-x, -y, -z))
         } else {
-            Vector3::new(x, y, z)
+            (w.max(0.0), Vector3::new(x, y, z))
         };
-        let angle = 2.0 * axis.norm().portable_atan2(w.abs());
+        let angle = 2.0 * axis.norm().portable_atan2(cosine);
         if angle <= NO_TURN {
             return None;
         }

@@ -23,7 +23,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, WindingFrame};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
@@ -1940,7 +1940,7 @@ impl<'a> DecodeContext<'a> {
             )?;
             *mesh = mesh
                 .clone()
-                .placed(transform, WindingFrame::Mesh)
+                .placed(transform)
                 .map_err(|error| error.to_string())?;
 
             let id = mesh.id.as_str().to_string();

@@ -3,7 +3,7 @@ use crate::math::{Point3, Vector3};
 use crate::tessellation::{
     ChannelAddressing, ColorAddressing, MeshColors, MeshPlacementError, ShadedTriangle,
     ShadedVertex, Strip, Strips, Tessellation, TessellationChannel, TessellationId,
-    TessellationMesh, TextureCoordinateAddressing, TextureCoordinates, WindingFrame,
+    TessellationMesh, TextureCoordinateAddressing, TextureCoordinates,
 };
 use crate::topology::Color;
 use crate::transform::Transform;
@@ -89,9 +89,7 @@ fn a_mirrored_mesh_keeps_its_triangles_on_the_side_of_its_normals() {
             .into_iter()
             .map(|[first, second, third]| [first, third, second])
             .collect::<Vec<_>>();
-        let placed = source
-            .placed(mirror(), WindingFrame::Mesh)
-            .expect("a finite placement");
+        let placed = source.placed(mirror()).expect("a finite placement");
         assert_eq!(placed.vertices()[1].get(), Point3::new(8.0, 0.0, 0.0));
         assert_eq!(placed.vertex_count(), 4);
         assert_eq!(placed.triangles(), turned);
@@ -101,14 +99,6 @@ fn a_mirrored_mesh_keeps_its_triangles_on_the_side_of_its_normals() {
             vec![FiniteVector3::new(up()).expect("finite"); 4]
         );
     }
-}
-
-#[test]
-fn a_source_that_states_the_placed_order_keeps_it() {
-    let placed = tessellation(quad())
-        .placed(mirror(), WindingFrame::Placed)
-        .expect("a finite placement");
-    assert_eq!(placed.triangles(), [[0, 1, 2], [2, 1, 3]]);
 }
 
 #[test]
@@ -123,7 +113,7 @@ fn a_placement_that_keeps_orientation_keeps_the_mesh_form() {
     ])
     .expect("finite");
     let placed = tessellation(strips)
-        .placed(half_turn, WindingFrame::Mesh)
+        .placed(half_turn)
         .expect("a finite placement");
     assert_eq!(placed.strip_lengths(), [4]);
     assert_eq!(placed.vertices()[3].get(), Point3::new(-1.0, -1.0, 5.0));
@@ -164,7 +154,7 @@ fn corner_data_turns_with_its_triangle() {
             values: vec![color(0.0), color(0.5), color(1.0)],
         }))
         .expect("colours")
-        .placed(mirror(), WindingFrame::Mesh)
+        .placed(mirror())
         .expect("a finite placement");
     assert_eq!(placed.triangles(), [[0, 2, 1]]);
     let mirrored = |x: f64| FiniteVector3::new(along(-x)).expect("finite");
@@ -206,7 +196,7 @@ fn a_normal_takes_the_inverse_transpose_and_unit_length() {
                 .collect(),
             triangles: vec![[0, 1, 2]],
         })
-        .placed(flatten(scale), WindingFrame::Mesh)
+        .placed(flatten(scale))
         .expect("a finite placement");
         let expected = Vector3::new(1.0, 0.0, 2.0).unit().expect("a direction");
         assert!((placed.vertex_normals()[0].get() - expected).norm() <= 2.0 * f64::EPSILON);
@@ -225,9 +215,7 @@ fn a_zero_normal_stays_zero_and_a_singular_placement_places_no_normal() {
             triangles: vec![[0, 1, 2]],
         })
     };
-    let placed = mesh(zero)
-        .placed(mirror(), WindingFrame::Mesh)
-        .expect("a finite placement");
+    let placed = mesh(zero).placed(mirror()).expect("a finite placement");
     assert_eq!(placed.vertex_normals()[0].get(), zero);
     let flat = Transform::affine([
         [1.0, 0.0, 0.0, 0.0],
@@ -235,10 +223,7 @@ fn a_zero_normal_stays_zero_and_a_singular_placement_places_no_normal() {
         [0.0, 0.0, 0.0, 0.0],
     ])
     .expect("finite");
-    assert_eq!(
-        mesh(up()).placed(flat, WindingFrame::Mesh),
-        Err(MeshPlacementError::Normal)
-    );
+    assert_eq!(mesh(up()).placed(flat), Err(MeshPlacementError::Normal));
 }
 
 #[test]
@@ -252,7 +237,7 @@ fn the_deflection_takes_the_greatest_stretch() {
     let placed = tessellation(quad())
         .with_chordal_deflection(Some(0.5))
         .expect("a deflection")
-        .placed(stretched, WindingFrame::Mesh)
+        .placed(stretched)
         .expect("a finite placement");
     let deflection = placed.chordal_deflection().expect("a deflection").get();
     assert!((deflection - 1.5).abs() <= 4.0 * f64::EPSILON);
@@ -267,7 +252,7 @@ fn a_vertex_outside_the_finite_range_is_not_placed() {
     ])
     .expect("finite");
     assert_eq!(
-        tessellation(quad()).placed(huge, WindingFrame::Mesh),
+        tessellation(quad()).placed(huge),
         Err(MeshPlacementError::Vertex)
     );
 }

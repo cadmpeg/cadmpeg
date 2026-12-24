@@ -87,7 +87,7 @@ const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
 const STATES_FREE: [u32; 2] = [1, 4];
 
-/// Largest rounding of a stored rotation ([`Transform::rigid_deviation`]).
+/// Largest [`Transform::rigid_deviation`] of a stored rotation.
 const EPS_ORTHO: f64 = 1e-6;
 /// Largest deviation of the stored trailing word from `1`.
 const EPS_UNIT: f64 = 1e-9;

@@ -137,10 +137,11 @@ fn file_with_part(part: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
-fn a_rounded_frame_rotation_gives_a_rigid_occurrence() {
+fn a_frame_rotation_within_the_limit_gives_a_rigid_occurrence() {
     const HALF: [u8; 4] = [0x50, 0, 0, 0];
     const MINUS_HALF: [u8; 4] = [0xd0, 0, 0, 0];
-    /// The cosine of a twelfth of a turn, larger by about `3e-5`.
+    /// A made-up entry: the cosine of a twelfth of a turn, larger by about
+    /// `3e-5`.
     const COSINE: [u8; 4] = [0x50, 0x0b, 0xb6, 0xb6];
     let rows = [
         &COSINE[..],

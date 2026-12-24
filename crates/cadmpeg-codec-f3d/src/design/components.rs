@@ -315,8 +315,8 @@ fn world_in(
     )
 }
 
-/// Whether a world pose is the identity within the placement tolerances:
-/// unit entries of the linear block and millimetres of the translation.
+/// Whether a world pose is the identity within the placement tolerances: the
+/// distance of each placed axis and millimetres of the translation.
 fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
     transform.agrees_with(
         cadmpeg_ir::transform::Transform::identity(),
@@ -492,8 +492,8 @@ const EPS_PATH_POSE_AGREE: f64 = 1.0e-6;
 const EPS_PATH_POSE_SHIFT_MM: f64 = 1.0e-4;
 const EPS_PATH_POSE_LINEAR: f64 = 1.0e-6;
 
-/// Relative tolerance between two definition-local poses: rotation entries
-/// absolutely, translation scaled to its magnitude (at least 1 mm).
+/// Relative tolerance between two definition-local poses: the distance of each
+/// placed axis, and the translation scaled to its magnitude (at least 1 mm).
 const EPS_PATH_POSE_LOCAL_REL: f64 = 1.0e-6;
 /// Search steps allowed when assigning carriers to instances.
 // resource-cap: MAX_PATH_ASSIGNMENT_STEPS = 4

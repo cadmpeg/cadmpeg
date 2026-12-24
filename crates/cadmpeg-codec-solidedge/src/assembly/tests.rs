@@ -189,8 +189,8 @@ fn state_word_states_no_suppression() {
 }
 
 #[test]
-fn a_rotation_rounded_in_the_source_gives_a_rigid_placement() {
-    // Three, four and five, rounded to eight digits.
+fn a_rotation_within_the_limit_gives_a_rigid_placement() {
+    // A made-up rotation with one entry off by `4e-8`.
     let result = single(|spec| {
         spec.rotation = [0.6, 0.8, 0.0, -0.800_000_04, 0.6, 0.0, 0.0, 0.0, 1.0];
     });

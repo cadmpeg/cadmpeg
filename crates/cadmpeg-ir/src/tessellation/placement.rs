@@ -10,16 +10,6 @@ use crate::scalar::PositiveReal;
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
-/// The coordinates in which the source's triangle order gives the outside.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindingFrame {
-    /// The mesh's own coordinates. A placement that reverses orientation turns
-    /// each triangle, so the triangles and the normals keep the same side.
-    Mesh,
-    /// The placed coordinates. The placement keeps the triangle order.
-    Placed,
-}
-
 /// The part of a mesh that a transform cannot place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MeshPlacementError {
@@ -37,15 +27,17 @@ pub enum MeshPlacementError {
 impl Tessellation {
     /// The tessellation in the coordinates that `placement` maps its own to.
     ///
-    /// The mesh is placed as [`TessellationMesh::placed`] states. The chordal
-    /// deflection takes the greatest stretch of the map. A turned triangle
-    /// turns the corner data of its channels, texture coordinates and colours.
-    /// The other owned data does not depend on the coordinates.
-    pub fn placed(
-        self,
-        placement: Transform,
-        winding: WindingFrame,
-    ) -> Result<Self, MeshPlacementError> {
+    /// Each vertex takes the map and each normal its inverse transpose, of
+    /// unit length. A normal of zero length states no direction and stays
+    /// zero. The chordal deflection takes the greatest stretch of the map.
+    ///
+    /// A map that reverses orientation exchanges the last two corners of each
+    /// triangle, with their corner data in the channels, texture coordinates
+    /// and colours, so the triangles and the normals keep the same side. A
+    /// strip mesh then becomes a triangle list with the same vertices and
+    /// triangle ordinals. The other owned data does not depend on the
+    /// coordinates.
+    pub fn placed(self, placement: Transform) -> Result<Self, MeshPlacementError> {
         let chordal_deflection = self
             .chordal_deflection
             .map(
@@ -57,11 +49,11 @@ impl Tessellation {
             .map(|scaled| scaled.ok_or(MeshPlacementError::Deflection))
             .transpose()?;
         let mut placed = Self {
-            mesh: self.mesh.placed(placement, winding)?,
+            mesh: self.mesh.placed(placement)?,
             chordal_deflection,
             ..self
         };
-        if turns_triangles(placement, winding) {
+        if turns_triangles(placement) {
             for channel in &mut placed.channels {
                 if let ChannelAddressing::Corner { indices } = &mut channel.addressing {
                     turn_corners(indices);
@@ -83,17 +75,7 @@ impl Tessellation {
 }
 
 impl TessellationMesh<FinitePoint3, FiniteVector3> {
-    /// The mesh in the coordinates that `placement` maps its own to.
-    ///
-    /// Each vertex takes the map and each normal its inverse transpose, of
-    /// unit length. A normal of zero length states no direction and stays
-    /// zero. Where `winding` and the map turn the triangles, a strip mesh
-    /// becomes a triangle list with the same vertices and triangle ordinals.
-    pub fn placed(
-        self,
-        placement: Transform,
-        winding: WindingFrame,
-    ) -> Result<Self, MeshPlacementError> {
+    fn placed(self, placement: Transform) -> Result<Self, MeshPlacementError> {
         let mut normal_map = None;
         let placed = self
             .try_map_points(|point| {
@@ -106,7 +88,7 @@ impl TessellationMesh<FinitePoint3, FiniteVector3> {
                     .get_or_insert_with(|| NormalMap::of(placement))
                     .apply(normal)
             })?;
-        Ok(if turns_triangles(placement, winding) {
+        Ok(if turns_triangles(placement) {
             placed.turned_over()
         } else {
             placed
@@ -170,8 +152,8 @@ impl TessellationMesh<FinitePoint3, FiniteVector3> {
 }
 
 /// Whether placing by `placement` turns each triangle.
-fn turns_triangles(placement: Transform, winding: WindingFrame) -> bool {
-    winding == WindingFrame::Mesh && placement.orientation().is_some_and(|sign| sign < 0.0)
+fn turns_triangles(placement: Transform) -> bool {
+    placement.orientation().is_some_and(|sign| sign < 0.0)
 }
 
 /// Exchange the values of the last two corners of each triangle.
