@@ -649,13 +649,7 @@ fn fallback_counts_only_frozen_modeling_features() {
         "Joint",
         FeatureOperation::Joint(Box::new(joint_from_source())),
     );
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     assert!(body
         .notes
         .iter()
@@ -671,13 +665,7 @@ fn assembly_step_fallback_reports_the_freeze_boundary() {
         "Joint",
         FeatureOperation::Joint(Box::new(joint_from_source())),
     );
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     let document: Value = cadmpeg_core::serde_erase::json::from_slice(&body.bytes).unwrap();
     assert_eq!(document["features"][0]["name"], "Import1");
     assert_eq!(document["assembly"]["joints"][0]["name"], "Joint");
@@ -776,13 +764,7 @@ fn assembly_input_state_read_omits_markers_and_joints_from_severed_features() {
     design::feature(&mut ir, "Unsupported").component = Some(part);
     let trigger = design::feature_id("Unsupported");
 
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     let lowering = body
         .lowering
         .as_ref()
@@ -953,13 +935,7 @@ fn no_history_assembly_keeps_component_instances_and_hidden_paths() {
         output["appearances"]["bodies"]["Body1"]["color"],
         json!([255, 0, 0])
     );
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     assert_eq!(body.notes[1..], ["feature outcome: 1 frozen import"]);
     if let Some(report) = eval_cli("no-history-assembly", &output) {
         check_live_instances("no-history-assembly", &report);
@@ -1149,13 +1125,7 @@ fn unordered_imports_use_only_the_member_result_and_report_its_links() {
 fn history_free_outcome_counts_component_imports() {
     let (mut ir, _) = assembly_cube(false);
     add_root_cube(&mut ir);
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     assert_eq!(body.notes[1..], ["feature outcome: 2 frozen imports"]);
 }
 
@@ -1181,13 +1151,7 @@ fn root_and_instanced_component_import_only_their_own_bodies() {
         assert_eq!(report["body_count"], 3);
         assert_eq!(report["total"]["volume_mm3"], 2008.0);
     }
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Container, test_step_exporter);
     assert!(body
         .notes
         .iter()
@@ -1215,13 +1179,7 @@ fn live_count_excludes_markers_before_a_stored_import() {
         },
     );
     design::feature(&mut ir, "Base").component = Some(part);
-    let body = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(test_step_exporter),
-    )
-    .unwrap();
+    let body = exported(&ir, Encoding::Json, test_step_exporter);
     assert!(body
         .notes
         .iter()

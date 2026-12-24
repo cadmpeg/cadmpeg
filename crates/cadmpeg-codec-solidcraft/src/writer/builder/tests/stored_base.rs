@@ -319,24 +319,12 @@ fn a_stored_solid_imports_the_cube_in_both_encodings() {
         .as_str()
         .unwrap()
         .starts_with("ISO-10303-21;"));
-    let written = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let written = exported(&ir, Encoding::Json, exporter());
     assert!(written
         .notes
         .iter()
         .any(|note| note == "feature outcomes: 0 live native, 1 stored import"));
-    let container = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let container = exported(&ir, Encoding::Container, exporter());
     let mut archive = zip::ZipArchive::new(Cursor::new(&container.bytes)).unwrap();
     let mut text = String::new();
     archive
@@ -453,13 +441,7 @@ fn two_stored_features_use_distinct_step_blobs() {
         feature(&output, "Base")["id"],
         feature(&output, "Boss")["id"]
     );
-    let written = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let written = exported(&ir, Encoding::Container, exporter());
     assert!(written
         .notes
         .iter()

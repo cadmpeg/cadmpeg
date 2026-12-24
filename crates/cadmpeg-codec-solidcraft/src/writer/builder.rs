@@ -2626,6 +2626,23 @@ fn outcome_note(live: usize, imports: usize, cut: usize, stored_imports: usize) 
     }
 }
 
+/// The design of `encoding` that [`write`] generates from `ir` under the
+/// default limits.
+#[cfg(test)]
+fn exported(ir: &CadIr, encoding: Encoding, exporter: crate::StepExporter) -> ExportBody {
+    crate::test_support::with_context(|ctx| {
+        let input = EncodeInput::new(ir, None);
+        write(
+            ctx,
+            input,
+            encoding,
+            Consumption::NotConsumed,
+            Some(exporter),
+        )
+    })
+    .unwrap()
+}
+
 /// Generate a design of `encoding` from the model alone.
 pub(super) fn write(
     ctx: &DecodeContext<'_>,
@@ -2984,13 +3001,11 @@ mod tests {
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
         use std::io::Read;
         let ir = design::cube();
-        let body = write(
-            EncodeInput::new(&ir, None),
+        let body = exported(
+            &ir,
             Encoding::Container,
-            Consumption::NotConsumed,
-            Some(super::super::import::test_step_exporter),
-        )
-        .unwrap();
+            super::super::import::test_step_exporter,
+        );
         assert!(body
             .notes
             .iter()

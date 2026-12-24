@@ -519,13 +519,11 @@ fn post_cut_canvas_keeps_feature_outcomes_counts_exact() {
     let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
     design::push_feature(&mut ir, "Canvas", canvas_operation());
 
-    let body = write(
-        EncodeInput::new(&ir, None),
+    let body = exported(
+        &ir,
         Encoding::Json,
-        Consumption::NotConsumed,
-        Some(crate::writer::import::test_step_exporter),
-    )
-    .unwrap();
+        crate::writer::import::test_step_exporter,
+    );
     assert!(
         body.notes
             .iter()
