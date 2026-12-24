@@ -16,6 +16,7 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection, blends::BlendRadiusLaw, intersection_curves::IntcurveSupportContext,
     pcurve::Pcurve, procedural_curves::ProceduralCurveDefinition,
@@ -91,10 +92,9 @@ use crate::xt::project::{
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
     ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
-    prune_unreferenced_unknown_carriers, resolve_offsets, retain_live_unknown_links,
-    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, ChainCutLoops,
-    DerivedBodyKind, OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection,
-    TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
+    resolve_offsets, retain_live_unknown_links, retain_unresolved_topology_carriers, surface_tag,
+    unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter, TopologyBudgets,
+    TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{CompositeCurve, Graph, Node, OffsetSurface};
@@ -3613,7 +3613,17 @@ fn finish_decode(
         host.hooks
             .retain_stream_data(ctx, si, &streams[si], &mut unknowns[unknown_index])?;
     }
-    prune_unreferenced_unknown_carriers(&mut ir);
+    drop_unused_carriers(ctx, &mut ir, &[], |carrier| match carrier {
+        Carrier::Surface(surface) => matches!(
+            surface.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+        ),
+        Carrier::Curve(curve) => matches!(
+            curve.geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+        ),
+        Carrier::ProceduralSurface(_) | Carrier::ProceduralCurve(_) => false,
+    })?;
     {
         let fallback_projection = ParasolidProjectionPolicy::new(host.profiles);
         let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {

@@ -1294,6 +1294,11 @@ struct ParabolaCurveWire {
 }
 
 impl ParabolaCurve {
+    /// Reverse the curve parameter direction.
+    pub fn reverse_parameterization(&mut self) {
+        self.frame.reverse_axis();
+    }
+
     /// Build a parabola from checked parts. The argument types state the whole
     /// invariant, so nothing is checked again.
     ///
@@ -1415,6 +1420,11 @@ struct HyperbolaCurveWire {
 }
 
 impl HyperbolaCurve {
+    /// Reverse the curve parameter direction.
+    pub fn reverse_parameterization(&mut self) {
+        self.frame.reverse_axis();
+    }
+
     /// Return the opposite branch with unchanged radii.
     #[must_use]
     pub fn opposite_branch(mut self) -> Self {

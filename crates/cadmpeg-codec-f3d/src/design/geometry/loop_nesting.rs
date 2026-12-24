@@ -3,7 +3,7 @@
 //! nesting.
 
 use super::{
-    profile_boundary, CodecError, DecodeContext, ProfileBoundary, ProfileEntities,
+    nested_or_apart, profile_boundary, strict_nesting, CodecError, DecodeContext, ProfileEntities,
     ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
@@ -39,7 +39,7 @@ pub(in crate::design) fn atomic_loop_regions(
         };
         boundaries.push(boundary);
     }
-    let nesting = LoopNesting::new(&boundaries);
+    let nesting = strict_nesting(&boundaries);
     let mut divided = false;
     let mut atomic = Vec::new();
     for region in regions {
@@ -55,34 +55,39 @@ pub(in crate::design) fn atomic_loop_regions(
             let Some(hole) = index(*hole, boundaries.len()) else {
                 return Ok(None);
             };
-            if !nesting.inside(outer, hole) {
+            if !nesting.contains(outer, hole) {
                 return Ok(None);
             }
             holes.push(hole);
         }
-        let covered = (0..boundaries.len())
-            .filter(|candidate| *candidate == outer || nesting.inside(outer, *candidate))
+        let related = (0..boundaries.len())
+            .filter(|candidate| *candidate == outer || nesting.contains(outer, *candidate))
+            .collect::<Vec<_>>();
+        let covered = related
+            .iter()
+            .copied()
             .filter(|candidate| {
                 !holes
                     .iter()
-                    .any(|hole| candidate == hole || nesting.inside(*hole, *candidate))
+                    .any(|hole| candidate == hole || nesting.contains(*hole, *candidate))
             })
             .collect::<Vec<_>>();
         let atomic_region = covered == [outer] && {
-            let mut children = nesting.children(outer);
-            let mut listed = holes.clone();
-            children.sort_unstable();
-            listed.sort_unstable();
-            children == listed
+            holes.sort_unstable();
+            holes == nesting.inside(outer)
         };
         if atomic_region {
             push_distinct(&mut atomic, region.clone());
             continue;
         }
-        let related = (0..boundaries.len())
-            .filter(|candidate| *candidate == outer || nesting.inside(outer, *candidate))
-            .collect::<Vec<_>>();
-        if !nesting.nested_or_apart(outer, &related, &boundaries) {
+        let clear = |left, right| nested_or_apart(&nesting, &boundaries, left, right);
+        let decided = (0..boundaries.len()).all(|other| other == outer || clear(outer, other))
+            && related.iter().enumerate().all(|(position, left)| {
+                related[position + 1..]
+                    .iter()
+                    .all(|right| clear(*left, *right))
+            });
+        if !decided {
             return Ok(None);
         }
         for face in covered {
@@ -90,8 +95,8 @@ pub(in crate::design) fn atomic_loop_regions(
                 return Ok(None);
             };
             let mut children = Vec::new();
-            for child in nesting.children(face) {
-                let Ok(child) = u32::try_from(child) else {
+            for child in nesting.inside(face) {
+                let Ok(child) = u32::try_from(*child) else {
                     return Ok(None);
                 };
                 children.push(child);
@@ -113,61 +118,6 @@ fn index(profile: u32, len: usize) -> Option<usize> {
 fn push_distinct(regions: &mut Vec<SketchProfileRegion>, region: SketchProfileRegion) {
     if !regions.contains(&region) {
         regions.push(region);
-    }
-}
-
-/// Strict containment between the sketch's loops.
-struct LoopNesting {
-    contains: Vec<Vec<bool>>,
-}
-
-impl LoopNesting {
-    fn new(boundaries: &[ProfileBoundary]) -> Self {
-        let contains = boundaries
-            .iter()
-            .enumerate()
-            .map(|(outer_index, outer)| {
-                boundaries
-                    .iter()
-                    .enumerate()
-                    .map(|(inner_index, inner)| {
-                        outer_index != inner_index && outer.strictly_contains(inner)
-                    })
-                    .collect()
-            })
-            .collect();
-        Self { contains }
-    }
-
-    /// Whether loop `inner` lies inside loop `outer`.
-    fn inside(&self, outer: usize, inner: usize) -> bool {
-        self.contains[outer][inner]
-    }
-
-    /// The loops directly inside `outer`.
-    fn children(&self, outer: usize) -> Vec<usize> {
-        super::immediate_containment_children(outer, &self.contains)
-    }
-
-    /// Whether every loop relates to `outer`, and every two of the `related`
-    /// loops relate to each other, by containment or by lying apart.
-    fn nested_or_apart(
-        &self,
-        outer: usize,
-        related: &[usize],
-        boundaries: &[ProfileBoundary],
-    ) -> bool {
-        let relates = |left: usize, right: usize| {
-            self.contains[left][right]
-                || self.contains[right][left]
-                || boundaries[left].is_provably_disjoint(&boundaries[right])
-        };
-        (0..boundaries.len()).all(|other| other == outer || relates(outer, other))
-            && related.iter().enumerate().all(|(position, left)| {
-                related[position + 1..]
-                    .iter()
-                    .all(|right| relates(*left, *right))
-            })
     }
 }
 

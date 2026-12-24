@@ -143,7 +143,7 @@ pub(super) fn face_boundary_edges<'a>(
         .get(topology, super::topology_cache::FaceBoundaries::new);
     let mut edges = Vec::new();
     for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
-        boundaries.extend(topology, face, &mut edges);
+        edges.extend(boundaries.stated_edges(face));
     }
     edges.sort_unstable_by(Ord::cmp);
     edges.dedup();

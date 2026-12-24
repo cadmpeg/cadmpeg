@@ -30,6 +30,7 @@ use crate::families::b2::records::{
 };
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::nurbs::LaneRefusals;
+use crate::solve::closed_walk::link_directions;
 use crate::wire::bytes::{
     allocation_reference, compact_int, AllocationReference, AllocationReferenceEncoding,
 };
@@ -2633,40 +2634,6 @@ fn oblique_line(
     ))
 }
 
-fn cycle<T: Copy>(sides: &[[T; 2]], joins: impl Fn(T, T) -> bool) -> Option<Vec<bool>> {
-    if let [first, second] = sides {
-        return match (
-            joins(first[1], second[0]) && joins(second[1], first[0]),
-            joins(first[1], second[1]) && joins(second[0], first[0]),
-        ) {
-            (true, false) => Some(vec![true, true]),
-            (false, true) => Some(vec![true, false]),
-            _ => None,
-        };
-    }
-    let mut solution = None;
-    for first in [true, false] {
-        let mut senses = vec![first];
-        let mut end = sides.first()?[usize::from(first)];
-        for [a, b] in sides.iter().copied().skip(1) {
-            let forward = match (joins(end, a), joins(end, b)) {
-                (true, false) => true,
-                (false, true) => false,
-                _ => break,
-            };
-            senses.push(forward);
-            end = if forward { b } else { a };
-        }
-        if senses.len() == sides.len()
-            && joins(end, sides[0][usize::from(!first)])
-            && solution.replace(senses).is_some()
-        {
-            return None;
-        }
-    }
-    solution
-}
-
 /// The outer loop of a face, against which its holes are tested.
 struct Outline {
     vertices: BTreeSet<usize>,
@@ -3357,7 +3324,7 @@ fn fit_ring(
     };
     let site = |uv: [f64; 2]| context.site(uv, || native_point(chart(uv)?));
     let identities = trims.iter().map(|trim| trim.vertices).collect::<Vec<_>>();
-    let topological = cycle(&identities, |a, b| a == b)?;
+    let topological = link_directions(&identities)?;
     let unique_vertices = identities
         .iter()
         .flatten()
