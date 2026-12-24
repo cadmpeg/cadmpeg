@@ -1,56 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{
-    angularly_equal, elliptical_arc_nurbs, parabolic_arc_nurbs, quarter_turn_spans,
-    ANGULAR_TOLERANCE,
-};
+use super::{angularly_equal, elliptical_arc_nurbs, parabolic_arc_nurbs, ANGULAR_TOLERANCE};
 use crate::test_support::nurbs_curve_at;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-
-/// A sweep that is a whole number of quarter turns must not gain a span from
-/// last-place noise. Expectations come from the geometry: a quarter turn is
-/// one rational span, a semicircle two, a full turn four.
-#[test]
-fn an_exact_quarter_turn_multiple_is_stable_under_last_place_noise() {
-    for (quarters, expected) in [(1.0, 1), (2.0, 2), (3.0, 3), (4.0, 4)] {
-        let sweep = std::f64::consts::FRAC_PI_2 * quarters;
-        for bits in [sweep.to_bits() - 1, sweep.to_bits(), sweep.to_bits() + 1] {
-            assert_eq!(
-                quarter_turn_spans(f64::from_bits(bits)),
-                Some(expected),
-                "{quarters} quarter turn(s) at bits {bits:#x}"
-            );
-        }
-    }
-}
-
-/// A sweep between two boundaries still rounds up, so a span never spans
-/// more than a quarter turn.
-#[test]
-fn a_partial_quarter_turn_rounds_up() {
-    for (quarters, expected) in [(0.5, 1), (1.5, 2), (2.5, 3), (3.5, 4)] {
-        let sweep = std::f64::consts::FRAC_PI_2 * quarters;
-        assert_eq!(
-            quarter_turn_spans(sweep),
-            Some(expected),
-            "{quarters} quarter turns"
-        );
-    }
-}
-
-/// A vanishing sweep still yields one span rather than none, which would
-/// produce a curve with no control points.
-#[test]
-fn a_vanishing_sweep_still_yields_one_span() {
-    assert_eq!(quarter_turn_spans(f64::MIN_POSITIVE), Some(1));
-}
-
-#[test]
-fn nonfinite_sweep_has_no_span_count() {
-    assert_eq!(quarter_turn_spans(f64::NAN), None);
-    assert_eq!(quarter_turn_spans(f64::INFINITY), None);
-}
 
 #[test]
 fn angular_equality_has_one_inclusive_absolute_boundary() {

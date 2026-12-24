@@ -159,7 +159,8 @@ fn object_surface_evidence(
         return Ok(None);
     };
     let carrier = match graph {
-        Some(graph) => resolved_surface_carrier_in_graph(ctx, graph, surface_id, refusal)?,
+        Some(graph) => resolved_surface_carrier_in_graph(ctx, graph, surface_id, refusal)?
+            .map(|(carrier, _)| carrier),
         None => None,
     };
     let carrier = match carrier {

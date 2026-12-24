@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS curve operations the B-rep writer needs: reversal, extraction of a
 //! parameter segment, and the exact rational form of a harmonic arc.
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 
 /// Ternary-search steps that refine a nearest-point parameter.
 const NEAREST_ITERATIONS: usize = 80;
@@ -1020,42 +1020,16 @@ pub(crate) fn harmonic_arc<const N: usize>(
     start: f64,
     end: f64,
 ) -> Option<Nurbs<N>> {
-    let sweep = end - start;
-    if sweep == 0.0 || !sweep.is_finite() {
-        return None;
-    }
-    let pieces = (sweep.abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.0);
-    let count = cadmpeg_core::convert::truncate_f64_to_usize(pieces)?;
-    let step = sweep / pieces;
-    let at = |angle: f64, scale: f64| {
-        let mut point = center;
-        for axis in 0..N {
-            point[axis] +=
-                scale * (angle.portable_cos() * a[axis] + angle.portable_sin() * b[axis]);
-        }
-        point
-    };
-    let half = step / 2.0;
-    let middle_weight = half.portable_cos();
-    let mut points = vec![at(start, 1.0)];
-    let mut weights = vec![1.0];
-    let mut knots = vec![0.0, 0.0, 0.0];
-    for piece in 0..count {
-        let from = start + step * cadmpeg_core::convert::f64_from_index(piece)?;
-        points.push(at(from + half, 1.0 / middle_weight));
-        weights.push(middle_weight);
-        points.push(at(from + step, 1.0));
-        weights.push(1.0);
-        let knot = cadmpeg_core::convert::f64_from_index(piece + 1)?;
-        knots.push(knot);
-        knots.push(knot);
-    }
-    if let Some(last) = knots.last().copied() {
-        knots.push(last);
-    }
+    let arc = RationalArc::circular([start, end], [0.0, 1.0])
+        .filter(|arc| arc.spans() <= super::convert::MAX_ARC_SPANS)?;
+    let arc = arc.over([0.0, f64::from(arc.spans())])?;
+    let (points, weights) = arc
+        .poles()
+        .map(|pole| (pole.on(center, a, b), pole.weight.get()))
+        .unzip();
     Some(Nurbs {
         degree: 2,
-        knots,
+        knots: arc.knots(),
         points,
         weights,
     })

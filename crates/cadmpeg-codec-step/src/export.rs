@@ -310,6 +310,11 @@ fn write_step_outcome_inner(
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
     let ir = cageless.as_ref().unwrap_or(ir);
     let (ir, dangling) = without_dangling_occurrences(ir);
+    let redrawn = cadmpeg_ir::codec::write::solved_form_pcurves::redrawn_pcurves(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+        &ir,
+        |definition| !will_emit_procedural_surface(None, definition, &FastMap::default()),
+    )?;
     let mut b = Builder::new_with_overlay(
         &ir,
         schema,
@@ -319,6 +324,9 @@ fn write_step_outcome_inner(
         overlay.extra_curves_doc,
         context,
     )?;
+    b.tables
+        .pcurves
+        .replace(&redrawn, |pcurve| pcurve.id.as_str());
     #[cfg(test)]
     if let Some(poles) = run.pole_budget {
         b.approximations = b.approximations.with_pole_budget(poles);

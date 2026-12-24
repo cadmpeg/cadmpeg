@@ -66,24 +66,6 @@ fn a_range_trims_a_plane_curve_exactly() {
 }
 
 #[test]
-fn extrude_nurbs_curve_produces_exact_tensor_surface() {
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("line nurbs");
-    let surface =
-        extrude_nurbs_curve(&curve, UnitVector3::Z_AXIS, [0.0, 5.0]).expect("extruded surface");
-    assert_eq!(surface.u_degree(), 1);
-    assert_eq!(surface.v_degree(), 1);
-    assert_eq!(surface.u_count(), 2);
-    assert_eq!(surface.v_count(), 2);
-}
-
-#[test]
 fn decode_u32_bspline_pcurve_reads_quintic_two_knot_segment() {
     const TEST_TOLERANCE: f64 = 1.0e-12;
     let mut payload = vec![0x05, 0x00, 0x00];
@@ -809,62 +791,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
 }
 
 #[test]
-fn revolve_nurbs_curve_produces_exact_rational_quarter_and_full_turns() {
-    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-    const TOL: f64 = 1.0e-9;
-    let line = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 0.0, 10.0)],
-        None,
-        false,
-    )
-    .expect("line profile");
-    let quarter = super::super::revolve_nurbs_curve(
-        &line,
-        Point3::new(0.0, 0.0, 0.0),
-        UnitVector3::Z_AXIS,
-        [0.0, std::f64::consts::FRAC_PI_2],
-        [0.0, std::f64::consts::FRAC_PI_2],
-    )
-    .expect("quarter revolution");
-    assert_eq!(quarter.v_degree(), 2);
-    assert_eq!(quarter.v_count(), 3);
-    let mid = eval::decode::nurbs_surface_point(
-        EvaluationAdmission::Standard,
-        &quarter,
-        0.5,
-        std::f64::consts::FRAC_PI_4,
-    )
-    .expect("midpoint")
-    .get();
-    let expected_xy = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
-    assert!((mid.x - expected_xy).abs() < TOL);
-    assert!((mid.y - expected_xy).abs() < TOL);
-    assert!((mid.z - 5.0).abs() < TOL);
-
-    // Preserve non-zero stored angular lower bound and scale in V knots while revolving [0, span].
-    let shifted = super::super::revolve_nurbs_curve(
-        &line,
-        Point3::new(0.0, 0.0, 0.0),
-        UnitVector3::Z_AXIS,
-        [0.0, std::f64::consts::FRAC_PI_2],
-        [1.0, 1.0 + std::f64::consts::PI],
-    )
-    .expect("shifted revolution");
-    assert_eq!(shifted.v_knots().first().copied(), Some(1.0));
-    assert_eq!(
-        shifted.v_knots().last().copied(),
-        Some(1.0 + std::f64::consts::PI)
-    );
-    let at_start =
-        eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &shifted, 0.5, 1.0)
-            .expect("start point")
-            .get();
-    assert!((at_start.x - 5.0).abs() < TOL && at_start.y.abs() < TOL);
-}
-
-#[test]
 fn decode_axis_mask_cylinder_and_offset_tails() {
     const TOL: f64 = 1.0e-12;
     // Axis-mask cylinder: mask 0x2e (stored bits 0, 4 => u=(1,0,0), v=(0,1,0), axis=+Z)
@@ -1586,14 +1512,10 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     .get();
     assert!(mid_arc.distance(Point3::new(center.x + radius, center.y, center.z)) < TOL);
 
-    let hemi = super::super::revolve_nurbs_curve(
-        &arc,
-        center,
-        UnitVector3::Z_AXIS,
-        [std::f64::consts::PI, std::f64::consts::TAU],
-        [std::f64::consts::PI, std::f64::consts::TAU],
-    )
-    .expect("revolved hemisphere");
+    let half_turn = [std::f64::consts::PI, std::f64::consts::TAU];
+    let turn = RationalArc::circular(half_turn, half_turn).expect("half a turn");
+    let hemi = NurbsSurface::revolved(&arc, center, UnitVector3::Z_AXIS, turn, false)
+        .expect("revolved hemisphere");
     let apex = eval::decode::nurbs_surface_point(
         EvaluationAdmission::Standard,
         &hemi,

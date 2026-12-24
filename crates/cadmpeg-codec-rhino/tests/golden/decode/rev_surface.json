@@ -76,6 +76,10 @@
               0.25,
               1.25
             ],
+            "angular_parameter_interval": [
+              4.0,
+              9.0
+            ],
             "axis_direction": {
               "x": 0.0,
               "y": 0.0,
@@ -88,11 +92,7 @@
             },
             "directrix": "rhino:object:curve#record-000000-offset-177.directrix",
             "kind": "revolution",
-            "parameter_interval": [
-              4.0,
-              9.0
-            ],
-            "transposed": false
+            "transposed": true
           },
           "id": "rhino:object:procedural-surface#record-000000-offset-177",
           "surface": "rhino:object:surface#record-000000-offset-177"
@@ -132,7 +132,7 @@
                   [
                     {
                       "point": {
-                        "x": 3.3872014781239366,
+                        "x": 3.387201478123937,
                         "y": 1.1092131821302504,
                         "z": 0.0
                       },
@@ -140,8 +140,8 @@
                     },
                     {
                       "point": {
-                        "x": 4.220956500896624,
-                        "y": 1.8859364098058753,
+                        "x": 4.220956500896625,
+                        "y": 1.8859364098058755,
                         "z": 0.0
                       },
                       "weight": 0.8775825618903728

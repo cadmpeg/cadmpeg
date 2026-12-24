@@ -1453,6 +1453,8 @@ fn prepare_write(
     ctx: &DecodeContext<'_>,
     schedule: Schedule,
 ) -> Result<WritePlan, CodecError> {
+    use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
     let mut losses = Vec::new();
@@ -1466,6 +1468,8 @@ fn prepare_write(
     } else {
         ir.tolerances.angular.get()
     };
+    let redrawn = with_redrawn_pcurves(EvaluationAdmission::Write(ctx), Cow::Borrowed(ir))?;
+    let ir = redrawn.as_ref();
     let geometry = &ir.geometry;
     let (breps, splits) = brep_scopes(ir, unjoined, schedule);
     let mut held = BTreeSet::new();

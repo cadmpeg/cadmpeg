@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
@@ -258,25 +259,23 @@ impl Conic {
         }
     }
 
-    /// An ellipse whose longer radius is across the x axis has its major axis
-    /// there, a quarter turn on.
     fn ellipse(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
-        let ([x, y], [along, across]) = (self.placement.x_axis, self.radii);
-        let (major, radii, quarter) = if along >= across {
-            ([x, y], [along, across], 0.0)
-        } else {
-            ([-y, x], [across, along], std::f64::consts::FRAC_PI_2)
+        let stored = EllipseAxes {
+            angle: 0.0,
+            radii: self.radii,
+            range,
         };
-        let range = match range {
-            Some([start, end]) => Some([Angle::new(start - quarter)?, Angle::new(end - quarter)?]),
+        let axes = stored.major_first();
+        let range = match axes.range {
+            Some([start, end]) => Some([Angle::new(start)?, Angle::new(end)?]),
             None => None,
         };
         Some(DrawingCurveGeometry::Ellipse {
             center: FiniteVector::new(self.placement.origin)?,
-            major: UnitVector2::new(major)?,
+            major: stored.major_direction(UnitVector2::new(self.placement.x_axis)?),
             radii: [
-                PositiveLength::new(radii[0])?,
-                PositiveLength::new(radii[1])?,
+                PositiveLength::new(axes.radii[0])?,
+                PositiveLength::new(axes.radii[1])?,
             ],
             range,
         })

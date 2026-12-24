@@ -2,13 +2,14 @@
 //! Bounded Rhino point and simple-curve payload decoding.
 
 use crate::loss::Diagnostics;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::arc_chart::CoordinateArcs;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
@@ -128,6 +129,8 @@ pub(crate) enum DecodedCurve {
     Leaf {
         /// Solved carrier geometry.
         geometry: CurveGeometry,
+        /// The arc that an arc curve states.
+        arc: Option<RationalArc>,
         /// Non-fatal source warnings.
         warnings: Diagnostics,
     },
@@ -147,7 +150,75 @@ pub(crate) enum DecodedCurve {
 
 impl DecodedCurve {
     pub(crate) fn leaf(geometry: CurveGeometry, warnings: Diagnostics) -> Self {
-        Self::Leaf { geometry, warnings }
+        Self::Leaf {
+            geometry,
+            arc: None,
+            warnings,
+        }
+    }
+
+    /// The arcs along the parameter of the carrier. The source parameter is in
+    /// proportion to the angle over them. A circle carrier has the source
+    /// parameter.
+    pub(crate) fn arcs(&self) -> CoordinateArcs {
+        match self {
+            Self::Leaf { geometry, arc, .. } => arc
+                .filter(|_| {
+                    matches!(
+                        geometry,
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+                    )
+                })
+                .into(),
+            Self::Compound {
+                children,
+                end_parameter,
+                ..
+            } => {
+                let ends = children.iter().skip(1).map(|(start, _)| *start);
+                CoordinateArcs::Parts(
+                    children
+                        .iter()
+                        .zip(ends.chain(std::iter::once(*end_parameter)))
+                        .flat_map(|((start, child), end)| child.arcs_over([*start, end]))
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    /// [`Self::arcs`] of this curve as a polycurve piece over `target`.
+    fn arcs_over(&self, target: [FiniteReal; 2]) -> Vec<RationalArc> {
+        let target = target.map(FiniteReal::get);
+        match self {
+            Self::Leaf { geometry, arc, .. } => arc
+                .filter(|_| !keeps_circle(geometry, target))
+                .and_then(|arc| arc.over(target))
+                .into_iter()
+                .collect(),
+            Self::Compound {
+                children,
+                end_parameter,
+                ..
+            } => {
+                let map = |parameter: f64| {
+                    let first = children.first()?.0.get();
+                    cadmpeg_ir::math::parameter_fraction(parameter, first, end_parameter.get())
+                        .and_then(|fraction| {
+                            cadmpeg_ir::math::interpolate(target[0], target[1], fraction.get())
+                        })
+                        .map(FiniteReal::get)
+                };
+                self.arcs()
+                    .as_slice()
+                    .iter()
+                    .filter_map(|arc| {
+                        let [start, end] = arc.domain();
+                        arc.over([map(start)?, map(end)?])
+                    })
+                    .collect()
+            }
+        }
     }
 
     pub(crate) fn warnings(&self) -> &Diagnostics {
@@ -545,10 +616,8 @@ pub(crate) fn decode_inner(
             ),
         },
         ARC => {
-            let (geometry, warnings) = read_arc(&mut reader, scale, None, false)?;
-            DecodedGeometry::Curve {
-                curve: DecodedCurve::leaf(geometry, warnings),
-            }
+            let curve = read_arc(&mut reader, scale, None, false)?;
+            DecodedGeometry::Curve { curve }
         }
         POLYLINE => DecodedGeometry::Curve {
             curve: DecodedCurve::leaf(
@@ -790,7 +859,7 @@ pub(crate) fn exact_nurbs(
                     yaxis,
                     radius,
                 };
-                arc_nurbs(&circle, [0.0, TAU], [0.0, TAU], TAU, offset)
+                arc_nurbs(&circle, arc_over([0.0, TAU], [0.0, TAU], offset)?, offset)
             }
             _ => Err(error(offset, "curve has no exact NURBS representation")),
         },
@@ -983,6 +1052,14 @@ fn piece_ends(
     Ok(point(domain[0])?.zip(point(domain[1])?).map(Into::into))
 }
 
+/// Whether a polycurve piece over `target` keeps its circle carrier.
+fn keeps_circle(geometry: &CurveGeometry, target: [f64; 2]) -> bool {
+    matches!(
+        geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+    ) && target == [0.0, TAU]
+}
+
 fn fit_polycurve_piece(
     ctx: &DecodeContext<'_>,
     piece: &mut DecodedCurve,
@@ -1041,10 +1118,9 @@ fn fit_polycurve_piece(
             }
             remap_nurbs_domain(nurbs.clone(), target, offset)?
         }
-        DecodedCurve::Leaf {
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)),
-            ..
-        } if target.map(FiniteReal::get) == [0.0, TAU] => {
+        DecodedCurve::Leaf { geometry, .. }
+            if keeps_circle(geometry, target.map(FiniteReal::get)) =>
+        {
             return Ok(());
         }
         DecodedCurve::Leaf { .. } => match exact_nurbs(ctx, piece, offset) {
@@ -1053,8 +1129,9 @@ fn fit_polycurve_piece(
             Err(_) => return Ok(()),
         },
     };
-    if let DecodedCurve::Leaf { geometry, .. } = piece {
+    if let DecodedCurve::Leaf { geometry, arc, .. } = piece {
         *geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(replacement));
+        *arc = arc.and_then(|arc| arc.over(target.map(FiniteReal::get)));
     }
     Ok(())
 }
@@ -1640,11 +1717,8 @@ pub(crate) fn decode_inner_2d(
             ),
         },
         ARC => {
-            let (geometry, warnings) =
-                read_arc(&mut reader, MillimeterScale::IDENTITY, Some(2), true)?;
-            DecodedGeometry::Curve {
-                curve: DecodedCurve::leaf(geometry, warnings),
-            }
+            let curve = read_arc(&mut reader, MillimeterScale::IDENTITY, Some(2), true)?;
+            DecodedGeometry::Curve { curve }
         }
         POLYCURVE | POLYCURVE_LEGACY => {
             let curve = read_polycurve_2d(ctx, data, &mut reader, archive, depth)?;
@@ -1952,7 +2026,7 @@ fn read_arc(
     scale: MillimeterScale,
     expected_dimension: Option<i32>,
     force_nurbs: bool,
-) -> Result<(CurveGeometry, Diagnostics), GeometryError> {
+) -> Result<DecodedCurve, GeometryError> {
     let version = reader.u8()?;
     require_major(version, reader.position() - 1)?;
     let circle = read_circle(reader, scale)?;
@@ -1975,33 +2049,26 @@ fn read_arc(
     if delta <= 0.0 || delta > TAU + EPS_CURVE_DEGENERATE {
         return Err(error(reader.position(), "arc angle span is invalid"));
     }
-    if !force_nurbs && canonical_circle(&circle, angle, domain, delta) {
-        return Ok((
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    circle.center,
-                    OrthonormalFrame3::new(circle.axis, circle.xaxis).ok_or_else(|| {
-                        error(
-                            reader.position(),
-                            "CircleCurve.axis/ref_direction must form an orthonormal frame",
-                        )
-                    })?,
-                    circle.radius,
-                ),
-            )),
-            warnings,
-        ));
-    }
-    Ok((
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(arc_nurbs(
-            &circle,
-            angle,
-            domain,
-            delta,
-            reader.position(),
-        )?)),
+    let arc = arc_over(angle, domain, reader.position())?;
+    let geometry = if !force_nurbs && canonical_circle(&circle, angle, domain, delta) {
+        SolvedCurveGeometry::Circle(cadmpeg_ir::geometry::analytic::CircleCurve::new(
+            circle.center,
+            OrthonormalFrame3::new(circle.axis, circle.xaxis).ok_or_else(|| {
+                error(
+                    reader.position(),
+                    "CircleCurve.axis/ref_direction must form an orthonormal frame",
+                )
+            })?,
+            circle.radius,
+        ))
+    } else {
+        SolvedCurveGeometry::Nurbs(arc_nurbs(&circle, arc, reader.position())?)
+    };
+    Ok(DecodedCurve::Leaf {
+        geometry: CurveGeometry::Solved(geometry),
+        arc: Some(arc),
         warnings,
-    ))
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2156,79 +2223,25 @@ fn checked_polycurve_parameter(
         .ok_or_else(|| GeometryError::malformed(offset, format!("{label} parameters are invalid")))
 }
 
-fn arc_nurbs(
-    circle: &Circle,
+fn arc_over(
     angle: [f64; 2],
     domain: [f64; 2],
-    delta: f64,
+    offset: usize,
+) -> Result<RationalArc, GeometryError> {
+    RationalArc::circular(angle, domain)
+        .ok_or_else(|| error(offset, "arc angle or parameter interval is invalid"))
+}
+
+fn arc_nurbs(
+    circle: &Circle,
+    arc: RationalArc,
     offset: usize,
 ) -> Result<NurbsCurve, GeometryError> {
-    let spans = cadmpeg_core::convert::truncate_f64_to_usize((delta / FRAC_PI_2).ceil().max(1.0))
-        .ok_or_else(|| error(offset, "arc span count exceeds address space"))?;
-    let step = delta
-        / cadmpeg_core::convert::f64_from_index(spans)
-            .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-    let domain_at = |index: usize| -> Result<f64, GeometryError> {
-        let fraction = cadmpeg_core::convert::f64_from_index(index)
-            .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?
-            / cadmpeg_core::convert::f64_from_index(spans)
-                .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-        let ordinary = domain[0]
-            + (domain[1] - domain[0])
-                * cadmpeg_core::convert::f64_from_index(index)
-                    .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?
-                / cadmpeg_core::convert::f64_from_index(spans)
-                    .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-        if ordinary.is_finite() {
-            Ok(ordinary)
-        } else {
-            cadmpeg_ir::math::interpolate(domain[0], domain[1], fraction)
-                .map(cadmpeg_ir::scalar::FiniteReal::get)
-                .ok_or_else(|| error(offset, "arc parameter domain is invalid"))
-        }
-    };
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    let mut knots = Vec::new();
-    for span in 0..spans {
-        let a0 = angle[0]
-            + step
-                * cadmpeg_core::convert::f64_from_index(span)
-                    .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-        let a1 = angle[0]
-            + step
-                * cadmpeg_core::convert::f64_from_index(span + 1)
-                    .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-        let amid = (a0 + a1) * 0.5;
-        let weight = ((a1 - a0) * 0.5).portable_cos();
-        let p0 = circle_point(circle, a0);
-        let pm = circle_point_scaled(circle, amid, 1.0 / weight);
-        let p1 = circle_point(circle, a1);
-        if span == 0 {
-            control_points.push(p0);
-            weights.push(1.0);
-        }
-        control_points.push(pm);
-        weights.push(weight);
-        control_points.push(p1);
-        weights.push(1.0);
-        let t0 = domain_at(span)?;
-        let t1 = domain_at(span + 1)?;
-        if span == 0 {
-            knots.extend([t0, t0, t0]);
-        } else {
-            knots.extend([t0, t0]);
-        }
-        if span + 1 == spans {
-            knots.extend([t1, t1, t1]);
-        }
-    }
-    cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        2,
-        knots,
-        control_points,
-        Some(weights),
-        false,
+    let radius = circle.radius.get();
+    arc.curve(
+        circle.center.get(),
+        circle.xaxis.scale(radius),
+        circle.yaxis.scale(radius),
     )
     .map_err(|error| GeometryError::malformed(offset, error.to_string()))
 }
@@ -2239,25 +2252,6 @@ fn canonical_circle(circle: &Circle, angle: [f64; 2], domain: [f64; 2], delta: f
         && (domain[0]).abs() < CIRCLE_TOLERANCE
         && (domain[1] - TAU).abs() < CIRCLE_TOLERANCE
         && (circle.xaxis.norm() - 1.0).abs() < CIRCLE_TOLERANCE
-}
-
-fn circle_point(circle: &Circle, angle: f64) -> Point3 {
-    circle_point_scaled(circle, angle, 1.0)
-}
-
-fn circle_point_scaled(circle: &Circle, angle: f64, radial_scale: f64) -> Point3 {
-    let radial = Vector3::new(
-        circle.xaxis.x * angle.portable_cos() + circle.yaxis.x * angle.portable_sin(),
-        circle.xaxis.y * angle.portable_cos() + circle.yaxis.y * angle.portable_sin(),
-        circle.xaxis.z * angle.portable_cos() + circle.yaxis.z * angle.portable_sin(),
-    );
-    let center = circle.center.get();
-    let radius = circle.radius.get();
-    Point3::new(
-        center.x + radial.x * radius * radial_scale,
-        center.y + radial.y * radius * radial_scale,
-        center.z + radial.z * radius * radial_scale,
-    )
 }
 
 fn native_point(reader: &mut BoundedReader<'_>) -> Result<NativePoint3, FramingError> {
@@ -2423,9 +2417,9 @@ mod tests {
     }
 
     use super::{
-        arc_nurbs, canonical_circle, checked_polycurve_parameter, circle_point, exact_nurbs,
-        join_nurbs_segments, read_line, read_polyline, scale_decoded_curve, Circle, DecodedCurve,
-        GeometryError, CURVE_ON_SURFACE, LINE, MAX_CURVE_DEPTH,
+        canonical_circle, checked_polycurve_parameter, exact_nurbs, join_nurbs_segments, read_line,
+        read_polyline, scale_decoded_curve, Circle, DecodedCurve, GeometryError, CURVE_ON_SURFACE,
+        LINE, MAX_CURVE_DEPTH,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
     use crate::loss::Diagnostics;
@@ -2433,6 +2427,7 @@ mod tests {
 
     use cadmpeg_ir::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::portable::Portable;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
     use cadmpeg_ir::units::FinitePoint3;
@@ -2952,10 +2947,25 @@ mod tests {
         assert!(error.to_string().contains("circle radius is invalid"));
     }
 
+    fn circle_point(circle: &Circle, angle: f64) -> Point3 {
+        let radius = circle.radius.get();
+        circle.center.get()
+            + circle.xaxis.scale(radius * angle.portable_cos())
+            + circle.yaxis.scale(radius * angle.portable_sin())
+    }
+
+    fn arc_nurbs(
+        circle: &Circle,
+        angle: [f64; 2],
+        domain: [f64; 2],
+    ) -> Result<NurbsCurve, GeometryError> {
+        super::arc_nurbs(circle, super::arc_over(angle, domain, 0)?, 0)
+    }
+
     #[test]
     fn arc_nurbs_preserves_endpoints_midpoint_and_weights() {
         let circle = unit_circle();
-        let arc = arc_nurbs(&circle, [0.0, PI], [10.0, 20.0], PI, 0).expect("valid arc");
+        let arc = arc_nurbs(&circle, [0.0, PI], [10.0, 20.0]).expect("valid arc");
         assert_eq!(arc.degree(), 2);
         assert_eq!(
             arc.pole_rows().raw_points().first(),
@@ -2978,7 +2988,7 @@ mod tests {
 
     #[test]
     fn arc_nurbs_maps_a_wide_finite_parameter_domain() {
-        let arc = arc_nurbs(&unit_circle(), [0.0, PI], [-f64::MAX, f64::MAX], PI, 0)
+        let arc = arc_nurbs(&unit_circle(), [0.0, PI], [-f64::MAX, f64::MAX])
             .expect("wide arc domain has finite knots");
         let knots = arc.knots().as_slice();
         assert_eq!(knots.first(), Some(&-f64::MAX));
@@ -3007,7 +3017,7 @@ mod tests {
     #[test]
     fn arc_spans_never_exceed_quarter_turn() {
         let circle = unit_circle();
-        let arc = arc_nurbs(&circle, [0.0, 3.0 * PI], [0.0, 3.0], 3.0 * PI, 0).expect("valid arc");
+        let arc = arc_nurbs(&circle, [0.0, 3.0 * PI], [0.0, 3.0]).expect("valid arc");
         assert_eq!(arc.control_points().len(), 2 * 6 + 1);
         assert_eq!(arc.knots().len(), arc.control_points().len() + 3);
     }

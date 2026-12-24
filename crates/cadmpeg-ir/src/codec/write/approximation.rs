@@ -1620,7 +1620,7 @@ fn sample_curve_with_limit(
     {
         return Some(SolvedCurveGeometry::Nurbs(exact));
     }
-    let mut evaluate = |u: f64, _: f64| {
+    let mut evaluate = |u: f64| {
         let point = keep_refusal(
             &evaluation.refusal,
             evaluation
@@ -1635,27 +1635,51 @@ fn sample_curve_with_limit(
     // A uniform fit cannot converge across a corner that falls between its samples, so
     // supply known corner parameters as axis breaks.
     let breaks = curve_corner_parameters(procedural.definition(), range);
+    let (knots, points) = fit_curve(range, &breaks, tolerance, budget, &mut evaluate)?;
+    let count = points.len();
+    let curve = NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).ok()?;
+    budget.poles = budget.poles.checked_sub(count)?;
+    Some(SolvedCurveGeometry::Nurbs(curve))
+}
+
+/// The knots and poles of the clamped cubic that follows `evaluate` over
+/// `range` within `tolerance`, on spans that start at `breaks`.
+fn fit_curve(
+    range: [f64; 2],
+    breaks: &[f64],
+    tolerance: f64,
+    budget: &mut FitBudget,
+    evaluate: &mut dyn FnMut(f64) -> Option<Point3>,
+) -> Option<(Vec<f64>, Vec<Point3>)> {
     let Grid {
         rows,
         knots: [knots, _],
     } = sample(
         [
-            Axis::new(range, &breaks, SEED_PATCHES)?,
+            Axis::new(range, breaks, SEED_PATCHES)?,
             Axis::new([0.0, 1.0], &[], 1)?,
         ],
         true,
         tolerance,
         budget,
-        &mut evaluate,
+        &mut |u, _| evaluate(u),
     )?;
-    let points: Vec<_> = rows
+    let points = rows
         .into_iter()
         .filter_map(|row| row.first().copied())
         .collect();
-    let count = points.len();
-    let curve = NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).ok()?;
-    budget.poles = budget.poles.checked_sub(count)?;
-    Some(SolvedCurveGeometry::Nurbs(curve))
+    Some((knots, points))
+}
+
+/// [`fit_curve`] with a budget for one curve.
+pub(crate) fn follow_curve(
+    range: [f64; 2],
+    breaks: &[f64],
+    tolerance: f64,
+    evaluate: &mut dyn FnMut(f64) -> Option<Point3>,
+) -> Option<(Vec<f64>, Vec<Point3>)> {
+    let mut budget = FitBudget::new(MAX_SAMPLES, MAX_POLES);
+    fit_curve(range, breaks, tolerance, &mut budget, evaluate)
 }
 
 /// The exact spline of a parameter-space spline on a plane. A plane is affine in its parameters,

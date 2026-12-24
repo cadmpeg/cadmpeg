@@ -5,7 +5,8 @@ use std::f64::consts::{FRAC_PI_4, TAU};
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::super::{ArcAxis, Spline};
+use super::super::tests::stated;
+use super::super::{conic_arcs, Spline};
 use super::{
     product, sign_changes, split, value, Built, Piece, Projection, Support,
     BREAK_PARAMETER_TOLERANCE, MAX_PROJECTED_PIECES,
@@ -80,7 +81,7 @@ fn placed(spline: Spline, support: &Support) -> Spline {
 /// edge within `1e-9`.
 fn assert_on_support(edge: &Spline, support: &Support, angles: [f64; 2]) {
     let projection = Projection::new(edge, support, 1e-9).expect("a projection");
-    let axis = ArcAxis::new(angles[0], angles[1], false).expect("an axis");
+    let arcs = conic_arcs(angles, false).expect("arcs");
     let pcurve = projection.pcurve(angles, false).expect("a pcurve");
     assert_eq!(pcurve.domain(), edge.domain());
     assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
@@ -89,7 +90,10 @@ fn assert_on_support(edge: &Spline, support: &Support, angles: [f64; 2]) {
         let parameter = lo + (hi - lo) * f64::from(step) / 48.0;
         let point = at(edge, parameter);
         let patch = at(&pcurve, parameter);
-        let (angle, up) = (axis.analytic(patch[0] / patch[3]), patch[1] / patch[3]);
+        let (angle, up) = (
+            stated(arcs, false, patch[0] / patch[3]),
+            patch[1] / patch[3],
+        );
         let radius = support.radius + support.slope * up;
         let on_support = |lane: usize| {
             let axis = |vector: Vector3| [vector.x, vector.y, vector.z][lane];
@@ -286,7 +290,7 @@ fn a_tilted_cut_maps_onto_the_patch_parameters() {
         "{start:?} {end:?}"
     );
     assert!((start.v - 8.0).abs() < 1e-12 && (end.v - 8.0).abs() < 1e-12);
-    let axis = ArcAxis::new(0.0, TAU, false).expect("an axis");
+    let arcs = conic_arcs([0.0, TAU], false).expect("arcs");
     let pcurve = projection.pcurve([0.0, TAU], false).expect("a pcurve");
     assert_eq!(pcurve.domain(), [0.0, TAU]);
     assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
@@ -294,7 +298,7 @@ fn a_tilted_cut_maps_onto_the_patch_parameters() {
         let parameter = TAU * f64::from(step) / 48.0;
         let point = at(&edge, parameter);
         let patch = at(&pcurve, parameter);
-        let angle = axis.analytic(patch[0] / patch[3]);
+        let angle = stated(arcs, false, patch[0] / patch[3]);
         let turn = (point[1] / point[3]).atan2(point[0] / point[3]) - angle;
         assert!(
             (turn - (turn / TAU).round() * TAU).abs() < 1e-9,
@@ -435,12 +439,11 @@ fn an_edge_through_the_axis_is_refused() {
     );
 }
 
-fn built(axis: &ArcAxis) -> Built<'_> {
+fn built() -> Built {
     Built {
         radius: 1.0,
         slope: 0.0,
         tolerance: f64::MAX,
-        axis,
         joined: None,
         count: 0,
     }
@@ -451,8 +454,7 @@ fn built(axis: &ArcAxis) -> Built<'_> {
 /// coefficients, gets positive weights by halving.
 #[test]
 fn weights_that_are_not_positive_are_halved_until_they_are() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     let poles = vec![
         [1.0, 0.0, 0.0, 1.0],
         [-1.5, 0.0, 0.0, 1.0],
@@ -460,7 +462,7 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
         [1.0, 0.0, 0.0, 1.0],
     ];
     built
-        .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+        .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
         .expect("positive weights");
     assert!(built.count > 1, "{}", built.count);
     let pcurve = built.joined.expect("a pcurve");
@@ -472,8 +474,7 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
 /// refused.
 #[test]
 fn a_denominator_with_a_root_is_refused() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     let poles = vec![
         [1.0, 0.0, 0.0, 1.0],
         [-3.0, 0.0, 0.0, 1.0],
@@ -481,7 +482,7 @@ fn a_denominator_with_a_root_is_refused() {
         [1.0, 0.0, 0.0, 1.0],
     ];
     let refusal = built
-        .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+        .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
         .expect_err("a refusal");
     assert_eq!(
         refusal,
@@ -587,13 +588,12 @@ fn crossings_past_the_piece_limit_are_refused() {
 
 #[test]
 fn a_pcurve_past_the_piece_limit_is_refused() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     built.count = MAX_PROJECTED_PIECES;
     let poles = [[1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
     assert_eq!(
         built
-            .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+            .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
             .expect_err("a refusal"),
         format!(
             "the projected pcurve needs more pieces than the writer's limit of {MAX_PROJECTED_PIECES}"
@@ -605,8 +605,7 @@ fn a_pcurve_past_the_piece_limit_is_refused() {
 /// that it is built in, maps past the end of that arc.
 #[test]
 fn a_piece_outside_its_arc_is_refused() {
-    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
-    let mut built = built(&axis);
+    let mut built = built();
     let angle = 80.0_f64.to_radians();
     let poles = [
         [angle.cos(), angle.sin(), 0.0, 1.0],
@@ -614,7 +613,7 @@ fn a_piece_outside_its_arc_is_refused() {
     ];
     assert_eq!(
         built
-            .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+            .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
             .expect_err("a refusal"),
         "the projected pcurve leaves its arc at the edge parameter 0"
     );

@@ -8,6 +8,7 @@
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -26,6 +27,40 @@ const EPS_HELIX_RADIUS: f64 = EPS_NURBS_GEOMETRY;
 const EPS_HELIX_ORTHO: f64 = EPS_NURBS_GEOMETRY;
 const EPS_HELIX_PITCH_ALIGNMENT: f64 = EPS_NURBS_GEOMETRY;
 const EPS_RELATIVE_TOLERANCE: f64 = EPS_NURBS_COARSE_GEOMETRY;
+
+/// The arc over `angles` on the knot `domain`, within the spans that one
+/// native carrier materializes.
+pub(crate) fn bounded_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<RationalArc> {
+    RationalArc::circular(angles, domain)
+        .filter(|arc| f64::from(arc.spans()) <= crate::MAX_EXACT_ARC_SPANS)
+}
+
+/// The poles and the knots of one unit arc whose spline parameter states the
+/// angle `angle_at` at each of the increasing `breaks`.
+pub(crate) fn arc_through_breaks(
+    breaks: &[f64],
+    angle_at: impl Fn(f64) -> f64,
+) -> Option<(Vec<ArcPole>, Vec<f64>)> {
+    let mut poles: Vec<ArcPole> = Vec::new();
+    let mut knots: Vec<f64> = Vec::new();
+    let mut spans = 0.0;
+    for section in breaks.windows(2) {
+        let &[start, end] = section else {
+            return None;
+        };
+        let arc = RationalArc::circular([angle_at(start), angle_at(end)], [start, end])?;
+        spans += f64::from(arc.spans());
+        if spans > crate::MAX_EXACT_ARC_SPANS {
+            return None;
+        }
+        // Two sections share one pole and a double knot.
+        let shared = !poles.is_empty();
+        knots.pop();
+        poles.extend(arc.poles().skip(usize::from(shared)));
+        knots.extend(arc.knots().into_iter().skip(if shared { 3 } else { 0 }));
+    }
+    Some((poles, knots))
+}
 
 fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
     match nurbs.pole_rows() {
