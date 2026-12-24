@@ -96,6 +96,7 @@ impl<'a> DocumentHistories<'a> {
                 &native.design_body_recipe_operands,
                 native_edge_recipe_faces(native),
                 histories,
+                &native.design_feature_timelines,
                 &mut Vec::new(),
             )
         };
