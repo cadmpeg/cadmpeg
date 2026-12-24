@@ -2729,6 +2729,18 @@ sha256 = "6c1ffb777b21c9a55266105ac33706334fad73a2211273e56745a566d01c4eed"
 notes = "CC0 Fusion API save. A 6 x 10 mm rectangle at z = 20 mm extruded down as a new body to the side face of a cylinder of radius 10 mm about the line x = 20, z = 0. The cylinder-face end of the new body carries two generic-tag attributes with equal groups."
 
 [[file]]
+filename = "f3d/extrude_to_cylinder_far_side.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "66331e8fb62a58212b0c2266a71b789506b8a7636ac41a0f08234165415ad484"
+notes = "CC0 Fusion API save. An 8 x 8 mm square at z = 30 mm extruded down as a new body to the side face of a cylinder of radius 10 mm about the X axis, with isMinimumSolution off. The profile meets the cylinder twice and the new body ends at the far side: it spans z -10 to z 30, 2000.0575 mm³."
+
+[[file]]
 filename = "sldprt/Pair1/plane_front_blind.SLDPRT"
 format = "sldprt"
 dialect = "sldprt:sw-version-12000-plus"
