@@ -141,6 +141,8 @@ fn a_revolution_whose_component_stands_as_at_the_pick_states_nothing() {
     assert_charged_alone(&of_root_sketch(10.0).stated(), false);
 }
 
+type Change = fn(&mut Document);
+
 #[test]
 fn a_profile_and_an_axis_of_different_components_state_no_placement() {
     let profile_alone = |document: &mut Document| {
@@ -170,7 +172,7 @@ fn a_profile_and_an_axis_of_different_components_state_no_placement() {
             .operand_places
             .remove(0);
     };
-    let cases: [(fn(&mut Document), f64, bool); 9] = [
+    let cases: [(Change, f64, bool); 9] = [
         (profile_alone, 10.0, false),
         (profile_alone, 30.0, true),
         (axis_alone, 30.0, true),

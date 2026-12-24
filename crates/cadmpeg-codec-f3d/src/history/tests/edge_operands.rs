@@ -264,6 +264,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                         selector: 1,
                         token: token.into(),
                         token_integer: 0,
+                        discriminator: 0,
                         design_references: vec![50],
                         ordinal: 0,
                     })
@@ -367,6 +368,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
 fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
     first_side_faces_share_the_operand_edge(
         &crate::records::feature::scope::DesignFeatureKind::Revolve,
+        0,
     );
 }
 
@@ -374,14 +376,25 @@ fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
 fn sweep_path_edge_is_shared_by_the_first_recipe_side_faces() {
     first_side_faces_share_the_operand_edge(
         &crate::records::feature::scope::DesignFeatureKind::Sweep,
+        0,
+    );
+}
+
+#[test]
+fn a_face_with_a_discriminator_is_a_candidate_where_its_name_settles_the_edge() {
+    first_side_faces_share_the_operand_edge(
+        &crate::records::feature::scope::DesignFeatureKind::Sweep,
+        0x0400_0200,
     );
 }
 
 /// An edge recipe of a `kind` scope without selector contexts resolves to the
 /// edge that its first side's support faces share, and a Revolve also states
-/// the axis of that edge.
+/// the axis of that edge. The name and the tag of face 22 store
+/// `discriminator`.
 fn first_side_faces_share_the_operand_edge(
     kind: &crate::records::feature::scope::DesignFeatureKind,
+    discriminator: u32,
 ) {
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
@@ -417,7 +430,8 @@ fn first_side_faces_share_the_operand_edge(
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let reference = |token: &str| cadmpeg_core::json!({"selector": 1, "selector_offset": 0, "token": token, "token_offset": 0, "design_reference": 50, "design_reference_offset": 0});
+        let word = |token: &str| if token == "4" { discriminator } else { 0 };
+        let reference = |token: &str| cadmpeg_core::json!({"selector": 1, "selector_offset": 0, "token": token, "discriminator": word(token), "token_offset": 0, "design_reference": 50, "design_reference_offset": 0});
         let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
             json::from_value(cadmpeg_core::json!({
                 "id": format!("{stream}:design-edge-operand#20"),
@@ -488,6 +502,7 @@ fn first_side_faces_share_the_operand_edge(
                     selector: 1,
                     token: token.into(),
                     token_integer: 0,
+                    discriminator: word(token),
                     design_references: vec![23, 50],
                     ordinal: 0,
                 });
@@ -576,6 +591,13 @@ fn first_side_faces_share_the_operand_edge(
         .unwrap();
         assert_eq!(operand.resolved_edge_slot, expected, "{second_token}");
         assert_eq!(
+            operand
+                .candidate_faces
+                .contains(&crate::ids::brep_face_id(22)),
+            discriminator == 0 || expected.is_some(),
+            "{second_token}"
+        );
+        assert_eq!(
             operand.resolved_axis,
             expected
                 .filter(|_| *kind == crate::records::feature::scope::DesignFeatureKind::Revolve)
@@ -639,6 +661,7 @@ fn side_one_support_faces_prove_an_edge_on_the_candidate_face_boundaries_and_inf
         selector_offset: operand * 100,
         token: operand.to_string(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: operand * 100 + 8,
         design_reference: 50,
         design_reference_offset: 0,
@@ -781,6 +804,7 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
                 selector_offset: 100,
                 token: "6".to_owned(),
                 token_integer: 0,
+                discriminator: 0,
                 token_offset: 108,
                 design_reference: 303,
                 design_reference_offset: 116,
@@ -795,6 +819,7 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
                 selector_offset: 120,
                 token: "2".to_owned(),
                 token_integer: 0,
+                discriminator: 0,
                 token_offset: 128,
                 design_reference: 303,
                 design_reference_offset: 136,
@@ -852,6 +877,7 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
         selector: 1,
         token: token.to_owned(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![303],
         ordinal: 0,
     };

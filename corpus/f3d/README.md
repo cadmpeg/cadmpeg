@@ -49,6 +49,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `as_built_rigid_joint.f3d` | Rigid as-built joint between `B:1` and `A:1` |
 | `rigid_group_pair.f3d` | Rigid group of `A:1` and `B:1` |
 
+### Motion links
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box; component `B` is a `10 mm` cube with the occurrences `B:1` and `B:2`. The revolute joint `Revolute 1` connects `B:1` to `A:1`, and an as-built joint connects `B:2` to `A:1`. A motion link couples the two joints. The API read back the two joints, the two values and `isReversed`.
+
+| File | Description |
+| --- | --- |
+| `motion_link_reversed.f3d` | The as-built joint is revolute; `30°` are linked to `60°`, and `isReversed` is true |
+| `motion_link_revolute_slider.f3d` | The as-built joint is a slider; `30°` are linked to `5 mm`, and `isReversed` is false |
+
 ### Joint to the origin of its component
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
@@ -253,6 +262,15 @@ Built through the Fusion API in Fusion `2704.1.53` for body selections of a remo
 | `Mirror1` across `YZ` origin plane | 2 | `1987.43363` | 16 |
 | `RemoveBody` of original body | 1 | `993.716815` | 8 |
 
+### Parting-line drafts
+
+Built through the Fusion API in Fusion `2706.1.17`. The face `x = 40 mm` of a `40 × 30 × 10 mm` block holds a Sketch line from `(40, 0, 4)` to `(40, 30, 6) mm`. A Draft of this face takes the line as its parting line and the bottom face as its plane.
+
+| File | Parting line and angles | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `draft_fixed_parting_line.f3d` | Fixed, `5°` on the side of the line that the normal of the bottom face points to and `8°` on the other | `11913.35` | 7 |
+| `draft_moving_parting_line.f3d` | Moving, `5°` on the side of the line that the normal of the bottom face points to | `12065.62` | 7 |
+
 ### Mesh Tessellate with quads
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `tessellate_quads.f3d` tessellates one cylinder (`20 mm` diameter, `20 mm` height) with the medium refinement and quads. Fusion read back `300` nodes, `596` triangles, and `260` quads.
@@ -312,6 +330,16 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | | box, `x = 40, y = 30` | `2 mm` and `30°` | `2 mm` on `x = 40`, `1.1547 mm` on `y = 30` |
 | `chamfer_distance_angle_reversed.f3d` | box, `y = 0, z = 10` | `3 mm` and `30°`, reversed | `3 mm` on `y = 0`, `1.7321 mm` on `z = 10` |
 | `chamfer_distance_angle_oblique.f3d` | prism, `x = 30, z = 30`, faces at `45°` | `2 mm` and `30°`, reversed | `2 mm` on `x = 30`, `1.0353 mm` on the inclined face |
+
+### Split Faces by Sketch curves
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design has a `40 × 30 × 10 mm` block whose top face is split.
+
+| File | Tool | Method |
+| --- | --- | --- |
+| `split_face_line_on_face.f3d` | Line at `x = 15 mm` across the face, in a Sketch on the face | Surface intersection |
+| `split_face_inclined_circle.f3d` | Circle of radius `5 mm` about `(20, 15, 15) mm`, in a Sketch inclined `30°` to the face about a line parallel to `X` | Surface intersection without tool extension; the new face is an ellipse of `90.69 mm²`, from `y = 12.113249 mm` to `y = 23.660254 mm` |
+| `split_face_spatial_line.f3d` | Line from `(-5, 12, 44.4338) mm` to `(45, 12, 15.5662) mm`, an edge of a second body that a Sketch on the `XY` plane includes as 3D geometry | Surface intersection without tool extension; the cut is the line `y = 12 mm` |
 
 ### Fillet edges
 
@@ -577,6 +605,17 @@ Built on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(40, 40) mm`, patter
 | `suppressed_symmetric_direction_two.f3d` | `3 × 3`, direction two `Symmetric` | `(+6, −6)` and `(0, +6) mm` suppressed | `31560.18` | 13 |
 | `suppressed_symmetric_both.f3d` | `3 × 3`, both `Symmetric` | `(−6, −6)` and `(+6, +6) mm` suppressed | `31560.18` | 13 |
 | `suppressed_direction_two_only.f3d` | `4` along `Y` only | `+6` and `+18 mm` suppressed | `31874.34` | 8 |
+
+### Path patterns
+
+Built through the Fusion API in Fusion `2706.1.17`. An `80 × 80 × 5 mm` plate has a `4 mm` hole cut at `(10, 10) mm`. A second Sketch on the top face holds a line from `(10, 10)` to `(40, 10) mm` and an arc from the end of the line to `(60, 30) mm`. The hole is patterned along these curves with `Compute Adjust`. The patterns of the `path_pattern_start_*` files are made in the Fusion UI.
+
+| File | Pattern | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `path_pattern_oriented.f3d` | Quantity `4` at `15 mm` along the line and the arc, oriented along the path | `31748.67` | 10 |
+| `path_pattern_symmetric.f3d` | Quantity `3` at `10 mm` along the line, `Symmetric`, start point `0.5` | `31811.50` | 9 |
+| `path_pattern_start_extent.f3d` | Quantity `5` over an extent of `60 mm` along the line, start point `0.25` | `31685.84` | 11 |
+| `path_pattern_start_chain.f3d` | Quantity `5` at `26 mm` along the line and the arc, start point `0.25` | `31685.84` | 11 |
 
 ### Circular patterns
 

@@ -48,7 +48,7 @@ fn sweep() -> DesignScopePayload {
 
 fn loft() -> DesignScopePayload {
     DesignScopePayload::Loft(Some(DesignLoftConstruction {
-        operation: DesignExtrudeOperation::Join,
+        operation: DesignExtrudeOperation::NewBody,
         operation_offset: 29,
         reference_target: None,
         section_records: vec![99, 109],
