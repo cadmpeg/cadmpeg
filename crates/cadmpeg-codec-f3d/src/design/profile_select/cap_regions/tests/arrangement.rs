@@ -109,9 +109,9 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
     let central: Vec<_> = sampled
         .iter()
         .filter(|region| {
-            crate::design::geometry::point_in_polygon(
+            encloses(
+                region.region.polyline.iter().copied(),
                 Point2::new(0.0, 0.0),
-                &region.region.polyline,
             )
         })
         .collect();
@@ -121,14 +121,11 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         Point2::new(4.0, 0.0),
         Point2::new(0.0, 6.0),
     ] {
-        assert!(!crate::design::geometry::point_in_polygon(
-            point,
-            &central[0].region.polyline
-        ));
+        assert!(!encloses(central[0].region.polyline.iter().copied(), point));
     }
-    assert!(crate::design::geometry::point_in_polygon(
-        Point2::new(0.0, 4.0),
-        &central[0].region.polyline
+    assert!(encloses(
+        central[0].region.polyline.iter().copied(),
+        Point2::new(0.0, 4.0)
     ));
     let boundary = &central[0].region.boundary;
     let no_holes: &[Vec<_>] = &[];

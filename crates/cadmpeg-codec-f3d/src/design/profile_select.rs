@@ -8,6 +8,7 @@ use crate::design::sketches::{SketchGeometry, SpatialSketchGeometry};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
 
 use crate::container::ContainerScan;
@@ -17,9 +18,9 @@ use crate::design::decode::operands::sketch_profiles::{
 };
 use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::{
-    arrangement_region_containing_points, historical_member_points_in_state, point_in_polygon,
-    point_on_sketch_curve, profile_loops_are_independent, project_to_sketch,
-    region_containing_points, ProfileGeometryWork,
+    arrangement_region_containing_points, historical_member_points_in_state, point_on_sketch_curve,
+    profile_loops_are_independent, project_to_sketch, region_containing_points,
+    ProfileGeometryWork,
 };
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
 use crate::history_records::states::histories_of_scope;
@@ -4414,7 +4415,7 @@ fn spatial_polyline_profile_containing_points(
         if polygon.len() >= 3
             && points.iter().all(|point| {
                 let point = project(*point);
-                point_in_polygon(point, &polygon)
+                encloses(polygon.iter().copied(), point)
                     || polygon.iter().enumerate().any(|(index, start)| {
                         let end = polygon[(index + 1) % polygon.len()];
                         point_chord_distance(point, (*start, end)) <= tolerance

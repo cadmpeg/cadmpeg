@@ -512,13 +512,11 @@ pub(super) fn witnessed_surface_circle_end(
 
 pub(super) fn unwrap_standard_uv(surface: &SurfaceGeometry, value: &mut Point2, reference: Point2) {
     match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-            value.u = unwrap_angle(value.u, reference.u);
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-            value.u = unwrap_angle(value.u, reference.u);
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_)
+            | SolvedSurfaceGeometry::Sphere(_),
+        ) => {
             value.u = unwrap_angle(value.u, reference.u);
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {

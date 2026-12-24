@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayLists` descriptor tables.
 
-use cadmpeg_ir::math::planar::{point_segment_distance, segments_intersect};
+use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
@@ -3632,19 +3632,10 @@ fn crossings_odd(
     edges: impl IntoIterator<Item = usize>,
     point: Point2,
 ) -> bool {
-    let mut inside = false;
-    for index in edges {
-        let start = polygon[index];
+    edges.into_iter().fold(false, |inside, index| {
         let end = polygon[(index + 1) % polygon.len()];
-        if (start.v > point.v) == (end.v > point.v) {
-            continue;
-        }
-        let crossing = start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v);
-        if crossing > point.u {
-            inside = !inside;
-        }
-    }
-    inside
+        inside ^ ray_crosses(point, polygon[index], end)
+    })
 }
 
 /// Polygons with fewer edges are scanned whole.

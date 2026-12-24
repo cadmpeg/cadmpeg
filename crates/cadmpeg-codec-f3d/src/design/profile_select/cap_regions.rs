@@ -38,14 +38,14 @@ use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
+use cadmpeg_ir::math::planar::{encloses, ray_crosses};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
     boundary_use_carrier_indexed, boundary_use_samples, boundary_use_samples_indexed,
-    point_in_polygon, profile_loop_contains_points, AtomicSketchRegion, BoundaryCarrier,
-    ProfileGeometryWork,
+    profile_loop_contains_points, AtomicSketchRegion, BoundaryCarrier, ProfileGeometryWork,
 };
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPlane,
@@ -503,7 +503,7 @@ impl<'a> ScanRing<'a> {
     fn contains(&self, point: Point2) -> bool {
         let mut inside = false;
         self.visit_row(point.v, |start, end| {
-            inside ^= crate::design::geometry::ray_crosses(point, start, end);
+            inside ^= ray_crosses(point, start, end);
         });
         inside
     }
@@ -561,7 +561,9 @@ impl Cap {
         self.loops
             .iter()
             .zip(&self.loop_bounds)
-            .filter(|(ring, ring_box)| ring_box.contains(point) && point_in_polygon(point, ring))
+            .filter(|(ring, ring_box)| {
+                ring_box.contains(point) && encloses(ring.iter().copied(), point)
+            })
             .count()
             % 2
             == 1
@@ -3159,7 +3161,7 @@ fn sample_points(
                     .iter()
                     .zip(&ring_boxes[1..])
                     .any(|(ring, hole_box)| {
-                        hole_box.contains(point) && point_in_polygon(point, ring)
+                        hole_box.contains(point) && encloses(ring.iter().copied(), point)
                     })
                 {
                     continue;
@@ -3170,12 +3172,12 @@ fn sample_points(
         if best.is_none_or(|(_, room)| room <= SAMPLE_SEARCH_CLEARANCE_FACTOR * tolerance) {
             for point in scanline_midpoints(&rings) {
                 if !outer_box.contains(point)
-                    || !point_in_polygon(point, rings[0])
+                    || !encloses(rings[0].iter().copied(), point)
                     || rings[1..]
                         .iter()
                         .zip(&ring_boxes[1..])
                         .any(|(ring, hole_box)| {
-                            hole_box.contains(point) && point_in_polygon(point, ring)
+                            hole_box.contains(point) && encloses(ring.iter().copied(), point)
                         })
                 {
                     continue;

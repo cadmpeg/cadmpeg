@@ -31,6 +31,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
@@ -3351,7 +3352,7 @@ fn e5_parameter_of_point(
             if !holds(parameter) {
                 let middle = 0.5 * (native[0] + native[1]);
                 for turn in e5_line_turns(surface, direction).into_iter().flatten() {
-                    let inside = parameter + ((middle - parameter) / turn).round() * turn;
+                    let inside = nearest_turn(parameter, middle, turn);
                     if holds(inside)
                         && e5_parameter_lifts_to_point(
                             ctx,
