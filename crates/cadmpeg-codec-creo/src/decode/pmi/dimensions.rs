@@ -167,6 +167,9 @@ struct ProjectedDimension {
 pub(super) struct DimensionSource {
     /// Millimetres per model length unit, when the unit system is known.
     pub(super) length_scale_mm: Option<f64>,
+    /// Disagreement between the unit-system length name and stored scale,
+    /// when both are present and do not agree.
+    pub(super) length_unit_conflict: Option<String>,
     /// Major release of the saving product, from the `#Creo  TM` banner.
     pub(super) release_major: Option<u32>,
 }
@@ -435,11 +438,17 @@ pub(super) fn transfer(
             "{assumed_angular_units} angular dimension(s) use stored radians by assumption."
         )));
     }
-    if length_dimensions != 0 && source.length_scale_mm.is_none() {
-        losses.push(
-            CreoLossCode::PmiLengthUnitAssumed
-                .note("Dimensional lengths use the default millimetre unit."),
-        );
+    if length_dimensions != 0 {
+        if let Some(conflict) = &source.length_unit_conflict {
+            losses.push(CreoLossCode::PmiLengthUnitAssumed.note(format!(
+                "Dimensional lengths use the stored scale while {conflict}"
+            )));
+        } else if source.length_scale_mm.is_none() {
+            losses.push(
+                CreoLossCode::PmiLengthUnitAssumed
+                    .note("Dimensional lengths use the default millimetre unit."),
+            );
+        }
     }
     Ok(ownerless)
 }
@@ -876,7 +885,10 @@ mod tests {
         assert!(unresolved);
     }
 
-    fn transferred_radius(length_scale_mm: Option<f64>) -> (Vec<PmiAnnotation>, Vec<LossNote>) {
+    fn transferred_radius(
+        length_scale_mm: Option<f64>,
+        length_unit_conflict: Option<&str>,
+    ) -> (Vec<PmiAnnotation>, Vec<LossNote>) {
         let attribute = |name: &'static [u8], value, offset| Attribute {
             name,
             value,
@@ -917,6 +929,7 @@ mod tests {
                 &index,
                 &DimensionSource {
                     length_scale_mm,
+                    length_unit_conflict: length_unit_conflict.map(str::to_owned),
                     release_major: None,
                 },
                 &mut ir,
@@ -931,7 +944,7 @@ mod tests {
     #[test]
     fn radius_dimension_type_decodes_as_a_length_radius() {
         for (length_scale_mm, expected_nominal_mm) in [(None, 5.0), (Some(25.4), 127.0)] {
-            let (pmi, losses) = transferred_radius(length_scale_mm);
+            let (pmi, losses) = transferred_radius(length_scale_mm, None);
             assert_eq!(pmi.len(), 1);
             let PmiDefinition::Dimension(dimension) = &pmi[0].definition else {
                 panic!("dimension definition")
@@ -944,6 +957,21 @@ mod tests {
                 .iter()
                 .all(|loss| loss.code != CreoLossCode::PmiDimensionKindInferred.kind()));
         }
+    }
+
+    #[test]
+    fn a_length_dimension_with_conflicting_unit_readings_charges_the_unit_assumption() {
+        let conflict = "the UnitSystemDef_L03 length name `in` states 25.4 mm per unit while its stored scale is 0.001 m (1 mm per unit)";
+        let (pmi, losses) = transferred_radius(Some(1.0), Some(conflict));
+        assert_eq!(pmi.len(), 1);
+        assert_eq!(charged(&losses, CreoLossCode::PmiLengthUnitAssumed), 1);
+        let loss = losses
+            .iter()
+            .find(|loss| loss.code == CreoLossCode::PmiLengthUnitAssumed.kind())
+            .expect("unit assumption loss");
+        assert!(loss.message.contains("`in`"));
+        assert!(loss.message.contains("25.4"));
+        assert!(loss.message.contains("0.001"));
     }
 
     #[test]
@@ -1031,6 +1059,7 @@ mod tests {
                 &index,
                 &DimensionSource {
                     length_scale_mm: Some(1.0),
+                    length_unit_conflict: None,
                     release_major,
                 },
                 &mut ir,
@@ -1218,6 +1247,7 @@ mod tests {
                 &index,
                 &DimensionSource {
                     length_scale_mm,
+                    length_unit_conflict: None,
                     release_major: None,
                 },
                 &mut ir,

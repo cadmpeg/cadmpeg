@@ -4,37 +4,25 @@
 
 use std::borrow::Cow;
 
-use cadmpeg_ir::geometry::placement::{composed, placed_curve, placed_surface};
+use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 
 /// The geometry of `surface` with its placements applied. `None` where it has
 /// no solved geometry, or none in model coordinates.
 pub(super) fn surface(surface: &Surface) -> Option<Cow<'_, SolvedSurfaceGeometry>> {
-    let mut geometry = surface.geometry.solved()?;
-    let mut placements = Vec::new();
-    while let SolvedSurfaceGeometry::Transformed(placed) = geometry {
-        placements.push(placed.transform());
-        geometry = placed.basis();
+    match surface.geometry.solved()? {
+        placed @ SolvedSurfaceGeometry::Transformed(_) => surface_in_model(placed).map(Cow::Owned),
+        geometry => Some(Cow::Borrowed(geometry)),
     }
-    if placements.is_empty() {
-        return Some(Cow::Borrowed(geometry));
-    }
-    placed_surface(composed(&placements)?, geometry).map(Cow::Owned)
 }
 
 /// The geometry of `curve` with its placements applied. `None` where it has no
 /// solved geometry, or none in model coordinates.
 pub(super) fn curve(curve: &Curve) -> Option<Cow<'_, SolvedCurveGeometry>> {
-    let mut geometry = curve.geometry.solved()?;
-    let mut placements = Vec::new();
-    while let SolvedCurveGeometry::Transformed(placed) = geometry {
-        placements.push(placed.transform());
-        geometry = placed.basis();
+    match curve.geometry.solved()? {
+        placed @ SolvedCurveGeometry::Transformed(_) => curve_in_model(placed).map(Cow::Owned),
+        geometry => Some(Cow::Borrowed(geometry)),
     }
-    if placements.is_empty() {
-        return Some(Cow::Borrowed(geometry));
-    }
-    placed_curve(composed(&placements)?, geometry).map(Cow::Owned)
 }
 
 #[cfg(test)]

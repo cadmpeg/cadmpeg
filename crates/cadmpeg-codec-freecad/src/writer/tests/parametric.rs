@@ -7,13 +7,13 @@ use std::process::Command;
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::write::{
-    ArenaCoverage, ArenaDisposition, EncodeError, EncodeInput, Encoder,
-};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, SourceMode};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node as ExprNode, UnaryOp,
 };
@@ -29,8 +29,10 @@ use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeDraft};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
-use cadmpeg_ir::design::parameter::{DimensionDisplay, ParameterDefinition, Tolerance};
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::parameter::{
+    DimensionDisplay, ParameterDefinition, ParameterOwner, Tolerance,
+};
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, Fragment, PickTarget, Picks, PrincipalEntity, Selection, SketchRegion,
     Unordered,
@@ -38,8 +40,9 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::Native;
-use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome};
+use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_test_support::design;
 use roxmltree::Node;
@@ -663,15 +666,50 @@ fn parametric_live_route_c_strips_native_records_and_rebuilds_without_cached_bod
     assert_verifier_success(&run_verifier(&cli, &archive, &expectations));
 }
 
-fn expect_refusal(ir: &cadmpeg_ir::CadIr, text: &str) {
-    let error = FcstdCodec
+fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {
+    report
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == code)
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+/// `FreeCAD` has no form for the history of `ir`, for the reason `text`. The
+/// written file holds every evaluated body, and the report states that the
+/// history is lost and why.
+fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, text: &str) {
+    let refused = super::super::parametric::plan(ir).expect_err("the history has no FreeCAD form");
+    assert!(
+        matches!(&refused, cadmpeg_core::CodecError::NotImplemented(reason) if reason.contains(text)),
+        "{refused}"
+    );
+    let plan = FcstdCodec
         .plan(EncodeInput::new(ir, None))
-        .expect_err("unsupported parametric history must refuse");
-    assert!(error.to_string().contains(text), "{error}");
-    assert!(matches!(
-        super::super::parametric::plan(ir),
-        Err(cadmpeg_core::CodecError::NotImplemented(_))
-    ));
+        .expect("the bodies are written without their history");
+    let lost = losses_of(plan.report(), "writer.history-omitted");
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(lost[0].contains(text), "{lost:?}");
+    if !ir.design.features.is_empty() {
+        let rows = &plan
+            .report()
+            .lowering()
+            .expect("a row per feature")
+            .features;
+        assert_eq!(rows.len(), ir.design.features.len());
+        assert!(rows
+            .iter()
+            .all(|row| row.outcome == LoweringOutcome::Omitted));
+    }
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write the bodies");
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode the bodies");
+    let written = &decoded.ir().geometry;
+    assert!(!written.bodies.is_empty());
+    assert_eq!(written.bodies.len(), ir.geometry.bodies.len());
+    assert_eq!(written.faces.len(), ir.geometry.faces.len());
 }
 
 fn formula(text: &str, ids: &[&ParameterId]) -> ParameterDefinition {
@@ -772,10 +810,10 @@ fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_c
         ("$0 + 1[deg]", "operands of one quantity"),
     ] {
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
-        expect_refusal(&ir, reason);
+        expect_bodies_without_history(&ir, reason);
     }
     ir.design.parameters[1].definition = formula("$0 * 2", &[&ir.design.parameters[0].id]);
-    expect_refusal(&ir, "cyclic reference");
+    expect_bodies_without_history(&ir, "cyclic reference");
 }
 
 #[test]
@@ -863,12 +901,12 @@ fn foreign_settings_do_not_change_the_archive_or_losses_but_native_options_still
     ir.design.sketch_constraints[0]
         .native_options
         .insert(key.clone(), flag.clone());
-    expect_refusal(&ir, "unsupported constraint option");
+    expect_bodies_without_history(&ir, "unsupported constraint option");
     ir.design.sketch_constraints[0].native_options.clear();
     design::extrude(&mut ir, "Pad")
         .native_options
         .insert(key, flag);
-    expect_refusal(&ir, "unsupported source options");
+    expect_bodies_without_history(&ir, "unsupported source options");
 }
 
 #[test]
@@ -918,11 +956,11 @@ fn every_level_maps_to_one_level_only_for_a_single_profile_loop() {
     });
     assert!(rules.eq([LoopNesting::OneLevel; 2]));
     append_annulus(&mut ir, 0.0);
-    expect_refusal(&ir, "one circle");
+    expect_bodies_without_history(&ir, "one circle");
 }
 
 #[test]
-fn parametric_unsupported_histories_refuse_without_topology_fallback() {
+fn bodies_are_written_without_each_unsupported_history() {
     let base = authored_design(false);
 
     let mut unresolved_target = base.clone();
@@ -932,15 +970,15 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
         op: BooleanOp::Cut,
         targets: None,
     });
-    expect_refusal(&unresolved_target, "Cut needs one resolved target body");
+    expect_bodies_without_history(&unresolved_target, "Cut needs one resolved target body");
 
     let mut annulus = base.clone();
     append_annulus(&mut annulus, 0.0);
-    expect_refusal(&annulus, "one circle");
+    expect_bodies_without_history(&annulus, "one circle");
 
     let mut multiple_regions = base.clone();
     append_annulus(&mut multiple_regions, 10.0);
-    expect_refusal(&multiple_regions, "profile");
+    expect_bodies_without_history(&multiple_regions, "profile");
 
     let mut fragmented = base.clone();
     let broken = fragmented
@@ -953,7 +991,7 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
         panic!("first profile edge is a line")
     };
     *end = design::point(23.0, 0.0);
-    expect_refusal(&fragmented, "open or branching");
+    expect_bodies_without_history(&fragmented, "open or branching");
 
     let mut symmetric = base.clone();
     design::extrude(&mut symmetric, "Pad").span = Some(Span::Symmetric {
@@ -961,7 +999,7 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
         measure: None,
         limit: None,
     });
-    expect_refusal(&symmetric, "symmetric Extrude span");
+    expect_bodies_without_history(&symmetric, "symmetric Extrude span");
 
     let mut draft = base.clone();
     design::extrude(&mut draft, "Pad").draft = Some(ExtrudeDraft {
@@ -970,11 +1008,11 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
         neutral: None,
         holes: None,
     });
-    expect_refusal(&draft, "draft");
+    expect_bodies_without_history(&draft, "draft");
 
     let mut suppressed = base.clone();
     design::feature(&mut suppressed, "Pad").suppressed = Some(Dimension::Literal(true));
-    expect_refusal(&suppressed, "suppressed");
+    expect_bodies_without_history(&suppressed, "suppressed");
 
     let mut rolled_back = base.clone();
     let pad = design::feature_id("Pad");
@@ -982,7 +1020,7 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
         panic!("timeline is ordered")
     };
     *rollback = Some(Rollback::Before(Member::Feature(pad)));
-    expect_refusal(&rolled_back, "rolled back");
+    expect_bodies_without_history(&rolled_back, "rolled back");
 
     for dialect in [ExpressionDialect::FreeCad, ExpressionDialect::Spreadsheet] {
         let mut source_expression = base.clone();
@@ -992,7 +1030,8 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
             tokens: vec![ExpressionToken::Text("10 mm".to_owned())],
             unplaced: Vec::new(),
         });
-        expect_refusal(&source_expression, "Expression::Source");
+        parameter.value = None;
+        expect_bodies_without_history(&source_expression, "Expression::Source");
     }
 
     for (fragment, holes, reason) in [
@@ -1020,7 +1059,7 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
                     holes: inner,
                 },
             });
-        expect_refusal(&selection, reason);
+        expect_bodies_without_history(&selection, reason);
     }
 
     let mut unsupported_fillet = base.clone();
@@ -1043,13 +1082,13 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
             source_settings: std::collections::BTreeMap::new(),
         })),
     );
-    expect_refusal(&unsupported_fillet, "Fillet");
+    expect_bodies_without_history(&unsupported_fillet, "Fillet");
 
     let mut parameter_only = design::cube();
     let body = parameter_only.geometry.bodies[0].id.clone();
     parameter_only.design.scopes[0].unproduced.insert(body);
     set_parameter_sheet(&mut parameter_only);
-    expect_refusal(&parameter_only, "unproduced body");
+    expect_bodies_without_history(&parameter_only, "unproduced body");
 
     let mut two_bodies = authored_design(true);
     let bytes = encoded(&two_bodies);
@@ -1068,7 +1107,7 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
         op: BooleanOp::Cut,
         targets: None,
     });
-    expect_refusal(&two_bodies, "Cut needs one resolved target body");
+    expect_bodies_without_history(&two_bodies, "Cut needs one resolved target body");
 }
 
 fn single_profile() -> cadmpeg_ir::CadIr {
@@ -1105,14 +1144,262 @@ fn distance(
 }
 
 fn assert_unsupported(ir: &cadmpeg_ir::CadIr) {
-    assert!(matches!(
-        FcstdCodec.plan(EncodeInput::new(ir, None)),
-        Err(EncodeError::Failed(_))
-    ));
-    assert!(matches!(
-        super::super::parametric::plan(ir),
-        Err(cadmpeg_core::CodecError::NotImplemented(_))
-    ));
+    expect_bodies_without_history(ir, "");
+}
+
+fn without_bodies(mut ir: cadmpeg_ir::CadIr) -> cadmpeg_ir::CadIr {
+    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.model.product_definitions[0].bodies.clear();
+    ir.design.scopes[0].current.clear();
+    ir
+}
+
+#[test]
+fn an_unsupported_history_without_a_body_is_refused() {
+    let mut ir = without_bodies(authored_design(false));
+    encoded(&ir);
+    design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
+    let refused = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect_err("the document has no body to write");
+    assert!(refused.to_string().contains("suppressed"), "{refused}");
+}
+
+#[test]
+fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_refused() {
+    let mut ir = authored_design(false);
+    design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
+    ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
+        curve: ir.geometry.curves[0].id.clone(),
+        parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+    });
+    let refused = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect_err("the file would hold no body");
+    let message = refused.to_string();
+    assert!(message.contains("suppressed"), "{message}");
+    assert!(
+        message.contains(ir.geometry.bodies[0].id.as_str()),
+        "{message}"
+    );
+}
+
+type Edit = fn(&mut cadmpeg_ir::CadIr);
+
+/// Edits that each repeat an identity or name an absent record, with the text
+/// of the refusal.
+fn malformed_edits() -> [(Edit, &'static str); 11] {
+    [
+        (
+            |ir| ir.design.features.push(ir.design.features[0].clone()),
+            "duplicate container or feature id",
+        ),
+        (
+            |ir| ir.design.parameters.push(ir.design.parameters[0].clone()),
+            "duplicate parameter id",
+        ),
+        (
+            |ir| ir.design.sketches.push(ir.design.sketches[0].clone()),
+            "duplicate sketch",
+        ),
+        (
+            |ir| {
+                let entity = ir.design.sketch_entities[0].clone();
+                ir.design.sketch_entities.push(entity);
+            },
+            "duplicate entity",
+        ),
+        (
+            |ir| ir.design.sketch_entities[0].sketch = design::sketch_id("Absent"),
+            "has no sketch",
+        ),
+        (
+            |ir| ir.design.sketch_constraints[0].sketch = design::sketch_id("Absent"),
+            "has no sketch",
+        ),
+        (
+            |ir| ir.design.sketches[0].owner = design::feature_id("Absent"),
+            "unresolved owner",
+        ),
+        (
+            |ir| {
+                design::feature(ir, "Sketch").definition.operation =
+                    FeatureOperation::Sketch(design::sketch_id("Absent"));
+            },
+            "has no sketch",
+        ),
+        (
+            |ir| {
+                let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+                    panic!("timeline is ordered")
+                };
+                members.push(Member::Feature(design::feature_id("Absent")));
+            },
+            "missing or repeated feature",
+        ),
+        (
+            |ir| {
+                ir.design.parameters[0].owner =
+                    Some(ParameterOwner::Feature(design::feature_id("Absent")));
+            },
+            "unresolved owner",
+        ),
+        (
+            |ir| {
+                let absent =
+                    ParameterId::mint("synthetic:test:parameter#absent").expect("parameter id");
+                ir.design.parameters[0].definition = formula("$0", &[&absent]);
+            },
+            "unresolved parameter reference",
+        ),
+    ]
+}
+
+#[test]
+fn a_malformed_history_is_refused_although_the_document_has_bodies() {
+    // Edits that FreeCAD has no form for, from the first check to the last.
+    let unsupported: [Edit; 4] = [
+        |_| (),
+        |ir| ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members),
+        |ir| ir.design.parameters[0].tolerance = Some(Tolerance::Basic),
+        |ir| design::feature(ir, "Pad").suppressed = Some(Dimension::Literal(true)),
+    ];
+    for (malform, text) in malformed_edits() {
+        for also in unsupported {
+            let mut ir = authored_design(false);
+            also(&mut ir);
+            malform(&mut ir);
+            assert!(!ir.geometry.bodies.is_empty());
+            let refused = FcstdCodec
+                .plan(EncodeInput::new(&ir, None))
+                .expect_err("a malformed history gives no file");
+            assert!(refused.to_string().contains(text), "{text}: {refused}");
+            assert!(matches!(
+                super::super::parametric::plan(&ir),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ));
+        }
+    }
+}
+
+#[test]
+fn bodies_are_written_where_a_model_attribute_owns_a_parameter() {
+    let mut ir = authored_design(false);
+    let id: cadmpeg_ir::ids::AttributeId = "synthetic:test:attribute#Height"
+        .try_into()
+        .expect("identity");
+    let parameter = &mut ir.design.parameters[0];
+    parameter.owner = Some(ParameterOwner::Attribute(id.clone()));
+    let value = AttributeValue::Parameter(parameter.id.clone());
+    ir.model.attributes.push(SourceAttribute {
+        id,
+        target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
+        name: "Height".into(),
+        values: vec![Some(value)],
+    });
+    expect_bodies_without_history(&ir, "belongs to model attribute");
+}
+
+#[test]
+fn bodies_of_a_stale_state_are_written_with_the_stale_loss() {
+    let mut ir = authored_design(false);
+    design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
+    let at = Position::After(Member::Feature(design::feature_id("Pocket")));
+    ir.design.scopes[0].current = vec![CurrentState {
+        at,
+        status: EvaluationStatus::Stale,
+        bodies: vec![ir.geometry.bodies[0].id.clone()],
+        poses: std::collections::BTreeMap::new(),
+        native_ref: None,
+    }];
+    expect_bodies_without_history(&ir, "suppressed");
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    let stale = losses_of(plan.report(), "evaluation.stale");
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    assert!(stale[0].contains(design::feature_id("Pocket").as_str()));
+}
+
+/// The content of the sheet cell with `alias`.
+fn cell_content(bytes: &[u8], alias: &str) -> String {
+    let xml = xml_text(bytes);
+    let document = roxmltree::Document::parse(&xml).expect("valid Document.xml");
+    let cell = document
+        .descendants()
+        .find(|node| node.has_tag_name("Cell") && node.attribute("alias") == Some(alias))
+        .expect("parameter cell");
+    cell.attribute("content").expect("cell content").to_owned()
+}
+
+#[test]
+fn functions_and_conditions_are_written_in_the_freecad_expression_language() {
+    let mut ir = authored_design(false);
+    for (text, expected) in [
+        (
+            "if($0 > 1[mm], max($0, 3[mm]), 2[mm])",
+            "=((A2 > 1 mm) ? max(A2; 3 mm) : 2 mm)",
+        ),
+        (
+            "if($0 > 1[mm] and not ($0 == 3[mm]), $0, 2[mm])",
+            "=(((A2 > 1 mm) ? (((A2 == 3 mm) ? 0 : 1) ? 1 : 0) : 0) ? A2 : 2 mm)",
+        ),
+        (
+            "if($0 < 1[mm] or $0 >= 2[mm], $0, 5[mm])",
+            "=(((A2 < 1 mm) ? 1 : ((A2 >= 2 mm) ? 1 : 0)) ? A2 : 5 mm)",
+        ),
+        ("abs(sin(30[deg])) * $0", "=(abs(sin(30 deg)) * A2)"),
+        ("mod($0, 3[mm])", "=mod(A2; 3 mm)"),
+        ("ln(e) * $0", "=(log(e) * A2)"),
+        ("ceil($0 / 3[mm]) * 1[mm]", "=(ceil((A2 / 3 mm)) * 1 mm)"),
+    ] {
+        ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
+        // The cell holds the formula, so the value the source stored is not needed.
+        ir.design.parameters[0].value = None;
+        let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+        assert!(losses_of(plan.report(), "parameter.flattened").is_empty());
+        assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        assert_eq!(cell_content(&bytes, "p_1"), expected, "{text}");
+        check_native_redecode(&bytes);
+    }
+}
+
+#[test]
+fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
+    let base = authored_design(false);
+    let radius = &base.design.parameters[1].id;
+    let source = |dialect| {
+        ParameterDefinition::Expression(Expression::Source {
+            dialect,
+            tokens: vec![ExpressionToken::Text("height()".to_owned())],
+            unplaced: Vec::new(),
+        })
+    };
+    for (definition, reason) in [
+        (formula("sign($0) * $0", &[radius]), "no function sign"),
+        (source(ExpressionDialect::FreeCad), "Expression::Source"),
+        (source(ExpressionDialect::Spreadsheet), "Expression::Source"),
+    ] {
+        let mut ir = base.clone();
+        ir.design.parameters[0].definition = definition;
+        // A cell that reads the parameter keeps its formula.
+        ir.design.parameters[1].definition = formula("$0 / 5", &[&base.design.parameters[0].id]);
+        let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+        assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+        let flattened = losses_of(plan.report(), "parameter.flattened");
+        assert_eq!(flattened.len(), 1, "{flattened:?}");
+        assert!(flattened[0].contains(ir.design.parameters[0].id.as_str()));
+        assert!(flattened[0].contains(reason), "{flattened:?}");
+        assert!(!flattened[0].contains(radius.as_str()), "{flattened:?}");
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        assert_eq!(cell_content(&bytes, "p_1"), "=10 mm");
+        assert_eq!(cell_content(&bytes, "p_2"), "=(A1 / 5)");
+        check_native_redecode(&bytes);
+
+        ir.design.parameters[0].value = None;
+        expect_bodies_without_history(&ir, reason);
+    }
 }
 
 #[test]
@@ -1253,7 +1540,7 @@ fn parametric_refuses_parameter_tolerance_and_display() {
 }
 
 #[test]
-fn parametric_unstated_scope_prevents_static_body_fallback() {
+fn bodies_are_written_without_a_history_of_unstated_scope() {
     let mut ir = design::cube();
     assert!(!ir.geometry.bodies.is_empty());
     encoded(&ir);

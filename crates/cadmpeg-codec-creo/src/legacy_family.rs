@@ -194,9 +194,9 @@ struct Index<'a> {
     object_by_id: BTreeMap<String, &'a ObjectRecord>,
     object_by_offset: BTreeMap<usize, &'a ObjectRecord>,
     objects_by_parent_name: BTreeMap<(usize, &'a str), Vec<&'a ObjectRecord>>,
-    integers_by_parent_name: BTreeMap<(usize, &'a str), Option<&'a legacy::IntegerRecord>>,
-    reals_by_parent_name: BTreeMap<(usize, &'a str), Option<&'a legacy::RealRecord>>,
-    strings_by_parent_name: BTreeMap<(usize, &'a str), Option<&'a legacy::StringRecord>>,
+    integers_by_parent_name: legacy::ValueIndex<'a, legacy::IntegerCode>,
+    reals_by_parent_name: legacy::ValueIndex<'a, legacy::RealCode>,
+    strings_by_parent_name: legacy::ValueIndex<'a, legacy::StringCode>,
     typed_field_names: BTreeMap<usize, Vec<&'a str>>,
 }
 
@@ -230,12 +230,9 @@ impl<'a> Index<'a> {
 
         let integers = &persistence.integer_values.rows;
         let reals = &persistence.real_values.rows;
-        let mut integers_by_parent_name = BTreeMap::new();
-        legacy::value_index(integers, &mut integers_by_parent_name);
-        let mut reals_by_parent_name = BTreeMap::new();
-        legacy::value_index(reals, &mut reals_by_parent_name);
-        let mut strings_by_parent_name = BTreeMap::new();
-        legacy::value_index(&persistence.string_values, &mut strings_by_parent_name);
+        let integers_by_parent_name = legacy::value_index(integers);
+        let reals_by_parent_name = legacy::value_index(reals);
+        let strings_by_parent_name = legacy::value_index(&persistence.string_values);
 
         let mut typed_field_names = BTreeMap::new();
         add_typed_field_names(&mut typed_field_names, &persistence.string_values);
