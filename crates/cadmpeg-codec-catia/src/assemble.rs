@@ -1127,7 +1127,7 @@ mod route_tests {
         assert!(rational_pcurve_arc(
             [0.0, 0.0],
             f64::MAX,
-            [0.0, 1.0],
+            [-0.5, 0.5],
             &mut crate::nurbs::LaneRefusals::new(),
             "test record"
         )
