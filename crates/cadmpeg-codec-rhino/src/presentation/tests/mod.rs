@@ -1287,7 +1287,7 @@ fn duplicate_group_source_ids_are_disambiguated_without_rewriting_source_fields(
         240,
     )
     .expect("second group");
-    let mut groups = vec![first, second];
+    let mut groups = [first, second];
     let mut losses = Vec::new();
     separate_repeated_ids(
         &mut losses,

@@ -87,7 +87,7 @@ impl<'a> Reader<'a> {
 
     /// The one record of the feature with the number `source`, and that feature,
     /// where it precedes this one.
-    fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+    pub(super) fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
         let context = self.context;
         let record = context.read.record_of_source(source)?;
         let feature = context.features.get(&record.id)?;

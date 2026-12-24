@@ -129,7 +129,7 @@ impl<'a> StateLookup<'a> {
     pub(crate) fn new(histories: &'a [AsmHistory]) -> Self {
         let mut names = FastMap::default();
         let mut holders = FastMap::<_, Vec<_>>::default();
-        let mut links = Vec::with_capacity(histories.len());
+        let mut links = Vec::new();
         for (h, history) in histories.iter().enumerate() {
             names
                 .entry(history.id.as_str())
