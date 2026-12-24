@@ -128,13 +128,19 @@ fn with_spatial_entities(document: Document) -> Document {
     document
 }
 
+/// The vector of the split direction in the record of a Split Face.
+#[derive(Clone, Copy)]
+enum StoredVector {
+    /// The record has no direction.
+    Absent,
+    /// The record has a direction whose vector is not read.
+    Unread,
+    Read([f64; 3]),
+}
+
 /// The operation of a Split Face by two lines of a Sketch, with the method that
 /// `family`, `projection`, and `direction` store.
-fn face_split(
-    family: u32,
-    projection: u8,
-    direction: Option<Option<[f64; 3]>>,
-) -> (Stated, SplitMethod) {
+fn face_split(family: u32, projection: u8, direction: StoredVector) -> (Stated, SplitMethod) {
     face_split_of(with_sketch_lines, family, projection, direction)
 }
 
@@ -143,7 +149,7 @@ fn face_split_of(
     with_tools: fn(Document) -> Document,
     family: u32,
     projection: u8,
-    direction: Option<Option<[f64; 3]>>,
+    direction: StoredVector,
 ) -> (Stated, SplitMethod) {
     use crate::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethodControl, DesignSplitFaceOperation,
@@ -155,8 +161,8 @@ fn face_split_of(
         extension: 0,
     });
     operation.direction_reference = match direction {
-        None => DesignSplitFaceDirectionReference::Null,
-        Some(_) => DesignSplitFaceDirectionReference::Local {
+        StoredVector::Absent => DesignSplitFaceDirectionReference::Null,
+        StoredVector::Unread | StoredVector::Read(_) => DesignSplitFaceDirectionReference::Local {
             target: Located {
                 value: 300,
                 offset: 0,
@@ -164,10 +170,12 @@ fn face_split_of(
             inline_type_guid: None,
         },
     };
-    operation.direction = direction.map(|vector| Located {
-        value: vector.map(|vector| vector.map(real)),
-        offset: 0,
-    });
+    operation.direction = match direction {
+        StoredVector::Absent => None,
+        StoredVector::Unread => Some(None),
+        StoredVector::Read(vector) => Some(Some(vector.map(real))),
+    }
+    .map(|value| Located { value, offset: 0 });
     let mut split = scope(DesignFeatureKind::SplitFace);
     let DesignScopePayloadMut::SplitFace(payload) = split.payload_mut() else {
         panic!("a Split Face payload")
@@ -194,13 +202,13 @@ fn face_split_of(
 
 #[test]
 fn a_surface_intersection_cuts_with_the_sweep_of_a_sketch_curve_along_its_sketch_normal() {
-    let (stated, method) = face_split(1, 0, None);
+    let (stated, method) = face_split(1, 0, StoredVector::Absent);
     let normal = SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal));
     assert_eq!(method, normal);
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
     assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
 
-    let (stated, method) = face_split(1, 1, None);
+    let (stated, method) = face_split(1, 1, StoredVector::Absent);
     let closest = SplitMethod::Project(Box::new(ProjectionDirection::SurfaceNormal));
     assert_eq!(method, closest);
     assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
@@ -209,21 +217,21 @@ fn a_surface_intersection_cuts_with_the_sweep_of_a_sketch_curve_along_its_sketch
 
 #[test]
 fn a_curve_of_a_spatial_sketch_without_a_read_plane_leaves_the_cut_unread() {
-    let (stated, method) = face_split_of(with_spatial_entities, 1, 0, None);
+    let (stated, method) = face_split_of(with_spatial_entities, 1, 0, StoredVector::Absent);
     assert_eq!(method, SplitMethod::Intersect);
     assert!(stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
     assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
 
-    let (stated, _) = face_split_of(with_spatial_entities, 1, 1, None);
+    let (stated, _) = face_split_of(with_spatial_entities, 1, 1, StoredVector::Absent);
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
 }
 
 #[test]
 fn a_projection_along_a_vector_that_is_not_read_is_unstated() {
     const VECTOR: &str = "the vector of the split direction";
-    let (stated, _) = face_split(0, 1, Some(Some([0.0, 0.0, 1.0])));
+    let (stated, _) = face_split(0, 1, StoredVector::Read([0.0, 0.0, 1.0]));
     assert!(!stated.lost(VECTOR));
-    let (stated, _) = face_split(0, 1, Some(None));
+    let (stated, _) = face_split(0, 1, StoredVector::Unread);
     assert!(stated.lost(VECTOR));
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
 }
