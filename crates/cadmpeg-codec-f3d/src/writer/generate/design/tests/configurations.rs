@@ -486,6 +486,11 @@ fn a_rewritten_design_omits_the_sketch_that_the_active_configuration_suppresses(
 fn a_rewritten_design_holds_the_sketch_that_the_active_configuration_computes() {
     let mut decoded = decoded_with_a_sketch_column();
     update_f3d_native(&mut decoded, |native| {
+        for scope in &mut native.design_parameter_scopes {
+            if scope.source_kind_name() == "Sketch" {
+                scope.tail_flags.as_mut().unwrap().suppression = [true, true];
+            }
+        }
         for document in &mut native.design_configurations {
             let mut payload = document.payload().clone();
             for table in document.tables() {

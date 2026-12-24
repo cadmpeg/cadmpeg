@@ -628,7 +628,7 @@ pub(super) fn plan_with_expressions<'a>(
             MissingStateForm::GeometryTrue => None,
             MissingStateForm::HistoryTrue => features
                 .iter()
-                .position(|feature| !is_stateless(target, scope, feature)),
+                .position(|feature| !is_stateless(target, feature)),
         };
         let mut decide = |run: Run<'a, '_>| {
             item::plan(
@@ -860,7 +860,7 @@ pub(super) fn plan_with_expressions<'a>(
             .iter()
             .filter_map(|id| records.get(id))
             .filter(|feature| !names.contains_key(&feature.id));
-        held_by_base_feature(target, scope, held, &item)
+        held_by_base_feature(target, held, &item)
     } else {
         None
     };
@@ -922,14 +922,12 @@ fn item_names<'a>(
 /// else the first that has no form as an item, else the first, is the trigger.
 fn held_by_base_feature<'a>(
     target: &CadIr,
-    scope: &DesignScope,
     held: impl Iterator<Item = &'a &'a Feature>,
     decision: &Decision<'_>,
 ) -> Option<FreezeCut> {
     let frozen = held
         .filter(|feature| {
-            !feature.definition.operation.places_occurrences()
-                && !is_stateless(target, scope, &feature.id)
+            !feature.definition.operation.places_occurrences() && !is_stateless(target, &feature.id)
         })
         .map(|feature| feature.id.clone())
         .collect::<Vec<_>>();
@@ -974,7 +972,7 @@ fn rolled_back_items<'a>(
     let mut ordinal = ordinal;
     for position in positions {
         let feature = &features[position];
-        if is_stateless(target, scope, feature) {
+        if is_stateless(target, feature) {
             continue;
         }
         let planned = ordinal.and_then(|next| {
@@ -1024,8 +1022,7 @@ fn history_reason(reason: &str) -> String {
 fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
     let scope = target.root_scope()?;
     scope_features(target, scope).into_iter().find(|feature| {
-        !is_stateless(target, scope, feature)
-            && item::profile_sketch(target, feature) == Some(sketch)
+        !is_stateless(target, feature) && item::profile_sketch(target, feature) == Some(sketch)
     })
 }
 
@@ -1062,7 +1059,7 @@ fn run_end(
     let second = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !is_stateless(target, scope, feature))
+        .filter(|(_, feature)| !is_stateless(target, feature))
         .enumerate()
         .find_map(|(earlier, (at, feature))| {
             let reason = match ends.get(*feature) {
@@ -1131,7 +1128,7 @@ pub(in crate::writer::generate) fn state_at_marker(
     }
     let Some(last) = run
         .iter()
-        .rposition(|feature| !is_stateless(target, scope, feature))
+        .rposition(|feature| !is_stateless(target, feature))
     else {
         return Ok(None);
     };
@@ -1948,14 +1945,12 @@ fn member_id(member: &Member) -> &str {
     }
 }
 
-/// Whether `feature` changes no state in the active configuration of `scope`,
-/// whose state the Design stream holds. Where that configuration does not
-/// resolve, the feature's own values decide.
-fn is_stateless(target: &CadIr, scope: &DesignScope, feature: &FeatureId) -> bool {
-    target
-        .is_stateless(feature, scope.active_configuration.as_ref())
-        .or_else(|_| target.is_stateless(feature, None))
-        .unwrap_or(false)
+/// Whether `feature` changes no state in the base of the design, which holds
+/// the state of the active configuration ([`rebased_features`]).
+///
+/// [`rebased_features`]: crate::design_v11::configurations::rebase::rebased_features
+fn is_stateless(target: &CadIr, feature: &FeatureId) -> bool {
+    target.is_stateless(feature, None).unwrap_or(false)
 }
 
 /// Every feature of the scope's containers, in container order. Beside the
@@ -1982,7 +1977,7 @@ fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a Feat
             .map(|at| at.feature)
             .collect::<BTreeSet<_>>();
         features.sort_by_cached_key(|feature| {
-            listed.contains(feature) || !is_stateless(target, scope, feature)
+            listed.contains(feature) || !is_stateless(target, feature)
         });
     }
     features
