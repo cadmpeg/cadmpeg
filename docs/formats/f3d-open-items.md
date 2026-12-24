@@ -474,6 +474,18 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Note.** The decoder reports `feature.timeline-owner-competing` or `feature.timeline-owner-unpaired` for the respective cases.
 
+### DR-4777. Body with a null key in a head with keyed bodies
+
+**Question.** Which record states that a body of a history head is a working body of the modeling kernel and no body of the Design?
+
+**Known.** `f3d.md` "**States of a document.**" gives the reading: a body that stores a null ASM body key, that the current geometry omits, and that no body-map pair names, beside a body that stores a key. A timeline item can add such a body to its state, and no later item removes it.
+
+**Need.** Designs with such a body from direct modeling, from mesh items, from sheet bodies, and in a history with the bodies of several components, with the bodies that Fusion lists after each timeline item. A design in which a body stores a key in one state and a null key in the head.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the key in the head. The states omit the body, and the decoder reports `history.kernel-working-body-omitted`, or `history.state-body-omitted` where an earlier state stores a key for the body. A body with a null key that an earlier state holds and the head does not hold stays in the states.
+
 ### DR-4490. Timeline item of a consuming scope without one owner
 
 **Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
