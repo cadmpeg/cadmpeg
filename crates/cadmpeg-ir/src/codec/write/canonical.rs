@@ -92,13 +92,7 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
     };
     let mut unowned = Vec::new();
     if !geometry.procedural_surfaces.is_empty() {
-        let surfaces =
-            crate::hash::procedural_owners(geometry.surfaces.iter().filter_map(|carrier| {
-                carrier
-                    .geometry
-                    .procedural_construction()
-                    .map(|construction| (construction.as_str(), &carrier.id))
-            }));
+        let surfaces = geometry.procedural_surface_owners();
         unowned.extend(
             geometry
                 .procedural_surfaces
@@ -108,12 +102,7 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
         );
     }
     if !geometry.procedural_curves.is_empty() {
-        let curves = crate::hash::procedural_owners(geometry.curves.iter().filter_map(|carrier| {
-            carrier
-                .geometry
-                .procedural_construction()
-                .map(|construction| (construction.as_str(), &carrier.id))
-        }));
+        let curves = geometry.procedural_curve_owners();
         unowned.extend(
             geometry
                 .procedural_curves

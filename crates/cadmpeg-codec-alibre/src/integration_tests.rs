@@ -26,6 +26,7 @@ use crate::AlibreCodec;
 mod dimension_annotations;
 mod history;
 mod kernel_dialect;
+mod radius_law;
 mod robustness;
 mod selections;
 mod step_twins;

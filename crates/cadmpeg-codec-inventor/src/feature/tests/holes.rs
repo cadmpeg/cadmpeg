@@ -426,7 +426,7 @@ fn hole_targets_use_plane_frames_or_native_face_selections() {
         panic!("plane termination")
     };
     assert_eq!(plane.origin.get(), Point3::new(10.0, 20.0, 0.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(native.as_str(), fixture.plane.id());
     assert!(fixture.project(&[(14, 42)]).is_none());
     fixture.properties[5] = test_property(6, PmDcFeaturePropertyKind::TerminationFlag { value: 0 });

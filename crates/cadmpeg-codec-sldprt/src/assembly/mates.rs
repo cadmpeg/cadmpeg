@@ -6,7 +6,7 @@
 //! walk the graph. It finds each mate by the shape of its head and reads the
 //! fields at fixed distances from the end of the mate name.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -14,6 +14,7 @@ use cadmpeg_ir::ids::{IdentityKey, OccurrenceId};
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
+use crate::carchive::declaration::declarations;
 use crate::framed_string::read_framed_string;
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
@@ -32,10 +33,7 @@ pub(super) mod sides;
 pub(super) const ARENA: &str = "assembly_mates";
 
 /// Class-name prefix of a mate record.
-const CLASS_PREFIX: &[u8] = b"moMate";
-/// The longest class name the reader admits.
-// resource-cap: MAX_CLASS_NAME = 1
-const MAX_CLASS_NAME: usize = 64;
+const CLASS_PREFIX: &str = "moMate";
 /// Opening of a new-class tag.
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 /// Marker of a framed string.
@@ -404,6 +402,10 @@ fn string_at(
 /// operand-list head, which tells it from another named object.
 fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError> {
     let mut heads = Vec::new();
+    let declared = declarations(bytes)
+        .filter(|declaration| declaration.name.starts_with(CLASS_PREFIX))
+        .map(|declaration| (declaration.body(), declaration))
+        .collect::<HashMap<_, _>>();
     for offset in markers(bytes, 0, bytes.len()) {
         let Some(tag_end) = offset.checked_sub(2) else {
             continue;
@@ -428,8 +430,11 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
         if source_id == u32::MAX {
             continue;
         }
-        let (start, class) = if let Some((start, name)) = declaration_ending_at(bytes, tag_end) {
-            (start, ClassTag::Declared(name))
+        let (start, class) = if let Some(declaration) = declared.get(&tag_end) {
+            (
+                declaration.offset,
+                ClassTag::Declared(declaration.name.to_owned()),
+            )
         } else {
             let Some(start) = tag_end.checked_sub(2) else {
                 continue;
@@ -464,29 +469,6 @@ fn is_class_reference(tag: u16) -> bool {
 fn has_name_tail(bytes: &[u8], name_end: usize) -> bool {
     View::u32_le_at(bytes, name_end + name_tail::MARK) == Some(name_tail::MARK_VALUE)
         && View::u32_le_at(bytes, name_end + name_tail::ZERO) == Some(name_tail::ZERO_VALUE)
-}
-
-/// The mate class declared by the new-class tag that ends at `end`, with the
-/// offset of the tag.
-fn declaration_ending_at(bytes: &[u8], end: usize) -> Option<(usize, String)> {
-    (CLASS_PREFIX.len()..=MAX_CLASS_NAME).find_map(|length| {
-        // The tag is `ff ff`, a schema word, a length word, and the name.
-        let start = end.checked_sub(length + 6)?;
-        if bytes.get(start..start + NEW_CLASS.len())? != NEW_CLASS
-            || usize::from(View::u16_le_at(bytes, start + 4)?) != length
-        {
-            return None;
-        }
-        let name = bytes.get(start + 6..end)?;
-        if !name.starts_with(CLASS_PREFIX)
-            || !name
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-        {
-            return None;
-        }
-        Some((start, std::str::from_utf8(name).ok()?.to_owned()))
-    })
 }
 
 /// The operand-list head of the record whose name ends at `name_end`, or

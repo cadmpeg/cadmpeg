@@ -2,23 +2,24 @@
 #![deny(clippy::disallowed_methods)]
 //! Fusion ASM construction-history record shapes.
 
+use cadmpeg_asm::history::StateLinks;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 
-const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
-const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const SAME_AXIS_LINE_DIRECTION_SINE: f64 = 4.472_135_953_881_546e-5;
+/// Millimetres between two lines that are one axis.
+const SAME_AXIS_LINE_DISTANCE: f64 = 1.0e-8;
 
-pub(crate) fn same_axis_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {
-    let direction_dot = left.1.dot(right.1);
-    if (direction_dot.abs() - 1.0).abs() > EPS_HISTORY_SAME_AXIS_LINE_E9 {
-        return false;
-    }
-    let distance = right.0.vector_from(left.0).cross(left.1).norm();
-    distance.is_finite() && distance <= EPS_HISTORY_SAME_AXIS_LINE_E8
+pub(crate) fn same_axis_line(left: (Point3, UnitVector3), right: (Point3, UnitVector3)) -> bool {
+    parallel::lines(left, right, SAME_AXIS_LINE_DIRECTION_SINE)
+        .is_some_and(|(_, distance)| distance <= SAME_AXIS_LINE_DISTANCE)
 }
 
 /// Stream-size and history-entry-count pair from an ASM history preamble.
@@ -271,6 +272,17 @@ pub(crate) struct AsmDeltaState {
     /// Forward change from the state reached by `next_ref` to this state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) transition: Option<AsmHistoricalTransition>,
+}
+
+impl AsmDeltaState {
+    /// The node links of the state.
+    pub(crate) fn links(&self) -> StateLinks {
+        StateLinks {
+            node_index: self.node_index,
+            previous_ref: self.previous_ref,
+            next_ref: self.next_ref,
+        }
+    }
 }
 
 /// Whether a serialized field still holds its default.
@@ -807,6 +819,10 @@ pub(crate) struct AsmHistoricalPersistentSubentityTag {
     pub(crate) token: String,
     #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) token_integer: u32,
+    /// The word after the Design references, which separates groups with one
+    /// token and the same references. Envelope version 2 stores none.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub(crate) discriminator: u32,
     pub(crate) design_references: Vec<i64>,
     pub(crate) ordinal: u32,
 }
@@ -853,6 +869,13 @@ pub(crate) struct AsmHistoricalCylinder {
     pub(crate) radius: f64,
 }
 
+impl AsmHistoricalCylinder {
+    /// The axis line, or `None` where the stored axis has no length.
+    pub(crate) fn axis_line(&self) -> Option<(Point3, UnitVector3)> {
+        Some((self.origin, UnitVector3::normalized(self.axis)?))
+    }
+}
+
 /// Stable geometry of one circular cone carrier with a nonzero half angle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AsmHistoricalCone {
@@ -871,6 +894,14 @@ pub(crate) struct AsmHistoricalPlane {
     pub(crate) surface: i64,
     pub(crate) origin: Point3,
     pub(crate) normal: Vector3,
+}
+
+impl AsmHistoricalPlane {
+    /// The point and the normal, or `None` where the stored normal has no
+    /// length.
+    pub(crate) fn point_normal(&self) -> Option<(Point3, UnitVector3)> {
+        Some((self.origin, UnitVector3::normalized(self.normal)?))
+    }
 }
 
 /// Stable point-carrier value in one historical B-rep state.
@@ -2163,5 +2194,6 @@ pub(crate) use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, Materia
 pub(crate) mod archive;
 pub(crate) mod chain;
 pub(crate) mod fast_map;
+pub(crate) mod framing;
 pub(crate) mod states;
 pub(crate) mod tail;

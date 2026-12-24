@@ -38,7 +38,7 @@ use crate::scalar::{
     NonZeroReal, PositiveReal, SegmentPosition, UnitCosine,
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
-use crate::transform::Transform;
+use crate::transform::{Transform, Turn};
 use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -54,6 +54,9 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 /// Resource policies for geometry evaluation.
 pub mod admission;
 
+/// The radius of a blend along a straight edge, from the rails of the blend.
+pub mod blend_rails;
+
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
 mod directrix_chart;
@@ -63,6 +66,9 @@ use directrix_chart::NativeDirectrix;
 
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
+
+/// Circular sections of a rolling-ball jet.
+pub mod jet_section;
 
 mod analytic_partials;
 mod basis;
@@ -93,14 +99,12 @@ mod sweep_law;
 mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
+pub use basis::differentiate_window_const;
 use basis::fill_bspline_basis;
-pub use basis::{bspline_span_counting, differentiate_window_const};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
-use near_point::{
-    nurbs_surface_parameter_near_point_keeping, nurbs_surface_point_paid_only,
-    refine_nurbs_surface_parameters,
-};
+use jet_section::rolling_ball_jet_section;
+use near_point::{nurbs_surface_point_with_hint, refine_nurbs_surface_parameters};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
 use sketch_offset::{clamped_nurbs_pcurve_endpoint_frames, fitted_nurbs_offset_candidate};
@@ -1130,15 +1134,12 @@ fn solve_nurbs_surface_parameter(
             u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(seed_u)),
             v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(seed_v)),
         );
-        let mut seed_local = None;
+        let mut span_hint = None;
         let Some(position) = finite_or_refusal(
             crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
                 budget,
                 |admission| {
-                    let (position, local) =
-                        nurbs_surface_point_paid_only(admission, surface, parameters, None, None)?;
-                    seed_local = local;
-                    Ok(position)
+                    nurbs_surface_point_with_hint(admission, surface, parameters, &mut span_hint)
                 },
             ),
         )?
@@ -1156,7 +1157,7 @@ fn solve_nurbs_surface_parameter(
             surface,
             point,
             parameters,
-            seed_local,
+            span_hint,
             [u_domain, v_domain],
             budget,
         )? {
@@ -1251,38 +1252,26 @@ pub fn nurbs_surface_parameter_near_point<'ctx, 'arena: 'ctx>(
     seed: Option<Point2>,
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
     Ok(
-        nurbs_surface_parameter_near_point_keeping(admission.into(), surface, point, seed, None)?
+        nurbs_surface_parameter_and_point_near_point(admission, surface, point, seed)?
             .map(|(parameters, _)| parameters),
     )
 }
 
 /// [`nurbs_surface_parameter_near_point`] with the surface point at the
-/// candidate. The point is the one the search evaluated at the candidate,
-/// charged as an evaluation of it would be; a candidate without a finite
-/// point has no value.
+/// candidate. A candidate without a finite point has no value.
 pub fn nurbs_surface_parameter_and_point_near_point<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
     surface: &NurbsSurface,
     point: Point3,
     seed: Option<Point2>,
 ) -> Result<Option<(FinitePoint2, FinitePoint3)>, ResourceLimit> {
-    let admission = admission.into();
-    let Some((parameters, local)) =
-        nurbs_surface_parameter_near_point_keeping(admission, surface, point, seed, None)?
-    else {
-        return Ok(None);
-    };
-    match nurbs_surface_point_paid_only(
-        admission,
+    near_point::nurbs_surface_parameter_and_point_near_point(
+        admission.into(),
         surface,
-        parameters,
-        local.map(|l| l.paid),
-        local.and_then(|l| l.spans),
-    ) {
-        Ok((position, _)) => Ok(Some((parameters, position))),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(_) => Ok(None),
-    }
+        point,
+        seed,
+        None,
+    )
 }
 
 /// A parameter pair whose image is within `tolerance` of `point`, from the
@@ -1297,7 +1286,7 @@ pub fn nurbs_surface_parameter_fit_near_point<'ctx, 'arena: 'ctx>(
     tolerance: f64,
 ) -> Result<FinitePoint2, EvaluationFailure<Point3>> {
     let admission = admission.into();
-    let mut start = None;
+    let mut span_hint = None;
     if let Some(seed) = seed.and_then(FinitePoint2::new) {
         let u_degree =
             usize::try_from(surface.u_degree()).map_err(|_| EvaluationFailure::NoValue)?;
@@ -1333,24 +1322,16 @@ pub fn nurbs_surface_parameter_fit_near_point<'ctx, 'arena: 'ctx>(
             seed.v.clamp(v_start, v_end),
         ))
         .ok_or(EvaluationFailure::NoValue)?;
-        let (image, local) =
-            nurbs_surface_point_paid_only(admission, surface, parameters, None, None)?;
+        let image = nurbs_surface_point_with_hint(admission, surface, parameters, &mut span_hint)?;
         if Point3::distance(image.get(), point) <= tolerance {
             return Ok(parameters);
         }
-        start = local;
     }
-    let (parameters, local) =
-        nurbs_surface_parameter_near_point_keeping(admission, surface, point, seed, start)
-            .map_err(EvaluationFailure::ResourceLimit)?
-            .ok_or(EvaluationFailure::NoValue)?;
-    let (image, _) = nurbs_surface_point_paid_only(
-        admission,
-        surface,
-        parameters,
-        local.map(|l| l.paid),
-        local.and_then(|l| l.spans),
-    )?;
+    let (parameters, image) = near_point::nurbs_surface_parameter_and_point_near_point(
+        admission, surface, point, seed, span_hint,
+    )
+    .map_err(EvaluationFailure::ResourceLimit)?
+    .ok_or(EvaluationFailure::NoValue)?;
     if Point3::distance(image.get(), point) <= tolerance {
         Ok(parameters)
     } else {
@@ -1613,8 +1594,8 @@ fn fast_curve_lanes<const ORDER: usize, const RATIONAL: bool>(
     )
 }
 
-/// [`nurbs_curve_point_unsettled`] as [`fast_nurbs`] forms it, with the
-/// exact path's charges paid at once; `None` charges nothing.
+/// [`nurbs_curve_point_unsettled`] as [`fast_nurbs`] forms it, with its work
+/// paid at once; `None` charges nothing.
 fn fast_curve_point<const RATIONAL: bool>(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
@@ -1629,41 +1610,19 @@ fn fast_curve_point<const RATIONAL: bool>(
     Some(finite_point(lanes.point))
 }
 
-/// The point and tangent of a possibly-rational B-spline from one
-/// [`fast_nurbs`] pass, each with the exact path's charges for its own
-/// evaluation paid at once when it is taken; an evaluation that is `None`
-/// charges nothing and is left to the exact path.
-struct FastCurvePointAndTangent {
-    lanes: Option<fast_nurbs::CurveLanes>,
-}
-
-impl FastCurvePointAndTangent {
-    fn new_for_poles(
-        scratch: &decode::Scratch<'_, '_>,
-        degree: u32,
-        knots: &[f64],
-        poles: CurvePoles<'_>,
-        t: f64,
-    ) -> Self {
-        let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
-        let lanes = if poles.is_rational() {
-            fast_curve_lanes::<1, true>(scratch, degree, knots, poles.len(), p, w, t)
-        } else {
-            fast_curve_lanes::<1, false>(scratch, degree, knots, poles.len(), p, w, t)
-        };
-        Self { lanes }
-    }
-
-    fn point(&self, scratch: &decode::Scratch<'_, '_>) -> Option<FinitePoint3> {
-        let lanes = self.lanes.as_ref()?;
-        pay_at_once(scratch, lanes.point_work)?;
-        Some(finite_point(lanes.point))
-    }
-
-    fn tangent(&self, scratch: &decode::Scratch<'_, '_>) -> Option<FiniteVector3> {
-        let (tangent, work) = self.lanes.as_ref()?.tangent?;
-        pay_at_once(scratch, work)?;
-        Some(finite_vector(tangent))
+/// [`fast_curve_lanes`] of the point and the tangent of `poles`.
+fn fast_curve_point_and_tangent(
+    scratch: &decode::Scratch<'_, '_>,
+    degree: u32,
+    knots: &[f64],
+    poles: CurvePoles<'_>,
+    t: f64,
+) -> Option<fast_nurbs::CurveLanes> {
+    let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
+    if poles.is_rational() {
+        fast_curve_lanes::<1, true>(scratch, degree, knots, poles.len(), p, w, t)
+    } else {
+        fast_curve_lanes::<1, false>(scratch, degree, knots, poles.len(), p, w, t)
     }
 }
 
@@ -1944,7 +1903,7 @@ fn nurbs_curve_parameter_near_point_newton(
         for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
             let pole = |index: usize| poles.get(index).copied();
             let weight = |index: usize| weights.and_then(|weights| weights.get(index).copied());
-            let fast = FastCurvePointAndTangent::new_for_poles(
+            let fast = fast_curve_point_and_tangent(
                 &scratch,
                 curve.degree(),
                 curve.knots(),
@@ -1953,9 +1912,10 @@ fn nurbs_curve_parameter_near_point_newton(
                     weights,
                 },
                 parameter.get(),
-            );
-            let position = match fast.point(&scratch) {
-                Some(position) => position,
+            )
+            .filter(|lanes| pay_at_once(&scratch, lanes.point_work).is_some());
+            let position = match &fast {
+                Some(lanes) => finite_point(lanes.point),
                 None => {
                     let Some(position) = finite_or_refusal(nurbs_curve_point_evaluation(
                         &scratch,
@@ -1980,8 +1940,11 @@ fn nurbs_curve_parameter_near_point_newton(
             if residual.norm() <= tolerance {
                 return Ok(Some(parameter));
             }
-            let tangent = match fast.tangent(&scratch) {
-                Some(tangent) => tangent,
+            let fast_tangent = fast
+                .and_then(|lanes| lanes.tangent)
+                .filter(|&(_, work)| pay_at_once(&scratch, work).is_some());
+            let tangent = match fast_tangent {
+                Some((tangent, _)) => finite_vector(tangent),
                 None => {
                     let Some(tangent) = finite_or_refusal(nurbs_curve_derivative(
                         &scratch,
@@ -3758,9 +3721,12 @@ fn nurbs_curve_poles_derivative_unsettled(
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
     let t = t.get();
     if order == CurveDerivative::First {
-        let fast = FastCurvePointAndTangent::new_for_poles(scratch, degree, knots, poles, t);
-        if let Some(tangent) = fast.tangent(scratch) {
-            return Ok(tangent);
+        if let Some(lanes) = fast_curve_point_and_tangent(scratch, degree, knots, poles, t) {
+            if let Some((tangent, work)) = lanes.tangent {
+                if pay_at_once(scratch, lanes.point_work + work).is_some() {
+                    return Ok(finite_vector(tangent));
+                }
+            }
         }
     } else if order == CurveDerivative::Second && fast_nurbs::enabled() {
         if let Ok(deg) = usize::try_from(degree) {
@@ -4277,35 +4243,6 @@ fn subset_source_parameter(
     })
 }
 
-/// The admitted revolution axis scaled by the reciprocal of its length. The
-/// admission holds the length within `1e-9` of one without rescaling, and the
-/// rotation needs unit length to rounding.
-fn unit_length_axis(direction: UnitVector3) -> Vector3 {
-    let direction = *direction.as_raw();
-    scale_vector(direction, 1.0 / direction.norm())
-}
-
-fn rotate_vector_about_axis(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    vector_sum(&[
-        (cosine, vector),
-        (sine, axis.cross(vector)),
-        (axis.dot(vector) * (1.0 - cosine), axis),
-    ])
-}
-
-/// `point` rotated by `angle` about the unit `axis` through `axis_origin`.
-fn revolved_point(point: Point3, axis_origin: Point3, axis: Vector3, angle: f64) -> Point3 {
-    offset(
-        axis_origin,
-        &[(
-            1.0,
-            rotate_vector_about_axis(point_displacement(point, axis_origin), axis, angle),
-        )],
-    )
-}
-
 /// The point of a directrix revolved about an axis, or why it has none. A
 /// directrix point outside the finite range leaves the surface there, at the
 /// point its revolution reaches.
@@ -4321,10 +4258,10 @@ fn model_axis_revolution_point(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
     let point = model_curve_point_by_id(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a directrix revolved about an axis, or why its point has none.
@@ -4343,22 +4280,19 @@ fn model_axis_revolution_jet(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
+    let axis = turn.axis();
     let differential = model_curve_differential_by_id_inner(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    let rotated = rotate_vector_about_axis(
-        point_displacement(differential.point.get(), axis_origin),
-        axis,
-        angle,
-    );
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    let rotated = turn.vector(differential.point.get().vector_from(axis_origin));
     let point = admit_point(offset(axis_origin, &[(1.0, rotated)]))?;
     let du = axis.cross(rotated);
     let rotated_tangent = differential
         .tangent
-        .map(|tangent| rotate_vector_about_axis(tangent.get(), axis, angle));
+        .map(|tangent| turn.vector(tangent.get()));
     let rotated_acceleration = differential
         .acceleration
-        .map(|acceleration| rotate_vector_about_axis(acceleration.get(), axis, angle));
+        .map(|acceleration| turn.vector(acceleration.get()));
     Ok(SurfaceJet::formed(
         point,
         rotated_tangent.map(|tangent| [du, tangent]),
@@ -4840,15 +4774,15 @@ fn model_native_revolution_point(
     )?;
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
     let axis_origin = construction.axis_origin().get();
-    let axis = unit_length_axis(construction.axis_direction());
+    let turn = Turn::new(construction.axis_direction(), angle);
     let point = model_curve_differential_point_by_id_inner(
         admission,
         index,
         construction.directrix(),
         carrier.parameter.get(),
     )
-    .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+    .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a native revolution, or why its point has none. Each partial
@@ -6119,150 +6053,10 @@ fn rolling_ball_jet_transverse_point(
     s: f64,
     variable_radius: bool,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let no_value = EvaluationFailure::NoValue;
-    let unreached = EvaluationFailure::NonFinite(UNREACHED_POINT);
-    let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
-        return Err(no_value);
-    };
-    let degree = jet.degree();
-    let stations = jet.stations();
-    if degree != 5
-        || stations
-            .iter()
-            .skip(1)
-            .take(stations.len() - 2)
-            .any(|station| !matches!(station.multiplicity, 3 | 6))
-        || !t.is_finite()
-        || !s.is_finite()
-    {
-        return Err(no_value);
+    if !s.is_finite() {
+        return Err(EvaluationFailure::NoValue);
     }
-    let radius = stations[0]
-        .site
-        .first_limit
-        .distance(stations[0].site.center.get());
-    if stations.iter().any(|station| {
-        let site = &station.site;
-        let first_radius = site.first_limit.distance(site.center.get());
-        let second_radius = site.second_limit.distance(site.center.get());
-        second_radius <= 0.0
-            || (!variable_radius
-                && (first_radius - radius).abs()
-                    > ROLLING_BALL_JET_RADIUS_TOLERANCE
-                        * first_radius.abs().max(radius.abs()).max(1.0))
-    }) {
-        return Err(no_value);
-    }
-    let span = stations
-        .partition_point(|station| station.knot.get() < t)
-        .max(1)
-        - 1;
-    if span + 1 >= stations.len() {
-        return Err(no_value);
-    }
-    let interval =
-        IncreasingParameterInterval::between(stations[span].knot, stations[span + 1].knot)
-            .ok_or(no_value)?;
-    let (span_factor, doubled) = interval.span_factors();
-    let span_factors = [span_factor, if doubled { 2.0 } else { 1.0 }];
-    let fraction = match FiniteReal::new(t)
-        .ok_or(no_value)?
-        .segment_position(stations[span].knot, stations[span + 1].knot)
-    {
-        SegmentPosition::Within(fraction) => fraction.get(),
-        SegmentPosition::Outside | SegmentPosition::Degenerate => return Err(no_value),
-    };
-    let first = &stations[span].site;
-    let second = &stations[span + 1].site;
-    let first_limit = rolling_ball_jet_interpolate_point(
-        [first.first_limit.get(), second.first_limit.get()],
-        [
-            first.first_derivative.first_limit.get(),
-            second.first_derivative.first_limit.get(),
-        ],
-        [
-            first.second_derivative.first_limit.get(),
-            second.second_derivative.first_limit.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    let second_limit = rolling_ball_jet_interpolate_point(
-        [first.second_limit.get(), second.second_limit.get()],
-        [
-            first.first_derivative.second_limit.get(),
-            second.first_derivative.second_limit.get(),
-        ],
-        [
-            first.second_derivative.second_limit.get(),
-            second.second_derivative.second_limit.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    let center = rolling_ball_jet_interpolate_point(
-        [first.center.get(), second.center.get()],
-        [
-            first.first_derivative.center.get(),
-            second.first_derivative.center.get(),
-        ],
-        [
-            first.second_derivative.center.get(),
-            second.second_derivative.center.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    let angle = rolling_ball_jet_interpolate_scalar(
-        [first.angle.get(), second.angle.get()],
-        [
-            first.first_derivative.angle.get(),
-            second.first_derivative.angle.get(),
-        ],
-        [
-            first.second_derivative.angle.get(),
-            second.second_derivative.angle.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    // An interpolated channel reads NaN only where its value overflowed.
-    if !angle.is_finite() {
-        return Err(unreached);
-    }
-    let first_radius = first_limit.vector_from(center);
-    let radius = if variable_radius {
-        first_limit.distance(center)
-    } else {
-        radius
-    };
-    if radius <= 0.0 || !radius.is_finite() {
-        return Err(no_value);
-    }
-    let first_direction = first_radius.scale(1.0 / radius);
-    let first_direction_squared = first_direction.dot(first_direction);
-    if !first_direction_squared.is_finite() {
-        return Err(unreached);
-    }
-    if first_direction_squared <= f64::EPSILON {
-        return Err(no_value);
-    }
-    if angle.abs() <= ROLLING_BALL_JET_PINCH_ANGLE_TOLERANCE
-        && first_limit.distance(second_limit) <= ROLLING_BALL_JET_RADIUS_TOLERANCE * radius
-    {
-        return admit_point(first_limit);
-    }
-    let second_radius = second_limit.vector_from(center);
-    let second_direction = FiniteVector3::new(
-        second_radius
-            - first_direction.scale(second_radius.dot(first_direction) / first_direction_squared),
-    )
-    .ok_or(unreached)?
-    .unit_nonzero()
-    .ok_or(no_value)?;
-    let radial = first_direction.scale((s * angle).portable_cos())
-        + second_direction.scale((s * angle).portable_sin());
-    admit_point(center.translated(radial, radius))
+    rolling_ball_jet_section(definition, t, variable_radius)?.transverse_point(s)
 }
 
 fn rolling_ball_jet_interpolate_point(

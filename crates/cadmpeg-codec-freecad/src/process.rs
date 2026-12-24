@@ -65,7 +65,9 @@ fn is_job(class: &str) -> bool {
     class == "ObjectJob"
 }
 
-/// Reads jobs, tools, and operations into `ir.process`.
+/// Reads jobs, tools, and operations into `ir.process`. Returns the objects
+/// whose expression bindings it reads: a record or a parameter holds each, or a
+/// loss names it.
 ///
 /// A design-depth caller has already projected design features, so a pick can
 /// name one. Geometry depth does not call this.
@@ -75,9 +77,9 @@ pub(crate) fn project(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<HashSet<String>, CodecError> {
     if !holds_manufacturing(objects, properties) {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let mut parameters = Parameters::new(Graph::new(ir, objects, properties, entries), ir);
     let scope = crate::product::document_definition_id()?;
@@ -143,10 +145,11 @@ pub(crate) fn project(
             give(&mut parameters, object, "the step is in no job");
         }
     }
+    let read = parameters.read_expressions();
     let (held, notes) = parameters.finish();
     ir.process.parameters.extend(held);
     losses.extend(notes);
-    Ok(())
+    Ok(read)
 }
 
 /// The most groups, or modifiers, that nest in one another. A group is three

@@ -32,12 +32,14 @@ pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> boo
 pub(crate) fn collect_named<'a>(
     value: &impl Serialize,
     ids: &HashSet<&'a str>,
-    named: &mut HashSet<&'a str>,
+    named: &mut impl Extend<&'a str>,
 ) -> Result<(), CodecError> {
     let mut pending = vec![json::to_value(value).map_err(CodecError::malformed)?];
     while let Some(value) = pending.pop() {
         match value {
-            serde_json::Value::String(text) => named.extend(ids.get(text.as_str())),
+            serde_json::Value::String(text) => {
+                named.extend(ids.get(text.as_str()).copied());
+            }
             serde_json::Value::Array(values) => pending.extend(values),
             serde_json::Value::Object(fields) => {
                 pending.extend(fields.into_iter().map(|(_, value)| value));

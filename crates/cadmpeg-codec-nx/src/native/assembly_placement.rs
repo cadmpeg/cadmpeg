@@ -7,6 +7,7 @@ use std::fmt::Write;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
 use crate::container::{Container, EntryContent};
@@ -16,6 +17,8 @@ use crate::om::compact::CompactIndexAtom;
 
 const ENTRY_NAME: &str = "/Root/UG_PART/UG_PART";
 const ID_PREFIX: &str = "nx:assembly:placement#";
+/// Largest [`Transform::rigid_deviation`] of the rotation block of a frame.
+/// Bytes with a larger one are no frame.
 const EPS_PLACEMENT_ROTATION: f64 = 1e-4;
 
 cadmpeg_core::named_optional_field!(deserialize_object_record, String, "object_record");
@@ -102,6 +105,14 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
     }
 }
 
+impl AssemblyPlacement {
+    /// The placement of the child part, with the rotation nearest to the
+    /// stored rotation block.
+    pub(super) fn transform(&self) -> Option<Transform> {
+        rigid_transform(&self.matrix, self.weight)
+    }
+}
+
 struct ParsedFrame<'a> {
     length: usize,
     matrix: [f64; 12],
@@ -149,22 +160,17 @@ fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-fn rigid_rotation(matrix: &[f64; 12]) -> bool {
-    for row in 0..3 {
-        for other in 0..3 {
-            let dot: f64 = (0..3)
-                .map(|column| matrix[4 * row + column] * matrix[4 * other + column])
-                .sum();
-            let expected = if row == other { 1.0 } else { 0.0 };
-            if (dot - expected).abs() >= EPS_PLACEMENT_ROTATION {
-                return false;
-            }
-        }
-    }
-    let [m00, m01, m02, _, m10, m11, m12, _, m20, m21, m22, _] = *matrix;
-    let determinant = m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20)
-        + m02 * (m10 * m21 - m11 * m20);
-    (determinant - 1.0).abs() < EPS_PLACEMENT_ROTATION
+/// The rigid transform that the rotation and translation rows of a frame
+/// state, with the translation divided by the frame weight.
+fn rigid_transform(matrix: &[f64; 12], weight: f64) -> Option<Transform> {
+    let [m00, m01, m02, x, m10, m11, m12, y, m20, m21, m22, z] = *matrix;
+    Transform::affine([
+        [m00, m01, m02, x / weight],
+        [m10, m11, m12, y / weight],
+        [m20, m21, m22, z / weight],
+    ])?
+    .nearest_rigid(EPS_PLACEMENT_ROTATION)
+    .map(Transform::from)
 }
 
 fn text_frame<'a>(view: &mut View<'a>) -> Option<&'a str> {
@@ -208,15 +214,13 @@ fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
     for entry in &mut matrix {
         *entry = matrix_atom(&mut view)?;
     }
-    if !rigid_rotation(&matrix) {
-        return None;
-    }
     for _ in 0..3 {
         if matrix_atom(&mut view)? != 0.0 {
             return None;
         }
     }
     let weight = matrix_atom(&mut view).filter(|weight| *weight > 0.0)?;
+    rigid_transform(&matrix, weight)?;
     trailer_index(&mut view)?;
     let part_reference = object_index(&mut view)?;
     trailer_index(&mut view)?;

@@ -380,10 +380,9 @@ fn stated_slot(head: u8, rest: &[u8]) -> bool {
         0x00..=0x02 => rest
             .first()
             .is_none_or(|selector| constant_bits(*selector).is_some()),
-        0x19..=0x4a => (head - if head < 0x32 { 0x19 } else { 0x32 }) % 5 != 3,
-        0xa4 => false,
+        0x19..=0x4a => true,
         0xee => rest.get(2).is_none_or(|byte| *byte == 0xff),
-        0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xec | 0xed => true,
+        0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xeb | 0xec | 0xed => true,
         _ => false,
     }
 }
@@ -395,6 +394,7 @@ const ONE_BELOW: u64 = 0x3fef_ffff_ffff_ffff;
 fn constant_bits(selector: u8) -> Option<u64> {
     match selector {
         0x04 => Some(ONE_BELOW),
+        0x0c => Some(0.1_f64.to_bits()),
         0x0f => Some(1.0_f64.to_bits()),
         0x10 => Some((-1.0_f64).to_bits()),
         _ => None,
@@ -413,11 +413,16 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
         0x19..=0x4a => grouped(head, view, &mut raw)?,
+        0xa4 => {
+            raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
+            raw[2..].copy_from_slice(view.take(6)?);
+        }
         0x4b..=0xdf => {
             raw[..2].copy_from_slice(&crate::scalar::dict_head(head)?.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
         }
         0xea => raw[..3].copy_from_slice(view.take(3)?),
+        0xeb => raw[..4].copy_from_slice(view.take(4)?),
         0xec => raw[..7].copy_from_slice(view.take(7)?),
         0xed => raw.copy_from_slice(view.take(8)?),
         0xee => {
@@ -451,6 +456,7 @@ fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
             raw[2..].fill(fill);
         }
         2 => raw[1..3].copy_from_slice(view.take(2)?),
+        3 => raw[1..4].copy_from_slice(view.take(3)?),
         4 => raw[1..7].copy_from_slice(view.take(6)?),
         _ => return None,
     }
