@@ -1389,3 +1389,99 @@ fn a_construction_partition_does_not_change_the_design_partition() {
     assert!(charged(&result, BodyConstruction));
     assert_geometry_valid(result.ir());
 }
+
+fn plain_transmit(partition: &[u8]) -> Vec<u8> {
+    let old_desc = b": TRANSMIT FILE (partition)";
+    let new_desc = b": TRANSMIT FILE created by modeller version 999";
+    let mut prefix = b"PS".to_vec();
+    prefix.extend_from_slice(&u32::try_from(old_desc.len()).unwrap().to_be_bytes());
+    prefix.extend_from_slice(old_desc);
+    assert!(partition.starts_with(&prefix));
+    let mut bytes = b"**PART1;\nFORMAT=binary;\nGUISE=transmit;\nKEY=STREAM0;\nFILE=STREAM0.X_B;\n**END_OF_HEADER****\nPS".to_vec();
+    bytes.extend_from_slice(&u32::try_from(new_desc.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(new_desc);
+    bytes.extend_from_slice(&partition[prefix.len()..]);
+    bytes
+}
+
+#[test]
+fn a_plain_transmit_supplies_body_role_name_and_display_state_without_delta_loss() {
+    use crate::loss::SolidEdgeLossCode::{
+        BodiesPending, BodyConstruction, BodyNameAssumed, PrimaryStateAssumed,
+    };
+    let design = plain_transmit(&test_support::role_partition_with_identifier(
+        "MONIKER/BODY_ID_ATTRIB",
+        "SE 1.0.0.1 Type86",
+        Some(7.0),
+    ));
+    let result = test_support::decode(test_support::document(&[
+        ("PARASOLID/STREAM0.X_B", design.clone()),
+        (
+            "PartsLiteData",
+            test_support::body_entry(0x0030_0803, 1, 7, "Body_A"),
+        ),
+    ]));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert_eq!(result.ir().geometry.bodies[0].visible, Some(true));
+    assert_eq!(
+        result.ir().geometry.bodies[0].name.as_deref(),
+        Some("Body_A")
+    );
+    assert!(!charged(&result, BodiesPending));
+    assert!(!charged(&result, PrimaryStateAssumed));
+    assert!(!charged(&result, BodyConstruction));
+    assert!(charged(&result, BodyNameAssumed));
+    assert_geometry_valid(result.ir());
+
+    let construction = plain_transmit(&test_support::role_partition_with_identifier(
+        "MONIKER/BODY_ID_ATTRIB",
+        "SE 1.0.0.1 Type96",
+        Some(8.0),
+    ));
+    let result = test_support::decode(test_support::document(&[(
+        "PARASOLID/STREAM0.X_B",
+        construction,
+    )]));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(charged(&result, BodyConstruction));
+    assert!(!charged(&result, PrimaryStateAssumed));
+    assert_geometry_valid(result.ir());
+
+    let with_delta = test_support::decode(test_support::document(&[
+        ("PARASOLID/STREAM0.X_B", design),
+        ("PARASOLID/STREAM0.D_B", Vec::new()),
+    ]));
+    assert_eq!(with_delta.ir().geometry.bodies.len(), 1);
+    let delta_note = with_delta
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == PrimaryStateAssumed.note("").code)
+        .expect("delta loss");
+    assert!(
+        delta_note.message.contains("primary transmit stream"),
+        "{}",
+        delta_note.message
+    );
+}
+
+#[test]
+fn duplicate_transmit_for_an_index_with_a_partition_is_reported_unread() {
+    use crate::loss::SolidEdgeLossCode::PartitionOtherUnread;
+    let transmit = plain_transmit(&test_support::sphere_partition());
+    let result = test_support::decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PARASOLID/STREAM0.X_B", transmit),
+    ]));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let note = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == PartitionOtherUnread.note("").code)
+        .expect("duplicate transmit loss");
+    assert!(note.message.contains("duplicate"), "{}", note.message);
+    assert!(note.message.contains("STREAM0.X_B"), "{}", note.message);
+    assert_geometry_valid(result.ir());
+}

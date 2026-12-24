@@ -159,7 +159,7 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 **Question.** Which fields identify cylinder face and edge selections, and which fields link a plane pick to persistent topology?
 
-**Known.** A plane pick has marker `0x4B02280C` at offset 8, byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster.
+**Known.** A plane pick has `u16` marker `0x280C` at offset 8 (bytes 10 and 11 vary per pick), byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. An axis pick has the same `u16` marker `0x280C` at offset 8, byte `3` or `23` at offset 22, a local point at offset 23 in metres, and a local unit direction at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster.
 
 **Need.** Cylinder face and circular edge selection pairs that change one operand at a time, with independent repeats and occurrence translation and rotation controls. Compare the picks and companion objects with the referenced document topology.
 
@@ -169,7 +169,7 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 **Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
 
-**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `23` at offset 22 gives it.
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. In the 56-byte axial form, the `u32` at offset 52 takes the values `0`, `1` and `3`. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `3` or `23` at offset 22 gives it.
 
 **Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
 
@@ -463,13 +463,13 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part with a high-curvature free-form intersection edge at two different model tolerances. Compare the chart error fields, edge tolerance, and sampled carrier deviation against exported reference geometry.
 
-### DR-4065C. `PartsLiteData` body naming, construction bodies, and undecoded body colours
+### DR-4065C. `PartsLiteData` body naming and construction bodies
 
-**Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
+**Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are assembly or occurrence style overrides stored?
 
-**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read.
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`) and classifies kind-2 entries as construction bodies (`body.construction`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read. Part and sheet-metal body and face styles are decoded from `Display/Styles/Library<n>`, `DefaultStyles`, `CLSID_JMPartOwner` (§12.3), and `Display/Cache<n>` (§16). Assemblies, parts with unstyled bodies, and documents with no style bindings retain `attributes.decode-pending`.
 
-**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed.
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and confirming whether a zero owner style always uses `DefaultStyles`. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed. Save an assembly with an occurrence colour override and diff the assembly streams.
 
 ### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
 
@@ -555,6 +555,99 @@ with a draft angle. Save an intersection curve between selected faces of two
 surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
+
+### DR-4516. Roles of `STREAM<n>S<m>.P_B`, `STREAM<n>FLAT<m>.P_B`, and duplicate `STREAM<n>.X_B`
+
+**Question.** What body states do `PARASOLID/STREAM<n>S<m>.P_B` (with role
+number `93`) and `PARASOLID/STREAM<n>FLAT<m>.P_B` (with role number `87`)
+store, and which stream holds the current body state when both `STREAM<n>.P_B`
+and `STREAM<n>.X_B` exist for the same index `<n>`?
+
+**Known.** A document with `PARASOLID/STREAM<n>.P_B` can also store
+`PARASOLID/STREAM<n>S<m>.P_B` (with a paired `.D_B`) carrying a body whose
+`MONIKER/BODY_ID_ATTRIB` role string ends with `Type93`, or
+`PARASOLID/STREAM<n>FLAT<m>.P_B` (with a paired `.D_B`) carrying a body whose
+role string ends with `Type87`. Both streams stay unread under
+`partition.other-unread`. When both `STREAM<n>.P_B` and `STREAM<n>.X_B` exist
+for the same index `<n>`, the decoder admits `STREAM<n>.P_B` and reports
+`STREAM<n>.X_B` with `partition.other-unread`.
+
+**Need.** Save a part with a simplified body state and a sheet-metal part with
+a flattened state, each with one geometry edit between saves, and export both
+folded and flattened states. Also save a document that contains both
+`STREAM<n>.P_B` and `STREAM<n>.X_B` for one index `<n>` and compare both body
+graphs against the exported solid.
+
+### DR-4517. Compound edge monikers and moniker-to-face resolution
+
+**Question.** How do moniker tags `0x43` and `0x46`, `0x42` record counts that differ from the stated edge count, and the `MONIKER/MONIKER_DATA_ATTRIB` and `SolidEdge/MNKR_ATTR_CID` Parasolid attributes map topology-proxy edge picks to persistent face identities?
+
+**Known.** Section 7.6 defines the `0x42` edge moniker record and its relation to `MONIKER/GUID_TABLE_ATTRIB` and `MONIKER/MONIKER_DATA_ATTRIB` in the primary Parasolid partition. A proxy can hold `0x43` or `0x46` moniker records beside `0x42` records, or hold a different number of `0x42` records than geometry records; in those cases the decoder leaves the pick's native name unset. In the primary Parasolid partition, `MONIKER/GUID_TABLE_ATTRIB` maps integer indices to GUID strings attached to the body, and `MONIKER/MONIKER_DATA_ATTRIB` attaches three-field records whose first and second fields hold integer `(guid_index, face_index)` values on surviving faces and whose third field is null; a merged face can carry more than one attribute. `SolidEdge/MNKR_ATTR_CID` and `SDL/TYSA_BLEND_ID` also appear on faces with feature-object integer values. The partition reader currently reads only `MONIKER/BODY_ID_ATTRIB` and does not expose moniker attributes or delta-state evaluations (`STREAM<n>.D_B`) to feature projection, so input-anchored dressup picks remain native picks with witness geometry and without `resolved` entities.
+
+**Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, and the `STREAM<n>.D_B` delta stream.
+
+### DR-4518. Quantization and scaling of `0x4006OBGR` style library diffuse colours
+
+**Question.** Why do some `0x4006OBGR` library style records store diffuse components as `n * 17 / 255` (`n / 15`), others as `n * 16 / 255`, and others as `0.75 * n * 16 / 255`?
+
+**Known.** `solidedge.md` §16.3 settles the `OBGR` channel order and opacity nibble (`1.0 - transparency = o / 15`) from matching library records. When a `0x4006OBGR` face style word resolves in the style library, the library record supplies the diffuse colour and scalars without loss. When it is absent from the library, the decoder divides each 4-bit nibble by `15.0` and charges `display.face-style-assumed`.
+
+**Need.** Save a part with face colour overrides written as `0x4006OBGR` across several colour and transparency settings and compare the stored diffuse RGB values against the rendered colours.
+
+### DR-4519. Per-vertex `u32` colour lane in `f0 = 0x92` display meshes
+
+**Question.** What channel order and alpha meaning does the per-vertex `u32` lane of a `0x92` mesh record use?
+
+**Known.** `solidedge.md` §16.3 parses `0x92` mesh records (`41` bytes per vertex) and charges `display.mesh-vertex-color-unread` instead of emitting vertex colours.
+
+**Need.** Save a mesh body with distinct red, green, and blue vertex colours and compare the `u32` lane values.
+
+### DR-4520. Unread `Display/DFAColors`, `L<k>-T0` streams, and style metadata blocks
+
+**Question.** What do the 20 bytes in `Display/DFAColors`, the `L<k>-T0` cache streams, the `u32` extra word in `hdr_size = 69` face headers, and the trailing counted blocks, texture descriptors, light blocks, and secondary colour slot in `Display/Styles/Library<n>` store?
+
+**Known.** `solidedge.md` §16 parses all of those records strictly to EOF so the reader stays aligned, but does not transfer their semantic payloads. `Info` extra `f64`/`u32` fields after the bounding box are likewise unread.
+
+**Need.** Vary lighting, background gradient, textures, wireframe/edge display tolerance, and design-for-assembly flags one at a time and diff the corresponding streams.
+
+### DR-4521. Packed stream trailing bytes, overstated mesh sizes, and cache ownership edge cases
+
+**Question.** Why do occasional packed streams carry bytes after their four closing `0xED` bytes, why do some `mv = 1` records with `(f1 & 0x02) != 0` overstate `mesh_size` by `4 * vertex_count`, and which body owns a cache whose `owner_id` differs from its cache number or is absent (`hdr_size = 57`)?
+
+**Known.** `solidedge.md` §16 stops reading at the four `0xED` bytes and charges `display.packed-trailer-extra`, accepts overstated `mv = 1` lengths and charges `display.mesh-size-overstated`, and leaves unmatched caches as `Meshed::Display` with `display.mesh-face-unbound`.
+
+**Need.** Inspect older files that write `hdr_size = 57` or overstated `mv = 1` sizes, and files whose packed streams retain trailing bytes after the closing trailer.
+
+### DR-4522. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
+
+**Question.** What layout does an older `Name Manager object` use? What do the
+remaining `CLSID_JDim` kind bytes, non-zero tail words, driving/driven flags,
+and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
+formula mean?
+
+**Known.** Section 17 of [solidedge.md](solidedge.md) describes the
+`Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
+and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
+implementation` (`0E` expressions and `0M` links). An older `Name Manager
+object` form uses a different header/entry framing without the owner-tag
+word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
+52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
+the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
+ports (`%>i`) carries no neutral translation and emits
+`parameters.expression-unread`. Finite-depth `tag == 2, (2, 3)` parameters
+bind to `Extrude::span` on `JMProtrusionFunction` and `JMCutoutFunction`;
+`JMExtrudedSurfaceAssocFunc` stores its depth parameter identifier at offset
+`156` after the function name. Revolve angles, fillet radii, chamfer
+distances, hole dimensions, thin-wall thicknesses, and scale-body factors keep
+literal values on their feature operations while emitting their named
+parameters with feature ownership.
+
+**Need.** Save a part in an early release with one named variable and one
+driven formula. Save a part with a radial/diameter dimension and change only
+driving vs driven state and diameter vs radius display. Save a part with a
+constant `1E`-prefixed relation, a revolve angle, a fillet radius, and a
+chamfer distance bound to named variables, and compare the `Name Manager
+object`, `CLSID_JDim` header and tail bytes, and relation texts.
 
 ### DR-9980. Thread feature pitch, hand, modeled state, and direction code
 

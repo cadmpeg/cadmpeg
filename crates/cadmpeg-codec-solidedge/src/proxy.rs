@@ -7,7 +7,7 @@
 
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{Base64Bytes, NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
     Selection, Witness,
@@ -41,6 +41,26 @@ const SPLINE_EDGE_CLASS: [u8; 6] = [0x2e, 0x54, 0xc8, 0x71, 0x16, 0x3a];
 const FACE_CLASSES: [[u8; 6]; 3] = [PLANE_CLASS, CYLINDER_CLASS, OTHER_FACE_CLASS];
 /// The entity kind of a proxy that picks a whole body (§7.6).
 const ENTITY_BODY: u8 = 15;
+/// The geometry kind bytes of a full circle and a circular arc (§7.6).
+const GEOMETRY_CIRCLE: u8 = 15;
+const GEOMETRY_ARC: u8 = 16;
+/// The first six bytes of the geometry class identifiers of a full circle
+/// and a circular arc (§7.6).
+const CIRCLE_CLASS: [u8; 6] = [0x92, 0xda, 0x66, 0x66, 0x16, 0x3a];
+const ARC_CLASS: [u8; 6] = [0x16, 0x66, 0x43, 0x6b, 0x16, 0x3a];
+/// Framing of an edge moniker record in a topology proxy header (§7.6).
+const MONIKER_PREFIX: [u8; 2] = [0x02, 0x93];
+const EDGE_MONIKER_TAG: u8 = 0x42;
+const MONIKER_VERSION: u8 = 0x02;
+const MONIKER_SENTINEL: [u8; 4] = [0xff; 4];
+const MONIKER_GUID_FLAG: u8 = 0x02;
+const MONIKER_HEADER_BYTES: usize = 17;
+const MONIKER_GUID_COUNT_OFFSET: usize = 13;
+const MONIKER_GUID_BYTES: usize = 16;
+const MONIKER_PAIR_BYTES: usize = 8;
+/// Offset of the `u32` `0` trailer relative to the kind byte of a circular
+/// edge record (§7.6).
+const CIRCLE_TRAILER: usize = 81;
 /// The geometry kind byte of a straight edge (§7.6).
 const GEOMETRY_LINE: u8 = 3;
 /// Bytes from the geometry kind byte of a straight edge to its start, its
@@ -208,6 +228,13 @@ fn geometry_class(bytes: &[u8], at: usize, class: [u8; 6]) -> Option<()> {
     (bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? == class).then_some(())
 }
 
+fn arc_point(center: Vector3, axis: Vector3, radial: Vector3, angle: f64) -> Vector3 {
+    add(
+        add(center, radial.scale(angle.cos())),
+        axis.cross(radial).scale(angle.sin()),
+    )
+}
+
 fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     if let Some(line) = edge_line_at(bytes, at) {
         return Some(Witness {
@@ -221,23 +248,34 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
         geometry_class(bytes, at, SPLINE_EDGE_CLASS)?;
         return spline_edge_witness(bytes, at);
     }
-    if kind != 15 && kind != 16 {
+    if kind != GEOMETRY_CIRCLE && kind != GEOMETRY_ARC {
         return None;
     }
     geometry_class(
         bytes,
         at,
-        if kind == 15 {
-            [0x92, 0xda, 0x66, 0x66, 0x16, 0x3a]
+        if kind == GEOMETRY_CIRCLE {
+            CIRCLE_CLASS
         } else {
-            [0x16, 0x66, 0x43, 0x6b, 0x16, 0x3a]
+            ARC_CLASS
         },
     )?;
-    if View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)? != 1.0
-        || View::f64_le_at(bytes, at.checked_add(bend_arc::START_ANGLE)?)? != 0.0
-    {
+    if View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)? != 1.0 {
         return None;
     }
+    let angles = if kind == GEOMETRY_CIRCLE {
+        if View::u32_le_at(bytes, at.checked_add(CIRCLE_TRAILER)?)? != 0 {
+            return None;
+        }
+        None
+    } else {
+        let start = View::f64_le_at(bytes, at.checked_add(bend_arc::START_ANGLE)?)?;
+        let end = View::f64_le_at(bytes, at.checked_add(bend_arc::END_ANGLE)?)?;
+        if !start.is_finite() || !end.is_finite() {
+            return None;
+        }
+        Some((start, end))
+    };
     let center = vector(bytes, at.checked_add(bend_arc::CENTER)?)?.scale(MM_PER_M);
     let axis = vector(bytes, at.checked_add(bend_arc::NORMAL)?)?;
     let radial = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?.scale(MM_PER_M);
@@ -249,18 +287,12 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
         radius,
     )
     .ok()?;
-    let endpoints = if kind == 16 {
-        let angle = View::f64_le_at(bytes, at.checked_add(bend_arc::END_ANGLE)?)?;
-        if !angle.is_finite() {
-            return None;
-        }
-        let end = add(
-            add(center, radial.scale(angle.cos())),
-            axis.cross(radial).scale(angle.sin()),
-        );
-        Some([point(add(center, radial))?, point(end)?])
-    } else {
-        None
+    let endpoints = match angles {
+        Some((start, end)) => Some([
+            point(arc_point(center, axis, radial, start))?,
+            point(arc_point(center, axis, radial, end))?,
+        ]),
+        None => None,
     };
     Some(Witness {
         curves: vec![InlineCurve::Circle(curve)],
@@ -545,15 +577,84 @@ pub(crate) fn curve_path(
     }
 }
 
+/// The `0x42` edge moniker records before the first geometry record of a
+/// proxy, in stored order (§7.6). Returns `None` when a record uses another
+/// tag, fails validation, or no record is present.
+fn edge_monikers(bytes: &[u8]) -> Option<Vec<&[u8]>> {
+    let header = bytes.get(..geometry_at(bytes)?)?;
+    let mut monikers = Vec::new();
+    let mut at = 0_usize;
+    while let Some(prefix_end) = at.checked_add(MONIKER_HEADER_BYTES) {
+        if prefix_end > header.len() {
+            break;
+        }
+        if header.get(at..at + 2) != Some(&MONIKER_PREFIX)
+            || header.get(at + 3) != Some(&MONIKER_VERSION)
+            || header.get(at + 8..at + 12) != Some(&MONIKER_SENTINEL)
+            || header.get(at + 12) != Some(&MONIKER_GUID_FLAG)
+        {
+            at += 1;
+            continue;
+        }
+        if header.get(at + 2) != Some(&EDGE_MONIKER_TAG) {
+            return None;
+        }
+        let guid_count =
+            usize::try_from(View::u32_le_at(header, at + MONIKER_GUID_COUNT_OFFSET)?).ok()?;
+        if guid_count == 0 {
+            return None;
+        }
+        let mut cursor = prefix_end.checked_add(guid_count.checked_mul(MONIKER_GUID_BYTES)?)?;
+        if cursor > header.len() {
+            return None;
+        }
+        for _ in 0..2 {
+            let pair_count = usize::try_from(View::u32_le_at(header, cursor)?).ok()?;
+            if pair_count == 0 {
+                return None;
+            }
+            cursor = cursor.checked_add(WORD)?;
+            let pairs_end = cursor.checked_add(pair_count.checked_mul(MONIKER_PAIR_BYTES)?)?;
+            if pairs_end > header.len() {
+                return None;
+            }
+            for pair_at in (cursor..pairs_end).step_by(MONIKER_PAIR_BYTES) {
+                let guid_index = usize::try_from(View::u32_le_at(header, pair_at)?).ok()?;
+                if guid_index >= guid_count {
+                    return None;
+                }
+            }
+            cursor = pairs_end;
+        }
+        monikers.push(header.get(at..cursor)?);
+        at = cursor;
+    }
+    (!monikers.is_empty()).then_some(monikers)
+}
+
 /// The distinct edges of the records that read, and one named pick for each
-/// other record.
+/// other record. When every record has a matching `0x42` edge moniker in the
+/// header and the record count matches the proxy's stated count, each readable
+/// pick preserves that moniker verbatim in `native`.
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
-    for (index, at) in (0_i64..).zip(geometry_records(proxy.bytes)) {
+    let records: Vec<usize> = geometry_records(proxy.bytes).collect();
+    let monikers = (stated_records(proxy.bytes) == Some(records.len()))
+        .then(|| edge_monikers(proxy.bytes))
+        .flatten()
+        .filter(|list| list.len() == records.len());
+    for (index, at) in (0_i64..).zip(records) {
         match edge_witness(proxy.bytes, at) {
             Some(witness) => {
-                let pick = native_pick(None, Some(witness));
+                let native = monikers
+                    .as_ref()
+                    .and_then(|list| usize::try_from(index).ok().and_then(|i| list.get(i)))
+                    .map(|bytes| NativeName {
+                        codec: cadmpeg_ir::codec_id!("solidedge"),
+                        value: NativeNameValue::Bytes(Base64Bytes(bytes.to_vec())),
+                    });
+                let pick = native_pick(native, Some(witness));
                 if !picks.contains(&pick) {
                     picks.push(pick);
                 }

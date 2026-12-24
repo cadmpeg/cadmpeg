@@ -9,7 +9,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_container::compound::CompoundStreamEntry;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
 
 use crate::layout::{
     cluster_header, cluster_table_entry, cluster_table_header, object_frame, space_map_header,
@@ -17,10 +19,8 @@ use crate::layout::{
     type_table_section_header as section_header,
 };
 
-/// The space map of cluster 0.
-pub(crate) const SPACE_MAP_STREAM: &str = "PSMspacemap/0x00000000";
 /// The stream that maps cluster streams to their space-map identifiers (§3.1).
-pub(crate) const CLUSTER_TABLE_STREAM: &str = "PSMclustertable";
+const CLUSTER_TABLE_STREAM: &str = "PSMclustertable";
 /// The stream name of cluster 0.
 const CLUSTER_ZERO_NAME: &str = "PSMcluster0";
 /// The type table.
@@ -122,17 +122,87 @@ pub(crate) struct Object<'a> {
     pub(crate) bytes: &'a [u8],
 }
 
+/// Why the space maps assigned to `PSMcluster0` could not be loaded.
+pub(crate) enum ClusterMapError {
+    /// A stream could not be opened without hitting a session resource limit.
+    Read(String),
+    /// A required stream is absent, malformed, or names an overflowing cluster.
+    Invalid(String),
+}
+
+impl ClusterMapError {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Read(message) | Self::Invalid(message) => message,
+        }
+    }
+}
+
+/// Open and parse every space map assigned to `PSMcluster0` by
+/// `PSMclustertable` (§3.1).
+pub(crate) fn open_cluster_maps<'a, 's>(
+    lookup: impl Fn(&str) -> Option<&'s CompoundStreamEntry>,
+    open: impl Fn(&'s CompoundStreamEntry) -> Result<View<'a>, CodecError>,
+) -> Result<Result<Vec<(u32, SpaceMap)>, ClusterMapError>, CodecError> {
+    let Some(table) = lookup(CLUSTER_TABLE_STREAM) else {
+        return Ok(Err(ClusterMapError::Invalid(
+            "the PSM cluster table is absent".to_owned(),
+        )));
+    };
+    let table = match open(table) {
+        Ok(table) => table,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            return Ok(Err(ClusterMapError::Read(format!(
+                "the PSM cluster table could not be read: {error}"
+            ))));
+        }
+    };
+    let Some(ids) = cluster_zero_ids(table.window()) else {
+        return Ok(Err(ClusterMapError::Invalid(
+            "the PSM cluster table does not parse".to_owned(),
+        )));
+    };
+    let mut maps = Vec::new();
+    for id in ids {
+        let Some(path) = space_map_stream(id) else {
+            return Ok(Err(ClusterMapError::Invalid(
+                "a PSM cluster identifier overflows its space-map path".to_owned(),
+            )));
+        };
+        let Some(entry) = lookup(&path) else {
+            return Ok(Err(ClusterMapError::Invalid(format!(
+                "PSM space map {path} is absent"
+            ))));
+        };
+        let stream = match open(entry) {
+            Ok(stream) => stream,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                return Ok(Err(ClusterMapError::Read(format!(
+                    "PSM space map {path} could not be read: {error}"
+                ))));
+            }
+        };
+        let Some(map) = SpaceMap::parse(stream.window()) else {
+            return Ok(Err(ClusterMapError::Invalid(format!(
+                "PSM space map {path} does not parse"
+            ))));
+        };
+        maps.push((id, map));
+    }
+    Ok(Ok(maps))
+}
+
 /// The space-map stream path of cluster `cluster_id` (§3.1).
-pub(crate) fn space_map_stream(cluster_id: u32) -> Option<String> {
-    Some(format!(
-        "PSMspacemap/{:#010x}",
-        cluster_id.checked_shl(SERIAL_BITS)?
-    ))
+fn space_map_stream(cluster_id: u32) -> Option<String> {
+    (cluster_id >> (u32::BITS - SERIAL_BITS) == 0)
+        .then(|| format!("PSMspacemap/{:#010x}", cluster_id << SERIAL_BITS))
 }
 
 /// Parse `PSMclustertable` and return the cluster identifiers assigned to
 /// `PSMcluster0`, in stored order (§3.1).
-pub(crate) fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
+fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     if bytes.get(..cluster_table_header::MAGIC_VALUE.len())? != cluster_table_header::MAGIC_VALUE {
         return None;
     }
@@ -216,36 +286,9 @@ pub(crate) struct Cluster<'a> {
 }
 
 impl<'a> Cluster<'a> {
-    /// Check the cluster header against `map`. An object whose frame does not
-    /// match its item is unreadable on its own; the cluster stays readable.
-    pub(crate) fn parse(bytes: &'a [u8], map: &'a SpaceMap) -> Option<Self> {
-        if View::u32_le_at(bytes, cluster_header::MAGIC)? != cluster_header::MAGIC_VALUE {
-            return None;
-        }
-        let count = usize::try_from(View::u32_le_at(bytes, cluster_header::OBJECT_COUNT)?).ok()?;
-        if count != map.items.len() {
-            return None;
-        }
-        let mut items = map.items.clone();
-        items.sort_by_key(|item| item.offset);
-        let mut by_id = BTreeMap::new();
-        for (index, item) in items.iter().enumerate() {
-            by_id.entry(item.id).or_insert(index);
-        }
-        let mut free_lists = BTreeMap::new();
-        if let Some(first) = map.items.first() {
-            free_lists.insert(first.id >> SERIAL_BITS, &map.free);
-        }
-        Some(Self {
-            bytes,
-            items,
-            by_id,
-            free_lists,
-        })
-    }
-
     /// Check the cluster header against the space maps assigned to this stream
-    /// by `PSMclustertable` (§3.1).
+    /// by `PSMclustertable` (§3.1). An object whose frame does not match its
+    /// item is unreadable on its own; the cluster stays readable.
     pub(crate) fn parse_many(bytes: &'a [u8], maps: &'a [(u32, SpaceMap)]) -> Option<Self> {
         if View::u32_le_at(bytes, cluster_header::MAGIC)? != cluster_header::MAGIC_VALUE {
             return None;

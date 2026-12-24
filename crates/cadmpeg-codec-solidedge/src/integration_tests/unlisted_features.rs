@@ -38,6 +38,7 @@ fn stored_parts(listed: &[u32]) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -129,6 +130,7 @@ fn named_group_results(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -244,6 +246,7 @@ fn smart_pattern(function: &[u8], previous: &[u32]) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -313,6 +316,7 @@ fn named_owner(name: &[u8], held: &[u32]) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -364,6 +368,7 @@ fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }

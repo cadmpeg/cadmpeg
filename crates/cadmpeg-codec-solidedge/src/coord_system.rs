@@ -292,7 +292,8 @@ mod tests {
         ];
         let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
         let map = SpaceMap::parse(&map_bytes).unwrap();
-        let cluster = Cluster::parse(&cluster_bytes, &map).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
         let types = TypeTable::parse(&type_table(&[CSYS_CLASS, DOUBLE_CLASS], &[])).unwrap();
         let listed = [Listed {
             object: 10,

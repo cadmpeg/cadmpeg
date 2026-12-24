@@ -82,8 +82,8 @@ pub(crate) fn schema(
         })
 }
 
-/// What the bodies of a saved partition are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the bodies of a saved partition or transmit are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Content {
     /// `STREAM<n>`: the body state of the document.
     Primary,
@@ -91,29 +91,75 @@ pub(crate) enum Content {
     Construction,
 }
 
-/// The content of the saved partition at `path`, or `None` for another stream.
-pub(crate) fn content(path: &str) -> Option<Content> {
+/// The framing kind of a saved kernel body stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A `.P_B` partition stream.
+    Partition,
+    /// A `.X_B` part transmit stream.
+    Transmit,
+}
+
+/// One classified kernel body stream under `PARASOLID/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stream<'a> {
+    pub(crate) content: Content,
+    pub(crate) kind: Kind,
+    pub(crate) index: &'a str,
+}
+
+/// Classify the saved partition or transmit stream at `path`.
+pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     let (storage, name) = path.split_once('/')?;
     if !storage.eq_ignore_ascii_case("PARASOLID") {
         return None;
     }
-    let name = name.to_ascii_uppercase();
-    let stem = name.strip_suffix(".P_B")?;
-    [
-        ("STREAM", Content::Primary),
-        ("CNSTRCT", Content::Construction),
-    ]
-    .into_iter()
-    .find_map(|(prefix, content)| {
-        let index = stem.strip_prefix(prefix)?;
-        (!index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())).then_some(content)
-    })
+    let split = name.len().checked_sub(4)?;
+    let stem = name.get(..split)?;
+    let ext = name.get(split..)?;
+    let kind = if ext.eq_ignore_ascii_case(".P_B") {
+        Kind::Partition
+    } else if ext.eq_ignore_ascii_case(".X_B") {
+        Kind::Transmit
+    } else {
+        return None;
+    };
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
+    let prefix_match = |prefix: &str| {
+        (stem.len() > prefix.len() && stem[..prefix.len()].eq_ignore_ascii_case(prefix))
+            .then(|| &stem[prefix.len()..])
+            .filter(|index| is_digits(index))
+    };
+    if let Some(index) = prefix_match("STREAM") {
+        return Some(Stream {
+            content: Content::Primary,
+            kind,
+            index,
+        });
+    }
+    if kind == Kind::Partition {
+        if let Some(index) = prefix_match("CNSTRCT") {
+            return Some(Stream {
+                content: Content::Construction,
+                kind,
+                index,
+            });
+        }
+    }
+    None
 }
 
-/// Whether `path` names a partition stream of another role than [`Content`].
+/// The content of the saved partition or transmit at `path`, or `None` for another stream.
+pub(crate) fn content(path: &str) -> Option<Content> {
+    classify(path).map(|stream| stream.content)
+}
+
+/// Whether `path` names a partition or transmit stream of another role than [`Content`].
 pub(crate) fn is_other(path: &str) -> bool {
     let path = path.to_ascii_uppercase();
-    path.starts_with("PARASOLID/") && path.ends_with(".P_B") && content(&path).is_none()
+    path.starts_with("PARASOLID/")
+        && (path.ends_with(".P_B") || path.ends_with(".X_B"))
+        && content(&path).is_none()
 }
 
 #[cfg(test)]
@@ -152,13 +198,17 @@ mod tests {
     fn other_partitions_are_kernel_partitions_without_a_stream_index() {
         for path in [
             "PARASOLID/SKETCH.P_B",
+            "PARASOLID/SKETCH.X_B",
+            "PARASOLID/CNSTRCT0.X_B",
             "parasolid/stream0flat1.p_b",
+            "parasolid/stream0s2.p_b",
             "PARASOLID/sub/STREAM0.P_B",
         ] {
             assert!(is_other(path), "{path}");
         }
         for path in [
             "PARASOLID/STREAM0.P_B",
+            "PARASOLID/STREAM0.X_B",
             "PARASOLID/CNSTRCT0.P_B",
             "PARASOLID/STREAM0.D_B",
             "PARASOLID/SKETCH.D_B",
@@ -172,21 +222,40 @@ mod tests {
     fn partition_paths_have_a_numeric_stream_index() {
         for path in ["PARASOLID/STREAM0.P_B", "parasolid/stream12.p_b"] {
             assert_eq!(content(path), Some(Content::Primary));
+            assert_eq!(
+                classify(path).map(|stream| stream.kind),
+                Some(Kind::Partition)
+            );
+        }
+        for path in ["PARASOLID/STREAM0.X_B", "parasolid/stream12.x_b"] {
+            assert_eq!(content(path), Some(Content::Primary));
+            assert_eq!(
+                classify(path).map(|stream| stream.kind),
+                Some(Kind::Transmit)
+            );
         }
         for path in ["PARASOLID/CNSTRCT0.P_B", "parasolid/cnstrct12.p_b"] {
             assert_eq!(content(path), Some(Content::Construction));
         }
         for path in [
             "STREAM0.P_B",
+            "STREAM0.X_B",
             "PARASOLID/STREAM.P_B",
+            "PARASOLID/STREAM.X_B",
             "PARASOLID/STREAM0.D_B",
             "PARASOLID/STREAM0A.P_B",
+            "PARASOLID/STREAM0A.X_B",
             "PARASOLID/STREAM0.P_B.bak",
+            "PARASOLID/STREAM0.X_B.bak",
             "PARASOLID/sub/STREAM0.P_B",
+            "PARASOLID/sub/STREAM0.X_B",
             "other/STREAM0.P_B",
+            "other/STREAM0.X_B",
             "PARASOLID/CNSTRCT.P_B",
+            "PARASOLID/CNSTRCT0.X_B",
             "PARASOLID/CNSTRCT0.D_B",
             "PARASOLID/SKETCH.P_B",
+            "PARASOLID/a\u{00e9}bxy",
         ] {
             assert_eq!(content(path), None, "{path}");
         }

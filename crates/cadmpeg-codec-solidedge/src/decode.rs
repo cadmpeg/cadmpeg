@@ -16,7 +16,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
     assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, partition,
-    parts_lite, settings, sheet_metal,
+    parts_lite, settings, sheet_metal, variables,
 };
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_parasolid::precision;
@@ -41,6 +41,10 @@ pub(crate) fn decode(
         }),
     );
     let mut stored_bodies = brep::StoredBodies::default();
+    let mut face_node_ids: std::collections::BTreeMap<
+        BodyId,
+        std::collections::BTreeMap<u32, cadmpeg_ir::ids::FaceId>,
+    > = std::collections::BTreeMap::new();
     let mut design_bodies = Vec::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
@@ -124,20 +128,26 @@ pub(crate) fn decode(
         let mut all_design_bodies_read = true;
         let (mut primary_bodies, mut primary_regions) = (0_usize, 0_usize);
         let mut other_partitions = Vec::new();
-        for (ordinal, entry) in snapshot.entries().iter().enumerate() {
+        let (selected_streams, duplicate_streams) = select_body_streams(&snapshot, &member);
+        for entry in snapshot.entries() {
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
             let Some(path) = member.relative(entry.path()) else {
                 continue;
             };
-            let Some(content) = partition::content(path) else {
-                if partition::is_other(path) {
-                    other_partitions.push(path);
-                }
-                continue;
-            };
-            let primary = content == partition::Content::Primary;
+            if partition::is_other(path) {
+                other_partitions.push(path);
+            }
+        }
+        for selected in selected_streams {
+            let SelectedStream {
+                ordinal,
+                entry,
+                stream,
+            } = selected;
+            let primary = stream.content == partition::Content::Primary;
+            let has_delta = has_delta_partner(&member, &stream);
             found = true;
             let source = Source {
                 snapshot: &snapshot,
@@ -145,6 +155,8 @@ pub(crate) fn decode(
                 ordinal,
                 displays: &displays,
                 primary,
+                kind: stream.kind,
+                has_delta,
                 embedded: false,
             };
             match partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
@@ -152,6 +164,7 @@ pub(crate) fn decode(
                     primary_bodies += admitted.bodies.len();
                     primary_regions += admitted.regions;
                     stored_bodies.keys.extend(admitted.keys);
+                    face_node_ids.extend(admitted.face_node_ids);
                     stored_bodies.design += admitted.design;
                     all_design_bodies_read &= admitted.terminated && admitted.construction == 0;
                     design_bodies.extend(admitted.design_bodies);
@@ -161,6 +174,7 @@ pub(crate) fn decode(
                     for (key, body) in admitted.keys {
                         stored_bodies.keys.entry(key).or_insert(body);
                     }
+                    face_node_ids.extend(admitted.face_node_ids);
                     stored_resolutions.extend(admitted.resolutions);
                 }
                 None => all_design_bodies_read &= !primary,
@@ -169,25 +183,31 @@ pub(crate) fn decode(
         for embedded in embedded::documents(ctx, &member)? {
             let mut keys = std::collections::BTreeMap::new();
             let mut bodies = Vec::new();
-            for (ordinal, entry) in snapshot.entries().iter().enumerate() {
-                let CompoundEntry::Stream(entry) = entry else {
-                    continue;
-                };
-                if !embedded
-                    .streams
-                    .relative(entry.path())
-                    .and_then(partition::content)
-                    .is_some_and(|content| content == partition::Content::Primary)
-                {
+            let (embedded_streams, embedded_dups) =
+                select_body_streams(&snapshot, &embedded.streams);
+            if !embedded_dups.is_empty() {
+                body.losses
+                    .push(duplicate_stream_loss(true, &embedded_dups));
+            }
+            for selected in embedded_streams {
+                let SelectedStream {
+                    ordinal,
+                    entry,
+                    stream,
+                } = selected;
+                if stream.content != partition::Content::Primary {
                     continue;
                 }
                 all_design_bodies_read = false;
+                let has_delta = has_delta_partner(&embedded.streams, &stream);
                 let source = Source {
                     snapshot: &snapshot,
                     entry,
                     ordinal,
                     displays: &std::collections::BTreeMap::new(),
                     primary: true,
+                    kind: stream.kind,
+                    has_delta,
                     embedded: true,
                 };
                 if let Some(admitted) = partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
@@ -207,6 +227,10 @@ pub(crate) fn decode(
                     other_partitions.len(),
                     other_partitions.join(", ")
                 )));
+        }
+        if !duplicate_streams.is_empty() {
+            body.losses
+                .push(duplicate_stream_loss(false, &duplicate_streams));
         }
         // The bodies of an assembly are in the documents of its occurrences.
         let places_occurrences = ir
@@ -235,6 +259,14 @@ pub(crate) fn decode(
                     &mut ir,
                     &mut body.losses,
                 )?;
+                variables::project(
+                    ctx,
+                    &member,
+                    cluster,
+                    &definition,
+                    &mut ir,
+                    &mut body.losses,
+                )?;
             }
         }
         let mut layers = dialect::layers();
@@ -258,11 +290,39 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
+        let root_id = root_definition();
+        let display_targets = crate::display::Targets {
+            body_keys: &stored_bodies.keys,
+            face_node_ids: &face_node_ids,
+            design_bodies: &design_bodies,
+            root_definition: &root_id,
+        };
+        let display_summary = crate::display::attach(
+            ctx,
+            &member,
+            cluster.ok(),
+            &display_targets,
+            &mut ir,
+            &mut body.losses,
+        )?;
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
-        body.losses
-            .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
+        if places_occurrences {
+            body.losses.push(
+                SolidEdgeLossCode::AttributesPending
+                    .note("assembly and occurrence appearance overrides remain undecoded"),
+            );
+        } else if display_summary.bound_bodies < ir.geometry.bodies.len() {
+            body.losses
+                .push(SolidEdgeLossCode::AttributesPending.note(format!(
+                    "{} body(ies) carry no style binding",
+                    ir.geometry.bodies.len() - display_summary.bound_bodies
+                )));
+        } else if ir.geometry.bodies.is_empty() && display_summary.bindings_emitted == 0 {
+            body.losses
+                .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
+        }
     }
     let mut precisions = Vec::new();
     for held in &ir.geometry.bodies {
@@ -307,25 +367,108 @@ fn bodies_absent(
         format!("the partition stream(s) {}", other_partitions.join(", "))
     };
     format!(
-        "document stores no primary body partition stream and no construction partition \
-         stream; no saved body geometry is available. \
+        "document stores no primary body partition stream, no primary transmit stream, and no \
+         construction partition stream; no saved body geometry is available. \
          It stores {partitions}, {body_entries} body entry(ies) and {} document site(s)",
         member.site_storages()
     )
 }
 
-/// One partition stream to admit.
+struct SelectedStream<'s> {
+    ordinal: usize,
+    entry: &'s CompoundStreamEntry,
+    stream: partition::Stream<'s>,
+}
+
+/// Select one body stream per `(content, index)` under `member`, preferring
+/// `.P_B` over `.X_B` when both exist. Unselected duplicates return as
+/// document-relative paths so the caller reports them as unread.
+fn select_body_streams<'s, 'a>(
+    snapshot: &'s CompoundSnapshot<'a>,
+    member: &container::DocStreams<'s, 'a>,
+) -> (Vec<SelectedStream<'s>>, Vec<&'s str>) {
+    let mut chosen: std::collections::BTreeMap<
+        (partition::Content, &'s str),
+        (SelectedStream<'s>, &'s str),
+    > = std::collections::BTreeMap::new();
+    let mut skipped = Vec::new();
+    for (ordinal, entry) in snapshot.entries().iter().enumerate() {
+        let CompoundEntry::Stream(entry) = entry else {
+            continue;
+        };
+        let Some(path) = member.relative(entry.path()) else {
+            continue;
+        };
+        let Some(stream) = partition::classify(path) else {
+            continue;
+        };
+        let key = (stream.content, stream.index);
+        let candidate = SelectedStream {
+            ordinal,
+            entry,
+            stream,
+        };
+        match chosen.get(&key) {
+            None => {
+                chosen.insert(key, (candidate, path));
+            }
+            Some((existing, existing_path))
+                if existing.stream.kind == partition::Kind::Transmit
+                    && candidate.stream.kind == partition::Kind::Partition =>
+            {
+                skipped.push(*existing_path);
+                chosen.insert(key, (candidate, path));
+            }
+            Some(_) => {
+                skipped.push(path);
+            }
+        }
+    }
+    let mut selected: Vec<_> = chosen.into_values().map(|(selected, _)| selected).collect();
+    selected.sort_by_key(|selected| selected.ordinal);
+    (selected, skipped)
+}
+
+fn has_delta_partner(
+    member: &container::DocStreams<'_, '_>,
+    stream: &partition::Stream<'_>,
+) -> bool {
+    stream.kind == partition::Kind::Partition
+        || member
+            .stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
+            .is_some()
+}
+
+fn duplicate_stream_loss(embedded: bool, duplicates: &[&str]) -> LossNote {
+    let scope = if embedded {
+        "embedded kernel"
+    } else {
+        "kernel"
+    };
+    SolidEdgeLossCode::PartitionOtherUnread.note(format!(
+        "{} {scope} stream(s) duplicate a selected body stream and their geometry is not \
+         transferred: {}",
+        duplicates.len(),
+        duplicates.join(", ")
+    ))
+}
+
+/// One partition or transmit stream to admit.
 struct Source<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
     entry: &'s CompoundStreamEntry,
     /// The position of the stream in the directory, which its identities hold.
     ordinal: usize,
-    /// The body entries of the document that holds the partition.
+    /// The body entries of the document that holds the stream.
     displays: &'s std::collections::BTreeMap<u32, parts_lite::Entry>,
-    /// Whether the partition holds the body state of its document, and not
+    /// Whether the stream holds the body state of its document, and not
     /// construction bodies only.
     primary: bool,
-    /// Whether an assembly embeds the document that holds the partition.
+    /// Whether the stream is a `.P_B` partition or a `.X_B` transmit stream.
+    kind: partition::Kind,
+    /// Whether delta selection applies to the stream.
+    has_delta: bool,
+    /// Whether an assembly embeds the document that holds the stream.
     embedded: bool,
 }
 
@@ -333,6 +476,10 @@ struct Source<'s, 'a> {
 struct Admitted {
     /// The bodies by body identifier.
     keys: std::collections::BTreeMap<u32, BodyId>,
+    face_node_ids: std::collections::BTreeMap<
+        BodyId,
+        std::collections::BTreeMap<u32, cadmpeg_ir::ids::FaceId>,
+    >,
     /// Every body of the partition.
     bodies: Vec<BodyId>,
     /// The number of regions of the partition.
@@ -373,15 +520,21 @@ impl Partitions {
             ordinal,
             displays,
             primary,
+            kind,
+            has_delta,
             embedded,
         } = *source;
         // The losses of a partition that does not decode leave no body
         // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
-        if primary {
-            partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(
-                "primary partition supplies the saved body state; delta selection is unresolved",
-            ));
+        if primary && has_delta {
+            let label = match kind {
+                partition::Kind::Partition => "partition",
+                partition::Kind::Transmit => "transmit stream",
+            };
+            partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(format!(
+                "primary {label} supplies the saved body state; delta selection is unresolved"
+            )));
         }
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(source) => source,
@@ -500,6 +653,7 @@ impl Partitions {
             }
             Ok::<_, CodecError>(Admitted {
                 keys: brep::body_keys(&records, stream),
+                face_node_ids: brep::body_face_node_ids(&records, stream),
                 bodies,
                 regions,
                 design_bodies: brep::design_bodies(&records, stream, displays),

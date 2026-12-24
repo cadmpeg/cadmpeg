@@ -9,7 +9,7 @@ use crate::layout::{
     working_sheet_reference_prefix as refs,
 };
 use crate::loss::SolidEdgeLossCode as Loss;
-use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_cluster_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -46,12 +46,18 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let maps = match open_cluster_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(maps) => maps,
+        Err(error) => {
+            losses.push(Loss::DrawingSheetPrefixUnread.note(error.message().to_owned()));
+            return Ok(());
+        }
+    };
     let mut streams = Vec::new();
-    for path in [
-        SPACE_MAP_STREAM,
-        TYPE_TABLE_STREAM,
-        crate::settings::CLUSTER_STREAM,
-    ] {
+    for path in [TYPE_TABLE_STREAM, crate::settings::CLUSTER_STREAM] {
         let Some(entry) = snapshot.stream(path) else {
             losses.push(Loss::DrawingSheetPrefixUnread.note(format!("missing {path}")));
             return Ok(());
@@ -68,14 +74,11 @@ pub(crate) fn project<'a>(
             }
         }
     }
-    let (Some(map), Some(types)) = (
-        SpaceMap::parse(streams[0].window()),
-        TypeTable::parse(streams[1].window()),
-    ) else {
-        losses.push(Loss::DrawingSheetPrefixUnread.note("PSM map or type table is unread"));
+    let Some(types) = TypeTable::parse(streams[0].window()) else {
+        losses.push(Loss::DrawingSheetPrefixUnread.note("PSM type table is unread"));
         return Ok(());
     };
-    let Some(cluster) = Cluster::parse(streams[2].window(), &map) else {
+    let Some(cluster) = Cluster::parse_many(streams[1].window(), &maps) else {
         losses.push(Loss::DrawingSheetPrefixUnread.note("PSM cluster is unread"));
         return Ok(());
     };

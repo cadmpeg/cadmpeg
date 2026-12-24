@@ -99,6 +99,7 @@ fn full_decode_reports_a_psm_stream_that_does_not_parse() {
     let streams = vec![
         ("PSMcluster0", vec![0_u8; 40]),
         ("PSMspacemap/0x00000000", b"nope".to_vec()),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMtypetable", vec![1_u8; 10]),
     ];
     let result = decode(test_support::document(&streams));
@@ -140,6 +141,7 @@ fn full_decode_reports_the_opaque_navigator_tail() {
         let streams = [
             ("PSMcluster0", cluster),
             ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", test_support::cluster_table(&[0])),
             ("PSMtypetable", test_support::type_table(&classes, &[])),
         ];
         let result = decode(test_support::document(&streams));
@@ -172,6 +174,7 @@ fn full_decode_reports_features_without_a_navigator() {
     let streams = [
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMtypetable", test_support::type_table(&classes, &[])),
     ];
     let result = decode(test_support::document(&streams));
@@ -188,6 +191,7 @@ fn full_decode_reports_features_without_a_navigator() {
     let streams = [
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMtypetable", test_support::type_table(&classes[..1], &[])),
     ];
     let result = decode(test_support::document(&streams));
@@ -453,6 +457,7 @@ fn full_decode_reports_each_unreadable_feature_when_none_decode() {
     let result = decode(test_support::document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMtypetable", test_support::type_table(&["Nav"], &[])),
     ]));
     assert!(result.ir().design.features.is_empty());
@@ -491,6 +496,7 @@ fn full_decode_reports_legacy_feature_storage_without_a_navigator() {
         let result = decode(test_support::document(&[
             ("PSMcluster0", cluster),
             ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", test_support::cluster_table(&[0])),
             ("PSMtypetable", test_support::type_table(&[class], &[])),
         ]));
         assert!(loss_codes(&result).contains(&"feature.navigator-absent".to_owned()));
@@ -501,7 +507,10 @@ fn full_decode_reports_legacy_feature_storage_without_a_navigator() {
 #[test]
 fn full_decode_reports_missing_feature_storage() {
     for (map, types) in [(false, false), (true, false), (false, true)] {
-        let mut streams = vec![("PSMcluster0", vec![0_u8; 40])];
+        let mut streams = vec![
+            ("PSMcluster0", vec![0_u8; 40]),
+            ("PSMclustertable", test_support::cluster_table(&[0])),
+        ];
         if map {
             streams.push(("PSMspacemap/0x00000000", b"nope".to_vec()));
         }
@@ -532,6 +541,7 @@ fn full_decode_reports_an_older_navigator_without_part_objects() {
     let streams = [
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         (
             "PSMtypetable",
             test_support::type_table(&["Feature Navigator View"], &[]),
@@ -568,6 +578,7 @@ fn a_chain_through_a_construction_object_names_its_assumption() {
     let result = decode(document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         (
             "PSMtypetable",
             type_table(&["PartObject", "Construction object"], &[]),
@@ -641,6 +652,7 @@ fn a_pattern_group_without_a_carrier_is_a_folder_and_names_its_assumption() {
         decode(document(&[
             ("PSMcluster0", objects.0),
             ("PSMspacemap/0x00000000", objects.1),
+            ("PSMclustertable", test_support::cluster_table(&[0])),
             (
                 "PSMtypetable",
                 type_table(&["PartObject", "GrouFeatureObject"], &[]),

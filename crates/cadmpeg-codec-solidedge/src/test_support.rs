@@ -585,6 +585,7 @@ pub(crate) fn feature_document_streams(
     let mut streams = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ];
     if features
@@ -878,6 +879,7 @@ fn feature_with_streams(
     let mut all = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
         ("PSMtypetable", type_table(classes, &[])),
     ];
     all.extend(streams.iter().cloned());
@@ -1672,8 +1674,8 @@ pub(crate) use spline_edge::spline_edge_record;
 mod container;
 use container::name;
 pub(crate) use container::{
-    compound, compound_with, property_set, property_set_of_form, with_cluster, RecordValue,
-    ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
+    cluster_table, compound, compound_with, property_set, property_set_of_form, with_cluster,
+    RecordValue, ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
 };
 
 mod navigator;
