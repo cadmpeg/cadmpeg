@@ -2,7 +2,10 @@
 //! The history states that the records of items without a parameter scope
 //! give to the walk.
 
-use super::super::{item_states_assumed, unplaced_items, usable, without_unplaced, ItemTail};
+use super::super::{
+    contest, item_states_assumed, unplaced_items, usable, without_unplaced, ItemTail, Refusal,
+    Unused,
+};
 use super::*;
 
 const TWO: [Stored; 2] = [
@@ -16,11 +19,8 @@ const TWO: [Stored; 2] = [
     },
 ];
 
-fn item(version: u32, associated: bool) -> ItemTail {
-    ItemTail {
-        version,
-        associated,
-    }
+fn item(associated: bool) -> ItemTail {
+    ItemTail { associated }
 }
 
 /// The tail of an item that stores `state` and the no-result flag.
@@ -37,10 +37,11 @@ fn tail(item: Option<ItemTail>, state: Option<i64>, no_result: bool) -> Tail<'st
 #[test]
 fn an_item_record_gives_a_tail_where_its_state_can_be_placed() {
     let histories = histories(&TWO);
-    let given = |tail: &Tail<'static>, role, refused| {
-        usable(Some(tail), role, &histories, refused).is_some()
+    let given = |tail: &Tail<'static>, role, refused: bool| {
+        let refused = refused.then_some(Refusal::Order);
+        usable(Some(tail), role, &histories, refused).is_ok()
     };
-    let own = Some(item(4, false));
+    let own = Some(item(false));
     for role in [Role::Geometry, Role::Assembly, Role::Existence] {
         assert!(given(&tail(own, Some(1), false), role, false));
         assert!(given(&tail(own, Some(2), false), role, false));
@@ -49,12 +50,36 @@ fn an_item_record_gives_a_tail_where_its_state_can_be_placed() {
         assert!(!given(&tail(own, Some(7), false), role, false));
     }
     assert!(given(&tail(own, None, false), Role::Existence, false));
+    assert!(given(&tail(own, None, false), Role::Derive, false));
     assert!(!given(&tail(own, None, false), Role::Assembly, false));
     assert!(!given(&tail(own, None, false), Role::Geometry, false));
     for (state, no_result) in [(None, false), (Some(1), true), (Some(7), false)] {
         assert!(given(&tail(None, state, no_result), Role::Geometry, true));
     }
-    assert!(usable(None, Role::Existence, &histories, false).is_none());
+    assert!(usable(None, Role::Existence, &histories, None).is_err());
+    let why = |associated, state, no_result, refused| {
+        let tail = tail(Some(item(associated)), Some(state), no_result);
+        usable(Some(&tail), Role::Geometry, &histories, refused).err()
+    };
+    let unused = |state, associated, refusal| {
+        Some(Some(Unused {
+            state,
+            associated,
+            refusal,
+        }))
+    };
+    assert_eq!(
+        why(false, 1, true, None),
+        unused(1, false, Refusal::NoResult)
+    );
+    assert_eq!(
+        why(true, 7, false, None),
+        unused(7, true, Refusal::Unstored)
+    );
+    assert_eq!(
+        why(false, 2, false, Some(Refusal::Ambiguous)),
+        unused(2, false, Refusal::Ambiguous)
+    );
 }
 
 #[test]
@@ -68,8 +93,11 @@ fn a_state_of_an_item_record_that_the_walk_does_not_place_is_refused() {
         contested: None,
     };
     assert!(unplaced_items(&entries).is_empty());
-    entries[1].item = Some(item(4, false));
-    assert_eq!(unplaced_items(&entries), BTreeSet::from([1]));
+    entries[1].item = Some(item(false));
+    assert_eq!(
+        unplaced_items(&entries),
+        BTreeMap::from([(1, Refusal::Ambiguous)])
+    );
     entries[1].kind = bound(1, 2, None);
     assert!(unplaced_items(&entries).is_empty());
 }
@@ -128,12 +156,34 @@ fn a_state_of_an_item_record_that_breaks_the_order_of_its_history_is_refused() {
             &[0, 1, 2],
             &[],
         ),
+        // A stored state refuses each state above it of an earlier record.
+        (
+            [
+                bound(0, 4, Some(3)),
+                bound(0, 5, Some(4)),
+                bound(0, 2, Some(1)),
+            ],
+            &[0, 1],
+            &[0, 1],
+        ),
+        // A state that follows the states that are left stays.
+        (
+            [
+                bound(0, 5, Some(4)),
+                bound(0, 2, Some(1)),
+                bound(0, 3, Some(2)),
+            ],
+            &[0, 1, 2],
+            &[0, 1],
+        ),
     ] {
         let (mut entries, _) = walk(&design, kinds.to_vec(), &stored);
         for &at in items {
-            entries[at].item = Some(item(4, false));
+            entries[at].item = Some(item(false));
         }
-        let found = unplaced_items(&entries).into_iter().collect::<Vec<_>>();
+        let found = unplaced_items(&entries);
+        assert!(found.values().all(|refusal| *refusal == Refusal::Order));
+        let found = found.into_keys().collect::<Vec<_>>();
         assert_eq!(found, refused, "{items:?}");
     }
 }
@@ -152,7 +202,7 @@ fn the_entries_are_read_again_without_each_refused_state() {
             .into_iter()
             .enumerate()
             .map(|(at, kind)| {
-                if refused.contains(&at) {
+                if refused.contains_key(&at) {
                     Kind::Tailless
                 } else {
                     kind
@@ -160,16 +210,85 @@ fn the_entries_are_read_again_without_each_refused_state() {
             })
             .collect();
         let (mut entries, _) = walk(&design, kinds, &stored);
-        if !refused.contains(&1) {
-            entries[1].item = Some(item(4, false));
+        if !refused.contains_key(&1) {
+            entries[1].item = Some(item(false));
         }
         Ok((entries, reads.len()))
     })
     .unwrap();
     assert_eq!(last, 2);
-    assert_eq!(reads, [BTreeSet::new(), BTreeSet::from([1])]);
+    assert_eq!(
+        reads,
+        [BTreeMap::new(), BTreeMap::from([(1, Refusal::Order)])]
+    );
     assert_eq!(entries[0].kind, bound(0, 2, None));
     assert_eq!(entries[1].kind, Kind::Tailless);
+}
+
+#[test]
+fn no_item_record_gives_a_state_where_the_second_reading_has_one_out_of_order() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[1, 2, 3, 4],
+    }];
+    let mut reads = Vec::new();
+    let (entries, ()) = without_unplaced(|refused| {
+        reads.push(refused.clone());
+        // Without the state of `a`, the item `c` has another binding.
+        let last = if refused.contains_key(&0) { 1 } else { 4 };
+        let kinds = [
+            bound(0, 3, None),
+            bound(0, 2, None),
+            bound(0, last, Some(last)),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, kind)| {
+            if refused.contains_key(&at) {
+                Kind::Tailless
+            } else {
+                kind
+            }
+        })
+        .collect();
+        let (mut entries, _) = walk(&design, kinds, &stored);
+        for at in [0, 2] {
+            if !refused.contains_key(&at) {
+                entries[at].item = Some(item(false));
+            }
+        }
+        Ok((entries, ()))
+    })
+    .unwrap();
+    assert_eq!(reads.len(), 3);
+    assert_eq!(reads[1], BTreeMap::from([(0, Refusal::Order)]));
+    assert_eq!(
+        reads[2],
+        BTreeMap::from([(0, Refusal::Order), (2, Refusal::Unsettled)])
+    );
+    assert_eq!(entries[1].kind, bound(0, 2, None));
+}
+
+#[test]
+fn the_state_of_an_item_record_releases_no_binding_of_a_parameter_scope() {
+    let design = design(&["a", "b"], "b", Vec::new());
+    let histories = histories(&TWO);
+    let kinds = vec![bound(0, 2, Some(1)), bound(0, 2, Some(1))];
+    for (records, released) in [(&[][..], [true, true]), (&[1], [false, false])] {
+        let (mut entries, _) = walk(&design, kinds.clone(), &TWO);
+        for entry in &mut entries {
+            entry.kind = bound(0, 2, Some(1));
+        }
+        for &at in records {
+            entries[at].item = Some(item(true));
+        }
+        contest(&mut entries, &histories);
+        let found = [0, 1].map(|at| matches!(entries[at].kind, Kind::Ambiguous { .. }));
+        assert_eq!(found, released);
+        let refused = unplaced_items(&entries).into_keys().collect::<Vec<_>>();
+        assert_eq!(refused, records);
+    }
 }
 
 #[test]
@@ -177,28 +296,43 @@ fn a_stored_state_that_the_walk_does_not_use_charges_a_loss() {
     let design = design(&["a", "b"], "b", Vec::new());
     let (mut entries, _) = walk(&design, vec![bound(0, 1, None), Kind::Tailless], &TWO[..1]);
     assert!(item_states_assumed(&design.scope.definition, &entries).is_empty());
-    entries[1].unused = Some(9);
-    let [loss] = &item_states_assumed(&design.scope.definition, &entries)[..] else {
-        panic!("one loss")
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateInferred.kind());
-    assert!(
-        loss.message.contains("gives the history state 9") && loss.message.contains("DR-4533"),
-        "{loss:?}"
-    );
+    for (associated, refusal, text) in [
+        (false, Refusal::NoResult, "flagged as no current result"),
+        (false, Refusal::Unstored, "which no history stores"),
+        (false, Refusal::Ambiguous, "which several histories store"),
+        (false, Refusal::Order, "out of the order"),
+        (true, Refusal::Unsettled, "is not settled"),
+    ] {
+        entries[1].unused = Some(Unused {
+            state: 9,
+            associated,
+            refusal,
+        });
+        let [loss] = &item_states_assumed(&design.scope.definition, &entries)[..] else {
+            panic!("one loss")
+        };
+        assert_eq!(loss.code, F3dLossCode::HistoryStateInferred.kind());
+        assert!(
+            loss.message.contains("gives the history state 9") && loss.message.contains("DR-4533"),
+            "{loss:?}"
+        );
+        assert!(loss.message.contains(text), "{loss:?}");
+        assert_eq!(loss.message.contains("the one scope"), associated);
+    }
 }
 
 #[test]
 fn an_assumed_state_of_an_item_record_charges_a_loss() {
     let design = design(&["a", "b"], "b", Vec::new());
-    let messages = |at: usize, item: ItemTail| {
+    let messages = |associated, derives, moves| {
         let (mut entries, _) = walk(
             &design,
             vec![bound(0, 1, None), bound(0, 2, Some(1))],
             &TWO[..1],
         );
-        assert_eq!([entries[0].current, entries[1].current], [false, true]);
-        entries[at].item = Some(item);
+        entries[0].item = Some(item(associated));
+        entries[0].derives = derives;
+        entries[0].moves = moves;
         let losses = item_states_assumed(&design.scope.definition, &entries);
         assert!(losses
             .iter()
@@ -208,20 +342,17 @@ fn an_assumed_state_of_an_item_record_charges_a_loss() {
             .map(|loss| loss.message)
             .collect::<Vec<_>>()
     };
-    assert!(messages(0, item(4, false)).is_empty());
-    assert_eq!(messages(1, item(3, false)).len(), 1);
-    let [layout] = <[String; 1]>::try_from(messages(0, item(3, false))).unwrap();
-    assert!(layout.contains("of version 3, is assumed"), "{layout}");
-    assert!(!layout.contains("the one scope"), "{layout}");
-    let [owner] = <[String; 1]>::try_from(messages(0, item(4, true))).unwrap();
+    assert!(messages(false, false, Moves::No).is_empty());
+    assert!(messages(false, false, Moves::Holds).is_empty());
+    assert!(messages(false, true, Moves::No).is_empty());
+    let [owner] = <[String; 1]>::try_from(messages(true, false, Moves::No)).unwrap();
     assert!(
         owner.contains("the one scope with a history state"),
         "{owner}"
     );
-    assert!(!owner.contains("version"), "{owner}");
-    let [both] = <[String; 1]>::try_from(messages(0, item(1, true))).unwrap();
+    let [derive] = <[String; 1]>::try_from(messages(false, true, Moves::Holds)).unwrap();
     assert!(
-        both.contains("of version 1, is assumed") && both.contains("the one scope"),
-        "{both}"
+        derive.contains("assumed to change no history") && derive.contains("DR-4533"),
+        "{derive}"
     );
 }

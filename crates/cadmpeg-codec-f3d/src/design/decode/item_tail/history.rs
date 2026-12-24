@@ -2,11 +2,13 @@
 //! The members of the feature scope base block before the state bytes of its
 //! item tail (`f3d.md` §3.1, "Feature scope base block").
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
+use crate::loss::F3dLossCode;
 use crate::records::entity_header::{
     DesignTimelineItemHistory, SegmentTypeData, DESIGN_MODULE_FUSION,
 };
@@ -55,20 +57,75 @@ impl ScopeBlocks {
         item: u64,
         head: &[u8],
         previous_state: Option<u32>,
+        assumed: &mut AssumedBlocks,
     ) -> Option<DesignTimelineItemHistory> {
         let (scope_base_version, key_zeros) =
             self.layout.filter(|_| self.records.contains(&item))?;
-        let (state, associated) = read(head, key_zeros)?;
+        let block = read(head, key_zeros)?;
+        if scope_base_version != 4 {
+            let items = assumed.versions.entry(scope_base_version).or_default();
+            items.push(item);
+        }
+        if block.other_references {
+            assumed.references.push(item);
+        }
         let mut named = HashSet::from([item]);
         Some(DesignTimelineItemHistory {
             scope_base_version,
-            state,
-            associated_scopes: associated
+            state: block.state,
+            associated_scopes: block
+                .associated
                 .into_iter()
                 .filter(|record| self.records.contains(record) && named.insert(*record))
                 .collect(),
             previous_state,
         })
+    }
+}
+
+/// The items of one timeline whose blocks the decoder reads on an assumption
+/// (DR-4533).
+#[derive(Default)]
+pub(super) struct AssumedBlocks {
+    /// By a version of the scope base type other than 4.
+    versions: BTreeMap<u32, Vec<u64>>,
+    /// The items whose reference lists hold a null reference or a reference
+    /// with a type GUID.
+    references: Vec<u64>,
+}
+
+impl AssumedBlocks {
+    pub(super) fn losses(self, stream: &str) -> Vec<LossNote> {
+        let blocks = |items: &[u64]| {
+            let items = items.iter().map(u64::to_string).collect::<Vec<_>>();
+            format!(
+                "the feature scope base blocks of timeline items {} of {stream}",
+                items.join(", ")
+            )
+        };
+        let layouts = self.versions.iter().map(|(version, items)| {
+            let layout = if *version == 1 {
+                "the layout of version 4 with one zero byte after the occurrence key"
+            } else {
+                "the layout of version 4"
+            };
+            format!(
+                "{}, of version {version} of the base type, are assumed to have {layout}",
+                blocks(items)
+            )
+        });
+        let references = (!self.references.is_empty()).then(|| {
+            format!(
+                "the null references and the references with a type GUID in {} are assumed to have the forms that they have in the other reference lists of the Design segment",
+                blocks(&self.references)
+            )
+        });
+        layouts
+            .chain(references)
+            .map(|text| {
+                F3dLossCode::HistoryStateInferred.note(format!("{text} (open item DR-4533)."))
+            })
+            .collect()
     }
 }
 
@@ -95,16 +152,30 @@ fn scope_records(types: &[SegmentTypeData]) -> HashSet<u64> {
     records
 }
 
-/// The current history state and the associated references of the one block
-/// whose members before the state bytes end `head`.
-fn read(head: &[u8], key_zeros: usize) -> Option<(Option<u32>, Vec<u64>)> {
+/// The members of one block that the decoder keeps.
+#[derive(Debug, PartialEq, Eq)]
+struct Block {
+    /// The current history state.
+    state: Option<u32>,
+    /// The targets of the associated references.
+    associated: Vec<u64>,
+    /// A reference list holds a null reference or one with a type GUID.
+    other_references: bool,
+}
+
+/// The one block whose members before the state bytes end `head`.
+fn read(head: &[u8], key_zeros: usize) -> Option<Block> {
     let length = u32::try_from(KEY_UNITS).ok()?.to_le_bytes();
     sole(memchr::memmem::find_iter(head, &length).filter_map(|at| read_at(head, at, key_zeros)))
 }
 
-/// The members of the block whose occurrence key is at `at`.
-fn read_at(bytes: &[u8], at: usize, key_zeros: usize) -> Option<(Option<u32>, Vec<u64>)> {
-    let mut cursor = Cursor { bytes, at };
+/// The block whose occurrence key is at `at`.
+fn read_at(bytes: &[u8], at: usize, key_zeros: usize) -> Option<Block> {
+    let mut cursor = Cursor {
+        bytes,
+        at,
+        other_references: false,
+    };
     if !cadmpeg_core::text::is_guid_hyphenated(&cursor.text(KEY_UNITS..=KEY_UNITS)?) {
         return None;
     }
@@ -118,12 +189,17 @@ fn read_at(bytes: &[u8], at: usize, key_zeros: usize) -> Option<(Option<u32>, Ve
     cursor.zeros(4)?;
     cursor.text(0..=TEXT_UNITS)?;
     let associated = cursor.references()?;
-    (cursor.at == bytes.len()).then_some(((state != u32::MAX).then_some(state), associated))
+    (cursor.at == bytes.len()).then_some(Block {
+        state: (state != u32::MAX).then_some(state),
+        associated,
+        other_references: cursor.other_references,
+    })
 }
 
 struct Cursor<'a> {
     bytes: &'a [u8],
     at: usize,
+    other_references: bool,
 }
 
 impl<'a> Cursor<'a> {
@@ -157,8 +233,14 @@ impl<'a> Cursor<'a> {
         let mut targets = Vec::new();
         for _ in 0..self.word()? {
             match take_reference(self.bytes, &mut self.at)? {
-                Reference::Null => {}
-                Reference::Local { target, .. } if target != 0 => targets.push(target),
+                Reference::Null => self.other_references = true,
+                Reference::Local {
+                    target,
+                    inline_type_guid,
+                } if target != 0 => {
+                    self.other_references |= inline_type_guid.is_some();
+                    targets.push(target);
+                }
                 _ => return None,
             }
         }

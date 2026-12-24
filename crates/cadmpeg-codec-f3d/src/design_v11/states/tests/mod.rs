@@ -519,6 +519,7 @@ fn walk_deleting<'d>(
                 creates: creates(&design.ir, feature, None, &mut placed),
                 item: None,
                 unused: None,
+                derives: false,
             }
         })
         .collect::<Vec<_>>();
@@ -1495,9 +1496,14 @@ fn a_grounding_and_a_rigid_group_change_no_state() {
     assert_eq!(frame.settled(Some(true)), Role::Geometry);
     for kind in ["RemoveInstance", "ExternalDerived"] {
         let existence = role(&native(kind));
-        assert_eq!(existence.settled(None), Role::Existence, "{kind}");
+        let stays = if kind == "ExternalDerived" {
+            Role::Derive
+        } else {
+            Role::Existence
+        };
+        assert_eq!(existence.settled(None), stays, "{kind}");
         assert_eq!(existence.settled(Some(false)), Role::Assembly, "{kind}");
-        assert_eq!(existence.settled(Some(true)), Role::Existence, "{kind}");
+        assert_eq!(existence.settled(Some(true)), stays, "{kind}");
         for kind in [Kind::Tailless, bound(0, 1, None)] {
             assert_eq!(Moves::of(existence, &kind, true), Moves::Yes);
         }

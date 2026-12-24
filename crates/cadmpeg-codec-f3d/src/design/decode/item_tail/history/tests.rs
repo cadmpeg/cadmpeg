@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{COMPANION_TYPE_GUID, RESULTS_TYPE_GUID, TIMESTAMPS_TYPE_GUID};
-use super::{read, scope_records, ScopeBlocks};
+use super::{read, scope_records, AssumedBlocks, Block, ScopeBlocks};
 use crate::design::decode::meta::decode_feature_timelines;
 use crate::design::test_support::design_type;
 use crate::records::entity_header::DesignTimelineItemHistory;
@@ -124,7 +124,12 @@ fn a_block_states_its_current_state_and_its_associated_references() {
         let associated = associated.collect::<Vec<_>>();
         for zeros in [1, 3] {
             let bytes = case.bytes(zeros);
-            assert_eq!(read(&bytes, zeros), Some((Some(5), associated.clone())));
+            let block = Block {
+                state: Some(5),
+                associated: associated.clone(),
+                other_references: case.typed || case.associated.contains(&None),
+            };
+            assert_eq!(read(&bytes, zeros), Some(block));
             assert_eq!(read(&bytes, 4 - zeros), None);
         }
     }
@@ -132,7 +137,8 @@ fn a_block_states_its_current_state_and_its_associated_references() {
         state: u32::MAX,
         ..PLAIN
     };
-    assert_eq!(read(&null.bytes(3), 3), Some((None, Vec::new())));
+    let block = read(&null.bytes(3), 3).unwrap();
+    assert_eq!((block.state, block.associated), (None, Vec::new()));
 }
 
 #[test]
@@ -207,6 +213,50 @@ fn scope_records_are_the_records_of_the_types_that_reach_the_scope_base() {
         scope_records(&cycle),
         std::collections::HashSet::from([6, 7])
     );
+}
+
+#[test]
+fn each_assumed_form_of_a_block_charges_a_loss() {
+    let stored = |other: bool| Stored {
+        associated: if other { &[None] } else { &[] },
+        ..PLAIN
+    };
+    for (version, zeros, layout) in [
+        (1, 1, Some("with one zero byte after the occurrence key")),
+        (3, 3, Some("assumed to have the layout of version 4 (")),
+        (4, 3, None),
+    ] {
+        for other in [false, true] {
+            let blocks = ScopeBlocks::new(&[
+                design_type(SCOPE, None, version, "Fusion", vec![]),
+                design_type(CLASS, Some(SCOPE), 3, "Fusion", vec![7]),
+            ]);
+            let mut assumed = AssumedBlocks::default();
+            let head = stored(other).bytes(zeros);
+            assert!(blocks.history(7, &head, None, &mut assumed).is_some());
+            assert!(blocks.history(8, &head, None, &mut assumed).is_none());
+            let losses = assumed.losses("Design/BulkStream.dat");
+            assert_eq!(
+                losses.len(),
+                usize::from(layout.is_some()) + usize::from(other)
+            );
+            for loss in &losses {
+                assert_eq!(
+                    loss.code,
+                    crate::loss::F3dLossCode::HistoryStateInferred.kind()
+                );
+                assert!(loss.message.contains("timeline items 7 of"), "{loss:?}");
+                assert!(loss.message.contains("DR-4533"), "{loss:?}");
+            }
+            if let Some(layout) = layout {
+                assert!(losses[0].message.contains(layout), "{losses:?}");
+            }
+            if other {
+                let last = losses.last().unwrap();
+                assert!(last.message.starts_with("the null references"), "{last:?}");
+            }
+        }
+    }
 }
 
 #[test]

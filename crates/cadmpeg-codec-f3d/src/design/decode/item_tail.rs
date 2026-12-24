@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bytes::{take_reference, Reference};
 use crate::metastream::{primary_record_frames, MetaStream};
@@ -89,9 +90,14 @@ impl<'a> ItemTails<'a> {
     }
 
     /// The stored state of each item of `timeline` whose record ends with an
-    /// item tail, in item order.
-    pub(super) fn of(&self, timeline: &DesignFeatureTimeline) -> Vec<DesignTimelineItemTail> {
-        timeline
+    /// item tail, in item order, and what the decoder assumes of them.
+    pub(super) fn of(
+        &self,
+        timeline: &DesignFeatureTimeline,
+        stream: &str,
+    ) -> (Vec<DesignTimelineItemTail>, Vec<LossNote>) {
+        let mut assumed = history::AssumedBlocks::default();
+        let tails = timeline
             .frame()
             .items()
             .iter()
@@ -101,12 +107,14 @@ impl<'a> ItemTails<'a> {
                 Some(DesignTimelineItemTail {
                     record_index: item.value,
                     history: self.bytes.get(start..tail.state).and_then(|head| {
-                        self.blocks.history(item.value, head, tail.previous_state)
+                        self.blocks
+                            .history(item.value, head, tail.previous_state, &mut assumed)
                     }),
                     flags: tail.flags,
                 })
             })
-            .collect()
+            .collect();
+        (tails, assumed.losses(stream))
     }
 
     /// The only tail form that fits the end of the record. A

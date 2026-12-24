@@ -1675,7 +1675,8 @@ pub(crate) fn decode_feature_timelines(
                     ));
                 }
 
-                let stated = tails.of(&timeline);
+                let (stated, assumed) = tails.of(&timeline, bulk_name);
+                pending_losses.extend(assumed);
                 out.push(
                     timeline
                         .with_item_tails(stated)

@@ -54,7 +54,7 @@ fn item_tail(
     let read = |tails: crate::design_v11::states::Tails<'_>| {
         let tail = tails.get(&(STREAM, ITEM))?;
         if let Some(item) = tail.item {
-            assert_eq!((item.version, item.associated), (3, tail.history.is_some()));
+            assert_eq!(item.associated, tail.history.is_some());
         }
         Some((tail.state, tail.previous, tail.history.map(str::to_owned)))
     };

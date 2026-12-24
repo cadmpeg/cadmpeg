@@ -1253,10 +1253,7 @@ fn add_item_tails<'a>(
                 flags: Some(item.flags),
                 history: None,
                 linked: &[],
-                item: Some(states::ItemTail {
-                    version: history.scope_base_version,
-                    associated: false,
-                }),
+                item: Some(states::ItemTail { associated: false }),
             };
             let owned = history
                 .associated_scopes
@@ -1282,10 +1279,7 @@ fn add_item_tails<'a>(
             let tail = match (stated.next(), stated.next()) {
                 (None, _) => own,
                 (Some(owned), None) => states::Tail {
-                    item: own.item.map(|item| states::ItemTail {
-                        associated: true,
-                        ..item
-                    }),
+                    item: Some(states::ItemTail { associated: true }),
                     ..owned
                 },
                 (Some(_), Some(_)) => continue,

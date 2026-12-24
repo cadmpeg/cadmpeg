@@ -125,6 +125,15 @@ fn a_removal_or_an_external_derive_with_a_null_state_holds_every_history() {
         let record = item(kind, associated);
         let [unread, held] = state_losses(class, &record);
         assert_eq!((unread.len(), held.len()), (0, 1), "{kind}: {unread:?}");
+        let [inferred] = losses_of(4, (class, &record), [F3dLossCode::HistoryStateInferred]);
+        let derives = inferred
+            .iter()
+            .filter(|message| message.contains("is assumed to change no history"));
+        assert_eq!(
+            derives.count(),
+            usize::from(kind == "ExternalDerived"),
+            "{inferred:?}"
+        );
         let mut longer = record;
         longer.push(0);
         assert_unread(&state_losses(class, &longer));
@@ -158,7 +167,7 @@ fn a_block_of_an_earlier_version_names_the_assumed_layout() {
         assert_eq!(held.len(), 1, "{version}");
         let named = inferred
             .iter()
-            .filter(|message| message.contains("of version 3, is assumed"));
+            .filter(|message| message.contains("of version 3 of the base type"));
         assert_eq!(named.count(), usize::from(assumed), "{inferred:?}");
     }
 }
