@@ -74,21 +74,14 @@ pub(super) fn validate_edge_operands<'a>(
         let recipe_tags =
             ctx.recipe_tags
                 .answering(&operand.id, &expected_references, design_reference);
-        let expected_faces = match design_reference {
-            Some(design_reference) => {
-                design::decode::operands::operand_candidates::edge_operand_candidate_faces(
-                    design_reference,
-                    recipe_tags,
-                    Some(&operand.id),
-                )
-            }
-            None => Vec::new(),
-        };
         if !historical_candidates_retained {
             for reference in &mut expected_references {
                 recipe_tags.bind_answer(reference, &operand.id);
             }
         }
+        let expected_faces = design_reference.map_or_else(Vec::new, |design_reference| {
+            recipe_tags.recipe_faces(design_reference, &expected_references, &operand.id)
+        });
         let expected_surface_patch_recipe_structure = scope
             .filter(|scope| {
                 scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch

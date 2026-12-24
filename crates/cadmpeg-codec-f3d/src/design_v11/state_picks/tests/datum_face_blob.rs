@@ -21,6 +21,16 @@ fn resolved(candidates: &[&str]) -> Option<Vec<EntityRef>> {
 /// `feature.datum-element-unresolved`. Each entry of `operands` gives the
 /// candidate faces of one face operand, and all operands have one record.
 fn bound(operands: &[&[&str]], held: &[&str]) -> (Option<Vec<EntityRef>>, Vec<String>) {
+    bound_with_past(operands, &[], held)
+}
+
+/// `bound`, where each operand also has the candidate faces `past` of bodies
+/// outside the current model.
+fn bound_with_past(
+    operands: &[&[&str]],
+    past: &[&str],
+    held: &[&str],
+) -> (Option<Vec<EntityRef>>, Vec<String>) {
     let base = feature(
         "f3d:model:feature#base",
         None,
@@ -52,10 +62,13 @@ fn bound(operands: &[&[&str]], held: &[&str]) -> (Option<Vec<EntityRef>>, Vec<St
     for candidates in operands {
         let mut operand = face_operand(101, 0, Vec::new());
         operand.recipe_program = vec![0, -1];
-        operand.candidate_faces = candidates
-            .iter()
-            .map(|face| FaceId::mint((*face).to_owned()).unwrap())
-            .collect();
+        let faces = |ids: &[&str]| {
+            ids.iter()
+                .map(|face| FaceId::mint((*face).to_owned()).unwrap())
+                .collect::<Vec<_>>()
+        };
+        operand.candidate_faces = faces(candidates);
+        operand.past_candidate_faces = faces(past);
         records.design_face_operands.push(operand);
     }
     let mut losses = Vec::new();
@@ -131,4 +144,19 @@ fn the_reason_of_an_unresolved_datum_counts_the_faces_of_its_blob() {
         message.contains("face slot 7 matches 0 faces of the input state"),
         "{message}"
     );
+}
+
+#[test]
+fn the_input_state_decides_between_the_current_and_the_past_face_of_a_datum() {
+    const COPY: &str = "f3d:brep/c.smbh/brep:entity#9";
+    let face = |id: &str| Some(vec![EntityRef::Face(FaceId::mint(id).unwrap())]);
+    let pick = |held: &[&str]| bound_with_past(&[&[COPY]], &[FIRST], held);
+    // Slot 7 of the other blob is no candidate.
+    assert_eq!(pick(&[FIRST, SECOND]), (face(FIRST), Vec::new()));
+    assert_eq!(pick(&[COPY, SECOND]), (face(COPY), Vec::new()));
+    for held in [&[FIRST, COPY][..], &[SECOND]] {
+        let (resolved, unresolved) = pick(held);
+        assert_eq!(resolved, None, "{held:?}");
+        assert_eq!(unresolved.len(), 1, "{held:?}");
+    }
 }

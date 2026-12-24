@@ -15038,7 +15038,7 @@ anchor = "transmit index is u16 BE at body +4"
 
 [[record]]
 name = "mfc_new_class_header"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/metadata/part.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/declaration.rs"
 kind = "byte"
 section = "8"
 anchor = "An MFC new-class declaration starts with"
@@ -18524,36 +18524,6 @@ offset = 2
 type = "f64[6]"
 source = "spec"
 anchor = "six little-endian f64 face offsets"
-
-[[record]]
-name = "cam_class_declaration"
-kind = "byte"
-section = "13"
-anchor = "6-byte declaration prefix"
-size = 6
-endianness = "little"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
-
-[[record.field]]
-name = "tag"
-offset = 0
-type = "u16"
-source = "spec"
-anchor = "6-byte declaration prefix"
-
-[[record.field]]
-name = "schema"
-offset = 2
-type = "u16"
-source = "spec"
-anchor = "6-byte declaration prefix"
-
-[[record.field]]
-name = "name_length"
-offset = 4
-type = "u16"
-source = "spec"
-anchor = "6-byte declaration prefix"
 
 [[record]]
 name = "cam_tool_crib_prefix"

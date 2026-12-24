@@ -6,6 +6,7 @@ use cadmpeg_core::container::ContainerRole;
 
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
+use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::design::RECIPES;
 use crate::ids::native_stream;
@@ -110,6 +111,7 @@ pub(crate) fn decode_body_bounds(
     given_up: &mut Vec<super::record::GivenUpFrame>,
 ) -> Result<Vec<DesignBodyBounds>, CodecError> {
     let mut out = Vec::new();
+    let offsets = EntityOffsets::of(entities);
     for entity in entities
         .iter()
         .filter(|entity| entity.module() == Some(DESIGN_MODULE_BODY))
@@ -125,14 +127,9 @@ pub(crate) fn decode_body_bounds(
         let Some(start) = usize::try_from(entity.byte_offset).ok() else {
             continue;
         };
-        let end = entities
-            .iter()
-            .filter(|candidate| {
-                native_stream(&candidate.id) == Some(stream)
-                    && candidate.byte_offset > entity.byte_offset
-            })
-            .filter_map(|candidate| usize::try_from(candidate.byte_offset).ok())
-            .min()
+        let end = offsets
+            .next_after(stream, entity.byte_offset)
+            .and_then(|offset| usize::try_from(offset).ok())
             .unwrap_or(bytes.len());
         let Ok(record_index) = u32::try_from(entity.entity_id.suffix()) else {
             continue;

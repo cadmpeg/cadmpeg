@@ -18,10 +18,7 @@ fn listed_point_follows(r: &mut Reader<'_>) -> Res<bool> {
     if r.eq(r.p + RECORD_OBJECT_AT, &[0, 0]) {
         return Ok(false);
     }
-    let snapshot = r.snapshot();
-    let found = point_mask_after_head(r);
-    r.restore(snapshot);
-    found
+    r.look_ahead(point_mask_after_head)
 }
 
 /// Skips the gap between two counted records that holds a u32 other than zero: eight zero
@@ -2375,26 +2372,19 @@ fn slot_map_follows(reader: &Reader<'_>) -> bool {
 /// position does not read as the tail.
 fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
     if !block_map_follows(reader)? {
-        let saved = reader.snapshot();
-        let with_pointer = (|| -> Res<V> {
+        let with_pointer = reader.attempt(|reader| {
             reader.ptr(None)?;
             sktail(reader)
-        })();
-        match with_pointer {
+        })?;
+        let first = match with_pointer {
             Ok(kind) => return Ok(kind),
-            Err(Stop::Refused(limit)) => return Err(Stop::Refused(limit)),
-            Err(first) => {
-                reader.restore(saved);
-                if let Ok(kind) = sktail(reader) {
-                    reader.layout_assumptions.push(
-                        "sketch tail: assume the slot map follows the null region-list pointer"
-                            .to_owned(),
-                    );
-                    return Ok(kind);
-                }
-                return Err(first);
-            }
-        }
+            Err(first) => first,
+        };
+        let kind = sktail(reader).map_err(|_| first)?;
+        reader.layout_assumptions.push(
+            "sketch tail: assume the slot map follows the null region-list pointer".to_owned(),
+        );
+        return Ok(kind);
     }
     sktail(reader)
 }
@@ -4065,7 +4055,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         }) {
             // Words, the handle block, the line's range and geometry and its direction block.
             let words = reader.slice(at, run.max(at) - at).to_vec();
-            let snapshot = reader.snapshot();
+            let from = reader.p;
             reader.p = run + PLANE_LINE_HANDLE;
             let range = f64s(reader, 2)?;
             let geometry = f64s(reader, 6)?;
@@ -4086,7 +4076,12 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     ]));
                 }
             }
-            match line_direction(reader) {
+            let direction = if entity_line {
+                reader.attempt(line_direction)?
+            } else {
+                Ok(line_direction(reader)?)
+            };
+            match direction {
                 Ok(direction) => {
                     return Ok(V::map([
                         ("entry", V::from(entry)),
@@ -4097,8 +4092,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     ]));
                 }
                 // A sketch entity's line can have another tail; its other forms follow.
-                Err(_) if entity_line => reader.restore(snapshot),
-                Err(error) => return Err(error),
+                Err(_) => reader.p = from,
             }
         }
     }

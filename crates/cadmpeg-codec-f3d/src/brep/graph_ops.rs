@@ -170,7 +170,8 @@ impl Brep {
 
     /// Adds each tag group of `past` with those of its Design references whose
     /// names no face or edge of the current bodies carries. A name is a token
-    /// with its integer and a Design reference.
+    /// with its integer and a Design reference. Each face group that loses a
+    /// reference stays whole in `replaced_subentity_tags`.
     pub(crate) fn add_past_tags(&mut self, mut past: Vec<PersistentSubentityTag>) {
         let held = self
             .persistent_subentity_tags
@@ -180,14 +181,28 @@ impl Brep {
                 references.map(move |reference| tag_name(tag, *reference))
             })
             .collect::<HashSet<_>>();
+        let is_held =
+            |tag: &PersistentSubentityTag, reference| held.contains(&tag_name(tag, reference));
+        let replaced = past
+            .iter()
+            .filter(|tag| {
+                matches!(tag.target, AttributeTarget::Face(_))
+                    && tag
+                        .design_references
+                        .iter()
+                        .any(|reference| is_held(tag, *reference))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         past.retain_mut(|tag| {
             let mut references = std::mem::take(&mut tag.design_references);
-            references.retain(|reference| !held.contains(&tag_name(tag, *reference)));
+            references.retain(|reference| !is_held(tag, *reference));
             tag.design_references = references;
             !tag.design_references.is_empty()
         });
         drop(held);
         self.persistent_subentity_tags.append(&mut past);
+        self.replaced_subentity_tags.extend(replaced);
     }
 
     /// Remove the sketch-region bodies of a blob that stores no body key, when

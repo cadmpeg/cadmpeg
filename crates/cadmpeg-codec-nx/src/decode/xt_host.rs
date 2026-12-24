@@ -11,6 +11,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::geometry::carrier_use::drop_unused_carriers;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
@@ -21,7 +22,6 @@ use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles, XtScopeRole,
 };
-use cadmpeg_parasolid::xt::project::prune_unreferenced_carriers;
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
@@ -348,7 +348,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError> {
         if std::mem::take(&mut self.carriers_unpruned) {
-            prune_unreferenced_carriers(ctx, ir, unknowns)?;
+            drop_unused_carriers(ctx, ir, unknowns, |_| true)?;
         }
         let Some(model) = self.native_model.as_ref() else {
             return Err(CodecError::malformed("NX native model is not extracted"));

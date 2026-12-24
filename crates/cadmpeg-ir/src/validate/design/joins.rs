@@ -11,8 +11,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::design::feature::{boolean_field, BooleanField, FeatureOperation};
-use crate::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
+use crate::design::feature::{BooleanField, FeatureOperation};
+use crate::design::options::{BodyForm, Boolean, BooleanOp};
 use crate::design::selection::Anchor;
 use crate::report::check::Finding;
 use crate::topology::{Body, BodyKind};
@@ -57,7 +57,7 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
             };
             let operation = &definition.operation;
             let joins = matches!(
-                boolean_field(operation),
+                operation.boolean(),
                 BooleanField::Stated(Boolean::Apply {
                     op: BooleanOp::Join,
                     ..
@@ -174,21 +174,12 @@ fn holds_emptied_body<'a>(
 /// swept, primitive, or implicit solid, a rib, a thickening, or a boundary
 /// fill.
 fn builds_solid(operation: &FeatureOperation) -> bool {
-    let solid =
-        |output: &SolidOutput| matches!(output.body, Some(BodyForm::Solid | BodyForm::Thin(_)));
-    match operation {
-        FeatureOperation::Extrude(op) => solid(&op.output),
-        FeatureOperation::Revolve(op) => solid(&op.output),
-        FeatureOperation::Sweep(op) => solid(&op.output),
-        FeatureOperation::HelicalSweep(op) => solid(&op.output),
-        FeatureOperation::Primitive(op) => solid(&op.output),
-        FeatureOperation::Loft(op) => solid(&op.output),
-        FeatureOperation::ImplicitSweep(op) => solid(&op.output),
-        FeatureOperation::Rib(_)
-        | FeatureOperation::Thicken(_)
-        | FeatureOperation::BoundaryFill(_) => true,
-        _ => false,
-    }
+    matches!(
+        operation,
+        FeatureOperation::Rib(_) | FeatureOperation::Thicken(_) | FeatureOperation::BoundaryFill(_)
+    ) || operation
+        .solid_output()
+        .is_some_and(|output| matches!(output.body, Some(BodyForm::Solid | BodyForm::Thin(_))))
 }
 
 #[cfg(test)]
