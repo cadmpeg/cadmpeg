@@ -462,12 +462,14 @@ Built on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(40, 40) mm`, patter
 
 ### Path patterns
 
-Built through the Fusion API in Fusion `2706.1.17`. An `80 × 80 × 5 mm` plate has a `4 mm` hole cut at `(10, 10) mm`. A second Sketch on the top face holds a line from `(10, 10)` to `(40, 10) mm` and an arc from the end of the line to `(60, 30) mm`. The hole is patterned along these curves with `Compute Adjust`.
+Built through the Fusion API in Fusion `2706.1.17`. An `80 × 80 × 5 mm` plate has a `4 mm` hole cut at `(10, 10) mm`. A second Sketch on the top face holds a line from `(10, 10)` to `(40, 10) mm` and an arc from the end of the line to `(60, 30) mm`. The hole is patterned along these curves with `Compute Adjust`. The patterns of the `path_pattern_start_*` files are made in the Fusion UI.
 
 | File | Pattern | Volume (mm³) | Faces |
 | --- | --- | ---: | ---: |
 | `path_pattern_oriented.f3d` | Quantity `4` at `15 mm` along the line and the arc, oriented along the path | `31748.67` | 10 |
 | `path_pattern_symmetric.f3d` | Quantity `3` at `10 mm` along the line, `Symmetric`, start point `0.5` | `31811.50` | 9 |
+| `path_pattern_start_extent.f3d` | Quantity `5` over an extent of `60 mm` along the line, start point `0.25` | `31685.84` | 11 |
+| `path_pattern_start_chain.f3d` | Quantity `5` at `26 mm` along the line and the arc, start point `0.25` | `31685.84` | 11 |
 
 ### Circular patterns
 

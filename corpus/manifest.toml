@@ -1226,6 +1226,30 @@ sha256 = "b2deec637d473ddaf6b620316d26799a59d5042f91c54e4d684e3ef6cbbc8cd0"
 notes = "CC0 Fusion API save. Symmetric path pattern of a hole along a line: quantity 3, spacing 10 mm, start point 0.5, Compute Adjust."
 
 [[file]]
+filename = "f3d/path_pattern_start_extent.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "6a973f9e66ac4da6d1fb84ab74639a7f6240fb8fc0cac13b22753f1cdac22c73"
+notes = "CC0 Fusion save, built through the API with the pattern made in the Fusion UI. Path pattern of a hole: quantity 5, extent 60 mm, start point 0.25 along a line, Compute Adjust."
+
+[[file]]
+filename = "f3d/path_pattern_start_chain.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "ca64c64944d8904ed0bca702682cf6a35a6e784adb088dbe061844689197f8f5"
+notes = "CC0 Fusion save, built through the API with the pattern made in the Fusion UI. Path pattern of a hole: quantity 5, spacing 26 mm, start point 0.25 along a line and an arc, Compute Adjust."
+
+[[file]]
 filename = "f3d/contour_flange_negative.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

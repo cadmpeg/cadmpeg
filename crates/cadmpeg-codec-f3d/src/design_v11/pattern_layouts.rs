@@ -489,23 +489,118 @@ fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
     .then(|| source.read.feature(seed))?
 }
 
-/// The length of the one line of a planar sketch that `path` picks.
-fn picked_line_length(path: &PathRef, read: &read::Read<'_>) -> Option<f64> {
+/// The lines and circular arcs of one planar sketch that a path picks.
+struct PickedPath {
+    length: f64,
+    /// The path is one line.
+    line: bool,
+    /// An end of a curve meets no other end.
+    open: bool,
+}
+
+fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
     let Picks::Named(picks) = &path.picks else {
         return None;
     };
-    let [pick] = picks.as_slice() else {
+    let ids = picks
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.target {
+            PickTarget::SketchEntity(id) => Some(id),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !read.in_one_sketch(&ids) {
         return None;
-    };
-    let PickTarget::SketchEntity(id) = &pick.target else {
-        return None;
-    };
-    let curves = read.planar_curves(&[id])?;
-    let [PlanarCurve::Line { start, end }] = curves.as_slice() else {
-        return None;
-    };
-    let (start, end) = (start.get(), end.get());
-    Some((end.u - start.u).hypot(end.v - start.v))
+    }
+    let curves = read.planar_curves(&ids)?;
+    let mut length = 0.0;
+    let mut ends = Vec::new();
+    for curve in &curves {
+        match curve {
+            PlanarCurve::Line { start, end } => {
+                let (start, end) = (start.get(), end.get());
+                length += (end.u - start.u).hypot(end.v - start.v);
+                ends.extend([[start.u, start.v], [end.u, end.v]]);
+            }
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => {
+                let (center, radius) = (center.get(), radius.get());
+                length += radius * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
+                ends.extend([start, end].map(|angle| {
+                    let (sin, cos) = angle.get().sin_cos();
+                    [center.u + radius * cos, center.v + radius * sin]
+                }));
+            }
+            _ => return None,
+        }
+    }
+    let tolerance = read.tolerances.linear.get();
+    let open = ends.iter().enumerate().any(|(at, end)| {
+        !ends.iter().enumerate().any(|(other, point)| {
+            other != at && (point[0] - end[0]).hypot(point[1] - end[1]) <= tolerance
+        })
+    });
+    Some(PickedPath {
+        length,
+        line: matches!(curves.as_slice(), [PlanarCurve::Line { .. }]),
+        open,
+    })
+}
+
+/// The stored run of a path pattern with a start point, in millimetres.
+struct StartRun {
+    count: f64,
+    distance: f64,
+    step: f64,
+    fraction: f64,
+    total: bool,
+    flipped: bool,
+    symmetric: bool,
+}
+
+/// What the picked path settles about the instances from a start point.
+#[derive(Clone, Copy, Default)]
+struct StartPlacement {
+    /// The step and its side place the instances.
+    placed: bool,
+    /// The step reading is settled for this form.
+    settled: bool,
+}
+
+impl StartRun {
+    /// The picked curves are the whole path where the stored distances and the
+    /// start fraction give their length.
+    fn placement(&self, path: &PickedPath, tolerance: f64) -> StartPlacement {
+        let steps = match (self.total, self.symmetric) {
+            (false, _) => 1.0,
+            (true, false) => self.count - 1.0,
+            (true, true) => return StartPlacement::default(),
+        };
+        let length = (self.distance - steps * self.step) / self.fraction;
+        if (length - path.length).abs() > tolerance {
+            return StartPlacement::default();
+        }
+        if path.line {
+            return StartPlacement {
+                placed: true,
+                settled: !(self.total && self.flipped),
+            };
+        }
+        let last = self.fraction * length + (self.count - 1.0) * self.step;
+        StartPlacement {
+            placed: false,
+            settled: path.open
+                && !self.total
+                && !self.flipped
+                && !self.symmetric
+                && last <= length + tolerance,
+        }
+    }
 }
 
 /// A path pattern stores its path in its group of role 0x5 and its seeds in
@@ -526,9 +621,11 @@ pub(super) fn path(
     };
     let mut native_options = NativeOptions::new();
     let count = source.role("countU", &ValueKind::Integer);
-    let even = count.is_some_and(|parameter| {
-        matches!(parameter.value, Some(ParameterValue::Integer(count)) if count % 2 == 0)
+    let quantity = count.and_then(|parameter| match parameter.value {
+        Some(ParameterValue::Integer(count)) => Some(count),
+        _ => None,
     });
+    let even = quantity.is_some_and(|count| count % 2 == 0);
     let count = count.map(|parameter| parameter.id.clone());
     let distance = source.role("PathPatternDelta", &ValueKind::Quantity(Quantity::LENGTH));
     let spacing = distance.and_then(|parameter| match parameter.value {
@@ -569,22 +666,26 @@ pub(super) fn path(
         );
     }
     if displaced {
-        // The picked line is the whole path where the spacing, the step and the
-        // start fraction give its length.
-        let straight = total == Some(false)
-            && (|| {
-                let length = picked_line_length(&path, source.read)?;
-                let fraction = start_fraction?.get();
-                let path_length = (spacing? - step?.get()) / fraction;
-                Some((path_length - length).abs() <= source.read.tolerances.linear.get())
-            })() == Some(true);
-        if step.is_none() || !straight {
+        let placement = (|| {
+            let run = StartRun {
+                count: f64::from(i32::try_from(quantity?).ok()?),
+                distance: spacing?,
+                step: step?.get(),
+                fraction: start_fraction?.get(),
+                total: total?,
+                flipped: flipped?,
+                symmetric: symmetric?,
+            };
+            let path = picked_path(&path, source.read)?;
+            Some(run.placement(&path, source.read.tolerances.linear.get()))
+        })()
+        .unwrap_or_default();
+        if !placement.placed {
             source.unstated(
                 "the placement of the instances from a start point that is not the start of the path",
             );
         }
-        let settled = straight && symmetric.is_some() && flipped.is_some();
-        if step.is_some() && !settled {
+        if step.is_some() && !placement.settled {
             source.assume(
                 F3dLossCode::FeaturePathPatternStartPlacementAssumed,
                 "the stored distance to the first instance is read as the step between all instances from the start point",

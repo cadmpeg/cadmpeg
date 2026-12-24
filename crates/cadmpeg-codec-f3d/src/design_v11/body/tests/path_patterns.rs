@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The start point, the Compute option and the assumed frame of path patterns.
 
+use std::f64::consts::FRAC_PI_2;
+
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,7 +13,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntit
 use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{entity, group, path_document, path_pattern, path_settings, Document, STREAM};
@@ -20,53 +22,95 @@ use crate::records::identity::Located;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// Make the path member of `document` the line of a planar Sketch.
-fn follow_a_line(document: &mut Document) {
-    let native_id = format!("{STREAM}:sketch-curve#334");
-    let mut wire = json::to_value(entity(334, 600, None)).unwrap();
-    wire["primary_identity_offset"] = 29.into();
-    wire["secondary_identity"] = 800.into();
-    wire["secondary_identity_offset"] = 37.into();
-    wire["next_byte_offset"] = 45.into();
-    document
-        .records
-        .design_entity_selection_operands
-        .push(json::from_value(wire).unwrap());
-    document
-        .records
-        .sketch_curve_identities
-        .push(SketchCurveIdentity {
-            id: native_id.clone(),
-            record_index: 334,
-            owner_reference: Some(600),
-            geometry_group: None,
-            class_tag: "372".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-            geometry_offset: 0,
-            entity_genesis: None,
-            primary_id: 800_u64.try_into().unwrap(),
-            secondary_id: 0,
-            geometry: None,
-            planar_z_noise: None,
-            tail_marker: None,
+/// The curves that a path picks.
+#[derive(Clone, Copy)]
+enum Follow {
+    /// The path member resolves to no curve.
+    Unread,
+    Line,
+    Arc,
+    LineAndArc,
+    /// A half circle and its chord.
+    Closed,
+}
+
+impl Follow {
+    fn curves(self) -> Vec<PlanarCurve> {
+        let line = |[u, v]: [f64; 2], [end_u, end_v]: [f64; 2]| PlanarCurve::Line {
+            start: FinitePoint2::new(Point2::new(u, v)).unwrap(),
+            end: FinitePoint2::new(Point2::new(end_u, end_v)).unwrap(),
+        };
+        let arc = |start, end| PlanarCurve::Arc {
+            center: FinitePoint2::new(Point2::new(40.0, 30.0)).unwrap(),
+            radius: PositiveLength::new(20.0).unwrap(),
+            start: Angle::new(start).unwrap(),
+            end: Angle::new(end).unwrap(),
+        };
+        match self {
+            Self::Unread => Vec::new(),
+            Self::Line => vec![line([10.0, 10.0], [40.0, 10.0])],
+            Self::Arc => vec![arc(-FRAC_PI_2, 0.0)],
+            Self::LineAndArc => vec![line([10.0, 10.0], [40.0, 10.0]), arc(-FRAC_PI_2, 0.0)],
+            Self::Closed => vec![arc(-FRAC_PI_2, FRAC_PI_2), line([40.0, 50.0], [40.0, 10.0])],
+        }
+    }
+}
+
+/// Make the path members of `document` the curves `follow` of a planar Sketch.
+fn follow_curves(document: &mut Document, follow: Follow) {
+    let curves = follow.curves();
+    if curves.is_empty() {
+        return;
+    }
+    let mut members = Vec::new();
+    for (record, curve) in (400_u32..).step_by(10).zip(curves) {
+        members.push(record);
+        let identity = u64::from(record) + 1_000;
+        let native_id = format!("{STREAM}:sketch-curve#{record}");
+        let mut wire = json::to_value(entity(record, 600, None)).unwrap();
+        wire["primary_identity_offset"] = 29.into();
+        wire["secondary_identity"] = identity.into();
+        wire["secondary_identity_offset"] = 37.into();
+        wire["next_byte_offset"] = 45.into();
+        document
+            .records
+            .design_entity_selection_operands
+            .push(json::from_value(wire).unwrap());
+        document
+            .records
+            .sketch_curve_identities
+            .push(SketchCurveIdentity {
+                id: native_id.clone(),
+                record_index: record,
+                owner_reference: Some(600),
+                geometry_group: None,
+                class_tag: "372".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+                geometry_offset: 0,
+                entity_genesis: None,
+                primary_id: identity.try_into().unwrap(),
+                secondary_id: 0,
+                geometry: None,
+                planar_z_noise: None,
+                tail_marker: None,
+                construction: None,
+                fixed: None,
+            });
+        document.sketches.entities.push(SketchEntity {
+            id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap(),
+            sketch: SketchId::mint("synthetic:test:sketch#path").unwrap(),
+            definition: EntityDefinition::Free(curve),
+            roles: Vec::new(),
             construction: None,
-            fixed: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: cadmpeg_ir::native::native_record_id(&native_id),
         });
-    document.sketches.entities.push(SketchEntity {
-        id: SketchEntityId::mint("synthetic:test:sketch-entity#334").unwrap(),
-        sketch: SketchId::mint("synthetic:test:sketch#path").unwrap(),
-        definition: EntityDefinition::Free(PlanarCurve::Line {
-            start: FinitePoint2::new(Point2::new(10.0, 10.0)).unwrap(),
-            end: FinitePoint2::new(Point2::new(40.0, 10.0)).unwrap(),
-        }),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: cadmpeg_ir::native::native_record_id(&native_id),
-    });
+    }
+    document.records.design_construction_operand_groups[0] =
+        group(0, 333, &members, DesignOperandRole::ROLE_0X5);
 }
 
 /// The settings of a path pattern with a start point.
@@ -80,7 +124,7 @@ struct Start {
     flipped: bool,
     symmetric: bool,
     total: Option<bool>,
-    line: bool,
+    follow: Follow,
 }
 
 /// A step of 12 mm less a quarter of a path of 30 mm.
@@ -91,15 +135,13 @@ const ONE_SIDED: Start = Start {
     flipped: false,
     symmetric: false,
     total: Some(false),
-    line: true,
+    follow: Follow::Line,
 };
 
 /// A path pattern of five instances with the settings `start`.
 fn start_document(start: Start) -> Document {
     let mut document = path_document(false);
-    if start.line {
-        follow_a_line(&mut document);
-    }
+    follow_curves(&mut document, start.follow);
     let real = |value: Option<f64>| {
         value.map(|value| Located {
             value: crate::test_support::real(value),
@@ -130,7 +172,7 @@ const START_POINT: &str = "a start point that is not the start of the path";
 
 /// Instance `k` lies at `k` times the stored first distance in the run
 /// direction, and a negative distance turns the run around. The reading is
-/// settled where the settings give the length of the picked line.
+/// settled where the settings give the length of the picked path.
 #[test]
 fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
     let settled = [
@@ -165,6 +207,25 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
             2.5,
             both_sides(),
         ),
+        (
+            Start {
+                flipped: true,
+                ..ONE_SIDED
+            },
+            4.5,
+            RunSides::Against,
+        ),
+        // The extent of 60 mm less 7.5 mm, over four steps.
+        (
+            Start {
+                distance: 60.0,
+                first: Some(1.3125),
+                total: Some(true),
+                ..ONE_SIDED
+            },
+            13.125,
+            RunSides::One,
+        ),
     ];
     let assumed = [
         // The path is 37.5 mm long and the picked line 30 mm.
@@ -196,24 +257,32 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
             Start {
                 distance: 5.0,
                 first: Some(-0.285),
-                line: false,
+                follow: Follow::Unread,
                 ..ONE_SIDED
             },
             2.85,
             RunSides::Against,
         ),
     ];
+    let flipped_extent = Start {
+        distance: 60.0,
+        first: Some(1.3125),
+        total: Some(true),
+        flipped: true,
+        ..ONE_SIDED
+    };
     let cases = settled
         .into_iter()
-        .map(|case| (case, false))
-        .chain(assumed.into_iter().map(|case| (case, true)));
-    for ((start, step, sides), assumption) in cases {
+        .map(|case| (case, false, false))
+        .chain(assumed.into_iter().map(|case| (case, true, true)))
+        .chain([((flipped_extent, 13.125, RunSides::Against), true, false)]);
+    for ((start, step, sides), assumption, unplaced) in cases {
         let stated = start_document(start).stated();
         assert_eq!(
             stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed),
             assumption
         );
-        assert_eq!(stated.lost(START_POINT), assumption);
+        assert_eq!(stated.lost(START_POINT), unplaced);
         let FeatureOperation::Pattern(pattern) = &stated.operation else {
             panic!("expected a pattern")
         };
@@ -237,6 +306,51 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
         ];
         options.extend(start.total.map(|_| "f3d:path_total_extent"));
         assert_eq!(option_names(&pattern.native_options), options);
+    }
+}
+
+/// On an open path of lines and arcs the step is settled while the run stays
+/// on the path. The layout does not hold the start point of a curved path.
+#[test]
+fn a_path_pattern_from_a_start_point_of_a_curved_path_settles_its_step() {
+    let arc = 20.0 * FRAC_PI_2;
+    let from = |follow, length: f64, distance: f64| Start {
+        distance,
+        first: Some((distance - 0.25 * length) / 10.0),
+        follow,
+        ..ONE_SIDED
+    };
+    let on_arc = from(Follow::Arc, arc, 12.0);
+    for (start, assumption) in [
+        (on_arc, false),
+        (from(Follow::Arc, arc, 5.0), false),
+        (from(Follow::LineAndArc, 30.0 + arc, 26.0), false),
+        // The last instance lies past the end of the arc.
+        (from(Follow::Arc, arc, 14.0), true),
+        // The picked arc is half of the path.
+        (from(Follow::Arc, 2.0 * arc, 20.0), true),
+        (from(Follow::Closed, 40.0 + 2.0 * arc, 30.0), true),
+        (
+            Start {
+                flipped: true,
+                ..on_arc
+            },
+            true,
+        ),
+        (
+            Start {
+                symmetric: true,
+                ..on_arc
+            },
+            true,
+        ),
+    ] {
+        let stated = start_document(start).stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed),
+            assumption
+        );
+        assert!(stated.lost(START_POINT));
     }
 }
 
