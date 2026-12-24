@@ -147,6 +147,7 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
         &unplaced,
         &crate::design::test_support::indexed_record_offsets_for_test(&unplaced),
         &mut unplaced_scopes,
+        &mut Vec::new(),
     )
     .unwrap();
     assert!(!binds_two_axial_targets(&unplaced_scopes[0]));
