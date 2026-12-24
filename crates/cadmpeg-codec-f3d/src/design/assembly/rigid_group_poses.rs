@@ -15,7 +15,6 @@ use cadmpeg_ir::CadIr;
 use super::operand_keys::OperandKeys;
 use super::{release_joint_placed, rigid_as_built_scope};
 use crate::loss::F3dLossCode;
-use crate::pose_agreement::transforms_agree;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
@@ -754,7 +753,7 @@ fn is_identity(transform: Transform) -> bool {
 }
 
 fn frames_agree(left: Transform, right: Transform) -> bool {
-    transforms_agree(left, right, POSE_TRANSLATION_MM, POSE_ROTATION)
+    left.agrees_with(right, POSE_TRANSLATION_MM, POSE_ROTATION)
 }
 
 #[cfg(test)]
