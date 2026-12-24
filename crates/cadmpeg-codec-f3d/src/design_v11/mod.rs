@@ -35,6 +35,7 @@
 mod bodies;
 mod body;
 mod boundary_fill;
+mod captured_positions;
 mod coil;
 mod combine_tools;
 pub(crate) mod configurations;
