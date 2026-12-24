@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use cadmpeg_core::decode::u64_from_index;
 
 use super::direct_joint_origin_frame;
@@ -69,7 +67,7 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 })
                 .unwrap();
             scope.source_kind = (source_kind != "JointOrigin").then(|| source_kind.to_owned());
-            let types = HashMap::from([
+            let types = crate::design::decode::meta::StreamTypes::from_iter([
                 (
                     u64::from(OWNER),
                     ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2),
@@ -118,9 +116,15 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[at..at + size_of::<f64>()].copy_from_slice(&value.to_le_bytes());
             }
             let records = indexed_record_offsets_for_test(&bytes);
-            assert!(direct_joint_origin_frame(&bytes, &records, &scope, &HashMap::new()).is_none());
+            assert!(direct_joint_origin_frame(
+                &bytes,
+                &records,
+                &scope,
+                &crate::design::decode::meta::StreamTypes::default()
+            )
+            .is_none());
             let other_version = if version == 16 { 6 } else { 16 };
-            let other_types = HashMap::from([
+            let other_types = crate::design::decode::meta::StreamTypes::from_iter([
                 (
                     u64::from(OWNER),
                     ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2),
@@ -275,7 +279,7 @@ fn read(
     scope_type: (&'static str, u32),
     placement_version: u32,
 ) -> Option<([[f64; 4]; 4], u64)> {
-    let types = HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (u64::from(SCOPE), scope_type),
         (
             u64::from(CARRIER),

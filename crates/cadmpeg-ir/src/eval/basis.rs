@@ -7,6 +7,46 @@ use crate::math::sum::scaled_ratio_products;
 use crate::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_core::convert::f64_from_index;
 
+/// The B-splines of one axis that are not zero at a parameter. They blend
+/// stored rows, which can hold a pole of weight zero that a neutral spline
+/// refuses.
+pub struct SpanBasis {
+    first: usize,
+    values: decode::SupportValues<f64>,
+}
+
+impl SpanBasis {
+    /// The basis over `count` rows at `t`. The first and the last span hold
+    /// outside the domain. `None` where `knots` does not support `count` rows
+    /// or a value leaves the finite range.
+    #[must_use]
+    pub fn at(knots: &[f64], count: usize, t: f64) -> Option<Self> {
+        let degree = knots.len().checked_sub(count.checked_add(1)?)?;
+        let span = bspline_span_hinted(knots, degree, count, t, None)?;
+        let scratch = decode::Scratch::new(EvaluationAdmission::Standard);
+        Some(Self {
+            first: span - degree,
+            values: bspline_basis(&scratch, knots, degree, span, t)?,
+        })
+    }
+
+    /// The sum of the rows, each times its value here. `None` where `row` has
+    /// none of them.
+    pub fn blend<const D: usize>(
+        &self,
+        row: impl Fn(usize) -> Option<[f64; D]>,
+    ) -> Option<[f64; D]> {
+        let mut sum = [0.0; D];
+        for (offset, value) in self.values.iter().enumerate() {
+            let row = row(self.first + offset)?;
+            for (sum, coordinate) in sum.iter_mut().zip(row) {
+                *sum += value * coordinate;
+            }
+        }
+        Some(sum)
+    }
+}
+
 /// Knot span index of `t` for a clamped B-spline basis, or `None` when the
 /// knot vector cannot support `count` poles of the given degree.
 pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(

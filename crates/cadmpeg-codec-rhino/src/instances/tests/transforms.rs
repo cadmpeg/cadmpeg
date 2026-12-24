@@ -200,3 +200,147 @@ fn source_instance_world_placement_is_applied_once() {
         }
     }
 }
+
+/// A placed face has its pcurves on its edges, its normal out of its body, and
+/// its loops counterclockwise about that normal.
+#[test]
+fn an_instance_of_a_capped_extrusion_keeps_its_pcurves_and_its_outside() {
+    use super::support::{install_definitions, static_definition};
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::{Point2, Vector3};
+    use cadmpeg_ir::topology::Sense;
+
+    const STEPS: u32 = 16;
+    let archive = ArchiveVersion::V5;
+    let member = [0x54; 16];
+    let definition = [0x65; 16];
+    for (name, linear) in [
+        (
+            "rigid",
+            [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        ),
+        (
+            "mirror",
+            [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        ),
+        ("scale", [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]]),
+        (
+            "sheared mirror",
+            [[1.0, 0.5, 0.0], [0.0, 3.0, 0.25], [0.0, 0.0, -1.0]],
+        ),
+    ] {
+        let [x, y, z] = linear;
+        let rows = [
+            [x[0], x[1], x[2], 5.0],
+            [y[0], y[1], y[2], -7.0],
+            [z[0], z[1], z[2], 11.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let mut scan = bytes::scan_with_objects(&[
+            bytes::object_record_with_payload(
+                archive,
+                0x10,
+                crate::test_support::test_archive::EXTRUSION_CLASS,
+                &crate::extrusion::tests::capped_payload_with_up([0.0, 1.0, 0.0]),
+            ),
+            bytes::object_record_with_payload(
+                archive,
+                0x1000,
+                bytes::INSTANCE_REFERENCE_CLASS,
+                &bytes::instance_reference_payload(definition, rows),
+            ),
+        ]);
+        bytes::set_identity(&mut scan, 0, member, "extrusion", None, true);
+        bytes::set_identity(&mut scan, 1, [0x76; 16], "reference", None, true);
+        install_definitions(&mut scan, vec![static_definition(definition, &[member])]);
+        let result = crate::decode::decode_for_test(&scan);
+        let geometry = &result.ir().geometry;
+
+        let mut caps = Vec::new();
+        for face in &geometry.faces {
+            let surface = geometry
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == face.surface)
+                .and_then(|surface| surface.geometry.solved())
+                .expect("a solved cap");
+            let SolvedSurfaceGeometry::Plane(plane) = surface else {
+                panic!("{name}: a cap is a plane");
+            };
+            let side = match face.sense {
+                Sense::Forward => 1.0,
+                Sense::Reversed => -1.0,
+            };
+            caps.push((
+                plane.origin().get(),
+                plane.frame().axis().as_raw().scale(side),
+            ));
+            for coedge in &geometry.coedges {
+                if !face.loops.stated().any(|id| *id == coedge.owner_loop) {
+                    continue;
+                }
+                let use_ = &coedge.pcurves[0];
+                let pcurve = geometry
+                    .pcurves
+                    .iter()
+                    .find(|pcurve| pcurve.id == use_.pcurve)
+                    .expect("a pcurve");
+                let edge = geometry
+                    .edges
+                    .iter()
+                    .find(|edge| edge.id == coedge.edge)
+                    .expect("an edge");
+                let curve = geometry
+                    .curves
+                    .iter()
+                    .find(|curve| Some(&curve.id) == edge.curve())
+                    .and_then(|curve| curve.geometry.solved())
+                    .expect("a solved edge curve");
+                let [start, end] = use_.parameter_range.map_or_else(
+                    || pcurve.parameter_range().expect("a pcurve range").get(),
+                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                );
+                assert_eq!(
+                    start < end,
+                    coedge.sense == Sense::Forward,
+                    "{name}: a use runs along its coedge"
+                );
+                let track: Vec<Point2> = (0..=STEPS)
+                    .map(|step| {
+                        let at = start + (end - start) * f64::from(step) / f64::from(STEPS);
+                        let uv = pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, at)
+                            .expect("a pcurve point")
+                            .get();
+                        let on_surface = surface_point_solved(
+                            EvaluationAdmission::Standard,
+                            surface,
+                            uv.u,
+                            uv.v,
+                        )
+                        .expect("a surface point");
+                        let on_curve = curve_point_solved(EvaluationAdmission::Standard, curve, at)
+                            .expect("a curve point");
+                        let gap = on_surface.distance(on_curve.get());
+                        assert!(gap < 1.0e-12, "{name}: {gap} between a pcurve and its edge");
+                        uv
+                    })
+                    .collect();
+                let area: f64 = track
+                    .windows(2)
+                    .map(|pair| pair[0].u * pair[1].v - pair[1].u * pair[0].v)
+                    .sum();
+                assert!(area * side > 0.0, "{name}: a loop runs clockwise");
+            }
+        }
+        let [(first, below), (second, above)] = caps[..] else {
+            panic!("{name}: two caps");
+        };
+        let through: Vector3 = second.vector_from(first);
+        assert!(
+            through.dot(above) > 0.0 && through.dot(below) < 0.0,
+            "{name}"
+        );
+    }
+}

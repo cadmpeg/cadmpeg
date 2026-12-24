@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::families::FamilyEntityAdmission;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -70,8 +72,10 @@ struct RevolutionPlan {
     directrix: NurbsCurve,
     axis_origin: FinitePoint3,
     axis_direction: UnitVector3,
-    angular_interval: [f64; 2],
-    angular_parameter_interval: [f64; 2],
+    /// The arc along the native parameter of a circular or elliptical profile.
+    profile_arc: Option<RationalArc>,
+    /// The angular interval over the native angular parameter interval.
+    turn: RationalArc,
     parameter_interval: [f64; 2],
 }
 
@@ -87,6 +91,55 @@ enum SurfaceProcedure {
 struct SurfacePlan {
     geometry: SurfaceGeometry,
     procedure: Option<SurfaceProcedure>,
+}
+
+/// The arcs along the native parameters of a surface.
+///
+/// The construction of a revolution has the parameter of its spline directrix
+/// and the native angular parameter. Its solved spline has a spline parameter
+/// along both.
+#[derive(Clone, Copy, Default)]
+pub(in crate::families) struct NativeArcs {
+    profile: Option<RationalArc>,
+    turn: Option<RationalArc>,
+}
+
+impl NativeArcs {
+    /// The map from the native parameters to those of the construction.
+    fn native_to_construction(self) -> ArcChart {
+        ArcChart::new(self.profile.into(), CoordinateArcs::default())
+    }
+
+    /// The map from the parameters of the construction to those of the carrier.
+    fn construction_to_carrier(self) -> ArcChart {
+        ArcChart::new(CoordinateArcs::default(), self.turn.into())
+    }
+
+    /// The map from the native parameters to those of the carrier.
+    fn native_to_carrier(self) -> ArcChart {
+        ArcChart::new(self.profile.into(), self.turn.into())
+    }
+}
+
+impl SurfacePlan {
+    fn arcs(&self) -> NativeArcs {
+        match &self.procedure {
+            Some(SurfaceProcedure::Revolution(plan)) => NativeArcs {
+                profile: plan.profile_arc,
+                turn: Some(plan.turn),
+            },
+            _ => NativeArcs::default(),
+        }
+    }
+
+    /// The carrier, unless it is unknown.
+    fn known_geometry(self) -> Option<SurfaceGeometry> {
+        (!matches!(
+            self.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+        ))
+        .then_some(self.geometry)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -601,24 +654,36 @@ fn build_plan(
                 let surface = graph.surfaces.get(&loop_.surface)?;
                 let cylinder_reparameterized = matches!(surface, B5Surface::Cylinder { .. });
                 let width = graph.rolling_ball_width(loop_.surface);
+                let nurbs = crate::nurbs::note_refusal(
+                    pcurves::record_spline(pcurve, |uv| neutral_pcurve_point(uv, surface, width))?,
+                    refusal,
+                    format_args!("b5 object-stream pcurve record #{}", pcurve.object_id),
+                )?;
+                let support_range = edge_pcurve_parameters(graph, edge_id, pcurve_id)
+                    .and_then(|parameters| bounded_occurrence_range(parameters, parameter_range))
+                    .unwrap_or(parameter_range);
+                let arcs = surface_plan
+                    .get(&loop_.surface)
+                    .map(SurfacePlan::arcs)
+                    .unwrap_or_default();
+                let restated = arcs.native_to_construction().restate(
+                    ctx,
+                    nurbs,
+                    support_range.map(FiniteReal::get),
+                );
                 let geometry = PcurveGeometry::Nurbs {
-                    nurbs: crate::nurbs::note_refusal(
-                        pcurves::record_spline(pcurve, |uv| {
-                            neutral_pcurve_point(uv, surface, width)
-                        })?,
-                        refusal,
-                        format_args!("b5 object-stream pcurve record #{}", pcurve.object_id),
-                    )?,
+                    nurbs: match restated {
+                        Ok(nurbs) => nurbs?,
+                        Err(limit) => return Some(Err(limit.into())),
+                    },
                 };
+                let carrier_chart = arcs.native_to_carrier();
                 pcurve_plan.entry(pcurve_id).or_insert((
                     geometry,
                     cylinder_reparameterized,
                     parameter_range,
                 ));
                 let supports = edge_support_plan.entry(edge_id).or_default();
-                let support_range = edge_pcurve_parameters(graph, edge_id, pcurve_id)
-                    .and_then(|parameters| bounded_occurrence_range(parameters, parameter_range))
-                    .unwrap_or(parameter_range);
                 if !supports.iter().any(|(surface, pcurve, range)| {
                     *surface == loop_.surface && *pcurve == pcurve_id && *range == support_range
                 }) {
@@ -635,7 +700,7 @@ fn build_plan(
                         Some(SurfacePlan {
                             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(cache)),
                             ..
-                        }) => match nurbs_isocurve(ctx, pcurve, cache) {
+                        }) => match nurbs_isocurve(ctx, pcurve, cache, &carrier_chart) {
                             Ok(curve) => curve
                                 .map(SolvedCurveGeometry::Nurbs)
                                 .map(CurveGeometry::Solved),
@@ -665,7 +730,12 @@ fn build_plan(
                             .map(|parameters| parameters.map(FiniteReal::get));
                         let parameters = match parameters {
                             Some(parameters) => {
-                                match isocurve_endpoint_parameters(ctx, pcurve, parameters) {
+                                match isocurve_endpoint_parameters(
+                                    ctx,
+                                    pcurve,
+                                    parameters,
+                                    &carrier_chart,
+                                ) {
                                     Ok(parameters) => parameters,
                                     Err(error) => return Some(Err(error)),
                                 }
@@ -909,16 +979,8 @@ pub(in crate::families) fn resolved_surface_geometry(
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<SurfaceGeometry>, cadmpeg_core::CodecError> {
-    let Some(SurfacePlan { geometry, .. }) =
-        resolved_neutral_surface(ctx, graph, surface_id, refusal)?
-    else {
-        return Ok(None);
-    };
-    Ok((!matches!(
-        geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-    ))
-    .then_some(geometry))
+    Ok(resolved_neutral_surface(ctx, graph, surface_id, refusal)?
+        .and_then(SurfacePlan::known_geometry))
 }
 
 /// Exact construction of a surface-of-revolution carrier.
@@ -965,8 +1027,8 @@ pub(in crate::families) fn resolved_revolution_surface(
         directrix: plan.directrix,
         axis_origin: plan.axis_origin,
         axis_direction: plan.axis_direction,
-        angular_interval: plan.angular_interval,
-        angular_parameter_interval: plan.angular_parameter_interval,
+        angular_interval: plan.turn.range(),
+        angular_parameter_interval: plan.turn.domain(),
         parameter_interval: plan.parameter_interval,
     }))
 }
@@ -978,7 +1040,10 @@ pub(in crate::families) struct ResolvedObjectStreamPcurve {
     pub(in crate::families) surface_object_id: u32,
     /// Exact neutral support construction.
     pub(in crate::families) carrier: ResolvedPcurveSurface,
-    /// Exact neutral parameter-space curve.
+    /// The map from the parameters of the construction of the support to those
+    /// of `carrier`.
+    pub(in crate::families) chart: ArcChart,
+    /// Exact neutral parameter-space curve on the construction of the support.
     pub(in crate::families) geometry: PcurveGeometry,
     /// Native pcurve parameter interval.
     pub(in crate::families) parameter_range: [f64; 2],
@@ -1031,16 +1096,19 @@ pub(in crate::families) fn resolved_surface_carrier_in_graph(
     graph: &B5Graph,
     surface_object_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<ResolvedPcurveSurface>, cadmpeg_core::CodecError> {
+) -> Result<Option<(ResolvedPcurveSurface, NativeArcs)>, cadmpeg_core::CodecError> {
     let Some(surface) = graph.surfaces.get(&surface_object_id) else {
         return Ok(None);
     };
     if let Some(carrier) = resolved_surface_carrier(surface)? {
-        return Ok(Some(carrier));
+        return Ok(Some((carrier, NativeArcs::default())));
     }
     Ok(
-        resolved_surface_geometry(ctx, graph, surface_object_id, refusal)?
-            .map(ResolvedPcurveSurface::Geometry),
+        resolved_neutral_surface(ctx, graph, surface_object_id, refusal)?.and_then(|plan| {
+            let arcs = plan.arcs();
+            let geometry = plan.known_geometry()?;
+            Some((ResolvedPcurveSurface::Geometry(geometry), arcs))
+        }),
     )
 }
 
@@ -1056,9 +1124,9 @@ pub(in crate::families) fn resolved_object_stream_pcurve(
         Some(graph) => resolved_surface_carrier_in_graph(ctx, graph, pcurve.support_id, refusal)?,
         None => None,
     };
-    let Some(carrier) = (match graph_carrier {
-        Some(carrier) => Some(carrier),
-        None => resolved_surface_carrier(surface)?,
+    let Some((carrier, arcs)) = (match graph_carrier {
+        Some(resolved) => Some(resolved),
+        None => resolved_surface_carrier(surface)?.map(|carrier| (carrier, NativeArcs::default())),
     }) else {
         return Ok(None);
     };
@@ -1084,11 +1152,19 @@ pub(in crate::families) fn resolved_object_stream_pcurve(
     ) else {
         return Ok(None);
     };
+    let parameter_range = pcurve.range.map(FiniteReal::get);
+    let Some(nurbs) = arcs
+        .native_to_construction()
+        .restate(ctx, nurbs, parameter_range)?
+    else {
+        return Ok(None);
+    };
     Ok(Some(ResolvedObjectStreamPcurve {
         surface_object_id: pcurve.support_id,
         carrier,
+        chart: arcs.construction_to_carrier(),
         geometry: PcurveGeometry::Nurbs { nurbs },
-        parameter_range: pcurve.range.map(FiniteReal::get),
+        parameter_range,
     }))
 }
 

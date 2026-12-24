@@ -5,7 +5,7 @@
 use cadmpeg_test_support::wire;
 
 use super::{
-    classify, dialect_loss, layers, Family, RecordStreamStart, StreamEvidence, TextEvidence,
+    classify, dialect_loss, layers, RecordStreamStart, StreamEvidence, TextEvidence,
     DECLARED_ENCODING, DECLARED_TERMINATOR,
 };
 use crate::loss::SatLossCode;
@@ -16,8 +16,7 @@ use crate::test_support::test_streams::{
 };
 use crate::SatCodec;
 use cadmpeg_asm::dialect::{DECLARED_SAVE_FORMAT_MAJOR, DECLARED_SAVE_FORMAT_MINOR};
-use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
-use cadmpeg_asm::sat;
+use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::dialect::{Admission, DialectId, Grammar};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -25,16 +24,13 @@ use std::io::Cursor;
 
 #[test]
 fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std::error::Error>> {
-    let kernel = header(None);
     let reportable = [
         StreamEvidence::Binary {
-            family: Family::Asm,
-            header: &kernel,
+            header: &header(KernelFamily::Asm, None),
             stream: Some(RecordStreamStart(0)),
         },
         StreamEvidence::Binary {
-            family: Family::Acis,
-            header: &kernel,
+            header: &header(KernelFamily::Acis, None),
             stream: Some(RecordStreamStart(0)),
         },
         StreamEvidence::Text(None),
@@ -44,10 +40,11 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A kernel header declaring `save_format_version` and nothing else that
+/// A `family` header declaring `save_format_version` and nothing else that
 /// classification reads.
-fn header(save_format_version: Option<u32>) -> BinaryHeader {
+fn header(family: KernelFamily, save_format_version: Option<u32>) -> BinaryHeader {
     BinaryHeader {
+        family,
         width: cadmpeg_asm::kernel_header::RefWidth::Four,
         metadata: KernelHeader {
             save_format_version,
@@ -66,7 +63,8 @@ fn header(save_format_version: Option<u32>) -> BinaryHeader {
 #[test]
 fn only_the_acis_kernel_branches_are_banded() {
     for version in [Some(10_000), Some(21_700), Some(21_800), Some(23_200), None] {
-        let kernel = header(version);
+        let asm = header(KernelFamily::Asm, version);
+        let acis = header(KernelFamily::Acis, version);
         // Stated as the raw declared word, not as a second call to the code
         // under test.
         let verified = matches!(version, Some(21_700..=21_899));
@@ -78,13 +76,12 @@ fn only_the_acis_kernel_branches_are_banded() {
 
         for asm in [
             StreamEvidence::Binary {
-                family: Family::Asm,
-                header: &kernel,
+                header: &asm,
                 stream: Some(RecordStreamStart(0)),
             },
             StreamEvidence::Text(Some(TextEvidence {
-                branch: sat::Terminator::Asm,
-                header: &kernel.metadata,
+                branch: KernelFamily::Asm,
+                header: &asm.metadata,
             })),
         ] {
             let (host, kernel) = layers(&asm);
@@ -93,8 +90,7 @@ fn only_the_acis_kernel_branches_are_banded() {
         }
 
         let (host, matched) = layers(&StreamEvidence::Binary {
-            family: Family::Acis,
-            header: &kernel,
+            header: &acis,
             stream: Some(RecordStreamStart(0)),
         });
         assert_eq!(host.admission(), &Admission::Admitted, "{version:?}");
@@ -117,8 +113,8 @@ fn only_the_acis_kernel_branches_are_banded() {
         }
 
         let (host, matched) = layers(&StreamEvidence::Text(Some(TextEvidence {
-            branch: sat::Terminator::Acis,
-            header: &kernel.metadata,
+            branch: KernelFamily::Acis,
+            header: &acis.metadata,
         })));
         assert_eq!(host.admission(), &Admission::Admitted, "{version:?}");
         if verified {
@@ -142,21 +138,18 @@ fn only_the_acis_kernel_branches_are_banded() {
 
 #[test]
 fn a_stream_that_stops_at_its_own_discriminant_is_refused() {
-    let kernel = header(None);
     // The three identified rows are shared by inspect and decode refusal.
     for (evidence, id) in [
         (
             StreamEvidence::Binary {
-                family: Family::Asm,
-                header: &kernel,
+                header: &header(KernelFamily::Asm, None),
                 stream: None,
             },
             "sat:asm-binary",
         ),
         (
             StreamEvidence::Binary {
-                family: Family::Acis,
-                header: &kernel,
+                header: &header(KernelFamily::Acis, None),
                 stream: None,
             },
             "sat:acis-binary",
@@ -175,46 +168,40 @@ fn the_recovery_loss_is_charged_exactly_on_the_unverified_admission() {
     // `source.kernel-dialect-unverified` charge are the same fact, read from one
     // place. `Refused` here is structural — the discriminant matched and the
     // stream did not frame — and carries no recovery mark.
-    let verified = header(Some(21_800));
-    let unverified = header(Some(UNVERIFIED_SAVE_FORMAT));
+    let verified = |family| header(family, Some(21_800));
+    let unverified = |family| header(family, Some(UNVERIFIED_SAVE_FORMAT));
     for evidence in [
         StreamEvidence::Binary {
-            family: Family::Asm,
-            header: &verified,
+            header: &verified(KernelFamily::Asm),
             stream: Some(RecordStreamStart(0)),
         },
         StreamEvidence::Binary {
-            family: Family::Asm,
-            header: &unverified,
+            header: &unverified(KernelFamily::Asm),
             stream: Some(RecordStreamStart(0)),
         },
         StreamEvidence::Binary {
-            family: Family::Asm,
-            header: &verified,
+            header: &verified(KernelFamily::Asm),
             stream: None,
         },
         StreamEvidence::Binary {
-            family: Family::Acis,
-            header: &verified,
+            header: &verified(KernelFamily::Acis),
             stream: Some(RecordStreamStart(0)),
         },
         StreamEvidence::Binary {
-            family: Family::Acis,
-            header: &unverified,
+            header: &unverified(KernelFamily::Acis),
             stream: Some(RecordStreamStart(0)),
         },
         StreamEvidence::Binary {
-            family: Family::Acis,
-            header: &verified,
+            header: &verified(KernelFamily::Acis),
             stream: None,
         },
         StreamEvidence::Text(Some(TextEvidence {
-            branch: sat::Terminator::Asm,
-            header: &unverified.metadata,
+            branch: KernelFamily::Asm,
+            header: &unverified(KernelFamily::Asm).metadata,
         })),
         StreamEvidence::Text(Some(TextEvidence {
-            branch: sat::Terminator::Acis,
-            header: &unverified.metadata,
+            branch: KernelFamily::Acis,
+            header: &unverified(KernelFamily::Acis).metadata,
         })),
         StreamEvidence::Text(None),
     ] {
@@ -233,10 +220,9 @@ fn the_recovery_loss_is_charged_exactly_on_the_unverified_admission() {
 
 #[test]
 fn the_declared_keys_are_pinned() {
-    let kernel = header(Some(21_804));
+    let kernel = header(KernelFamily::Acis, Some(21_804));
 
     let binary = classify(&StreamEvidence::Binary {
-        family: Family::Acis,
         header: &kernel,
         stream: Some(RecordStreamStart(0)),
     })
@@ -248,7 +234,7 @@ fn the_declared_keys_are_pinned() {
     assert!(!binary.contains_key(DECLARED_TERMINATOR));
 
     let text = classify(&StreamEvidence::Text(Some(TextEvidence {
-        branch: sat::Terminator::Acis,
+        branch: KernelFamily::Acis,
         header: &kernel.metadata,
     })))
     .declared()
@@ -259,7 +245,7 @@ fn the_declared_keys_are_pinned() {
     assert!(!text.contains_key(DECLARED_SAVE_FORMAT_MINOR));
 
     let asm_text = classify(&StreamEvidence::Text(Some(TextEvidence {
-        branch: sat::Terminator::Asm,
+        branch: KernelFamily::Asm,
         header: &kernel.metadata,
     })))
     .declared()
@@ -269,8 +255,7 @@ fn the_declared_keys_are_pinned() {
     // An absent save-format word declares no band, which is a different
     // statement from a declaration of zero.
     let silent = classify(&StreamEvidence::Binary {
-        family: Family::Asm,
-        header: &header(None),
+        header: &header(KernelFamily::Asm, None),
         stream: Some(RecordStreamStart(0)),
     })
     .declared()

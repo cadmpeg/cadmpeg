@@ -111,19 +111,19 @@ pub(crate) fn classify_layers(scan: &crate::decode::Scan<'_>) -> LayerClassifica
             ));
         }
     }
-    let extra =
-        cadmpeg_parasolid::extra_layers(carriers, crate::NxCodec::VERIFIED_PARASOLID_GRAMMARS);
     let host = NxDialect::of_container(&scan.container);
     let mut layers = DialectLayers::of(host.matched(scan.container.layout.version()));
+    let report = cadmpeg_parasolid::add_layers(
+        &mut layers,
+        carriers,
+        crate::NxCodec::VERIFIED_PARASOLID_GRAMMARS,
+    );
     let mut losses = Vec::new();
-    for message in cadmpeg_parasolid::push_extras(&mut layers, extra) {
+    for message in report.collisions {
         losses.push(NxLossCode::DialectLayerCollision.note(message));
     }
-
-    for layer in layers.iter() {
-        if let Some(message) = cadmpeg_parasolid::unverified_message(layer) {
-            losses.push(NxLossCode::KernelDialectUnverified.note(message));
-        }
+    for message in report.unverified {
+        losses.push(NxLossCode::KernelDialectUnverified.note(message));
     }
     LayerClassification {
         host,

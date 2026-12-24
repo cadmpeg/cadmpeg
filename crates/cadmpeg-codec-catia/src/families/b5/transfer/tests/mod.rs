@@ -4,6 +4,7 @@ mod closure;
 mod decode;
 mod groups;
 mod pcurves;
+mod revolution;
 
 #[test]
 fn b5_derived_field_records_exactness() {

@@ -89,10 +89,10 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: face,
                 selector: 1,
-                token: reference.token.clone(),
+                token: reference.token.as_str().into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![reference.design_reference],
+                design_references: vec![reference.design_reference].into(),
                 ordinal: 0,
             });
     }
