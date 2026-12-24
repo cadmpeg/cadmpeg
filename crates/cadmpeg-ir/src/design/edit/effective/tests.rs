@@ -1253,12 +1253,17 @@ fn ordered(key: u32, members: Vec<Member>, rollback: Option<Rollback>) -> Contai
     }
 }
 
-/// [`assembly`] with features 1 and up of `operations`, in `containers`.
+/// [`assembly`] with features 1 and up of `operations`, in `containers`, of
+/// which the first is the root of the first scope.
 fn with_history(operations: Vec<FeatureOperation>, containers: Vec<Container>) -> CadIr {
     let mut document = assembly();
     document.design.features = (1..)
         .zip(operations)
         .map(|(key, operation)| crate::test_support::bare_feature(id("feature", key), operation))
+        .collect();
+    document.design.scopes[0].roots = containers[..1]
+        .iter()
+        .map(|container| container.id().clone())
         .collect();
     document.design.containers = containers;
     document

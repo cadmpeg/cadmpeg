@@ -79,8 +79,8 @@ fn versioned_part() -> CadIr {
 
 #[test]
 fn a_synthesis_that_misses_the_source_dialect_runs_once_without_a_sidecar() {
-    use cadmpeg_core::decode::test_support::{charged_at, service_decode_context};
-    use cadmpeg_core::decode::ResourceDimension::RecursionDepth;
+    use crate::writer::semantic_writes;
+    use cadmpeg_core::decode::test_support::service_decode_context;
 
     let ir = versioned_part();
     let input = EncodeInput::new(&ir, None);
@@ -88,29 +88,24 @@ fn a_synthesis_that_misses_the_source_dialect_runs_once_without_a_sidecar() {
         .resolve(&ir, input.target, <SldprtCodec as EncoderBackend>::FORMAT)
         .unwrap();
     let ctx = service_decode_context();
-    let ((_, expected), once) = charged_at(RecursionDepth, "IR neutral validation", || {
-        super::write_first(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-            input,
-            &resolved,
-            None,
-        )
-        .unwrap()
-    });
-    let ((written, bytes, declined), work) =
-        charged_at(RecursionDepth, "IR neutral validation", || {
-            super::write(
-                &ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-                input,
-                &resolved,
-                None,
-            )
-            .unwrap()
-        });
-    assert!(once > 0);
-    assert_eq!(work, once);
+    let (_, expected) = super::write_first(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        input,
+        &resolved,
+        None,
+    )
+    .unwrap();
+    let before = semantic_writes();
+    let (written, bytes, declined) = super::write(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        input,
+        &resolved,
+        None,
+    )
+    .unwrap();
+    assert_eq!(semantic_writes() - before, 1);
     assert_eq!(bytes, expected);
     assert!(matches!(
         written,

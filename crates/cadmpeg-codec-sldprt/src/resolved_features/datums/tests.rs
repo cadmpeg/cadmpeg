@@ -2,9 +2,10 @@
 //! The plane each offset plane is offset from, and its side.
 
 use super::{Datums, Offset, OffsetReference, Plane};
-use crate::records::Feature;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName, ObjectId};
 use crate::test_support::datums::{frame, placed, plane_record, storing};
 use crate::test_support::history::history;
+use crate::test_support::records::{feature_lane, input_name};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
@@ -484,4 +485,100 @@ fn an_offset_plane_between_two_planes_binds_neither_in_any_listing_order() {
         assert_eq!(datums.offsets["far"], offset_from("near", 4.0));
         assert_eq!(datums.offsets["between"].reference, None);
     }
+}
+
+/// The records of three planes and of the three axes in which they meet, with
+/// the consecutive source ids from 40.
+fn triad(tree: &str) -> Vec<Feature> {
+    let planes =
+        (40..43).map(|source| plane_record(&format!("{tree}-{source}"), source, source - 40, None));
+    let axes = (43..46).map(|source| Feature {
+        input_class: Some("moRefAxis_c".into()),
+        ..plane_record(&format!("{tree}-{source}"), source, source - 40, None)
+    });
+    planes.chain(axes).collect()
+}
+
+#[test]
+fn an_axis_lies_on_the_planes_of_its_own_feature_tree() {
+    let trees = ["left", "right"].map(|tree| FeatureHistory {
+        id: tree.into(),
+        ..history(triad(tree))
+    });
+    let at = |x: f64| {
+        [
+            storing(frame([x, 0.0, 0.0], X, Y)),
+            storing(frame([0.0, x, 0.0], Y, X)),
+            storing(frame([0.0, 0.0, x], Z, X)),
+        ]
+    };
+    let ([left_40, left_41, left_42], [right_40, right_41, right_42]) = (at(2.0), at(5.0));
+    let datums = placed(
+        &trees,
+        [
+            ("left-40", left_40),
+            ("left-41", left_41),
+            ("left-42", left_42),
+            ("right-40", right_40),
+            ("right-41", right_41),
+            ("right-42", right_42),
+        ],
+    );
+    for (axis, x) in [("left-43", 2.0), ("right-43", 5.0)] {
+        let (origin, _) = datums.axes[axis].line.expect("two planes meet in a line");
+        assert_eq!(origin, Point3::new(x, x, 0.0), "{axis}");
+    }
+}
+
+#[test]
+fn an_axis_that_names_a_repeated_plane_id_has_no_line() {
+    let reference = |source: u32| {
+        let mut bytes = vec![0; 46];
+        bytes[..4].copy_from_slice(&source.to_le_bytes());
+        bytes[14] = 1;
+        bytes[22] = 0xb6;
+        bytes[38..].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
+        bytes
+    };
+    let mut payload = vec![0; 16];
+    payload.extend(reference(30));
+    payload.extend(reference(31));
+    let lane = FeatureInputLane {
+        names: vec![FeatureInputName {
+            object_id: ObjectId::from_value(50),
+            ..input_name("name", "lane", 0, "axis")
+        }],
+        ..feature_lane("lane", payload)
+    };
+    let line = |repeated: Option<Feature>| {
+        let mut records = vec![
+            plane_record("first", 30, 0, None),
+            plane_record("second", 31, 1, None),
+            Feature {
+                input_class: Some("moRefAxis_c".into()),
+                ..plane_record("axis", 50, 2, None)
+            },
+        ];
+        records.extend(repeated);
+        let mut datums = Datums {
+            planes: [
+                ("first", frame([2.0, 0.0, 0.0], X, Y)),
+                ("second", frame([0.0, 3.0, 0.0], Y, X)),
+                ("again", frame([7.0, 0.0, 0.0], X, Y)),
+            ]
+            .map(|(id, plane)| (id.to_owned(), storing(plane)))
+            .into(),
+            ..Datums::default()
+        };
+        datums
+            .place(&[history(records)], std::slice::from_ref(&lane))
+            .unwrap();
+        assert_eq!(datums.axes["axis"].planes, Some([30, 31]));
+        datums.axes["axis"].line
+    };
+    assert_eq!(
+        line(None),
+        Some((Point3::new(2.0, 3.0, 0.0), Vector3::new(0.0, 0.0, 1.0)))
+    );
+    assert_eq!(line(Some(plane_record("again", 30, 3, None))), None);
 }

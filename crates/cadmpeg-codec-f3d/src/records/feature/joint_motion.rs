@@ -5,8 +5,9 @@ use crate::records::identity::Located;
 use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameAxis;
-use cadmpeg_ir::design::ops::shared::JointMotion;
+use cadmpeg_ir::design::ops::shared::{DriveAxis, JointMotion};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 cadmpeg_core::named_optional_field!(deserialize_limits, DesignJointLimitLanes, "limits");
 cadmpeg_core::named_optional_field!(deserialize_entry_maximum, f64, "maximum");
@@ -101,7 +102,6 @@ impl FreeAxis {
 impl DesignJointMotion {
     /// The kind of motion that the freedom codes state together.
     pub(crate) fn kind(&self) -> JointMotion {
-        use FreeAxis::{Rotation, Translation};
         let codes = self
             .freedoms
             .iter()
@@ -117,30 +117,20 @@ impl DesignJointMotion {
         if self.lanes_malformed {
             return JointMotion::Native(nonblank_literal!("f3d:freedom:malformed:{}", listed()));
         }
-        let axes = codes
-            .iter()
-            .map(|code| FreeAxis::of(*code))
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
-        match (axes.as_slice(), codes.as_slice()) {
-            (_, []) => JointMotion::Rigid,
-            ([Rotation(axis)], _) => JointMotion::Revolute { axis: *axis },
-            ([Translation(axis)], _) => JointMotion::Slider { axis: *axis },
-            ([Rotation(axis), Translation(slide)], _) if axis == slide => {
-                JointMotion::Cylindrical { axis: *axis }
-            }
-            ([Rotation(axis), Translation(slide)], _) => JointMotion::PinSlot {
-                axis: *axis,
-                slide: *slide,
-            },
-            ([Rotation(axis), Translation(first), Translation(second)], _)
-                if axis != first && axis != second && first != second =>
-            {
-                JointMotion::Planar { axis: *axis }
-            }
-            (_, [3, 4, 5]) => JointMotion::Ball,
-            _ => JointMotion::Native(nonblank_literal!("f3d:freedom:{}", listed())),
+        if codes == [3, 4, 5] {
+            return JointMotion::Ball;
         }
+        codes
+            .iter()
+            .map(|code| match FreeAxis::of(*code)? {
+                FreeAxis::Rotation(axis) => Some(DriveAxis::Rotation { axis }),
+                FreeAxis::Translation(axis) => Some(DriveAxis::Translation { axis }),
+                FreeAxis::Ball => None,
+            })
+            .collect::<Option<BTreeSet<_>>>()
+            .filter(|free| free.len() == codes.len())
+            .and_then(|free| JointMotion::leaving(|freedom| free.contains(&freedom)))
+            .unwrap_or_else(|| JointMotion::Native(nonblank_literal!("f3d:freedom:{}", listed())))
     }
 }
 

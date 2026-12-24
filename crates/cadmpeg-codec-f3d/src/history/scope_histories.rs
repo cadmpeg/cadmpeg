@@ -78,6 +78,7 @@ pub(crate) fn bind_scope_histories(
                 .or_insert(scope.id.as_str());
         }
     }
+    let past_faces = crate::records::sketch_links::past_faces(edge_recipes.tags);
     let edge_index = std::cell::OnceCell::new();
     let mut resolved = HashMap::<String, String>::new();
     let mut inferred_scopes = HashSet::<String>::new();
@@ -139,6 +140,11 @@ pub(crate) fn bind_scope_histories(
             .copied()
             .flat_map(crate::records::topology::body_recipe::DesignBodyRecipeOperand::references)
             .flat_map(|reference| &reference.candidate_faces);
+        let has_current = candidate_faces
+            .clone()
+            .any(|face| !past_faces.contains(face.as_str()));
+        let candidate_faces =
+            candidate_faces.filter(|face| !has_current || !past_faces.contains(face.as_str()));
         if candidate_faces.clone().next().is_some() {
             let mut matching = candidates.iter().filter(|history| {
                 historical_brep_source(&history.id).is_some_and(|source| {

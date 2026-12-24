@@ -194,15 +194,10 @@ pub(crate) fn validate_native(
     let data = match NativeData::load(ctx, namespace) {
         Ok(data) => data,
         Err(error) => {
-            let error = CodecError::from(error);
-            if matches!(error, CodecError::ResourceLimit(_)) {
-                return Err(error);
-            }
-            return Ok(vec![finding(
-                Check::NativeLinks,
-                format!("Inventor native arenas are invalid: {error}"),
-                None,
-            )]);
+            return Ok(vec![error.into_finding(
+                cadmpeg_ir::rule_name!("inventor/validate.native-records"),
+                "Inventor native arenas are invalid",
+            )?]);
         }
     };
 

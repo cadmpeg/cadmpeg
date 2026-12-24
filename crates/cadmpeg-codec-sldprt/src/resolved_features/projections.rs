@@ -144,15 +144,10 @@ pub(super) fn bind_circular_profile_by_dimension(
                 if parameter.owner.as_ref() != Some(&node.id) {
                     continue;
                 }
-                let Some(ParameterValue::Length(value)) = &parameter.value else {
-                    continue;
-                };
-                let expected = match parameter.display {
-                    Some(DimensionDisplay::Radius) => value.get(),
-                    Some(DimensionDisplay::Diameter) => value.get() * 0.5,
-                    None => continue,
-                };
-                if same_dimension_length(expected, radius) {
+                if parameter
+                    .radius()
+                    .is_some_and(|stated| same_dimension_length(stated, radius))
+                {
                     matches_dimension = true;
                     break;
                 }

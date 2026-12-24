@@ -100,7 +100,7 @@ fn three_record_instance() -> Vec<u8> {
 #[test]
 fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
     let instance = three_record_instance();
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     archive
         .start_file("Schemas/KnownSchema.xml", stored)
@@ -254,7 +254,7 @@ fn a_zstandard_protein_archive_decodes_and_patches() {
         "both members are copied as stored"
     );
 
-    let stored_options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored_options = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut archive, stored_options);
     archive
@@ -969,7 +969,7 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
 
 #[test]
 fn a_protein_entry_that_is_no_archive_is_given_up() {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut archive, stored);
     archive
@@ -1428,7 +1428,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
         bulk.extend_from_slice(&member.to_le_bytes());
     }
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -1633,7 +1633,7 @@ fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     logical.extend_from_slice(&u32::MAX.to_le_bytes());
     let instance = super::page_logical(&logical).unwrap();
 
-    let options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     zip.start_file("AssetData/InstanceProperties.bin", options)
         .unwrap();

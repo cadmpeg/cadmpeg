@@ -396,6 +396,17 @@ impl ProceduralSurfaceDefinition {
         }
     }
 
+    /// The support and signed distance of a uniform offset. The offset runs
+    /// along the oriented unit normal of the support.
+    #[must_use]
+    pub fn uniform_offset(&self) -> Option<(&SurfaceId, FiniteReal)> {
+        match self {
+            Self::Offset(payload) => Some((payload.support(), payload.distance())),
+            Self::ParallelOffset(payload) => Some((payload.support(), payload.distance())),
+            _ => None,
+        }
+    }
+
     /// Whether the construction owns a revision-gated cache form, which then
     /// states its solved-cache fit tolerance.
     #[must_use]

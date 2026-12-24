@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Referenced construction carriers cannot become independent export roots.
+//! Carriers that the written geometry stands without.
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
@@ -8,53 +8,9 @@ use cadmpeg_ir::{
 
 use super::{FastMap, FastSet};
 
-pub(super) fn construction_supports<'a>(
-    ir: &'a CadIr,
-    ctx: &DecodeContext<'_>,
-    resolve: impl Fn(&str) -> Option<&'a str>,
-) -> Result<FastSet<&'a str>, CodecError> {
-    let mut supports = FastSet::default();
-    let mut visit = |id: &str| {
-        if let Some(borrowed) = resolve(id) {
-            supports.insert(borrowed);
-        }
-        Ok(())
-    };
-    for curve in &ir.geometry.curves {
-        if let Some(SolvedCurveGeometry::Composite { segments, .. }) =
-            curve.geometry.solved().map(SolvedCurveGeometry::unplaced)
-        {
-            for segment in segments {
-                visit(segment.curve.as_str())?;
-            }
-        }
-    }
-    for surface in &ir.geometry.procedural_surfaces {
-        surface.visit_references(ctx, &mut visit)?;
-    }
-    for curve in &ir.geometry.procedural_curves {
-        curve.visit_references(ctx, &mut visit)?;
-    }
-    for pcurve in &ir.geometry.pcurves {
-        pcurve.visit_references(ctx, &mut visit)?;
-    }
-    Ok(supports)
-}
-
 fn is_independent(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
     source.and_then(|source| source.geometry_role)
         == Some(cadmpeg_ir::SourceGeometryRole::Independent)
-}
-
-pub(super) fn is_support(
-    id: &str,
-    source: Option<&cadmpeg_ir::SourceObjectAssociation>,
-    construction_supports: &FastSet<&str>,
-) -> bool {
-    let role = source.and_then(|source| source.geometry_role);
-    role == Some(cadmpeg_ir::SourceGeometryRole::Support)
-        || (role != Some(cadmpeg_ir::SourceGeometryRole::Independent)
-            && construction_supports.contains(id))
 }
 
 /// Carriers that only a construction names, with the carriers that construction

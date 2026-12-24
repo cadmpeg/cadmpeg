@@ -51,8 +51,8 @@ API: `cadmpeg_ir::validate::admit::{admit, admit_with_annotations, admit_with_ad
 | Rhino draft | `RHINO_DRAFT` (core + annotation rules) | Pre-finalize (arena order excluded). |
 | Rhino instance | `RHINO_INSTANCE` (core) | Pre-finalize; no mid-expansion finalize. |
 | CATIA admission | `CATIA_ADMISSION` (core) | Finalize first; pending native identities passed via helper. |
+| Solid Edge partition | Core via `admit` | Finalize first; each partition alone, before it joins the document. A refused partition is a given-up part. |
 | IGES projection check | Full `validate_neutral` | Non-refusing; each Error becomes `iges/projection.invalid`. |
-| SLDPRT written document | Full `validate_neutral` | Non-refusing; each Error becomes `record.invalid`. |
 
 Codecs outside this table run no internal decode or export admission gate and validate only at the application boundary.
 

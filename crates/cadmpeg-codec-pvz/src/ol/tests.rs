@@ -2,20 +2,21 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::unknown::part::{record_undecoded_kind, GivenUpPart};
 
 use super::{
     decode, generation, stored_exact_streams, Container, Generation, MemberGeometry, PackageResidue,
 };
 use crate::layout::token::{
-    STREAM_ATTRIBUTES, STREAM_EDGE_TESSELLATION, STREAM_EXACT_F64, STREAM_SURFACE_TESSELLATION,
+    EDGE_TESS_INDEX_TABLE, STREAM_ATTRIBUTES, STREAM_EDGE_TESSELLATION, STREAM_EXACT_F64,
+    STREAM_SURFACE_TESSELLATION,
 };
 use crate::loss::PvzLossCode;
 use crate::test_support::ol::{
     appearance_reference, appearance_values, edge_header, member, patch_header, primitive,
     stream_index, tlv, vertex_block,
 };
-use crate::test_support::{bracket_member, plate_member};
+use crate::test_support::{bracket_member, plate_member, with_expansion_limit, EXPANSION_LIMIT};
 
 const RED: [f32; 14] = [
     1.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.5, 0.5, 0.5, 32.0, 0.0, 0.0, 0.0, 1.0,
@@ -408,4 +409,30 @@ fn a_line_group_in_the_surface_stream_is_counted_not_triangulated() {
             PvzLossCode::TessellationRecordsUndecoded.kind(),
         ]
     );
+}
+
+#[test]
+fn an_edge_stream_past_the_expansion_limit_costs_only_itself() {
+    let mut edges = stream_index(STREAM_EDGE_TESSELLATION);
+    edges.extend(primitive(EDGE_TESS_INDEX_TABLE, &vec![0; EXPANSION_LIMIT]));
+    let mut surface = stream_index(STREAM_SURFACE_TESSELLATION);
+    surface.extend(patch_header(0xffff_ffff, 0));
+    surface.extend(vertex_block(&SQUARE, None));
+    surface.extend(primitive(0x1b, &[0, 1, 2]));
+    let bytes = member(
+        "DIV-OL08BL",
+        false,
+        &[
+            (STREAM_ATTRIBUTES, stream_index(STREAM_ATTRIBUTES)),
+            (STREAM_SURFACE_TESSELLATION, surface),
+            (STREAM_EDGE_TESSELLATION, edges),
+        ],
+    );
+    let geometry =
+        with_expansion_limit(|ctx| decode(ctx, "member.ol", View::over_retained(&bytes))).unwrap();
+    assert_eq!(geometry.meshes.len(), 1);
+    let [edges] = geometry.given_up.as_slice() else {
+        panic!("one stream is given up: {:?}", geometry.given_up);
+    };
+    assert_eq!(edges.loss().code, record_undecoded_kind());
 }

@@ -628,7 +628,8 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         ])
     );
 
-    // A same-sketch group where one operand fails to resolve stays Native and charges group-native.
+    // A same-sketch group where one operand fails to resolve stays Native, and
+    // one loss gives the reason.
     let (_, _, _, bad_scope) = fixture_with_flags(square_and_circles(), &[&[0]], &[(99, false)]);
     let mut bad_operand = bad_scope.extrude_profile().unwrap().clone();
     bad_operand.scope_reference_ordinal = 1;
@@ -643,17 +644,43 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
     );
     let failing_id = failing_scope.id.clone();
     let (failed_profile, failed_losses) =
-        bound_fixture_with_losses((sketch, entities, curves, failing_scope));
+        bound_fixture_with_losses((sketch, entities, curves, failing_scope.clone()));
     assert!(matches!(
         failed_profile,
         ProfileRef::Planar(PlanarProfileRef::Native(ref id)) if id == &failing_id
     ));
-    assert!(failed_losses
-        .iter()
-        .any(|note| note.code == F3dLossCode::FeatureExtrudeProfileGroupNative.kind()));
-    assert!(!failed_losses
-        .iter()
-        .any(|note| note.code == F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.kind()));
+    for code in [
+        F3dLossCode::FeatureExtrudeProfileGroupNative,
+        F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed,
+        F3dLossCode::FeatureProfileRegionUnresolved,
+    ] {
+        assert!(!failed_losses.iter().any(|note| note.code == code.kind()));
+    }
+    let extrusion = crate::test_support::extrusion::new_body(&failing_scope, failed_profile);
+    let reason = |placements: &[DesignSketchPlacement]| {
+        let mut losses = failed_losses.clone();
+        crate::design::decode::operands::native_profiles::charge_native_profiles(
+            std::slice::from_ref(&extrusion),
+            &crate::design::decode::operands::native_profiles::MemberRecords {
+                groups: &[],
+                faces: &[],
+                curves: &[],
+                entities: &[],
+                placements,
+            },
+            &mut losses,
+        );
+        let [loss] = &losses[failed_losses.len()..] else {
+            panic!("one reason: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::FeatureProfileRegionUnresolved.kind()
+        );
+        loss.message.clone()
+    };
+    assert!(reason(&[sketch_placement()]).contains("do not resolve to one selection"));
+    assert!(reason(&[]).contains("has no placement"));
 }
 
 #[test]

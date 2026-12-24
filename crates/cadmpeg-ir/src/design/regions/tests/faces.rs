@@ -132,6 +132,43 @@ fn region(outer: &[Use<'_>], holes: &[&[Use<'_>]]) -> PickTarget {
     }
 }
 
+#[test]
+fn a_profile_lies_on_the_one_sketch_of_all_its_picks() {
+    let drawn = rectangle("a", (0.0, 0.0), (2.0, 1.0));
+    let other = SketchId::mint("test:design:sketch#other").expect("identity");
+    let mut elsewhere = line("b", (0.0, 0.0), (1.0, 0.0));
+    elsewhere.sketch = other.clone();
+    let drawn = [drawn, vec![elsewhere]].concat();
+    let ring: [Use<'_>; 4] = [("as", None), ("ae", None), ("an", None), ("aw", None)];
+    let stored = PickTarget::SketchLoopRegion {
+        sketch: sketch(),
+        outer: 0,
+        holes: Vec::new(),
+    };
+
+    for on_one in [
+        whole(),
+        entities(&["as", "an"]),
+        profile(vec![region(&ring, &[]), stored.clone()]),
+        profile(vec![PickTarget::SketchEntity(entity_id("as")), stored]),
+    ] {
+        assert_eq!(on_one.sketch(&drawn), Some(&sketch()));
+    }
+    assert_eq!(entities(&["b"]).sketch(&drawn), Some(&other));
+    for on_none in [
+        entities(&["as", "b"]),
+        entities(&["as", "absent"]),
+        profile(vec![
+            PickTarget::Sketch(sketch()),
+            PickTarget::Sketch(other),
+        ]),
+        profile(vec![PickTarget::Sketch(sketch()), PickTarget::Component]),
+        profile(Vec::new()),
+    ] {
+        assert_eq!(on_none.sketch(&drawn), None);
+    }
+}
+
 /// The faces of each taken region.
 fn taken(arrangement: &Arrangement, profile: &ProfileRef) -> Projected<Vec<Vec<Shape>>> {
     let faces = arrangement.faces()?.faces();

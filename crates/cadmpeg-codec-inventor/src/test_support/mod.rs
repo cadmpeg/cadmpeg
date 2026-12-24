@@ -27,6 +27,16 @@ pub(crate) mod thicken;
 
 pub(crate) mod thread;
 
+/// The feature records of `document`.
+pub(crate) fn features(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    document: &crate::rse::RseInventory<'_>,
+) -> Result<crate::feature::FeatureInventory, cadmpeg_core::CodecError> {
+    let framing = std::cell::OnceCell::new();
+    let history = crate::feature::history_states::History::new(&document.active_carrier, &framing);
+    crate::feature::inventory(ctx, document, &history)
+}
+
 /// The findings of the native validation of `ir`, in a context over `input`.
 pub(crate) fn native_findings(
     input: &[u8],

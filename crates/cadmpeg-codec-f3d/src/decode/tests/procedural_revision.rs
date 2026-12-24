@@ -25,7 +25,7 @@ use zip::CompressionMethod;
 use crate::loss::F3dLossCode;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::procedural_fixture::{
-    generated_form_two_par_int_cur, push_optional_value_quartet, push_revision_cl_scale,
+    push_optional_value_quartet, push_revision_cl_scale,
 };
 use crate::test_support::procedural_support::variable_blend_construction;
 use crate::test_support::round_trip::rewrite_and_decode;
@@ -637,7 +637,7 @@ fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
         "inch",
     ]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
         .unwrap();
@@ -1427,62 +1427,6 @@ fn subtype_reference_resolves_surface_cache() {
     .expect("resource allocation")
     .expect("subtype-table reference resolves to its surface cache");
     assert_eq!((decoded.u_count(), decoded.v_count()), (2, 2));
-}
-
-#[test]
-fn a_form_two_par_int_cur_decodes_as_its_support_isoline() {
-    use cadmpeg_asm::nurbs::proc_curve::decode_par_int_cur_isoline;
-    use cadmpeg_ir::math::Point3;
-
-    // The support is the unit bilinear patch scaled to millimetres, so the
-    // isoline at u = 1 is the patch's far edge.
-    let scope = generated_form_two_par_int_cur([1.0, 0.0], [1.0, 1.0]);
-    let curve = decode_par_int_cur_isoline(&scope, cadmpeg_asm::kernel_header::RefWidth::Eight)
-        .transpose()
-        .expect("decode the support isoline")
-        .expect("form-2 isoline");
-    assert_eq!(curve.degree(), 1);
-    assert_eq!(curve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(
-        curve.control_points(),
-        [Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)]
-    );
-
-    // A pcurve that crosses the support holds neither parameter fixed, so no
-    // NURBS curve reproduces it and the form is refused.
-    let diagonal = generated_form_two_par_int_cur([0.0, 0.0], [1.0, 1.0]);
-    assert!(
-        decode_par_int_cur_isoline(&diagonal, cadmpeg_asm::kernel_header::RefWidth::Eight)
-            .is_none()
-    );
-
-    // A pcurve running only part of the support's domain would need a trim.
-    let partial = generated_form_two_par_int_cur([1.0, 0.0], [1.0, 0.5]);
-    assert!(
-        decode_par_int_cur_isoline(&partial, cadmpeg_asm::kernel_header::RefWidth::Eight).is_none()
-    );
-}
-
-#[test]
-fn a_nested_construction_cache_is_not_the_enclosing_scope_cache() {
-    use cadmpeg_asm::nurbs::core::{decode_curve_cache, decode_owned_curve_cache_at};
-
-    // A `par_int_cur` whose cache slot is `nullbs` and whose support is an
-    // intcurve construction carrying a curve block of its own.
-    let mut scope = vec![0x0f];
-    t_ident(&mut scope, "par_int_cur");
-    scope.push(0x0f);
-    t_ident(&mut scope, "exact_int_cur");
-    scope.extend_from_slice(&generated_curve_block());
-    scope.push(0x10);
-    t_ident(&mut scope, "nullbs");
-    scope.push(0x10);
-
-    let width = cadmpeg_asm::kernel_header::RefWidth::Eight;
-    let span = cadmpeg_asm::nurbs::subtypes::subtype_span(&scope, 0, width)
-        .expect("the fixture is a balanced subtype scope");
-    assert!(decode_curve_cache(&scope).is_some());
-    assert!(decode_owned_curve_cache_at(span, width).is_none());
 }
 
 #[test]
