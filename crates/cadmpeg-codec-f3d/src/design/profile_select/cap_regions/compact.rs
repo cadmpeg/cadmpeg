@@ -14,7 +14,9 @@ use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
@@ -23,6 +25,8 @@ mod two_sided;
 
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const SAME_SIDE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 pub(in crate::design::profile_select) fn selection_agrees(
     sketch: &crate::design::sketches::Sketch,
@@ -264,13 +268,10 @@ struct DeletedSide {
 }
 
 enum SideCarrier {
-    Plane {
-        origin: Point3,
-        normal: Vector3,
-    },
+    /// A point and the normal.
+    Plane((Point3, UnitVector3)),
     Cylinder {
-        origin: Point3,
-        axis: Vector3,
+        axis: (Point3, UnitVector3),
         radius: f64,
     },
 }
@@ -287,50 +288,34 @@ impl SideCarrier {
             .iter()
             .find(|row| row.surface == surface)
         {
-            return Some(Self::Plane {
-                origin: plane.origin,
-                normal: unit(plane.normal)?,
-            });
+            return plane.point_normal().map(Self::Plane);
         }
         let cylinder = topology
             .surface_cylinders
             .iter()
             .find(|row| row.surface == surface)?;
         Some(Self::Cylinder {
-            origin: cylinder.origin,
-            axis: unit(cylinder.axis)?,
+            axis: cylinder.axis_line()?,
             radius: cylinder.radius,
         })
     }
 
     fn coincides(&self, other: &Self, tolerance: f64) -> bool {
-        let parallel = |a: Vector3, b: Vector3| (a.dot(b).abs() - 1.0).abs() <= PARALLEL_CAP;
         match (self, other) {
-            (
-                Self::Plane { origin, normal },
-                Self::Plane {
-                    origin: other_origin,
-                    normal: other_normal,
-                },
-            ) => {
-                parallel(*normal, *other_normal)
-                    && other_origin.vector_from(*origin).dot(*normal).abs() <= tolerance
+            (Self::Plane(plane), Self::Plane(other)) => {
+                parallel::planes(*plane, *other, SAME_SIDE_SINE)
+                    .is_some_and(|(_, distance)| distance.abs() <= tolerance)
             }
             (
+                Self::Cylinder { axis, radius },
                 Self::Cylinder {
-                    origin,
-                    axis,
-                    radius,
-                },
-                Self::Cylinder {
-                    origin: other_origin,
                     axis: other_axis,
                     radius: other_radius,
                 },
             ) => {
-                parallel(*axis, *other_axis)
-                    && (radius - other_radius).abs() <= tolerance
-                    && other_origin.vector_from(*origin).cross(*axis).norm() <= tolerance
+                (radius - other_radius).abs() <= tolerance
+                    && parallel::lines(*axis, *other_axis, SAME_SIDE_SINE)
+                        .is_some_and(|(_, distance)| distance <= tolerance)
             }
             _ => false,
         }

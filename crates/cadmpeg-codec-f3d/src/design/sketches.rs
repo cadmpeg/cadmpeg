@@ -121,6 +121,30 @@ impl SketchGeometry {
     }
 }
 
+/// Whether `curve` is an arc that runs clockwise: its record states it about
+/// the normal opposite to that of the sketch.
+pub(crate) fn runs_clockwise(curve: &PlanarCurve) -> bool {
+    matches!(curve, PlanarCurve::Arc { start, end, .. } if end.get() < start.get())
+}
+
+/// `curve` in the neutral model, where every arc runs counterclockwise.
+pub(crate) fn neutral_curve(curve: &PlanarCurve) -> Cow<'_, PlanarCurve> {
+    match curve {
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } if runs_clockwise(curve) => Cow::Owned(PlanarCurve::Arc {
+            center: *center,
+            radius: *radius,
+            start: *end,
+            end: *start,
+        }),
+        _ => Cow::Borrowed(curve),
+    }
+}
+
 /// An entity of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntity {
@@ -163,7 +187,7 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction,
-            curve: entity.geometry.curve().map(Cow::Borrowed),
+            curve: entity.geometry.curve().map(neutral_curve),
         }
     }
 }

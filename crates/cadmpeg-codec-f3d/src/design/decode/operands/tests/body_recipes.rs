@@ -15,6 +15,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::indexed_header;
+use crate::test_support::lp_ascii;
 use crate::test_support::lp_utf16;
 use crate::test_support::operand_group_frame;
 use cadmpeg_ir::attributes::AttributeTarget;
@@ -677,6 +678,67 @@ fn body_recipe_operand_without_a_successor_record_refuses_another_frame() {
     assert_eq!(unique_body_recipe(&bytes, &header, &[&recipe]), None);
 
     let (bytes, recipe_at, _) = member_without_successor(&[], 8, 1739);
+    let recipe = member_recipe(recipe_at);
+    assert_eq!(unique_body_recipe(&bytes, &header, &[&recipe]), None);
+}
+
+/// A member `100` through `103` whose last record holds the recipe `entries`
+/// and `further` as the count of further items, with the header `1739` at the
+/// recipe end.
+fn member_with_recipe_entries(entries: &[(&str, u32)], further: u32) -> (Vec<u8>, usize, usize) {
+    let (mut bytes, name_at, _) = member_without_successor(&[], 0, 1739);
+    bytes.truncate(name_at);
+    bytes.extend_from_slice(&[0; 10]);
+    for word in [1, 3, 1] {
+        bytes.extend_from_slice(&u32::to_le_bytes(word));
+    }
+    bytes.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+    for (identity, key) in entries {
+        lp_ascii(&mut bytes, identity);
+        bytes.extend_from_slice(&key.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+    }
+    bytes.extend_from_slice(&further.to_le_bytes());
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    let recipe_at = bytes.len();
+    bytes.extend_from_slice(b"body_recipe_data");
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+    let next_at = bytes.len();
+    indexed_header(&mut bytes, *b"397", 1739);
+    (bytes, recipe_at, next_at)
+}
+
+/// An entry with a three-digit identity has the bytes of an indexed header. An
+/// entry with another number of digits has not.
+#[test]
+fn a_recipe_of_several_entries_without_a_successor_record_closes_at_its_end() {
+    let header = member_header();
+    for entries in [
+        &[("592", 11), ("592", 20), ("612", 16)][..],
+        &[("1592", 11)],
+        &[("27", 11), ("612", 16)],
+    ] {
+        let (bytes, recipe_at, next_at) = member_with_recipe_entries(entries, 0);
+        let recipe = member_recipe(recipe_at);
+        assert_eq!(
+            unique_body_recipe(&bytes, &header, &[&recipe]),
+            Some(&recipe),
+            "{entries:?}"
+        );
+        let operand = parse_body_recipe_operand(&bytes, &member_group(), 0, &header, &recipe)
+            .expect("body recipe operand with several entries");
+        assert_eq!(operand.next_record_index(), 1739);
+        assert_eq!(operand.next_byte_offset(), u64_from_index(next_at));
+    }
+
+    let entries = [("592", 11), ("612", 16)];
+    let (bytes, recipe_at, _) = member_with_recipe_entries(&entries, 1);
+    let recipe = member_recipe(recipe_at);
+    assert_eq!(unique_body_recipe(&bytes, &header, &[&recipe]), None);
+
+    let (mut bytes, recipe_at, next_at) = member_with_recipe_entries(&entries, 0);
+    bytes[next_at] = 4;
     let recipe = member_recipe(recipe_at);
     assert_eq!(unique_body_recipe(&bytes, &header, &[&recipe]), None);
 }

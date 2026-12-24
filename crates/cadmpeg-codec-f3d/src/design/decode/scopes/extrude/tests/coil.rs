@@ -531,6 +531,13 @@ fn extrude_scope_discriminators_follow_optional_indexed_reference() {
             .and_then(DesignExtrudePrologue::extent),
         Some(DesignExtrudeExtent::OneSidedDistance)
     );
+    assert!(matches!(
+        shifted_distance.extrude_prologue(),
+        Some(DesignExtrudePrologue::LegacyShifted {
+            side_extent_discriminator_offsets: [106, 110],
+            ..
+        })
+    ));
     let shifted_symmetric = scope(
         "Extrude",
         4,
@@ -1646,10 +1653,7 @@ fn shifted_reference_aware_extrude_scope_decodes_485_byte_class_323_symmetric_th
             operation_offset: u64_from_index(layout::OPERATION),
             direction_face_extend_values: [3, 0],
             side_extent_discriminators: [4, 4],
-            side_extent_discriminator_offsets: [
-                u64_from_index(symmetric::FIRST_SIDE_EXTENT),
-                u64_from_index(symmetric::SECOND_SIDE_EXTENT),
-            ],
+            side_extent_discriminator_offsets: [116, 129],
             extent: DesignExtrudeExtent::SymmetricThroughAll,
             direction_face_extend_offsets: [
                 u64_from_index(layout::DIRECTION),

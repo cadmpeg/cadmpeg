@@ -21,6 +21,7 @@ use super::treatment_index::TreatmentCache;
 use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
@@ -1132,8 +1133,14 @@ pub(super) fn historical_edge_axis(
         .filter(|axis| support_surfaces.contains(&axis.surface))
         .map(|axis| (axis.origin, axis.direction));
     let first = axes.next()?;
-    axes.all(|axis| same_axis_line(first, axis))
-        .then_some(first)
+    let line = |(origin, direction)| Some((origin, UnitVector3::normalized(direction)?));
+    let first_line = line(first);
+    axes.all(|axis| {
+        first_line
+            .zip(line(axis))
+            .is_some_and(|(first, axis)| same_axis_line(first, axis))
+    })
+    .then_some(first)
 }
 
 pub(super) fn bind_active_edge_operand_for_scope<'a>(

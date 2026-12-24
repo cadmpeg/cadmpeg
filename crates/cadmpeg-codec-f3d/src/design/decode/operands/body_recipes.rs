@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body recipe operands and frames.
 
-use crate::bytes::{is_guid_relaxed, lp_utf16_bounded};
+use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::{
-    body_recipe_family_name_frame as body_recipe_end,
+    body_recipe_family_name_frame as body_recipe_end, body_recipe_single_entry as recipe_record,
     indexed_design_record_header as indexed_header,
 };
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::{
+    indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
+};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
@@ -405,8 +407,9 @@ pub(super) fn body_recipe_prologue_end_with_index(
 /// prologue that ends at `prologue_end`.
 ///
 /// The header is record `record_index + 4` when the stream stores that record
-/// after the prologue. Otherwise the recipe record is the only indexed record
-/// after the prologue, and its successor must start at the recipe's fixed end.
+/// after the prologue. Otherwise the header at the recipe's fixed end closes
+/// the operand: the recipe is the entry table of the last prologue record, or
+/// the only indexed record after the prologue.
 #[cfg(test)]
 pub(super) fn body_recipe_operand_end(
     bytes: &[u8],
@@ -432,16 +435,43 @@ pub(super) fn body_recipe_operand_end_with_index(
     if records.first_at_or_after(prologue_end, successor).is_some() {
         return Some((successor, records.first_at_or_after(recipe_at, successor)?));
     }
+    let recipe_end = recipe_at.checked_add(body_recipe_end::LEN)?;
+    if family_name_after_entries(bytes, prologue_end) == Some(recipe_at) {
+        let close = indexed_record_header_at(bytes, recipe_end)?;
+        return Some((close.record_index, recipe_end));
+    }
     let recipe_record_at = next_indexed_record_offset(bytes, prologue_end)?;
     let close_at =
         next_indexed_record_offset(bytes, recipe_record_at.checked_add(indexed_header::LEN)?)?;
-    if recipe_record_at >= recipe_at || close_at != recipe_at.checked_add(body_recipe_end::LEN)? {
+    if recipe_record_at >= recipe_at || close_at != recipe_end {
         return None;
     }
     Some((
         View::u32_le_at(bytes, close_at.checked_add(indexed_header::RECORD_INDEX)?)?,
         close_at,
     ))
+}
+
+/// Offset of the family name that follows the entry table of the body-recipe
+/// record whose indexed header ends at `prologue_end`. A record with further
+/// items has no name there.
+fn family_name_after_entries(bytes: &[u8], prologue_end: usize) -> Option<usize> {
+    let record = prologue_end.checked_sub(indexed_header::LEN)?;
+    let entry_count = View::u32_le_at(bytes, record.checked_add(recipe_record::ENTRY_COUNT)?)?;
+    let mut cursor = record.checked_add(recipe_record::IDENTITY_TEXT_LENGTH)?;
+    for _ in 0..entry_count {
+        let (_, key) = lp_ascii_filtered_view(bytes, cursor, 1..=20, u8::is_ascii_digit)?;
+        let zeros = key.checked_add(4)?;
+        cursor = zeros.checked_add(8)?;
+        if bytes.get(zeros..cursor)? != [0; 8] {
+            return None;
+        }
+    }
+    let name_length = cursor.checked_add(4)?;
+    if View::u32_le_at(bytes, cursor)? != 0 || View::u32_le_at(bytes, name_length)? != 16 {
+        return None;
+    }
+    name_length.checked_add(4)
 }
 
 #[cfg(test)]

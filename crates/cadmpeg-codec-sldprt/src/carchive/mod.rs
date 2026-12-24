@@ -23,9 +23,11 @@ use cadmpeg_core::decode::{DecodeContext, View};
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod declaration;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
+pub(crate) mod word;
 
 /// The first map index that a class tag states in its long form.
 const LONG_TAG_INDEX_FROM: u32 = 0x7fff;

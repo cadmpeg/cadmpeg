@@ -5,6 +5,8 @@
 pub mod bezier;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
+/// Crossings, direction, and area of planar curves.
+pub mod crossings;
 
 pub(super) mod admitted;
 
@@ -74,6 +76,27 @@ impl KnotVector {
         for knot in &mut self.0 {
             *knot = -*knot;
         }
+    }
+
+    /// Reverse the order and reflect every value between `start` and `end`,
+    /// the knots of the parameterization `start + end - t`. The knots stay
+    /// unchanged when a reflected value is not finite.
+    pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
+        let reflect = |knot: f64| {
+            FiniteReal::new(knot)
+                .and_then(|knot| crate::math::reflect_parameter(knot, start, end))
+                .map(FiniteReal::get)
+        };
+        // The reflection keeps the order of the values, so all of them are
+        // finite when the outer two are.
+        for outer in [self.0.first(), self.0.last()].into_iter().flatten() {
+            reflect(*outer)?;
+        }
+        self.0.reverse();
+        for knot in &mut self.0 {
+            *knot = reflect(*knot)?;
+        }
+        Some(())
     }
 }
 
@@ -1772,31 +1795,15 @@ impl NurbsCurve {
     }
 
     /// Reverse poles and reflect knots within an admitted parameter range.
-    /// The curve stays unchanged when a reflected knot is not finite or the
-    /// resulting knot lane is decreasing.
+    /// The curve stays unchanged when a reflected knot is not finite.
     pub fn reverse_parameterization_in_range(
         &mut self,
         start: FiniteReal,
         end: FiniteReal,
     ) -> Option<()> {
-        let mut previous = None;
-        for knot in self.inner.knots.0.iter().rev() {
-            let reflected = FiniteReal::new(*knot)
-                .and_then(|knot| crate::math::reflect_parameter(knot, start, end))?;
-            if previous.is_some_and(|previous| previous > reflected) {
-                return None;
-            }
-            previous = Some(reflected);
-        }
         let inner = Arc::make_mut(&mut self.inner);
+        inner.knots.reverse_reflected(start, end)?;
         inner.poles.reverse();
-        inner.knots.0.reverse();
-        for knot in &mut inner.knots.0 {
-            // The validation pass reached the same original knot before mutation.
-            let reflected = FiniteReal::new(*knot)
-                .and_then(|knot| crate::math::reflect_parameter(knot, start, end))?;
-            *knot = reflected.get();
-        }
         Some(())
     }
 }

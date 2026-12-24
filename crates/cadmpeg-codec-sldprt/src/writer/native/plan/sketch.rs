@@ -441,7 +441,7 @@ impl<'a> Geometry<'a> {
             .map(|(id, curve)| (*id, curve.as_ref()))
             .collect();
         let arrangement = profile_check::arrange(&sketch.id, &curves, |_| false).ok()?;
-        let chains = profile_check::whole_chains(&arrangement, &curves)?
+        let chains = profile_check::whole_chains(&arrangement)?
             .into_iter()
             .map(|chain| chain.into_iter().map(position).collect())
             .collect::<Option<Vec<Vec<_>>>>()?;
