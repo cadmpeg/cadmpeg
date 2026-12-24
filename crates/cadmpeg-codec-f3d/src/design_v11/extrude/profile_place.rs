@@ -10,6 +10,8 @@ use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::ids::document_prefix;
 
+const HOLDER: &str = "the component that holds the profile selection";
+
 /// Where the component that holds the sketch of `profile` does not stand as it
 /// stood at the pick, state that component in each pick and the stored placement
 /// as a native option. The option replaces the present placement, so the picks
@@ -24,37 +26,23 @@ pub(super) fn state(
         return;
     };
     let picks = members.as_slice();
-    let of_sketches = picks
-        .iter()
-        .filter(|pick| source.read.picked_sketch(pick).is_some())
-        .count();
-    if stored.is_empty() || of_sketches == 0 || !document_prefix(&source.scope.id).is_empty() {
+    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
         return;
     }
     let groups = source.read.groups(source.scope).iter();
     let sole = groups.filter(|group| selects_profile(group)).count() == 1;
     let reach = match stored {
-        [places] if sole && of_sketches == picks.len() => {
-            source.read.profile_reach(places, source.component, picks)
-        }
-        _ => Err(()),
+        [places] if sole => source.read.profile_reach(places, source.component, picks),
+        _ => None,
     };
-    let reach = match reach {
-        Ok(None) => return,
-        Ok(Some(reach)) => reach,
-        Err(()) => {
-            let stands = stored.iter().all(|places| {
-                source
-                    .read
-                    .profile_stands(places, source.component, picks, agree)
-            });
-            if !stands {
-                source
-                    .unread
-                    .push("the component that holds the profile selection");
-            }
-            return;
+    let Some(reach) = reach else {
+        if !source
+            .read
+            .profiles_stand(stored, source.component, picks, agree)
+        {
+            source.unread.push(HOLDER);
         }
+        return;
     };
     if reach
         .present
@@ -64,9 +52,7 @@ pub(super) fn state(
     }
     let rigid = reach.picked.is_proper_rigid();
     let Some(placement) = rigid.then(|| frame(reach.picked)).flatten() else {
-        source
-            .unread
-            .push("the component that holds the profile selection");
+        source.unread.push(HOLDER);
         return;
     };
     source

@@ -55,7 +55,7 @@ use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
 };
-use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
+use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
@@ -1721,11 +1721,13 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether each component that the Extrude of `component` and the sketches of
-    /// `picks` can lie in stands as `places` stores it, by `agree`.
-    pub(super) fn profile_stands(
+    /// Whether, by `agree`, each component that the Extrude and the sketches of
+    /// `picks` can lie in stands as one of `stored` holds it, and each of
+    /// `stored` holds a sketch of `picks`. `component` is that of the Extrude,
+    /// where it states one. A sketch of that component needs no placement.
+    pub(super) fn profiles_stand(
         &self,
-        places: &DesignProfilePlaces,
+        stored: &[DesignProfilePlaces],
         component: Option<&ProductDefinitionId>,
         picks: &[Picked],
         agree: impl Fn(Transform, Transform) -> bool,
@@ -1735,85 +1737,73 @@ impl<'a> Read<'a> {
             places: held,
             ..
         } = self.scope;
-        let home = component.unwrap_or(definition);
-        let root = DesignOccurrencePlace::ROOT;
-        let frame = if home == definition {
-            &root
-        } else {
-            &places.own
-        };
-        let (Some(picked), Some(own)) = (
-            places.source.placement_in(frame),
-            held.present_placements(&frame.keys, Some(home), definition),
-        ) else {
-            return false;
-        };
-        let stands = |own: &Transform, source: &Transform| {
-            own.try_inverse_affine()
-                .and_then(|inverse| inverse.compose(*source))
-                .is_ok_and(|present| agree(present, picked))
-        };
-        picks.iter().all(|pick| {
-            let sketch = self
-                .picked_sketch(pick)
-                .and_then(|sketch| self.sketch_components.get(sketch));
-            held.present_placements(&places.source.keys, sketch, definition)
-                .is_some_and(|sources| {
-                    sources
-                        .iter()
-                        .all(|source| own.iter().all(|own| stands(own, source)))
+        let stands = |places: &DesignProfilePlaces, sketch: Option<&ProductDefinitionId>| {
+            let (Some(picked), Some(own), Some(sources)) = (
+                places.source.placement_in(&places.own),
+                held.present_placements(&places.own.keys, component, definition),
+                held.present_placements(&places.source.keys, sketch, definition),
+            ) else {
+                return false;
+            };
+            own.iter().all(|own| {
+                own.try_inverse_affine().is_ok_and(|inverse| {
+                    sources.iter().all(|source| {
+                        inverse
+                            .compose(*source)
+                            .is_ok_and(|present| agree(present, picked))
+                    })
                 })
-        })
+            })
+        };
+        let elsewhere = picks
+            .iter()
+            .map(|pick| {
+                self.picked_sketch(pick)
+                    .and_then(|sketch| self.sketch_components.get(sketch))
+            })
+            .filter(|sketch| component.is_none() || *sketch != component)
+            .collect::<Vec<_>>();
+        stored
+            .iter()
+            .all(|places| elsewhere.iter().any(|sketch| stands(places, *sketch)))
+            && elsewhere
+                .iter()
+                .all(|sketch| stored.iter().any(|places| stands(places, *sketch)))
     }
 
     /// How an Extrude of `component`, or of the definition of the scope,
-    /// reaches the component of `places` that holds the sketches of `picks`.
-    /// `None` where that component is its own. `Err` where the components of
-    /// the design and `places` do not agree.
+    /// reaches the component of `places` that holds every sketch of `picks`.
+    /// `None` where the components of the design and `places` do not agree.
     pub(super) fn profile_reach(
         &self,
         places: &DesignProfilePlaces,
         component: Option<&ProductDefinitionId>,
         picks: &[Picked],
-    ) -> Result<Option<ProfileReach>, ()> {
+    ) -> Option<ProfileReach> {
         let Scope {
             definition,
             places: held,
             ..
         } = self.scope;
-        let home = component.unwrap_or(definition);
-        let source = held
-            .named_since(&places.source.keys, definition)
-            .ok_or(())?;
-        if source.definition == home {
-            return Ok(None);
-        }
-        let elsewhere = picks
-            .iter()
-            .filter_map(|pick| self.sketch_components.get(self.picked_sketch(pick)?))
-            .any(|component| component != source.definition);
-        if elsewhere {
-            return Err(());
-        }
-        let root = DesignOccurrencePlace::ROOT;
-        let frame = if home == definition {
-            &root
-        } else {
-            &places.own
+        let own = held.named_since(&places.own.keys, definition)?;
+        let source = held.named_since(&places.source.keys, definition)?;
+        let holds = |pick: &Picked| {
+            self.picked_sketch(pick).is_some_and(|sketch| {
+                self.sketch_components.get(sketch).unwrap_or(definition) == source.definition
+            })
         };
-        let own = held.named_since(&frame.keys, definition).ok_or(())?;
-        if own.definition != home {
-            return Err(());
+        if own.definition != component.unwrap_or(definition) || !picks.iter().all(holds) {
+            return None;
         }
         let present = own
             .placement
             .zip(source.placement)
             .and_then(|(own, source)| own.try_inverse_affine().ok()?.compose(source).ok());
-        Ok(Some(ProfileReach {
+        Some(ProfileReach {
             context: self.context_between(Some(own.path), source.path),
-            picked: places.source.placement_in(frame).ok_or(())?,
+            picked: places.source.placement_in(&places.own)?,
             present,
-        }))
+        })
     }
 
     /// The picks of the tools of the Combine `scope`, a feature of

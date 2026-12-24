@@ -116,6 +116,16 @@ fn silent(stated: &Stated) -> bool {
         && !stated.lost(STORED)
 }
 
+/// Assert that `stated` states no other component, and charges that the profile
+/// can lie in one where `charged`.
+fn assert_charged_alone(stated: &Stated, charged: bool) {
+    let picks = picks(&extrude(stated).profile);
+    assert!(picks.iter().all(|pick| pick.context.is_none()), "{picks:?}");
+    assert_eq!(height(stated), None);
+    assert!(!stated.lost(STORED));
+    assert_eq!(stated.lost(HOLDER), charged, "{:?}", stated.losses);
+}
+
 /// Put occurrence 1 below occurrence 2 of another component of the root.
 fn paste(document: &mut Document) {
     let mut holder = ProductDefinition::new(component("holder"), Storage::Embedded);
@@ -160,7 +170,9 @@ fn a_component_pasted_into_another_one_since_the_pick_is_named_where_it_is() {
 fn a_profile_in_a_child_component_that_moved_states_the_occurrence() {
     let mut document = of_root_sketch(10.0);
     document.component = None;
-    document.sketch_components.clear();
+    for held in document.sketch_components.values_mut() {
+        *held = component("n");
+    }
     places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
     assert!(silent(&document.stated()));
 
@@ -174,10 +186,56 @@ fn a_profile_in_a_child_component_that_moved_states_the_occurrence() {
 }
 
 #[test]
-fn a_profile_in_the_component_of_the_feature_states_nothing() {
-    let mut document = of_root_sketch(30.0);
-    document.component = None;
-    assert!(silent(&document.stated()));
+fn an_extrude_without_a_component_takes_none_from_its_path() {
+    let root: &[&str] = &[];
+    for source in [root, &["2"]] {
+        for (z, charged) in [(10.0, false), (30.0, true)] {
+            let mut document = of_root_sketch(z);
+            document.component = None;
+            document.sketch_components.clear();
+            let mut other = Occurrence::new(occurrence("2"), component("other"), None);
+            other.transform = raised(20.0);
+            document.definitions[0].occurrences.push(other.id.clone());
+            document.occurrences.push(other);
+            let height = if source.is_empty() { 0.0 } else { 2.0 };
+            places(&mut document, place(&["1"], 1.0), place(source, height));
+            assert_charged_alone(&document.stated(), charged);
+        }
+    }
+}
+
+#[test]
+fn a_sketch_without_a_component_takes_none_from_its_path() {
+    for (z, charged) in [(10.0, false), (30.0, true)] {
+        let mut document = of_root_sketch(z);
+        document.component = None;
+        document.sketch_components.clear();
+        places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
+        assert_charged_alone(&document.stated(), charged);
+    }
+}
+
+#[test]
+fn a_profile_that_also_selects_in_the_component_of_the_feature_states_no_placement() {
+    for (z, charged) in [(10.0, false), (30.0, true)] {
+        let mut document = of_root_sketch(z);
+        let root = document.sketches.entities[0].id.clone();
+        let mut own = document.sketches.entities[0].clone();
+        own.id = SketchEntityId::mint("f3d:model:sketch-entity#own").unwrap();
+        own.sketch = SketchId::mint("f3d:model:sketch#own").unwrap();
+        document
+            .sketch_components
+            .insert(own.sketch.clone(), component("n"));
+        let selected = DesignSelectedProfile::Entities(vec![root, own.id.clone()]);
+        document.sketches.entities.push(own);
+        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+            profile: Some(selected),
+            ..DesignSweptSelection::default()
+        });
+        let stated = document.stated();
+        assert_eq!(picks(&extrude(&stated).profile).len(), 2);
+        assert_charged_alone(&stated, charged);
+    }
 }
 
 #[test]
@@ -207,8 +265,6 @@ fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
     for (change, z, charged) in cases {
         let mut document = of_root_sketch(z);
         change(&mut document);
-        let stated = document.stated();
-        assert_eq!((context(&stated), height(&stated)), (None, None));
-        assert_eq!(stated.lost(HOLDER), charged, "{:?}", stated.losses);
+        assert_charged_alone(&document.stated(), charged);
     }
 }

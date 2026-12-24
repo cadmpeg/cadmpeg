@@ -4250,6 +4250,18 @@ The selected historical slots of an extent group can have zero or several model 
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
+### DR-4719. Context of an Extrude profile whose component did not move
+
+**Question.** Which context does a profile pick state when its Sketch lies in another component than the `Extrude` and both components stand as at the pick?
+
+**Known.** `f3d.md` §3.1 "**Extrude profiles in another component.**" gives the locators of both components. The decoder states no context and no loss for such a pick.
+
+**Need.** The context of the component of the Sketch in each such pick, together with readers that take a profile pick with a context.
+
+**Conflict.** `cadir-v11.md` §5.8 resolves a pick without a context in the component of the feature. The locators place the Sketch in its own component, which can stand away from the component of the `Extrude`.
+
+**Note.** None.
+
 ### DR-359. Region selections with curve identities absent from their Sketch
 
 **Question.** When a counted region selection names a curve identity that its Sketch no longer owns, do the atomic regions that the stored Cut transition removes equal the selected regions?
