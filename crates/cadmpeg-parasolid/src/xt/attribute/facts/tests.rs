@@ -209,6 +209,24 @@ fn a_field_name_list_without_its_values_is_recorded() {
 }
 
 #[test]
+fn a_record_of_a_class_without_fields_is_an_instance_without_values() {
+    let fixture = Fixture::new(&[
+        key(60, "CLASS"),
+        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[]),
+        instance(40, 7, 50, 300, &[]),
+    ]);
+    let facts = attribute_facts(&fixture.bytes).unwrap();
+    assert!(facts.unresolved.is_empty());
+    assert_eq!(facts.classes[0].field_codes, []);
+    let [instance] = facts.instances.as_slice() else {
+        panic!("one instance: {:?}", facts.instances);
+    };
+    assert_eq!(instance.offset, fixture.offsets[2]);
+    assert_eq!((instance.class_index, instance.owner_xmt), (Some(0), 300));
+    assert!(instance.fields.is_empty());
+}
+
+#[test]
 fn every_value_family_resolves_through_its_declared_field_code() {
     let mut bytes = key(60, "FAMILY");
     bytes.extend(definition(
