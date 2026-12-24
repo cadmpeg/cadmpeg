@@ -937,14 +937,14 @@ pub(super) fn container_blobs(
         .collect())
 }
 
+/// The pairs of the body maps that select the model bodies of a Design
+/// `BulkStream`, which join its body-presentation owners by entity suffix.
 pub(crate) fn body_bindings(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyBinding>, CodecError> {
-    let records = body_map_records(bytes, meta)?;
-
     let mut bindings = Vec::new();
-    for record in records {
+    for record in selected_body_map_records(bytes, meta)? {
         bindings.extend(record.bindings);
     }
     Ok(bindings)

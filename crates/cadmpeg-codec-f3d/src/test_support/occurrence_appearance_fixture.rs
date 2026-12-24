@@ -5,7 +5,7 @@ use std::io::{Cursor, Write};
 
 use super::assembly_fixture::{f3d_with_xref_placements_and_records, XREF_ROLE};
 use super::body_map_fixture::f3d_with_breps_design_and_assets;
-use super::component_design::{nested_local_component_design_with, ExtraRecord};
+use super::component_design::{nested_local_component_design_with, BodyMapForm, ExtraRecord};
 use super::protein_fixture::generated_instance_properties_for;
 use super::smbh_geometry_fixture::synthetic_geometry_smbh;
 use super::zip_fixture::protein_asset;
@@ -161,21 +161,49 @@ pub(crate) struct BodyRecord {
     pub(crate) visual: &'static str,
     /// The library id after the visual token.
     pub(crate) library: &'static str,
+    /// Whether the record has the named-owner form with a colour, which states
+    /// a material assignment.
+    pub(crate) named: bool,
+}
+
+impl BodyRecord {
+    /// The bytes after the indexed header of the record of body `350`.
+    fn payload(self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        if self.named {
+            bytes.extend_from_slice(&[0; 10]);
+            lp_utf16(&mut bytes, "0_350");
+            for channel in [0.2_f32, 0.4, 0.6, 1.0] {
+                bytes.extend_from_slice(&channel.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            lp_utf16(&mut bytes, "22222222-2222-3333-4444-555555555551");
+        }
+        lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
+        lp_utf16(&mut bytes, self.material);
+        if self.named {
+            push_reference_u64(&mut bytes, 7);
+            bytes.push(0);
+            push_reference_u64(&mut bytes, 351);
+            lp_utf16(&mut bytes, "Plate");
+            bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+            bytes.extend_from_slice(&[1, 1]);
+        }
+        lp_utf16(&mut bytes, self.visual);
+        lp_utf16(&mut bytes, self.library);
+        bytes
+    }
 }
 
 /// The nested module design, whose body belongs to component `300`, with
 /// `appearances` and with the strings `own` in the record of the body.
+/// The body map has the form `map`.
 pub(crate) fn f3d_with_occurrence_appearances(
+    map: BodyMapForm,
     own: Option<BodyRecord>,
     appearances: &[Record],
 ) -> Vec<u8> {
-    let mut body = Vec::new();
-    if let Some(own) = own {
-        lp_utf16(&mut body, PHYSICAL_MATERIAL_LIBRARY_ID);
-        lp_utf16(&mut body, own.material);
-        lp_utf16(&mut body, own.visual);
-        lp_utf16(&mut body, own.library);
-    }
+    let body = own.map_or_else(Vec::new, BodyRecord::payload);
     let extra = (600_u32..)
         .zip(appearances)
         .map(|(entity, record)| ExtraRecord {
@@ -186,7 +214,7 @@ pub(crate) fn f3d_with_occurrence_appearances(
             payload: record.payload(),
         })
         .collect::<Vec<_>>();
-    let (bulk, meta) = nested_local_component_design_with(&[300], &body, &extra);
+    let (bulk, meta) = nested_local_component_design_with(&[300], map, &body, &extra);
     let mut visuals = appearances
         .iter()
         .map(|record| record.visual)
@@ -210,7 +238,7 @@ pub(crate) fn f3d_with_occurrence_appearances(
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect::<Vec<_>>();
     f3d_with_breps_design_and_assets(
-        &[("BREP.module.smbh", &synthetic_geometry_smbh())],
+        &[(map.blob_name(), &synthetic_geometry_smbh())],
         &bulk,
         &meta,
         &assets,

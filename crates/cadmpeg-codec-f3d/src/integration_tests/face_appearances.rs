@@ -8,8 +8,8 @@ use cadmpeg_test_support::appearance::stated_color;
 use super::decode;
 use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 use crate::test_support::appearance_fixture::{
-    f3d_with_face_entries, f3d_with_face_entries_of_two_bodies, f3d_with_painted_face, FaceEntry,
-    FACE_GUID,
+    f3d_with_face_entries, f3d_with_face_entries_and_a_snapshot_map,
+    f3d_with_face_entries_of_two_bodies, f3d_with_painted_face, FaceEntry, FACE_GUID,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_face_material_smbh;
 
@@ -225,12 +225,19 @@ fn a_face_with_a_read_and_an_unread_entry_states_the_read_one_and_a_loss() {
 }
 
 /// Copied bodies share the GUIDs of their faces, and each record gives the
-/// appearance of the faces of its body.
+/// appearance of the faces of its body. A modern and a snapshot body map join
+/// the record to its body.
 #[test]
 fn a_face_takes_the_entry_in_the_record_of_its_body() {
     const OTHER: &str = "22222222-2222-3333-4444-555555555555";
-    for (own, other) in [(VISUAL, OTHER), (OTHER, VISUAL)] {
-        let result = decode(f3d_with_face_entries_of_two_bodies(
+    for (own, other, archive) in [
+        f3d_with_face_entries_of_two_bodies,
+        f3d_with_face_entries_and_a_snapshot_map,
+    ]
+    .into_iter()
+    .flat_map(|archive| [(VISUAL, OTHER, archive), (OTHER, VISUAL, archive)])
+    {
+        let result = decode(archive(
             &synthetic_geometry_with_face_material_smbh(FACE_GUID),
             &[FaceEntry::new(own)],
             &[FaceEntry::new(other)],

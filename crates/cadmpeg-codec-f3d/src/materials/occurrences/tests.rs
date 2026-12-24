@@ -502,13 +502,15 @@ fn a_stated_origin_replaces_an_assumed_one() {
         .id
         .clone();
     let (set, assumed) = (OwnAppearance::Set, OwnAppearance::Assumed);
-    let unclear = OwnAppearance::Unclear;
+    let (unclear, undecoded) = (OwnAppearance::Unclear, OwnAppearance::Undecoded);
     for (origins, expected) in [
         ([set, assumed], set),
         ([assumed, set], set),
         ([assumed, assumed], assumed),
         ([unclear, assumed], assumed),
         ([assumed, unclear], assumed),
+        ([undecoded, unclear], unclear),
+        ([undecoded, set], set),
     ] {
         let mut appearances = OccurrenceAppearances::default();
         for origin in origins {

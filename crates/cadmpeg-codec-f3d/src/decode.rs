@@ -1004,6 +1004,19 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
     }
 }
 
+fn report_history_only_bodies(report: &mut DecodeBody, count: usize) {
+    if count != 0 {
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::HistoryOnlyBodyOmitted,
+            format_args!(
+                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; the appearance, physical material and display name of its body-presentation record stay native with it.",
+                count
+            ),
+        );
+    }
+}
+
 fn report_design_projection_gaps(
     report: &mut DecodeBody,
     native: &F3dNative,
@@ -1089,16 +1102,7 @@ fn report_design_projection_gaps(
             ),
         );
     }
-    if gaps.history_only_body_bindings != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::HistoryOnlyBodyOmitted,
-            format_args!(
-                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; the appearance, physical material and display name of its body-presentation record stay native with it.",
-                gaps.history_only_body_bindings
-            ),
-        );
-    }
+    report_history_only_bodies(report, gaps.history_only_body_bindings);
 
     if gaps.assumed_reference_image_flags != 0 {
         push_loss_vec(
@@ -2418,7 +2422,7 @@ impl<'a> F3dDecodeSession<'a> {
                         scan,
                         assets,
                         &prereqs.design_material_assignments,
-                        &[],
+                        &prereqs.design_body_bindings,
                     )?,
                     None => materials::decode(self.ctx, scan)?,
                 };
@@ -2723,6 +2727,12 @@ impl<'a> F3dDecodeSession<'a> {
         let scan = self.scan;
         let ctx = self.ctx;
         let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
+        if !history || matches!(design, DesignState::Absent) {
+            // No design projection reports these bodies.
+            let bindings = prereqs.design_body_bindings.iter();
+            let count = bindings.filter(|binding| binding.history_only).count();
+            report_history_only_bodies(&mut self.report, count);
+        }
         let geometry = match path {
             FinalizePath::Geometry(index) => {
                 if let (true, DesignState::Projected(design)) = (history, &design) {
