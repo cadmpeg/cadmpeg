@@ -24,7 +24,7 @@ use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_core::dialect::{Admission, DialectLayers};
+use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::Severity;
 use std::collections::BTreeSet;
