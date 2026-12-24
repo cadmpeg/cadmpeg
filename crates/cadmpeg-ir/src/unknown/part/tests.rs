@@ -491,8 +491,8 @@ fn a_piece_two_refusals_name_has_one_stub_and_one_loss() {
     )
     .expect("batch");
     assert_eq!(losses.len(), 2, "{losses:?}");
-    assert!(losses[0].message.ends_with("first"), "{losses:?}");
-    assert!(losses[1].message.ends_with("longer"), "{losses:?}");
+    assert!(losses[0].message.contains(": first;"), "{losses:?}");
+    assert!(losses[1].message.contains(": longer;"), "{losses:?}");
     assert_eq!(ir.native_unknowns("synthetic").expect("stubs").len(), 1);
     assert_eq!(fidelity.retained_records().len(), 1);
 }

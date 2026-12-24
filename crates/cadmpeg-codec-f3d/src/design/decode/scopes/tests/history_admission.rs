@@ -65,7 +65,7 @@ fn equivalent_scope_json_refuses_nested_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     let dimension = ResourceDimension::RecursionDepth;
-    let operation = "f3d configuration JSON depth";
+    let operation = "f3d scope variant provenance depth";
     let arena = DecodeArena::new();
     let error = cadmpeg_test_support::refusal::resource_limit_at(dimension, operation, |cap| {
         let mut scopes = vec![scope(42, 100, 7, 6), scope(42, 200, 9, 8)];

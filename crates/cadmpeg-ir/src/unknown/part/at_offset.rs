@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(row.loss().code, record_unreadable_kind());
         let message = row.loss().message;
         assert!(
-            message.ends_with("short; long; no face; no edge"),
+            message.contains(": short; long; no face; no edge; dropped="),
             "{message}"
         );
         assert_eq!(table.retained().data(), Some(&BYTES[..2]));

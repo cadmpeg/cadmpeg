@@ -20,7 +20,7 @@ fn configuration_json_nested_values_refuse_depth_limit() {
     let mut policy = DecodePolicy::default();
     policy.limits.max_recursion_depth = 2;
     refuse(
-        b"[[null]]",
+        b"[[[null]]]",
         policy,
         ResourceDimension::RecursionDepth,
         "parse F3D configuration JSON",
