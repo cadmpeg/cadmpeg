@@ -18,6 +18,7 @@ fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     let mirror_feature = feature(&wire, "Mirror1");
     let mirror = operation(mirror_feature, "pattern");
     assert_eq!(mirror["seeds"]["kind"], "bodies", "{mirror}");
+    assert_eq!(mirror["seeds"]["join"], false, "{mirror}");
     assert_eq!(picks(&mirror["seeds"]["bodies"]).len(), 1, "{mirror}");
     assert_eq!(mirror["layout"]["kind"], "mirror", "{mirror}");
     let [plane] = rows(&mirror["layout"]["value"]["plane"]["inputs"]) else {

@@ -922,3 +922,74 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
         }
     });
 }
+
+#[test]
+fn a_selection_of_sketch_curves_does_not_borrow_a_later_face_recipe() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::identity::ReferenceRun;
+    use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+
+    let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut bytes = chain(false);
+    for index in [200, 200, 201, 202, 203] {
+        header(&mut bytes, b"306", index);
+        bytes.extend_from_slice(&[0; 10]);
+    }
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    let recipe_at = u64_from_index(bytes.len());
+    bytes.extend_from_slice(b"face_recipe_data");
+    for value in [0i32, -1] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    header(&mut bytes, b"306", 204);
+    bytes.extend_from_slice(&[0; 10]);
+    let mut scope = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#80"),
+        DesignFeatureKind::Extrude,
+        80,
+    );
+    // The profile selection is the last reference, so no later one bounds it.
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 192;
+            draft.paired_byte_offset = 192;
+            draft.reference_members = ReferenceRun::unlocated(vec![90, 100]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut group = group();
+    group.id = format!("{stream}:construction-group#90");
+    group.operand_role = DesignConstructionOperandRole::ExtrudeProfile;
+    let header = DesignRecordHeader {
+        id: format!("{stream}:design-record-header#0"),
+        record_index: 100,
+        class_tag: DesignClassTag::try_from("264".to_owned()).unwrap(),
+        byte_offset: 0,
+    };
+    let recipe = ConstructionRecipe {
+        id: format!("{stream}:construction-recipe#{recipe_at}"),
+        byte_offset: recipe_at,
+        kind: ConstructionRecipeKind::Face,
+        design: None,
+        recipe_index: 0,
+        record_index: None,
+    };
+    let archive = crate::test_support::body_reference_tail_fixture::archive(&bytes, &[]);
+    crate::test_support::with_decode_context(|ctx| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let (operands, _) =
+                crate::design::decode::operands::face_operands::decode_face_operands(
+                    ctx,
+                    scan,
+                    std::slice::from_ref(&scope),
+                    std::slice::from_ref(&group),
+                    std::slice::from_ref(&header),
+                    std::slice::from_ref(&recipe),
+                    &[],
+                )
+                .unwrap();
+            assert!(operands.is_empty(), "{operands:?}");
+        });
+    });
+}

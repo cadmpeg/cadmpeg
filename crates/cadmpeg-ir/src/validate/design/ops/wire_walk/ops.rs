@@ -670,7 +670,14 @@ wire_fields! {
     }
     struct TextCurve { text: _, placement }
     enum TextPlacement { Plane(v0), OnCurve { path }, OnFace { path, faces } }
-    struct Thicken, recorded { thickness: _, source_settings, native_options, faces, boolean }
+    struct Thicken, recorded {
+        thickness: _,
+        source_settings,
+        native_options,
+        join: _,
+        faces,
+        boolean,
+    }
     struct Thread, recorded { start, spec, source_settings, native_options, face }
     enum ThreadLength { Full, Blind(_), ToElement { offset: _, element }, Standard, Native(_) }
     struct ThreadSpec {

@@ -24,6 +24,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 mod tests;
 
 pub(crate) mod reader;
+pub(crate) mod references;
 pub(crate) mod rules;
 
 /// The first map index that a class tag states in its long form.
@@ -84,6 +85,8 @@ pub(crate) struct Walk {
     pub(crate) threads: Vec<reader::WalkedThread>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The counted lists of references read, in stream order.
+    pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -422,6 +425,7 @@ fn read<'b>(
             status = Status::Stop(refusal);
         }
     }
+    let reference_lists = references::lists(&r);
     let known_tags = r
         .known
         .iter()
@@ -453,6 +457,7 @@ fn read<'b>(
         entities: r.entity_reads,
         contexts: r.contexts.iter().map(|context| context.at).collect(),
         threads: r.threads,
+        reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
         starts: r.starts,
