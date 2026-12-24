@@ -25,8 +25,8 @@ const NAME: &str = "Source v17";
 const ROOT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
 /// The frame of a derive record without a scope of the document `name` with
-/// the asset GUID `asset`. The base type has version 1 where the record states
-/// the version URN `version`, and version 3 where it does not.
+/// the asset GUID `asset`. It has the form for version 1 where it states the
+/// version URN `version`, and the form for version 3 where it does not.
 fn record(name: &str, asset: &str, version: Option<&str>) -> Vec<u8> {
     let mut body = vec![0; 10];
     lp_utf16(&mut body, GUID);
@@ -78,7 +78,8 @@ fn record(name: &str, asset: &str, version: Option<&str>) -> Vec<u8> {
 }
 
 /// A design whose timeline items are one derive record for each document of
-/// `names`, all with the asset GUID `asset` and the version URN `version`.
+/// `names`, all with the asset GUID `asset` and the version URN `version`. The
+/// base type has the version of their form.
 fn design_of_names(names: &[&str], asset: &str, version: Option<&str>) -> Vec<u8> {
     let mut records = RecordArchive::new();
     records.derive(CONTEXT_TYPE, EXTERNAL_DERIVE_TYPE);

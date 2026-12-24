@@ -40,7 +40,7 @@ pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
 
 /// The reading of the record itself, on which each link rests.
 const READ_FORM: &str =
-    "the derive record is read in the form that the version of its base type selects";
+    "the derive record is read in the form that the version of its base type is assumed to select";
 
 /// A derive record with the position of each scope that it names.
 pub(super) struct Context<'a> {

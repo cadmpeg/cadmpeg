@@ -96,7 +96,8 @@ fn link(
         context,
         &Context::new(context).scopes(led.iter().copied()).unwrap(),
     );
-    let form = "the derive record is read in the form that the version of its base type selects";
+    let form =
+        "the derive record is read in the form that the version of its base type is assumed to select";
     let document = "the document `Source v17` that it names as the source of the derive";
     let read = if field == "value.origin.source" {
         format!("{form}, {document}, and the bodies with the source identity of its root component as the source bodies")
