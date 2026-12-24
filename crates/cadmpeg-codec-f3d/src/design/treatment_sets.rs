@@ -496,8 +496,9 @@ fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
 /// The named `sets` of a scope: a set takes the `lanes` that its records name.
 /// When its records do not state all of its scalars, the size of its form that
 /// its group has in `unlisted`, the sets of the scope without its list,
-/// replaces them. A size that another set names replaces them only where it is
-/// the one size of all groups.
+/// replaces them when it has each scalar that the records state. A scalar that
+/// another set names replaces a missing one only where it is of the one size of
+/// all groups.
 fn completed<'a>(
     mut sets: Vec<BevelSet<'a>>,
     lanes: &[Scalar<'a>],
@@ -508,8 +509,7 @@ fn completed<'a>(
         let scalars = bevel.scalars().iter();
         scalars
             .map(|scalar| records.scalar_record(*scalar))
-            .collect::<Option<Vec<_>>>()
-            .filter(|scalars| !scalars.is_empty())
+            .collect::<Vec<_>>()
     };
     let mut named = HashSet::new();
     for set in &mut sets {
@@ -517,19 +517,23 @@ fn completed<'a>(
         named.extend(stated(&set.bevel).into_iter().flatten());
     }
     for set in &mut sets {
-        if stated(&set.bevel).is_some() {
+        let own = stated(&set.bevel);
+        if !own.is_empty() && own.iter().all(Option::is_some) {
             continue;
         }
         let record = set.group.map(|group| group.record_index);
         let other = unlisted.iter().find(|other| {
             other.group.map(|group| group.record_index) == record
                 && set.bevel.admits(&other.bevel)
-                && (other.shared
-                    || !other.bevel.scalars().iter().any(|scalar| {
-                        records
-                            .scalar_record(*scalar)
-                            .is_some_and(|record| named.contains(&record))
-                    }))
+                && stated(&other.bevel)
+                    .into_iter()
+                    .enumerate()
+                    .all(|(slot, record)| match own.get(slot).copied().flatten() {
+                        Some(own) => record == Some(own),
+                        None => {
+                            other.shared || record.is_none_or(|record| !named.contains(&record))
+                        }
+                    })
         });
         if let Some(other) = other {
             set.bevel = other.bevel;

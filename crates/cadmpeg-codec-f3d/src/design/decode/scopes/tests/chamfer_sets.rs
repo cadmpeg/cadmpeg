@@ -1049,9 +1049,10 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
     let face_only = (None, Some(FACE_GROUP));
     let both = (Some(GROUP), Some(FACE_GROUP));
     let layout = "select the layout that fits";
-    let item = "of base version 1";
+    let item = "also omits the byte after its set number";
     let level = "or the no-result flag of a set with entries";
-    let cases: [(Stored, &[&str]); 17] = [
+    let faces = "where an equal-distance set does";
+    let cases: [(Stored, &[&str]); 20] = [
         (base, &[]),
         (empty, &[]),
         (Stored { kind: 2, ..base }, &[]),
@@ -1092,7 +1093,14 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
                 groups: face_only,
                 ..base
             },
-            &["is the face group"],
+            &[],
+        ),
+        (
+            Stored {
+                groups: face_only,
+                ..older
+            },
+            &[layout, item],
         ),
         (
             Stored {
@@ -1100,7 +1108,22 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
                 groups: both,
                 ..base
             },
-            &["where an equal-distance set does"],
+            &[faces],
+        ),
+        (
+            Stored {
+                kind: 3,
+                groups: face_only,
+                ..base
+            },
+            &[faces],
+        ),
+        (
+            Stored {
+                versions: (3, 2, 1),
+                ..base
+            },
+            &[layout],
         ),
         (
             Stored {

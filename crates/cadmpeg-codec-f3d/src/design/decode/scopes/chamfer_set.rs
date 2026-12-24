@@ -2,6 +2,9 @@
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
 use super::shared_frames::{distinct_marked_references, Members};
+use crate::design::decode::scope_tables::{
+    member_byte_of_version, single_version, SCOPE_MEMBER_TYPE,
+};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -23,8 +26,6 @@ const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 /// The set class.
 const SET_TYPE_GUID: &str = "0D383DB2-A6E5-48C7-82D5-ED3DD0C275C5";
-/// The item base type of the scope and set classes.
-const ITEM_BASE_TYPE_GUID: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
 
 /// Source kinds of an equal-distance or distance-angle distance.
 pub(crate) const DISTANCE_KINDS: &[&str] = &["Distance", "leftDistance"];
@@ -58,17 +59,13 @@ impl ChamferVersions {
     /// The versions in the type rows of one segment, without the scope class.
     pub(super) fn from_rows(rows: &HashMap<u32, &SegmentType>) -> Self {
         let version = |guid: &str| {
-            let mut versions = rows
-                .values()
-                .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
-                .map(|row| row.version);
-            let first = versions.next()?;
-            versions.all(|version| version == first).then_some(first)
+            let rows = rows.values();
+            single_version(rows.map(|row| (row.type_guid.as_str(), row.version)), guid)
         };
         Self {
             scope: None,
             set: version(SET_TYPE_GUID),
-            item: version(ITEM_BASE_TYPE_GUID),
+            item: version(SCOPE_MEMBER_TYPE),
         }
     }
 
@@ -86,11 +83,19 @@ impl ChamferVersions {
 
     /// The layout of a list of these versions, where it is known.
     fn layout(self) -> Option<ListLayout> {
-        let versions = (self.scope?, self.set?, self.item?);
-        LIST_LAYOUTS
-            .iter()
-            .find(|(known, _)| *known == versions)
-            .map(|(_, layout)| *layout)
+        let (zero_bytes, reversal_byte) = match (self.scope?, self.set?) {
+            (3, 2) => (1, true),
+            (2, 2) => (0, true),
+            (2, 0) => (0, false),
+            _ => return None,
+        };
+        Some(ListLayout {
+            zero_bytes,
+            set: ChamferSetLayout {
+                reversal_byte,
+                item_byte: member_byte_of_version(self.item?)?,
+            },
+        })
     }
 }
 
@@ -122,39 +127,6 @@ impl ListLayout {
         self.zero_bytes == 1 && self.set == ChamferSetLayout::STATED
     }
 }
-
-/// The known layouts by the versions of the scope class, the set class and the
-/// item base type.
-const LIST_LAYOUTS: [((u32, u32, u32), ListLayout); 4] = [
-    (
-        (3, 2, 2),
-        ListLayout {
-            zero_bytes: 1,
-            set: ChamferSetLayout::STATED,
-        },
-    ),
-    (
-        (2, 2, 2),
-        ListLayout {
-            zero_bytes: 0,
-            set: ChamferSetLayout::STATED,
-        },
-    ),
-    (
-        (2, 2, 1),
-        ListLayout {
-            zero_bytes: 0,
-            set: ChamferSetLayout::WITHOUT_ITEM_BYTE,
-        },
-    ),
-    (
-        (2, 0, 1),
-        ListLayout {
-            zero_bytes: 0,
-            set: ChamferSetLayout::WITHOUT_BOTH_BYTES,
-        },
-    ),
-];
 
 /// The one value of `values`.
 fn only<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
@@ -206,6 +178,10 @@ pub(super) fn chamfer_set_list(
     Some(list)
 }
 
+fn is_equal_distance(set: &DesignChamferSet) -> bool {
+    matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. })
+}
+
 /// The loss for the parts of `list` that are read by an assumed layout.
 fn layout_assumptions(
     scope: &DesignParameterScope,
@@ -215,11 +191,6 @@ fn layout_assumptions(
 ) -> Option<LossNote> {
     let mut assumed: Vec<std::borrow::Cow<'static, str>> = Vec::new();
     let any = |test: fn(&DesignChamferSet) -> bool| list.sets.iter().any(test);
-    let equal =
-        |set: &DesignChamferSet| matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. });
-    let both_groups = |set: &DesignChamferSet| {
-        set.group_record_index.is_some() && set.face_group_record_index.is_some()
-    };
     let layout = versions.layout();
     match layout.filter(|_| fits_versions) {
         Some(layout) => {
@@ -229,22 +200,20 @@ fn layout_assumptions(
                 );
             }
             if !layout.set.item_byte
-                && list.sets.iter().any(|set| !equal(set) || both_groups(set))
+                && any(|set| {
+                    !is_equal_distance(set) || set.face_group_record_index.is_some()
+                })
             {
-                assumed.push("a set with two distances, an angle, or two groups omits the byte after its set number as other sets of base version 1 do".into());
+                assumed.push("a set with two distances, an angle, or a face group also omits the byte after its set number".into());
             }
         }
         None => assumed.push("the registered class versions do not select a known layout that fits the list, whose prefix and sets are each read by the one layout that fits them".into()),
     }
-    if list.sets.iter().any(|set| !equal(set) && both_groups(set)) {
+    if any(|set| !is_equal_distance(set) && set.face_group_record_index.is_some()) {
         assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does (DR-1125)".into());
     }
     if any(|set| set.rolled_back || set.no_result && set.entry_count != 0) {
         assumed.push("the rolled-back flag, or the no-result flag of a set with entries, does not change the set".into());
-    }
-    if any(|set| set.group_record_index.is_none()) {
-        assumed
-            .push("the group of a set without its first group reference is the face group".into());
     }
     if !list.flag {
         assumed.push("the clear flag byte before the entry count does not change the list".into());

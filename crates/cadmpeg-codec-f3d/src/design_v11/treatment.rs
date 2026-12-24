@@ -469,13 +469,16 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
         .iter()
         .filter(|set| set.shared)
         .filter_map(|set| set.group);
+    let names = |set: &DesignChamferSet, group: &DesignConstructionOperandGroup| {
+        [set.group_record_index, set.face_group_record_index].contains(&Some(group.record_index))
+    };
     let unlisted_face = |group: &DesignConstructionOperandGroup| {
         group.role() == DesignOperandRole::ROLE_0X10
             && !stored
                 .sets
                 .iter()
                 .flat_map(|list| &list.sets)
-                .any(|set| set.face_group_record_index == Some(group.record_index))
+                .any(|set| names(set, group))
     };
     if sets
         .iter()
@@ -500,15 +503,20 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
                 && !set.unlisted
                 && !set.bevel.is_fixed()
                 && set.group.is_some_and(|group| {
-                    group.role() == DesignOperandRole::ROLE_0X10
-                        && ![only.group_record_index, only.face_group_record_index]
-                            .contains(&Some(group.record_index))
+                    group.role() == DesignOperandRole::ROLE_0X10 && !names(only, group)
                 })
         };
-        if only.face_group_record_index.is_some() && sets.iter().any(unnamed_face) {
+        let edge_groups = sets
+            .iter()
+            .filter_map(|set| set.group)
+            .filter(|group| group.role() != DesignOperandRole::ROLE_0X10)
+            .count();
+        if (only.face_group_record_index.is_some() || edge_groups != 1)
+            && sets.iter().any(unnamed_face)
+        {
             source.assume(
                 F3dLossCode::FeatureChamferSetLayoutAssumed,
-                "the size of the only set is also the size of a face group beside the face group that it names (DR-460)",
+                "the size of the only set is also the size of a face group that it does not name, beside its face group or beside several edge groups (DR-460)",
             );
         }
     }
@@ -524,6 +532,20 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
         );
     }
     for set in stored.sets.iter().flat_map(|list| &list.sets) {
+        let not_faces = |group: &&DesignConstructionOperandGroup| {
+            set.group_record_index.is_none()
+                && names(set, group)
+                && group.role() != DesignOperandRole::ROLE_0X10
+        };
+        if let Some(group) = sets.iter().filter_map(|set| set.group).find(not_faces) {
+            source.assume(
+                F3dLossCode::FeatureChamferSetLayoutAssumed,
+                format_args!(
+                    "group {} of set {} has no face role and is read as the face group (DR-460)",
+                    group.record_index, set.record_index
+                ),
+            );
+        }
         let members = sets
             .iter()
             .filter_map(|bevel| bevel.group)

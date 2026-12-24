@@ -663,6 +663,7 @@ fn a_face_group_takes_the_size_of_the_one_set() {
         .stated();
     assert!(!stated.lost("the tangent-chain flag"));
     assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed));
     let held = chamfer(&stated);
     assert_eq!(held.sets.len(), 2);
     assert_eq!(held.sets[0].size, held.sets[1].size);
@@ -1021,6 +1022,24 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
         listed_sizes(&[(Some(100), None, 99)], vec![edge(0, 100)], &[1.0]),
         (vec![Some(1.0)], true)
     );
+    // The only set names one of two edge groups and not the face group.
+    assert_eq!(
+        listed_sizes(
+            &[(Some(100), None, 20)],
+            vec![edge(0, 100), face(1, 110), edge(2, 120)],
+            &[1.0]
+        ),
+        (vec![Some(1.0), Some(1.0), None], true)
+    );
+    // The set names its one group as the face group.
+    assert_eq!(
+        listed_sizes(&[(None, Some(100), 20)], vec![edge(0, 100)], &[1.0]),
+        (vec![Some(1.0)], true)
+    );
+    assert_eq!(
+        listed_sizes(&[(None, Some(110), 20)], vec![face(0, 110)], &[1.0]),
+        (vec![Some(1.0)], false)
+    );
     // One set of two names no owner of the scope.
     assert_eq!(
         listed_sizes(
@@ -1046,6 +1065,71 @@ fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
             &[1.0, 2.0]
         ),
         (vec![Some(2.0), Some(1.0)], false)
+    );
+}
+
+#[test]
+fn a_distance_that_a_set_states_is_not_replaced() {
+    let two = |record: u32, group: u32, first: u32, second: u32| {
+        bevel(
+            record,
+            group,
+            &cadmpeg_core::json!({
+                "kind": "two_distances",
+                "first_owner_record_index": first, "second_owner_record_index": second
+            }),
+        )
+    };
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let firsts = |sets: [serde_json::Value; 2]| {
+        let owners = [
+            (20, "Distance 1"),
+            (24, "Distance 2"),
+            (30, "Distance 1"),
+            (34, "Distance 2"),
+        ];
+        let mut document = Document::new([chamfer_scope(&cadmpeg_core::json!(sets))])
+            .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
+            .owners(owners.map(|(record, _)| (record, f64::from(record) / MM_PER_CM)));
+        for (record, kind) in owners {
+            let value = ParameterValue::Number(FiniteReal::new(f64::from(record)).unwrap());
+            document = place_last_parameter(
+                document.parameter(kind, length.clone(), value),
+                record,
+                f64::from(record) / MM_PER_CM,
+            );
+        }
+        let stated = document.stated();
+        let sizes = chamfer(&stated)
+            .sets
+            .iter()
+            .map(|set| match &set.size {
+                Some(ChamferSize::Distances { first, second }) => {
+                    [first, second].map(|distance| match distance {
+                        Some(Dimension::Parameter(id)) => {
+                            let ordinal = id.as_str().rsplit('#').next().unwrap();
+                            Some(owners[ordinal.parse::<usize>().unwrap()].0)
+                        }
+                        _ => None,
+                    })
+                }
+                size => panic!("{size:?}"),
+            })
+            .collect::<Vec<_>>();
+        (
+            sizes,
+            stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed),
+        )
+    };
+    // The stated distances contradict the owner order.
+    assert_eq!(
+        firsts([two(200, 100, 30, 99), two(201, 110, 20, 98)]),
+        (vec![[Some(30), None], [Some(20), None]], false)
+    );
+    // The stated distances agree with the owner order.
+    assert_eq!(
+        firsts([two(200, 100, 20, 99), two(201, 110, 30, 98)]),
+        (vec![[Some(20), Some(24)], [Some(30), Some(34)]], true)
     );
 }
 

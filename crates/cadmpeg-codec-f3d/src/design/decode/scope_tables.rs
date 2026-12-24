@@ -43,19 +43,28 @@ pub(crate) type PersistentIdentities = BTreeMap<u64, u32>;
 /// the scope-member type adds. `None` where the type table of `meta`
 /// registers no single version of that type.
 pub(super) fn stores_member_byte(meta: &MetaStream) -> Option<bool> {
-    let mut versions = meta
+    let rows = meta
         .types
         .iter()
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(SCOPE_MEMBER_TYPE)
-        })
-        .map(|row| row.version);
-    let version = versions.next()?;
-    if versions.next().is_some() {
-        return None;
-    }
+        .map(|row| (row.type_guid.as_str(), row.version));
+    member_byte_of_version(single_version(rows, SCOPE_MEMBER_TYPE)?)
+}
+
+/// The version of the type `guid`, when the type `rows` register only one.
+pub(super) fn single_version<'r>(
+    rows: impl Iterator<Item = (&'r str, u32)>,
+    guid: &str,
+) -> Option<u32> {
+    let mut versions = rows
+        .filter(|(row, _)| row.eq_ignore_ascii_case(guid))
+        .map(|(_, version)| version);
+    let first = versions.next()?;
+    versions.all(|version| version == first).then_some(first)
+}
+
+/// Whether `version` of the scope-member type adds a byte to each record that
+/// a scope owns. `None` for an unknown version.
+pub(super) fn member_byte_of_version(version: u32) -> Option<bool> {
     match version {
         0 | 1 => Some(false),
         2 => Some(true),
