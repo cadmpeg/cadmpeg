@@ -6,6 +6,7 @@ pub(super) mod selections;
 
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::joins_by_default;
@@ -27,8 +28,7 @@ pub(super) struct Read<'a> {
     pub(super) document: &'a Datums,
     hops: Hops,
     pub(super) objects: Objects<'a>,
-    /// The document's angular tolerance.
-    pub(super) angular: f64,
+    pub(super) tolerances: Tolerances,
     /// The history features by the sources that they state.
     pub(super) features: FeatureIndex<'a>,
     records: HistoryFeatures<'a>,
@@ -43,7 +43,7 @@ impl<'a> Read<'a> {
         document: &'a Datums,
         hops: Hops,
         objects: Objects<'a>,
-        angular: f64,
+        tolerances: Tolerances,
     ) -> Self {
         Self {
             histories,
@@ -52,7 +52,7 @@ impl<'a> Read<'a> {
             document,
             hops,
             objects,
-            angular,
+            tolerances,
             features: FeatureIndex::new(histories.iter().flat_map(|history| &history.features)),
             records: HistoryFeatures::new(histories),
             fillets: VariableFilletObjects::new(histories, lanes),

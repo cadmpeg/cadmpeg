@@ -1418,34 +1418,30 @@ fn coordinate_system_feature_rejects_a_reflected_local_system() {
 }
 
 #[test]
-fn coordinate_system_feature_rejects_a_local_system_outside_the_record_tolerance() {
-    let scan = local_system_scan(
-        7,
-        vec![local_system_frame([
-            1.0, 0.0, 0.0, 1.0e-10, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0,
-        ])],
-    );
-
-    // The normalized columns reach the IR frame constructor as unit vectors whose largest
-    // pairwise dot is 1.0e-10, and that constructor admits them.
-    assert!(cadmpeg_ir::units::RightHandedUnitCoordinateFrame::new(
-        Point3::new(5.0, 6.0, 7.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(1.0e-10, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0)
-    )
-    .is_some());
-    // The record is written to a tighter bound, so the feature stays unresolved.
-    assert_eq!(
+fn coordinate_system_feature_takes_a_local_system_within_the_document_angle() {
+    let operation = |skew: f64| {
         service_schema_operation(
-            &scan,
+            &local_system_scan(
+                7,
+                vec![local_system_frame([
+                    1.0, 0.0, 0.0, skew, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 6.0, 7.0,
+                ])],
+            ),
             &CadIr::empty(),
             7,
             Some(SchemaClass::CoordinateSystem),
-            "PRT_CSYS_DEF"
-        ),
-        Operation::CoordinateSystem(None)
+            "PRT_CSYS_DEF",
+        )
+    };
+    let frame = CoordinateFrame::new(
+        Point3::new(5.0, 6.0, 7.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(1.0e-10, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
     );
+    assert!(frame.is_some());
+    assert_eq!(operation(1.0e-10), Operation::CoordinateSystem(frame));
+    assert_eq!(operation(1.0e-9), Operation::CoordinateSystem(None));
 }
 
 #[test]

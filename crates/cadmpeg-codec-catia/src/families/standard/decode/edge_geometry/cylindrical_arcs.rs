@@ -153,7 +153,15 @@ pub(in crate::families::standard::decode) fn ranges(
         else {
             continue;
         };
-        if surface_revolution_axis(surface).is_none() {
+        if !matches!(
+            surface,
+            SurfaceGeometry::Solved(
+                SolvedSurfaceGeometry::Cylinder(_)
+                    | SolvedSurfaceGeometry::Cone(_)
+                    | SolvedSurfaceGeometry::Torus(_)
+                    | SolvedSurfaceGeometry::Sphere(_)
+            )
+        ) {
             continue;
         }
         for boundary in face_topology.boundaries() {
@@ -253,14 +261,16 @@ pub(in crate::families::standard::decode) fn ranges(
                 continue;
             };
             // A sphere states no axis, so azimuth on it is not a boundary relation.
-            if matches!(
-                surface,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_))
-            ) {
+            let SurfaceGeometry::Solved(solved) = surface else {
                 continue;
-            }
-            let Some((surf_origin, surf_axis, cyl_ref)) = surface_revolution_axis(surface) else {
+            };
+            let Some((surf_origin, surf_axis)) = solved.revolution_axis() else {
                 continue;
+            };
+            let (surf_origin, surf_axis) = (surf_origin.get(), *surf_axis.as_raw());
+            let cyl_ref = match solved {
+                SolvedSurfaceGeometry::Cylinder(cylinder) => Some(cylinder),
+                _ => None,
             };
             for boundary in face_topology.boundaries() {
                 let coedges = boundary.coedges();
@@ -2158,26 +2168,6 @@ fn merge_proposal_with_excess(
             bounds_excess,
             antipodal_inferred: false,
         }));
-}
-
-fn surface_revolution_axis(
-    surface: &SurfaceGeometry,
-) -> Option<(Point3, Vector3, Option<&CylinderSurface>)> {
-    match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => {
-            Some((c.origin().get(), *c.frame().axis().as_raw(), Some(c)))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(c)) => {
-            Some((c.origin().get(), *c.frame().axis().as_raw(), None))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(t)) => {
-            Some((t.center().get(), *t.frame().axis().as_raw(), None))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(s)) => {
-            Some((s.center().get(), *s.frame().axis().as_raw(), None))
-        }
-        _ => None,
-    }
 }
 
 /// A point of a boundary loop that constrains one arc of that loop.

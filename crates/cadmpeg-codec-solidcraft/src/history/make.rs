@@ -14,7 +14,6 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
@@ -100,12 +99,7 @@ pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
 
 /// The frame at `origin` with x axis `x` and z axis `z`.
 pub(super) fn frame_of(origin: V3, x: V3, z: V3) -> Option<FrameValue> {
-    Some(FrameValue {
-        origin: point3(origin)?,
-        x_axis: unit3(x)?,
-        y_axis: unit3(cross(z, x))?,
-        z_axis: unit3(z)?,
-    })
+    FrameValue::from_axes(point3(origin)?, unit3(z)?, unit3(x)?)
 }
 
 pub(super) fn frame(value: FrameValue) -> Construction<kinds::Frame> {
