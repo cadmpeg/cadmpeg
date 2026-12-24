@@ -9,16 +9,17 @@ use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// One loss for each object with a binding that no parameter of `parameters`
-/// holds, naming each such path and its expression. A joint's entries and a
-/// sketch's `AttachmentOffset` entries are charged where those are projected,
-/// and a Body's enumeration entries as its configuration tables.
-pub(super) fn charge_unheld(
+/// The loss of each object with a binding that no parameter of `parameters`
+/// holds, by the object, naming each such path and its expression. A joint's
+/// entries and a sketch's `AttachmentOffset` entries are charged where those
+/// are projected, and a Body's enumeration entries as its configuration
+/// tables. The bindings of a manufacturing object are not known here.
+pub(super) fn unheld(
     parameters: [&[StoredParameter]; 2],
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
-    losses: &mut Vec<LossNote>,
-) {
+) -> Vec<(String, LossNote)> {
+    let mut losses = Vec::new();
     let mut owned = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {
         owned
@@ -64,14 +65,16 @@ pub(super) fn charge_unheld(
             })
             .collect::<Vec<_>>();
         if !unheld.is_empty() {
-            losses.push(FreecadLossCode::ParameterBindingUnheld.note(format!(
+            let note = FreecadLossCode::ParameterBindingUnheld.note(format!(
                 "{}: no design parameter holds the expression bindings {}; they stay in the \
                  native ExpressionEngine record",
                 object.id(),
                 unheld.join(", ")
-            )));
+            ));
+            losses.push((object.id().as_str().to_owned(), note));
         }
     }
+    losses
 }
 
 /// Whether `parameter` is the target that `path` binds: the property or
