@@ -1484,17 +1484,19 @@ The arc starts at the start angle and ends at the end angle.
 Before the first geometry record, an edge proxy can store one edge moniker
 record for each selected edge, in the same order as its geometry records. An
 edge moniker record starts with `02 93 42 02`, a `u32`, `0xFFFFFFFF`, `0x02`,
-and a `u32` GUID count `g`, followed by `g` 16-byte little-endian GUIDs. Two
-adjacent-face lists follow; each is a `u32` pair count `m` followed by `m`
-pairs of `(u32 guid_index, u32 face_index)` with `guid_index < g`. Each GUID
-resolves through the body's `MONIKER/GUID_TABLE_ATTRIB` attribute in the
-Parasolid partition, and each `(guid_index, face_index)` pair matches the
-`MONIKER/MONIKER_DATA_ATTRIB` attributes on the adjacent faces. When every
-moniker record in the header uses tag `0x42` and the moniker count equals the
-geometry record count, the decoder keeps each record's bytes in the pick's
-native name. Moniker records that use another tag (such as `0x46` or `0x47`),
-or whose count differs from the geometry record count, leave the native name
-unset.
+and a nonzero `u32` GUID count `g`, followed by `g` 16-byte binary GUIDs
+(`u32` little-endian, `u16` little-endian, `u16` little-endian, and eight bytes
+in stored order). Two adjacent-face lists follow; each is a nonzero `u32` pair
+count `m` followed by `m` pairs of `(u32 guid_index, u32 face_index)` with
+`guid_index < g`. Each GUID resolves through the body's
+`MONIKER/GUID_TABLE_ATTRIB` attribute in the Parasolid partition, and each
+`(guid_index, face_index)` pair matches the `MONIKER/MONIKER_DATA_ATTRIB`
+attributes on the adjacent faces. When every moniker record in the header uses
+tag `0x42`, the moniker count equals the number of geometry records, and that
+number equals the stored geometry record count, the decoder keeps each record's
+bytes in the pick's native name. Moniker records that use another tag (such as
+`0x43` or `0x46`), or whose count differs from the geometry record count, leave
+the native name unset.
 
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.

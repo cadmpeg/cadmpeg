@@ -530,8 +530,12 @@ fn arc_uses_its_stored_start_angle_and_supports_wrap_around() {
     assert!((end.get().y - 20.0).abs() < EPS_MM);
 
     for bad in [f64::NAN, f64::INFINITY] {
-        bytes[97..105].copy_from_slice(&bad.to_le_bytes());
-        assert!(super::edge_witness(&bytes, 16).is_none());
+        let mut invalid = bytes.clone();
+        invalid[97..105].copy_from_slice(&bad.to_le_bytes());
+        assert!(super::edge_witness(&invalid, 16).is_none());
+        let mut invalid_end = bytes.clone();
+        invalid_end[105..113].copy_from_slice(&bad.to_le_bytes());
+        assert!(super::edge_witness(&invalid_end, 16).is_none());
     }
 }
 
@@ -559,18 +563,30 @@ fn edge_moniker(
     out
 }
 
+fn with_stated_count(header: &[u8], count: u32, geometry: &[u8]) -> Vec<u8> {
+    let mut bytes = header.to_vec();
+    bytes.extend(count.to_le_bytes());
+    bytes.extend([0_u8; 5]);
+    bytes.extend(geometry);
+    bytes
+}
+
 #[test]
 fn edge_picks_preserve_matching_monikers_verbatim() {
     let g0 = [0x11_u8; 16];
     let g1 = [0x22_u8; 16];
     let m0 = edge_moniker(0x42, &[g0, g1], &[(0, 2), (1, 0)], &[(0, 1)]);
     let m1 = edge_moniker(0x42, &[g0], &[(0, 3)], &[(0, 4)]);
-    let mut bytes = vec![0_u8; 20];
-    bytes.extend(&m0);
-    bytes.extend(&[0xaa, 0xbb]);
-    bytes.extend(&m1);
-    bytes.extend(&proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..]);
-    bytes.extend(&proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..]);
+    let mut header = vec![0_u8; 20];
+    header.extend(&m0);
+    header.extend(&[0xaa, 0xbb]);
+    header.extend(&m1);
+    let geometry = [
+        proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec(),
+        proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..].to_vec(),
+    ]
+    .concat();
+    let bytes = with_stated_count(&header, 2, &geometry);
     let (picks, read) = picks_of(&bytes);
     assert!(read);
     assert_eq!(picks.len(), 2);
@@ -588,7 +604,9 @@ fn edge_picks_preserve_matching_monikers_verbatim() {
 fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
     let g0 = [0x33_u8; 16];
     let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
+    let m_other_43 = edge_moniker(0x43, &[g0], &[(0, 1)], &[(0, 2)]);
     let m_compound = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    let m_no_guid = edge_moniker(0x42, &[], &[(0, 1)], &[(0, 2)]);
     let m_bad_guid = edge_moniker(0x42, &[g0], &[(1, 1)], &[(0, 2)]);
     let m_empty_side = edge_moniker(0x42, &[g0], &[], &[(0, 2)]);
     let geom_two = [
@@ -596,13 +614,17 @@ fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
         proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..].to_vec(),
     ]
     .concat();
-    for header in [
-        m0.clone(),
-        [m0.clone(), m_compound].concat(),
-        [m0.clone(), m_bad_guid].concat(),
-        [m0, m_empty_side].concat(),
+    for (stated, header) in [
+        (2, m0.clone()),
+        (2, [m0.clone(), m0.clone(), m0.clone()].concat()),
+        (3, [m0.clone(), m0.clone()].concat()),
+        (2, [m0.clone(), m_other_43].concat()),
+        (2, [m0.clone(), m_compound].concat()),
+        (2, [m0.clone(), m_no_guid].concat()),
+        (2, [m0.clone(), m_bad_guid].concat()),
+        (2, [m0, m_empty_side].concat()),
     ] {
-        let bytes = [header, geom_two.clone()].concat();
+        let bytes = with_stated_count(&header, stated, &geom_two);
         let (picks, read) = picks_of(&bytes);
         assert!(read);
         assert_eq!(picks.len(), 2);
@@ -615,7 +637,11 @@ fn repeated_edge_records_with_identical_monikers_emit_one_pick() {
     let g0 = [0x44_u8; 16];
     let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
     let geom = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
-    let bytes = [m0.clone(), m0, geom.clone(), geom].concat();
+    let bytes = with_stated_count(
+        &[m0.clone(), m0].concat(),
+        2,
+        &[geom.clone(), geom].concat(),
+    );
     let (picks, read) = picks_of(&bytes);
     assert!(read);
     assert_eq!(picks.len(), 1);

@@ -1973,7 +1973,7 @@ pub(crate) mod bend_line {
 /// Spec §15.6. Record length 97 B.
 ///
 /// ```text
-/// Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets and arc end-angle offset.
+/// Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets, the arc start-angle and end-angle offsets, and an 85-byte circular edge record ending with a u32 0 at offset 81.
 /// ```
 pub(crate) mod bend_arc {
     /// Record length in bytes. Spec §15.6.

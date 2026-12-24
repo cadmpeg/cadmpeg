@@ -58,6 +58,9 @@ const MONIKER_HEADER_BYTES: usize = 17;
 const MONIKER_GUID_COUNT_OFFSET: usize = 13;
 const MONIKER_GUID_BYTES: usize = 16;
 const MONIKER_PAIR_BYTES: usize = 8;
+/// Offset of the `u32` `0` trailer relative to the kind byte of a circular
+/// edge record (§7.6).
+const CIRCLE_TRAILER: usize = 81;
 /// The geometry kind byte of a straight edge (§7.6).
 const GEOMETRY_LINE: u8 = 3;
 /// Bytes from the geometry kind byte of a straight edge to its start, its
@@ -261,7 +264,7 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
         return None;
     }
     let angles = if kind == GEOMETRY_CIRCLE {
-        if View::u32_le_at(bytes, at.checked_add(bend_arc::START_ANGLE)?)? != 0 {
+        if View::u32_le_at(bytes, at.checked_add(CIRCLE_TRAILER)?)? != 0 {
             return None;
         }
         None
@@ -631,13 +634,17 @@ fn edge_monikers(bytes: &[u8]) -> Option<Vec<&[u8]>> {
 
 /// The distinct edges of the records that read, and one named pick for each
 /// other record. When every record has a matching `0x42` edge moniker in the
-/// header, each readable pick preserves that moniker verbatim in `native`.
+/// header and the record count matches the proxy's stated count, each readable
+/// pick preserves that moniker verbatim in `native`.
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
-    let record_count = geometry_records(proxy.bytes).count();
-    let monikers = edge_monikers(proxy.bytes).filter(|list| list.len() == record_count);
-    for (index, at) in (0_i64..).zip(geometry_records(proxy.bytes)) {
+    let records: Vec<usize> = geometry_records(proxy.bytes).collect();
+    let monikers = (stated_records(proxy.bytes) == Some(records.len()))
+        .then(|| edge_monikers(proxy.bytes))
+        .flatten()
+        .filter(|list| list.len() == records.len());
+    for (index, at) in (0_i64..).zip(records) {
         match edge_witness(proxy.bytes, at) {
             Some(witness) => {
                 let native = monikers
