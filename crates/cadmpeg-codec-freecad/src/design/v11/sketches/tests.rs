@@ -1174,6 +1174,72 @@ fn an_external_geometry_is_a_projection_of_its_linked_subelement() {
     );
 }
 
+/// An external geometry of each source kind keeps its link, and a flag that
+/// no field states stays in the source settings.
+#[test]
+fn external_geometry_keeps_its_source_and_its_unread_flags() {
+    let external = |sub: &str, flags: u32| {
+        format!(
+            r#"<Geometry type="Part::GeomPoint" ref="Source.{sub}"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Source.{sub}" Flags="{flags}"/></GeoExtensions><GeomPoint X="5" Y="6" Z="0"/></Geometry>"#
+        )
+    };
+    let cases = [
+        ("Edge1", 0, LinkState::Current, true, None),
+        ("Vertex2", 1, LinkState::Current, false, None),
+        ("Face3", 2, LinkState::Locked, true, None),
+        ("Edge4", 8, LinkState::Broken, true, None),
+        ("Edge5", 4, LinkState::Current, true, Some(4)),
+        ("Edge6", 7, LinkState::Locked, false, Some(7)),
+    ];
+    let links = cases
+        .iter()
+        .map(|(sub, ..)| link("Source", sub))
+        .collect::<String>();
+    let cached = cases
+        .iter()
+        .map(|(sub, flags, ..)| external(sub, *flags))
+        .collect::<String>();
+    let sketch = format!(
+        r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property><Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="{}">{links}</LinkSubList></Property><Property name="ExternalGeo" type="Part::PropertyGeometryList"><GeometryList count="{}"><Geometry type="Part::GeomLineSegment" id="-1"><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry><Geometry type="Part::GeomLineSegment" id="-2"><LineSegment StartX="0" StartY="0" EndX="0" EndY="1"/></Geometry>{cached}</GeometryList></Property>"#,
+        cases.len(),
+        cases.len() + 2
+    );
+    let ir = decode(&document(&[
+        ("Sketcher::SketchObject", "Sketch", sketch),
+        ("Part::Feature", "Source", String::new()),
+    ]));
+    for (index, (sub, _, state, construction, unread)) in cases.into_iter().enumerate() {
+        let held = entity(&ir, &format!("external:{index}"));
+        let EntityDefinition::Defined { form, solved } = &held.definition else {
+            panic!("{held:?}")
+        };
+        let EntityForm::Derived(derivation) = form.as_ref() else {
+            panic!("{held:?}")
+        };
+        assert!(matches!(solved, Some(PlanarCurve::Point(_))), "{held:?}");
+        assert_eq!(derivation.link, Some(state), "{sub}");
+        assert_eq!(held.construction, Some(construction), "{sub}");
+        let Picks::Named(members) = &derivation.source.picks else {
+            panic!("{derivation:?}")
+        };
+        assert!(
+            matches!(
+                members.as_slice()[0].native.as_ref().map(|name| &name.value),
+                Some(NativeNameValue::Text(name)) if name.as_str() == sub
+            ),
+            "{sub}: {members:?}"
+        );
+        assert_eq!(
+            held.source_settings
+                .get(&cadmpeg_ir::codec_name!("fcstd:external_geometry_flags")),
+            unread
+                .map(|flags| NativeOption::Integer(Dimension::Literal(flags)))
+                .as_ref(),
+            "{sub}"
+        );
+    }
+}
+
 #[test]
 fn an_offset_rotation_is_a_yaw_about_z() {
     let rows = [
@@ -1394,7 +1460,15 @@ fn a_native_constraint_names_the_fact_it_lacks() {
         ),
         (
             r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0"/>"#,
-            "stores no InternalAlignmentType and index",
+            "stores no readable InternalAlignmentType",
+        ),
+        (
+            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0" InternalAlignmentType="77" InternalAlignmentIndex="-1"/>"#,
+            "has InternalAlignmentType 77, which the decoder does not know",
+        ),
+        (
+            r#"<Constrain Name="" Type="99" First="1" FirstPos="0" Second="9" SecondPos="0"/>"#,
+            "has a Type that the decoder does not know",
         ),
         (
             r#"<Constrain Name="" First="1" FirstPos="0"/>"#,
@@ -1413,6 +1487,87 @@ fn a_native_constraint_names_the_fact_it_lacks() {
             ),
             "{constraint}"
         );
+    }
+}
+
+/// A relation whose operands do not have the shapes that its typed form needs
+/// stays native with its operands and its parameter, and the document is
+/// valid.
+#[test]
+fn a_constraint_on_curves_its_typed_relation_does_not_hold_stays_native() {
+    let ellipse = |x: u32| {
+        format!(
+            r#"<Geometry type="Part::GeomEllipse"><Ellipse CenterX="{x}" CenterY="0" MajorRadius="4" MinorRadius="2" MajorAxisX="1" MajorAxisY="0"/><Construction value="0"/></Geometry>"#
+        )
+    };
+    let (first, second) = (ellipse(20), ellipse(40));
+    let point = r#"<Geometry type="Part::GeomCircle"><Circle CenterX="1" CenterY="2" Radius="0"/><Construction value="1"/></Geometry>"#;
+    for (constraint, kind, fact, valued) in [
+        (
+            r#"<Constrain Name="" Type="12" First="3" FirstPos="0" Second="4" SecondPos="0"/>"#,
+            "fcstd:equal",
+            "equates operands",
+            false,
+        ),
+        (
+            r#"<Constrain Name="" Type="12" First="0" FirstPos="0" Second="2" SecondPos="0"/>"#,
+            "fcstd:equal",
+            "equates operands",
+            false,
+        ),
+        (
+            r#"<Constrain Name="" Type="11" First="5" FirstPos="0" Value="3"/>"#,
+            "fcstd:radius",
+            "measures the radius",
+            true,
+        ),
+        (
+            r#"<Constrain Name="" Type="2" First="2" FirstPos="0"/>"#,
+            "fcstd:horizontal",
+            "orients neither",
+            false,
+        ),
+        (
+            r#"<Constrain Name="" Type="5" First="2" FirstPos="3" Second="3" SecondPos="3"/>"#,
+            "fcstd:tangent",
+            "is a tangency of operands",
+            false,
+        ),
+        (
+            r#"<Constrain Name="" Type="5" First="0" FirstPos="0" Second="5" SecondPos="0"/>"#,
+            "fcstd:tangent",
+            "is a tangency of operands",
+            false,
+        ),
+        (
+            r#"<Constrain Name="" Type="9" First="0" FirstPos="0" Second="2" SecondPos="0" Value="1.5"/>"#,
+            "fcstd:angle",
+            "measures an angle of curves that are not lines",
+            true,
+        ),
+    ] {
+        let document = with_constraint(&[&first, &second, point], constraint);
+        assert!(
+            charges(
+                &document,
+                crate::loss::FreecadLossCode::DesignSketchRelationNative,
+                &format!("fcstd:design:sketch-constraint#Sketch:8 {fact}")
+            ),
+            "{constraint}"
+        );
+        let ir = decode(&document);
+        let relation = relations(&ir)
+            .into_iter()
+            .next_back()
+            .expect("the added constraint");
+        let SketchRelation::Native {
+            kind: held, values, ..
+        } = relation
+        else {
+            panic!("{relation:?}")
+        };
+        assert_eq!(held.as_str(), kind);
+        assert_eq!(!values.is_empty(), valued, "{constraint}");
     }
 }
 

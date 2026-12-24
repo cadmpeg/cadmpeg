@@ -2949,6 +2949,8 @@ fn parse_constraints(
             label_position: finite_attr(node, "LabelPosition"),
             native_ref: Some(property.id.clone()),
             alignment,
+            alignment_type: int_attr(node, "InternalAlignmentType"),
+            alignment_index: int_attr(node, "InternalAlignmentIndex"),
         });
     }
     Ok(ParsedConstraints {

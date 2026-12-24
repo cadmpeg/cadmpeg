@@ -233,7 +233,7 @@ that identify the side of the travel.
 
 **Question.** Which bits of the external geometry flags mark defining, frozen, detached, and missing geometry, and which carriers does a link to an edge, a vertex, a face, or another sketch store?
 
-**Known.** The decoder reads bit 0 as defining, bit 1 as frozen, and bit 3 as missing. It keeps each stored carrier with its link, and one link can own several carriers. No sketch under `corpus/` stores external geometry past the two axes, so no stored file confirms the bits or the carriers.
+**Known.** The decoder reads bit 0 as defining, bit 1 as frozen, and bit 3 as missing. It keeps the number where another bit is set. It keeps each stored carrier with its link, and one link can own several carriers. No sketch under `corpus/` stores external geometry past the two axes, so no stored file confirms the bits or the carriers.
 
 **Need.** Saved sketches with external geometry to an edge, a vertex, a face, and another sketch, and one sketch for each flag.
 
@@ -241,7 +241,7 @@ that identify the side of the travel.
 
 **Question.** Which points and curves does a perpendicular constraint at one point of two curves, a tangent constraint at a spline knot, or an angle at a point of two curves hold?
 
-**Known.** A perpendicular constraint between the ends of a line and an arc holds the ends together and puts the line through the arc center. The other forms stay native with `fcstd/design.sketch-relation-native`. A refraction constraint stays the native relation `fcstd:snells_law` with its three operands and its ratio, because no typed relation states a ratio of refractive indices.
+**Known.** A perpendicular constraint between the ends of a line and an arc holds the ends together and puts the line through the arc center. The other forms, and an angle between curves that are not lines, stay native with `fcstd/design.sketch-relation-native`. A refraction constraint stays the native relation `fcstd:snells_law` with its three operands and its ratio, because no typed relation states a ratio of refractive indices.
 
 **Need.** Saved sketches with each form, solved, with three operands where the form has them.
 

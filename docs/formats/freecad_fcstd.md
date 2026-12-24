@@ -578,7 +578,9 @@ when export or import changes object names. A nonnegative index takes precedence
 key. Absence or `-1` denotes no ordinal reference. Both index spellings, when present, are equal.
 Reserved axis records have no nonnegative reference index. One link may own zero, one, or multiple
 cached carriers. Carrier order remains `ExternalGeo` order; each associated carrier belongs to
-that link's single selector. The `Missing` flag marks a carrier whose referenced source is
+that link's single selector. CADIR decision: where the flags set a bit other than bits 0, 1, and 3, the
+source setting `external_geometry_flags` of the entity keeps the stored number. The `Missing` flag
+marks a carrier whose referenced source is
 unavailable. A cached carrier can outlive its live link; its solved geometry remains distinct
 from reference resolution. An empty key with no nonnegative reference index is detached and has
 no link. A short prefix, wrong reserved id, duplicate current link match, or any `GeometryList`
@@ -627,6 +629,11 @@ for two lines, or a line and a circular arc, this constraint is a `Perpendicular
 and a `Coincident` relation of the ends, whose id is the id of the first with `:ends`. The stored `Value`
 angle is the source option `value` of the first. At other points or on other curves the constraint stays
 native. Loss `design.sketch-relation-native` names the fact that a native constraint lacks.
+CADIR decision: a constraint is a typed relation only where its operands have the shapes that the
+relation needs. An equality of other than two lines or two circles or arcs, a radius or a diameter of
+other than a circle or an arc, an angle between curves that are not lines, an orientation of other than
+one line or two points, and a tangency of a point or at the center of a curve stay native with their
+operands and their parameter.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.
@@ -2699,7 +2706,10 @@ center at the pole and the weight of the pole as its radius. The knot index coun
 records, not their multiplicities: in `corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd` the cubic
 of sketch `SplineWeightRelation` stores two knots of multiplicity 4, and the point aligned to knot 1 is at
 the end of the curve. The neutral role `Knot(i)` names the first entry of the neutral knot vector with the
-value of that knot. An index past the stored poles or knots leaves the alignment native.
+value of that knot. CADIR decision: an index past the stored poles or knots, or an
+`InternalAlignmentType` that the decoder does not know, leaves the alignment native. The native relation
+keeps both numbers as the options `alignment_type` and `alignment_index`. The poles that the periodic
+extension appends are not stored poles.
 A declared count or multiplicity sum that disagrees with these relations is malformed.
 A record with no admitted finite planar neutral representation remains native with a loss.
 
