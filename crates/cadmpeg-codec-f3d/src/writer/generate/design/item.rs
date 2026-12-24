@@ -20,7 +20,6 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 
@@ -58,11 +57,6 @@ pub(super) enum Decision<'a> {
 }
 
 impl<'a> Decision<'a> {
-    /// Whether `feature` is written as a geometry item.
-    pub(super) fn writes(&self, feature: &FeatureId) -> bool {
-        self.items().iter().any(|item| item.feature() == feature)
-    }
-
     /// The reason the Base Feature holds `feature`, where the decision
     /// names it: the decided feature, or the later feature that causes the
     /// decision.
@@ -107,6 +101,14 @@ impl<'a> Item<'a> {
         match self {
             Self::Extrude(plan) => plan.feature,
             Self::Revolve(plan) => plan.feature,
+        }
+    }
+
+    /// The feature-family name of the item.
+    pub(super) fn family(&self) -> &'static str {
+        match self {
+            Self::Extrude(_) => super::roster::extrude::FAMILY,
+            Self::Revolve(_) => super::roster::revolve::FAMILY,
         }
     }
 
@@ -296,7 +298,7 @@ pub(super) fn plan<'a>(
     let stateful = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !target.is_stateless(feature, None).unwrap_or(false))
+        .filter(|(_, feature)| !super::is_stateless(target, feature))
         .map(|(position, feature)| (position, *feature))
         .collect::<Vec<_>>();
     let Some(feature) = stateful
@@ -650,7 +652,9 @@ impl<'a, 'p> Rows<'a, 'p> {
     /// position in the plan and the number of written sketches before the
     /// feature.
     fn sketch(&self, selection: &ProfileRef) -> Result<(usize, usize), &'static str> {
-        let sketch = picked_sketch(self.target, selection).ok_or(SKETCH_NOT_WRITTEN)?;
+        let sketch = selection
+            .sketch(&self.target.design.sketch_entities)
+            .ok_or(SKETCH_NOT_WRITTEN)?;
         let items = &self.sketches.items;
         // The item of a sketch that a feature keeps stands just before the
         // feature's own.
@@ -713,30 +717,6 @@ pub(super) fn unwritten_inputs(feature: &Feature) -> Vec<String> {
 /// written sketch.
 pub(super) const SKETCH_NOT_WRITTEN: &str = "its sketch is not written";
 
-/// The one sketch the picks of the profile `selection` lie on.
-fn picked_sketch<'a>(target: &'a CadIr, selection: &'a ProfileRef) -> Option<&'a SketchId> {
-    let Picks::Named(members) = &selection.picks else {
-        return None;
-    };
-    let sketch_of = |target_pick: &'a PickTarget| match target_pick {
-        PickTarget::Sketch(sketch)
-        | PickTarget::SketchRegion { sketch, .. }
-        | PickTarget::SketchLoopRegion { sketch, .. } => Some(sketch),
-        PickTarget::SketchEntity(id) => target
-            .design
-            .sketch_entities
-            .iter()
-            .find(|entity| &entity.id == id)
-            .map(|entity| &entity.sketch),
-        _ => None,
-    };
-    let (first, rest) = members.as_slice().split_first()?;
-    let sketch = sketch_of(&first.target)?;
-    rest.iter()
-        .all(|pick| sketch_of(&pick.target) == Some(sketch))
-        .then_some(sketch)
-}
-
 /// The sketch the profile of `feature` lies on, where the writer writes
 /// items of its family.
 pub(super) fn profile_sketch<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<&'a SketchId> {
@@ -744,7 +724,7 @@ pub(super) fn profile_sketch<'a>(target: &'a CadIr, feature: &FeatureId) -> Opti
         Typed::Extrude(extrude) => &extrude.profile,
         Typed::Revolve(revolve) => &revolve.profile,
     };
-    picked_sketch(target, selection)
+    selection.sketch(&target.design.sketch_entities)
 }
 
 /// Whether the state at `at` stands after every feature of `run`: after a

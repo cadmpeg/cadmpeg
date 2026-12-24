@@ -24,6 +24,7 @@
 
 mod angle;
 mod carrier;
+mod construction;
 mod describe;
 mod length;
 mod mesh_body;
@@ -37,6 +38,7 @@ mod writable;
 mod tests;
 
 pub use carrier::{curve_values, surface_reference, surface_values, write_nurbs_surface};
+pub use construction::{CarrierId, NamedCarriers, NoConeRecord};
 pub use describe::pcurve_kind;
 pub use length::{metres, weighted, weighted_metres};
 pub use mesh_body::{mesh_bodies, MeshBodies, RestatedBodyKind};

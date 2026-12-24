@@ -196,12 +196,12 @@ fn five_slots_are_not_read_inside_their_last_reference() {
 
     let mut through_all = bytes;
     through_all[126..130].copy_from_slice(&4_u32.to_le_bytes());
-    let prologue = read(&through_all, count).expect("a shifted prologue");
+    let prologue = read(&through_all, count).expect("a slotted prologue");
     assert_eq!(
         prologue.extent(),
         Some(DesignExtrudeExtent::OneSidedThroughAll)
     );
-    assert_eq!(side_offsets(prologue), (true, [126, 140]));
+    assert_eq!(side_offsets(prologue), (false, [126, 139]));
 }
 
 #[test]
@@ -224,15 +224,29 @@ fn a_form_that_the_current_layout_refuses_reads_at_its_slot_lane() {
         );
         assert!(distance_tail_admitted(prologue, u64_from_index(count)));
     }
+}
 
-    let (mut bytes, first, count) = frame(1, 2, FOUR_SLOTS, PLAIN);
+/// The current layout reads a through-all side at its slots: the group of the
+/// side is in the seventh slot, and the second-side extent is 13 bytes after the
+/// first.
+#[test]
+fn a_through_all_side_reads_in_the_current_layout() {
+    let mut slots = FOUR_SLOTS;
+    slots[2] = None;
+    slots[6] = Some(1161);
+    let (mut bytes, first, count) = frame(1, 2, slots, PLAIN);
     bytes[first..first + 4].copy_from_slice(&4_u32.to_le_bytes());
-    let prologue = read(&bytes, count).expect("a shifted prologue");
+    let prologue = read(&bytes, count).expect("a slotted prologue");
     assert_eq!(
         prologue.extent(),
         Some(DesignExtrudeExtent::OneSidedThroughAll)
     );
-    assert_eq!(side_offsets(prologue), (true, [116, 130]));
+    assert_eq!(prologue.start(), DesignExtrudeStart::FromFace);
+    assert_eq!(side_offsets(prologue), (false, [116, 129]));
+    assert_eq!(
+        super::super::extrude_marked_reference_slots(&bytes, prologue),
+        Some(slots)
+    );
 }
 
 #[test]

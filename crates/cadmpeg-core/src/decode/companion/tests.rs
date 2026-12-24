@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Companion, CompanionLoad, Companions};
+use super::{Companion, CompanionError, CompanionLoad, Companions};
 use crate::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
 #[derive(Debug)]
@@ -9,9 +9,14 @@ struct Fixed {
 }
 
 impl Companions for Fixed {
-    fn open(&self, anchor: Option<&str>, path: &str, max_bytes: u64) -> Result<Companion, String> {
+    fn open(
+        &self,
+        anchor: Option<&str>,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<Companion, CompanionError> {
         if crate::decode::u64_from_index(self.bytes.len()) > max_bytes {
-            return Err("too long".to_owned());
+            return Err(CompanionError::Unread("too long".to_owned()));
         }
         Ok(Companion {
             id: format!("{}|{path}", anchor.unwrap_or("input")),
@@ -54,11 +59,11 @@ fn an_opened_file_carries_its_identity_and_charges_the_input_budget() {
 struct Located;
 
 impl Companions for Located {
-    fn open(&self, _: Option<&str>, _: &str, _: u64) -> Result<Companion, String> {
-        Err("not read".to_owned())
+    fn open(&self, _: Option<&str>, _: &str, _: u64) -> Result<Companion, CompanionError> {
+        Err(CompanionError::Unread("not read".to_owned()))
     }
 
-    fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, String> {
+    fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, CompanionError> {
         Ok(format!("{}|{path}", anchor.unwrap_or("input")))
     }
 }

@@ -101,38 +101,6 @@ pub(super) fn polygon_signed_area_twice(points: &[[f64; 2]]) -> f64 {
     area
 }
 
-/// The parameter period of each axis of `support`, from its canonical
-/// parameterization: the azimuth of a cylinder, cone, sphere, or torus, the
-/// minor azimuth of a torus, and the knot domain of a periodic NURBS axis.
-fn support_parameter_periods(support: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    match support {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let length = |periodic: bool, degree: u32, knots: &[f64], count: usize| {
-                periodic
-                    .then(|| cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(degree, knots, count))
-                    .flatten()
-                    .map(|domain| domain.upper() - domain.lower())
-            };
-            [
-                length(
-                    nurbs.u_periodic(),
-                    nurbs.u_degree(),
-                    nurbs.u_knots().as_slice(),
-                    nurbs.u_count(),
-                ),
-                length(
-                    nurbs.v_periodic(),
-                    nurbs.v_degree(),
-                    nurbs.v_knots().as_slice(),
-                    nurbs.v_count(),
-                ),
-            ]
-        }
-        SolvedSurfaceGeometry::Transformed(placed) => support_parameter_periods(placed.basis()),
-        analytic => analytic_periods(analytic),
-    }
-}
-
 /// The one axis on which `support` closes, with the parameter length of one
 /// turn around it, or none where the support closes on no axis or on both.
 /// An analytic periodic axis closes over its period. A NURBS axis closes
@@ -171,29 +139,13 @@ fn support_turn(
             }
             lengths
         }
-        analytic => analytic_periods(analytic),
+        other => other.parameter_periods(),
     };
     Ok(match lengths {
         [Some(length), None] => Some((0, length)),
         [None, Some(length)] => Some((1, length)),
         _ => None,
     })
-}
-
-/// The period of each periodic axis of an analytic `support`.
-fn analytic_periods(support: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    const TAU: f64 = std::f64::consts::TAU;
-    match support {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some(TAU), None],
-        SolvedSurfaceGeometry::Torus(_) => [Some(TAU), Some(TAU)],
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [None, None],
-    }
 }
 
 /// The signed area of a closed parameter-space sample polygon, or `None`
@@ -536,7 +488,7 @@ pub(super) fn trimmed_boundary_windings<'a>(
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<BoundaryWinding>, CodecError> {
     let solved = support.solved();
-    let periods = solved.map_or([None, None], support_parameter_periods);
+    let periods = solved.map_or([None, None], SolvedSurfaceGeometry::parameter_periods);
     let mut windings = Vec::new();
     let mut open = Vec::new();
     let mut imaged = true;

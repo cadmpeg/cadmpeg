@@ -7,6 +7,7 @@
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::geometry::Surface;
@@ -1377,7 +1378,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     losses.extend(scope_history_losses);
     let mut edge_groups = crate::design::edge_resolve::group_edges::resolve(
-        ctx,
         crate::design::edge_resolve::group_edges::Sources {
             scopes: &design.design_parameter_scopes,
             groups: &design.design_construction_operand_groups,
@@ -1391,7 +1391,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
         (&design.asm_histories, &scope_histories),
         &mut losses,
-    )?;
+    );
 
     let scopes_ref = &design.design_parameter_scopes;
     let body_bindings_ref = &prereqs.design_body_bindings;
@@ -2588,13 +2588,12 @@ fn extend_related_design_records(
             &chamfer_set_conflicts,
         ),
     );
-    let fillet_set_conflicts =
-        crate::design::decode::scopes::fillet_set::retain_consistent_fillet_sets(
-            &mut design.design_parameter_scopes,
-            &decoded_groups,
-            &design.design_fillet_radius_groups,
-            &prereqs.design_parameter_owners,
-        );
+    let fillet_set_conflicts = crate::design::decode::scopes::fillet_set::settle_fillet_sets(
+        &mut design.design_parameter_scopes,
+        &decoded_groups,
+        &mut design.design_fillet_radius_groups,
+        &prereqs.design_parameter_owners,
+    );
     profile_losses.extend(
         crate::design::decode::scopes::fillet_set::fillet_set_conflict_loss(&fillet_set_conflicts),
     );
@@ -2722,6 +2721,20 @@ fn extend_related_design_records(
             &design.design_profile_curve_selections,
         ),
     );
+    crate::design::decode::operands::extrude_roles::restore_extrude_start_groups(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        design
+            .design_entity_selection_operands
+            .iter()
+            .map(|operand| {
+                (
+                    operand.id.as_str(),
+                    operand.scope_record_index,
+                    operand.group_record_index,
+                )
+            }),
+    );
     crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
         &mut design.design_parameter_scopes,
@@ -2739,7 +2752,7 @@ fn extend_related_design_records(
     );
     if cadmpeg_core::parallelism() > 1 && design.asm_histories.len() > 1 {
         let histories = &design.asm_histories;
-        crate::scoped::ordered(histories.len(), |index| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(histories.len(), |index| {
             drop(histories[index].states_oldest_first());
         });
     }
@@ -2953,6 +2966,17 @@ fn extend_related_design_records(
     });
     let mut vertex_operands = vertex_setup_res?;
     let (mut face_operands, face_operand_losses) = face_setup_res?;
+    crate::design::decode::operands::extrude_roles::restore_extrude_start_groups(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        face_operands.iter().filter_map(|operand| {
+            Some((
+                operand.id.as_str(),
+                operand.scope_record_index,
+                operand.group_record_index()?,
+            ))
+        }),
+    );
     let swept = crate::history::binding_histories::bind_related_history_sweep(
         ctx,
         crate::history::binding_histories::RelatedHistoryInputs {
@@ -3031,6 +3055,7 @@ fn extend_related_design_records(
         datum_inputs,
         timelines,
         &design.asm_histories,
+        &scope_histories,
     )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,

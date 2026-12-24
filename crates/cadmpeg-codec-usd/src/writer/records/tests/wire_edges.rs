@@ -188,7 +188,7 @@ fn lift() -> Transform {
 }
 
 #[test]
-fn a_periodic_spline_edge_across_the_seam_is_written_whole() {
+fn a_periodic_spline_edge_across_the_seam_keeps_its_part() {
     let periodic = square([-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0], true);
     let placed = SolvedCurveGeometry::Transformed(
         PlacedCurve::try_new(Box::new(periodic.clone()), lift()).expect("placement"),
@@ -200,10 +200,10 @@ fn a_periodic_spline_edge_across_the_seam_is_written_whole() {
             &[Point3::new(0.0, 2.0, z), Point3::new(2.0, 0.0, z)],
         );
         let points = read_back(&ir);
-        for (at, [x, y]) in SQUARE.into_iter().enumerate() {
-            assert!(near(points[2 * at], [x, y, z]), "{points:?}");
+        for (at, corner) in [(0, [0.0, 2.0, z]), (4, [0.0, 0.0, z]), (8, [2.0, 0.0, z])] {
+            assert!(near(points[at], corner), "{points:?}");
         }
-        assert!(reports(&ir, UsdLossCode::ExportCurveRangeNotWritten));
+        assert!(!reports(&ir, UsdLossCode::ExportCurveRangeNotWritten));
     }
 }
 

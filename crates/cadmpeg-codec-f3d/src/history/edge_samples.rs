@@ -35,11 +35,10 @@ fn historical_edge_samples_with_mode(
         .collect::<HashMap<_, _>>();
     let mut samples = Vec::new();
     for edge in &brep.edges {
-        let Some([start, end]) = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get)
-        else {
+        let Some(curve) = edge.curve().and_then(|curve| curves.get(curve.as_str())) else {
             continue;
         };
-        let Some(curve) = edge.curve().and_then(|curve| curves.get(curve.as_str())) else {
+        let Some([start, end]) = cadmpeg_ir::eval::edge_sample::edge_interval(edge, curve) else {
             continue;
         };
         let Some(edge_ref) = super::body_closures::stable_ref(edge.id.as_str()) else {
@@ -51,22 +50,11 @@ fn historical_edge_samples_with_mode(
             }
             continue;
         };
-        let parameter = 0.5 * start + 0.5 * end;
-        let Some(interior) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
-            EvaluationAdmission::Standard,
-            geometry,
-            parameter,
-        ))?
+        let Some((interior, tangent)) =
+            cadmpeg_ir::eval::edge_sample::middle(geometry, [start, end])?
         else {
             continue;
         };
-        let tangent = finite_or_refusal(cadmpeg_ir::eval::curve_tangent_solved(
-            EvaluationAdmission::Standard,
-            geometry,
-            parameter,
-        ))?
-        .and_then(|tangent| cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(tangent.get()))
-        .map(|tangent| *tangent.as_raw());
         let (bounds, carrier) = if include_bounds_and_carrier {
             #[cfg(test)]
             {
@@ -85,7 +73,7 @@ fn historical_edge_samples_with_mode(
         samples.push(crate::history_records::AsmHistoricalEdgeSample::new(
             edge_ref,
             interior.get(),
-            tangent,
+            tangent.map(|tangent| *tangent.as_raw()),
             bounds,
             carrier,
         ));

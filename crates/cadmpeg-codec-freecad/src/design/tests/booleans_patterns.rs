@@ -1432,35 +1432,57 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     let [CompositeStage::Linear(linear), CompositeStage::Scale(scale)] = stages.as_slice() else {
         panic!("ordered stages")
     };
+    let named = |id: &cadmpeg_ir::design::ids::ParameterId, name: &str| {
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| &parameter.id == id)
+            .expect("stage parameter");
+        parameter.id.as_str() == format!("fcstd:design:parameter#{}", name.replace('.', ":"))
+            && parameter
+                .name
+                .as_ref()
+                .is_some_and(|stated| stated.as_str() == name)
+            && parameter.owner
+                == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                    result
+                        .ir()
+                        .design
+                        .features
+                        .iter()
+                        .find(|feature| crate::test_support::of_object(feature, "Multi"))
+                        .expect("multi-transform")
+                        .id
+                        .clone(),
+                ))
+    };
     assert!(matches!(
         &linear.first.run.spacing,
         Spacing::Span {
-            count: Some(Dimension::Literal(3)),
-            ..
-        }
+            count: Some(Dimension::Parameter(count)),
+            span: Some(Dimension::Parameter(span)),
+        } if named(count, "Linear.Occurrences") && named(span, "Linear.Length")
     ));
-    assert!(matches!(&scale.count, Some(Dimension::Literal(3))));
-    assert!(matches!(&scale.factor, Some(Dimension::Literal(value)) if value.get() == 2.5));
-    let losses = non_placement_losses(result.report());
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "feature.operand-not-transferred" }));
+    assert!(matches!(
+        &scale.count,
+        Some(Dimension::Parameter(count)) if named(count, "Scaled.Occurrences")
+    ));
+    assert!(matches!(
+        &scale.factor,
+        Some(Dimension::Parameter(factor)) if named(factor, "Scaled.Factor")
+    ));
     let stage_loss = crate::loss::FreecadLossCode::ParameterStageNotTransferred
         .note("")
         .code;
-    for parameter in [
-        "Linear:Length",
-        "Linear:Occurrences",
-        "Scaled:Factor",
-        "Scaled:Occurrences",
-    ] {
-        assert!(
-            losses
-                .iter()
-                .any(|loss| { loss.code == stage_loss && loss.message.contains(parameter) }),
-            "missing loss for {parameter}: {losses:?}"
-        );
-    }
+    let losses = non_placement_losses(result.report());
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code != stage_loss && !loss.message.contains("composite stage")),
+        "{losses:?}"
+    );
 }
 
 const EPS_ORIGIN_AXIS: f64 = 1.0e-12;

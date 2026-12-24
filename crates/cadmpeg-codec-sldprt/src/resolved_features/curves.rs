@@ -1,6 +1,7 @@
 //! Marker arc, circle and rectangle profile resolution.
 
 use super::compact_reference_planes::principal_sketch_frame;
+use super::datums::{offset_frame, place_chains};
 use super::endpoints::{
     compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
     distinct_one_based_u16_endpoint_pair, distinct_u16_endpoints, marker_profile_curve_role,
@@ -24,8 +25,9 @@ use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
+use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
@@ -33,8 +35,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
-const EPS_CURVES_STORED_OFFSET_PLANE_NORMAL: f64 = 1.0e-8;
-const EPS_CURVES_STORED_OFFSET_PLANE_U_AXIS: f64 = 1.0e-9;
 
 #[derive(Clone, Copy, Debug)]
 struct CircularArcWitness<'a> {
@@ -1351,29 +1351,11 @@ pub(super) fn fitted_marker_circle(points: &[Point2], tolerance: f64) -> Option<
     };
     for (second_index, second) in rest.iter().enumerate() {
         for third in &rest[second_index + 1..] {
-            let determinant = 2.0
-                * (first.u * (second.v - third.v)
-                    + second.u * (third.v - first.v)
-                    + third.u * (first.v - second.v));
-            if !determinant.is_finite() || determinant.abs() <= tolerance * tolerance {
+            let Some((center, radius)) = circle::through(*first, *second, *third) else {
                 continue;
-            }
-            let first_norm = first.u * first.u + first.v * first.v;
-            let second_norm = second.u * second.u + second.v * second.v;
-            let third_norm = third.u * third.u + third.v * third.v;
-            let center = Point2::new(
-                (first_norm * (second.v - third.v)
-                    + second_norm * (third.v - first.v)
-                    + third_norm * (first.v - second.v))
-                    / determinant,
-                (first_norm * (third.u - second.u)
-                    + second_norm * (first.u - third.u)
-                    + third_norm * (second.u - first.u))
-                    / determinant,
-            );
-            let radius = (first.u - center.u).hypot(first.v - center.v);
-            if radius.is_finite()
-                && radius > tolerance
+            };
+            let center = center.get();
+            if radius > tolerance
                 && points.iter().all(|point| {
                     same_dimension_length((point.u - center.u).hypot(point.v - center.v), radius)
                 })
@@ -1392,28 +1374,6 @@ fn nodes_by_record(nodes: &[Node]) -> HashMap<&str, &Node> {
         by_record.entry(node.native_ref.as_str()).or_insert(node);
     }
     by_record
-}
-
-/// The u axis that an offset plane stores with its own frame (`sldprt.md` §2,
-/// offset reference planes). The decoder takes it only when the stored normal
-/// points the way of the normal the plane inherits and the axis lies in that
-/// plane, so that the derived frame stays admissible.
-fn stored_offset_plane_u_axis(
-    (normal, u_axis): (Vector3, Vector3),
-    inherited_normal: Vector3,
-) -> Option<Vector3> {
-    let lengths = [inherited_normal.norm(), normal.norm(), u_axis.norm()];
-    if !lengths
-        .iter()
-        .all(|length| length.is_finite() && *length > f64::EPSILON)
-    {
-        return None;
-    }
-    let codirectional = inherited_normal.dot(normal)
-        >= (1.0 - EPS_CURVES_STORED_OFFSET_PLANE_NORMAL) * lengths[0] * lengths[1];
-    let in_plane = inherited_normal.dot(u_axis).abs()
-        <= EPS_CURVES_STORED_OFFSET_PLANE_U_AXIS * lengths[0] * lengths[2];
-    (codirectional && in_plane).then_some(u_axis)
 }
 
 /// The frame that the node states for its plane.
@@ -1436,87 +1396,98 @@ fn stated_plane_frame(node: &Node) -> Option<SketchPlaneFrame> {
     }
 }
 
+/// The frame of the plane that `reference` names, where `frames` holds those
+/// of the plane features.
+pub(crate) fn reference_plane_frame(
+    reference: &PlaneReference,
+    frames: &HashMap<&FeatureId, SketchPlaneFrame>,
+) -> Option<SketchPlaneFrame> {
+    match reference {
+        PlaneReference::Feature(plane) => frames.get(plane).copied(),
+        PlaneReference::Support(frame) => Some(SketchPlaneFrame::from_frame(
+            (
+                frame.origin().get(),
+                frame.normal().get(),
+                frame.u_axis().get(),
+            ),
+            SketchPlaneUAxisSource::ResolvedSupportPlane,
+        )),
+        PlaneReference::Face => None,
+    }
+}
+
+/// The frame of each plane feature of `nodes`: the one it states, else the one
+/// its offset places.
+pub(crate) fn node_plane_frames(nodes: &[Node]) -> HashMap<&FeatureId, SketchPlaneFrame> {
+    let stated = nodes
+        .iter()
+        .filter_map(|node| Some((&node.id, stated_plane_frame(node)?)))
+        .collect::<HashMap<_, _>>();
+    let mut offsets = Vec::new();
+    for node in nodes {
+        if let Role::Plane(Plane::Offset {
+            reference: Some(reference),
+            distance,
+            stored,
+        }) = &node.role
+        {
+            offsets.push((&node.id, reference, *distance, *stored));
+        }
+    }
+    let index = offsets
+        .iter()
+        .enumerate()
+        .map(|(index, (id, ..))| (*id, index))
+        .collect::<HashMap<_, _>>();
+    let place = |index: usize, source: SketchPlaneFrame| {
+        let (_, _, distance, stored) = offsets.get(index)?;
+        let (origin, normal, u_axis) = offset_frame(source.as_tuple(), *distance, *stored);
+        Some(SketchPlaneFrame {
+            origin,
+            normal,
+            u_axis,
+            principal: None,
+            ..source
+        })
+    };
+    let mut placed = offsets
+        .iter()
+        .enumerate()
+        .map(|(index, (_, reference, ..))| place(index, reference_plane_frame(reference, &stated)?))
+        .collect::<Vec<_>>();
+    place_chains(
+        &mut placed,
+        |child| match offsets.get(child)?.1 {
+            PlaneReference::Feature(plane) => index.get(plane).copied(),
+            PlaneReference::Support(_) | PlaneReference::Face => None,
+        },
+        place,
+    );
+    let mut frames = stated;
+    for ((id, ..), frame) in offsets.iter().zip(placed) {
+        if let Some(frame) = frame {
+            frames.insert(*id, frame);
+        }
+    }
+    frames
+}
+
 pub(super) fn sketch_plane_frames(
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
 ) -> HashMap<u32, SketchPlaneFrame> {
     let by_record = nodes_by_record(nodes);
-    let mut source_by_node = HashMap::new();
+    let frames = node_plane_frames(nodes);
+    let mut by_source = HashMap::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
-        let Some((id, source)) = by_record
+        if let Some((source, frame)) = by_record
             .get(feature.id.as_str())
-            .and_then(|node| Some((node.id.as_str(), feature.source_value()?)))
-        else {
-            continue;
-        };
-        source_by_node.entry(id).or_insert(source);
-    }
-    let mut frames_by_node = HashMap::new();
-    for node in nodes {
-        if let Some(frame) = stated_plane_frame(node) {
-            frames_by_node.insert(node.id.as_str(), frame);
-        }
-    }
-    loop {
-        let mut derived = Vec::new();
-        for node in nodes
-            .iter()
-            .filter(|node| !frames_by_node.contains_key(node.id.as_str()))
+            .and_then(|node| Some((feature.source_value()?, *frames.get(&node.id)?)))
         {
-            let Role::Plane(Plane::Offset {
-                reference: Some(reference),
-                distance,
-                stored,
-            }) = &node.role
-            else {
-                continue;
-            };
-            let frame = match reference {
-                PlaneReference::Feature(plane) => frames_by_node.get(plane.as_str()).copied(),
-                PlaneReference::Support(frame) => Some(SketchPlaneFrame::from_frame(
-                    (
-                        frame.origin().get(),
-                        frame.normal().get(),
-                        frame.u_axis().get(),
-                    ),
-                    SketchPlaneUAxisSource::ResolvedSupportPlane,
-                )),
-                PlaneReference::Face => None,
-            };
-            let Some(frame) = frame else {
-                continue;
-            };
-            derived.push((
-                node.id.as_str(),
-                SketchPlaneFrame {
-                    origin: Point3::new(
-                        frame.origin.x + frame.normal.x * distance.get(),
-                        frame.origin.y + frame.normal.y * distance.get(),
-                        frame.origin.z + frame.normal.z * distance.get(),
-                    ),
-                    u_axis: stored
-                        .and_then(|stored| stored_offset_plane_u_axis(stored, frame.normal))
-                        .unwrap_or(frame.u_axis),
-                    principal: None,
-                    ..frame
-                },
-            ));
-        }
-        if derived.is_empty() {
-            break;
-        }
-        for (id, frame) in derived {
-            frames_by_node.insert(id, frame);
+            by_source.entry(source).or_insert(frame);
         }
     }
-    let mut frames = HashMap::new();
-    for (node, source) in source_by_node {
-        let Some(frame) = frames_by_node.get(node).copied() else {
-            continue;
-        };
-        frames.insert(source, frame);
-    }
-    frames
+    by_source
 }
 
 pub(crate) fn lane_sketch_plane_frames(
@@ -2210,15 +2181,16 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     selected
 }
 
-fn ordered_compact_line_profile(
-    lines: &[(
-        SketchEntityId,
-        &SketchInputEntity,
-        &SketchInputEntity,
-        Point2,
-        Point2,
-    )],
-) -> Option<Vec<SketchEntityUse>> {
+/// A line of a compact profile: its entity, the markers of its start and its end, and their points.
+pub(super) type CompactLine<'a> = (
+    SketchEntityId,
+    &'a SketchInputEntity,
+    &'a SketchInputEntity,
+    Point2,
+    Point2,
+);
+
+fn ordered_compact_line_profile(lines: &[CompactLine<'_>]) -> Option<Vec<SketchEntityUse>> {
     // Adding zero gives both zeros one form.
     let ends = lines
         .iter()
@@ -2240,13 +2212,7 @@ fn ordered_compact_line_profile(
 }
 
 pub(super) fn complete_ordered_compact_line_profile(
-    lines: &[(
-        SketchEntityId,
-        &SketchInputEntity,
-        &SketchInputEntity,
-        Point2,
-        Point2,
-    )],
+    lines: &[CompactLine<'_>],
     marker_count: usize,
 ) -> Option<Vec<SketchEntityUse>> {
     if lines.len() != marker_count {

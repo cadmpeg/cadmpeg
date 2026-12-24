@@ -27,8 +27,8 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeTargetWords, DesignExtrudeWalls,
+    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
+    DesignExtrudeTargetWords, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -826,6 +826,11 @@ impl DesignNamedScopeReferences {
         )
     }
 
+    /// Whether the tail stores the middle reference and no other of these.
+    fn only_middle(&self) -> bool {
+        self.associated.is_empty() && self.middle.is_some() && self.closing.is_none()
+    }
+
     /// Bytes the associated references and a present middle reference add
     /// before the preceding history-state identity.
     fn bytes_before_previous_history_state_id(&self) -> Option<usize> {
@@ -871,7 +876,9 @@ impl DesignNamedScopeReferences {
                 }
                 cursor = cursor.checked_add(following)?;
             }
-            (cursor == paired_at).then_some(())
+            // A tail that omits the byte before its flags is one byte shorter.
+            let short = self.only_middle() && cursor.checked_sub(1) == Some(paired_at);
+            (cursor == paired_at || short).then_some(())
         })()
         .is_some()
     }
@@ -4079,25 +4086,27 @@ impl DesignParameterScope {
                         )
                     })
                     .and_then(|relative| relative.checked_add(label_bytes))
-                } else {
+                } else if let Some(references) = named_tail {
                     let plain_78 = named_scope_tail::LEN
                         .checked_add(label_bytes)
                         .and_then(|base| base.checked_add(extra_bytes));
-                    let plain_77 =
-                        (extra_bytes == 0).then_some(named_scope_tail::LEN - 1 + label_bytes);
+                    let plain_77 = plain_78
+                        .filter(|_| references.only_middle())
+                        .and_then(|length| length.checked_sub(1));
                     (plain_78 == Some(tail) || plain_77 == Some(tail))
-                        .then(|| {
-                            named_tail.map_or(
-                                Some(0),
-                                DesignNamedScopeReferences::bytes_before_previous_history_state_id,
-                            )
-                        })
+                        .then(|| references.bytes_before_previous_history_state_id())
                         .flatten()
                         .and_then(|extra| {
                             named_scope_tail::PREVIOUS_HISTORY_STATE_ID
                                 .checked_add(label_bytes)?
                                 .checked_add(extra)
                         })
+                } else {
+                    tail.checked_sub(label_bytes)
+                        .and_then(
+                            crate::records::feature::scope_layout::labeled_tail_previous_history_offset,
+                        )
+                        .and_then(|relative| relative.checked_add(label_bytes))
                 }
             });
             let expected_offset = labeled_previous_history.and_then(|relative| {
@@ -4534,6 +4543,29 @@ impl DesignParameterScope {
                 .reference_members
                 .values()
                 .any(|record_index| *record_index == owner.record_index())
+    }
+    /// The parameter owners of this scope that `owners` holds at record
+    /// `record_index`.
+    pub(crate) fn owners_at<'s, 'a: 's>(
+        &'s self,
+        record_index: u32,
+        owners: &'a [crate::records::parameters::DesignParameterOwner],
+    ) -> impl Iterator<Item = &'a crate::records::parameters::DesignParameterOwner> + 's {
+        let stream = crate::ids::native_stream(&self.id);
+        let scope_record_index = self.record_index;
+        owners.iter().filter(move |owner| {
+            owner.record_index() == record_index
+                && owner.scope_record_index() == scope_record_index
+                && crate::ids::native_stream(owner.id()) == stream
+        })
+    }
+    /// The one parameter owner of this scope at record `record_index`.
+    pub(crate) fn sole_owner_at<'a>(
+        &self,
+        record_index: u32,
+        owners: &'a [crate::records::parameters::DesignParameterOwner],
+    ) -> Option<&'a crate::records::parameters::DesignParameterOwner> {
+        super::scope_layout::sole(self.owners_at(record_index, owners))
     }
     pub(crate) fn payload(&self) -> &DesignScopePayload {
         &self.payload
@@ -5129,35 +5161,6 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
-    pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {
-        use crate::layout::legacy_class_330_symmetric_extrude_frame as layout;
-
-        let Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::NewBody,
-            direction_face_extend_values: [3, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets,
-            extent: Some(DesignExtrudeExtent::SymmetricDistance),
-            direction_reversed: false,
-            solid_operation: true,
-            start: DesignExtrudeStart::ProfilePlane,
-            ..
-        }) = self.extrude_prologue()
-        else {
-            return false;
-        };
-        self.class_tag.as_str() == "330"
-            && self.paired_class_tag.as_str() == "262"
-            && self.frame_length == u64_from_index(layout::LEN)
-            && self.reference_count_offset.checked_sub(self.byte_offset)
-                == Some(u64_from_index(layout::REFERENCE_COUNT))
-            && self.reference_members.len() == index_from_u32(layout::REFERENCE_COUNT_VALUE)
-            && side_extent_discriminator_offsets.map(|offset| offset.checked_sub(self.byte_offset))
-                == [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT]
-                    .map(|offset| Some(u64_from_index(offset)))
-    }
-
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {
         !indexed_along
             && self
@@ -5196,16 +5199,6 @@ impl DesignParameterScope {
         }
         let closing = members.next()?;
         (operand_record.checked_add(3) == Some(closing)).then_some(closing)
-    }
-
-    pub(crate) fn legacy_class_330_profile_member_ordinal(&self) -> Option<u32> {
-        if self.is_legacy_class_330_symmetric_distance() {
-            Some(1)
-        } else if self.is_legacy_class_330_blind_cut() {
-            Some(3)
-        } else {
-            None
-        }
     }
 
     #[cfg(test)]

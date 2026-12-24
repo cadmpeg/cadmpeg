@@ -9,6 +9,11 @@ F06b: rectangle x=20..30, z=0..40, revolved 270 degrees about Z.
 F15b: the same rectangle, 90 degrees on the first side and 45 on the second.
 F15c: the same rectangle, a symmetric total sweep of 180 degrees.
 
+Patterns of a hole, each a MultiTransform of two linear patterns with pitch 10:
+
+F05a: 3 by 2 holes.
+F05b: 4 by 2 holes.
+
 Datum planes attached to a solid:
 
 F16f: cylinder of radius 10 and height 10, and a plane tangent to its side face at a vertex.

@@ -3,7 +3,9 @@ use super::body_closures::stable_ref;
 use super::edge_operand_history::SideOneEdge;
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::face_resolution::effective_faces;
+use super::reference_edge::side_one_edge;
 use super::selection;
+use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::history::topology_cache::TopologyQueryCache;
 use crate::history_records::AsmHistoricalTopology;
 
@@ -29,20 +31,10 @@ pub(super) fn side_one_reference_face_edge<'a>(
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<SideOneEdge> {
     let structure = structure?;
-    let side = structure.sides.first()?;
     let lanes = crate::records::dimensions::reference_lanes(references);
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        ordinals.push(usize::try_from(value).ok()?.checked_sub(1)?);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
     let mut faces = Vec::new();
     let mut disjoint_names = false;
-    for ordinal in ordinals {
+    for ordinal in structure.sides.first()?.reference_ordinals()? {
         let references = lanes.get(ordinal)?;
         disjoint_names |= super::recipe_index::reference_lane_faces(references).disjoint_names;
         let lane: Vec<cadmpeg_ir::ids::FaceId> = references
@@ -66,45 +58,26 @@ pub(super) fn side_one_reference_face_edge<'a>(
     if faces.len() < 2 {
         return None;
     }
-    let mut common: Vec<i64> = Vec::new();
-    for (index, face) in faces.into_iter().enumerate() {
+    let common = common_edges(faces.into_iter().map(|face| {
         let [boundary] = face_boundary_contexts_for_slots(&[face], topology, topology_queries)
             .try_into()
             .ok()?;
         if boundary.loops.is_empty() {
             return None;
         }
-        let edges: Vec<i64> = boundary
-            .loops
-            .iter()
-            .flat_map(|face_loop| face_loop.boundary.coedges().map(|row| row.edge_slot))
-            .collect();
-        if index == 0 {
-            common = edges;
-        } else {
-            common.retain(|edge| edges.contains(edge));
-        }
-    }
-    common.sort_unstable_by(Ord::cmp);
-    common.dedup();
-    let mut proven = common
-        .iter()
-        .copied()
-        .filter(|edge| candidate_boundary_edges.contains(edge));
-    match (proven.next(), proven.next(), common.as_slice()) {
-        (Some(slot), None, _) => Some(SideOneEdge {
-            slot,
-            inferred: false,
-        }),
-        (None, _, [slot]) => Some(SideOneEdge {
-            slot: *slot,
-            inferred: disjoint_names
-                || structure.root != 2
-                || structure.sides.len() != 2
-                || !transition_deleted_edges.contains(slot),
-        }),
-        _ => None,
-    }
+        Some(
+            boundary
+                .loops
+                .iter()
+                .flat_map(|face_loop| face_loop.boundary.coedges().map(|row| row.edge_slot))
+                .collect::<Vec<i64>>(),
+        )
+    }))?;
+    side_one_edge(&common, candidate_boundary_edges, |edge| {
+        !disjoint_names
+            && structure.two_sides().is_some()
+            && transition_deleted_edges.contains(&edge)
+    })
 }
 
 #[cfg(test)]

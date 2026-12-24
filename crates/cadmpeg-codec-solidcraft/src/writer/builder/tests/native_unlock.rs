@@ -514,18 +514,14 @@ fn text_parameter_loss_survives_empty_history_and_step_fallback() {
 
 #[test]
 fn post_cut_canvas_keeps_feature_outcomes_counts_exact() {
-    use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
-
     let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
     design::push_feature(&mut ir, "Canvas", canvas_operation());
 
-    let body = write(
-        EncodeInput::new(&ir, None),
+    let body = exported(
+        &ir,
         Encoding::Json,
-        Consumption::NotConsumed,
-        Some(crate::writer::import::test_step_exporter),
-    )
-    .unwrap();
+        crate::writer::import::test_step_exporter,
+    );
     assert!(
         body.notes
             .iter()

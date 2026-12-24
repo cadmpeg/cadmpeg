@@ -21,8 +21,7 @@ fn select(candidates: &[&[i64]]) -> Option<Vec<i64>> {
         .map(|(record_index, edges)| member(record_index, edges))
         .collect::<Vec<_>>();
     let operands = operands.iter().collect::<Vec<_>>();
-    crate::test_support::with_decode_context(|ctx| clause_edge_group_assignment(&operands, ctx))
-        .unwrap()
+    clause_edge_group_assignment(&operands)
 }
 
 /// The edges of a one-member treatment group whose recipe has no standard
@@ -40,7 +39,6 @@ fn select_without_structure(clause_edges: &[i64]) -> GroupEdges {
         Some(7),
         None,
     )
-    .unwrap()
 }
 
 #[test]
@@ -81,8 +79,7 @@ fn a_member_with_several_edges_stays_open_beside_a_member_with_one() {
         &[],
         Some(7),
         None,
-    )
-    .unwrap();
+    );
     let GroupEdges::State {
         slots, unresolved, ..
     } = selection

@@ -19,10 +19,10 @@
 //! adds no cache fit tolerance to the endpoint allowance. Every other procedural
 //! carrier with a solved cache becomes that cache, and the result names each
 //! such construction, and each edge whose interval the cache drops, so the
-//! host charges the reduction in its own loss vocabulary. A carrier that no face, edge, coedge, surface-curve support,
-//! written intersection support, blend support, blend spine, offset support,
-//! or sweep or revolution directrix references and that has no written family
-//! is omitted, and the result names it. An unreferenced cacheless surface
+//! host charges the reduction in its own loss vocabulary. A carrier that no
+//! face, edge, coedge, support of a procedural curve carrier, or record of a
+//! cacheless procedural carrier names and that has no written family is
+//! omitted, and the result names it. An unreferenced cacheless surface
 //! curve is omitted and named apart, because the XT reader reads an
 //! `SP_CURVE` only through the EDGE or FIN that references it. An unreferenced procedural surface
 //! that the transmit writer states with every surface and curve its
@@ -40,7 +40,9 @@
 //! sweep whose sweep vector is not a unit vector is named: the writers state
 //! the unit direction and scale the sweep parameter. An `OFFSET_SURF`
 //! continues a B-spline support linearly outside its knot rectangle, so an
-//! offset that ends a B-spline support at that rectangle is named. A face whose
+//! offset that ends a B-spline support at that rectangle is named. A cacheless
+//! procedural carrier is opaque where no record states its construction or a
+//! carrier that the construction names. A face whose
 //! surface rests on an opaque carrier is omitted, and an edge whose curve rests
 //! on one states no curve; the result names both. An XT EDGE bounds its curve
 //! by its vertices, so an edge with no interval on a degree-1 polynomial
@@ -71,6 +73,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
 
+use super::construction::{curve_has_record, surface_has_record, CarrierId, NamedCarriers};
 use super::describe;
 use super::transmit::intersection::{chart, written_surface, BlendSupports, ChartIndex};
 use super::transmit::{restated_sweep_length, FinInterval, FinIntervals};
@@ -85,7 +88,7 @@ use crate::xt::carrier::pcurves::{
 use crate::xt::project::{
     canonical_trim_range, edge_range_allowance, orient_range_by_ends, polyline_vertex_range,
 };
-use opaque::without_opaque_carriers;
+use opaque::{curve_supports, without_opaque_carriers};
 pub use opaque::{OmittedFace, OpaqueOmission};
 
 mod polar_fit;
@@ -1261,139 +1264,92 @@ impl<'a> EdgeIntervalIndex<'a> {
     }
 }
 
-/// Whether the XT writers state no record family for `geometry`.
-const fn unwritten_surface(geometry: &SurfaceGeometry) -> bool {
-    matches!(
-        geometry,
-        SurfaceGeometry::Procedural { cache: None, .. }
-            | SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Polygonal(_)
-                    | SolvedSurfaceGeometry::Transformed(_)
-                    | SolvedSurfaceGeometry::Unknown { .. }
-            )
-    )
+/// Whether an unreferenced surface `geometry` has no record.
+fn unwritten_surface(geometry: &SurfaceGeometry) -> bool {
+    match geometry {
+        SurfaceGeometry::Procedural { cache: None, .. } => true,
+        SurfaceGeometry::Procedural {
+            cache: Some(solved),
+            ..
+        }
+        | SurfaceGeometry::Solved(solved) => !surface_has_record(solved),
+    }
 }
 
-/// Whether the XT writers state no record family for `geometry` apart from a
-/// surface-curve construction, which needs a referencing edge.
+/// Whether an unreferenced curve `geometry` has no record. A surface-curve
+/// construction needs a referencing edge.
 const fn unwritten_curve(geometry: &CurveGeometry) -> bool {
-    matches!(
-        geometry,
+    match geometry {
         CurveGeometry::Procedural { cache: None, .. }
-            | CurveGeometry::Solved(
-                SolvedCurveGeometry::Parabola(_)
-                    | SolvedCurveGeometry::Hyperbola(_)
-                    | SolvedCurveGeometry::Degenerate(_)
-                    | SolvedCurveGeometry::Composite { .. }
-                    | SolvedCurveGeometry::Polyline(_)
-                    | SolvedCurveGeometry::Transformed(_)
-                    | SolvedCurveGeometry::Unknown { .. }
-            )
-    )
+        | CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)) => true,
+        CurveGeometry::Procedural {
+            cache: Some(solved),
+            ..
+        }
+        | CurveGeometry::Solved(solved) => !curve_has_record(solved),
+    }
 }
 
-/// `ir` without the carriers that no face, edge, coedge, surface-curve
-/// support, written intersection support, blend support, blend spine, offset
-/// support, or sweep or revolution directrix references and that have no
-/// written family. A cacheless procedural surface that the transmit writer
-/// states with its whole construction counts as referenced.
+/// `ir` without the carriers that no face, edge or coedge references, no
+/// procedural curve carrier names as a support, and no record of a cacheless
+/// procedural carrier names, and that have no written family. A cacheless
+/// procedural surface that the transmit writer states with its whole
+/// construction counts as referenced.
 fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<OmittedCarrier>) {
     let model = &ir.geometry;
-    let mut surfaces: BTreeSet<&SurfaceId> = model.faces.iter().map(|face| &face.surface).collect();
     let index = ChartIndex::new(&ir);
-    surfaces.extend(
-        model
-            .surfaces
-            .iter()
-            .filter(|surface| {
-                matches!(
-                    surface.geometry,
-                    SurfaceGeometry::Procedural { cache: None, .. }
-                ) && written_surface(&index, &surface.id)
-            })
-            .map(|surface| &surface.id),
-    );
+    let mut referenced: BTreeSet<CarrierId<'_>> = model
+        .faces
+        .iter()
+        .map(|face| &face.surface)
+        .chain(
+            model
+                .surfaces
+                .iter()
+                .filter(|surface| {
+                    matches!(
+                        surface.geometry,
+                        SurfaceGeometry::Procedural { cache: None, .. }
+                    ) && written_surface(&index, &surface.id)
+                })
+                .map(|surface| &surface.id),
+        )
+        .map(CarrierId::Surface)
+        .collect();
     let procedural_curves: BTreeSet<_> = model
         .curves
         .iter()
         .filter_map(|curve| curve.geometry.procedural_construction())
         .collect();
     for procedural in &model.procedural_curves {
-        let context = match procedural.definition() {
-            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
-            ProceduralCurveDefinition::Intersection { context, .. }
-                if procedural_curves.contains(&procedural.id) =>
-            {
-                context
-            }
-            _ => continue,
-        };
-        surfaces.extend(
-            context
-                .sides()
-                .iter()
-                .filter_map(|side| side.surface.as_ref()),
-        );
+        if procedural_curves.contains(&procedural.id) {
+            referenced.extend(
+                curve_supports(procedural.definition())
+                    .into_iter()
+                    .map(CarrierId::Surface),
+            );
+        }
     }
-    let mut curves: BTreeSet<&CurveId> = model
-        .edges
-        .iter()
-        .filter_map(|edge| match &edge.carrier {
-            EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _) => Some(curve),
-            EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => None,
-        })
-        .collect();
-    curves.extend(
+    referenced.extend(
         model
-            .coedges
+            .edges
             .iter()
-            .filter_map(|coedge| coedge.use_curve.as_ref().map(|use_curve| &use_curve.curve)),
+            .filter_map(Edge::curve)
+            .chain(
+                model
+                    .coedges
+                    .iter()
+                    .filter_map(|coedge| Some(&coedge.use_curve.as_ref()?.curve)),
+            )
+            .map(CarrierId::Curve),
     );
-    for procedural in &model.procedural_surfaces {
-        if let ProceduralSurfaceDefinition::Blend(blend) = procedural.definition() {
-            surfaces.extend(blend.supports().iter().flatten().map(|side| &side.surface));
-            curves.extend(blend.spine());
-        }
-    }
-    let definitions: BTreeMap<_, _> = model
-        .procedural_surfaces
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
-    loop {
-        let known = (surfaces.len(), curves.len());
-        for surface in &model.surfaces {
-            let SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            } = &surface.geometry
-            else {
-                continue;
-            };
-            if !surfaces.contains(&surface.id) {
-                continue;
-            }
-            match definitions.get(construction) {
-                Some(ProceduralSurfaceDefinition::Offset(offset)) => {
-                    surfaces.insert(offset.support());
-                }
-                Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) => {
-                    curves.insert(sweep.directrix());
-                }
-                Some(ProceduralSurfaceDefinition::AxisRevolution(revolution)) => {
-                    curves.insert(revolution.directrix());
-                }
-                _ => {}
-            }
-        }
-        if (surfaces.len(), curves.len()) == known {
-            break;
-        }
-    }
+    NamedCarriers::new(model).extend(&mut referenced);
     let mut omitted = Vec::new();
     let mut omitted_surfaces = BTreeSet::new();
     for surface in &model.surfaces {
-        if !surfaces.contains(&surface.id) && unwritten_surface(&surface.geometry) {
+        if !referenced.contains(&CarrierId::Surface(&surface.id))
+            && unwritten_surface(&surface.geometry)
+        {
             omitted.push(OmittedCarrier {
                 carrier: CarrierFamily::Surface,
                 id: surface.id.to_string(),
@@ -1410,7 +1366,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
         .collect();
     let mut omitted_curves = BTreeSet::new();
     for curve in &model.curves {
-        if !curves.contains(&curve.id) && unwritten_curve(&curve.geometry) {
+        if !referenced.contains(&CarrierId::Curve(&curve.id)) && unwritten_curve(&curve.geometry) {
             let surface_curve = matches!(
                 curve
                     .geometry

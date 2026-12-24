@@ -8,8 +8,8 @@ use crate::feature::operation::{
     Operation,
 };
 use crate::feature::tests::{
-    cache, inventory, neutral_parameter, raw_parameter, reference, reference_list, segment,
-    test_feature, test_header, test_label, test_projection_index, test_property, with_record,
+    cache, neutral_parameter, raw_parameter, reference, reference_list, segment, test_feature,
+    test_header, test_label, test_projection_index, test_property, with_record,
 };
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
@@ -18,6 +18,7 @@ use crate::feature::{
 };
 use crate::pmdc::{PmDcReferenceList, PmDcU32List};
 use crate::record_identity::Located;
+use crate::test_support::features;
 use crate::test_support::reference_list::reference_list_bytes;
 use crate::test_support::test_fixtures::content;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -707,7 +708,7 @@ fn inventory_with_hole(
     document: &crate::rse::RseInventory<'_>,
     slots: &[(usize, u32)],
 ) -> Result<super::super::FeatureInventory, CodecError> {
-    let mut parsed = inventory(ctx, document)?;
+    let mut parsed = features(ctx, document)?;
     let token = document.segments[0].pair.token.key();
     let mut feature = test_feature(100, 25, slots);
     feature.identity.segment_token = token.clone();

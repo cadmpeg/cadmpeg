@@ -78,6 +78,25 @@ fn an_unread_block_behind_an_opaque_word_is_charged() {
     assert!(!charged(&without_word.stated(), UNPARSED));
 }
 
+/// The profile-group count takes the place of the block in type versions 5
+/// and 6.
+#[test]
+fn an_early_scope_with_an_opaque_word_charges_no_block() {
+    for (version, unread) in [(5, false), (6, false), (8, true)] {
+        let mut document = length(with(extrusion(opaque(None))), "AlongDistance", 8.0);
+        let scope = crate::design_v11::body::tests::SCOPE;
+        document.records.design_types = vec![design_type_row(
+            EXTRUDE_TYPE_GUID,
+            version,
+            "Fusion",
+            &[scope],
+        )];
+        let stated = document.stated();
+        assert!(charged(&stated, ASSUMED));
+        assert_eq!(charged(&stated, UNPARSED), unread, "version {version}");
+    }
+}
+
 /// A typed-reference scope stores no thin-wall block.
 #[test]
 fn a_typed_scope_with_an_opaque_word_charges_no_block() {

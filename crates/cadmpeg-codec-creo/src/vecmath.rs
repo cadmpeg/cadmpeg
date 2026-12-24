@@ -59,7 +59,12 @@ pub(crate) fn unit_length(direction: UnitVector3) -> [f64; 3] {
 }
 
 pub(crate) fn normalize(vector: [f64; 3]) -> Option<[f64; 3]> {
-    normalize_with_length(vector).map(|(unit, _)| (*unit.as_raw()).into())
+    unit_direction(vector).map(|unit| (*unit.as_raw()).into())
+}
+
+/// The admitted direction of a stored vector that [`normalize`] accepts.
+pub(crate) fn unit_direction(vector: [f64; 3]) -> Option<UnitVector3> {
+    normalize_with_length(vector).map(|(unit, _)| unit)
 }
 
 pub(crate) fn normalize_with_length(vector: [f64; 3]) -> Option<(UnitVector3, f64)> {

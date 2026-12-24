@@ -48,13 +48,17 @@ pub mod tsplines;
 pub mod variable_blends;
 
 pub mod analytic;
+pub mod isoline;
 pub mod nurbs;
 pub mod parallel;
 pub mod pcurve;
+#[doc(hidden)]
+pub mod periods;
 pub mod placement;
 pub mod revolved;
 pub mod sampled;
 pub mod scaling;
+pub mod section;
 
 /// Checked procedural curve payloads.
 pub mod curve_payloads;
@@ -200,6 +204,12 @@ pub enum SolvedSurfaceGeometry {
 }
 
 impl SolvedSurfaceGeometry {
+    /// Whether this is geometry, or the link to a native record that holds it.
+    /// A placed carrier states what its basis states.
+    pub(crate) fn is_stated(&self) -> bool {
+        !matches!(self.unplaced(), Self::Unknown { record: None })
+    }
+
     /// Placements enclosing the leaf of this carrier's inline basis chain.
     ///
     /// [`PlacedSurface`] stores its own depth, so this reads one field and
@@ -492,6 +502,16 @@ pub enum SolvedCurveGeometry {
 }
 
 impl SolvedCurveGeometry {
+    /// Whether this is geometry, or the link to a native record that holds it.
+    /// A placed carrier states what its basis states.
+    pub(crate) fn is_stated(&self) -> bool {
+        let mut geometry = self;
+        while let Self::Transformed(placed) = geometry {
+            geometry = placed.basis();
+        }
+        !matches!(geometry, Self::Unknown { record: None })
+    }
+
     /// Placements enclosing the leaf of this carrier's inline basis chain.
     ///
     /// [`PlacedCurve`] stores its own depth, so this reads one field and
@@ -840,6 +860,12 @@ impl CurveGeometry {
             Self::Procedural { cache, .. } => cache.as_mut(),
             Self::Solved(_) => None,
         }
+    }
+
+    /// The solved cache, unless it links to a native record that is not read.
+    pub(crate) fn read_cache(&self) -> Option<&SolvedCurveGeometry> {
+        self.solved_cache()
+            .filter(|cache| !matches!(cache, SolvedCurveGeometry::Unknown { .. }))
     }
 
     /// Geometry that evaluates this carrier without following a construction.
