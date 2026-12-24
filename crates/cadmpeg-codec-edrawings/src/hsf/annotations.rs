@@ -50,7 +50,9 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector};
 
 use super::shape::MILLIMETRES_PER_METRE;
-use super::structure::{compose_row, is_numbered, unit_to_mm, Structure};
+use super::structure::{
+    compose_row, is_identity_matrix, is_numbered, unit_to_mm, Structure, IDENTITY_MATRIX,
+};
 use super::tree::{
     apply_text_font, decode_text, for_each_option, image_media_type, latin1, slot_segment,
     ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
@@ -58,10 +60,6 @@ use super::tree::{
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
 
-/// Identity 4x3 row-vector matrix.
-const IDENTITY_MATRIX: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-/// Element tolerance when treating a matrix as identity.
-const IDENTITY_MATRIX_TOL: f64 = 1.0e-6;
 /// Tolerance for checking proper-rigid single-precision annotation matrices.
 const RIGID_MATRIX_TOL: f64 = 1.0e-5;
 
@@ -1320,14 +1318,10 @@ fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
     false
 }
 
-fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
-    matrix
-        .iter()
-        .zip(IDENTITY_MATRIX)
-        .all(|(&got, want)| (f64::from(got) - f64::from(want)).abs() <= IDENTITY_MATRIX_TOL)
-}
-
-fn first_segment_matrix(tree: &SegmentTree<'_>, segment: &Segment<'_>) -> (Option<[f32; 12]>, usize) {
+fn first_segment_matrix(
+    tree: &SegmentTree<'_>,
+    segment: &Segment<'_>,
+) -> (Option<[f32; 12]>, usize) {
     let mut first = None;
     let mut extra = 0_usize;
     for record in &segment.records {

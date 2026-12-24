@@ -577,7 +577,6 @@ fn drawing_view_2dmodel_detaildata_and_3dmodel_matrices_are_not_ignored() {
 }
 
 #[test]
-#[test]
 fn non_numbered_node_prefix_is_not_treated_as_a_node() {
     let mut s = Stream::new();
     s.open("instance_meta")

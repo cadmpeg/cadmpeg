@@ -283,8 +283,8 @@ pub(crate) fn apply_package_extras<'a>(
                 continue;
             }
         };
-        match push_asset(ctx, ir, &mut next_asset, path, view.window()) {
-            Ok(Some(asset_size)) => {
+        match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
+            PushOutcome::Stored(asset_size) => {
                 record_decl_metadata(
                     ir,
                     &mut next_attr,
@@ -295,7 +295,7 @@ pub(crate) fn apply_package_extras<'a>(
                     &mut dropped,
                 );
             }
-            Ok(None) => {
+            PushOutcome::Empty => {
                 record_decl_metadata(
                     ir,
                     &mut next_attr,
@@ -307,7 +307,18 @@ pub(crate) fn apply_package_extras<'a>(
                 );
                 dropped.push(format!("attachment {index} payload is empty"));
             }
-            Err(error) => return Err(error),
+            PushOutcome::Rejected(reason) => {
+                record_decl_metadata(
+                    ir,
+                    &mut next_attr,
+                    index,
+                    path,
+                    decl,
+                    Some(size),
+                    &mut dropped,
+                );
+                dropped.push(format!("attachment {index} payload rejected ({reason})"));
+            }
         }
         if let Some(preview_path) = decl.preview_image.as_deref().filter(|p| !p.is_empty()) {
             let lookup = root_index
@@ -316,15 +327,21 @@ pub(crate) fn apply_package_extras<'a>(
             match lookup {
                 Lookup::Found(preview_entry) => match archive.open(ctx, &preview_entry.name) {
                     Ok(view) => {
-                        if push_asset(ctx, ir, &mut next_asset, preview_path, view.window())?
-                            .is_none()
-                        {
-                            dropped.push(format!("attachment {index} preview is empty"));
+                        match push_asset(ctx, ir, &mut next_asset, preview_path, view.window())? {
+                            PushOutcome::Stored(_) => {}
+                            PushOutcome::Empty => {
+                                dropped.push(format!("attachment {index} preview is empty"));
+                            }
+                            PushOutcome::Rejected(reason) => {
+                                dropped.push(format!(
+                                    "attachment {index} preview rejected ({reason})"
+                                ));
+                            }
                         }
                     }
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => {
-                        dropped.push(format!("attachment {index} preview unreadable"));
+                    Err(error) => {
+                        dropped.push(format!("attachment {index} preview unreadable ({error})"));
                     }
                 },
                 Lookup::Ambiguous => {
@@ -350,20 +367,26 @@ pub(crate) fn apply_package_extras<'a>(
     Ok(())
 }
 
+enum PushOutcome {
+    Stored(u64),
+    Empty,
+    Rejected(String),
+}
+
 fn push_asset(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     next_asset: &mut usize,
     name: &str,
     raw: &[u8],
-) -> Result<Option<u64>, CodecError> {
+) -> Result<PushOutcome, CodecError> {
     if raw.is_empty() {
-        return Ok(None);
+        return Ok(PushOutcome::Empty);
     }
     let size = u64_from_index(raw.len());
     ctx.retain_bytes(size, RETAIN_ATTACHMENT)?;
     let Some(data) = AssetData::new(raw.to_vec()) else {
-        return Ok(None);
+        return Ok(PushOutcome::Empty);
     };
     let id = AssetId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
@@ -377,17 +400,18 @@ fn push_asset(
         .unwrap_or(name)
         .to_owned();
     let media_type = media_type_for_name(display.as_str()).map(str::to_owned);
-    if let Ok(asset) = Asset::try_new(
+    match Asset::try_new(
         id,
         Some(display),
         media_type,
         AssetContent::Embedded { data },
         None,
     ) {
-        ir.model.assets.push(asset);
-        Ok(Some(size))
-    } else {
-        Ok(None)
+        Ok(asset) => {
+            ir.model.assets.push(asset);
+            Ok(PushOutcome::Stored(size))
+        }
+        Err(error) => Ok(PushOutcome::Rejected(error)),
     }
 }
 

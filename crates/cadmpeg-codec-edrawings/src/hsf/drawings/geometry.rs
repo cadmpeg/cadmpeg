@@ -6,7 +6,7 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_core::convert::{f32_from_f64, f64_from_index, f64_from_u64};
+use cadmpeg_core::convert::{f32_from_f64, f64_from_index};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
@@ -37,10 +37,6 @@ const MIN_SPAN_RAD: f64 = 1.0e-12;
 const POINT_EQ_TOL: f64 = 1.0e-12;
 /// Relative tolerance for testing collinearity of three circle/arc points.
 const COLLINEAR_TOLERANCE: f64 = 1.0e-12;
-/// Minimum bit width allowed for quantized poly-polyline unpacking.
-const LOWEST_QUANT_BITS: u8 = 2;
-/// Maximum bit width allowed for quantized poly-polyline unpacking.
-const HIGHEST_QUANT_BITS: u8 = 31;
 /// Operation name for retained drawing curve allocations.
 pub(super) const RETAIN_DRAWING: &str = "edrawings_drawing";
 /// Retained bytes charged per 2D curve point (`FiniteVector<2>`).

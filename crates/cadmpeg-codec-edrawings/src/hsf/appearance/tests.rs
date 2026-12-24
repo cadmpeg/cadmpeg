@@ -1548,7 +1548,6 @@ fn style_lookup_uses_single_exact_index_and_stays_linear() {
     use super::{index_tree, resolve_style_segment, StyleMatch};
     use crate::hsf::structure::Structure;
     use crate::hsf::tree::{SegmentId, SegmentTree};
-    use cadmpeg_core::decode::View;
 
     let mut s = Stream::new();
     s.open("config0").open("part0").open("body0");
@@ -1570,8 +1569,12 @@ fn style_lookup_uses_single_exact_index_and_stays_linear() {
         .close();
     s.raw(b"z");
     let bytes = s.into_bytes();
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
-    let structure = Structure::from_tree(&tree);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, view) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let index = index_tree(&tree, &structure);
     let find = |name: &str| {
         (0..tree.segments.len())
@@ -1611,7 +1614,6 @@ fn seg_app_stores_only_segments_with_appearance_data() {
     use super::{index_tree, SegmentAppearance};
     use crate::hsf::structure::Structure;
     use crate::hsf::tree::SegmentTree;
-    use cadmpeg_core::decode::View;
 
     let size = std::mem::size_of::<SegmentAppearance>();
     eprintln!(
@@ -1627,8 +1629,12 @@ fn seg_app_stores_only_segments_with_appearance_data() {
     s.open("coloured").colour([255, 0, 0]).close();
     s.close().raw(b"z");
     let bytes = s.into_bytes();
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
-    let structure = Structure::from_tree(&tree);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, view) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let index = index_tree(&tree, &structure);
     assert_eq!(index.seg_app.len(), 1);
 }
@@ -1678,7 +1684,6 @@ fn style_lookup_benchmark_20k_and_200k() {
     use super::{index_tree, Emitter};
     use crate::hsf::structure::Structure;
     use crate::hsf::tree::{SegmentId, SegmentTree};
-    use cadmpeg_core::decode::View;
     use std::time::Instant;
 
     for n in [20_000_usize, 200_000_usize] {
@@ -1693,9 +1698,13 @@ fn style_lookup_benchmark_20k_and_200k() {
         }
         s.close().raw(b"z");
         let bytes = s.into_bytes();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, view) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let t0 = Instant::now();
-        let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
-        let structure = Structure::from_tree(&tree);
+        let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+        let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
         let index = index_tree(&tree, &structure);
         let root = SegmentId(1);
         let mut emitter = Emitter {
@@ -1731,9 +1740,13 @@ fn style_lookup_benchmark_20k_and_200k() {
         }
         s.close().raw(b"z");
         let bytes = s.into_bytes();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, view) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let t0 = Instant::now();
-        let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
-        let structure = Structure::from_tree(&tree);
+        let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+        let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
         let index = index_tree(&tree, &structure);
         let mut emitter = Emitter {
             appearance_cache: std::collections::BTreeMap::new(),

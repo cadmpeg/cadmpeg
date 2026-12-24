@@ -1,6 +1,6 @@
 # SolidWorks eDrawings package: Open Items
 
-This document lists the parts of the eDrawings `.eprt` and `.easm` formats that we do not know. The specification `edrawings.md` gives the parts that we know.
+This document lists the parts of the eDrawings `.eprt`, `.easm`, and `.edrw` formats that we do not know. The specification `edrawings.md` gives the parts that we know.
 
 Each item has these parts:
 

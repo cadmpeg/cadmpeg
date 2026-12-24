@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Machine-readable record layouts for the eDrawings `.eprt` / `.easm` package.
+# Machine-readable record layouts for the eDrawings `.eprt` / `.easm` / `.edrw` package.
 schema = 1
 format = "edrawings"
 spec = "docs/formats/edrawings.md"

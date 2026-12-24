@@ -1018,8 +1018,8 @@ fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let tree = SegmentTree::collect(view, Grammar::new(19, 10));
-    let structure = Structure::from_tree(&tree);
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let mut ir = CadIr::empty();
     let root_id = crate::ids::definition(0);
     let mut root = ProductDefinition::root(root_id, ExternalDocument::default());

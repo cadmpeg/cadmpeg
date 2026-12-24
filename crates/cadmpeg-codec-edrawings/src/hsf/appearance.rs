@@ -1205,7 +1205,6 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
                     app.texture_matrix = app.texture_matrix.or(Some(m));
                 }
             }
-            }
             RecordKind::Texture(span) => {
                 if let Some(tex) = parse_texture(tree, span) {
                     visit

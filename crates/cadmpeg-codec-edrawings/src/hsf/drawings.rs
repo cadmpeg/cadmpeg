@@ -91,8 +91,6 @@ const ADMIT_DRAWINGS: &str = "edrawings_drawings";
 const ADMIT_BATCH: usize = 256;
 /// Retained bytes charged per drawing text annotation record overhead.
 const TEXT_OVERHEAD_BYTES: u64 = 128;
-/// Element tolerance when treating a 2D view root matrix as identity.
-const IDENTITY_MATRIX_TOL: f64 = 1.0e-6;
 
 /// Parses a segment name matching `<prefix><canonical-nonneg-digits>`.
 fn indexed_name(name: &str, prefix: &str) -> Option<usize> {
@@ -1191,10 +1189,7 @@ fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (View
         if let RecordKind::ModellingMatrix(span) = record.kind {
             if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
                 if placement.is_some() {
-                    if m.iter()
-                        .zip([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
-                        .any(|(&a, b)| (f64::from(a) - b).abs() > IDENTITY_MATRIX_TOL)
-                    {
+                    if !super::structure::is_identity_matrix(&m) {
                         extra += 1;
                     }
                     continue;

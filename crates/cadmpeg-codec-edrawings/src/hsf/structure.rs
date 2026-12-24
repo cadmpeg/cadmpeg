@@ -196,7 +196,8 @@ const EXCHANGE_WRITER_PREFIX: &str = "HoopsExchange";
 /// Low 26 visibility bits whose clearing hides a whole segment subtree.
 const HIDE_ALL_MASK: u32 = 0x03ff_ffff;
 /// Identity matrix in stream row-vector layout.
-const IDENTITY_MATRIX: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+pub(super) const IDENTITY_MATRIX: [f32; 12] =
+    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 /// Element tolerance when treating a matrix as identity.
 const IDENTITY_MATRIX_TOL: f64 = 1e-6;
 
@@ -416,7 +417,7 @@ impl Structure {
 
 /// Returns whether every element of `matrix` matches the identity within
 /// [`IDENTITY_MATRIX_TOL`].
-fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
+pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
     matrix
         .iter()
         .zip(IDENTITY_MATRIX)

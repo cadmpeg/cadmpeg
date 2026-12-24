@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Alignment, colour-map, and style parsing for HOOPS drawing text.
+//! Alignment and style parsing for HOOPS drawing text.
 
 use cadmpeg_ir::pmi::{HorizontalAnchor, TextAnchor, VerticalAnchor};
 
