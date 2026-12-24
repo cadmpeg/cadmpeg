@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The document that an older derive operation names.
 
+use cadmpeg_core::text::is_guid_hyphenated;
 use serde::{Deserialize, Serialize};
 
-use crate::bytes::is_guid_hyphenated;
 use crate::records::identity::NativeRecordId;
 
 cadmpeg_core::named_optional_field!(deserialize_source_asset, String, "source_asset");
