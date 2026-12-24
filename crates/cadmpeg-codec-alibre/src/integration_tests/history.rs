@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{Along, FilletSet, FilletSize, HoleShape, StationAt};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::shared::{Interpolation, Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{SectionForm, SweepSection};
 use cadmpeg_ir::design::parameter::ParameterValue;
@@ -319,7 +319,7 @@ fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
     let Some(FilletSize::Variable(stations)) = &section.size else {
         panic!("variable radius");
     };
-    assert!(stations.law.is_none());
+    assert_eq!(stations.law, Some(Interpolation::Linear));
     assert!(stations.chain_start.is_some());
     stations
         .points

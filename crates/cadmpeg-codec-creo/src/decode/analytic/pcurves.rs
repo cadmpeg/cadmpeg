@@ -3,7 +3,7 @@
 
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
@@ -133,13 +133,13 @@ impl<'a> ModelSurfaceIndex<'a> {
 /// surfaces up keeps one and records each surface it appends.
 pub(in crate::decode) struct ModelSurfacePositions {
     /// `None` marks an identity that two or more surfaces carry.
-    positions: BTreeMap<(u32, usize), Option<usize>>,
+    positions: HashMap<(u32, usize), Option<usize>>,
 }
 
 impl ModelSurfacePositions {
     pub(in crate::decode) fn new(surfaces: &[Surface]) -> Self {
         let mut indexed = Self {
-            positions: BTreeMap::new(),
+            positions: HashMap::new(),
         };
         for position in 0..surfaces.len() {
             indexed.admit(surfaces, position);
@@ -154,7 +154,10 @@ impl ModelSurfacePositions {
             let Some(face_id) = crate::identity::numbered_identity(id, prefix) else {
                 continue;
             };
-            crate::insert_unique(&mut self.positions, (face_id, namespace), position);
+            cadmpeg_core::decode::extend_unique(
+                &mut self.positions,
+                [((face_id, namespace), position)],
+            );
         }
     }
 

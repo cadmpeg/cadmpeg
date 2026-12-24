@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::families::spline_record::space_spline;
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, decode::nurbs_surface_point};
 
 fn extrusion(bounds: [[f64; 2]; 2]) -> Extrusion {
@@ -247,7 +248,10 @@ fn direct_extrusion_compact_tail_and_3d_curve_with_explicit_multiplicities() {
         curve_bytes.extend(value.to_le_bytes());
     }
     curve_bytes.extend([0x00, 0x07]);
-    let curve = compact_3d_curve(&curve_bytes).expect("explicit-mult 3D curve");
+    let curve = space_spline(&curve_bytes)
+        .and_then(Result::ok)
+        .expect("explicit-mult 3D curve")
+        .nurbs;
     let surface = ext
         .nurbs_curve_surface(&curve)
         .expect("extruded NURBS surface");
@@ -337,30 +341,7 @@ fn direct_extrusion_accepts_nonzero_first_arc_and_unbounded_wrappers() {
 }
 
 #[test]
-fn uncompressed_3d_curve_and_jet_decode_to_expected_endpoints() {
-    let mut curve = Vec::new();
-    curve.extend(5_u32.to_le_bytes());
-    curve.extend(2_u32.to_le_bytes());
-    curve.push(0x04);
-    curve.extend(0.0_f64.to_le_bytes());
-    curve.extend(10.0_f64.to_le_bytes());
-    curve.push(0x01);
-    curve.extend(0_u16.to_le_bytes());
-    for i in 0..6 {
-        curve.extend((f64::from(i) * 2.0).to_le_bytes());
-        curve.extend(1.0_f64.to_le_bytes());
-        curve.extend(0.0_f64.to_le_bytes());
-    }
-    curve.extend(1_u16.to_le_bytes());
-    curve.extend(1_u16.to_le_bytes());
-    for v in [0.0_f64, 10.0, 1.0, 0.0] {
-        curve.extend(v.to_le_bytes());
-    }
-    curve.extend([0x00, 0xfe, 0xff]);
-    let decoded = uncompressed_3d_curve(&curve).expect("uncompressed 3D curve");
-    assert_eq!(decoded.degree(), 5);
-    assert_eq!(decoded.pole_count(), 6);
-
+fn uncompressed_3d_jet_decodes_to_expected_endpoints() {
     let mut jet = Vec::new();
     jet.extend(5_u32.to_le_bytes());
     jet.extend(2_u32.to_le_bytes());
@@ -396,13 +377,7 @@ fn uncompressed_3d_curve_and_jet_decode_to_expected_endpoints() {
 }
 
 #[test]
-fn uncompressed_3d_curve_and_jet_reject_hostile_counts() {
-    let mut curve = Vec::new();
-    curve.extend(5_u32.to_le_bytes());
-    curve.extend(0x4000_0000_u32.to_le_bytes());
-    curve.extend([0x04, 0x00]);
-    assert!(uncompressed_3d_curve(&curve).is_none());
-
+fn uncompressed_3d_jet_rejects_a_hostile_count() {
     let mut jet = Vec::new();
     jet.extend(5_u32.to_le_bytes());
     jet.extend(0x4000_0000_u32.to_le_bytes());

@@ -17,9 +17,8 @@ fn root(id: &str) -> ProductDefinition {
 }
 
 fn root_findings(ir: &CadIr) -> Vec<Finding> {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::super::check_products(&ctx, ir, &mut findings).unwrap();
+    super::super::check_products(ir, &mut findings);
     findings
         .into_iter()
         .filter(|finding| finding.message.contains("root definition"))

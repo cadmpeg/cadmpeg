@@ -514,6 +514,9 @@
                               ]
                             }
                           },
+                          "law": {
+                            "kind": "linear"
+                          },
                           "points": [
                             {
                               "at": {
@@ -5502,6 +5505,12 @@
             "geometry.value.major_direction": "derived"
           },
           "kind": "fields"
+        },
+        "alibre:step:feature#199": {
+          "fields": {
+            "definition.operation.value.sets.0.section.size.value.law": "derived"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {
@@ -6293,7 +6302,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "795acf0d948a851b9049da8572614a16a24c591dd87bc7bfa3321d4e25f892b2",
+    "content_digest": "dab9fca036dbc554509f5149bd85a02805333e41b4d180a2742d0f8d3399ba25",
     "decode_digest": "7eb4e451ca722e10a366447dfc5c15d21c2447488375c8e2b04ae5a07269561a",
     "file_digests": {},
     "retained_records": {},

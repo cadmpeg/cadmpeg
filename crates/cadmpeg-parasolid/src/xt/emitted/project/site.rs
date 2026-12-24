@@ -128,7 +128,6 @@ fn orient_edges_along_fitted_curves(
     )],
 ) {
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::Sense;
     let points: HashMap<_, _> = brep
         .points
         .iter()
@@ -169,10 +168,7 @@ fn orient_edges_along_fitted_curves(
     }
     for coedge in &mut brep.coedges {
         if reversed.contains(&coedge.edge) {
-            coedge.sense = match coedge.sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            coedge.sense = coedge.sense.reversed();
         }
     }
 }

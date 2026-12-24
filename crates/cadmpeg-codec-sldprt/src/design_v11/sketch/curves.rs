@@ -7,7 +7,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 use super::points::Place;
 use crate::design_read::sketches::{
@@ -59,14 +59,7 @@ pub(super) fn planar_curve(geometry: &SketchGeometry) -> Option<PlanarCurve> {
 /// The frame of `placement`, right-handed and of unit axes.
 pub(super) fn frame(placement: SketchPlacement) -> Option<FrameValue> {
     let (origin, normal, u_axis) = placement.resolved()?;
-    let z_axis = UnitVector3::normalized_nonzero(normal)?;
-    let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
-    Some(FrameValue {
-        origin,
-        x_axis,
-        y_axis: UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?,
-        z_axis,
-    })
+    FrameValue::from_normal_and_u_axis(origin, normal, u_axis)
 }
 
 /// The position of the point `place` of the curve `geometry`, where the

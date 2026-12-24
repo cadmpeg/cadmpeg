@@ -8,7 +8,7 @@ use super::endpoints::{
     wide_indexed_curve_endpoint_indices,
 };
 use super::grid::quantize;
-use super::scalars::FeatureObjectNames;
+use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
@@ -22,17 +22,19 @@ use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
+use crate::sole::unanimous;
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 const EPS_AXES_PROFILE_ROSTER_CONSTRUCTION_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9: f64 = 1e-9;
@@ -1243,23 +1245,20 @@ pub(crate) fn revolution_inputs<'a>(
     let mut tail_conflict = HashSet::<String>::new();
     for (lane, names) in lanes.iter().zip(&lane_names) {
         for history in histories {
-            let mut objects = Vec::new();
+            let objects = FeatureObjects::among(&history.features, lane);
             for feature in &history.features {
-                if let Some(name) = names.of(feature) {
-                    objects.push((name.offset, feature));
-                }
-            }
-            objects.sort_unstable_by_key(|(left, _)| *left);
-            for (index, &(start, feature)) in objects.iter().enumerate() {
                 if !matches!(
                     feature.input_class.as_deref(),
                     Some("moRevolution_c" | "moRevCut_c")
                 ) {
                     continue;
                 }
-                let immediate_profile = index
-                    .checked_sub(1)
-                    .and_then(|index| objects.get(index))
+                let Some(Range { start, end }) = objects.span(feature) else {
+                    continue;
+                };
+                let immediate_profile = objects
+                    .before(start)
+                    .last()
                     .map(|(_, feature)| *feature)
                     .filter(|feature| is_profile_feature_object(feature))
                     .and_then(|feature| names.of(feature)?.object_id?.value());
@@ -1269,13 +1268,6 @@ pub(crate) fn revolution_inputs<'a>(
                 else {
                     continue;
                 };
-                let Some(start) = usize::try_from(start).ok() else {
-                    continue;
-                };
-                let end = objects
-                    .get(index + 1)
-                    .and_then(|(offset, _)| usize::try_from(*offset).ok())
-                    .unwrap_or(lane.native_payload.len());
                 let line_reference = revolution_line_reference_inputs(
                     &lane.native_payload,
                     start,
@@ -1326,18 +1318,18 @@ pub(crate) fn revolution_inputs<'a>(
         let known = profile_source_owner
             .get(&id)
             .and_then(|owner| profile_sources.get(*owner));
-        let axis = agreed(&votes);
+        let axis = unanimous(votes).flatten();
         stated.insert(
             id.clone(),
             RevolutionInput {
                 profile: profiles
                     .get(&id)
-                    .and_then(|votes| agreed(votes))
+                    .and_then(|votes| unanimous(votes.iter().copied()).flatten())
                     .filter(|profile| known.is_some_and(|known| known.contains(profile))),
                 axis: axis.map(|(origin, direction)| AxisValue { origin, direction }),
-                sense: axis.and_then(|_| agreed(senses.get(&id)?)),
-                line: axis.and_then(|_| agreed(lines.get(&id)?)),
-                axis_end: axis.and_then(|_| agreed(ends.get(&id)?)),
+                sense: axis.and_then(|_| unanimous(senses.remove(&id)?)?),
+                line: axis.and_then(|_| unanimous(lines.remove(&id)?)?),
+                axis_end: axis.and_then(|_| unanimous(ends.remove(&id)?)?),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
                 } else if tail_read.contains(&id) || tail_conflict.contains(&id) {
@@ -1352,15 +1344,6 @@ pub(crate) fn revolution_inputs<'a>(
         sources,
         inputs: stated,
     }
-}
-
-/// The value that every one of `votes` states.
-fn agreed<T: Copy + PartialEq>(votes: &[Option<T>]) -> Option<T> {
-    let first = (*votes.first()?)?;
-    votes
-        .iter()
-        .all(|vote| *vote == Some(first))
-        .then_some(first)
 }
 
 /// Add profile ownership and placed axes carried by revolution reference
@@ -1738,37 +1721,17 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
     let mut axes = surfaces
         .iter()
         .filter_map(|surface| match &surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => Some((
-                cylinder_surface.origin().get(),
-                *cylinder_surface.frame().axis(),
-            )),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-                Some((cone_surface.origin().get(), *cone_surface.frame().axis()))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-                Some((torus_surface.center().get(), *torus_surface.frame().axis()))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_)) => None,
+            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
             SurfaceGeometry::Procedural { .. } => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(_)) => None,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
-        });
+        })
+        .map(|(origin, direction)| (origin.get(), direction));
     let (origin, mut direction) = axes.next()?;
     let second = axes.next()?;
-    for (candidate_origin, candidate_direction) in std::iter::once(second).chain(axes) {
-        let origin_delta = Vector3::new(
-            candidate_origin.x - origin.x,
-            candidate_origin.y - origin.y,
-            candidate_origin.z - origin.z,
-        );
-        let direction_cross = direction.as_raw().cross(*candidate_direction.as_raw());
-        let line_offset = origin_delta.cross(*direction.as_raw());
-        if direction_cross.norm() > DIRECTION_TOLERANCE || line_offset.norm() > LINE_TOLERANCE {
-            return None;
-        }
+    if !std::iter::once(second).chain(axes).all(|axis| {
+        parallel::lines((origin, direction), axis, DIRECTION_TOLERANCE)
+            .is_some_and(|(_, distance)| distance <= LINE_TOLERANCE)
+    }) {
+        return None;
     }
     let raw = *direction.as_raw();
     if raw.x < -DIRECTION_TOLERANCE

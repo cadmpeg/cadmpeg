@@ -28,7 +28,7 @@ use super::direct_face::{
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeWalls,
+    DesignExtrudeStart, DesignExtrudeTargetWords, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -133,8 +133,14 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_item_name,
+    super::item_name::DesignItemName,
+    "item_name"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
-    super::position::DesignCapturedPositions,
+    Box<super::position::DesignCapturedPositions>,
     "captured_positions"
 );
 
@@ -327,6 +333,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_side_controls,
     DesignExtrudeSideControls,
     "extrude_side_controls"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_target_words,
+    DesignExtrudeTargetWords,
+    "extrude_target_words"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -1065,6 +1076,7 @@ design_feature_kinds! {
     data {
         ContourFlange => "ContourFlange": Option<super::sheet_metal::contour::DesignContourFlangeOperation>,
         Bend => "Bend": Option<super::sheet_metal::fold::DesignBendOperation>,
+        ConvertToSheetMetal => "ConvertToSheetMetal": Option<super::sheet_metal::convert::DesignConvertOperation>,
         Unfold => "Unfold": Option<super::sheet_metal::fold::DesignUnfoldOperation>,
         Refold => "Refold": Option<super::sheet_metal::fold::DesignRefoldOperation>,
         Sketch => "Sketch": Option<DesignSketchEntityBinding>,
@@ -1219,6 +1231,10 @@ pub(crate) struct DesignParameterScope {
     /// Display name bound from a companion `WorkPlane` entity record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) display_name: Option<String>,
+    /// The name in the joint, motion-link or constraint-set record of the
+    /// scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) item_name: Option<super::item_name::DesignItemName>,
     /// Timeline state bytes and lane flags of the tail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tail_flags: Option<DesignScopeTailFlags>,
@@ -1273,6 +1289,9 @@ pub(crate) struct DesignParameterScope {
     /// What the scope reads of the history states before its feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) input_states: Vec<super::input_state::DesignInputState>,
+    /// What the records that a datum takes as its inputs select.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     /// The bodies that the feature makes or changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
@@ -1302,7 +1321,7 @@ pub(crate) struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) captured_positions: Option<super::position::DesignCapturedPositions>,
+    pub(crate) captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
     payload: DesignScopePayload,
     /// Reference members whose records open a construction-operand group the
@@ -1378,7 +1397,7 @@ struct DesignParameterScopeSerde {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_captured_positions"
     )]
-    captured_positions: Option<super::position::DesignCapturedPositions>,
+    captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1433,6 +1452,8 @@ struct DesignParameterScopeSerde {
     form_cages: Vec<cadmpeg_ir::ids::SubdId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     input_states: Vec<super::input_state::DesignInputState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
     #[serde(
@@ -1510,6 +1531,14 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_display_name"
     )]
     display_name: Option<String>,
+    /// The name in the joint, motion-link or constraint-set record of the
+    /// scope.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_name"
+    )]
+    item_name: Option<super::item_name::DesignItemName>,
     /// Timeline state bytes and lane flags of the tail.
     #[serde(
         default,
@@ -1649,6 +1678,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_bend_operation"
     )]
     bend_operation: Option<super::sheet_metal::fold::DesignBendOperation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_convert_operation"
+    )]
+    convert_operation: Option<super::sheet_metal::convert::DesignConvertOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2209,6 +2244,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
         Some(extrude) => {
             extrude.extrude_prologue.is_none()
                 && extrude.extrude_side_controls.is_none()
+                && extrude.extrude_target_words.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
@@ -2262,6 +2298,13 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_side_controls"
     )]
     pub(crate) extrude_side_controls: Option<DesignExtrudeSideControls>,
+    /// Target words of the sides of the prologue that end at a target.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_target_words"
+    )]
+    pub(crate) extrude_target_words: Option<DesignExtrudeTargetWords>,
     /// Thin-wall block of a current reference-aware Extrude.
     #[serde(
         default,
@@ -2613,6 +2656,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let mut present = Vec::new();
         if wire.bend_operation.is_some() {
             present.push("bend_operation");
+        }
+        if wire.convert_operation.is_some() {
+            present.push("convert_operation");
         }
         if wire.unfold_operation.is_some() {
             present.push("unfold_operation");
@@ -3077,6 +3123,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::RemoveBody => DesignScopePayload::RemoveBody,
             DesignFeatureKind::Face => DesignScopePayload::Face,
             DesignFeatureKind::Bend => DesignScopePayload::Bend(wire.bend_operation.take()),
+            DesignFeatureKind::ConvertToSheetMetal => {
+                DesignScopePayload::ConvertToSheetMetal(wire.convert_operation.take())
+            }
             DesignFeatureKind::ContourFlange => {
                 DesignScopePayload::ContourFlange(wire.contour_flange_operation.take())
             }
@@ -3149,6 +3198,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.path_pattern_settings.is_some()
             || wire.contour_flange_operation.is_some()
             || wire.bend_operation.is_some()
+            || wire.convert_operation.is_some()
             || wire.unfold_operation.is_some()
             || wire.refold_operation.is_some()
             || wire.mesh_face_groups.is_some()
@@ -3216,6 +3266,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let form_evidence = wire.form_evidence.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
         let input_states = std::mem::take(&mut wire.input_states);
+        let datum_inputs = std::mem::take(&mut wire.datum_inputs);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
@@ -3316,6 +3367,15 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
         }
         if wire
+            .item_name
+            .as_ref()
+            .is_some_and(|name| !name.fits(&wire.kind))
+        {
+            return Err(DesignParameterScopePayloadError(
+                "item_name disagrees with scope".into(),
+            ));
+        }
+        if wire
             .tail_flags
             .is_some_and(|flags| !flags.lie_within(&admitted))
         {
@@ -3325,6 +3385,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         admitted.source_kind = wire.source_kind;
         admitted.display_name = wire.display_name;
+        admitted.item_name = wire.item_name;
         if wire.companion_suppressed.is_some_and(|flag| {
             use crate::layout::marked_thread_hole_companion_flags as marked_flags;
             use crate::layout::thread_hole_companion_tail as companion;
@@ -3434,6 +3495,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.form_evidence = form_evidence;
         admitted.form_cages = form_cages;
         admitted.input_states = input_states;
+        admitted.datum_inputs = datum_inputs;
         admitted.output_bodies = output_bodies;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
@@ -3483,6 +3545,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             form_evidence: scope.form_evidence,
             form_cages: scope.form_cages,
             input_states: scope.input_states,
+            datum_inputs: scope.datum_inputs,
             output_bodies: scope.output_bodies,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
@@ -3505,6 +3568,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             feature_ordinal_offset: scope.feature_ordinal_offset,
             label: scope.label,
             display_name: scope.display_name,
+            item_name: scope.item_name,
             tail_flags: scope.tail_flags,
             companion_suppressed: scope.companion_suppressed,
             flange_side: scope.flange_side,
@@ -3529,6 +3593,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             path_pattern_settings: None,
             contour_flange_operation: None,
             bend_operation: None,
+            convert_operation: None,
             unfold_operation: None,
             refold_operation: None,
             mesh_face_groups: None,
@@ -3692,6 +3757,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::Hem(value) => wire.hem_operation = value,
             DesignScopePayload::ContourFlange(value) => wire.contour_flange_operation = value,
             DesignScopePayload::Bend(value) => wire.bend_operation = value,
+            DesignScopePayload::ConvertToSheetMetal(value) => wire.convert_operation = value,
             DesignScopePayload::Unfold(value) => wire.unfold_operation = value,
             DesignScopePayload::Refold(value) => wire.refold_operation = value,
             DesignScopePayload::Fillet(value) => {
@@ -3891,8 +3957,19 @@ impl DesignParameterScope {
         let stride = reference_table_stride(&draft).unwrap_or(11);
         let typed = stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN
             || (draft.reference_members.is_empty()
-                && kind == "As-built"
-                && tail == crate::layout::typed_reference_parameter_scope_tail::LEN);
+                && (kind == "As-built"
+                    && tail == crate::layout::typed_reference_parameter_scope_tail::LEN
+                    || kind == "Position"
+                        && draft
+                            .label
+                            .as_ref()
+                            .map_or(0, |label| label.value.encode_utf16().count())
+                            .checked_mul(2)
+                            .and_then(|label| {
+                                crate::layout::typed_reference_parameter_scope_tail::LEN
+                                    .checked_add(label)
+                            })
+                            == Some(tail)));
         let typed_canvas =
             typed && kind == "Canvas" && tail == crate::layout::canvas_scope_typed_tail::LEN;
         let mut named_hole_history = None;
@@ -4063,6 +4140,7 @@ impl DesignParameterScope {
             && draft.reference_count_offset < draft.kind_offset)
             || (draft.reference_members.is_empty()
                 && empty_table_at != Some(draft.reference_count_offset)
+                && kind != "Position"
                 && !(kind == "MoveFace"
                     && [
                         crate::layout::move_face_marker_zero_prologue::REFERENCE_COUNT,
@@ -4129,6 +4207,7 @@ impl DesignParameterScope {
             feature_ordinal_offset: draft.feature_ordinal_offset,
             label: draft.label,
             display_name: None,
+            item_name: None,
             tail_flags: None,
             companion_suppressed: None,
             flange_side: None,
@@ -4149,6 +4228,7 @@ impl DesignParameterScope {
             form_evidence: None,
             form_cages: Vec::new(),
             input_states: Vec::new(),
+            datum_inputs: Vec::new(),
             output_bodies: Vec::new(),
             product_owner: None,
             configured_suppression: None,
@@ -4416,6 +4496,15 @@ impl DesignParameterScope {
     pub(crate) fn bend_operation(&self) -> Option<&super::sheet_metal::fold::DesignBendOperation> {
         match &self.payload {
             DesignScopePayload::Bend(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn convert_operation(
+        &self,
+    ) -> Option<&super::sheet_metal::convert::DesignConvertOperation> {
+        match &self.payload {
+            DesignScopePayload::ConvertToSheetMetal(value) => value.as_ref(),
             _ => None,
         }
     }
@@ -4919,6 +5008,11 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_side_controls)
     }
 
+    pub(crate) fn extrude_target_words(&self) -> Option<DesignExtrudeTargetWords> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_target_words)
+    }
+
     pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {
         use crate::layout::legacy_class_330_symmetric_extrude_frame as layout;
 
@@ -5064,6 +5158,11 @@ impl DesignParameterScope {
             && self.reference_members().len() == 10
             && (self.coil_operation_at(crate::layout::coil_long_scope_fixed_prologue::OPERATION)
                 || self.coil_has_ten_reference_compact_prologue())
+    }
+
+    /// Whether the feature starts from a state with no body.
+    pub(crate) fn enters_empty_state(&self) -> bool {
+        self.input_states.iter().any(|state| state.empty)
     }
 
     /// Whether `role` at `scope_reference_ordinal` is the Boolean target group
@@ -5308,6 +5407,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_bend_operation,
     super::sheet_metal::fold::DesignBendOperation,
     "bend_operation"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_convert_operation,
+    super::sheet_metal::convert::DesignConvertOperation,
+    "convert_operation"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_unfold_operation,

@@ -736,12 +736,7 @@ impl<const N: usize> Nurbs<N> {
         let [first, last] = [*self.knots.first()?, *self.knots.last()?];
         Some(Self {
             degree: self.degree,
-            knots: self
-                .knots
-                .iter()
-                .rev()
-                .map(|knot| first + last - knot)
-                .collect(),
+            knots: cadmpeg_ir::math::reflected_knots(&self.knots, [first, last]),
             points: self.points.iter().rev().copied().collect(),
             weights: self.weights.iter().rev().copied().collect(),
         })
