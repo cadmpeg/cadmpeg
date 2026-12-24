@@ -630,12 +630,7 @@ fn evidence(
                     }
                     let coedge = coedges.get(cid)?;
                     let edge = edges.get(&coedge.edge)?;
-                    let ends = edge.ends.as_ref()?;
-                    let (a, b) = if coedge.sense == Sense::Reversed {
-                        (&ends.end, &ends.start)
-                    } else {
-                        (&ends.start, &ends.end)
-                    };
+                    let (a, b) = edge.ends.as_ref()?.along(coedge.sense);
                     let ap = transform.apply_point(*points.get(vertices.get(a)?)?)?.get();
                     let bp = transform.apply_point(*points.get(vertices.get(b)?)?)?.get();
                     cap.vertices.extend([ap, bp]);

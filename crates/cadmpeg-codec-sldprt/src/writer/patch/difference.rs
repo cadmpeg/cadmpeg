@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::serde_erase::to_json_value;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::compare::numbers_agree;
 use cadmpeg_ir::document::Design;
 use serde_json::{Map, Value};
 
@@ -39,7 +40,8 @@ fn records(arena: &Value) -> Option<BTreeMap<&str, &Value>> {
 /// How two wire values are compared.
 #[derive(Clone, Copy)]
 pub(super) struct Comparison {
-    /// The relative difference up to which two numbers are one value.
+    /// The relative difference up to which two fractional numbers are one
+    /// value.
     tolerance: f64,
     /// The fields that hold what the rest of their design derives.
     derived: &'static [&'static str],
@@ -117,13 +119,9 @@ impl Comparison {
     /// Whether two wire values are one value.
     fn same(self, left: &Value, right: &Value) -> bool {
         match (left, right) {
-            (Value::Number(left), Value::Number(right)) => match (left.as_f64(), right.as_f64()) {
-                (Some(left), Some(right)) => {
-                    let scale = left.abs().max(right.abs()).max(1.0);
-                    (left - right).abs() <= self.tolerance * scale
-                }
-                _ => left == right,
-            },
+            (Value::Number(left), Value::Number(right)) => {
+                numbers_agree(left, right, self.tolerance)
+            }
             (Value::Array(left), Value::Array(right)) => {
                 left.len() == right.len()
                     && left

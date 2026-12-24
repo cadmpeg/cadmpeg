@@ -36,7 +36,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
-use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
+use cadmpeg_ir::codec::write::{
+    edit_dropped_note, invalid_records, ArenaCoverage, ArenaDisposition, ArenaDispositions,
+    EncoderBackend,
+};
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::display::DisplayIndex;
@@ -489,20 +492,24 @@ pub(crate) fn write_semantic_with_records(
     if let Some(native) = native.as_mut() {
         losses.extend(keywords_text::readable_keywords(&read, native));
     }
-    let validation = cadmpeg_ir::validate::validate_neutral(&normalized)?;
     let ir = &normalized;
-    losses.extend(reduce::invalid_records(ir, &validation));
+    let coverage = if synthesized {
+        synthesis_coverage()
+    } else {
+        semantic_coverage(retained_partition.is_some())
+    };
+    losses.extend(invalid_records(
+        ir,
+        &cadmpeg_ir::validate::validate_neutral(ir)?,
+        &ArenaCoverage::Declared(coverage),
+        <crate::SldprtCodec as EncoderBackend>::FORMAT,
+    ));
     if !retain_native_brep {
         losses.extend(reduce::edge_ranges_omitted(ir, annotations, ctx)?);
         losses.extend(reduce::producer_attributes_omitted(ir, &configurations));
     }
     losses.extend(reduce::empty_output(ir, &configurations));
     let brep_empty = ir.geometry.faces.is_empty();
-    let coverage = if synthesized {
-        synthesis_coverage()
-    } else {
-        semantic_coverage(retained_partition.is_some())
-    };
     let regenerated = retained_partition.is_none() && patched_partition.is_none();
     let written_resolution = linear_resolution.unwrap_or(precision::DEFAULT_LINEAR_RESOLUTION);
     let mut bodiless_partitions = Vec::new();

@@ -4,7 +4,7 @@
 
 use crate::test_support::decode;
 
-use cadmpeg_ir::topology::{FaceLoops, RegionUnstated};
+use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, RegionUnstated};
 
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
 use crate::IgesVersion;
@@ -72,4 +72,30 @@ fn a_complete_solid_is_still_a_manifold_solid() {
     assert!(!messages(&written)
         .iter()
         .any(|message| message.contains("partial") || message.contains("writes no solid")));
+}
+
+/// A Type 508 loop states no closed boundary where the coedges of the
+/// document's loop do not meet.
+#[test]
+fn a_loop_whose_coedges_do_not_meet_is_written_with_a_loss() {
+    let invalid = |ir: &cadmpeg_ir::CadIr| {
+        let written = crate::writer::tests::synthesize(ir, IgesVersion::V5_3).expect("synthesis");
+        assert_eq!(written.counts.get("186_manifold_solid_brep"), Some(&1));
+        let losses = written.losses.iter();
+        let invalid = losses.filter(|loss| loss.code.local_code() == "record.invalid");
+        invalid.map(|loss| loss.message.clone()).collect::<Vec<_>>()
+    };
+    let mut ir = tetrahedron();
+    assert_eq!(invalid(&ir), Vec::<String>::new());
+
+    let changed = &mut ir.geometry.loops[0];
+    let mut coedges = changed.coedges().to_vec();
+    coedges.swap(1, 2);
+    changed.boundary = LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("a ring"));
+    let id = changed.id.as_str().to_owned();
+    let losses = invalid(&ir);
+    assert!(
+        matches!(&losses[..], [loss] if loss.starts_with("1 loop(s)") && loss.ends_with(&id)),
+        "{losses:?}"
+    );
 }

@@ -1721,6 +1721,15 @@ impl EdgeEnds {
     pub const fn new(start: VertexId, end: VertexId) -> Self {
         Self { start, end }
     }
+
+    /// The first and the last vertex of a use of the edge in `sense`.
+    #[must_use]
+    pub const fn along(&self, sense: Sense) -> (&VertexId, &VertexId) {
+        match sense {
+            Sense::Forward => (&self.start, &self.end),
+            Sense::Reversed => (&self.end, &self.start),
+        }
+    }
 }
 
 impl Edge {

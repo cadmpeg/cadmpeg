@@ -19,7 +19,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
-use cadmpeg_ir::topology::{FaceBoundary, Sense};
+use cadmpeg_ir::topology::FaceBoundary;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
@@ -2832,11 +2832,7 @@ fn planar_trim(
             if coedge.owner_loop != loop_.id {
                 return None;
             }
-            let ends = edge.ends.as_ref()?;
-            let (start, end) = match coedge.sense {
-                Sense::Forward => (&ends.start, &ends.end),
-                Sense::Reversed => (&ends.end, &ends.start),
-            };
+            let (start, end) = edge.ends.as_ref()?.along(coedge.sense);
             let start = *points.get(&vertices.get(start)?.point)?;
             let end = *points.get(&vertices.get(end)?.point)?;
             if analytic_surface_residual(surface.solved()?, start)? > tolerance

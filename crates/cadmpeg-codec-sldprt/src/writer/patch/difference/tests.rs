@@ -3,14 +3,18 @@
 use cadmpeg_core::json;
 use serde_json::Value;
 
-use super::{residue, DOCUMENT};
+use super::{residue, Comparison, DOCUMENT, READ_BACK};
 
 /// The path of each difference between two designs of one feature, which
 /// holds `read` in one and `stored` in the other.
 fn differences(read: &Value, stored: &Value) -> Vec<String> {
+    differences_in(DOCUMENT, read, stored)
+}
+
+fn differences_in(comparison: Comparison, read: &Value, stored: &Value) -> Vec<String> {
     let design = |held: &Value| json!({"features": [{"id": "boss", "held": held}]});
     let stored = design(stored);
-    residue(DOCUMENT, &design(read), &stored, &stored)
+    residue(comparison, &design(read), &stored, &stored)
         .into_iter()
         .map(|(path, _)| path)
         .collect()
@@ -52,4 +56,17 @@ fn a_derived_field_is_no_difference() {
     ] {
         assert_eq!(differences(read, stored), Vec::<String>::new());
     }
+}
+
+/// A read-back rounds a length, and rounds no count.
+#[test]
+fn whole_numbers_differ_by_one() {
+    let path = ["design.features[boss].held"];
+    let (count, next) = (json!(2_000_000_000_u32), json!(2_000_000_001_u32));
+    assert_eq!(differences_in(READ_BACK, &count, &next), path);
+    let (length, rounded) = (json!(2_000_000_000.5), json!(2_000_000_001.5));
+    assert_eq!(
+        differences_in(READ_BACK, &length, &rounded),
+        Vec::<String>::new()
+    );
 }

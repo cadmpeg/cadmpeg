@@ -964,11 +964,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 complete = false;
                 break;
             };
-            let (v_start, v_end) = if coedge.sense == Sense::Reversed {
-                (&ends.end, &ends.start)
-            } else {
-                (&ends.start, &ends.end)
-            };
+            let (v_start, v_end) = ends.along(coedge.sense);
             let (Some(&p_start), Some(&p_end)) = (vertex_pos.get(v_start), vertex_pos.get(v_end))
             else {
                 complete = false;

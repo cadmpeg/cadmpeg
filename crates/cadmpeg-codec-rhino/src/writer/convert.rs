@@ -1221,10 +1221,7 @@ fn trims_fit_edges(
         ) else {
             return Ok(false);
         };
-        let (first, last) = match coedge.sense {
-            Sense::Forward => (&ends.start, &ends.end),
-            Sense::Reversed => (&ends.end, &ends.start),
-        };
+        let (first, last) = ends.along(coedge.sense);
         let (Some((first, _)), Some((last, _))) = (
             trims.vertices.get(first.as_str()),
             trims.vertices.get(last.as_str()),
@@ -1317,10 +1314,7 @@ fn runs_against_vertices(
     vertices: &HashMap<&str, (Point3, Option<f64>)>,
     image: &impl Fn([f64; 2]) -> Result<Option<Point3>, ResourceLimit>,
 ) -> Result<Option<bool>, ResourceLimit> {
-    let (first, last) = match sense {
-        Sense::Forward => (&ends.start, &ends.end),
-        Sense::Reversed => (&ends.end, &ends.start),
-    };
+    let (first, last) = ends.along(sense);
     let (Some((first, _)), Some((last, _))) =
         (vertices.get(first.as_str()), vertices.get(last.as_str()))
     else {

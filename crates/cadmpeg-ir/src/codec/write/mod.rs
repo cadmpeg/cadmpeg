@@ -8,7 +8,7 @@
 //! target, or a fidelity state other than the one it was given.
 
 use crate::topology::{Edge, EdgeEnds};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 
 use crate::codec::FormatId;
@@ -17,6 +17,7 @@ use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::hash::Rendering;
 use crate::ids::ProductDefinitionId;
+use crate::index::FastBuildHasher;
 use crate::native::NativeToken;
 use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
@@ -27,7 +28,6 @@ use crate::report::{
     },
     loss::{LossNamespace, LossNote},
     strictness::Strictness,
-    Severity,
 };
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{
@@ -73,7 +73,7 @@ pub mod subset_lowering;
 pub mod taken_names;
 pub mod target;
 
-use carried::{EntityLocation, FindingLocator};
+pub use carried::invalid_records;
 pub use coverage::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
     ProcessArenaDispositions,
@@ -1801,74 +1801,23 @@ impl ExportPlan {
     /// namespace, or by their own format's encoder; any other backend reads
     /// no native namespace other than its own format's.
     pub fn carried_errors<'r>(&self, ir: &CadIr, report: &'r ValidationReport) -> Vec<&'r Finding> {
-        let errors = error_findings(report);
-        if errors.is_empty() {
-            return errors;
-        }
-        let locator = FindingLocator::new(ir, errors.iter().copied());
-        self.carried_located(&locator, errors)
-    }
-
-    /// The findings of `errors` that this payload carries, located by
-    /// `locator`, which indexes at least their ids
-    /// ([`Self::carried_errors`]).
-    fn carried_located<'r>(
-        &self,
-        locator: &FindingLocator<'_, 'r>,
-        errors: Vec<&'r Finding>,
-    ) -> Vec<&'r Finding> {
-        errors
+        carried::carried(ir, report, &self.coverage, self.format)
             .into_iter()
-            .filter(|finding| {
-                locator.scope(finding).is_none_or(|locations| {
-                    locations
-                        .into_iter()
-                        .any(|location| self.carries_location(location))
-                })
-            })
+            .map(|(finding, _)| finding)
             .collect()
     }
 
-    /// Charges `export:record.invalid` for each Error of `report` that this
-    /// payload carries ([`Self::carried_errors`]): with the kind of the
-    /// record's arena where the finding names one, and naming the rule
-    /// otherwise (§3.4, Refusals).
+    /// Charges the [`invalid_records`] losses of `report`. A loss that the
+    /// writer has charged from its own check of the written document stands
+    /// for the same finding here.
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        let errors = error_findings(report);
-        if errors.is_empty() {
-            return;
-        }
-        let locator = FindingLocator::new(ir, errors.iter().copied());
-        let carried = self.carried_located(&locator, errors);
-        let notes: Vec<LossNote> = carried
-            .iter()
-            .map(|finding| {
-                let kind = locator.scope(finding).and_then(|locations| {
-                    locations.into_iter().find_map(|location| match location {
-                        EntityLocation::Model(kind) => Some(kind),
-                        EntityLocation::Native(_) => None,
-                    })
-                });
-                match (kind, finding.entity.as_deref()) {
-                    (Some(kind), Some(entity)) => record_invalid(
-                        kind,
-                        format!("{entity}: {} ({})", finding.message, finding.rule),
-                    ),
-                    _ => rule_invalid(format!("{}: {}", finding.rule, finding.message)),
-                }
-            })
-            .collect();
-        self.report.losses.extend(notes);
-    }
-
-    fn carries_location(&self, location: EntityLocation<'_>) -> bool {
-        match location {
-            EntityLocation::Model(kind) => self.coverage.carries(kind),
-            EntityLocation::Native(namespace) => {
-                self.coverage == ArenaCoverage::Complete
-                    || self.format == CadirEncoder::FORMAT
-                    || namespace == self.format.as_str()
-            }
+        let losses = &mut self.report.losses;
+        let mut found = invalid_records(ir, report, &self.coverage, self.format);
+        if !found.is_empty() {
+            let charged: HashSet<&str, FastBuildHasher> =
+                losses.iter().map(|loss| loss.message.as_str()).collect();
+            found.retain(|loss| !charged.contains(loss.message.as_str()));
+            losses.extend(found);
         }
     }
 
@@ -2400,7 +2349,7 @@ fn without_unwritable_records(
 /// left out of the empty document.
 fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut NativeDispositions) {
     const REASON: &str = "that the CADIR write drops with a record it does not write";
-    let mut kept: Option<std::collections::HashSet<&str>> = None;
+    let mut kept: Option<HashSet<&str>> = None;
     for (codec, namespace) in &source.native.0 {
         for (arena, records) in namespace.arenas() {
             if arena.as_str() == native::UNKNOWNS_ARENA {
@@ -2650,15 +2599,6 @@ fn drop_records_past_the_bounds(
         ));
     }
     Ok(losses)
-}
-
-/// The findings of `report` at or above [`Severity::Error`], in report order.
-fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
-    report
-        .findings
-        .iter()
-        .filter(|finding| finding.severity >= Severity::Error)
-        .collect()
 }
 
 #[cfg(test)]

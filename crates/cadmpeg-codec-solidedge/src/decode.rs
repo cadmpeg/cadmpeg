@@ -12,7 +12,7 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
-use cadmpeg_ir::{CadIr, SourceFidelity};
+use cadmpeg_ir::{admit, CadIr, SourceFidelity, DRAFT_CORE};
 
 use crate::{
     assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, material,
@@ -463,17 +463,12 @@ impl Partitions {
                 &mut partition_losses,
             )?;
             candidate.finalize();
-            // A partition is admitted as a document of its own; the decoded
-            // document states one root over the bodies of every partition.
-            candidate.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
             // Past the projection, the decoder cannot tell a source defect
             // from a form it does not decode.
             cause = Cause::Undecoded;
-            let report = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, &candidate)?;
-            candidate
-                .model
-                .product_definitions
-                .retain(|definition| !definition.is_root());
+            // The decoded document states one root over the bodies of every
+            // partition, so the rules of a whole document do not hold here.
+            let report = admit(ctx, &candidate, DRAFT_CORE)?;
             if !report.is_ok() {
                 return Err(CodecError::Malformed(
                     report

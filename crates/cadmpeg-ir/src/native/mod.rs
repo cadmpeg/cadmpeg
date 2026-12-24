@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use crate::codec::FormatId;
+use crate::report::check::{Check, Finding, RuleName};
+use crate::report::Severity;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::{CodecId, NonBlankString};
 use cadmpeg_core::CodecError;
@@ -242,6 +244,31 @@ impl From<NativeConvertError> for cadmpeg_core::CodecError {
 }
 
 impl NativeConvertError {
+    /// The finding of a codec whose own namespace this error refuses.
+    /// `summary` names what the codec read.
+    ///
+    /// # Errors
+    ///
+    /// The resource limit that refused a read: it says nothing about the
+    /// records.
+    pub fn into_finding(
+        self,
+        rule: RuleName,
+        summary: &str,
+    ) -> Result<Finding, cadmpeg_core::CodecError> {
+        if let Some(limit) = self.resource_limit() {
+            return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+        }
+        Ok(Finding {
+            check: Check::NativeLinks,
+            rule,
+            severity: Severity::Error,
+            message: format!("{summary}: {self}"),
+            entity: None,
+            related: Vec::new(),
+        })
+    }
+
     fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
         match self {
             Self::Resource(cadmpeg_core::CodecError::ResourceLimit(limit)) => Some(*limit),

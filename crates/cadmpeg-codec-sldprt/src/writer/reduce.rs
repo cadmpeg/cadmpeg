@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, output_empty, record_invalid, rule_invalid};
+use cadmpeg_ir::codec::write::{edit_dropped, output_empty};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -15,13 +15,11 @@ use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::report::check::ValidationReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
+use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
 
@@ -509,25 +507,15 @@ pub(super) fn unchained_face_loops(ir: &CadIr) -> Option<LossNote> {
             .map(|id| {
                 let coedge = coedges.get(id)?;
                 let ends = edges.get(&coedge.edge)?.ends.as_ref()?;
-                Some((
-                    &coedge.edge,
-                    match coedge.sense {
-                        cadmpeg_ir::topology::Sense::Forward => (&ends.start, &ends.end),
-                        cadmpeg_ir::topology::Sense::Reversed => (&ends.end, &ends.start),
-                    },
-                ))
+                Some((&coedge.edge, ends.along(coedge.sense)))
             })
             .collect::<Option<Vec<_>>>();
         let Some(ends) = ends else {
             continue;
         };
-        for ((edge, (_, end)), (next_edge, (next_start, _))) in
-            ends.iter().zip(ends.iter().cycle().skip(1))
-        {
-            if end != next_start {
-                broken.insert(*edge);
-                broken.insert(*next_edge);
-            }
+        for position in open_joints(ends.iter().map(|(_, ends)| *ends)) {
+            broken.insert(ends[position].0);
+            broken.insert(ends[(position + 1) % ends.len()].0);
         }
     }
     if broken.is_empty() {
@@ -579,57 +567,6 @@ pub(super) fn empty_output(ir: &CadIr, configurations: &[Configuration]) -> Opti
     });
     (ir.geometry.faces.is_empty() && ir.model.tessellations.is_empty() && !stored_face)
         .then(|| output_empty("the written SLDPRT document holds no face and no tessellation"))
-}
-
-/// Each Error the written document's validation finds is written from the
-/// canonical side (§3.4, Refusals): one note per kind of the records the
-/// findings name, and one that names the rule of each finding that names no
-/// record of a model arena.
-pub(super) fn invalid_records(ir: &CadIr, validation: &ValidationReport) -> Vec<LossNote> {
-    let index = ModelIndex::new_model_only(ir);
-    let mut grouped = Vec::<(EntityKind, Vec<String>)>::new();
-    let mut rules = Vec::new();
-    for finding in &validation.findings {
-        if finding.severity < Severity::Error {
-            continue;
-        }
-        let entity = finding.entity.as_deref();
-        let Some((id, kind)) = entity.and_then(|id| Some((id, index.neutral_kind(id)?))) else {
-            rules.push(match entity {
-                Some(id) => format!("{} ({id}: {})", finding.rule, finding.message),
-                None => format!("{} ({})", finding.rule, finding.message),
-            });
-            continue;
-        };
-        let entry = format!("{id} ({})", finding.message);
-        match grouped.iter_mut().find(|(known, _)| *known == kind) {
-            Some((_, entries)) => entries.push(entry),
-            None => grouped.push((kind, vec![entry])),
-        }
-    }
-    let mut losses = grouped
-        .into_iter()
-        .map(|(kind, entries)| {
-            record_invalid(
-                kind,
-                format!(
-                    "{} record(s) of the written document fail its validation and are written \
-                     from the canonical side: {}",
-                    entries.len(),
-                    entries.join("; ")
-                ),
-            )
-        })
-        .collect::<Vec<_>>();
-    if !rules.is_empty() {
-        losses.push(rule_invalid(format!(
-            "{} finding(s) of the written document's validation name no record of a model \
-             arena; the document is written from the canonical side: {}",
-            rules.len(),
-            rules.join("; ")
-        )));
-    }
-    losses
 }
 
 /// A body whose topology names a record the document does not hold cannot be

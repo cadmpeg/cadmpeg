@@ -1470,6 +1470,35 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
     assert!(rejection.loss().message.contains("error"));
 }
 
+#[test]
+fn an_error_that_the_writer_charged_from_its_own_check_is_charged_once() {
+    let ir = unit_cube().expect("valid cube");
+    let face = ir.geometry.faces[0].identity();
+    let edge = ir.geometry.edges[0].identity();
+    let own = validation_report(vec![finding(Some(face), "both", Severity::Error)]);
+    let validation = validation_report(vec![
+        finding(Some(face), "both", Severity::Error),
+        finding(Some(edge), "input", Severity::Error),
+        finding(Some("test:model:edge#missing"), "dangling", Severity::Error),
+    ]);
+    let format = <LossyEncoder as EncoderBackend>::FORMAT;
+    let charged = super::invalid_records(&ir, &own, &ArenaCoverage::Complete, format);
+    let plan = LossyEncoder(charged)
+        .plan(EncodeInput::new(&ir, None).with_validation(&validation))
+        .unwrap();
+    let messages: Vec<&str> = plan
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| code_name(&loss.code) == "export:record.invalid")
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(messages.len(), 3, "{messages:#?}");
+    for (message, named) in messages.iter().zip([face, edge, "test:model:edge#missing"]) {
+        assert!(message.starts_with(named), "{message}");
+    }
+}
+
 #[derive(Default)]
 struct LimitsEncoder(std::cell::Cell<Option<cadmpeg_core::decode::ResourceLimits>>);
 

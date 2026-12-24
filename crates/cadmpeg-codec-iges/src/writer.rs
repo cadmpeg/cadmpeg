@@ -46,6 +46,8 @@ use cadmpeg_ir::report::{
 };
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::loop_order::open_joints;
+use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
@@ -2139,76 +2141,34 @@ fn validate_brep_topology<'a>(
         &used_pcurves,
         losses,
     );
+    report_unchained_loops(index, &used_loops, losses);
 
     for (edge_id, uses) in &edge_coedges {
         named(edge_id, || {
-            let first = uses.first().ok_or_else(|| {
-                CodecError::malformed(format_args!("IGES edge {edge_id} has no coedge uses"))
-            })?;
-            let mut ring = Vec::new();
-            let mut current = first.clone();
-            loop {
-                if ring.contains(&current) {
-                    if current == *first {
-                        break;
-                    }
-                    return Err(CodecError::malformed(format_args!(
-                        "IGES edge {edge_id} has an invalid radial ring"
-                    ))
-                    .into());
-                }
-                if ring.len() >= uses.len() {
-                    return Err(CodecError::malformed(format_args!(
-                        "IGES edge {edge_id} has an invalid radial ring"
-                    ))
-                    .into());
-                }
-                ring.push(current.clone());
-                let coedge = index
-                    .coedges
-                    .get(current.as_str())
-                    .copied()
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "IGES radial ring references missing coedge {current}"
-                        ))
-                    })?;
-                if coedge.edge.as_str() != edge_id {
-                    return Err(CodecError::malformed(format_args!(
-                        "IGES radial ring for edge {edge_id} names another edge"
-                    ))
-                    .into());
-                }
-                current = coedge.radial_next.as_str().to_owned();
-            }
-            if ring.len() != uses.len() {
+            let used: Vec<&Coedge> = uses
+                .iter()
+                .filter_map(|coedge| index.coedges.get(coedge.as_str()).copied())
+                .collect();
+            let next = |coedge: &str| {
+                let coedge = index.coedges.get(coedge)?;
+                (coedge.edge.as_str() == edge_id).then(|| coedge.radial_next.as_str())
+            };
+            if !used
+                .first()
+                .is_some_and(|first| ring(first.id.as_str(), used.len(), next).is_some())
+            {
                 return Err(CodecError::malformed(format_args!(
-                    "IGES edge {edge_id} radial ring does not cover every use"
+                    "IGES edge {edge_id} has a radial ring that does not close over its uses"
                 ))
                 .into());
             }
-            let senses = ring
-                .iter()
-                .map(|coedge_id| {
-                    index
-                        .coedges
-                        .get(coedge_id.as_str())
-                        .copied()
-                        .map(|coedge| coedge.sense)
-                        .ok_or_else(|| {
-                            CodecError::malformed(format_args!(
-                                "IGES radial ring references missing coedge {coedge_id}"
-                            ))
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if senses.len() == 2 && senses[0] == senses[1] {
+            if matches!(used[..], [first, second] if first.sense == second.sense) {
                 return Err(CodecError::malformed(format_args!(
                     "IGES edge {edge_id} has two coedges with the same sense"
                 ))
                 .into());
             }
-            if edge_bodies[edge_id].1 == BodyKind::Solid && ring.len() != 2 {
+            if edge_bodies[edge_id].1 == BodyKind::Solid && used.len() != 2 {
                 return Err(CodecError::malformed(format_args!(
                     "IGES solid edge {edge_id} is not used by exactly two coedges"
                 ))
@@ -3070,6 +3030,45 @@ fn report_unowned_topology(
         losses.push(IgesLossCode::WriterUnownedTopologyOmitted.note(format!(
             "IGES does not encode unowned {kind} topology record {id}"
         )));
+    }
+}
+
+/// Charges the written loops whose coedges do not meet end to end. A Type 508
+/// loop states its edge uses in the order in which they do, so a reader joins
+/// no closed boundary from such a list.
+fn report_unchained_loops(
+    index: &TopologyIndex<'_>,
+    loops: &BTreeSet<String>,
+    losses: &mut Vec<LossNote>,
+) {
+    let unchained: Vec<&str> = loops
+        .iter()
+        .filter(|id| {
+            let ends = index.loops.get(id.as_str()).and_then(|loop_| {
+                loop_
+                    .coedges()
+                    .iter()
+                    .map(|coedge| {
+                        let coedge = index.coedges.get(coedge.as_str())?;
+                        let edge = index.edges.get(coedge.edge.as_str())?;
+                        Some(edge.ends.as_ref()?.along(coedge.sense))
+                    })
+                    .collect::<Option<Vec<_>>>()
+            });
+            ends.is_some_and(|ends| open_joints(ends.iter().copied()).next().is_some())
+        })
+        .map(String::as_str)
+        .collect();
+    if !unchained.is_empty() {
+        losses.push(record_invalid(
+            EntityKind::Loop,
+            format!(
+                "{} loop(s) are written with coedges that do not meet end to end, in the order \
+                 the document lists them: {}",
+                unchained.len(),
+                unchained.join(", ")
+            ),
+        ));
     }
 }
 

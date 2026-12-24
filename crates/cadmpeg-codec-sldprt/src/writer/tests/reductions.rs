@@ -6,6 +6,7 @@ use super::{loss, plan_losses};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::SldprtCodec;
 
@@ -205,18 +206,41 @@ fn a_body_on_an_elliptical_cone_is_not_written_and_is_named() {
     );
 }
 
-#[test]
-fn a_validation_error_in_the_written_document_is_record_invalid() {
+/// A cube with a vertex 1 mm off the lines of its edges.
+fn cube_with_a_moved_vertex() -> cadmpeg_ir::CadIr {
     let mut ir = written_cube();
-    // A vertex 1 mm off both its edges' line ends.
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
             .unwrap(),
     );
-    let losses = plan_losses(&ir);
+    ir
+}
+
+#[test]
+fn a_validation_error_in_the_written_document_is_record_invalid() {
+    let losses = plan_losses(&cube_with_a_moved_vertex());
     assert!(loss(&losses, "record.invalid").is_some(), "{losses:#?}");
+}
+
+#[test]
+fn a_validation_error_that_the_caller_found_too_is_charged_once() {
+    let ir = cube_with_a_moved_vertex();
+    let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let plan = SldprtCodec
+        .plan(EncodeInput::new(&ir, None).with_validation(&validation))
+        .unwrap();
+    let invalid = |losses: &[LossNote]| {
+        let mut messages: Vec<String> = losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "record.invalid")
+            .map(|loss| loss.message.clone())
+            .collect();
+        messages.sort();
+        messages
+    };
+    assert_eq!(invalid(&plan.report().losses), invalid(&plan_losses(&ir)));
 }
 
 /// An Error of a part 10 rule of the design layer, an `Unset` parameter
@@ -339,54 +363,6 @@ fn pmi_added_to_a_native_part_is_named_on_the_patched_path() {
     );
     let note = loss(&plan.report().losses, "writer.pmi-omitted").unwrap();
     assert!(note.message.contains(id), "{}", note.message);
-}
-
-#[test]
-fn validation_errors_outside_the_geometry_and_history_arenas_and_without_a_record_are_charged() {
-    use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
-    use cadmpeg_ir::report::check::{Check, Finding};
-    use cadmpeg_ir::report::Severity;
-    let mut ir = written_cube();
-    let attribute = "other:model:attribute#a";
-    ir.model.attributes.push(SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint(attribute).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: "a".into(),
-        values: Vec::new(),
-    });
-    let mut validation = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
-    validation.findings.clear();
-    for (entity, message) in [
-        (Some(attribute), "attribute finding"),
-        (None, "document finding"),
-        (Some("other:model:face#absent"), "dangling finding"),
-    ] {
-        validation.findings.push(Finding {
-            check: Check::ReferentialIntegrity,
-            rule: cadmpeg_ir::rule_name!("sldprt/test.fixture-reference"),
-            severity: Severity::Error,
-            message: message.into(),
-            entity: entity.map(str::to_owned),
-            related: Vec::new(),
-        });
-    }
-    let losses = crate::writer::reduce::invalid_records(&ir, &validation);
-    assert_eq!(losses.len(), 2, "{losses:#?}");
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code.local_code() == "record.invalid"));
-    assert!(
-        losses[0].message.contains(attribute),
-        "{}",
-        losses[0].message
-    );
-    let rules = &losses[1].message;
-    assert!(
-        rules.starts_with("2 finding(s)")
-            && rules.contains("sldprt/test.fixture-reference (document finding)")
-            && rules.contains("other:model:face#absent"),
-        "{rules}"
-    );
 }
 
 #[test]
