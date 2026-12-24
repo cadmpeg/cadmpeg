@@ -21,26 +21,37 @@ fn search<const N: usize>(axes: [FootAxis; N]) -> FootSearch<N> {
 }
 
 /// The curve `at` with its tangent `along`.
-fn jet(at: [f64; 3], along: [f64; 3]) -> Result<Option<FootJet<1>>, Infallible> {
+fn jet(at: [f64; 3], along: [f64; 3]) -> FootJet<1> {
     let [x, y, z] = at;
     let [dx, dy, dz] = along;
-    Ok(Some(FootJet {
+    FootJet {
         point: FinitePoint3::new(Point3::new(x, y, z)).unwrap(),
         partials: Some([FiniteVector3::new(Vector3::new(dx, dy, dz)).unwrap()]),
-    }))
+    }
 }
 
-fn on_parabola(t: FiniteReal) -> Result<Option<FootJet<1>>, Infallible> {
-    let t = t.get();
+fn on_parabola(t: f64) -> FootJet<1> {
     jet([t, t * t, 0.0], [1.0, 2.0 * t, 0.0])
+}
+
+/// The foot of `target` on `curve`, which has a value everywhere.
+fn foot_on(
+    curve: impl Fn(f64) -> FootJet<1>,
+    search: &FootSearch<1>,
+    target: Point3,
+    seed: f64,
+) -> Foot<1> {
+    curve_foot(search, target, real(seed), |t| {
+        Ok::<_, Infallible>(Some(curve(t.get())))
+    })
+    .unwrap()
+    .unwrap()
 }
 
 #[test]
 fn a_curve_foot_is_perpendicular_to_the_tangent() {
     let target = Point3::new(2.0, 1.0, 0.5);
-    let foot = curve_foot(&search([FootAxis::Free]), target, real(0.0), on_parabola)
-        .unwrap()
-        .unwrap();
+    let foot = foot_on(on_parabola, &search([FootAxis::Free]), target, 0.0);
     assert!(foot.settled);
     let t = foot.parameters[0].get();
     // The distance alone would leave an error near the root of its rounding.
@@ -53,14 +64,12 @@ fn a_curve_foot_is_perpendicular_to_the_tangent() {
 #[test]
 fn a_bounded_search_stops_at_the_end_of_its_interval() {
     let domain = ParameterInterval::new([0.0, 0.5]).unwrap();
-    let foot = curve_foot(
+    let foot = foot_on(
+        on_parabola,
         &search([FootAxis::Within(domain)]),
         Point3::new(2.0, 4.0, 0.0),
-        real(0.0),
-        on_parabola,
-    )
-    .unwrap()
-    .unwrap();
+        0.0,
+    );
     assert!(foot.settled);
     assert_eq!(foot.parameters, [real(0.5)]);
 }
@@ -70,17 +79,15 @@ fn a_search_around_a_period_crosses_its_seam() {
     use crate::math::portable::Portable;
     let turn = ParameterInterval::new([0.0, std::f64::consts::TAU]).unwrap();
     let angle = std::f64::consts::TAU - 0.1;
-    let foot = curve_foot(
-        &search([FootAxis::Around(turn)]),
-        Point3::new(angle.portable_cos(), angle.portable_sin(), 0.0),
-        real(0.2),
+    let foot = foot_on(
         |t| {
-            let (sine, cosine) = (t.get().portable_sin(), t.get().portable_cos());
+            let (sine, cosine) = (t.portable_sin(), t.portable_cos());
             jet([cosine, sine, 0.0], [-sine, cosine, 0.0])
         },
-    )
-    .unwrap()
-    .unwrap();
+        &search([FootAxis::Around(turn)]),
+        Point3::new(angle.portable_cos(), angle.portable_sin(), 0.0),
+        0.2,
+    );
     assert!((foot.parameters[0].get() - angle).abs() < 1.0e-9);
 }
 
@@ -91,9 +98,7 @@ fn a_search_that_runs_out_of_steps_is_not_settled() {
         ..search([FootAxis::Free])
     };
     let target = Point3::new(2.0, 1.0, 0.0);
-    let foot = curve_foot(&short, target, real(0.0), on_parabola)
-        .unwrap()
-        .unwrap();
+    let foot = foot_on(on_parabola, &short, target, 0.0);
     assert!(!foot.settled);
     assert!(foot.distance < Point3::new(0.0, 0.0, 0.0).distance(target));
 }
