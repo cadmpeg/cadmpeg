@@ -863,7 +863,7 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 /// in a single tag only once.
 pub(crate) struct RecipeTags<'a> {
     by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
-    discriminated: crate::history_records::fast_map::FastSet<&'a str>,
+    discriminated: HashSet<&'a str>,
 }
 
 impl<'a> RecipeTags<'a> {
