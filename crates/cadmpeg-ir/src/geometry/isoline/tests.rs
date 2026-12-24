@@ -137,7 +137,7 @@ fn a_line_starts_at_the_stated_parameter() {
 }
 
 #[test]
-fn a_section_of_an_elliptic_cone_is_an_ellipse_and_a_pole_is_no_curve() {
+fn a_section_of_an_elliptic_cone_is_an_ellipse_and_one_of_radius_zero_is_no_curve() {
     let section = |surface: &SolvedSurfaceGeometry, at| {
         Isoline::of(surface, SurfaceParameterAxis::V, at)
             .expect("section")

@@ -14,6 +14,7 @@
 
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
+use std::ops::Range;
 use surface_local::{
     nurbs_surface_first_order, nurbs_surface_first_order_with_hint,
     nurbs_surface_foot_jet_with_hint as nurbs_surface_foot_jet_local_with_hint, nurbs_surface_jet,
@@ -313,6 +314,17 @@ struct RationalBezierSurfacePatch {
     controls: Vec<[f64; 4]>,
 }
 
+impl RationalBezierSurfacePatch {
+    /// Moves the origin of the controls to `point`.
+    fn make_relative_to(&mut self, point: Point3) {
+        for control in &mut self.controls {
+            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
+                control[axis] -= control[3] * coordinate;
+            }
+        }
+    }
+}
+
 struct SurfacePatchQueueEntry {
     lower_bound: f64,
     diameter: f64,
@@ -355,17 +367,33 @@ fn rational_surface_patches_with_budget(
     if !budget.charge() {
         return None;
     }
+    rational_surface_patches_of_poles(surface, 0..surface.u_count(), 0..surface.v_count())
+}
+
+/// The patches of the knot spans on which no poles act but those in the rows
+/// `u_poles` and the columns `v_poles`.
+fn rational_surface_patches_of_poles(
+    surface: &NurbsSurface,
+    u_poles: Range<usize>,
+    v_poles: Range<usize>,
+) -> Option<Vec<RationalBezierSurfacePatch>> {
     let u_degree = usize::try_from(surface.u_degree()).ok()?;
     let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
+    let u_count = u_poles.len();
+    let v_count = v_poles.len();
     if u_degree >= u_count || v_degree >= v_count {
         return None;
     }
+    let u_knots = surface
+        .u_knots()
+        .get(u_poles.start..=u_poles.end + u_degree)?;
+    let v_knots = surface
+        .v_knots()
+        .get(v_poles.start..=v_poles.end + v_degree)?;
     let mut points = Vec::new();
     let mut weights = surface.weight(0, 0).is_some().then(Vec::new);
-    for u in 0..u_count {
-        for v in 0..v_count {
+    for u in u_poles.clone() {
+        for v in v_poles.clone() {
             let point = surface.pole(u, v)?;
             points.push(point);
             if let Some(weights) = &mut weights {
@@ -376,14 +404,18 @@ fn rational_surface_patches_with_budget(
     }
     let homogeneous_controls = positive_controls(&points, weights.as_deref())?;
     // Every row and column has the same active knot intervals.
-    let u_domains = surface.u_knots().active_spans(u_degree, u_count)?;
-    let v_domains = surface.v_knots().active_spans(v_degree, v_count)?;
+    let u_domains = surface
+        .u_knots()
+        .active_spans(u_poles.start + u_degree, u_poles.end)?;
+    let v_domains = surface
+        .v_knots()
+        .active_spans(v_poles.start + v_degree, v_poles.end)?;
     let mut u_spans_by_v = Vec::new();
     for v in 0..v_count {
         let controls: Vec<_> = (0..u_count)
             .map(|u| homogeneous_controls[u * v_count + v])
             .collect();
-        let spans = homogeneous_spans(u_degree, surface.u_knots(), &controls)?;
+        let spans = homogeneous_spans(u_degree, u_knots, &controls)?;
 
         u_spans_by_v.push(spans);
     }
@@ -399,7 +431,7 @@ fn rational_surface_patches_with_budget(
             let controls: Vec<_> = (0..v_count)
                 .map(|v| u_spans_by_v[v][u_span].controls[u_control])
                 .collect();
-            let spans = homogeneous_spans(v_degree, surface.v_knots(), &controls)?;
+            let spans = homogeneous_spans(v_degree, v_knots, &controls)?;
 
             v_spans_by_u.push(spans);
         }
@@ -438,11 +470,41 @@ fn rational_surface_residual_patches(
         if !budget.charge() {
             return None;
         }
-        for control in &mut patch.controls {
-            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
-                control[axis] -= control[3] * coordinate;
-            }
+        patch.make_relative_to(point);
+    }
+    Some(patches)
+}
+
+/// The patches of [`rational_surface_residual_patches`] without those whose
+/// poles show that they stay farther than `reach` from `point`. `None` where a
+/// weight that acts on the surface is not positive.
+///
+/// The surface is split only on the knot spans that stay, and each one costs
+/// as much work as it has poles, so the work slice also bounds the memory.
+fn rational_surface_residual_patches_near(
+    surface: &NurbsSurface,
+    point: Point3,
+    reach: f64,
+    budget: &WorkBudget,
+) -> Option<Vec<RationalBezierSurfacePatch>> {
+    if !point.is_finite() {
+        return None;
+    }
+    let u_order = usize::try_from(surface.u_degree()).ok()? + 1;
+    let v_order = usize::try_from(surface.v_degree()).ok()? + 1;
+    let mut patches = Vec::new();
+    for [u, v] in pole_hull_bounds::spans_near(surface, point, reach, budget)? {
+        if !budget.charge_by(u_order * v_order) {
+            return None;
         }
+        patches.extend(rational_surface_patches_of_poles(
+            surface,
+            u..u + u_order,
+            v..v + v_order,
+        )?);
+    }
+    for patch in &mut patches {
+        patch.make_relative_to(point);
     }
     Some(patches)
 }
@@ -808,7 +870,18 @@ fn complete_nurbs_surface_starts(
     const MAX_PATCHES: usize = 1_000_000;
     const STACK_PATCH_CONTROLS: usize = 16;
 
-    let Some(patches) = rational_surface_residual_patches(surface, point, budget) else {
+    let requested_tolerance = match fit_tolerance {
+        Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => tolerance,
+        Some(_) => return Ok(None),
+        None => 0.0,
+    };
+    let patches = match fit_tolerance {
+        Some(tolerance) => {
+            rational_surface_residual_patches_near(surface, point, tolerance, budget)
+        }
+        None => rational_surface_residual_patches(surface, point, budget),
+    };
+    let Some(patches) = patches else {
         return Ok(None);
     };
     let mut coordinate_scale = 1.0_f64;
@@ -827,11 +900,6 @@ fn complete_nurbs_surface_starts(
             }
         }
     }
-    let requested_tolerance = match fit_tolerance {
-        Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => tolerance,
-        Some(_) => return Ok(None),
-        None => 0.0,
-    };
     let distance_tolerance = requested_tolerance.max(256.0 * f64::EPSILON * coordinate_scale);
     // A patch whose control hull lies beyond the tolerance has no fitting
     // parameter. The allowance covers the rounding of the residual controls.

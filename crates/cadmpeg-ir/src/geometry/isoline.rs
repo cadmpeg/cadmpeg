@@ -113,8 +113,9 @@ impl Isoline {
     }
 
     /// The complete curve. A line starts at the surface parameter
-    /// `line_start`. An isoline that is only a point, such as the pole of a
-    /// sphere, has no curve.
+    /// `line_start`. An isoline of radius zero is only a point and has no
+    /// curve. A pole of a sphere has a circle whose radius is of rounding size
+    /// in place of zero, because its angle is a rounded right angle.
     #[must_use]
     pub fn curve(&self, line_start: f64) -> Option<IsolineCurve> {
         match *self {
