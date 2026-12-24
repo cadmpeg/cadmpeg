@@ -82,6 +82,7 @@ mod fusion_sheet_metal_convert;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
 mod fusion_split_face_curves;
+mod fusion_suppressed_occurrences;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;

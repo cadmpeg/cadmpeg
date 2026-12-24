@@ -256,8 +256,9 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
 }
 
 /// Validate authored Design timeline order and its exact type and scope joins.
-/// Scope history order is checked only in a document that holds the ASM
-/// histories qualifying each history state.
+/// Scope order and scope history order are checked only in a document that
+/// holds design intent: a decode that stops before it can store scopes without
+/// the timeline that orders them.
 pub(super) fn validate_feature_timelines(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
@@ -382,6 +383,9 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
+    if !ctx.holds_design_intent() {
+        return Ok(());
+    }
     let mut scope_positions = HashMap::<&str, u64>::new();
     match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
         &native.design_parameter_scopes,
@@ -412,9 +416,6 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
-    if !ctx.holds_design_intent() {
-        return Ok(());
-    }
     let scope_history = crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
         &native.design_body_bindings,

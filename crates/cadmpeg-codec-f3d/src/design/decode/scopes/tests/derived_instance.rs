@@ -266,6 +266,46 @@ fn a_creation_step_must_point_back_to_its_group() {
     .is_none());
 }
 
+/// A relation stores the no-result and rolled-back flags of its item, after
+/// the scope-member byte where the segment has one.
+#[test]
+fn a_suppressed_or_rolled_back_relation_names_the_same_carrier() {
+    let (bytes, scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
+    let relation_at = usize::try_from(scope.paired_byte_offset()).unwrap() + 11;
+    let flags_at = crate::layout::derived_instance_prefix::REFERENCE_MARKER
+        + crate::layout::derived_instance_reference::LEN;
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for member_byte in [false, true] {
+        for flags in [[0, 0], [1, 0], [0, 1], [1, 1], [2, 0], [0, 2]] {
+            let mut stored = bytes.clone();
+            let mut length = 57;
+            stored[relation_at + flags_at..relation_at + flags_at + 2].copy_from_slice(&flags);
+            if member_byte {
+                stored.insert(relation_at + flags_at, 1);
+                length += 1;
+            }
+            let admitted = flags.iter().all(|flag| *flag < 2);
+            let step = super::super::derived_instance::group_relation(
+                &ctx,
+                &stored[relation_at..relation_at + length],
+                scope.record_index,
+                "54F9ACE8-B5B8-4A6E-B582-64F629511DE4",
+            )
+            .unwrap()
+            .map(|(relation, flagged)| (relation.carrier_reference.target, flagged));
+            assert_eq!(step, admitted.then_some((800, member_byte)), "{flags:?}");
+            let construction = read(&stored, &scope, &occurrences).unwrap();
+            let carrier = construction.sources[0]
+                .relation
+                .as_ref()
+                .and_then(|relation| relation.carrier.as_ref());
+            assert_eq!(carrier.is_some(), admitted, "{flags:?}");
+        }
+    }
+}
+
 fn fixture(
     placements: &[(u32, Option<[[f64; 4]; 4]>)],
     context: Option<[[f64; 4]; 4]>,

@@ -33,13 +33,11 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
 use crate::design::feature_project::scope_order::timeline_item_ordinals;
-use crate::design::features::Feature as Stored;
+use crate::design::features::{tail_suppression, Feature as Stored};
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
+use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 
 /// The containers and features of one document's timelines.
@@ -503,28 +501,6 @@ fn beside_thread_companions(
         .map(|(record, _)| record)
         .zip((0..).filter(|position| !companions.contains(position)))
         .collect()
-}
-
-/// The suppression that the item tail `tail` gives the feature of an item
-/// whose own scope is `item` and whose feature has the scope `feature`. A
-/// suppression that the item's scope stores, or that the active configuration
-/// gives either scope, stands. Clear state bytes state none beside a feature
-/// scope that stores its own, or for an `Assemble` feature, whose joint can
-/// store another suppression.
-fn tail_suppression(
-    tail: &DesignScopeTailFlags,
-    item: Option<&DesignParameterScope>,
-    feature: Option<&DesignParameterScope>,
-) -> Option<bool> {
-    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
-    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
-    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
-        return None;
-    }
-    let suppressed = tail.suppressed();
-    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
-    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
-    (suppressed || !kept).then_some(suppressed)
 }
 
 fn resolved_item(stored: &Stored<'_>) -> Feature {

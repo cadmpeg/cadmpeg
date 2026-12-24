@@ -19,7 +19,7 @@ use crate::records::feature::assembly_features::{
 };
 use crate::records::feature::new_component::DesignNewComponent;
 
-const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
+pub(crate) const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
 const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
 

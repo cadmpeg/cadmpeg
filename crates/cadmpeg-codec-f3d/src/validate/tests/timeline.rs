@@ -206,3 +206,29 @@ fn timeline_history_findings_keep_specific_messages() {
         assert!(findings.iter().any(|finding| finding.message == message));
     }
 }
+
+/// A document that holds no design keeps the scopes of its component items,
+/// and the timeline that orders them stays in the source.
+#[test]
+fn scope_order_is_checked_only_where_the_document_holds_design_intent() {
+    use cadmpeg_core::decode::DecodeDepth;
+
+    let mut native = forward_history_native();
+    native.design_feature_timelines.clear();
+    native.design_types.clear();
+    crate::test_support::with_decode_context(|service_ctx| {
+        for (depth, reported) in [(DecodeDepth::Design, true), (DecodeDepth::Geometry, false)] {
+            let mut ir = cadmpeg_ir::CadIr::empty();
+            ir.set_scope(depth.scope());
+            let ctx = super::validation_ctx(&ir, &native, service_ctx);
+            let mut findings = Vec::new();
+            super::super::design_records::validate_feature_timelines(&ctx, &mut findings).unwrap();
+            assert_eq!(
+                findings.iter().any(|finding| finding.message
+                    == "Fusion Design scopes have no complete authored order"),
+                reported,
+                "{depth}"
+            );
+        }
+    });
+}
