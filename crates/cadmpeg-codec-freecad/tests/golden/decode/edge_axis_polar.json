@@ -3559,7 +3559,7 @@
                   {
                     "id": "fcstd:model:vertex#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:11%40location9",
                     "point": "fcstd:model:point#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:11%40location9",
-                    "tolerance": 9.999999999999996e-8
+                    "tolerance": 9.999999999999997e-8
                   },
                   {
                     "id": "fcstd:model:vertex#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:13%40location8",
@@ -3569,12 +3569,12 @@
                   {
                     "id": "fcstd:model:vertex#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:13%40location9",
                     "point": "fcstd:model:point#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:13%40location9",
-                    "tolerance": 9.999999999999996e-8
+                    "tolerance": 9.999999999999997e-8
                   },
                   {
                     "id": "fcstd:model:vertex#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:18%40location9",
                     "point": "fcstd:model:point#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:18%40location9",
-                    "tolerance": 9.999999999999996e-8
+                    "tolerance": 9.999999999999997e-8
                   },
                   {
                     "id": "fcstd:model:vertex#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:2%40location8",
@@ -3584,7 +3584,7 @@
                   {
                     "id": "fcstd:model:vertex#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:20%40location9",
                     "point": "fcstd:model:point#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:20%40location9",
-                    "tolerance": 9.999999999999996e-8
+                    "tolerance": 9.999999999999997e-8
                   },
                   {
                     "id": "fcstd:model:vertex#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:25%40location1",
@@ -3975,6 +3975,9 @@
                   "value": {
                     "angular": {
                       "increments": [],
+                      "sides": {
+                        "kind": "one"
+                      },
                       "spacing": {
                         "kind": "span",
                         "value": {
@@ -6679,21 +6682,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -6709,21 +6712,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -6738,21 +6741,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -6768,21 +6771,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -6797,21 +6800,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -6827,21 +6830,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
