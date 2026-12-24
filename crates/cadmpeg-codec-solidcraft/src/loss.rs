@@ -78,8 +78,13 @@ pub(crate) enum SolidcraftLossCode {
     SketchConstraintNative,
     /// A joint has no neutral form.
     AssemblyJointUnresolved,
-    /// A placement of a component the document does not hold, or one that
-    /// makes a component contain itself, is not placed.
+    /// A joint names an occurrence inside a component that is placed several
+    /// times, and is stated on the first placement.
+    AssemblyJointCopyAssumed,
+    /// A limit of a joint is no range from a minimum to a maximum.
+    AssemblyJointLimitsUnread,
+    /// A placement of or in a component the document does not hold, or one
+    /// that makes a component contain itself, is not placed.
     AssemblyOccurrenceUnplaced,
     /// The transform of an occurrence is absent or does not read, so the
     /// occurrence states no placement.
@@ -149,6 +154,8 @@ impl SolidcraftLossCode {
         Self::SketchPlaneUnresolved,
         Self::SketchConstraintNative,
         Self::AssemblyJointUnresolved,
+        Self::AssemblyJointCopyAssumed,
+        Self::AssemblyJointLimitsUnread,
         Self::AssemblyOccurrenceUnplaced,
         Self::AssemblyPlacementUnread,
         Self::AssemblyLinksUndecoded,
@@ -200,6 +207,8 @@ impl SolidcraftLossCode {
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
             Self::SketchConstraintNative => "history.sketch-constraint-native",
             Self::AssemblyJointUnresolved => "assembly.joint-unresolved",
+            Self::AssemblyJointCopyAssumed => "assembly.joint-copy-assumed",
+            Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
             Self::AssemblyPlacementUnread => "assembly.placement-unread",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
@@ -258,6 +267,8 @@ impl SolidcraftLossCode {
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative
             | Self::AssemblyJointUnresolved
+            | Self::AssemblyJointCopyAssumed
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyPlacementUnread
             | Self::AssemblyLinksUndecoded
@@ -296,6 +307,8 @@ impl SolidcraftLossCode {
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
+            | Self::AssemblyJointCopyAssumed
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyPlacementUnread
             | Self::WriterSuppressedOccurrenceOmitted
@@ -403,6 +416,8 @@ mod tests {
                 "history.sketch-plane-unresolved",
                 "history.sketch-constraint-native",
                 "assembly.joint-unresolved",
+                "assembly.joint-copy-assumed",
+                "assembly.joint-limits-unread",
                 "assembly.occurrence-unplaced",
                 "assembly.placement-unread",
                 "assembly.links-undecoded",

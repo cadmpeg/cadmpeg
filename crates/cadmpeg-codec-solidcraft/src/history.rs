@@ -997,18 +997,7 @@ impl Walk<'_, '_> {
             occurrences: assembled
                 .grounded
                 .into_iter()
-                .map(|occurrence| {
-                    (
-                        occurrence,
-                        OccurrenceDesign {
-                            configuration: None,
-                            arrangements: Vec::new(),
-                            grounded: Some(true),
-                            flexible: None,
-                            parameters: BTreeMap::new(),
-                        },
-                    )
-                })
+                .map(|occurrence| (occurrence, OccurrenceDesign::grounded()))
                 .collect(),
             current,
             unproduced,

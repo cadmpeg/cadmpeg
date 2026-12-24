@@ -1243,7 +1243,9 @@ counting from zero in stored order), and an offset that is not the identity is t
 `fcstd:Offset1.<c>` or `fcstd:Offset2.<c>` (Real) for `c` in `px`, `py`, `pz`, `qx`, `qy`, `qz`,
 and `qw`, the stored position and quaternion (Rule N case (a)). Fixed, revolute, cylindrical, slider, and ball joints
 are motions about the connector frame's z axis, with their enabled limits: angle limits on
-revolute and cylindrical joints, and length limits on cylindrical and slider joints. Parallel,
+revolute and cylindrical joints, and length limits on cylindrical and slider joints. Where both
+limits of a pair are enabled and the minimum is above the maximum, `FreeCAD` exchanges the two
+before it solves, and the joint states the range between them. Parallel,
 perpendicular, and angle joints are relations of those kinds. An angle joint's angle is the
 magnitude of `Angle`, or of a float `Distance`, reflected into a half turn: the solver holds the
 cosine of the angle between the z axes. An angle joint is parallel when the remainder of its absolute angle modulo one turn is less

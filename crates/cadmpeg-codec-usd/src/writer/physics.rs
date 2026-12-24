@@ -16,7 +16,7 @@ use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{
-    AxisLimits, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
+    AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::{
@@ -323,7 +323,7 @@ impl Plan {
             if joint_type(joint).is_none() {
                 continue;
             }
-            let (Ok(first), Ok(second)) = (
+            let (Some(first), Some(second)) = (
                 crate::joint::side(&joint.connectors[0]),
                 crate::joint::side(&joint.connectors[1]),
             ) else {
@@ -674,84 +674,48 @@ fn joint_type(joint: &Joint) -> Option<&'static str> {
 }
 
 fn generic_limits(joint: &Joint, scale: f64) -> Option<Vec<GenericAxisBounds>> {
+    const LOCKED: [Option<f64>; 2] = [Some(1.0), Some(-1.0)];
     let JointKind::Motion { motion, limits, .. } = &joint.kind else {
         return None;
     };
-    let axes = [DesignAxis::X, DesignAxis::Y, DesignAxis::Z];
-    let names = ["transX", "transY", "transZ", "rotX", "rotY", "rotZ"];
     let mut result = Vec::new();
-    for i in 0..6 {
-        let axis = axes[i % 3];
-        let rotational = i >= 3;
-        let free = match motion {
-            JointMotion::Rigid => false,
-            JointMotion::Revolute { axis: a } => rotational && *a == axis,
-            JointMotion::Slider { axis: a } => !rotational && *a == axis,
-            JointMotion::Cylindrical { axis: a } => *a == axis,
-            JointMotion::Planar { axis: a } => {
-                if rotational {
-                    *a == axis
-                } else {
-                    *a != axis
-                }
-            }
-            JointMotion::Ball => rotational,
-            JointMotion::PinSlot { axis: a, slide } => {
-                if rotational {
-                    *a == axis
-                } else {
-                    *slide == axis
-                }
-            }
-            JointMotion::Native(_) => true,
-        };
-        if !free {
-            result.push((names[i], [Some(1.0), Some(-1.0)]));
+    for freedom in DriveAxis::ALL {
+        let name = crate::joint::instance(freedom);
+        let free = motion.leaves(freedom);
+        if free == Some(false) {
+            result.push((name, LOCKED));
             continue;
         }
-        let bound = limits.iter().find_map(|entry| match entry {
-            AxisLimits::Rotation {
-                axis: a,
-                limits: Some(bounds),
-                ..
-            } if rotational && *a == axis => {
-                let get = |v: &Option<Dimension<cadmpeg_ir::scalar::Angle>>| match v {
-                    Some(Dimension::Literal(v)) => Some(v.get().to_degrees()),
-                    _ => None,
-                };
-                Some([get(&bounds.min), get(&bounds.max)])
-            }
-            AxisLimits::Translation {
-                axis: a,
-                limits: Some(bounds),
-                ..
-            } if !rotational && *a == axis => {
-                let get = |v: &Option<Dimension<cadmpeg_ir::scalar::Length>>| match v {
-                    Some(Dimension::Literal(v)) => Some(v.get() / scale),
-                    _ => None,
-                };
-                Some([get(&bounds.min), get(&bounds.max)])
-            }
-            _ => None,
-        });
-        if let Some(mut bound) = bound {
-            if matches!(motion, JointMotion::Native(_)) && bound == [Some(0.0), Some(0.0)] {
-                bound = [Some(1.0), Some(-1.0)];
-            }
-            if bound.iter().any(Option::is_some) {
-                result.push((names[i], bound));
-            }
+        let bound = limits
+            .iter()
+            .filter(|entry| entry.freedom() == freedom)
+            .find_map(|entry| match entry {
+                AxisLimits::Rotation { limits, .. } => {
+                    Some(literals(limits.as_ref()?, |angle| angle.get().to_degrees()))
+                }
+                AxisLimits::Translation { limits, .. } => {
+                    Some(literals(limits.as_ref()?, |length| length.get() / scale))
+                }
+            });
+        let Some(bound) = bound else {
+            continue;
+        };
+        // A native motion states a locked axis as the range `[0, 0]`.
+        if free.is_none() && bound == [Some(0.0); 2] {
+            result.push((name, LOCKED));
+        } else if bound.iter().any(Option::is_some) {
+            result.push((name, bound));
         }
     }
     Some(result)
 }
 
-fn axis_letter(axis: DesignAxis) -> &'static str {
-    match axis {
-        DesignAxis::X => "X",
-        DesignAxis::Y => "Y",
-        DesignAxis::Z => "Z",
-    }
+/// The literal bounds of a range, each in the unit of `value`.
+fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2] {
+    [&bounds.min, &bounds.max].map(|bound| match bound {
+        Some(Dimension::Literal(bound)) => Some(value(bound)),
+        _ => None,
+    })
 }
 
 fn joint_float(value: f64) -> String {
@@ -807,12 +771,24 @@ impl Writer<'_, '_> {
             } if !generic => *axis,
             _ => DesignAxis::Z,
         };
-        let Some(turn) = Transform::affine(crate::joint::alignment(axis)) else {
+        // The two frames of a USD joint coincide, so the second one of an opposed
+        // pair is turned over. Which of its transverse axes then agrees is not
+        // stated, so the alignment stays counted as unwritten.
+        let turn = crate::joint::alignment(axis);
+        let opposed = matches!(joint.kind, JointKind::Motion { .. })
+            && joint.opposed(|id| self.occurrences.get(id)?.transform);
+        let second = if opposed {
+            crate::schema::xform::compose(&crate::joint::OPPOSED, &turn)
+        } else {
+            turn
+        };
+        let (Some(first), Some(second)) = (Transform::affine(turn), Transform::affine(second))
+        else {
             return false;
         };
         let mut sides = Vec::new();
-        for connector in &joint.connectors {
-            let Ok((body, frame)) = crate::joint::side(connector) else {
+        for (connector, turn) in joint.connectors.iter().zip([first, second]) {
+            let Some((body, frame)) = crate::joint::side(connector) else {
                 return false;
             };
             let Ok(frame) = frame.compose(turn) else {
@@ -957,10 +933,12 @@ impl Writer<'_, '_> {
                         "linear".to_owned()
                     }
                     ("PhysicsJoint", DriveAxis::Rotation { axis: source }) => {
-                        format!("rot{}", axis_letter(turned(*source)))
+                        let axis = turned(*source);
+                        crate::joint::instance(DriveAxis::Rotation { axis }).to_owned()
                     }
                     ("PhysicsJoint", DriveAxis::Translation { axis: source }) => {
-                        format!("trans{}", axis_letter(turned(*source)))
+                        let axis = turned(*source);
+                        crate::joint::instance(DriveAxis::Translation { axis }).to_owned()
                     }
                     _ => {
                         self.unwritten.joint_drives += 1;

@@ -40,7 +40,7 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -1707,14 +1707,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     if mesh_named_as(mesh, occurrence.name.as_deref().unwrap_or("Occurrence"))
                         && (!has_binding || self.binding_path(&mesh.id.to_string()).is_none()) =>
                 {
-                    let instance = OccurrencePath(
-                        path.iter()
-                            .map(|placed| PathStep {
-                                occurrence: StepRef::Occurrence(placed.id.clone()),
-                                configuration: None,
-                            })
-                            .collect(),
-                    );
+                    let instance = path.iter().map(|placed| placed.id.clone()).collect();
                     self.mesh(mesh, &name, None, &placement, None, Some(instance));
                     self.stack.pop();
                     self.occurrence_active.pop();

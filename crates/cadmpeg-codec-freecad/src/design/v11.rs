@@ -36,7 +36,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
@@ -443,64 +443,8 @@ pub(crate) fn state_unproduced(ir: &mut CadIr) {
     let Some(scope) = ir.design.scopes.first() else {
         return;
     };
-    let spanned = spanned_definitions(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &scope.definition,
-    );
-    let unproduced = ir.unproduced_bodies(scope, |definition| spanned.contains(definition));
+    let unproduced = ir.unproduced_bodies(scope);
     ir.design.scopes[0].unproduced = unproduced;
-}
-
-/// The root definition `root` and the definitions its scope spans (§5.1):
-/// each `Embedded` definition that no occurrence places, and each `Embedded`
-/// definition an occurrence of a spanned definition places.
-fn spanned_definitions<'a>(
-    definitions: &'a [ProductDefinition],
-    occurrences: &[cadmpeg_ir::products::Occurrence],
-    root: &'a ProductDefinitionId,
-) -> BTreeSet<&'a ProductDefinitionId> {
-    let embedded = |definition: &ProductDefinition| matches!(definition.storage, Storage::Embedded);
-    let placed = occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect::<BTreeSet<_>>();
-    let prototypes = occurrences
-        .iter()
-        .map(|occurrence| (&occurrence.id, &occurrence.prototype))
-        .collect::<BTreeMap<_, _>>();
-    let by_id = definitions
-        .iter()
-        .rev()
-        .map(|row| (&row.id, row))
-        .collect::<BTreeMap<_, _>>();
-    let mut spanned = BTreeSet::from([root]);
-    let mut pending = vec![root];
-    for definition in definitions {
-        if embedded(definition)
-            && !placed.contains(&definition.id)
-            && spanned.insert(&definition.id)
-        {
-            pending.push(&definition.id);
-        }
-    }
-    while let Some(id) = pending.pop() {
-        let Some(definition) = by_id.get(id) else {
-            continue;
-        };
-        for occurrence in &definition.occurrences {
-            let Some(prototype) = prototypes
-                .get(occurrence)
-                .and_then(|prototype| by_id.get(*prototype).copied())
-            else {
-                continue;
-            };
-            if embedded(prototype) && spanned.insert(&prototype.id) {
-                pending.push(&prototype.id);
-            }
-        }
-    }
-    spanned
 }
 
 /// The `Place` or `PlaceSet` feature of each `App::Link` and each array of
@@ -514,16 +458,12 @@ fn places(
     nodes: &ProductNodes,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature> {
-    let spanned = spanned_definitions(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        definition,
-    );
+    let spanned = ir.spanned_definitions(definition);
     let owned = ir
         .model
         .product_definitions
         .iter()
-        .filter(|definition| spanned.contains(&definition.id))
+        .filter(|definition| spanned.contains(definition.id.as_str()))
         .flat_map(|definition| &definition.occurrences)
         .collect::<BTreeSet<_>>();
     let mut by_object = HashMap::<&str, Vec<&Occurrence>>::new();

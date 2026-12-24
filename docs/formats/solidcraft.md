@@ -260,9 +260,11 @@ absent). An `occurrence` places a component inside the component its
 `parent` names: its `transform` is a column-major 4×4 matrix `m[column][row]`
 with the translation in `m[3]`. The last entry of each column is 0, 0, 0,
 and 1. An occurrence whose `transform` is absent or has another form states
-no placement. The geometry of an occurrence stays in the component's
-frame, so two occurrences of one component share its bodies. A `grounded`
-occurrence does not move. The `assembly` section holds the `joints`, the
+no placement. An occurrence whose `component` or `parent` the document does
+not hold, or whose component would contain itself, is not placed
+(`solidcraft/assembly.occurrence-unplaced`). The geometry of an occurrence
+stays in the component's frame, so two occurrences of one component share its
+bodies. A `grounded` occurrence does not move. The `assembly` section holds the `joints`, the
 `links` between them, and the motion `studies`.
 
 A joint mates the frame `a` of one occurrence to the frame `b` of another. A
@@ -275,6 +277,13 @@ y, `offset` moves the frame of `b` along its z, and `angle` turns it about
 z. `values` hold the current degrees of freedom (an angle for `revolute`, a
 distance for `slider`, an angle and a distance for `cylindrical`) and
 `limits` hold one range, or `null`, for each.
+
+CADIR decision: a joint names an occurrence and not its copy, so a joint on an
+occurrence inside a component that is placed several times is stated on the
+first placement of that component, and
+`solidcraft/assembly.joint-copy-assumed` counts it. A limit that is not two
+numbers in ascending order does not transfer, and
+`solidcraft/assembly.joint-limits-unread` counts its joint.
 
 The cache names every face of a model body in `names[k].faces`, in face
 order; the model body's `names` is the index `k`.
