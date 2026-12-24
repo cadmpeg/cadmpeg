@@ -35,6 +35,7 @@ mod extensions;
 mod helix;
 mod sweep_paths;
 mod thin_cuts;
+mod patches;
 mod thread_ends;
 
 /// The operation that a record of `class` alone, with the dimensions
