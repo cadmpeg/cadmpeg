@@ -1282,3 +1282,29 @@ fn navigator_profile_set_tail_requires_matching_profile_set_object() {
         });
     }
 }
+
+#[test]
+fn classes_without_readable_suppression_state_charge_suppression_unread() {
+    for class in [
+        "CLSID_JProfile",
+        "ReferencePlaneObject",
+        "CLSID_JMCoordinateSystem",
+        "CLSID_JMConstruction",
+    ] {
+        let entry = [Listed {
+            object: 11,
+            kind: Kind::Other(class.to_owned()),
+            suppressed: None,
+        }];
+        let mut losses = Vec::new();
+        let built =
+            super::timeline(&entry, &std::collections::BTreeMap::new(), &mut losses).unwrap();
+        assert_eq!(built.features[0].suppressed, None);
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "feature.suppression-unread"),
+            "expected feature.suppression-unread for {class}"
+        );
+    }
+}

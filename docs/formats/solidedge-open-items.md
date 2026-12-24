@@ -369,7 +369,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
 
-**Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
+**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one plane parent and a finite distance matches parallel-offset planes, and selector `12` with a finite angle matches angled planes (modulo half-turn). Selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (observed normal to a straight-edge proxy in one group), and selectors `13`/`26` remain open. The decoder states a datum at its stored position, records the selector, value, side, option, parent identifiers, and verified method as native options, and charges `feature.plane-construction-assumed` because the plane does not follow its parents.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
 
@@ -465,7 +465,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Does a body entry count of `0` in the owner of the synchronous section prove that the section has no body? Which navigator entry layouts are not one of the forms of §4.1?
 
-**Known.** `solidedge.md` §4.1 states the solver record, the counted sections and their kinds, the link word, and the optional 0-, 4-, or 32-byte tail. The decoder reads a synchronous section whose owner has the body entry count `0` as empty and charges `feature.synchronous-empty-assumed`. Another entry form leaves the feature timeline undecoded with `feature.storage-unread` ("unsupported entry form"). The operands of `SEDirectEditFeatureAssocFunc` and the content of the flat-pattern section are unread.
+**Known.** `solidedge.md` §4.1 states the solver record, the counted sections and their kinds, the link word, and the optional 0-, 4-, or 32-byte tail. The decoder reads a synchronous section whose owner has the body entry count `0` as empty and charges `feature.synchronous-empty-assumed`. Another entry form leaves the feature timeline undecoded with `feature.storage-unread` ("unsupported entry form"). `SEDirectEditFeatureAssocFunc` and `JMBodyFeatureAssocFunc` now read as stored base bodies linked by their `CLSID_JMPartOwner` creator record (§4.2, §12.3), charging `feature.stored-body-unread` when no record matches or when the body stream is not decoded (such as `.X_B` bodies), and `feature.stored-body-assumed` for `CLSID_JMConstruction` body features. Multi-section direct-edit entries, owner records with tail flag `6`, and the content of the flat-pattern section remain unread.
 
 **Note.** Section 4.2 defines a predecessor chain for documents without a readable navigator. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. The same code covers the suppressed-state bit of older objects.
 
@@ -713,3 +713,35 @@ one variant for each angular sector placement (minor, supplementary and reflex)
 without moving the lines. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Compare the header
 bytes, operand entries and trailing value block.
+
+### DR-4527. Thread feature pitch, hand, modeled state, and direction code
+
+**Question.** Where does a `JMThreadFunction` store thread pitch, hand, modeled flag, and the meaning of its direction `Double Value Object`?
+
+**Known.** Section 7.2 states the face, start, depth, and `CLSID_JMHolePropData` (type `5`) slots of `JMThreadFunction`, including major, internal minor, and minor diameters, designation, optional standard name, and blind/full mode word at offset `88`. The decoder emits `FeatureOperation::Thread` and charges `feature.thread-assumed`. All observed direction objects hold `29.0`, and no consistent pitch offset holds across all observed objects.
+
+**Need.** Save paired parts changing only thread pitch, left/right hand, physical vs cosmetic thread, and thread direction. Compare the `JMThreadFunction` slots and `CLSID_JMHolePropData` tail.
+
+### DR-4528. User coordinate system construction constraints
+
+**Question.** Which rules apply the world rotation, translation, mode, and parent slots of a listed `CLSID_JMCoordinateSystem`?
+
+**Known.** Section 8.2 states the stored right-handed orthonormal world transform at offset 1727 and the typed scalar and parent target slots after `JMCoordinateSystemAssocFunction\0`. The Euler angles (`Rz(az) * Ry(ay) * Rx(ax)`) and origin coordinates match the stored world transform even when the parent is a rotated or translated coordinate system. The decoder states `DatumElement::Frame` at the stored world frame, retains the parent, angles, offsets, and mode as native options, and charges `feature.csys-construction-assumed`.
+
+**Need.** Save user coordinate systems parented to a base plane, a rotated coordinate system, and a model feature, changing one angle, translation, or mode value per copy. Compare the transform and scalar slots against the parent placement.
+
+### DR-4529. Draft and move-face pull direction, sign, and mode codes
+
+**Question.** Which fields select the pull direction and angle sign of `JMAddDraftAssocFuntionEx`, and the translation sign, reference role, and mode codes of `SEMoveFaceAssocFunction`?
+
+**Known.** Section 7.8 states the face, angle, mode, and neutral-plane slots of `JMAddDraftAssocFuntionEx` and the face, reference, distance, and mode slots of `SEMoveFaceAssocFunction`. Nonzero move-face distances agree with both `+normal` and `-normal` depending on the feature (`mode-4` differs between the two signs, but too few designs exist to settle the rule). The decoder emits `Draft` with `feature.draft-assumed` and `MoveFaces` with `TransformStep::Native`, unstated members, and `feature.move-face-assumed`.
+
+**Need.** Save paired parts changing only draft pull direction, draft angle sign, draft mode, move-face distance sign, move-face pivot/target reference, and live-rule/mode options. Compare the function slots and resulting face geometry.
+
+### DR-4530. Suppression bit for sketch, construction, coordinate-system, and plane objects
+
+**Question.** Which state-word bit marks a listed `CLSID_JProfile`, `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
+
+**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no observed object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. `CLSID_JProfile` does not share the `CLSID_JMPart` state-word header layout at offset 8 or 12, so zero at offset 8 does not settle its suppression state; it keeps `feature.suppression-unread`.
+
+**Need.** Save paired documents toggling suppression on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.
