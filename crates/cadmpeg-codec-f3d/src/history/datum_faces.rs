@@ -88,9 +88,9 @@ type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
 ///
 /// A later operation can move the reference to another face slot, so the faces
 /// of the final B-rep need not be in the input state. An operand keeps those
-/// faces where the input state is not known, is of another B-rep, or names no
-/// referenced face. A referenced face is one that a reference of the recipe's
-/// own record matches.
+/// faces where the input state is not known, is of another B-rep, or does not
+/// name exactly one referenced face. A referenced face is one that a reference
+/// of the recipe's own record matches.
 pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
@@ -185,7 +185,8 @@ pub(crate) fn bind_datum_face_history(
     );
     for (position, candidates) in batches.into_iter().flatten() {
         let (faces, unreferenced) = candidates?;
-        if faces.len() > unreferenced.len() {
+        // Two referenced faces select none, so the final faces stay the better claim.
+        if faces.len() == unreferenced.len() + 1 {
             operands[position].candidate_faces = faces;
             operands[position].unreferenced_candidate_faces = unreferenced;
         }

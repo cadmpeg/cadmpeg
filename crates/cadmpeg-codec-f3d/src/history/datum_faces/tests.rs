@@ -217,6 +217,21 @@ fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_none() {
 }
 
 #[test]
+fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_names_two() {
+    // A later operation removed one of the two faces, so the final B-rep tags one.
+    let tags = [10, 11].map(|slot| tag(slot, "4", i64::from(REFERENCE)));
+    let bound = bind(
+        operand(),
+        DesignFeatureKind::WorkPlane,
+        None,
+        [100, 200],
+        tagged_history("f3d:history", tags.to_vec()),
+    );
+    assert_eq!(bound.candidate_faces, [face(99)]);
+    assert!(bound.unreferenced_candidate_faces.is_empty());
+}
+
+#[test]
 fn only_an_unresolved_simple_face_recipe_of_a_stateless_datum_reads_the_input_state() {
     let stated = bind(
         operand(),
