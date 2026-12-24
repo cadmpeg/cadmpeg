@@ -34,6 +34,8 @@ pub(super) struct ProductGraph<'a> {
     /// are in the graph.
     pub(super) omitted: Vec<(ProductDefinitionId, Vec<BodyId>)>,
     pub(super) suppressed: Vec<OccurrenceId>,
+    /// The occurrences whose creating feature is after the rollback.
+    pub(super) rolled_back: Vec<OccurrenceId>,
     pub(super) suppressed_definitions: HashSet<ProductDefinitionId>,
     pub(super) metadata: Vec<String>,
 }
@@ -73,6 +75,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         unresolved: Vec::new(),
         omitted: Vec::new(),
         suppressed: Vec::new(),
+        rolled_back: Vec::new(),
         suppressed_definitions: HashSet::new(),
         metadata: Vec::new(),
     };
@@ -160,11 +163,16 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         .filter(|definition| definition.active == Some(false))
         .map(|definition| &definition.id)
         .collect();
+    let absent = ir.rolled_back_occurrences();
+    let origin = |id: &OccurrenceId| origins.get(id).cloned().unwrap_or_else(|| id.clone());
+    let is_absent = |id: &OccurrenceId| absent.contains(origins.get(id).unwrap_or(id));
     let suppressed: HashSet<_> = graph
         .occurrences
         .iter()
         .filter(|occurrence| {
-            occurrence.suppressed == Some(true) || inactive.contains(&occurrence.prototype)
+            occurrence.suppressed == Some(true)
+                || inactive.contains(&occurrence.prototype)
+                || is_absent(&occurrence.id)
         })
         .map(|occurrence| occurrence.id.clone())
         .collect();
@@ -197,13 +205,11 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
     graph
         .split
         .retain(|(definition, _)| kept.contains(definition));
-    graph.suppressed = removed
+    let removed = removed
         .into_iter()
-        .filter_map(|(owner, id)| {
-            kept.contains(&owner)
-                .then(|| origins.get(&id).cloned().unwrap_or(id))
-        })
-        .collect();
+        .filter(|(owner, _)| kept.contains(owner))
+        .map(|(_, id)| origin(&id));
+    (graph.rolled_back, graph.suppressed) = removed.partition(|id| absent.contains(id));
     graph.suppressed_definitions = graph
         .omitted
         .iter()
