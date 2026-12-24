@@ -4471,10 +4471,16 @@ impl DesignParameterScope {
     }
 
     /// The suppression that the scope tail states (f3d.md §3.1): the stored
-    /// suppression, where clear state bytes of an `Assemble` scope state none.
+    /// suppression, where clear state bytes of an `Assemble` or `As-built`
+    /// scope state none.
     pub(crate) fn stated_suppression(&self) -> Option<bool> {
-        self.stored_suppression()
-            .filter(|suppressed| *suppressed || self.kind() != DesignFeatureKind::Assemble)
+        self.stored_suppression().filter(|suppressed| {
+            *suppressed
+                || !matches!(
+                    self.kind(),
+                    DesignFeatureKind::Assemble | DesignFeatureKind::AsBuilt
+                )
+        })
     }
     pub(crate) fn previous_history_state_id(&self) -> Option<i64> {
         self.previous_history_state_id
@@ -4487,6 +4493,15 @@ impl DesignParameterScope {
     }
     pub(crate) fn reference_members(&self) -> &ReferenceRun<u32> {
         &self.reference_members
+    }
+
+    /// Whether the reference table names a construction-operand group whose
+    /// frame does not close before its reference at `ordinal`.
+    pub(crate) fn unclosed_group_precedes(&self, ordinal: u32) -> bool {
+        self.reference_members
+            .values()
+            .take(index_from_u32(ordinal))
+            .any(|record| self.unclosed_construction_operand_groups.contains(record))
     }
     /// Whether the ordered reference table names `owner`, so that the
     /// parameter owner belongs to this scope.

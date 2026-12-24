@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
-use super::shared_frames::distinct_marked_references;
-use super::shared_frames::marked_record_reference;
-use super::shared_frames::MARKED_REFERENCE_LEN;
+use super::shared_frames::{
+    distinct_marked_references, marked_record_reference, Members, MARKED_REFERENCE_LEN, UNSET_LEN,
+};
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -36,8 +36,6 @@ const CURRENT_FLAG_RUN_RESERVED: usize = 3;
 const CURRENT_FLAG_RUN_LEN: usize = 12;
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
 const COMPACT_FLAG_RUN_LEN: usize = 11;
-/// Width of a field that the writer of a set leaves unset.
-const UNSET_LEN: usize = 4;
 
 /// What a fillet set list holds beside the settings it states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,61 +162,6 @@ struct StoredSet {
     tangent_chain: bool,
     curvature_continuity: bool,
     ordinal: u32,
-}
-
-/// A nullable reference of a current set frame.
-#[derive(Clone, Copy)]
-enum Nullable {
-    Absent,
-    Record(u32),
-}
-
-impl Nullable {
-    fn record(self) -> Option<u32> {
-        match self {
-            Self::Absent => None,
-            Self::Record(record) => Some(record),
-        }
-    }
-}
-
-/// Reads the members of a current set frame in stored order.
-struct Members<'a>(View<'a>);
-
-impl Members<'_> {
-    fn zeros(&mut self, len: usize) -> Option<()> {
-        self.0
-            .take(len)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())
-    }
-
-    /// A marked reference, or the zero byte of an absent one.
-    fn reference(&mut self) -> Option<Nullable> {
-        match self.0.u8()? {
-            0 => return Some(Nullable::Absent),
-            1 => {}
-            _ => return None,
-        }
-        let target = self.0.u32_le()?;
-        self.zeros(MARKED_REFERENCE_LEN - 5)?;
-        Some(Nullable::Record(target))
-    }
-
-    fn run(&mut self) -> Option<Vec<u32>> {
-        let stored = self.0.u32_le()?;
-        let count = self
-            .0
-            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
-            .get();
-        (0..count).map(|_| self.reference()?.record()).collect()
-    }
-
-    /// Passes a field that the writer leaves unset.
-    fn unset(&mut self) -> Option<()> {
-        self.0.take(UNSET_LEN).map(|_| ())
-    }
 }
 
 fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {

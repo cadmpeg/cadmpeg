@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the direction reference of a linear pattern names.
+
+use super::*;
+
+/// A direction reference that names a face states the direction along the
+/// normal of that face. The stored segment on that normal is no line of the
+/// part. A face of a feature that the document does not hold gives no pick.
+#[test]
+fn a_linear_direction_follows_the_normal_of_the_face_that_its_reference_names() {
+    for (source, known) in [(8, true), (999, false)] {
+        let point = |x: f64| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap();
+        let stored = Stored {
+            directions: [
+                Some(WalkedEntity::Face(vec![40, source, 3, 0, 1, 0, 0])),
+                None,
+            ],
+            ..directed(vec![along_x(
+                Some(false),
+                Some((point(0.0), point(1000.0))),
+            )])
+        };
+        let dimensions = [("D1", "6"), ("D3", "10")];
+        pattern("moLPattern_c", &dimensions, stored, |pattern, _, _| {
+            let PatternLayout::Linear(layout) = &pattern.layout else {
+                panic!("the layout is linear");
+            };
+            let direction = &layout.first.direction;
+            assert!(direction.resolved.is_some());
+            let [input] = &direction.inputs[..] else {
+                panic!("the direction has one input");
+            };
+            assert_eq!(
+                input.role.as_ref().map(|role| role.relation.clone()),
+                Some(Relation::Parallel)
+            );
+            let picks = match &input.reference {
+                Some(InputReference::Picks(selection)) => Some(&selection.picks),
+                _ => None,
+            };
+            let face = picks.is_some_and(|picks| {
+                matches!(picks, Picks::Named(picks)
+                    if matches!(picks.as_slice()[0].target, PickTarget::Entity(_)))
+            });
+            assert_eq!(face, known);
+        });
+    }
+}

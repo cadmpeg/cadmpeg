@@ -974,9 +974,10 @@ pub(crate) fn legacy_as_built_421_generation(
 pub(crate) struct AssemblyJointProjection {
     pub(crate) joints: Vec<ScopeJoint>,
     pub(crate) losses: Vec<LossNote>,
-    /// The loss of the enabled rest positions, which the joint features of the
-    /// design layer state.
-    design_stated: Option<LossNote>,
+    /// The losses of the values that the joint features of the design layer
+    /// state or charge: an enabled rest position, and the suppression, the
+    /// lock, and the light bulb.
+    design_stated: Vec<LossNote>,
 }
 
 impl AssemblyJointProjection {
@@ -986,7 +987,7 @@ impl AssemblyJointProjection {
     pub(crate) fn take_losses(&mut self, depth: DecodeDepth) -> Vec<LossNote> {
         let mut losses = std::mem::take(&mut self.losses);
         if depth < DecodeDepth::Design {
-            losses.extend(self.design_stated.take());
+            losses.append(&mut self.design_stated);
         }
         losses
     }
@@ -1182,14 +1183,12 @@ pub(crate) fn project_assembly_joints_with_paths(
                 let members =
                     rigid_group_member_joints(scope, stream, &occurrences, scopes, inserts, paths);
                 let activation = assemble_joint_activation(scope, motion);
-                if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
-                    || compact_placement_as_built_scope(scope)
+                // A feature that its scope or its configuration states as
+                // suppressed is not assumed active.
+                if activation.is_none()
+                    && scope.stated_suppression().or(scope.configured_suppression) != Some(true)
                 {
-                    // A feature that its scope or its configuration states as
-                    // suppressed is not assumed active.
-                    if scope.stated_suppression().or(scope.configured_suppression) != Some(true) {
-                        assumed_active += usize::from(activation.is_none()) + members.joints.len();
-                    }
+                    assumed_active += 1 + members.joints.len();
                 }
                 if activation.is_some_and(|activation| {
                     activation.suppressed.value
@@ -1254,11 +1253,12 @@ pub(crate) fn project_assembly_joints_with_paths(
             "{malformed_rest_joints} projected Design assembly joint(s) have a stored rest that is malformed; the rest was refused and the limit lanes were retained."
         )));
     }
-    let design_stated = (resting_joints != 0).then(|| {
-        F3dLossCode::AssemblyJointRestUnprojected.note(format!(
+    let mut design_stated = Vec::new();
+    if resting_joints != 0 {
+        design_stated.push(F3dLossCode::AssemblyJointRestUnprojected.note(format!(
             "{resting_joints} projected Design assembly joint(s) enable a rest position; the neutral joint does not carry it, which is retained natively."
-        ))
-    });
+        )));
+    }
     if root_contexts != 0 {
         losses.push(F3dLossCode::AssemblyRootPathIdentitiesNative.note(format!(
             "{root_contexts} projected Design assembly joint scope(s) retain root operand identity GUIDs natively; the second GUID is the body context of no component."
@@ -1297,7 +1297,7 @@ pub(crate) fn project_assembly_joints_with_paths(
         )));
     }
     if native_states != 0 {
-        losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
+        design_stated.push(F3dLossCode::AssemblyJointStateNative.note(format!(
             "{native_states} projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint has no suppression, lock, or visibility field, and the native joint motion keeps the bytes."
         )));
     }
@@ -1343,15 +1343,14 @@ fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)
         .flatten()
 }
 
-/// The activation bytes of the motion record of the joint of an `Assemble`
-/// scope or of a compact `As-built` scope.
+/// The activation bytes of the motion record of the joint, or of the rigid
+/// group, of an `Assemble` or `As-built` scope.
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
     motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
 ) -> Option<crate::records::feature::joint_motion::DesignJointActivation> {
     motion.and_then(|motion| motion.activation).filter(|_| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
-            || compact_placement_as_built_scope(scope)
+        super::design_feature_family(&scope.kind()) == Some(super::DesignFeatureFamily::Assemble)
     })
 }
 
@@ -1893,6 +1892,7 @@ mod tests {
 
     use crate::records::feature::scope_joint::OperandContainer;
 
+    mod frame_conversion;
     mod joint_placed_count;
     mod placement_owner_run;
 
@@ -2872,13 +2872,15 @@ mod tests {
         assert_eq!(super::rigid_as_built_kind(&assemble, Some(6)), None);
         let projection = super::project_assembly_joints(&null_group, &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
-        let [loss] = projection.losses.as_slice() else {
-            panic!("one member loss")
+        let [loss, activation] = projection.losses.as_slice() else {
+            panic!("one member loss and one activation loss")
         };
         assert_eq!(
             loss.code,
             crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()
         );
+        let unstated = crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind();
+        assert_eq!(activation.code, unstated);
         assert_eq!(loss.message, "2 rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair.");
         let occurrences = instances(&table.references[..1]);
         let bindings = super::super::components::paths::LocalOccurrencePaths::new(
@@ -2923,7 +2925,7 @@ mod tests {
             &[],
         );
         assert_eq!(projection.joints.len(), 3);
-        assert!(projection.losses.is_empty());
+        assert!(matches!(projection.losses.as_slice(), [loss] if loss.code == unstated));
         for (ordinal, joint) in projection.joints.iter().enumerate() {
             assert_eq!(
                 joint.sense,
@@ -2978,7 +2980,7 @@ mod tests {
         ).unwrap();
         let projection = super::project_assembly_joints(&null_group, &[local], &inserts, &[]);
         assert_eq!(projection.joints.len(), 3);
-        assert!(projection.losses.is_empty());
+        assert!(matches!(projection.losses.as_slice(), [loss] if loss.code == unstated));
 
         // The class tag alone admits no external path and no untyped arity.
         assert!(path(11, false).is_err());
@@ -3174,7 +3176,13 @@ mod tests {
                     light_bulb: flag(light_bulb, 979),
                 },
             );
-            crate::test_support::loss_codes(&project(&[stated]).losses)
+            let at = |depth| {
+                let mut projection = project(std::slice::from_ref(&stated));
+                crate::test_support::loss_codes(&projection.take_losses(depth))
+            };
+            // From the design depth, the joint feature states or charges them.
+            assert!(at(DecodeDepth::Design).is_empty());
+            at(DecodeDepth::Geometry)
         };
         assert!(stated(false, false, true).is_empty());
         for (suppressed, locked, light_bulb) in [
@@ -3376,47 +3384,6 @@ mod tests {
                 .map(|loss| loss.code.clone())
                 .collect::<Vec<_>>(),
             [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()]
-        );
-    }
-
-    #[test]
-    fn affine_projection_rejects_nonfinite_cadir_coefficients() {
-        let mut transform = cadmpeg_ir::transform::Transform::identity().rows();
-        transform[0][0] = f64::NAN;
-        assert!(matches!(
-            crate::design::components::neutral_transform(transform),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
-    }
-
-    #[test]
-    fn affine_projection_rejects_translation_overflow() {
-        let mut transform = cadmpeg_ir::transform::Transform::identity().rows();
-        transform[0][3] = f64::MAX;
-        assert!(matches!(
-            crate::design::components::neutral_transform(transform),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
-    }
-
-    #[test]
-    fn assembly_frame_conversion_scales_only_translation() {
-        let transform = [
-            [0.0, -1.0, 0.0, 1.25],
-            [1.0, 0.0, 0.0, -2.5],
-            [0.0, 0.0, 1.0, 3.75],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        assert_eq!(
-            crate::design::components::neutral_transform(transform)
-                .unwrap()
-                .rows(),
-            [
-                [0.0, -1.0, 0.0, 12.5],
-                [1.0, 0.0, 0.0, -25.0],
-                [0.0, 0.0, 1.0, 37.5],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
         );
     }
 

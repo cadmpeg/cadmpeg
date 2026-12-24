@@ -2,6 +2,7 @@
 //! Extrude face roles and body target groups.
 
 use super::construction_groups::{extrude_operand_role, PendingExtrudeRole};
+use crate::design::extrude_travel::start_group_unclosed;
 use crate::ids::native_stream;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
@@ -14,6 +15,28 @@ use crate::records::topology::construction::{
 use crate::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
+
+/// The face groups that end the extent.
+fn terminations(extent: DesignExtrudeExtent) -> usize {
+    match extent {
+        DesignExtrudeExtent::OneSidedToFace
+        | DesignExtrudeExtent::TwoSidedDistanceToFace
+        | DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne
+        | DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero
+        | DesignExtrudeExtent::TwoSidedThroughAllToFace => 1,
+        DesignExtrudeExtent::TwoSidedToFaces
+        | DesignExtrudeExtent::TwoSidedToTargetsOptionZero
+        | DesignExtrudeExtent::TwoSidedToTargetsOptionTwo => 2,
+        DesignExtrudeExtent::OneSidedDistance
+        | DesignExtrudeExtent::TwoSidedDistance
+        | DesignExtrudeExtent::TwoSidedThroughAll
+        | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+        | DesignExtrudeExtent::SymmetricDistance
+        | DesignExtrudeExtent::SymmetricThroughAll
+        | DesignExtrudeExtent::OneSidedThroughNext
+        | DesignExtrudeExtent::OneSidedThroughAll => 0,
+    }
+}
 
 pub(in crate::design) fn assign_extrude_face_roles(
     scope: &DesignParameterScope,
@@ -40,6 +63,19 @@ pub(in crate::design) fn assign_extrude_face_roles(
                 Some(PendingExtrudeRole::Faces(_))
             ) && Some(group.record_index) == seventh_slot_record_index
         });
+    let start_unclosed = groups
+        .iter()
+        .find(|group| {
+            matches!(
+                extrude_operand_role(scope, group.role()),
+                Some(PendingExtrudeRole::Faces(_))
+            )
+        })
+        .is_some_and(|group| start_group_unclosed(scope, group, groups.iter()))
+        && scope
+            .extrude_prologue()
+            .and_then(DesignExtrudePrologue::extent)
+            .is_some_and(|extent| face_group_count <= terminations(extent));
     let mut face_groups =
         groups
             .iter_mut()
@@ -48,6 +84,7 @@ pub(in crate::design) fn assign_extrude_face_roles(
                 _ => None,
             });
     if !start_group_absent
+        && !start_unclosed
         && scope.extrude_prologue().map(DesignExtrudePrologue::start)
             == Some(DesignExtrudeStart::FromFace)
     {
