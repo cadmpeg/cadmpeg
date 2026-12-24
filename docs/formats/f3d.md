@@ -5032,7 +5032,7 @@ A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` sourc
 - The members reference curve identities absent from the `Sketch`.
 - The member rings match no unique region of the `Sketch` curve arrangement.
 - The curve selections of a profile group name construction curves of the `Sketch`.
-- The curve selections of a profile group do not each join a curve of one planar `Sketch`: they name different Sketches or a `Sketch` that is not planar, or a member of the group selects no Sketch curves. The native pick then names no `Sketch`.
+- The curve selections of a profile group do not each join a curve of one planar `Sketch`: they name different Sketches or a `Sketch` that is not planar, or a member of the group selects no Sketch curves. Each curve selection is then a native pick within the planar or spatial `Sketch` that its owner reference names, when the design holds that `Sketch`.
 - The curve selections are the profile of a surface `Extrude`, and no region and no open chain is read from them.
 - The selection lists multiple loop indices without exterior flags, leaving the hole loops ambiguous.
 
