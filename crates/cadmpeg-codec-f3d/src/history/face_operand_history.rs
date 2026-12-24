@@ -107,7 +107,7 @@ impl OwnNameFace {
         held.iter()
             .filter(|own| selected.get(own.operand.as_str()) == Some(&&[own.face][..]))
             .map(|own| crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-                "Face operand {} binds no complete counted boundary and selects preceding face {}, the one that the first prefix operand of its recipe names.",
+                "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, or that of a face that its names or its operation contradict.",
                 own.operand, own.face
             )))
             .collect()
@@ -1073,7 +1073,15 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             {
                 select_recipe_face(operand, face, reading, withdrawals);
             } else {
-                withdrawals.kept_readings.insert(operand.id.clone());
+                let recipe_index =
+                    face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+                let named = own_name_face(operand, topology, recipe_index, withdrawals)
+                    .filter(|own| deleted.as_ref().is_some_and(|faces| faces.contains(own)));
+                if let Some(named) = named {
+                    select_own_face(operand, named, withdrawals);
+                } else {
+                    withdrawals.kept_readings.insert(operand.id.clone());
+                }
             }
             keep_deleted_face(operand, deleted.as_ref(), withdrawals);
             return Ok(());
