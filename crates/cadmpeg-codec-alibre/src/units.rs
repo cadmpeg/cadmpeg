@@ -69,9 +69,7 @@ pub(crate) fn display_units(part: &Part21) -> DisplayUnits {
             "Distance Format",
             &[("\"", UnitSymbol::In), ("mm", UnitSymbol::Mm)],
         ),
-        // The stream writes the degree sign as an ISO 10303-21 escape, and
-        // the reader keeps an escape as text.
-        angle: format_unit(part, "Angle Format", &[(r"\X\B0", UnitSymbol::Deg)]),
+        angle: format_unit(part, "Angle Format", &[("\u{b0}", UnitSymbol::Deg)]),
     }
 }
 
