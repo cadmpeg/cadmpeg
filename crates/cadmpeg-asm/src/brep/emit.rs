@@ -3323,7 +3323,7 @@ fn emit_carrier_curve_dense(
                             )?, embedded.selector, cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                                 surface: Some(third_surface),
                                 pcurve: Some(third_pcurve),
-                            }).map_err(|_| "three-surface intersection context is not finite and ordered")?)
+                            }, None).map_err(|_| "three-surface intersection context is not finite and ordered")?)
                     }
                     ProceduralCurveConstruction::SurfaceCurve(family) => {
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
@@ -3674,6 +3674,7 @@ fn emit_silhouette_curve(
                 embedded.silhouette,
                 cast_surface,
                 embedded.light_direction,
+                None,
             ),
         ),
     )
@@ -3902,6 +3903,7 @@ fn emit_projection_curve(
                 embedded.discontinuity_flag,
                 source,
                 embedded.tail,
+                None,
             )
             .map_err(|_| "projection fields are not finite and ordered")?,
         ),

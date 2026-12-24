@@ -801,6 +801,7 @@ fn procedural_curve_admission_failures_keep_the_carrier() {
             SilhouetteKind::Standard {},
             SurfaceId::mint("f3d:brep:entity#support").unwrap(),
             Vector3::new(0.0, 0.0, 0.0),
+            None,
         ),
         Err(
             cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
