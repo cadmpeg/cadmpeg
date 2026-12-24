@@ -206,41 +206,89 @@ fn a_body_on_an_elliptical_cone_is_not_written_and_is_named() {
     );
 }
 
-/// A cube with a vertex 1 mm off the lines of its edges.
-fn cube_with_a_moved_vertex() -> cadmpeg_ir::CadIr {
+/// A plan of `ir` with its validation, and the number of Errors of that
+/// validation.
+fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
+    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let plan = SldprtCodec
+        .plan(EncodeInput::new(ir, None).with_validation(&validation))
+        .unwrap();
+    let errors = validation
+        .findings
+        .iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .count();
+    (plan.report().losses.clone(), errors)
+}
+
+fn invalid_records(losses: &[LossNote]) -> Vec<&str> {
+    losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "record.invalid")
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn each_error_of_the_given_document_is_charged_once() {
     let mut ir = written_cube();
+    // A vertex 1 mm off the lines of its edges.
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
             .unwrap(),
     );
-    ir
+    let (losses, errors) = validated_losses(&ir);
+    assert!(errors > 0);
+    assert_eq!(invalid_records(&losses).len(), errors, "{losses:#?}");
 }
 
 #[test]
-fn a_validation_error_in_the_written_document_is_record_invalid() {
-    let losses = plan_losses(&cube_with_a_moved_vertex());
-    assert!(loss(&losses, "record.invalid").is_some(), "{losses:#?}");
-}
-
-#[test]
-fn a_validation_error_that_the_caller_found_too_is_charged_once() {
-    let ir = cube_with_a_moved_vertex();
-    let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
-    let plan = SldprtCodec
-        .plan(EncodeInput::new(&ir, None).with_validation(&validation))
+fn the_colour_of_a_face_that_is_not_written_is_no_invalid_record() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId};
+    let mut ir = written_cube();
+    let face = ir.geometry.faces[0].clone();
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == face.surface)
         .unwrap();
-    let invalid = |losses: &[LossNote]| {
-        let mut messages: Vec<String> = losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "record.invalid")
-            .map(|loss| loss.message.clone())
-            .collect();
-        messages.sort();
-        messages
-    };
-    assert_eq!(invalid(&plan.report().losses), invalid(&plan_losses(&ir)));
+    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+    let appearance = AppearanceId::mint("other:model:appearance#red").unwrap();
+    ir.model.appearances.push(Appearance {
+        id: appearance.clone(),
+        name: None,
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: None,
+        properties: std::collections::BTreeMap::new(),
+        textures: Vec::new(),
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: AppearanceBindingId::mint("other:model:binding#red").unwrap(),
+        target: AppearanceTarget::Face(face.id).into(),
+        appearance,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    let (losses, errors) = validated_losses(&ir);
+    assert_eq!(errors, 0);
+    assert!(
+        loss(&losses, "writer.bodies-omitted").is_some(),
+        "{losses:#?}"
+    );
+    assert_eq!(invalid_records(&losses), Vec::<&str>::new());
 }
 
 /// An Error of a part 10 rule of the design layer, an `Unset` parameter
@@ -267,26 +315,13 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         source_settings: std::collections::BTreeMap::default(),
         native_ref: None,
     });
-    let report = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let plan = SldprtCodec
+        .plan(EncodeInput::new(&ir, None).with_validation(&validation))
+        .unwrap();
+    let losses = &plan.report().losses;
     assert!(
-        report.findings.iter().any(|finding| {
-            finding.severity >= cadmpeg_ir::report::Severity::Error
-                && finding
-                    .message
-                    .contains("an `Unset` parameter states a `value`")
-        }),
-        "{:#?}",
-        report.findings
-    );
-    let plan = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap();
-    let losses = plan.report().losses.clone();
-    let invalid = losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "record.invalid")
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    assert!(
-        invalid
+        invalid_records(losses)
             .iter()
             .any(|message| message.contains("an `Unset` parameter states a `value`")),
         "{losses:#?}"

@@ -13,14 +13,8 @@ use crate::report::loss::LossNote;
 use crate::report::Severity;
 use crate::schema::{ArenaRecord, EntityKind};
 
-/// The `export:record.invalid` losses of an output of `format` that carries the
-/// arenas of `coverage` (§3.4, Refusals): one for each Error of `report`, a
-/// validation of `ir`, that [`ExportPlan::carried_errors`] gives. The loss has
-/// the kind of the record's arena where the finding names a record of one.
-///
-/// [`ExportPlan::carried_errors`]: super::ExportPlan::carried_errors
-#[must_use]
-pub fn invalid_records(
+/// The `export:record.invalid` loss of each finding of [`carried`].
+pub(super) fn invalid_records(
     ir: &CadIr,
     report: &ValidationReport,
     coverage: &ArenaCoverage,

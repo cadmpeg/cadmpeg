@@ -8,7 +8,7 @@
 //! target, or a fidelity state other than the one it was given.
 
 use crate::topology::{Edge, EdgeEnds};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::Write;
 
 use crate::codec::FormatId;
@@ -17,7 +17,6 @@ use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::hash::Rendering;
 use crate::ids::ProductDefinitionId;
-use crate::index::FastBuildHasher;
 use crate::native::NativeToken;
 use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
@@ -73,7 +72,6 @@ pub mod subset_lowering;
 pub mod taken_names;
 pub mod target;
 
-pub use carried::invalid_records;
 pub use coverage::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
     ProcessArenaDispositions,
@@ -1807,18 +1805,16 @@ impl ExportPlan {
             .collect()
     }
 
-    /// Charges the [`invalid_records`] losses of `report`. A loss that the
-    /// writer has charged from its own check of the written document stands
-    /// for the same finding here.
+    /// Charges `export:record.invalid` for each of [`Self::carried_errors`]:
+    /// with the kind of the record's arena where the finding names one, and
+    /// naming the rule otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        let losses = &mut self.report.losses;
-        let mut found = invalid_records(ir, report, &self.coverage, self.format);
-        if !found.is_empty() {
-            let charged: HashSet<&str, FastBuildHasher> =
-                losses.iter().map(|loss| loss.message.as_str()).collect();
-            found.retain(|loss| !charged.contains(loss.message.as_str()));
-            losses.extend(found);
-        }
+        self.report.losses.extend(carried::invalid_records(
+            ir,
+            report,
+            &self.coverage,
+            self.format,
+        ));
     }
 
     /// Writes the payload of a plan with one output and returns the
@@ -2349,7 +2345,7 @@ fn without_unwritable_records(
 /// left out of the empty document.
 fn declare_absent_native_records(source: &CadIr, written: &CadIr, native: &mut NativeDispositions) {
     const REASON: &str = "that the CADIR write drops with a record it does not write";
-    let mut kept: Option<HashSet<&str>> = None;
+    let mut kept: Option<std::collections::HashSet<&str>> = None;
     for (codec, namespace) in &source.native.0 {
         for (arena, records) in namespace.arenas() {
             if arena.as_str() == native::UNKNOWNS_ARENA {
