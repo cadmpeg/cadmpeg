@@ -22,6 +22,8 @@ const TOP_TWO_SUBS_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/top_t
 
 /// The member that `top_nested_hidden` hides: the first cylinder of `sub3`.
 const HIDDEN: &str = "9900A340-590E-48C3-A1F3-5267C729AE71";
+/// The member of `sub3` for its second cylinder.
+const SECOND_CYLINDER: &str = "C441B953-E343-49AE-B0A8-CF95C40DEE97";
 /// The member of `asm_nested` that names the cylinder of `asm_two`.
 const TWO_LEVELS_DOWN: &str = "8B47C122-B7D9-441D-8F4C-0363B2485E8F";
 
@@ -112,5 +114,60 @@ fn a_member_below_a_subassembly_that_does_not_decode_hides_nothing() {
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyNestedStateUnread),
         1
+    );
+}
+
+/// The messages of the losses of `code`.
+fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> Vec<&str> {
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+}
+
+#[test]
+fn a_component_that_only_the_subassembly_hides_stays_hidden_and_is_reported() {
+    let hidden = swap(
+        SUB3,
+        &format!(".F.,0,'{SECOND_CYLINDER}'"),
+        &format!(".T.,0,'{SECOND_CYLINDER}'"),
+    );
+    assert_ne!(hidden, SUB3);
+    let result = decode_with(TOP_FLEX, &Files::corpus().replacing("sub3.AD_ASM", hidden));
+    assert_valid(&result, "hidden by the subassembly");
+    let ir = result.ir();
+    let sub = named(ir, "sub3<1>");
+    assert!(sub.overrides.is_empty());
+    assert_eq!(below(ir, sub, "asm_cylinder<1>").visible, Some(true));
+    assert_eq!(below(ir, sub, "asm_cylinder<2>").visible, Some(false));
+    let losses = messages(&result, AlibreLossCode::AssemblyNestedStateUnread);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with("inclusion(s) #103 list 1 component(s) as not hidden"),
+        "{}",
+        losses[0]
+    );
+}
+
+#[test]
+fn a_member_that_the_file_of_the_subassembly_does_not_hold_is_reported() {
+    // The assembly names another member than the file of `sub3` has.
+    let top = swap(
+        TOP_FLEX,
+        SECOND_CYLINDER,
+        "A1B2C3D4-0000-4000-8000-000000000001",
+    );
+    let result = decode_with(&top, &Files::corpus());
+    assert_valid(&result, "a member of another file");
+    let losses = messages(&result, AlibreLossCode::AssemblyReferenceMismatch);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with(
+            "inclusion(s) #103 list 1 member(s) that the component file does not hold"
+        ),
+        "{}",
+        losses[0]
+    );
+    let whole = decode_with(TOP_FLEX, &Files::corpus());
+    assert_eq!(
+        count_loss(&whole, AlibreLossCode::AssemblyReferenceMismatch),
+        0
     );
 }

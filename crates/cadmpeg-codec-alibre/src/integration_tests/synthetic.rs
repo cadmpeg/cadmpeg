@@ -1109,7 +1109,9 @@ fn a_file_of_other_integers_than_its_reference_is_placed_and_reported_once() {
         .collect::<Vec<_>>();
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
-        found[0].contains("references the integers 1 and 1, and the file states 2 and 1"),
+        found[0].contains(
+            "references the kind 1 and the last integer 1, and the file states another kind;"
+        ),
         "{}",
         found[0]
     );
@@ -1145,6 +1147,30 @@ fn an_assembly_that_includes_its_own_file_is_cut_at_once() {
     let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), bytes.clone())]);
     let result = decode_with(&bytes, &files);
     assert_eq!(count_loss(&result, AlibreLossCode::AssemblyMemberCycle), 1);
+}
+
+#[test]
+fn an_assembly_beside_a_part_of_its_own_name_is_no_cycle() {
+    let bytes = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]).file();
+    // The reference states a part, and the part opens after the assembly.
+    let files = Beside::with(vec![
+        ("asm_box.AD_PRT".to_owned(), bytes.clone()),
+        ("asm_box.ad_prt".to_owned(), ASM_BOX.to_vec()),
+    ]);
+    let result = decode_with(&bytes, &files);
+    assert_eq!(count_loss(&result, AlibreLossCode::AssemblyMemberCycle), 0);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    // Without the part, the loss names the file that opened and the document
+    // that is missing.
+    let files = Beside::with(vec![("asm_box.AD_ASM".to_owned(), bytes.clone())]);
+    let result = decode_with(&bytes, &files);
+    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberCycle);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].contains("asm_box.AD_ASM") && losses[0].contains(BOX_GUID),
+        "{}",
+        losses[0]
+    );
 }
 
 #[test]

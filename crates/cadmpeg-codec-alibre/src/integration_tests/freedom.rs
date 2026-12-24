@@ -225,10 +225,12 @@ fn conditions(ir: &CadIr, joint: &Joint, columns: &BTreeMap<OccurrenceId, usize>
 }
 
 /// Adds the coefficients of the turn and of the shift of one occurrence.
-fn put(row: &mut Row, at: usize, turn: [f64; 3], shift: [f64; 3]) {
-    for axis in 0..3 {
-        row[at + axis] += turn[axis];
-        row[at + 3 + axis] += shift[axis];
+fn put(row: &mut [f64], at: usize, turn: [f64; 3], shift: [f64; 3]) {
+    for (value, added) in row[at..at + 6]
+        .iter_mut()
+        .zip(turn.into_iter().chain(shift))
+    {
+        *value += added;
     }
 }
 

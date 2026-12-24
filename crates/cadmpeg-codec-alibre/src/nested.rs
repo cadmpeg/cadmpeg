@@ -32,6 +32,8 @@ pub(crate) struct Reached {
     pub(crate) component: ProductDefinitionId,
     /// The file name of the component.
     pub(crate) file: String,
+    /// Whether the assembly hides the component.
+    pub(crate) hidden: bool,
 }
 
 impl Reached {
@@ -48,6 +50,7 @@ impl Reached {
                 .and_then(|(outer, inner)| outer.compose(inner).ok()),
             component: self.component.clone(),
             file: self.file.clone(),
+            hidden: self.hidden,
         }
     }
 
@@ -150,6 +153,7 @@ mod tests {
             placement: Some(lifted(20.0)),
             component: ProductDefinitionId::mint("alibre:xref:product-definition#m0").unwrap(),
             file: "part".to_owned(),
+            hidden: true,
         };
         let below = part.scoped("m1").unwrap();
         assert_eq!(below.path[0].as_str(), "alibre:m1@model:occurrence#7");
@@ -169,6 +173,7 @@ mod tests {
         );
         assert_eq!(reached.placement, Some(lifted(70.0)));
         assert_eq!(reached.file, "part");
+        assert!(reached.hidden);
         // One occurrence without a placement leaves the component without one.
         assert_eq!(below.through(&outer, None).placement, None);
     }

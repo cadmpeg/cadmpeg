@@ -184,15 +184,20 @@ const MAX_NAMES: usize = 8;
 
 impl Reference {
     /// How the file that states `own` in its `VERSION` stream differs from the
-    /// reference in the two integers.
+    /// reference in the two integers. The text gives the integers of the
+    /// reference and no value of the stream.
     pub(crate) fn differs(&self, own: &Record) -> Option<String> {
         let file = &own.reference;
-        (self.kind != file.kind || self.last != file.last).then(|| {
-            format!(
-                "the inclusion references the integers {} and {}, and the file states {} and {}",
-                self.kind, self.last, file.kind, file.last
-            )
-        })
+        let what = match (self.kind != file.kind, self.last != file.last) {
+            (false, false) => return None,
+            (true, false) => "another kind",
+            (false, true) => "another last integer",
+            (true, true) => "another kind and another last integer",
+        };
+        Some(format!(
+            "the inclusion references the kind {} and the last integer {}, and the file states {what}",
+            self.kind, self.last
+        ))
     }
 
     /// The integer that tells a part, an assembly, and a sheet-metal part.
@@ -319,7 +324,7 @@ mod tests {
         entity.args[7] = Value::Int(2);
         let text = stated(&entity).unwrap().differs(&own).unwrap();
         assert!(
-            text.contains("1 and 2, and the file states 1 and 1"),
+            text.contains("the last integer 2, and the file states another last integer"),
             "{text}"
         );
 
