@@ -148,12 +148,12 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
             let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
             if is_profile_feature_object(feature) {
                 NativeClassKind::ProfileFeature
-            } else if kind == NativeClassKind::Unknown
-                && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
-                    || objects
-                        .names()
-                        .of(feature)
-                        .is_some_and(|name| feature_inline_operation_fields(lane, name).is_some()))
+            } else if kind == NativeClassKind::SurfaceExtrusion
+                || kind == NativeClassKind::Unknown
+                    && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
+                        || objects.names().of(feature).is_some_and(|name| {
+                            feature_inline_operation_fields(lane, name).is_some()
+                        }))
             {
                 NativeClassKind::Extrusion
             } else {

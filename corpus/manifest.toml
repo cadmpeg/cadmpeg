@@ -4667,6 +4667,18 @@ sha256 = "092c41fa91b07133464dc576b6a28795ad368dcbee9a015820d72b30e02bcf52"
 notes = "CC0 Fusion API save. As occurrence_moved_uncaptured.f3d, plus occurrence B:2 of component B added while the move of B:1 is pending and then set by Occurrence.transform2 to origin (-20, 0, 0) mm with identity rotation; not captured."
 
 [[file]]
+filename = "f3d/occurrence_nested_copy_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "05d05507950a1b51fa2f33c33a31c2a5588c2ce4662f229c2fbae80156a416a2"
+notes = "CC0 Fusion API save. Component Outer holds Leaf:1 and a copy of Leaf made by Occurrences.addNewComponentCopy; the copy is moved and captured, then moved again without a capture."
+
+[[file]]
 filename = "f3d/occurrence_creation_placements.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -5795,6 +5807,18 @@ sha256 = "3d500eac58b58d5558439aac93a740faeb78880c93cb51cc51b35d8b2f2a2b13"
 notes = "Deterministic polar Draft arrays of boxes: 360 degrees with copied shapes and with links, -360 degrees, and 180 degrees."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/recipes/0.21.2-F05a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "0.21.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "7ecbc46a1cff5d8c8998cbd40c86f2104ab151746e0270c7bf3e8e2af37d9859"
+notes = "CC0 recipe F05a. Grid of 3 by 2 holes, a MultiTransform of two linear patterns."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/recipes/0.21.2-S02f.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -5829,6 +5853,18 @@ acquisition_date = "2026-12-23"
 license = "CC0-1.0"
 sha256 = "1d2db48cb073138d6eeb890e4f800929624563456f41513d3e3fc2dca8fe4b06"
 notes = "CC0 recipe S12a, SheetMetal add-on. flattened 2 mm sheet with a cutout, folded 90 degrees along a sketched line, bend radius 1 mm."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-F05b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "f3b471671ab9bbb81f8baee5302ae22d04bf15b2cd8574f16a1ef7223f7af2de"
+notes = "CC0 recipe F05b. F05a with 4 by 2 holes."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/recipes/1.0.2-S02f.FCStd"
@@ -6021,6 +6057,42 @@ acquisition_date = "2026-11-30"
 license = "CC0-1.0"
 sha256 = "d31eb23a465b303dd4f8529f491fce428b4f818e62c6ccffa63af996f104c61d"
 notes = "CC0 Hybrid Design, created by me with AI assistance. Component1 is a 40 mm Box primitive, Component2 a 20 mm by 40 mm Cylinder primitive beside it. Component1 is then activated again and gets Hole1 (20 mm drilled, 20 mm deep, at the top-face centre) and Fillet1 (5 mm on a vertical edge); Component2 then gets Chamfer1 (2 mm on the cylinder's top edge); last, with Component2 active, Component1's body is copied and pasted into Component2 and moved 60 mm along y. Hole1 and Chamfer1 store the same state pair in the two bodies' ASM histories."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/0.21.2-F11b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "0.21.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "ad3747d588a1feb466934994dab5923460180e76396d9ee985f5054bda41e919"
+notes = "CC0 recipe F11b: box pad with one blue face on red; the Body's and the pad's face color lists agree."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-A10a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "e0d8e79b6ac96e7085069d65afde6664863ef7a0bea1686a75942c7e778b0f54"
+notes = "CC0 recipe A10a: assembly of two links to an external part, one with its own material override."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-F11b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "200b02bc8b849669aa2a3e491e3ee3f30f5d413e4ff2b2b1e0dce1a1a395e785"
+notes = "CC0 recipe F11b: box pad with one blue face on red; the pad holds the face list and the Body one material."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/recipes/0.21.2-S03a.FCStd"

@@ -1,5 +1,6 @@
-use super::assembly_operand_paths::exact_position_operand_path;
+use super::assembly_operand_paths::{exact_position_operand_path, WIDE_PATH_LOCATOR_TYPE_GUID};
 use crate::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     captured_position_matrix as matrix, captured_position_prefix as prefix,
@@ -78,23 +79,58 @@ fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
         == Some(suffix::IDENTITY_LENGTH_VALUE)
 }
 
+/// Whether the type table registers each record that a row or a joint of
+/// `positions` names as a record of the type of its slot. A row and the second
+/// reference of a joint name an operand-path locator, and the first reference
+/// of a joint names a joint record.
+fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamTypes<'_>) -> bool {
+    let is = |record: u64, expected: &str| {
+        types
+            .get(&record)
+            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(expected))
+    };
+    let joints = positions.prefix.iter().flat_map(|prefix| &prefix.joints);
+    positions
+        .rows
+        .iter()
+        .all(|row| is(u64::from(row.target.value), WIDE_PATH_LOCATOR_TYPE_GUID))
+        && joints
+            .flat_map(|joint| {
+                joint
+                    .references
+                    .iter()
+                    .zip([JOINT_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID])
+            })
+            .all(|(reference, expected)| {
+                reference
+                    .local()
+                    .is_some_and(|(target, _)| is(target, expected))
+            })
+}
+
 /// The loss for the assumptions that read `positions` (DR-4471).
 pub(super) fn assumptions(
     bytes: &[u8],
     scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
     positions: &DesignCapturedPositions,
 ) -> Option<LossNote> {
+    let registered = names_registered_records(positions, types);
     let mut assumed = Vec::new();
     match (&positions.prefix, positions.class_version) {
         (None, _) => assumed.push(
             "the one row is read at its fixed place, with its path locator, after a prefix that is not read".to_owned(),
         ),
-        (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => assumed.push(format!(
-            "the prefix, the rows, the suffix and each path locator that is read have the layout of class version {}",
-            u32::from(positions.class_version)
-        )),
+        (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => {
+            if !registered {
+                assumed.push(format!(
+                    "a row or a joint of class version {} names a record of another type than that of its slot",
+                    u32::from(positions.class_version)
+                ));
+            }
+        }
         (Some(prefix), DesignPositionVersion::V6) => {
-            if prefix.flag {
+            if prefix.flag && !registered {
                 assumed
                     .push("the set flag byte adds a zero word before the joint count".to_owned());
             }

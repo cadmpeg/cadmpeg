@@ -55,7 +55,7 @@ pub(crate) struct CurveChart<'ir> {
     pub(crate) placement: Placement,
     pub(crate) shape: CurveShape,
     nurbs: Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve>,
-    span_epoch: Option<u64>,
+    span_cache: super::column::CurveSpanCache,
 }
 
 impl Clone for CurveChart<'_> {
@@ -67,7 +67,7 @@ impl Clone for CurveChart<'_> {
             placement: self.placement,
             shape: self.shape.clone(),
             nurbs: self.nurbs,
-            span_epoch: self.span_epoch,
+            span_cache: self.span_cache.clone(),
         }
     }
 }
@@ -135,9 +135,14 @@ impl<'ir> CurveChart<'ir> {
                 )
             }
         };
-        let span_epoch = nurbs
-            .filter(|n| (1..=3).contains(&n.degree()))
-            .map(|_| super::column::next_curve_span_epoch());
+        let span_cache = if matches!(shape, CurveShape::Evaluated) {
+            nurbs.map_or(
+                super::column::CurveSpanCache::None,
+                super::column::CurveSpanCache::for_nurbs,
+            )
+        } else {
+            super::column::CurveSpanCache::None
+        };
         Ok(Self {
             curve,
             kind,
@@ -145,7 +150,7 @@ impl<'ir> CurveChart<'ir> {
             placement,
             shape,
             nurbs,
-            span_epoch,
+            span_cache,
         })
     }
 
@@ -249,7 +254,7 @@ impl<'ir> CurveChart<'ir> {
             nurbs,
             xs,
             self.placement,
-            self.span_epoch,
+            &self.span_cache,
         )
     }
 
@@ -371,6 +376,16 @@ impl<'ir> CurveChart<'ir> {
         eval: &Eval<'_, '_>,
         t: f64,
     ) -> Measure<(Point3, Vector3)> {
+        let mut local = None;
+        self.point_and_tangent_with_local(eval, t, &mut local)
+    }
+
+    fn point_and_tangent_with_local(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<(Point3, Vector3)> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
                 Ok((offset(*origin, direction.scale(t)), *direction))
@@ -399,7 +414,8 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_epoch,
+                        &self.span_cache,
+                        local,
                     )? {
                         return Ok(evaluated);
                     }
@@ -434,12 +450,14 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Degenerate { point } => Ok(*point),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
+                    let mut local = None;
                     if let Some((point, _)) = super::column::nurbs_curve_point_and_tangent_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
-                        self.span_epoch,
+                        &self.span_cache,
+                        &mut local,
                     )? {
                         return Ok(point);
                     }
@@ -482,12 +500,14 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Degenerate { .. } => Ok(Vector3::new(0.0, 0.0, 0.0)),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
+                    let mut local = None;
                     if let Some((_, tangent)) = super::column::nurbs_curve_point_and_tangent_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
-                        self.span_epoch,
+                        &self.span_cache,
+                        &mut local,
                     )? {
                         return Ok(tangent);
                     }
@@ -543,12 +563,14 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
                     eval.charge(1)?;
+                    let mut local = None;
                     if let Some(second) = super::column::nurbs_curve_second_derivative_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
-                        self.span_epoch,
+                        &self.span_cache,
+                        &mut local,
                     )? {
                         return Ok(Some(second));
                     }
@@ -680,25 +702,31 @@ impl<'ir> CurveChart<'ir> {
             self.domain()
                 .map_or(value, |[lower, upper]| value.clamp(lower, upper))
         };
-        let mut best = (self.point(eval, t)?.distance(point), t);
+        let mut last_span = None;
+        let (mut cur_point, mut cur_tangent) =
+            self.point_and_tangent_with_local(eval, t, &mut last_span)?;
+        let mut best = (cur_point.distance(point), t);
         let mut current = t;
         for _ in 0..MAX_FOOT_POINT_STEPS {
-            let tangent = self.tangent(eval, current)?;
-            let speed = tangent.dot(tangent);
+            let speed = cur_tangent.dot(cur_tangent);
             if !speed.is_finite() || speed <= 0.0 {
                 break;
             }
-            let residual = self.point(eval, current)?.vector_from(point);
-            let next = clamp(current - residual.dot(tangent) / speed);
+            let residual = cur_point.vector_from(point);
+            let next = clamp(current - residual.dot(cur_tangent) / speed);
             if !next.is_finite() || next == current {
                 break;
             }
-            let distance = self.point(eval, next)?.distance(point);
+            let (next_point, next_tangent) =
+                self.point_and_tangent_with_local(eval, next, &mut last_span)?;
+            let distance = next_point.distance(point);
             if distance >= best.0 {
                 break;
             }
             best = (distance, next);
             current = next;
+            cur_point = next_point;
+            cur_tangent = next_tangent;
         }
         Ok(best.1)
     }
