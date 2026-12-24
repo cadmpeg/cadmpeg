@@ -22,6 +22,8 @@ pub(super) struct RuleValues {
     /// The inside bend radius. A radius of 0 is a sharp bend.
     pub(super) bend_radius: Option<Located<NonNegativeReal>>,
     pub(super) thickness: Option<Located<PositiveReal>>,
+    /// The parameter record that holds the thickness.
+    pub(super) thickness_parameter: u32,
     pub(super) k_factor: Option<Located<FiniteReal>>,
     /// The gap, relief and corner values, when each is finite.
     pub(super) reliefs: Option<DesignRuleReliefs>,
@@ -45,6 +47,8 @@ struct Tail {
     /// Whether the place of the gap is taken from the other version-1 tail.
     gap_assumed: bool,
     thickness: Located<f64>,
+    /// The parameter record that holds the thickness.
+    thickness_parameter: u32,
     k_factor: Option<Located<FiniteReal>>,
     name: Option<String>,
 }
@@ -96,11 +100,12 @@ pub(super) fn read<'a>(
         let gap = entry(&mut view)?;
         let name = text(&mut view)?;
         let thickness = entry(&mut view)?;
-        reference(&mut view)?;
+        let thickness_parameter = reference(&mut view)?;
         Tail {
             gap,
             gap_assumed: false,
             thickness,
+            thickness_parameter,
             k_factor: finite(k_factor),
             name: Some(name),
         }
@@ -112,13 +117,14 @@ pub(super) fn read<'a>(
             text(&mut view)?;
             let gap = entry(&mut view)?;
             let thickness = entry(&mut view)?;
-            reference(&mut view)?;
+            let thickness_parameter = reference(&mut view)?;
             let target = reference(&mut view)?;
             let name = closing(view, types).map(|(_, name)| name);
             Tail {
                 gap,
                 gap_assumed: false,
                 thickness,
+                thickness_parameter,
                 k_factor: allowance(target, types, frame),
                 name,
             }
@@ -129,6 +135,7 @@ pub(super) fn read<'a>(
     Some(RuleValues {
         bend_radius,
         thickness: positive(tail.thickness),
+        thickness_parameter: tail.thickness_parameter,
         k_factor: tail.k_factor,
         reliefs: reliefs(words, lengths, &tail),
         assumed: version == 0,
@@ -168,12 +175,13 @@ fn inline_factor_tail(
     text(&mut view)?;
     let gap = entry(&mut view)?;
     let thickness = entry(&mut view)?;
-    reference(&mut view)?;
+    let thickness_parameter = reference(&mut view)?;
     let (flag, name) = closing(view, types)?;
     (flag == 1).then_some(Tail {
         gap,
         gap_assumed: true,
         thickness,
+        thickness_parameter,
         k_factor: None,
         name: Some(name),
     })

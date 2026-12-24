@@ -44,9 +44,6 @@ pub(super) fn exact_assembly_operand_paths(
 ) -> Result<Option<[DesignAssemblyOperandPath; 2]>, CodecError> {
     (|| {
         let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-        let search_start = usize::try_from(scope.paired_byte_offset())
-            .ok()?
-            .checked_add(11)?;
         let rigid = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope);
         let v3 = super::assembly_v3::parse(bytes, scope, stream_types);
         let locator_offsets = v3
@@ -68,63 +65,113 @@ pub(super) fn exact_assembly_operand_paths(
         if usize::try_from(View::u32_le_at(bytes, count_at)?).ok()? != expected {
             return None;
         }
-        let mut paths = [None, None];
-        for (ordinal, relative_offset) in locator_offsets.into_iter().enumerate() {
-            let locator_reference_at = scope_at.checked_add(relative_offset)?;
-            let (locator_record_index, locator_reference_offset) =
-                local_record_reference(bytes, locator_reference_at, typed_references)?;
-            let candidates = records
-                .offsets(locator_record_index)
-                .iter()
-                .copied()
-                .filter(|locator_at| *locator_at >= search_start);
-            let mut candidate = None;
-            for locator_at in candidates {
-                let parsed = match exact_assembly_operand_path_envelope(
-                    bytes,
-                    scope,
-                    stream_types,
-                    locator_record_index,
-                    locator_reference_offset,
-                    locator_at,
-                    |_| Ok(()),
-                ) {
-                    Ok(parsed) => parsed,
-                    Err(error) => return Some(Err(error)),
-                };
-                if let Some(parsed) = parsed {
-                    if candidate.replace(parsed).is_some() {
-                        return None;
-                    }
-                }
-            }
-            paths[ordinal] = Some(candidate?);
-        }
-        let [Some(first), Some(second)] = paths else {
-            return None;
+        let [first, second] = locator_offsets.map(|relative_offset| {
+            referenced_operand_path(
+                bytes,
+                records,
+                scope,
+                stream_types,
+                scope_at.checked_add(relative_offset)?,
+                typed_references,
+            )
+            .transpose()
+        });
+        let paths = match (first?, second?) {
+            (Ok(first), Ok(second)) => [first, second],
+            (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
         };
-        let first_start = usize::try_from(first.link().locator_byte_offset).ok()?;
-        let first_end = next_indexed_record_offset(
-            bytes,
-            usize::try_from(first.link().wrapper_byte_offset)
-                .ok()?
-                .checked_add(1)?,
-        )?;
-        let second_start = usize::try_from(second.link().locator_byte_offset).ok()?;
-        let second_end = next_indexed_record_offset(
-            bytes,
-            usize::try_from(second.link().wrapper_byte_offset)
-                .ok()?
-                .checked_add(1)?,
-        )?;
-        if first.link().locator_record_index == second.link().locator_record_index
-            || (first_start < second_end && second_start < first_end)
-        {
-            return None;
-        }
-        Some(Ok([first, second]))
+        separate_envelopes(bytes, &paths).then_some(Ok(paths))
     })()
     .transpose()
+}
+
+/// The offset after the paired header of `scope`, where the envelopes of its
+/// operand paths can start.
+pub(super) fn envelope_search_start(scope: &DesignParameterScope) -> Option<usize> {
+    usize::try_from(scope.paired_byte_offset())
+        .ok()?
+        .checked_add(crate::layout::indexed_design_record_header::LEN)
+}
+
+/// The path of the one record `record_index` at or after `start` that `parse`
+/// reads as a path envelope.
+pub(super) fn unique_envelope(
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    start: usize,
+    mut parse: impl FnMut(usize) -> Result<Option<DesignAssemblyOperandPath>, CodecError>,
+) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
+    let mut found = None;
+    for &at in records.offsets(record_index) {
+        if at < start {
+            continue;
+        }
+        if let Some(path) = parse(at)? {
+            if found.replace(path).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the paths have distinct locator records and no two of their
+/// envelopes, each from its locator to the end of its wrapper, overlap.
+pub(super) fn separate_envelopes<'p>(
+    bytes: &[u8],
+    paths: impl IntoIterator<Item = &'p DesignAssemblyOperandPath>,
+) -> bool {
+    let span = |path: &DesignAssemblyOperandPath| {
+        let link = path.link();
+        let wrapper_at = usize::try_from(link.wrapper_byte_offset).ok()?;
+        Some((
+            link.locator_record_index,
+            usize::try_from(link.locator_byte_offset).ok()?,
+            next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)?,
+        ))
+    };
+    let mut spans = Vec::new();
+    for path in paths {
+        let Some((index, start, end)) = span(path) else {
+            return false;
+        };
+        if spans.iter().any(|&(other, other_start, other_end)| {
+            index == other || (start < other_end && other_start < end)
+        }) {
+            return false;
+        }
+        spans.push((index, start, end));
+    }
+    true
+}
+
+/// The path that the locator reference at `reference_at` of an assembly scope
+/// names.
+fn referenced_operand_path(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    stream_types: &StreamTypes<'_>,
+    reference_at: usize,
+    typed_references: bool,
+) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
+    let Some(((locator_record_index, locator_reference_offset), start)) =
+        local_record_reference(bytes, reference_at, typed_references)
+            .zip(envelope_search_start(scope))
+    else {
+        return Ok(None);
+    };
+    unique_envelope(records, locator_record_index, start, |locator_at| {
+        exact_assembly_operand_path_envelope(
+            bytes,
+            scope,
+            stream_types,
+            locator_record_index,
+            locator_reference_offset,
+            locator_at,
+            |_| Ok(()),
+        )
+    })
 }
 
 /// The operand paths of a rigid group's members after its first two, in
@@ -142,61 +189,26 @@ pub(super) fn exact_rigid_group_member_paths(
         let layout = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope)?;
         let typed_references = layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
         let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-        let search_start = usize::try_from(scope.paired_byte_offset())
-            .ok()?
-            .checked_add(11)?;
         let mut paths = Vec::new();
         for member in 2..layout.members {
             let locator_reference_at = scope_at
                 .checked_add(layout.first_reference)?
                 .checked_add(member.checked_mul(layout.stride)?)?;
-            let (locator_record_index, locator_reference_offset) =
-                local_record_reference(bytes, locator_reference_at, typed_references)?;
-            let mut candidate = None;
-            for locator_at in records
-                .offsets(locator_record_index)
-                .iter()
-                .copied()
-                .filter(|locator_at| *locator_at >= search_start)
-            {
-                let parsed = match exact_assembly_operand_path_envelope(
-                    bytes,
-                    scope,
-                    stream_types,
-                    locator_record_index,
-                    locator_reference_offset,
-                    locator_at,
-                    |_| Ok(()),
-                ) {
-                    Ok(parsed) => parsed,
-                    Err(error) => return Some(Err(error)),
-                };
-                if let Some(parsed) = parsed {
-                    if candidate.replace(parsed).is_some() {
-                        return None;
-                    }
-                }
-            }
-            paths.push(candidate?);
-        }
-        let mut spans = Vec::new();
-        for path in leading.iter().chain(&paths) {
-            let start = usize::try_from(path.link().locator_byte_offset).ok()?;
-            let end = next_indexed_record_offset(
+            match referenced_operand_path(
                 bytes,
-                usize::try_from(path.link().wrapper_byte_offset)
-                    .ok()?
-                    .checked_add(1)?,
-            )?;
-            if spans.iter().any(|(index, other_start, other_end)| {
-                *index == path.link().locator_record_index
-                    || (start < *other_end && *other_start < end)
-            }) {
-                return None;
+                records,
+                scope,
+                stream_types,
+                locator_reference_at,
+                typed_references,
+            )
+            .transpose()?
+            {
+                Ok(path) => paths.push(path),
+                Err(error) => return Some(Err(error)),
             }
-            spans.push((path.link().locator_record_index, start, end));
         }
-        Some(Ok(paths))
+        separate_envelopes(bytes, leading.iter().chain(&paths)).then_some(Ok(paths))
     })()
     .transpose()
 }
@@ -221,20 +233,14 @@ pub(super) fn exact_position_operand_path(
     {
         return Ok(None);
     }
-    let Some(start) = usize::try_from(scope.paired_byte_offset())
-        .ok()
-        .and_then(|at| at.checked_add(crate::layout::indexed_design_record_header::LEN))
-    else {
+    let Some(start) = envelope_search_start(scope) else {
         return Ok(None);
     };
-    let mut candidate = None;
-    for at in records
-        .offsets(target.value)
-        .iter()
-        .copied()
-        .filter(|at| *at >= start)
-    {
-        let path = match exact_assembly_operand_path_envelope(
+    unique_envelope(
+        records,
+        target.value,
+        start,
+        |at| match exact_assembly_operand_path_envelope(
             bytes,
             scope,
             types,
@@ -243,17 +249,11 @@ pub(super) fn exact_position_operand_path(
             at,
             |retained| ctx.retain_bytes(retained, "retain F3D Position locator path"),
         ) {
-            Ok(path) => path,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => None,
-        };
-        if let Some(path) = path.filter(DesignAssemblyOperandPath::admitted_by_type) {
-            if candidate.replace(path).is_some() {
-                return Ok(None);
-            }
-        }
-    }
-    Ok(candidate)
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+            Ok(path) => Ok(path.filter(DesignAssemblyOperandPath::admitted_by_type)),
+        },
+    )
 }
 
 pub(super) fn version_four_wide_prefix_loss(

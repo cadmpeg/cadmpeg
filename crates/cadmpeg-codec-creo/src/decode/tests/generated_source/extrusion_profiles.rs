@@ -89,7 +89,6 @@ fn extrusion_arc_pcurve_is_exact_in_both_directions() {
             &"circular pcurve fixture",
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
-        .expect("compute the circular pcurve")
         .expect("circular pcurve fixture");
         let first = cadmpeg_ir::eval::decode::pcurve_uv(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
@@ -273,7 +272,6 @@ fn circle_remains_a_closed_extrusion_profile() {
             &"extrusion cap fixture",
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
-        .expect("compute the extrusion cap pcurve")
         .expect("extrusion cap pcurve fixture");
         let first = cadmpeg_ir::eval::decode::pcurve_uv(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,

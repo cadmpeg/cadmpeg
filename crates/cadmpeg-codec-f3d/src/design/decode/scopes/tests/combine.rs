@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::scopes::combine::{exact_combine_operation, MiddleLists};
+use crate::design::decode::scopes::combine::{
+    exact_combine_operation, GuidTail, ListForm, MiddleLists,
+};
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::loss::F3dLossCode;
 use crate::records::feature::combine::{
@@ -10,6 +12,12 @@ use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
 use cadmpeg_ir::report::loss::LossNote;
+
+/// The list form of a type table that states neither base-type version.
+pub(super) const UNSTATED: ListForm = ListForm {
+    middle: MiddleLists::Unstated,
+    guid_tail: GuidTail::Three,
+};
 
 /// What a fixture's companion record stores after the Combine's GUID.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +68,11 @@ struct OperandListFixture {
     reference_form: FixtureReferenceForm,
     /// The list form that the type table states.
     stated_lists: MiddleLists,
+    guid_tail: GuidTail,
+    /// The operation-identity value of each tool; 306 by default.
+    tool_identities: Vec<u64>,
+    /// Browser nodes that the first tool selection names after its own.
+    further_tool_nodes: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -112,6 +125,9 @@ impl OperandListFixture {
             tool_bodies: FixtureToolBodies::default(),
             reference_form: FixtureReferenceForm::default(),
             stated_lists: MiddleLists::Unstated,
+            guid_tail: GuidTail::Three,
+            tool_identities: Vec::new(),
+            further_tool_nodes: Vec::new(),
         }
     }
 
@@ -267,7 +283,9 @@ impl OperandListFixture {
                 bytes.extend_from_slice(b"DcFeatureOperationIdFlag");
                 bytes.extend_from_slice(&23u32.to_le_bytes());
                 bytes.extend_from_slice(b"IntrinsicMetaTypeuint64");
-                bytes.extend_from_slice(&306u64.to_le_bytes());
+                let tool = self.tools.iter().position(|(tool, _)| tool == operation);
+                let identity = tool.and_then(|tool| self.tool_identities.get(tool));
+                bytes.extend_from_slice(&identity.unwrap_or(&306).to_le_bytes());
                 bytes.extend_from_slice(&1u32.to_le_bytes());
             }
             marked(&mut bytes, *selection);
@@ -285,7 +303,11 @@ impl OperandListFixture {
             bytes.extend_from_slice(&self.selection_word.to_le_bytes());
             marked_list(&mut bytes, &[selection + 50]);
             let node = self.body_node(*selection);
-            marked_list(&mut bytes, &vec![node; self.node_entries]);
+            let mut nodes = vec![node; self.node_entries];
+            if *operation == self.tools[0].0 {
+                nodes.extend(&self.further_tool_nodes);
+            }
+            marked_list(&mut bytes, &nodes);
             bytes.extend_from_slice(&9u32.to_le_bytes());
             indexed_header(&mut bytes, *b"258", *selection);
             if node != selection + 100 {
@@ -362,7 +384,11 @@ impl OperandListFixture {
             .iter()
             .map(|record| (u64::from(*record), (self.companion_type, 0)))
             .collect();
-        decode_combine_frame_with(&self.bytes(), &types, self.stated_lists)
+        let list_form = ListForm {
+            middle: self.stated_lists,
+            guid_tail: self.guid_tail,
+        };
+        decode_combine_frame_with(&self.bytes(), &types, list_form)
     }
 }
 
@@ -370,7 +396,7 @@ fn decode_combine_frame(bytes: &[u8]) -> Option<DesignCombineOperation> {
     decode_combine_frame_with(
         bytes,
         &crate::design::decode::meta::StreamTypes::default(),
-        MiddleLists::Unstated,
+        UNSTATED,
     )
     .0
 }
@@ -378,7 +404,7 @@ fn decode_combine_frame(bytes: &[u8]) -> Option<DesignCombineOperation> {
 fn decode_combine_frame_with(
     bytes: &[u8],
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-    middle_lists: MiddleLists,
+    list_form: ListForm,
 ) -> (Option<DesignCombineOperation>, Vec<LossNote>) {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     let class_tag = crate::records::references::DesignClassTag::try_from("412".to_owned()).unwrap();
@@ -397,7 +423,7 @@ fn decode_combine_frame_with(
         bytes,
         &records,
         &scope,
-        (stream_types, middle_lists),
+        (stream_types, list_form),
         &mut losses,
     )
     .unwrap();
@@ -517,7 +543,7 @@ fn operation_entry_codes(bytes: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossKind
     let (operation, losses) = decode_combine_frame_with(
         bytes,
         &crate::design::decode::meta::StreamTypes::default(),
-        MiddleLists::Unstated,
+        UNSTATED,
     );
     let operation = operation.expect("operand-list Combine");
     assert_eq!(operation.form, DesignCombineForm::OperandLists);
@@ -531,15 +557,18 @@ fn operation_entry_codes(bytes: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossKind
 }
 
 #[test]
-fn operand_list_prologue_reads_a_null_first_two_entry_form() {
-    let mut fixture = OperandListFixture::new(1, 0).two_tools();
-    fixture.optional_reference = false;
-    fixture.further_operation_entries = vec![Some(378)];
-    assert_eq!(operation_entry_codes(&fixture.bytes()), []);
+fn operand_list_prologue_reads_one_operation_entry_for_each_tool_operation() {
+    for (first_present, tool_identities) in [(false, [305, 306]), (true, [306, 305])] {
+        let mut fixture = OperandListFixture::new(1, 0).two_tools();
+        fixture.optional_reference = first_present;
+        fixture.further_operation_entries = vec![Some(378)];
+        fixture.tool_identities = tool_identities.to_vec();
+        assert_eq!(operation_entry_codes(&fixture.bytes()), []);
+    }
 }
 
 #[test]
-fn operand_list_prologue_reports_an_operation_entry_form_outside_the_stated_forms() {
+fn operand_list_prologue_reports_operation_entries_that_do_not_name_the_tool_operations() {
     let assumed = [F3dLossCode::FeatureCombineOperationEntriesAssumed.kind()];
     for (first_present, further) in [
         (true, vec![None]),
@@ -555,6 +584,7 @@ fn operand_list_prologue_reports_an_operation_entry_form_outside_the_stated_form
     let mut fixture = OperandListFixture::new(1, 0).two_tools();
     fixture.optional_reference = false;
     fixture.further_operation_entries = vec![Some(378)];
+    fixture.tool_identities = vec![305, 306];
     let mut bytes = fixture.bytes();
     let first_identity = 36;
     let identity = u64::from_le_bytes(
@@ -810,12 +840,13 @@ fn a_companion_that_does_not_select_every_tool_keeps_the_combine_with_a_loss() {
 
 #[test]
 fn operand_list_first_middle_list_is_empty_and_the_second_names_created_bodies() {
+    // The browser node of the tool names another creating scope.
     for omit_consumed in [false, true] {
         let mut fixture = OperandListFixture::new(0, 0);
         fixture.companions = vec![500];
         fixture.omit_consumed = omit_consumed;
         assert!(fixture.decode().is_some(), "{omit_consumed}");
-        fixture.middle_lists[0] = vec![91];
+        fixture.middle_lists[0] = vec![192];
         assert_eq!(fixture.decode(), None, "{omit_consumed}");
     }
     let created = OperandListFixture::new(0, 0).creating(vec![600]);
@@ -1178,6 +1209,91 @@ fn combine_lists_of_another_count_than_the_base_version_states_are_not_read() {
 }
 
 #[test]
+fn combine_lists_of_base_version_one_name_created_bodies_without_a_component_request() {
+    let mut fixture = OperandListFixture::new(0, 0).two_tools();
+    fixture.omit_consumed = true;
+    fixture.stated_lists = MiddleLists::Two;
+    fixture.property_block = true;
+    fixture.created_nodes = vec![600, 700];
+    fixture.middle_lists = [vec![600, 700], vec![192, 194]];
+    let (operation, losses) = fixture.decode_with_losses();
+    let operation = operation.expect("two-list Combine");
+    assert_eq!(operation.form, DesignCombineForm::OperandLists);
+    assert_eq!(operation.created_body_nodes, [600, 700]);
+    assert_eq!(operation.consumed_body_nodes, [192, 194]);
+    assert!(losses.is_empty(), "{losses:?}");
+
+    fixture.middle_lists[0] = vec![192, 700];
+    assert_refused_in_favor_of_the_standard_prologue(&fixture);
+}
+
+/// Check that a frame in the overlap is read in the standard prologue with
+/// the loss that names the assumption.
+fn assert_refused_in_favor_of_the_standard_prologue(fixture: &OperandListFixture) {
+    let (operation, losses) = fixture.decode_with_losses();
+    assert_eq!(
+        operation.map(|operation| operation.form),
+        Some(DesignCombineForm::Standard)
+    );
+    assert_eq!(
+        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        [F3dLossCode::FeatureCombinePrologueAssumed.kind()]
+    );
+}
+
+#[test]
+fn a_combine_can_create_more_bodies_than_its_reference_table_has_entries() {
+    let nodes = vec![600, 700, 800, 900, 1000];
+    let mut fixture = OperandListFixture::new(1, 1).creating(nodes.clone());
+    fixture.property_block = true;
+    let (operation, losses) = fixture.decode_with_losses();
+    let operation = operation.expect("operand-list Combine");
+    assert_eq!(operation.form, DesignCombineForm::OperandLists);
+    assert_eq!(
+        operation.operation,
+        crate::records::feature::combine::BooleanKind::Cut
+    );
+    assert_eq!(operation.created_body_nodes, nodes);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_tool_selection_that_names_two_bodies_consumes_both() {
+    let mut fixture = OperandListFixture::new(0, 0);
+    fixture.property_block = true;
+    fixture.further_tool_nodes = vec![194];
+    fixture.consumed = Some(vec![192, 194]);
+    let (operation, losses) = fixture.decode_with_losses();
+    let operation = operation.expect("operand-list Combine");
+    assert_eq!(operation.form, DesignCombineForm::OperandLists);
+    assert_eq!(operation.consumed_body_nodes, [192, 194]);
+    assert_eq!(operation.tools.first.body_node, None);
+    assert!(losses.is_empty(), "{losses:?}");
+
+    fixture.consumed = Some(vec![192]);
+    assert_refused_in_favor_of_the_standard_prologue(&fixture);
+}
+
+#[test]
+fn version_one_of_the_operation_base_type_stores_one_zero_byte_after_the_guid() {
+    for (stated, zeros) in [(GuidTail::One, 1), (GuidTail::Three, 3)] {
+        let mut fixture = OperandListFixture::new(1, 0);
+        fixture.property_block = true;
+        fixture.guid_tail = stated;
+        fixture.guid_tail_zeros = zeros;
+        let (operation, losses) = fixture.decode_with_losses();
+        assert_eq!(
+            operation.map(|operation| operation.form),
+            Some(DesignCombineForm::OperandLists)
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+
+        fixture.guid_tail_zeros = 4 - zeros;
+        assert_refused_in_favor_of_the_standard_prologue(&fixture);
+    }
+}
+
+#[test]
 fn the_combine_base_type_version_states_the_list_form() {
     const COMBINE: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7";
     const BASE: &str = "2EDC2536-D95B-4469-8ACA-DC07124D9C43";
@@ -1203,10 +1319,16 @@ fn the_combine_base_type_version_states_the_list_form() {
     let underived = row(COMBINE, None, 1);
     let bases = [1, 2, 3].map(|version| row(BASE, None, version));
     let of = |rows: &[(u32, &crate::records::entity_header::SegmentType)]| {
-        MiddleLists::of(&scope, &rows.iter().copied().collect())
+        ListForm::of(&scope, &rows.iter().copied().collect())
     };
-    assert_eq!(of(&[(412, &derived), (300, &bases[0])]), MiddleLists::Two);
-    assert_eq!(of(&[(412, &derived), (300, &bases[1])]), MiddleLists::Three);
+    assert_eq!(
+        of(&[(412, &derived), (300, &bases[0])]).middle,
+        MiddleLists::Two
+    );
+    assert_eq!(
+        of(&[(412, &derived), (300, &bases[1])]).middle,
+        MiddleLists::Three
+    );
     for rows in [
         vec![(412, &derived), (300, &bases[2])],
         vec![(412, &derived)],
@@ -1214,8 +1336,13 @@ fn the_combine_base_type_version_states_the_list_form() {
         vec![(413, &derived), (300, &bases[0])],
         vec![(412, &derived), (300, &bases[0]), (301, &bases[1])],
     ] {
-        assert_eq!(of(&rows), MiddleLists::Unstated);
+        assert_eq!(of(&rows), UNSTATED);
     }
+    let operation_bases =
+        [1, 4].map(|version| row("A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB", None, version));
+    let guid_tail = |base| of(&[(412, &derived), (300, &bases[0]), (301, base)]).guid_tail;
+    assert_eq!(guid_tail(&operation_bases[0]), GuidTail::One);
+    assert_eq!(guid_tail(&operation_bases[1]), GuidTail::Three);
 }
 
 #[test]
@@ -1278,7 +1405,7 @@ fn named_combine_tail_keeps_component_reference_separate_from_destination_node()
         &scope,
         (
             &crate::design::decode::meta::StreamTypes::default(),
-            MiddleLists::Unstated,
+            UNSTATED,
         ),
         &mut losses,
     )
