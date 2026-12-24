@@ -4188,21 +4188,29 @@ The BODY `body_type` byte is the body kind ([`parasolid.md`](parasolid.md)
 pointer, or an incomplete reciprocal closure selects no body relation for
 the affected graph.
 
-A cylindrical face spanning a complete angular period stores two loops. Each
-loop contains one coedge whose edge is closed and whose carrier is a circle
-coaxial with the cylinder. The stored topology omits the longitudinal seam.
+A cylindrical or conical face spanning a complete angular period stores two
+loops. Each loop contains one coedge whose edge is closed and whose carrier is
+a circle coaxial with the surface. The face lies to the left of each coedge,
+so the two coedges run in opposite directions around the axis. The stored
+topology omits the longitudinal seam.
 A circle's vertex that also bounds another edge, such as the point where the
 circle touches a tangent arc or a second ring, keeps its stored position. The
-seam is the axial line through that vertex, and it meets the other circle at
+seam is the generator through that vertex, and it meets the other circle at
 the point with the same radial direction. When neither circle has such a
 vertex, the seam endpoints are the two circle points
-`center - ref_direction * radius`, where `ref_direction` is the cylinder
+`center - ref_direction * radius`, where `ref_direction` is the surface
 carrier's reference direction, and each circle's vertex moves to its seam
-endpoint. When both circles have such a vertex and the two vertices are more
-than 1e-3 mm off one axial line, the face keeps its two loops and receives no
-seam. The neutral topology joins the seam endpoints with one line edge,
+endpoint. The neutral topology joins the seam endpoints with one line edge,
 inserts two oppositely oriented radial coedges for that edge, and combines the
 two circular coedges and two seam coedges into one loop.
+
+A face keeps its two loops and receives no seam in these cases:
+
+- Both circles have a vertex that keeps its position, and the two vertices are
+  more than 1e-3 mm off one generator.
+- The two coedges run in the same direction around the axis. Such loops bound
+  no band.
+- The two circles lie on different sides of the apex of a cone.
 
 Two such faces can share a circle, for example where one tube is split into
 coaxial faces. The vertex of that circle is then a vertex of the two faces,
@@ -4315,7 +4323,7 @@ An elliptical edge on a cylindrical face has a polar-harmonic pcurve. Its radial
 
 A coaxial circle on a circular cylinder or cone is a constant-axial-coordinate pcurve. A coaxial circle on a torus is a constant-minor-angle pcurve of the sheet it lies on. A coaxial circle on a sphere is a constant-latitude pcurve, its latitude the arcsine of the circle centre's axial offset divided by the sphere radius. The azimuth origin is the circle reference direction expressed in the surface frame; the azimuth parameter direction is positive when the circle and surface axes agree and negative when they oppose.
 
-A spherical pole-closing edge collapses to a pole. For a face of one loop of three circle coedges, it is added at `center + radius·axis` or `center - radius·axis`, whichever is an existing boundary vertex of the loop within the linear resolution, 1e-5 mm. When both poles are boundary vertices, it is added at the first. When several vertices of the loop are at that pole, the vertex with the least identity is the pole vertex. The pole-closing edge adds no point or vertex. A loop with no vertex on a pole has no pole-closing edge. A loop whose pole vertex is not the end of exactly one of its coedges also has no pole-closing edge. The spatial carrier of a pole-closing edge is the degenerate curve at the pole. The edge starts and ends at the pole vertex. Its coedge is forward and follows, in the loop, the coedge that arrives at the pole. Its pcurve is the line `v = π/2` at the pole `center + radius·axis`, or `v = -π/2` at the pole `center - radius·axis`. The line starts at `u = 0`, `u` increases along it, and its parameter range is `[0, 2π]`. A face of another shape with a corner on a pole gets no pole-closing edge. A stored fourth edge with no curve in a loop of three circles is a pole-closing edge whichever pole its vertex is stored at. It takes the degenerate curve at `center + radius·axis`, and its vertices move to that point.
+A spherical pole-closing edge collapses to a pole. For a face of one loop of three circle coedges, it is added at `center + radius·axis` or `center - radius·axis`, whichever is an existing boundary vertex of the loop within the linear resolution, 1e-5 mm. When both poles are boundary vertices, it is added at the first. When several vertices of the loop are at that pole, the vertex with the least identity is the pole vertex. The pole-closing edge adds no point or vertex. A loop with no vertex on a pole has no pole-closing edge. A loop whose pole vertex is not the end of exactly one of its coedges also has no pole-closing edge. The spatial carrier of a pole-closing edge is the degenerate curve at the pole. The edge starts and ends at the pole vertex. Its coedge is forward and follows, in the loop, the coedge that arrives at the pole. Its pcurve is the line `v = π/2` at the pole `center + radius·axis`, or `v = -π/2` at the pole `center - radius·axis`. The line starts at the azimuth of the meridian on which the loop arrives at the pole and ends at the azimuth of the meridian on which it leaves. The face lies to the left of the line, so on a face with the sense of its surface `u` decreases along the line at `v = π/2` and increases at `v = -π/2`; on a face with the opposite sense, `u` changes the other way. The parameter range is `[0, a]`, where `a` is the angle between the two azimuths in that direction. When the two azimuths are equal, `a` is `2π`. A face of another shape with a corner on a pole gets no pole-closing edge. A stored fourth edge with no curve in a loop of three circles is a pole-closing edge whichever pole its vertex is stored at. It takes the degenerate curve at `center + radius·axis`, and its vertices move to that point.
 
 A great circle through the poles of a sphere has a line pcurve in the circle's own parameter `t`. Its phase moves by whole turns so that its latitude at the middle of the edge's range lies within half a turn of the equator. When that latitude lies between the poles, the pcurve is `v = phase + t` at the circle's longitude. Beyond a pole it is `v = ±π - phase - t` at the opposite longitude, because the point `(u, v)` is the point `(u + π, π - v)` of the sphere's chart; its latitude then stays between the poles over the range. A great-circle interval that crosses a pole is split at each interior parameter `t = π/2 + k·π - phase`, for every integer `k`. The interval is the edge's range or, for an edge without one, the sweep from the circle angle of its start vertex to that of its end vertex, a whole turn for an edge closed on one vertex. Each piece uses the chart selected at its own midpoint, and a coedge that runs against its edge takes the pieces in reverse order with their ends exchanged. A pole parameter within the fit tolerance, divided by the sphere radius, of an interval end does not split the interval. An end at a pole has the azimuth of its line.
 
