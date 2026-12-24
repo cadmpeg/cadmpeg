@@ -1506,9 +1506,12 @@ fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTr
         .into_iter()
         .map(|(position, _)| position)
         .collect::<BTreeSet<_>>();
-    let written = |position: usize| match forced.contains(&position) {
-        true => Vec::new(),
-        false => needed(position),
+    let written = |position: usize| {
+        if forced.contains(&position) {
+            Vec::new()
+        } else {
+            needed(position)
+        }
     };
     let order = graph::dependency_order(candidates.len(), written, |position| position);
     (order, forced)

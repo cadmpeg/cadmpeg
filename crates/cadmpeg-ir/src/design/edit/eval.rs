@@ -722,9 +722,8 @@ fn binary_type<R>(op: Pair, left: Type, right: Type, right_node: &Node<R>) -> Re
             let equality = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
             match (left, right) {
                 (Type::Text, Type::Text | Type::Unknown)
-                | (Type::Unknown, Type::Text)
                 | (Type::Boolean, Type::Boolean | Type::Unknown)
-                | (Type::Unknown, Type::Boolean)
+                | (Type::Unknown, Type::Text | Type::Boolean)
                     if equality => {}
                 (Type::Text, _) | (_, Type::Text) => {
                     return Err("text compares only with text, by == and !=".into());

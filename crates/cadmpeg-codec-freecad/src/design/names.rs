@@ -10,11 +10,11 @@ use crate::native::{ObjectRecord, PropertyRecord};
 /// gives them.
 pub(crate) struct Names<'a> {
     /// Each object by its id.
-    objects: HashMap<&'a str, &'a ObjectRecord>,
+    by_id: HashMap<&'a str, &'a ObjectRecord>,
     /// Each object by its name.
-    names: HashMap<&'a str, &'a ObjectRecord>,
+    by_name: HashMap<&'a str, &'a ObjectRecord>,
     /// Each object by its label, where no other object has the label.
-    labels: HashMap<&'a str, Option<&'a ObjectRecord>>,
+    by_label: HashMap<&'a str, Option<&'a ObjectRecord>>,
     /// Each property by the id of its object and its name.
     properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
 }
@@ -32,14 +32,14 @@ pub(crate) struct Named<'a, 'p> {
 impl<'a> Names<'a> {
     pub(crate) fn new(objects: &'a [ObjectRecord], properties: &'a [PropertyRecord]) -> Self {
         let mut names = Self {
-            objects: HashMap::new(),
-            names: HashMap::new(),
-            labels: HashMap::new(),
+            by_id: HashMap::new(),
+            by_name: HashMap::new(),
+            by_label: HashMap::new(),
             properties: HashMap::new(),
         };
         for object in objects {
-            names.objects.insert(object.id().as_str(), object);
-            names.names.insert(object.name().as_str(), object);
+            names.by_id.insert(object.id().as_str(), object);
+            names.by_name.insert(object.name().as_str(), object);
         }
         for property in properties {
             let owner = property.owner.as_str();
@@ -47,9 +47,9 @@ impl<'a> Names<'a> {
                 .properties
                 .entry((owner, property.name.as_str()))
                 .or_insert(property);
-            if let (Some(label), Some(object)) = (property.label(), names.objects.get(owner)) {
+            if let (Some(label), Some(object)) = (property.label(), names.by_id.get(owner)) {
                 names
-                    .labels
+                    .by_label
                     .entry(label)
                     .and_modify(|found| *found = None)
                     .or_insert(Some(object));
@@ -59,11 +59,11 @@ impl<'a> Names<'a> {
     }
 
     pub(crate) fn object(&self, id: &str) -> Option<&'a ObjectRecord> {
-        self.objects.get(id).copied()
+        self.by_id.get(id).copied()
     }
 
     pub(crate) fn named(&self, name: &str) -> Option<&'a ObjectRecord> {
-        self.names.get(name).copied()
+        self.by_name.get(name).copied()
     }
 
     pub(crate) fn property(&self, object: &ObjectRecord, name: &str) -> Option<&'a PropertyRecord> {
@@ -88,7 +88,7 @@ impl<'a> Names<'a> {
         let (mut object, mut rest) = match components.split_first() {
             Some((first, rest)) if path.origin != Origin::Own && !rest.is_empty() => {
                 let named = self.named(first).filter(|_| path.origin != Origin::Label);
-                match named.or_else(|| self.labels.get(first.as_str()).copied().flatten()) {
+                match named.or_else(|| self.by_label.get(first.as_str()).copied().flatten()) {
                     Some(object) => (object, rest),
                     None => (own, components),
                 }

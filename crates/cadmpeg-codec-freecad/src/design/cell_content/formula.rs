@@ -377,7 +377,7 @@ impl<'a> Node<'a> {
                 let number = text.replace(',', ".").parse::<f64>().ok()?;
                 match unit {
                     None => Some((number, Quantity::REAL)),
-                    Some(unit) => (!unit.native).then(|| (number * unit.scale, unit.quantity)),
+                    Some(unit) => (!unit.native).then_some((number * unit.scale, unit.quantity)),
                 }
             }
             Node::Negate(operand) => operand
