@@ -28,6 +28,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod added_cylinders;
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
 pub(crate) mod edge_operand_history;

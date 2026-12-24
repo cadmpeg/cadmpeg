@@ -471,17 +471,10 @@ pub(super) fn validate_parameter_scopes(
             None => true,
             Some(construction) => {
                 let instances_link = construction.instances().is_none_or(|instances| {
-                    let active = [
-                        (construction.u_count(), construction.u_extent()),
-                        (construction.v_count(), construction.v_extent()),
-                    ]
-                    .into_iter()
-                    .filter(|(count, _)| *count > 1)
-                    .collect::<Vec<_>>();
-                    let [(count, extent)] = active.as_slice() else {
+                    let Some((count, extent)) = construction.single_run() else {
                         return false;
                     };
-                    let Ok(count) = usize::try_from(*count) else {
+                    let Ok(count) = usize::try_from(count) else {
                         return false;
                     };
                     let Some(reference_end) = count.checked_add(5) else {

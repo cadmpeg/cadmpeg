@@ -258,12 +258,12 @@ impl Bounds {
             || point.v > self.high.v
     }
 
-    fn entity(entity: &crate::design::sketches::SketchEntity, tolerance: f64) -> Option<Self> {
-        let (mut low, mut high, mut pad) = match &entity.geometry {
+    fn curve(geometry: &SketchGeometry, tolerance: f64) -> Option<Self> {
+        let (mut low, mut high, mut pad) = match geometry {
             SketchGeometry::Curve(PlanarCurve::Line { start, end }) => (
                 Point2::new(start.u.min(end.u), start.v.min(end.v)),
                 Point2::new(start.u.max(end.u), start.v.max(end.v)),
-                tolerance * (1.0 + (end.u - start.u).abs().max((end.v - start.v).abs())),
+                tolerance,
             ),
             SketchGeometry::Curve(
                 PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
@@ -6476,7 +6476,7 @@ fn point_on_profile_boundary_use(
     entity: &crate::design::sketches::SketchEntity,
     tolerance: f64,
 ) -> bool {
-    if !point_on_sketch_entity(point, entity, tolerance) {
+    if !point_on_sketch_curve(point, &entity.geometry, tolerance) {
         return false;
     }
     match &entity.geometry {
@@ -6686,7 +6686,7 @@ fn profile_layout(
             let members = profile
                 .iter()
                 .filter_map(|use_| work.entity_position(entities, &use_.entity))
-                .map(|i| (i, Bounds::entity(&entities[i], tolerance)))
+                .map(|i| (i, Bounds::curve(&entities[i].geometry, tolerance)))
                 .collect::<Vec<_>>();
             let bounds = members
                 .iter()
@@ -6743,7 +6743,7 @@ pub(super) fn region_containing_points(
             }
             for &(entity, bounds) in &profile.members {
                 if !bounds.is_some_and(|bounds| bounds.excludes(*point))
-                    && point_on_sketch_entity(*point, &entities[entity], tolerance)
+                    && point_on_sketch_curve(*point, &entities[entity].geometry, tolerance)
                 {
                     incident.insert(index);
                     break;
@@ -8614,77 +8614,74 @@ pub(super) fn project_to_sketch(sketch: &crate::design::sketches::Sketch, point:
     Point2::new(offset.dot(u_axis.get()), offset.dot(v_axis))
 }
 
-pub(super) fn point_on_sketch_entity(
+/// Whether `point` lies within `tolerance` of the bounded curve of `geometry`.
+/// A periodic spline, a conic other than a circle, and a text have no answer
+/// here and give `false`.
+pub(super) fn point_on_sketch_curve(
     point: Point2,
-    entity: &crate::design::sketches::SketchEntity,
+    geometry: &SketchGeometry,
     tolerance: f64,
 ) -> bool {
-    if let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry {
-        if curve.periodic()
-            || Bounds::entity(entity, tolerance).is_some_and(|bounds| bounds.excludes(point))
-        {
-            return false;
+    let SketchGeometry::Curve(curve) = geometry else {
+        return false;
+    };
+    match curve {
+        PlanarCurve::Point(position) => point_distance(point, position.get()) <= tolerance,
+        PlanarCurve::Line { start, end } => {
+            point_segment_distance(point, (start.get(), end.get())) <= tolerance
         }
-        let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
-        return cadmpeg_ir::eval::nurbs_pcurve_contains_point(
-            curve.degree(),
-            curve.knots(),
-            lanes.points(),
-            lanes.weights(),
-            point,
-            tolerance,
-        )
-        .unwrap_or(false);
-    }
-    (|| match &entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
-            let dx = end.u - start.u;
-            let dy = end.v - start.v;
-            let length_squared = dx * dx + dy * dy;
-            if length_squared == 0.0 {
-                return point_distance(point, start.get()) <= tolerance;
-            }
-            let t = ((point.u - start.u) * dx + (point.v - start.v) * dy) / length_squared;
-            if !(-tolerance..=1.0 + tolerance).contains(&t) {
-                return false;
-            }
-            point_distance(point, Point2::new(start.u + t * dx, start.v + t * dy)) <= tolerance
-        }
-        SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
+        PlanarCurve::Circle { center, radius } => {
             (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
         }
-        SketchGeometry::Curve(PlanarCurve::Arc {
+        PlanarCurve::Arc {
             center,
             radius,
-            start: start_angle,
-            end: end_angle,
-        }) => {
-            let radial_error = (point_distance(point, center.get()) - radius.get()).abs();
-            if radial_error > tolerance {
+            start,
+            end,
+        } => {
+            (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
+                && angle_in_sweep(
+                    (point.v - center.v).atan2(point.u - center.u),
+                    start.get(),
+                    end.get(),
+                    tolerance / radius.get(),
+                )
+        }
+        PlanarCurve::Nurbs(curve) => {
+            if curve.periodic()
+                || Bounds::curve(geometry, tolerance).is_some_and(|bounds| bounds.excludes(point))
+            {
                 return false;
             }
-            let angle = (point.v - center.v).atan2(point.u - center.u);
-            angle_in_sweep(
-                angle,
-                start_angle.get(),
-                end_angle.get(),
-                tolerance / radius.get(),
-            )
+            let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
+            cadmpeg_ir::eval::nurbs_pcurve_contains_point(
+                curve.degree(),
+                curve.knots(),
+                lanes.points(),
+                lanes.weights(),
+                point,
+                tolerance,
+            ) == Some(true)
         }
         _ => false,
-    })()
+    }
 }
 
+/// Whether `angle` lies in the sweep from `start` to `end`, or within
+/// `tolerance` of either end. An `end` below `start` is a clockwise sweep.
 pub(super) fn angle_in_sweep(angle: f64, start: f64, end: f64, tolerance: f64) -> bool {
-    let sweep = end - start;
-    if sweep.abs() >= std::f64::consts::TAU - tolerance {
+    use std::f64::consts::TAU;
+
+    let sweep = (end - start).abs();
+    if sweep >= TAU - tolerance {
         return true;
     }
-    if sweep >= 0.0 {
-        (angle - start).rem_euclid(std::f64::consts::TAU) <= sweep + tolerance
+    let from_start = if end >= start {
+        angle - start
     } else {
-        (start - angle).rem_euclid(std::f64::consts::TAU) <= -sweep + tolerance
-    }
+        start - angle
+    };
+    (from_start + tolerance).rem_euclid(TAU) <= sweep + 2.0 * tolerance
 }
 
 fn point_distance(a: Point2, b: Point2) -> f64 {

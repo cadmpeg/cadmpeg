@@ -169,89 +169,78 @@ fn offset_parent_witness(
     })
 }
 
-/// The `5662F619` recipe-selection record that an offset work plane's
-/// reference table names as its parent, when the plane holds a unique
-/// `refType` 2 placement in its checked solved form with a single
-/// `AlongDistance` value and a reference table of `[owner, path, lead]` (or
-/// `[owner, lead, path]`) without `ExtraOffset`, or `[owner, path, lead, extra]`
-/// with an `ExtraOffset` owner.
-fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
+/// The placement path that the ordered reference table of an offset work plane
+/// names. The table is `[owner, path, placement, extra]`, where `extra` owns an
+/// `ExtraOffset` parameter and is the record that a non-null placement
+/// `extraOffset` names. A plane that holds no `ExtraOffset` parameter and whose
+/// placement `extraOffset` is absent or null has the table
+/// `[owner, path, placement]` or `[owner, placement, path]`. In each table
+/// `owner` is the only value member of the placement.
+fn offset_table_path(source: &Source<'_>) -> Option<u32> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
         source.read.index.placements,
     )?;
-    if placement.fields.ref_type.value != OFFSET_REF_TYPE
-        || crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
-    {
-        return None;
-    }
     let [along] = placement.fields.values.members.as_slice() else {
         return None;
     };
-    let members = source
-        .scope
-        .reference_members()
-        .values()
-        .copied()
-        .collect::<Vec<u32>>();
-    let stream = design_stream(source).ok()?;
-    let is_recipe = |record: u32| {
-        sole_type(source, &stream, record)
-            .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
-    };
-    let (owner, path, lead) = match members.as_slice() {
-        [owner, path, lead, extra] => {
-            if !source
+    let extra_offset = placement
+        .fields
+        .extra_offset
+        .as_ref()
+        .filter(|named| !named.is_null());
+    let is_placement = |record: u32| u64::from(record) == placement.record_index;
+    let mut members = source.scope.reference_members().values().copied();
+    let table = (
+        members.next()?,
+        members.next()?,
+        members.next()?,
+        members.next(),
+        members.next(),
+    );
+    let (owner, path) = match table {
+        (owner, path, lead, Some(extra), None) => {
+            let owns = source
                 .held("ExtraOffset")
                 .iter()
-                .any(|parameter| source.is_owned_by(parameter, *extra))
-                || placement
-                    .fields
-                    .extra_offset
-                    .as_ref()
-                    .filter(|named| !named.is_null())
-                    .is_some_and(|named| named.local_target() != Some(u64::from(*extra)))
-            {
+                .any(|parameter| source.is_owned_by(parameter, extra));
+            let named = extra_offset
+                .is_none_or(|reference| reference.local_target() == Some(u64::from(extra)));
+            if !owns || !named || !is_placement(lead) {
                 return None;
             }
-            (*owner, *path, *lead)
+            (owner, path)
         }
-        [owner, second, third] => {
-            if !source.held("ExtraOffset").is_empty()
-                || placement
-                    .fields
-                    .extra_offset
-                    .as_ref()
-                    .is_some_and(|named| !named.is_null())
-            {
+        (owner, second, third, None, None) => {
+            if !source.held("ExtraOffset").is_empty() || extra_offset.is_some() {
                 return None;
             }
-            if is_recipe(*second) && u64::from(*third) == placement.record_index {
-                (*owner, *second, *third)
-            } else if is_recipe(*third) && u64::from(*second) == placement.record_index {
-                (*owner, *third, *second)
+            if is_placement(third) {
+                (owner, second)
+            } else if is_placement(second) {
+                (owner, third)
             } else {
                 return None;
             }
         }
         _ => return None,
     };
-    (along.local_target() == Some(u64::from(owner))
-        && u64::from(lead) == placement.record_index
-        && is_recipe(path))
-    .then_some(path)
+    (along.local_target() == Some(u64::from(owner))).then_some(path)
+}
+
+/// The `5662F619` recipe-selection record that the reference table of an offset
+/// work plane names as its placement path.
+fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
+    let path = offset_table_path(source)?;
+    let stream = design_stream(source).ok()?;
+    sole_type(source, &stream, path)
+        .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
+        .then_some(path)
 }
 
 fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<OrderedSelection> {
     use cadmpeg_ir::design::selection::PickTarget;
-    let ScalarDimension::Length(Dimension::Parameter(id)) = distance else {
-        return None;
-    };
-    let value = source
-        .held("AlongDistance")
-        .into_iter()
-        .find(|parameter| parameter.id == *id)
-        .and_then(evaluated)?;
+    let value = offset_value(source, distance)?;
     let witness = offset_parent_witness(&work_plane(source.scope)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
@@ -278,17 +267,12 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
 }
 
 /// The origin plane, earlier work plane, or planar sketch frame that the
-/// placement path of an offset work plane names: the plane's ordered reference
-/// table is its `AlongDistance` owner, the placement path, and the placement
-/// (or, without an `ExtraOffset` owner, the owner, the placement, and the
-/// path), optionally followed by an `ExtraOffset` owner that a non-null
-/// placement `extraOffset` names (when absent, the plane holds no `ExtraOffset`
-/// parameter and its placement `extraOffset` is absent or null); its one bound
-/// input selection is that path, either a persistent entity selection whose
-/// primary identity names an origin plane or an earlier work plane, or a
-/// `4BD53E5A` v0 sketch-profile selection whose owning planar sketch precedes
-/// the plane; and the solved frame of the work plane has that parent plane's
-/// normal, in direction within the angular tolerance, and its origin at
+/// placement path of an offset work plane names. The one bound input selection
+/// of the plane is that path (see [`offset_table_path`]): a persistent entity
+/// selection whose primary identity names an origin plane or an earlier work
+/// plane, or a `4BD53E5A` v0 sketch-profile selection whose owning planar sketch
+/// precedes the plane. The solved frame of the work plane has the normal of that
+/// parent plane, in direction within the angular tolerance, and its origin at
 /// `distance` along that normal from the parent's origin within the linear
 /// tolerance (for a sketch-profile parent, within linear tolerance along the
 /// normal). `None` otherwise.
@@ -312,63 +296,10 @@ fn offset_known_parent(
         return None;
     };
     let record = input_selection.record_index();
-    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
-        source.scope,
-        source.read.index.placements,
-    )?;
-    let [along] = placement.fields.values.members.as_slice() else {
-        return None;
-    };
-    let members = source
-        .scope
-        .reference_members()
-        .values()
-        .copied()
-        .collect::<Vec<u32>>();
-    let (owner, path, lead) = match members.as_slice() {
-        [owner, path, lead, extra] => {
-            if !source
-                .held("ExtraOffset")
-                .iter()
-                .any(|parameter| source.is_owned_by(parameter, *extra))
-                || placement
-                    .fields
-                    .extra_offset
-                    .as_ref()
-                    .filter(|named| !named.is_null())
-                    .is_some_and(|named| named.local_target() != Some(u64::from(*extra)))
-            {
-                return None;
-            }
-            (*owner, *path, *lead)
-        }
-        [owner, second, third] => {
-            if !source.held("ExtraOffset").is_empty()
-                || placement
-                    .fields
-                    .extra_offset
-                    .as_ref()
-                    .is_some_and(|named| !named.is_null())
-            {
-                return None;
-            }
-            if *second == record && u64::from(*third) == placement.record_index {
-                (*owner, *second, *third)
-            } else if *third == record && u64::from(*second) == placement.record_index {
-                (*owner, *third, *second)
-            } else {
-                return None;
-            }
-        }
-        _ => return None,
-    };
-    let stream = design_stream(source).ok()?;
-    if path != record
-        || along.local_target() != Some(u64::from(owner))
-        || u64::from(lead) != placement.record_index
-    {
+    if offset_table_path(source)? != record {
         return None;
     }
+    let stream = design_stream(source).ok()?;
     let frame = work_plane(source.scope)?;
     let origin = frame.origin.get();
     let tolerances = source.read.tolerances;

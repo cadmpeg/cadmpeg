@@ -7,7 +7,7 @@ use super::analytic_segment_intersections;
 use super::angle_strictly_inside_arc;
 use super::arrangement_region_containing_points;
 use super::closed_sketch_profiles;
-use super::point_on_sketch_entity;
+use super::point_on_sketch_curve;
 use super::region_containing_points;
 use super::sketch_arrangement_faces;
 use super::ProfileBoundary;
@@ -958,14 +958,14 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         )
         .unwrap(),
     );
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         Point2::new(0.0, 2.0),
-        &arc,
+        &arc.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
-    assert!(!point_on_sketch_entity(
+    assert!(!point_on_sketch_curve(
         Point2::new(-2.0, 0.0),
-        &arc,
+        &arc.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
     let clockwise_arc = entity(
@@ -1000,14 +1000,14 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         )
         .unwrap(),
     )));
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         Point2::new(3.0, 2.0),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
-    assert!(!point_on_sketch_entity(
+    assert!(!point_on_sketch_curve(
         Point2::new(2.0, 4.0),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs.geometry else {
@@ -1024,11 +1024,49 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         0.375,
     )
     .unwrap();
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         *interior.as_raw(),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_DISTANCE,
     ));
+}
+
+#[test]
+fn a_point_past_the_end_of_a_long_line_is_off_it_by_its_distance() {
+    let line = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(100.0, 0.0)).unwrap();
+    let on = |u| point_on_sketch_curve(Point2::new(u, 0.0), &line, EPS_CONTAINMENT_LINEAR);
+    for past in [0.5, 1.5, 50.0].map(|factor| factor * EPS_CONTAINMENT_LINEAR) {
+        let within = past <= EPS_CONTAINMENT_LINEAR;
+        assert_eq!(on(-past), within, "{past}");
+        assert_eq!(on(100.0 + past), within, "{past}");
+    }
+}
+
+#[test]
+fn both_ends_of_an_arc_take_the_same_tolerance() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let radius = 2.0;
+    let at = |angle: f64| Point2::new(radius * angle.cos(), radius * angle.sin());
+    for [start, end] in [[0.0, FRAC_PI_2], [FRAC_PI_2, 0.0], [-FRAC_PI_2, PI]] {
+        let arc = SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(radius).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(start).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(end).unwrap(),
+        )
+        .unwrap();
+        let outward = if end > start { 1.0 } else { -1.0 };
+        for (angle, outward) in [(start, -outward), (end, outward)] {
+            for (factor, within) in [(-50.0, true), (0.5, true), (1.5, false)] {
+                let beyond = outward * factor * EPS_CONTAINMENT_LINEAR / radius;
+                assert_eq!(
+                    point_on_sketch_curve(at(angle + beyond), &arc, EPS_CONTAINMENT_LINEAR),
+                    within,
+                    "[{start}, {end}] at {angle}, {factor}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1738,10 +1776,10 @@ fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
         )
     };
     let positive = curve(1.0e12);
-    let bounds = super::Bounds::entity(&positive, tolerance).unwrap();
+    let bounds = super::Bounds::curve(&positive.geometry, tolerance).unwrap();
     assert!(!bounds.excludes(Point2::new(1.0 + tolerance - 1.0e-12, 0.0)));
     assert!(bounds.excludes(Point2::new(1.0 + tolerance + 1.0e-12, 0.0)));
-    assert!(super::Bounds::entity(&curve(-1.0), tolerance).is_none());
+    assert!(super::Bounds::curve(&curve(-1.0).geometry, tolerance).is_none());
 }
 
 #[test]
