@@ -421,6 +421,17 @@ The connector that a resolved face offers follows its surface. A planar face off
 
 The operands of an Insert are two constraints in the list, not one: a coincident mate named `InsertMate` between two face records (`FF` of the inserted part, `BF` of the receiving part), and a concentric mate named `InsertAxis` between two face records with `LF` tails (the lateral face of the inserted part, the wall of the hole). The names are chosen by the author, so the decoder does not tell the two as an Insert.
 
+No attribute of known meaning states the freedom that the constraints leave to a part. The next table derives it from the constraints and the solved placements: the degrees of freedom of the second part, with the first part anchored (attribute 7 of its `DESIGNINCLUSION` is true). The decoder states the grounding of an anchored occurrence and the joints, and it states no freedom.
+
+| Files | Constraints | Freedom left |
+| --- | --- | --- |
+| `M01a`, `M03a`, `M03b`, `M05a` | one coincident or distance mate of two planes | 3: two shifts in the plane, a turn about its normal |
+| `M02a` | one concentric mate | 2: the shift along the axis, the turn about it |
+| `M02b` | a coincident and a concentric mate on one direction | 1: the turn about the axis |
+| `M04a`, `M04b` | one angle mate | 5 |
+
+The two constraints of `M02b` state 7 conditions, of which 5 are independent: both hold the direction of the pin. In `asm_two` and `asm_rotated`, which hold no constraint, the anchored `asm_box` has no freedom and each other part has 6. In `asm_repeat` and `asm_nested` no inclusion is anchored and no constraint holds a part.
+
 A distance of 7.5 mm (`M03a`) stores 0.75 and one of 20 mm (`M03b`) stores 2. An angle of 30 degrees (`M04a`) stores 0.523598775598299 and one of 60 degrees (`M04b`) stores 1.0471975511966.
 
 #### 5.2.2 Flexible subassemblies and nested members

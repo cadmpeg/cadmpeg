@@ -1204,6 +1204,51 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     );
 }
 
+/// The freedom that `mates` leave to the second of two boxes at one place,
+/// the first of which is anchored.
+fn freedom_under(mates: Vec<Mating>, what: &str) -> usize {
+    let mut fixed = Inc::new("a/asm_box", BOX_GUID);
+    fixed.anchored = true;
+    let mut synth = Synth::new(vec![fixed, Inc::new("a/asm_box", BOX_GUID)]);
+    synth.mates = mates;
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_valid(&result, what);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConstraintUnresolved),
+        0,
+        "{what}"
+    );
+    let freedom = super::freedom::remaining(result.ir());
+    assert_eq!(freedom["asm_box<1>"], 0, "{what}");
+    freedom["asm_box<2>"]
+}
+
+#[test]
+fn a_part_under_several_mates_keeps_what_no_mate_holds() {
+    use crate::assembly::DatumKind;
+    let on = |entity: &'static str, kind: DatumKind, direction: [f64; 3]| {
+        let datum = box_datum(kind, direction);
+        Mating::new(entity, (0, datum.as_str()), (1, datum.as_str()))
+    };
+    let plane = |direction| on("COINCIDENTMATEOPERATION", DatumKind::Plane, direction);
+    let axis = |direction| on("CONCENTRICMATEOPERATION", DatumKind::Axis, direction);
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    for (mates, freedom, what) in [
+        (vec![plane(z)], 3, "one plane"),
+        // The same mate stated twice holds no more than once.
+        (vec![plane(z), plane(z)], 3, "one plane twice"),
+        (vec![plane(z), plane(x)], 1, "two planes"),
+        (vec![plane(z), plane(x), plane(y)], 0, "three planes"),
+        (vec![axis(z)], 2, "one axis"),
+        (vec![axis(z), plane(z)], 1, "an insert"),
+        // A plane through the axis holds the turn about it and not the shift.
+        (vec![axis(z), plane(x)], 1, "an axis and a plane along it"),
+        (vec![axis(z), axis(x)], 0, "two axes"),
+    ] {
+        assert_eq!(freedom_under(mates, what), freedom, "{what}");
+    }
+}
+
 #[test]
 fn a_mate_logical_that_differs_from_its_class_is_reported_and_keeps_the_joint() {
     use crate::assembly::DatumKind;
