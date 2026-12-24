@@ -100,6 +100,7 @@ walk_fields! {
         Combine(f0),
         Split(f0),
         DeleteBodies(f0),
+        ReverseBodies(f0),
         Extract(f0),
         TransformBodies(f0),
         Flex(f0),

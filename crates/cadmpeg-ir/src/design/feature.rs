@@ -20,7 +20,7 @@ use super::ops::assembly::{
 };
 use super::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Extract, Flex, Graft, MoveFaces, Pattern, ReplaceFaces,
-    Split, TemplateInstance, TransformBodies,
+    ReverseBodies, Split, TemplateInstance, TransformBodies,
 };
 use super::ops::datum::Datum;
 use super::ops::dressup::{
@@ -248,6 +248,8 @@ pub enum FeatureOperation {
     Split(Box<Split>),
     /// A deletion of bodies (§6.5).
     DeleteBodies(Box<DeleteBodies>),
+    /// A reversal of surface bodies (§6.5).
+    ReverseBodies(Box<ReverseBodies>),
     /// An extraction (§6.5).
     Extract(Box<Extract>),
     /// A transformation of bodies (§6.5).
@@ -630,6 +632,8 @@ pub enum OperationFamily {
     Split,
     /// A deletion of bodies.
     DeleteBodies,
+    /// A reversal of surface bodies.
+    ReverseBodies,
     /// An extraction.
     Extract,
     /// A transformation of bodies.
@@ -756,6 +760,7 @@ macro_rules! built {
             | FeatureOperation::Combine(_)
             | FeatureOperation::Split(_)
             | FeatureOperation::DeleteBodies(_)
+            | FeatureOperation::ReverseBodies(_)
             | FeatureOperation::Extract(_)
             | FeatureOperation::TransformBodies(_)
             | FeatureOperation::Flex(_)
@@ -802,7 +807,7 @@ macro_rules! option_field {
         option_field!($operation, $field, [
             Datum, Extrude, Revolve, Sweep, HelicalSweep, Rib, Primitive, Loft, Fillet, Chamfer,
             Shell, Draft, Thicken, Offset, Hole, Thread, Emboss, Dome, Decal, Pattern,
-            TemplateInstance, Combine, Split, DeleteBodies, Extract, TransformBodies, Flex,
+            TemplateInstance, Combine, Split, DeleteBodies, ReverseBodies, Extract, TransformBodies, Flex,
             MoveFaces, DeleteFaces, ReplaceFaces, Graft, Patch, Knit, Unsew, UnsewFaces, Extend,
             ImplicitSweep, BoundaryFill, Curve, Form, SheetMetal, Mesh, Place, PlaceSet, Joint,
             RigidGroup, ComponentPattern, MirrorComponents,

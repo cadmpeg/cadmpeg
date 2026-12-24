@@ -8,9 +8,9 @@ use super::{ExpressionPlace, Visit, Walk};
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, Extract, Flex, FlexKind, Graft, Heal,
     InstanceChange, InstanceOverride, Kept, MoveFaces, NewComponent, Pattern, PatternInstances,
-    PatternMember, PatternSeeds, ReplaceFaces, ScaleFactors, Split, SplitMethod, SplitMode,
-    SplitTool, TemplateInput, TemplateInstance, TemplateParameter, TransformBodies, TransformMode,
-    TransformStep, Transformation,
+    PatternMember, PatternSeeds, ReplaceFaces, ReverseBodies, ScaleFactors, Split, SplitMethod,
+    SplitMode, SplitTool, TemplateInput, TemplateInstance, TemplateParameter, TransformBodies,
+    TransformMode, TransformStep, Transformation,
 };
 
 walk_fields! {
@@ -44,6 +44,7 @@ walk_fields! {
     enum PatternInstances { Implicit(f0), Members(f0) }
     enum PatternSeeds { Features { features, method: _ }, Faces(f0), Bodies { bodies, join: _ } }
     struct ReplaceFaces { faces, replacement, native_options, source_settings }
+    struct ReverseBodies { bodies, native_options, source_settings }
     enum ScaleFactors {
         PerAxis { factors => ["ScaleFactors::PerAxis.factors"], frame },
         Uniform(f0),
