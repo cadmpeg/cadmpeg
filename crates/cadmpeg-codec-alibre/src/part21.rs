@@ -166,6 +166,28 @@ impl Part21 {
         self.get(id).filter(|instance| instance.name == name)
     }
 
+    /// The instance numbers that a parameter refers to and that no instance
+    /// holds, each with the first instance that refers to it.
+    pub(crate) fn missing_references(&self) -> BTreeMap<u32, u32> {
+        let mut missing = BTreeMap::new();
+        for instance in self.instances.values() {
+            let parts = instance.parts.iter().map(|(_, args)| args.as_slice());
+            let mut open: Vec<&[Value]> = parts.chain([instance.args.as_slice()]).collect();
+            while let Some(values) = open.pop() {
+                for value in values {
+                    match value {
+                        Value::Ref(id) if !self.instances.contains_key(id) => {
+                            missing.entry(*id).or_insert(instance.id);
+                        }
+                        Value::List(items) | Value::Typed(_, items) => open.push(items),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        missing
+    }
+
     /// Whether the header names the Alibre schema.
     pub(crate) fn is_alibre(&self) -> bool {
         self.schemas.iter().any(|name| name == "ALIBRE_SCHEMA")
@@ -175,6 +197,8 @@ impl Part21 {
 struct Cursor<'a> {
     bytes: &'a [u8],
     at: usize,
+    /// The instance the cursor reads.
+    instance: Option<u32>,
     /// The parameters read since the last instance began.
     parameters: usize,
 }
@@ -188,21 +212,38 @@ impl<'a> Cursor<'a> {
         self.at += 1;
     }
 
-    fn skip_space(&mut self) {
+    /// A refusal of the stream that names the instance and the byte.
+    fn refuse(&self, what: impl std::fmt::Display) -> CodecError {
+        let at = self.at;
+        match self.instance {
+            Some(id) => CodecError::malformed(format_args!(
+                "STEP_DATA {what}, in instance #{id} at byte {at}"
+            )),
+            None => CodecError::malformed(format_args!("STEP_DATA {what}, at byte {at}")),
+        }
+    }
+
+    /// The refusal where `what` belongs: the stream ends here, or it holds
+    /// something else.
+    fn expected(&self, what: &str) -> CodecError {
+        if self.at >= self.bytes.len() {
+            self.refuse(format_args!("is cut off before {what}"))
+        } else {
+            self.refuse(format_args!("does not hold {what}"))
+        }
+    }
+
+    fn skip_space(&mut self) -> Result<(), CodecError> {
         loop {
             match self.peek() {
                 Some(byte) if byte.is_ascii_whitespace() => self.bump(),
                 Some(b'/') if self.bytes.get(self.at + 1) == Some(&b'*') => {
-                    self.at += 2;
-                    while self.at < self.bytes.len()
-                        && !(self.bytes[self.at] == b'*'
-                            && self.bytes.get(self.at + 1) == Some(&b'/'))
-                    {
-                        self.at += 1;
+                    match find_from(self.bytes, b"*/", self.at + 2) {
+                        Some(end) => self.at = end + 2,
+                        None => return Err(self.refuse("is cut off inside a comment")),
                     }
-                    self.at = (self.at + 2).min(self.bytes.len());
                 }
-                _ => break,
+                _ => return Ok(()),
             }
         }
     }
@@ -219,49 +260,38 @@ impl<'a> Cursor<'a> {
     }
 
     fn require(&mut self, byte: u8, what: &str) -> Result<(), CodecError> {
-        self.skip_space();
+        self.skip_space()?;
         if self.peek() == Some(byte) {
             self.bump();
             Ok(())
         } else {
-            Err(CodecError::malformed(format_args!(
-                "STEP_DATA expects {what} at byte {}",
-                self.at
-            )))
+            Err(self.expected(what))
         }
     }
 
+    /// The octets of a string after its opening quote, through the closing
+    /// one. A doubled quote is one quote.
     fn string(&mut self) -> Result<String, CodecError> {
-        let mut out = Vec::new();
+        let mut out: Vec<u8> = Vec::new();
         loop {
-            match self.peek() {
-                None => return Err(CodecError::malformed("STEP_DATA string is not closed")),
-                Some(b'\'') => {
-                    self.bump();
-                    if self.peek() == Some(b'\'') {
-                        if out.len() >= MAX_STRING_OCTETS {
-                            return Err(CodecError::malformed(
-                                "STEP_DATA escaped string exceeds MAX_STRING_OCTETS",
-                            ));
-                        }
-                        out.push(b'\'');
-                        self.bump();
-                    } else {
-                        break;
-                    }
-                }
-                Some(byte) => {
-                    if out.len() >= MAX_STRING_OCTETS {
-                        return Err(CodecError::malformed(format_args!(
-                            "STEP_DATA string exceeds {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
-                        )));
-                    }
-                    out.push(byte);
-                    self.bump();
-                }
+            let Some(quote) = find_from(self.bytes, b"'", self.at) else {
+                self.at = self.bytes.len();
+                return Err(self.refuse("is cut off inside a string"));
+            };
+            let doubled = self.bytes.get(quote + 1) == Some(&b'\'');
+            let end = if doubled { quote + 1 } else { quote };
+            let run = &self.bytes[self.at..end];
+            if run.len() > MAX_STRING_OCTETS - out.len() {
+                return Err(self.refuse(format_args!(
+                    "holds a string of more than {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
+                )));
+            }
+            out.extend_from_slice(run);
+            self.at = end + 1;
+            if !doubled {
+                return Ok(out.iter().map(|byte| char::from(*byte)).collect());
             }
         }
-        Ok(out.iter().map(|byte| char::from(*byte)).collect())
     }
 
     fn number(&mut self) -> Result<Value, CodecError> {
@@ -272,6 +302,10 @@ impl<'a> Cursor<'a> {
             self.at += 1;
         }
         let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("");
+        // A number at the end of the stream may lack digits.
+        if self.at >= self.bytes.len() {
+            return Err(self.refuse("is cut off inside a number"));
+        }
         if text
             .bytes()
             .all(|byte| byte.is_ascii_digit() || byte == b'-' || byte == b'+')
@@ -282,23 +316,26 @@ impl<'a> Cursor<'a> {
         }
         match text.parse::<f64>() {
             Ok(value) if value.is_finite() => Ok(Value::Real(value)),
-            _ => Err(CodecError::malformed(format_args!(
-                "STEP_DATA number is not valid at byte {start}"
-            ))),
+            _ => {
+                self.at = start;
+                Err(self.refuse("holds a number that does not read"))
+            }
         }
     }
 
     fn value(&mut self, depth: usize) -> Result<Value, CodecError> {
         if depth > MAX_DEPTH {
-            return Err(CodecError::malformed("STEP_DATA nests lists too deeply"));
+            return Err(self.refuse(format_args!(
+                "nests lists deeper than {MAX_DEPTH} levels (MAX_DEPTH)"
+            )));
         }
         self.parameters += 1;
         if self.parameters > MAX_INSTANCE_PARAMETERS {
-            return Err(CodecError::malformed(format_args!(
-                "STEP_DATA instance holds more than {MAX_INSTANCE_PARAMETERS} parameters (MAX_INSTANCE_PARAMETERS)"
+            return Err(self.refuse(format_args!(
+                "holds more than {MAX_INSTANCE_PARAMETERS} parameters (MAX_INSTANCE_PARAMETERS)"
             )));
         }
-        self.skip_space();
+        self.skip_space()?;
         match self.peek() {
             Some(b'$' | b'*') => {
                 self.bump();
@@ -317,9 +354,13 @@ impl<'a> Cursor<'a> {
             Some(b'#') => {
                 self.bump();
                 let word = self.word();
-                word.parse::<u32>().map(Value::Ref).map_err(|_| {
-                    CodecError::malformed("STEP_DATA reference is not an instance number")
-                })
+                // A number at the end of the stream may lack digits.
+                if self.at >= self.bytes.len() {
+                    return Err(self.refuse("is cut off inside a reference"));
+                }
+                word.parse::<u32>()
+                    .map(Value::Ref)
+                    .map_err(|_| self.refuse("holds a reference that is no instance number"))
             }
             Some(b'(') => {
                 self.bump();
@@ -331,10 +372,7 @@ impl<'a> Cursor<'a> {
                 self.require(b'(', "the arguments of a typed parameter")?;
                 Ok(Value::Typed(name, self.list(depth)?))
             }
-            _ => Err(CodecError::malformed(format_args!(
-                "STEP_DATA parameter is not valid at byte {}",
-                self.at
-            ))),
+            _ => Err(self.expected("a parameter")),
         }
     }
 
@@ -347,7 +385,7 @@ impl<'a> Cursor<'a> {
     ) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
         let mut parts = Vec::new();
         loop {
-            self.skip_space();
+            self.skip_space()?;
             match self.peek() {
                 Some(b')') => {
                     self.bump();
@@ -357,25 +395,18 @@ impl<'a> Cursor<'a> {
                     let name = self.word().to_owned();
                     self.require(b'(', "the arguments of a partial record")?;
                     if parts.len() >= MAX_INSTANCE_PARAMETERS {
-                        return Err(CodecError::malformed(
-                            "STEP_DATA complex instance exceeds MAX_INSTANCE_PARAMETERS partial records",
-                        ));
+                        return Err(self.refuse(format_args!(
+                            "holds more than {MAX_INSTANCE_PARAMETERS} partial records (MAX_INSTANCE_PARAMETERS)"
+                        )));
                     }
                     ctx.charge_entities(1, "admit STEP_DATA partial record")?;
                     parts.push((name, self.list(0)?));
                 }
-                _ => {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP_DATA complex instance is not closed at byte {}",
-                        self.at
-                    )))
-                }
+                _ => return Err(self.expected("the ')' of a complex instance")),
             }
         }
         if parts.is_empty() {
-            return Err(CodecError::malformed(
-                "STEP_DATA complex instance has no partial record",
-            ));
+            return Err(self.refuse("holds a complex instance with no partial record"));
         }
         Ok(parts)
     }
@@ -383,29 +414,46 @@ impl<'a> Cursor<'a> {
     /// The parameters after an opening parenthesis, through the closing one.
     fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
         let mut items = Vec::new();
-        self.skip_space();
+        self.skip_space()?;
         if self.peek() == Some(b')') {
             self.bump();
             return Ok(items);
         }
         loop {
             items.push(self.value(depth + 1)?);
-            self.skip_space();
+            self.skip_space()?;
             match self.peek() {
                 Some(b',') => self.bump(),
                 Some(b')') => {
                     self.bump();
                     return Ok(items);
                 }
-                _ => {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP_DATA list is not closed at byte {}",
-                        self.at
-                    )))
-                }
+                _ => return Err(self.expected("',' or ')' in a list")),
             }
         }
     }
+}
+
+/// The place of the `DATA;` that opens the data section: the first one
+/// outside a string and a comment, or the first one where the quotes of the
+/// header do not pair.
+fn data_section(bytes: &[u8]) -> Option<usize> {
+    const OPENS: &[u8] = b"DATA;";
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at) {
+        let rest = &bytes[at..];
+        let after = match byte {
+            b'\'' => find_from(bytes, b"'", at + 1).map(|end| end + 1),
+            b'/' if rest.starts_with(b"/*") => find_from(bytes, b"*/", at + 2).map(|end| end + 2),
+            _ if rest.starts_with(OPENS) => return Some(at),
+            _ => Some(at + 1),
+        };
+        let Some(after) = after else {
+            break;
+        };
+        at = after;
+    }
+    find_from(bytes, OPENS, 0)
 }
 
 fn header_schemas(header: &[u8]) -> Vec<String> {
@@ -415,6 +463,7 @@ fn header_schemas(header: &[u8]) -> Vec<String> {
     let mut cursor = Cursor {
         bytes: header,
         at,
+        instance: None,
         parameters: 0,
     };
     let mut names = Vec::new();
@@ -436,7 +485,7 @@ fn header_schemas(header: &[u8]) -> Vec<String> {
 
 /// Reads the schema names and the entity instances of a Part 21 stream.
 pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, CodecError> {
-    let data = find_from(bytes, b"DATA;", 0)
+    let data = data_section(bytes)
         .ok_or_else(|| CodecError::malformed("STEP_DATA has no DATA section"))?;
     let mut part = Part21 {
         schemas: header_schemas(&bytes[..data]),
@@ -445,19 +494,21 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
     let mut cursor = Cursor {
         bytes,
         at: data + b"DATA;".len(),
+        instance: None,
         parameters: 0,
     };
     loop {
-        cursor.skip_space();
+        cursor.skip_space()?;
         match cursor.peek() {
             Some(b'#') => {
                 cursor.bump();
                 let id = cursor
                     .word()
                     .parse::<u32>()
-                    .map_err(|_| CodecError::malformed("STEP_DATA instance has no number"))?;
+                    .map_err(|_| cursor.expected("the number of an instance"))?;
                 cursor.require(b'=', "'=' after an instance number")?;
-                cursor.skip_space();
+                cursor.instance = Some(id);
+                cursor.skip_space()?;
                 cursor.parameters = 0;
                 let (name, args, parts) = if cursor.peek() == Some(b'(') {
                     cursor.bump();
@@ -488,20 +539,21 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
                     )
                     .is_some()
                 {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP_DATA repeats instance #{id}"
-                    )));
+                    return Err(cursor.refuse("states the instance a second time"));
                 }
+                cursor.instance = None;
             }
             _ => break,
         }
     }
     // A stream cut at an instance boundary has no ENDSEC and is refused, not
     // taken for a complete section.
+    let end = cursor.at;
     if cursor.word() != "ENDSEC" {
-        return Err(CodecError::malformed(
-            "STEP_DATA ends without the ENDSEC of the DATA section",
-        ));
+        if cursor.at < bytes.len() {
+            cursor.at = end;
+        }
+        return Err(cursor.expected("an instance or the ENDSEC of the DATA section"));
     }
     cursor.require(b';', "';' after ENDSEC")?;
     Ok(part)
@@ -684,6 +736,201 @@ mod tests {
             );
             assert!(parse(ctx, over.as_bytes()).is_err());
         });
+    }
+
+    #[track_caller]
+    fn refusal(text: &str) -> String {
+        with_ctx(|ctx| parse(ctx, text.as_bytes()).unwrap_err().to_string())
+    }
+
+    /// A refusal names what is wrong, the instance, and the byte.
+    #[track_caller]
+    fn refuses(text: &str, what: &str) {
+        let message = refusal(text);
+        assert!(message.contains(what), "{message}");
+    }
+
+    #[test]
+    fn a_refusal_names_the_limit_the_instance_and_the_byte() {
+        let nested = |levels: usize| {
+            format!(
+                "DATA;#1=A();#7=B({}{});ENDSEC;",
+                "(".repeat(levels),
+                ")".repeat(levels)
+            )
+        };
+        with_ctx(|ctx| assert!(parse(ctx, nested(MAX_DEPTH).as_bytes()).is_ok()));
+        refuses(
+            &nested(MAX_DEPTH + 1),
+            "nests lists deeper than 16 levels (MAX_DEPTH), in instance #7 at byte ",
+        );
+        refuses(
+            &format!(
+                "DATA;#3=A({});ENDSEC;",
+                vec!["1"; MAX_INSTANCE_PARAMETERS + 1].join(",")
+            ),
+            "holds more than 65536 parameters (MAX_INSTANCE_PARAMETERS), in instance #3 at byte ",
+        );
+        refuses(
+            &format!("DATA;#4=A('{}');ENDSEC;", "x".repeat(MAX_STRING_OCTETS + 1)),
+            "holds a string of more than 32767 octets (MAX_STRING_OCTETS), in instance #4 at byte ",
+        );
+        refuses(
+            &format!(
+                "DATA;#5=({});ENDSEC;",
+                "A()".repeat(MAX_INSTANCE_PARAMETERS + 1)
+            ),
+            "holds more than 65536 partial records (MAX_INSTANCE_PARAMETERS), in instance #5 at byte ",
+        );
+        refuses(
+            "DATA;#6=A();#6=B();ENDSEC;",
+            "states the instance a second time, in instance #6 at byte 19",
+        );
+    }
+
+    /// Lists nest far deeper than the limit, and a list holds far more than
+    /// the limit: each is refused where the limit is passed.
+    #[test]
+    fn a_limit_stops_the_reader_where_it_is_passed() {
+        refuses(
+            &format!("DATA;#1=A({}", "(".repeat(1_000_000)),
+            "(MAX_DEPTH), in instance #1 at byte 26",
+        );
+        refuses(
+            &format!("DATA;#1=A({}", "T(".repeat(1_000_000)),
+            "(MAX_DEPTH), in instance #1 at byte ",
+        );
+        refuses(
+            &format!("DATA;#1=A({}", "1,".repeat(1_000_000)),
+            "(MAX_INSTANCE_PARAMETERS), in instance #1 at byte ",
+        );
+    }
+
+    #[test]
+    fn a_stream_that_is_cut_off_names_where() {
+        for (text, what) in [
+            ("DATA;", "is cut off before an instance or the ENDSEC"),
+            (
+                "DATA;#1=A();",
+                "is cut off before an instance or the ENDSEC",
+            ),
+            (
+                "DATA;#1=A();END",
+                "is cut off before an instance or the ENDSEC",
+            ),
+            ("DATA;#1=A();ENDSEC", "is cut off before ';' after ENDSEC"),
+            ("DATA;#", "is cut off before the number of an instance"),
+            ("DATA;#1", "is cut off before '=' after an instance number"),
+            (
+                "DATA;#1=",
+                "is cut off before the arguments of an instance, in instance #1",
+            ),
+            (
+                "DATA;#1=A(",
+                "is cut off before a parameter, in instance #1",
+            ),
+            ("DATA;#1=A(1", "is cut off inside a number, in instance #1"),
+            (
+                "DATA;#1=A(#1",
+                "is cut off inside a reference, in instance #1",
+            ),
+            (
+                "DATA;#1=A(#12 ",
+                "is cut off before ',' or ')' in a list, in instance #1",
+            ),
+            (
+                "DATA;#1=A('it''s",
+                "is cut off inside a string, in instance #1",
+            ),
+            (
+                "DATA;#1=A(.T",
+                "is cut off before the closing dot of an enumeration",
+            ),
+            (
+                "DATA;#1=A($)",
+                "is cut off before ';' after an instance, in instance #1",
+            ),
+            (
+                "DATA;#1=(A()",
+                "is cut off before the ')' of a complex instance",
+            ),
+            ("DATA;/* x *", "is cut off inside a comment"),
+        ] {
+            let message = refusal(text);
+            assert!(message.contains(what), "{text}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_stream_with_another_mark_names_what_belongs_there() {
+        for (text, what) in [
+            (
+                "DATA;#1=A();X;ENDSEC;",
+                "does not hold an instance or the ENDSEC",
+            ),
+            (
+                "DATA;#1=A(1 2);ENDSEC;",
+                "does not hold ',' or ')' in a list",
+            ),
+            ("DATA;#1=A(,);ENDSEC;", "does not hold a parameter"),
+            (
+                "DATA;#1=A(1-2);ENDSEC;",
+                "holds a number that does not read",
+            ),
+            (
+                "DATA;#1=A(#x);ENDSEC;",
+                "holds a reference that is no instance number",
+            ),
+            (
+                "DATA;#1=A(#4294967296);ENDSEC;",
+                "holds a reference that is no instance number",
+            ),
+        ] {
+            let message = refusal(text);
+            assert!(message.contains(what), "{text}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_comment_stands_between_any_two_tokens() {
+        let part = with_ctx(|ctx| {
+            parse(ctx, b"DATA;/**/#1=/* a */A(/***/1/* ; */,'/*');ENDSEC;").unwrap()
+        });
+        assert_eq!(
+            part.get(1).unwrap().args,
+            [Value::Int(1), Value::Str("/*".into())]
+        );
+    }
+
+    #[test]
+    fn the_data_section_opens_outside_strings_and_comments() {
+        for header in [
+            "FILE_NAME('DATA;#9=X();');",
+            "/* DATA; */",
+            "FILE_NAME('it''s DATA;');",
+            // The quotes of this header do not pair.
+            "FILE_NAME(it's);",
+        ] {
+            let text = format!("HEADER;{header}ENDSEC;DATA;#1=A();ENDSEC;");
+            let part = with_ctx(|ctx| parse(ctx, text.as_bytes()).unwrap());
+            assert_eq!(part.instances.len(), 1, "{header}");
+            assert!(part.of(1, "A").is_some(), "{header}");
+        }
+    }
+
+    #[test]
+    fn a_reference_to_no_instance_is_listed_once() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"DATA;#1=A(#2,(#8,T(#9)));#2=B(#9);#3=(C(#7) D(#1));ENDSEC;",
+            )
+            .unwrap()
+        });
+        assert_eq!(
+            part.missing_references(),
+            BTreeMap::from([(7, 3), (8, 1), (9, 1)])
+        );
     }
 
     #[test]
