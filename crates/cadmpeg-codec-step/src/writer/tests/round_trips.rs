@@ -196,6 +196,85 @@ fn curve_geometry_for_sheet_pcurve(
     })
 }
 
+#[test]
+fn a_trim_against_the_direction_of_its_basis_is_written_as_it_was_read() {
+    let source = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
+        .replace(
+            "#54=LINE('',#51,#53);",
+            "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);\n#71=LINE('',#51,#53);",
+        );
+    let decoded = decode_source(source.into_bytes());
+    let written = written_step(decoded.ir(), StepSchema::Ap214).0;
+    assert!(written.contains(",(1.),(0.),.F.,.PARAMETER.)"), "{written}");
+}
+
+/// The side of an offset follows the direction of the record of its basis, and
+/// ISO 10303-42 gives a `PARABOLA` record and a trim their own direction.
+#[test]
+fn an_offset_keeps_its_side_when_the_record_of_its_basis_runs_the_other_way(
+) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::{
+        OffsetPcurve, ParabolaPcurve, PcurveGeometry, TrimmedPcurve,
+    };
+    use cadmpeg_ir::math::Point2;
+
+    let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
+    let template = decode_source(bytes).into_parts().0;
+    let parabola = |y_axis| {
+        PcurveGeometry::Parabola(
+            ParabolaPcurve::try_new(Point2::new(2.0, 3.0), Point2::new(1.0, 0.0), y_axis, 1.5)
+                .unwrap(),
+        )
+    };
+    let (counterclockwise, clockwise) = (Point2::new(0.0, 1.0), Point2::new(0.0, -1.0));
+    let trimmed = |basis, same_sense| {
+        PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new([0.0, 3.0], same_sense, Box::new(basis)).unwrap(),
+        )
+    };
+    let point = |geometry: &PcurveGeometry, parameter: f64| {
+        pcurve_uv(EvaluationAdmission::Standard, geometry, parameter).unwrap()
+    };
+    // The parameter of the record is `t / (2 F)`, negated for a clockwise parabola.
+    for (basis, stated, parameter) in [
+        (parabola(counterclockwise), "0.25", 1.0 / 3.0),
+        (parabola(clockwise), "-0.25", -1.0 / 3.0),
+        (trimmed(parabola(counterclockwise), true), "0.25", 1.0 / 3.0),
+        (
+            trimmed(parabola(counterclockwise), false),
+            "-0.25",
+            1.0 / 3.0,
+        ),
+        (trimmed(parabola(clockwise), true), "0.25", -1.0 / 3.0),
+        (trimmed(parabola(clockwise), false), "-0.25", -1.0 / 3.0),
+    ] {
+        let offset = PcurveGeometry::Offset(OffsetPcurve::try_new(0.25, Box::new(basis)).unwrap());
+        let mut ir = template.clone();
+        align_sheet_edge_to_pcurve(&mut ir, &offset)?;
+        ir.geometry.pcurves[0].geometry = offset.clone();
+
+        let written = written_step(&ir, StepSchema::Ap214).0;
+        let record = written
+            .lines()
+            .find(|line| line.contains("OFFSET_CURVE_2D("))
+            .expect("the record of the offset");
+        assert!(record.contains(&format!(",{stated},.F.")), "{record}");
+        let decoded = decode_source(written.into_bytes());
+        let (expected, actual) = (
+            point(&offset, 1.0),
+            point(&decoded.ir().geometry.pcurves[0].geometry, parameter),
+        );
+        assert!(
+            (expected.u - actual.u).hypot(expected.v - actual.v) < 1.0e-12,
+            "{expected:?} is not {actual:?}"
+        );
+    }
+    Ok(())
+}
+
 fn align_sheet_edge_to_pcurve(
     ir: &mut CadIr,
     geometry: &PcurveGeometry,

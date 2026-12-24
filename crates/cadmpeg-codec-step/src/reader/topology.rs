@@ -47,6 +47,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
+use self::representation_bodies::RepresentationBodies;
 use super::claims::Claims;
 use super::geometry::surface_periodic_domains;
 use super::groups::NonemptyGroup;
@@ -57,6 +58,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(super) mod representation_bodies;
 pub(crate) mod roots;
 pub(super) mod tolerances;
 
@@ -207,115 +209,6 @@ fn settle_lost_members(
         exchange
             .lost()
             .drop_record_with(member, record(member), owner);
-    }
-}
-
-/// How the walk of the bodies of a representation comes to another one.
-#[derive(Clone, Copy)]
-pub(super) enum RepresentationLink {
-    /// A mapped item places the representation.
-    Mapped(u64),
-    /// A shape representation relationship names it.
-    Related(u64),
-}
-
-/// The bodies that a representation stands for.
-pub(super) struct ReachedBodies {
-    pub(super) bodies: BTreeSet<BodyId>,
-    /// The representations found to stand for the same bodies: those that
-    /// relationships in both directions join to the first one, which is one
-    /// of them.
-    same: Vec<u64>,
-}
-
-/// The bodies that the representation `root` stands for: those of its items,
-/// and those of each representation that its mapped items and its shape
-/// representation relationships lead to. The walk goes on at a representation
-/// only where `follows` accepts the link to it.
-pub(super) fn representation_bodies(
-    root: u64,
-    exchange: &Exchange,
-    topology: &TopologyData,
-    mut follows: impl FnMut(RepresentationLink) -> bool,
-) -> ReachedBodies {
-    let related = |id: u64| {
-        topology
-            .shape_representation_relationships
-            .get(&id)
-            .map_or(&[][..], Vec::as_slice)
-    };
-    let mut reached = ReachedBodies {
-        bodies: BTreeSet::new(),
-        same: Vec::new(),
-    };
-    let mut visited = BTreeSet::new();
-    let mut pending = vec![(root, true)];
-    while let Some((current, same)) = pending.pop() {
-        if !visited.insert(current) {
-            continue;
-        }
-        if same {
-            reached.same.push(current);
-        }
-        let mut take = |id: u64| {
-            let bodies = topology.body_by_root.get(&id);
-            for body in bodies.into_iter().flatten() {
-                if !reached.bodies.contains(body) {
-                    reached.bodies.insert(body.clone());
-                }
-            }
-            bodies.is_some()
-        };
-        take(current);
-        let items = exchange
-            .records()
-            .get(current)
-            .and_then(representation_item_values)
-            .unwrap_or_default();
-        for item in items.iter().filter_map(ValueExt::reference) {
-            if take(item) {
-                continue;
-            }
-            let mapped = exchange
-                .records()
-                .get(item)
-                .and_then(|record| mapped_representation(record, exchange));
-            if let Some(mapped) = mapped {
-                if follows(RepresentationLink::Mapped(mapped)) {
-                    pending.push((mapped, false));
-                }
-            }
-        }
-        for &next in related(current) {
-            if follows(RepresentationLink::Related(next)) {
-                let back = related(next).binary_search(&current).is_ok();
-                pending.push((next, same && back));
-            }
-        }
-    }
-    reached
-}
-
-/// The bodies of each representation asked for, over every link.
-#[derive(Default)]
-pub(super) struct RepresentationBodies(BTreeMap<u64, Rc<[BodyId]>>);
-
-impl RepresentationBodies {
-    pub(super) fn of(
-        &mut self,
-        representation: u64,
-        exchange: &Exchange,
-        topology: &TopologyData,
-    ) -> Rc<[BodyId]> {
-        if let Some(bodies) = self.0.get(&representation) {
-            return Rc::clone(bodies);
-        }
-        let reached = representation_bodies(representation, exchange, topology, |_| true);
-        let bodies = reached.bodies.into_iter().collect::<Rc<[BodyId]>>();
-        for same in reached.same {
-            self.0.insert(same, Rc::clone(&bodies));
-        }
-        bodies
     }
 }
 
@@ -1066,7 +959,7 @@ pub(super) fn decode(
         {
             continue;
         }
-        if !represented.of(id, exchange, &result).is_empty() {
+        if !represented.of(id, exchange, &result, ctx)?.is_empty() {
             result.claims.insert(id);
         }
     }

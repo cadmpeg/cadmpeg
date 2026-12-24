@@ -251,6 +251,115 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         Ok(Some(token))
     }
 
+    /// The end of the statement that starts at `start`, for a reader that leaves
+    /// the statement out: after its semicolon, or before the next instance or
+    /// the `ENDSEC` when it has none. The end of the input ends it too.
+    ///
+    /// # Errors
+    ///
+    /// A literal or comment that is not closed supplies no boundary.
+    pub fn statement_end(&self, start: usize) -> Result<usize, LexError> {
+        let input = self.input;
+        let mut at = start;
+        while let Some(&byte) = input.get(at) {
+            if at > start && matches!(byte, b'#' | b'@') {
+                let mut next = at + 1;
+                let mut digits = false;
+                while let Some(&byte) = input.get(next) {
+                    if !byte.is_ascii_digit() && !byte.is_ascii_control() {
+                        break;
+                    }
+                    digits |= byte.is_ascii_digit();
+                    next += 1;
+                }
+                while input
+                    .get(next)
+                    .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
+                {
+                    next += 1;
+                }
+                if digits && input.get(next) == Some(&b'=') {
+                    return Ok(at);
+                }
+            }
+            if at > start
+                && byte.eq_ignore_ascii_case(&b'E')
+                && input[..at]
+                    .iter()
+                    .rev()
+                    .find(|byte| !byte.is_ascii_control())
+                    .is_some_and(|byte| {
+                        !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'!' | b'-')
+                    })
+            {
+                if let Some(mut end) = match_ignoring_controls(input, at, b"ENDSEC") {
+                    while input.get(end).is_some_and(u8::is_ascii_control) {
+                        end += 1;
+                    }
+                    if input
+                        .get(end)
+                        .is_some_and(|byte| matches!(byte, b' ' | b';'))
+                    {
+                        return Ok(at);
+                    }
+                }
+            }
+            if byte == b';' {
+                return Ok(at + 1);
+            }
+            let close = match input.get(at..at + 2) {
+                Some(b"/*") => Some(b"*/"),
+                Some(b"!*") if self.is_draft() => Some(b"*!"),
+                _ => None,
+            };
+            if let Some(close) = close {
+                at += 2;
+                while input.get(at..at + 2) != Some(close) {
+                    if at >= input.len() {
+                        return Err(Self::error(
+                            start,
+                            "statement recovery cannot establish a boundary: unterminated comment",
+                        ));
+                    }
+                    at += 1;
+                }
+                at += 2;
+                continue;
+            }
+            let delimiter = match byte {
+                b'\'' | b'"' => Some(byte),
+                b'<' => Some(b'>'),
+                _ => None,
+            };
+            if let Some(delimiter) = delimiter {
+                at += 1;
+                loop {
+                    let Some(&byte) = input.get(at) else {
+                        return Err(Self::error(
+                            start,
+                            "statement recovery cannot establish a boundary: unterminated literal",
+                        ));
+                    };
+                    if byte == delimiter {
+                        if delimiter == b'\'' {
+                            if let Some(end) = match_exact_ignoring_controls(input, at, b"''") {
+                                at = end;
+                                continue;
+                            }
+                        }
+                        at += 1;
+                        break;
+                    }
+                    at += 1;
+                }
+            } else {
+                at += 1;
+            }
+        }
+        // EOF is a known boundary for an incomplete record without an open literal.
+        Ok(at)
+    }
+
     fn skip_signature_payload(&mut self) -> Result<(), LexError> {
         let start = self.at;
         let name_len = b"ENDSEC".len();
@@ -997,13 +1106,13 @@ impl HexDigit {
 }
 
 /// The end of `expected` at `at`, with control bytes skipped.
-pub fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
+fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
 
 /// The end of `expected` at `at` in either ASCII case, with control bytes
 /// skipped.
-pub fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
+fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq_ignore_ascii_case)
 }
 

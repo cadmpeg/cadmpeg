@@ -541,8 +541,12 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
         }
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let basis = trimmed_pcurve.basis();
-            let ([start, end], reversed) =
+            let (mut trims, reversed) =
                 written_range(basis, trimmed_pcurve.parameter_range().endpoints());
+            if !trimmed_pcurve.same_sense() {
+                trims.reverse();
+            }
+            let [start, end] = trims;
             let same_sense = trimmed_pcurve.same_sense() != reversed;
             let basis = pcurve(e, basis)?;
             let sense = if same_sense { ".T." } else { ".F." };
@@ -559,14 +563,19 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
             })
         }
         PcurveGeometry::Offset(offset_pcurve) => {
-            let distance = offset_pcurve.distance();
+            let distance = offset_pcurve.distance().get();
             let basis = offset_pcurve.basis();
+            let distance = if pcurve_record_runs_back(basis) {
+                -distance
+            } else {
+                distance
+            };
             let basis = pcurve(e, basis)?;
             e.emit_entity("OFFSET_CURVE_2D", |out| {
                 out.push_str("'',");
                 push_ref(out, basis);
                 out.push(',');
-                Emitter::push_real(out, distance.get());
+                Emitter::push_real(out, distance);
                 out.push_str(",.F.");
             })
         }
@@ -589,6 +598,19 @@ fn written_range(geometry: &PcurveGeometry, range: [f64; 2]) -> ([f64; 2], bool)
         PcurveGeometry::Offset(offset) => written_range(offset.basis(), range),
         PcurveGeometry::Transformed(placed) => written_range(placed.basis(), range),
         _ => (range, false),
+    }
+}
+
+/// Whether the STEP record of `geometry` runs against increasing parameters of
+/// `geometry`. The side of an `OFFSET_CURVE_2D` follows the direction of the
+/// record of its basis.
+pub(crate) fn pcurve_record_runs_back(geometry: &PcurveGeometry) -> bool {
+    match geometry {
+        PcurveGeometry::Trimmed(trimmed) => !trimmed.same_sense(),
+        PcurveGeometry::Offset(offset) => pcurve_record_runs_back(offset.basis()),
+        PcurveGeometry::Transformed(placed) => pcurve_record_runs_back(placed.basis()),
+        PcurveGeometry::Parabola(_) => written_range(geometry, [0.0; 2]).1,
+        _ => false,
     }
 }
 

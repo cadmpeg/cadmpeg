@@ -167,7 +167,7 @@ fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
         matches!(&pcurve.geometry, cadmpeg_ir::geometry::pcurve::PcurveGeometry::Trimmed(trimmed_pcurve)
         if {
             let [start, end] = &trimmed_pcurve.parameter_range().endpoints();
-            *start == 0.0 && *end == 1.0
+            *start == 0.0 && *end == 1.0 && !trimmed_pcurve.same_sense()
         })
     );
     assert_valid(decoded.ir());

@@ -92,7 +92,7 @@ pub(super) fn decode(
         typed.insert(id);
     }
     let body_container_items = declared_items.clone();
-    let mut represented = super::topology::RepresentationBodies::default();
+    let mut represented = super::topology::representation_bodies::RepresentationBodies::default();
     let product_representations = product_linked_representations(exchange);
     let product_representation_items =
         product_representation_items(exchange, &product_representations);
@@ -103,7 +103,7 @@ pub(super) fn decode(
         let Some(items) = representation_items(record) else {
             continue;
         };
-        let bodies = represented.of(id, exchange, topology);
+        let bodies = represented.of(id, exchange, topology, ctx)?;
         let product_linked = product_representations.contains(&id)
             || items
                 .iter()
