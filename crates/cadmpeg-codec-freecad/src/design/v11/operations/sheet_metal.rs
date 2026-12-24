@@ -28,7 +28,8 @@ use crate::design::v11::sketches::StoredSketch;
 use self::shown::{Fold, Sheet, Wall, WallPlace};
 use super::{
     pick, picked, Anchor, Angle, FeatureOperation, FrameValue, FreecadLossCode, Length, Limit,
-    LossNote, Members, PickTarget, Picks, Selection, Span, Stating, SymmetricMeasure, Transform,
+    LossNote, Members, NativeOption, PickTarget, Picks, Selection, Span, Stating, SymmetricMeasure,
+    Transform,
 };
 
 /// The distance in millimetres below which two ends of profile curves are one

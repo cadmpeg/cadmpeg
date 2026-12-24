@@ -354,6 +354,8 @@ pub(super) fn unfold(
         anchor: Anchor::Input,
         context,
         named_only: Cell::new(false),
+        assumed_pull: Cell::new(false),
+        unread_line: Cell::new(false),
     };
     Some(bend_wall::unfold(
         wall,
