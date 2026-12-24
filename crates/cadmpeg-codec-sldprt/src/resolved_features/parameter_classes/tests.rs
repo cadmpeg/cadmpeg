@@ -735,6 +735,52 @@ fn a_token_every_assignment_gives_one_class_has_that_class() {
     assert_eq!(stated[4], ("A2".into(), None));
 }
 
+/// A lane whose value-only scalars declare the scaler and the angle class and
+/// then name them with the tokens 402 and 404, each behind a class token and
+/// the word `word`.
+fn feature_dimension_lane(word: u32) -> FeatureInputLane {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moScalerParameter_c")
+        .padded("D2", 0.37, 7)
+        .declare("moAngleParameter_c")
+        .padded("D4", 1.1, 8);
+    for (token, name, value, object) in [(402, "D6", 0.62, 9), (404, "D5", 2.3, 10)] {
+        stream.token(400);
+        stream.0.extend_from_slice(&word.to_le_bytes());
+        stream.token(token).padded(name, value, object);
+    }
+    stream.closing_count();
+    stream.lane()
+}
+
+#[test]
+fn a_feature_dimension_token_takes_its_declared_class() {
+    for word in [1, 2] {
+        let stated = stated_by_name(&feature_dimension_lane(word));
+        assert_eq!(
+            stated[2..4],
+            [
+                ("D6".into(), Some(StatedParameter::Scaler(0.62))),
+                ("D5".into(), Some(StatedParameter::Angle(2.3))),
+            ],
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn a_value_only_scalar_behind_another_word_names_no_token() {
+    for word in [0, 3] {
+        let stated = stated_by_name(&feature_dimension_lane(word));
+        assert_eq!(
+            stated[2..4],
+            [("D6".into(), None), ("D5".into(), None)],
+            "{word}"
+        );
+    }
+}
+
 #[test]
 fn a_parameter_class_declared_twice_names_no_token() {
     let mut stream = Stream::compound();
