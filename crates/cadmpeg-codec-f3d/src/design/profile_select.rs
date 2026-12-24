@@ -728,9 +728,6 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut historical_face_sketch_info: Option<(String, String)> = None;
         let mut historical_face_offset_info: Option<f64> = None;
         let mut curved_face_note: Option<cadmpeg_ir::report::loss::LossNote> = None;
-        // A same-sketch profile group whose bind-time loss was deferred stays
-        // unresolved unless its regions compose below.
-        let mut unresolved_profile_group = false;
         // Whether the profile holds the curves that replace the absent ones.
         let mut absent_curves_read = false;
         let mut planar_source = None;
@@ -741,7 +738,9 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
-                unresolved_profile_group = scope
+                // A same-sketch profile group stays unresolved unless its regions
+                // compose below.
+                let unresolved_profile_group = scope
                     .extrude_native_profiles()
                     .is_some_and(composable_sketch_profiles);
                 let scoped_histories =
@@ -1194,7 +1193,6 @@ fn bind_one_extrude_profile_selection_indexed(
                     )? {
                         *profile = merged;
                         scoped_resolution.profile_work.note_composed_profile_group();
-                        unresolved_profile_group = false;
                         break 'feature_edit;
                     } else if native_group_id.is_none()
                         && (scope.extrude_native_profiles().is_some()
@@ -1846,9 +1844,6 @@ fn bind_one_extrude_profile_selection_indexed(
                 to_distance_info =
                     historical_extrude_to_distance(sketch, 0.0, scoped_histories, state, previous);
             }
-        }
-        if unresolved_profile_group {
-            resolution.profile_work.note_unresolved_profile_group();
         }
         if let Some(dist) = to_distance_info {
             properties

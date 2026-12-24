@@ -5157,11 +5157,16 @@ A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` sourc
 
 An `Extrude` whose profile is a native pick outside a `Sketch` records the same loss when no other loss of its profile names the cause:
 
-- The recipes of members of its profile group store names that no face of the preceding state carries.
-- The recipes of members of its profile group name faces of the preceding state and select no one face.
-- The selection of a member of its profile group is not read.
+- The recipes of members of its profile group store names, and no preceding face with such a name is found.
+- The recipes of members of its profile group name preceding faces and select no one face.
+- The members of its profile group select faces that form no one profile.
+- The members of its profile group select `Sketch` curves or other entities that form no profile.
+- No profile is read from the selection of a member of its profile group.
 - The regions of several operands of one `Sketch` do not resolve to one selection.
+- The selection of its operand in a placed `Sketch` gives no profile.
 - The `Sketch` of its operand has no placement.
+
+The other losses of such a profile are `feature.extrude-profile-sketch-absent`, `feature.extrude-profile-group-native`, `feature.extrude-profile-face-set-disputed`, `feature.extrude-profile-face-search-capped`, `feature.extrude-profile-face-curved`, and `feature.extrude-sketch-text-skipped`. Each names the feature.
 
 ### 3.2 Materials
 
