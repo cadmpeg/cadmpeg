@@ -40,16 +40,29 @@ pub(crate) struct LimitPlace {
     pub(crate) place: DesignOccurrencePlace,
 }
 
-/// The two components of a termination group that selects a face of another
-/// component than the one that the Extrude works in.
+/// The two places of a termination group that selects a face in another
+/// occurrence than the one that the Extrude works in.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
     pub(crate) target: LimitPlace,
 }
 
-/// The components of each termination group with one member whose two locators
-/// name different components and whose member names the second one, by group.
+impl LimitPlaces {
+    /// Whether both places are occurrences of one component.
+    pub(crate) fn same_component(&self) -> bool {
+        same(&self.own.context, &self.target.context)
+    }
+
+    /// Whether the places are two components, or two occurrences of one.
+    fn apart(&self) -> bool {
+        !self.same_component() || !self.own.place.is_same_occurrence(&self.target.place)
+    }
+}
+
+/// The places of each termination group with one member whose two locators name
+/// different occurrences and whose member names the component of the second one,
+/// by group.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     groups: &[DesignConstructionOperandGroup],
@@ -82,8 +95,9 @@ pub(crate) fn read(
         let Some(((own, target), context)) = read else {
             continue;
         };
-        if same(&context, &target.context) && !same(&own.context, &target.context) {
-            places.insert(group.id.clone(), LimitPlaces { own, target });
+        let found = LimitPlaces { own, target };
+        if same(&context, &found.target.context) && found.apart() {
+            places.insert(group.id.clone(), found);
         }
     }
     Ok(places)

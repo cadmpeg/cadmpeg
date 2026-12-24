@@ -20,6 +20,9 @@ const MIN_RECORD_LEN: usize = 24;
 /// The largest name field a record stores, in bytes.
 // resource-cap: MAX_NAME_BYTES = 1
 const MAX_NAME_BYTES: usize = 512;
+/// The largest UTF-16LE string value field a record stores, in bytes.
+// resource-cap: MAX_STRING_BYTES = 1
+const MAX_STRING_BYTES: usize = 4096;
 
 /// The record naming the document length unit.
 const LENGTH_PROPERTY: &str = "DefaultDistancePrimary";
@@ -29,12 +32,14 @@ const ANGLE_PROPERTY: &str = "DefaultAnglePrimary";
 const UNITS_SET_INDEX: u32 = 2;
 
 /// One property value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     /// Types 1, 2 and 6: a little-endian `u32`.
     Word(u32),
     /// Type 4: a little-endian IEEE 754 binary64.
     Real(f64),
+    /// Type 5: a length-prefixed, NUL-padded UTF-16LE string.
+    Text(String),
 }
 
 /// One named property record.
@@ -58,7 +63,7 @@ impl PropertySet {
             .find(|property| property.name == name)
             .and_then(|property| match property.value {
                 Value::Word(word) => Some(word),
-                Value::Real(_) => None,
+                Value::Real(_) | Value::Text(_) => None,
             })
     }
 }
@@ -118,26 +123,58 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
         return None;
     }
     let start = at.checked_add(4)?;
-    let raw = bytes.get(start..start.checked_add(length)?)?;
-    let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
-    if raw[units * 2..].iter().any(|byte| *byte != 0) {
-        return None;
-    }
-    let name = ctx
-        .utf16le_text(raw, units, false, "Solid Edge property name")
-        .ok()?;
-    if name.is_empty() || name.chars().any(char::is_control) {
-        return None;
-    }
+    let name = nul_padded_utf16(ctx, bytes, start, length, false, "Solid Edge property name")?;
     let fields = start + length;
     let kind = View::u32_le_at(bytes, fields + 8)?;
     let value_at = fields + 12;
     let (value, width) = match kind {
         1 | 2 | 6 => (Value::Word(View::u32_le_at(bytes, value_at)?), 4),
         4 => (Value::Real(View::f64_le_at(bytes, value_at)?), 8),
+        5 => {
+            let text_bytes = usize::try_from(View::u32_le_at(bytes, value_at)?).ok()?;
+            let text_at = value_at.checked_add(4)?;
+            let (text, width) = if text_bytes == 0 {
+                (String::new(), 4)
+            } else {
+                if text_bytes > MAX_STRING_BYTES || text_bytes % 2 != 0 {
+                    return None;
+                }
+                let text = nul_padded_utf16(
+                    ctx,
+                    bytes,
+                    text_at,
+                    text_bytes,
+                    true,
+                    "Solid Edge property string value",
+                )?;
+                (text, 4_usize.checked_add(text_bytes)?)
+            };
+            (Value::Text(text), width)
+        }
         _ => return None,
     };
     Some((Property { name, value }, value_at + width))
+}
+
+/// Reads a `length`-byte UTF-16LE field filled with trailing NUL code units.
+fn nul_padded_utf16(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    length: usize,
+    allow_empty: bool,
+    label: &'static str,
+) -> Option<String> {
+    let raw = bytes.get(start..start.checked_add(length)?)?;
+    let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
+    if raw[units * 2..].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let text = ctx.utf16le_text(raw, units, false, label).ok()?;
+    if (!allow_empty && text.is_empty()) || text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(text)
 }
 
 /// The document unit system the property sets select, with a loss for each

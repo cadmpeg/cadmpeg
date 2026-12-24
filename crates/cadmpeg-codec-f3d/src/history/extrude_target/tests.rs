@@ -242,6 +242,7 @@ fn run_steps(
         std::slice::from_ref(&extrusion),
         &[sketch],
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &groups,
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
@@ -817,6 +818,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
         std::slice::from_ref(&extrusion),
         &[sketch],
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &[group],
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),

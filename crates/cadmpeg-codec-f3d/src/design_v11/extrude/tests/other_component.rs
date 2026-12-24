@@ -102,6 +102,40 @@ fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
     assert_eq!(kept(&stated), None);
 }
 
+/// Both occurrences hold the component of the Extrude, and none moved since the
+/// pick.
+#[test]
+fn a_target_in_another_occurrence_of_the_same_component_states_both_occurrences() {
+    for (target_key, other) in [("2", true), ("1", false)] {
+        let mut document = to_other_component(17.0);
+        document.occurrences[1].prototype = document.occurrences[0].prototype.clone();
+        if !other {
+            document.records.design_parameter_scopes[0]
+                .extrude_mut()
+                .unwrap()
+                .extrude_limit_faces[0]
+                .target = place(target_key, 1.0);
+        }
+        let stated = document.stated();
+        assert!(stated.complete(), "{target_key}: {:?}", stated.losses);
+        let [pick] = picks(target(limits(&stated).1).0) else {
+            panic!("one pick")
+        };
+        assert!(pick.witness.is_some());
+        let paths = pick.context.as_ref().map(|context| match context {
+            PickContext::InContext {
+                own: Some(own),
+                target: Some(path),
+                ..
+            } => (own.0.clone(), path.0.clone()),
+            _ => panic!("two paths from the root: {context:?}"),
+        });
+        let expected = other.then(|| (vec![step("1")], vec![step("2")]));
+        assert_eq!(paths, expected, "{target_key}");
+        assert_eq!(reversed(&stated), Some(false));
+    }
+}
+
 #[test]
 fn a_target_component_that_moved_since_the_pick_keeps_its_placement_at_the_pick() {
     let stated = to_other_component(30.0).stated();

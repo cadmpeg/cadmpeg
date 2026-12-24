@@ -57,7 +57,7 @@ pub(super) fn state(
         source.assume(
             F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
             format_args!(
-                "a side of the extent ends at face {} of state {} of BREP stream {} by the names of the first prefix operand of its recipe; the face lies in another component, and no stored cap confirms it alone",
+                "a side of the extent ends at face {} of state {} of BREP stream {} by the persistent names of its recipe; the face lies in another occurrence, and no stored cap confirms it alone",
                 limit.face.slot, limit.state_id, limit.brep_source
             ),
         );
@@ -85,7 +85,7 @@ pub(super) fn state(
         .push("the stored placement of the component of a target of the extent");
 }
 
-/// Whether the face of another component that `group` selects has its place by
+/// Whether the face of another occurrence that `group` selects has its place by
 /// its name alone: no stored cap confirms the face at the stored placements.
 pub(super) fn is_placed_by_name(group: &Group, source: &Source<'_>) -> bool {
     Read::limit_face(source.scope, group).is_some_and(|limit| limit.by_own_name)

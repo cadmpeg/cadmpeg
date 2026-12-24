@@ -56,6 +56,7 @@ pub(crate) mod sketch_container;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
+pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 
 /// External reference `ordinal` to `part.f3d`, placed by the carrier record

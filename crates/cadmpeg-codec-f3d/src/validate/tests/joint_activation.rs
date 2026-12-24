@@ -45,6 +45,11 @@ fn joint_activation_bytes_keep_their_record_layout() {
     assert!(!joint_activation_offsets_hold(&motion(1005, 1045, 1050)));
     assert!(!joint_activation_offsets_hold(&motion(1004, 1045, 1049)));
     assert!(!joint_activation_offsets_hold(&motion(1004, 1024, 1029)));
+    // A version-2 record stores its state before the slots.
+    assert!(joint_activation_offsets_hold(&motion(1004, 991, 990)));
+    assert!(!joint_activation_offsets_hold(&motion(1004, 990, 991)));
+    assert!(!joint_activation_offsets_hold(&motion(1004, 999, 998)));
+    assert!(!joint_activation_offsets_hold(&motion(1004, 1046, 1045)));
     let mut without_entries = motion(1004, 1045, 1050);
     without_entries.freedoms.clear();
     assert!(!joint_activation_offsets_hold(&without_entries));
