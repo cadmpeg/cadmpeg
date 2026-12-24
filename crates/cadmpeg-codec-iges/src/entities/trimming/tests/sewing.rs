@@ -533,57 +533,142 @@ fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
     assert_eq!(geometry.faces[0].sense, geometry.faces[1].sense);
 }
 
+/// Appends a spline surface with the `poles` of a grid of three or two in each
+/// direction over the unit square, and the face on it that the lines between
+/// `corners` bound. The face has no parameter curves.
+fn push_face_in_model_space(
+    entities: &mut Vec<OwnedTestEntity>,
+    label: &'static str,
+    poles: &[[f64; 3]],
+    corners: [[f64; 3]; 4],
+) {
+    let first = dir_seq(entities.len());
+    let grid = if poles.len() == 9 {
+        "128,2,2,2,2,0,0,0,0,0,0,0,0,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1"
+    } else {
+        "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,1,1,1,1"
+    };
+    let list = |points: &[[f64; 3]]| -> String {
+        points
+            .iter()
+            .flatten()
+            .map(|value| format!(",{value}"))
+            .collect()
+    };
+    let child = |entity_type, parameters| entity(entity_type, 0, "PART", "00010000", parameters);
+    entities.push(child(128, format!("{grid}{},0,1,0,1;", list(poles))));
+    for side in 0..4 {
+        let line = [corners[side], corners[(side + 1) % 4]];
+        entities.push(child(110, format!("110{};", list(&line))));
+    }
+    let [south, east, north, west, whole, bound] = [2, 4, 6, 8, 10, 12].map(|step| first + step);
+    entities.push(child(102, format!("102,4,{south},{east},{north},{west};")));
+    entities.push(child(142, format!("142,0,{first},0,{whole},2;")));
+    entities.push(entity(
+        144,
+        0,
+        label,
+        "00000000",
+        format!("144,{first},1,0,{bound};"),
+    ));
+}
+
+/// The square from `low` to `high` at the height `z`, and the poles of a patch over
+/// it whose middle pole is `middle`.
+fn patch_over_square(
+    low: f64,
+    high: f64,
+    z: f64,
+    middle: [f64; 3],
+) -> ([[f64; 3]; 9], [[f64; 3]; 4]) {
+    let half = f64::midpoint(low, high);
+    let [south, center, north] = [low, half, high].map(|y| [low, half, high].map(|x| [x, y, z]));
+    let poles = [
+        south[0], south[1], south[2], center[0], middle, center[2], north[0], north[1], north[2],
+    ];
+    (poles, [south[0], south[2], north[2], north[0]])
+}
+
 /// A dome over a flat square, both without parameter curves. The two faces share
 /// their whole boundary, so only the way the dome bulges tells the inside.
 #[test]
 fn two_faces_on_one_boundary_enclose_the_space_between_them() {
-    let child = |entity_type, label, parameters: &str| {
-        entity(entity_type, 0, label, "00010000", parameters.into())
+    let (roof, square) = patch_over_square(0.0, 1.0, 0.0, [0.5, 0.5, 2.0]);
+    let mut entities = Vec::new();
+    let flat = [square[0], square[1], square[3], square[2]];
+    push_face_in_model_space(&mut entities, "BASE", &flat, square);
+    push_face_in_model_space(&mut entities, "ROOF", &roof, square);
+
+    let result = decode(owned_test_file(&entities));
+
+    let [base, roof] = senses_of_one_solid(&result)[..] else {
+        panic!("two faces");
     };
-    let square = |first: usize| {
-        let sides = ["0,0,0,1,0,0", "1,0,0,1,1,0", "1,1,0,0,1,0", "0,1,0,0,0,0"];
-        let lines = sides.map(|side| child(110, "SIDE", &format!("110,{side};")));
-        let [south, east, north, west] = [0, 2, 4, 6].map(|step| first + step);
-        let whole = format!("102,4,{south},{east},{north},{west};");
-        lines.into_iter().chain([child(102, "SQUARE", &whole)])
+    assert_eq!(roof, Sense::Forward, "the roof looks up");
+    assert_eq!(base, Sense::Reversed, "the base looks down");
+    let volumes = validate_and_measure_volumes(&result);
+    assert!((volumes[0] - 2.0 / 9.0).abs() < 1.0e-3, "{volumes:?}");
+}
+
+/// The senses of the faces in the order of the file, all in one solid.
+fn senses_of_one_solid(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<Sense> {
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
+    assert_eq!(geometry.bodies[0].kind, BodyKind::Solid);
+    let sequence = |face: &Face| {
+        let (_, sequence) = face.id.as_str().rsplit_once("#D").expect("a face identity");
+        sequence.parse::<u32>().expect("a directory sequence")
     };
-    let mut entities = vec![child(
-        128,
-        "FLAT",
-        "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,1,1,1,1,\
-         0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
-    )];
-    entities.extend(square(3));
-    entities.extend([
-        child(142, "FLATBND", "142,0,1,0,11,2;"),
-        entity(144, 0, "BASE", "00000000", "144,1,1,0,13;".into()),
-        child(
-            128,
-            "DOME",
-            "128,2,2,2,2,0,0,0,0,0,0,0,0,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,\
-             0,0,0,0.5,0,0,1,0,0,0,0.5,0,0.5,0.5,2,1,0.5,0,0,1,0,0.5,1,0,1,1,0,0,1,0,1;",
-        ),
-    ]);
-    entities.extend(square(19));
-    entities.extend([
-        child(142, "DOMEBND", "142,0,17,0,27,2;"),
-        entity(144, 0, "ROOF", "00000000", "144,17,1,0,29;".into()),
-    ]);
+    let mut faces: Vec<_> = geometry.faces.iter().collect();
+    faces.sort_by_key(|face| sequence(face));
+    faces.into_iter().map(|face| face.sense).collect()
+}
+
+/// A square bowl without parameter curves whose rim slopes down to its inner
+/// side. The mean of the boundary of each side of the bowl lies far above the
+/// side, and with these means the bowl would be inside out.
+#[test]
+fn a_bowl_with_a_rim_that_slopes_inward_has_its_outside_out() {
+    let (outside, outer) = patch_over_square(0.0, 20.0, 0.0, [10.0, 10.0, -40.0]);
+    let (inside, inner) = patch_over_square(2.0, 18.0, -1.0, [10.0, 10.0, -33.0]);
+    let mut entities = Vec::new();
+    push_face_in_model_space(&mut entities, "OUTSIDE", &outside, outer);
+    push_face_in_model_space(&mut entities, "INSIDE", &inside, inner);
+    for side in 0..4 {
+        let next = (side + 1) % 4;
+        let corners = [outer[side], outer[next], inner[next], inner[side]];
+        let poles = [corners[0], corners[1], corners[3], corners[2]];
+        push_face_in_model_space(&mut entities, "RIM", &poles, corners);
+    }
+
+    let result = decode(owned_test_file(&entities));
+
+    let senses = senses_of_one_solid(&result);
+    assert_eq!(senses[0], Sense::Reversed, "the outside looks down");
+    assert_eq!(senses[1..], [Sense::Forward; 5], "the others look up");
+    // The space below the outer rim less that in the bowl and between the rims.
+    let expected = 16000.0 / 9.0 - 8192.0 / 9.0 - 976.0 / 3.0;
+    let volumes = validate_and_measure_volumes(&result);
+    assert!((volumes[0] - expected).abs() < 0.5, "{volumes:?}");
+}
+
+/// The file holds one curved face twice. The two faces share their whole boundary
+/// and enclose nothing.
+#[test]
+fn one_curved_face_twice_is_no_solid() {
+    let (patch, square) = patch_over_square(0.0, 1.0, 0.0, [0.2, 0.3, 2.0]);
+    let mut entities = Vec::new();
+    push_face_in_model_space(&mut entities, "FIRST", &patch, square);
+    push_face_in_model_space(&mut entities, "SECOND", &patch, square);
 
     let result = decode(owned_test_file(&entities));
 
     let geometry = &result.ir().geometry;
-    assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
-    assert_eq!(geometry.bodies[0].kind, BodyKind::Solid);
-    let roof = |face: &&Face| face.id.as_str().ends_with("#D31");
-    let sense = |of_roof: bool| {
-        let mut faces = geometry.faces.iter();
-        faces.find(|face| roof(face) == of_roof).map(|f| f.sense)
-    };
-    assert_eq!(sense(true), Some(Sense::Forward), "the roof looks up");
-    assert_eq!(sense(false), Some(Sense::Reversed), "the base looks down");
-    let volumes = validate_and_measure_volumes(&result);
-    assert!((volumes[0] - 2.0 / 9.0).abs() < 1.0e-3, "{volumes:?}");
+    assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
+    assert!(geometry
+        .bodies
+        .iter()
+        .all(|body| body.kind == BodyKind::Sheet));
 }
 
 /// Three faces lie along one edge of a fourth. The parameter curve of that edge

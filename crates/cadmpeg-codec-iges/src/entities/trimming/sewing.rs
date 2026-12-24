@@ -12,7 +12,9 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::{ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, PointId, SurfaceId, VertexId,
 };
@@ -2216,7 +2218,7 @@ fn component_signed_volume(
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let mut faces = Vec::with_capacity(component.len());
+    let mut volume = ShellVolume::default();
     for &f_idx in component {
         let face = &ws.faces[&ws.face_slots[f_idx].face_id];
         let mut loop_polylines = Vec::new();
@@ -2242,12 +2244,12 @@ fn component_signed_volume(
                     carrier_index,
                 };
                 for step in 0..EDGE_SAMPLES {
-                    let frac_raw = count_to_f64(step)? / EDGE_SAMPLES_F64;
-                    let frac = if ce.sense == Sense::Reversed {
-                        1.0 - frac_raw
-                    } else {
-                        frac_raw
+                    // Both uses of an edge take the same points of it.
+                    let step = match ce.sense {
+                        Sense::Forward => step,
+                        Sense::Reversed => EDGE_SAMPLES - step,
                     };
+                    let frac = count_to_f64(step)? / EDGE_SAMPLES_F64;
                     let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
                         return Ok(None);
                     };
@@ -2276,46 +2278,44 @@ fn component_signed_volume(
                 eval_surface_point(ws, f_idx, &face.surface, carrier_index, uv.u, uv.v, ctx)?
                     .map(FinitePoint3::get)
             }
-            None => None,
+            None => inside_curved_face(ws, f_idx, &loop_polylines, carrier_index, ctx)?,
         };
-        faces.push((face, loop_polylines, inside));
-    }
-
-    let enclosed = |faces: &[(&Face, Vec<Vec<Point3>>, Option<Point3>)]| {
-        let mut volume = ShellVolume::default();
-        for (_, rings, inside) in faces {
-            volume.add_face(rings, *inside)?;
+        if volume.add_face(&loop_polylines, inside).is_none() {
+            return Ok(None);
         }
-        Some(volume)
-    };
-    let Some(volume) = enclosed(&faces) else {
+    }
+    Ok(if volume.is_flat() {
+        None
+    } else {
+        volume.signed()
+    })
+}
+
+/// A point inside a face whose boundary, the polylines `rings`, has no parameter
+/// curves. `None` for a plane, on which the mean of the boundary serves.
+fn inside_curved_face(
+    ws: &SewingWorkspace<'_>,
+    face_idx: usize,
+    rings: &[Vec<Point3>],
+    carrier_index: &ModelIndex<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Point3>, CodecError> {
+    let slot = &ws.face_slots[face_idx];
+    let face = &ws.faces[&slot.face_id];
+    let shared = || carrier_index.surfaces(face.surface.as_str(), cadmpeg_ir::index::StandardIndex);
+    let surface = slot.extra_surfaces.get(&face.surface).or_else(shared);
+    let Some(surface) = surface.and_then(|surface| surface.geometry.solved()) else {
         return Ok(None);
     };
-    if !volume.is_flat() {
-        return Ok(volume.signed());
+    if matches!(surface.unplaced(), SolvedSurfaceGeometry::Plane(_)) {
+        return Ok(None);
     }
-    // The faces lie on one ring, so only the way each bulges tells the volume.
-    for (&f_idx, (face, rings, inside)) in component.iter().zip(&mut faces) {
-        if inside.is_some() {
-            continue;
-        }
-        let own = ws.face_slots[f_idx].extra_surfaces.get(&face.surface);
-        let surface = own.or_else(|| {
-            carrier_index.surfaces(face.surface.as_str(), cadmpeg_ir::index::StandardIndex)
-        });
-        let Some(surface) = surface.and_then(|surface| surface.geometry.solved()) else {
-            continue;
-        };
-        let ringed = RingedFace {
-            surface,
-            sense: face.sense,
-            rings,
-        };
-        *inside = ringed.inside_point(ctx)?;
-    }
-    Ok(enclosed(&faces)
-        .filter(|volume| !volume.is_flat())
-        .and_then(|volume| volume.signed()))
+    let ringed = RingedFace {
+        surface,
+        sense: face.sense,
+        rings,
+    };
+    ringed.inside_point(ctx)
 }
 
 fn assemble_component_draft(
