@@ -229,7 +229,7 @@ impl<'a> Reader<'a> {
                 )
         });
         let line = lines.next().filter(|_| lines.next().is_none())?;
-        Some(pick(PickTarget::SketchEntity(line.id.clone())))
+        Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
     }
 
     /// The pick of the one point of the sketch whose feature has the number
