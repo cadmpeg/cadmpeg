@@ -637,7 +637,8 @@ impl<'a, 't, R: Fn(&str) -> Option<Variable<'a>>> Parser<'t, '_, R> {
     }
 }
 
-pub(in crate::reader) fn readable_limit(text: &str, dimension: expression::Dimension) -> bool {
+/// Whether `text`, an expression without variables, measures `dimension`.
+pub(in crate::reader) fn measures(text: &str, dimension: expression::Dimension) -> bool {
     neutral(text, dimension, &|_| None).is_some()
 }
 

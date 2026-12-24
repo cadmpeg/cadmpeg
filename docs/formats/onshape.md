@@ -1053,24 +1053,52 @@ connector frame whose axes are not orthonormal within the document tolerance
 states no resolved frame and charges `assembly.mate-frame-unresolved`. A
 mapped mate whose connector path passes through a subassembly reads `matedCS`
 in the coordinates of the placed part and charges
-`assembly.mate-frame-assumed` (ONSHAPE-011). An empty `mateLimits` object states no limits. `mateConnectorsQuery` is a
-connector selection, not a quantity. Neither charges a limit loss.
+`assembly.mate-frame-assumed` (ONSHAPE-011). An empty `mateLimits` object
+states no limits. `mateConnectorsQuery` is a connector selection, not a
+quantity. Neither charges a limit loss.
 `limitsEnabled` controls all limit rows. When false, stored bounds have no
-effect. `mateOffsetEnabled` controls the offset distances. Nullable quantity
-rows use `isNull` for absent bounds, with `expression`, `value`, and `units`
-for quantities. Revolute mates read `limitAxialZMin/Max`; slider mates read
-`limitZMin/Max`; cylindrical mates read both. Planar mates read `limitXMin/Max`,
-`limitYMin/Max`, and `limitAxialZMin/Max`. Pin-slot mates read `limitXMin/Max`
-and `limitAxialZMin/Max`. Rows hidden for the mate type have no effect.
-Each bound binds a CADIR parameter with its stored expression and number.
+effect. `mateOffsetEnabled` controls all offset rows in the same way. Nullable
+quantity rows use `isNull` for absent bounds, with `expression`, `value`, and
+`units` for quantities. Revolute mates read `limitAxialZMin/Max`; slider mates
+read `limitZMin/Max`; cylindrical mates read both. Planar mates read
+`limitXMin/Max`, `limitYMin/Max`, and `limitAxialZMin/Max`. Pin-slot mates read
+`limitXMin/Max` and `limitAxialZMin/Max`. Rows hidden for the mate type have no
+effect. Each bound binds a CADIR parameter with its stored expression and its
+stored number. The decoder reads the number only where `units` names its unit.
+A row with an expression and no such number passes on the expression. A row
+with no expression passes on its number in its stored unit.
+An expression with a variable, a function, or no unit has no neutral
+translation: it stays Onshape source text and charges
+`parameter.expression-text`. An offset row whose expression is not blank states
+the expression, and a `value` of `0.0` beside it is a placeholder.
 The sign is interpreted from the first connector toward the second; this
 reading is unproven and charges `assembly.mate-limits-assumed` (ONSHAPE-011).
-Unsupported visible limits retain their names in `assembly.mate-limits-unresolved`.
- A mapped mate with parameter
-values that remain after classification keeps those values in its native
-response and charges `assembly.mate-limits-unresolved`. A mapped mate whose
-`parameters` value cannot be read as an array within the row bound charges
-`assembly.record-unsupported`.
+The assembly feature, its `featureData`, and the feature response can each hold
+a `parameters` list. The decoder reads each parameter from the last list in that
+order that states it. Where two lists state a switch differently, or a limit or
+an offset that has effect and is read, the decoder names the parameter in
+`assembly.mate-limits-assumed`. A last row that is null or a zero offset is
+read: it states no bound and no offset.
+
+A mapped mate with parameters that are not read keeps its native response and
+charges `assembly.mate-limits-unresolved` once. The loss names each parameter
+under its cause:
+
+- no `limitsEnabled` row states whether a visible bound applies;
+- the bound is a field and not a quantity row;
+- the bound states neither an expression nor a number with a unit;
+- the bound measures a length for an angle, or an angle for a length;
+- the lower bound is above the upper bound;
+- `limitEulerConeAngleMax` of a ball mate is a cone angle, which a CADIR joint
+  limit does not hold;
+- a nonempty evaluated `mateLimits` object has no known form;
+- a nonzero offset that no switch disables, because the connector frames do not state whether
+  they include it (ONSHAPE-011);
+- a limit whose axis and side are not known;
+- a parameter whose meaning is not known.
+
+A mapped mate whose `parameters` value cannot be read as an array within the
+row bound charges `assembly.record-unsupported`.
 
 The mate diagnostics bounds of section 5 apply to notes sent through the mate
 diagnostic counter. The decoder counts the notes that the bounds omit and
