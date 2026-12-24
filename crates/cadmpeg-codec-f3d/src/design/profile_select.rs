@@ -1159,17 +1159,20 @@ fn bind_one_extrude_profile_selection_indexed(
                     break 'feature_edit;
                 };
                 planar_source = Some(sketch);
-                if let Some((selected, note)) = text_picks::text_glyph_selection(
-                    feature_id.as_str(),
-                    sketch,
-                    &matching_groups,
-                    members,
-                    scoped_resolution,
-                )? {
-                    *profile = ProfileRef::Planar(selected);
-                    *inferred = true;
-                    losses.push(note);
-                    break 'feature_edit;
+                // A text operand names its text by record.
+                if !picks_text {
+                    if let Some((selected, note)) = text_picks::text_glyph_selection(
+                        feature_id.as_str(),
+                        sketch,
+                        &matching_groups,
+                        members,
+                        scoped_resolution,
+                    )? {
+                        *profile = ProfileRef::Planar(selected);
+                        *inferred = true;
+                        losses.push(note);
+                        break 'feature_edit;
+                    }
                 }
                 if let (Some(state_id), Some(prev_state_id)) = (
                     scope.history_state_id(),
