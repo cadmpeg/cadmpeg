@@ -35,7 +35,7 @@ use super::names::derived_kinds;
 use super::ops::sketches::check_region_pick;
 use super::records::{DesignRecords, MemberKey, PositionKey};
 use super::states::{Extent, States};
-use super::walk::{PicksView, SelectionView, TermView};
+use super::walk::{with_limits, PicksView, SelectionView, TermView};
 use super::{error, record_finding, warning, Held, Holder};
 
 /// Where a pick sits: its holder, its selection's anchor, and the definition
@@ -109,8 +109,10 @@ pub(super) fn check<'a>(
                 ),
             );
         }
-        check_pick(index, matchers, site, target, moved, findings);
-        check_witness_body(ctx, document, publication.id.as_str(), target, findings)?;
+        for pick in with_limits(vec![target]) {
+            check_pick(index, matchers, site, pick, moved, findings);
+            check_witness_body(ctx, document, publication.id.as_str(), pick, findings)?;
+        }
     }
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation

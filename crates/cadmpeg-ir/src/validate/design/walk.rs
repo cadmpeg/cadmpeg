@@ -222,17 +222,23 @@ impl<'a> SelectionView<'a> {
                 stack.extend(resolved.iter().flat_map(|picks| picks.iter()));
             }
         }
-        let mut all = Vec::with_capacity(stack.len());
-        while let Some(pick) = stack.pop() {
-            all.push(pick);
-            if let Some(PickDomain::Limits { start, end }) = &pick.domain {
-                stack.extend(start.as_deref());
-                stack.extend(end.as_deref());
-            }
-        }
-        all.reverse();
-        all
+        with_limits(stack)
     }
+}
+
+/// `picks` with the limiting picks of each domain, each before the pick it
+/// limits.
+pub(super) fn with_limits(mut picks: Vec<&Picked>) -> Vec<&Picked> {
+    let mut all = Vec::with_capacity(picks.len());
+    while let Some(pick) = picks.pop() {
+        all.push(pick);
+        if let Some(PickDomain::Limits { start, end }) = &pick.domain {
+            picks.extend(start.as_deref());
+            picks.extend(end.as_deref());
+        }
+    }
+    all.reverse();
+    all
 }
 
 /// The picks a rule names beside its seeds.

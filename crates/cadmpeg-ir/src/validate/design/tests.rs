@@ -19,7 +19,7 @@ use crate::design::names::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::scope::DesignScope;
-use crate::design::selection::{Anchor, PickTarget, Picked, Witness};
+use crate::design::selection::{Anchor, PickDomain, PickTarget, Picked, SketchRegion, Witness};
 use crate::document::{CadIr, Topology};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -1030,6 +1030,31 @@ fn a_publication_states_a_pick_or_no_target() {
         Check::Design,
         Severity::Error,
         "neither a native name nor a witness",
+    );
+}
+
+#[test]
+fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
+    let limited = |start: PickTarget| {
+        let mut target = current_pick(PickTarget::Entity(generated("face", "a")));
+        target.domain = Some(PickDomain::Limits {
+            start: Some(Box::new(current_pick(start))),
+            end: None,
+        });
+        publishing(Some(target))
+    };
+    assert_clean(&limited(PickTarget::Entity(generated("face", "a"))));
+    assert_finding(
+        &limited(PickTarget::SketchRegion {
+            sketch: id("sketch", "profile"),
+            region: SketchRegion {
+                outer: Vec::new(),
+                holes: Vec::new(),
+            },
+        }),
+        Check::Design,
+        Severity::Error,
+        "a SketchRegion's outer boundary is empty",
     );
 }
 

@@ -19,7 +19,15 @@
 //! - To add an operation, add its variant to the `FeatureOperation` entry in
 //!   `root.rs`, and an entry for its type to the module of its family. The
 //!   validator, the normalizer, and each decoder that walks operations then
-//!   reach it with no other edit.
+//!   reach it. The accessors of `FeatureOperation` in `design/feature.rs` also
+//!   list each operation, and the compiler asks for it there.
+//!
+//! The compiler does not check these places:
+//!
+//! - `field: _` is the decision of the author of the entry.
+//! - The walk of a `Selection` reads its fields by name.
+//! - `Walk` shows nothing of a `Picked`, a `DefinitionOverride`, or a
+//!   `FeatureStateOverride`. The caller visits what these hold.
 //!
 //! The names of an entry are in walk order, which decides the order of the
 //! findings, so do not sort them.
