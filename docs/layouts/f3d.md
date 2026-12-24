@@ -4102,6 +4102,25 @@ Offsets are relative to the primary indexed header. The first GUID follows the c
 | 157 | 4 | `history_state` | `u32` | little | spec | the current history-state u32 at offset 157 names the committed state |
 | 161 | 4 | `kind_length` | `u32` | little | spec | u32 kind length at offset 161 |
 
+## `base_feature_property_zero_body`
+
+Spec §3.1 · layout: byte offsets · size: 86 B
+
+Offsets are relative to the primary indexed header. The fields after the shared-metadata marker are those of base_feature_wide_shifted_zero_body, each 49 bytes later.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The property zero-body form stores a property block: offsets 11 through 19 are zero |
+| 20 | 54 | `property_block` | `bytes[54]` | little | spec | the property block at offset 20 has one entry named `TagBodyBasedOnFaces` |
+| 74 | 4 | `zero_run_4` | `bytes[4]` | little | spec | bytes 74 through 77 are zero |
+| 78 | 1 | `zero_body_marker` | `u8` | little | spec | byte 78 is `u8 1` |
+| 79 | 6 | `zero_run_6` | `bytes[6]` | little | spec | bytes 79 through 84 are zero |
+| 85 | 1 | `shared_metadata_marker` | `u8` | little | spec | The shared-metadata marker is at offset 85 |
+
 ## `base_feature_result_body_entry`
 
 Spec §3.1 · layout: byte offsets · size: 15 B
@@ -9230,7 +9249,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 196 B
 
-Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind.
+Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind. In a `Base Feature` scope that a paste object owns, a 51-byte typed reference to the object stands at offset 194 in place of the null reference slot, and the size is 246.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
@@ -10360,6 +10379,20 @@ Parsed by:
 | 8 | 4 | `seed_kind` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
 | 12 | 1 | `distance_type` | `u8` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
 | 13 | 4 | `entry_count` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
+
+## `rectangular_pattern_instance_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 36 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
+| 21 | 4 | `key` | `u32` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
+| 25 | 11 | `payload` | `bytes[11]` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
 
 ## `rectangular_pattern_payload_suffix`
 
