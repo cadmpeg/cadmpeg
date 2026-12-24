@@ -620,14 +620,8 @@ fn a_string_without_a_terminating_nul_is_unread() {
 }
 
 #[test]
-fn an_empty_string_count_is_unread() {
-    assert_eq!(
-        last_author_unread(Stored::Other(VT_LPWSTR, 0)),
-        [
-            "summary-information property 0x8 of type 0x001f is not read: a string does not end \
-          with a NUL code unit"
-        ]
-    );
+fn a_string_count_of_zero_is_a_blank_string() {
+    assert!(last_author_unread(Stored::Other(VT_LPWSTR, 0)).is_empty());
 }
 
 #[test]

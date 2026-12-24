@@ -166,6 +166,27 @@ fn a_string_of_size_zero_has_nothing_to_blank() {
     }
 }
 
+/// A writer that states the size of UTF-16 text in code units states half of
+/// its bytes.
+#[test]
+fn text_after_a_size_that_is_too_small_is_blanked() {
+    let text: Vec<u8> = "Private\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for size in [8, 7, 0] {
+        let (original, bytes, report) = scrubbed_set(1200, &text, |bytes| {
+            bytes[84..88].copy_from_slice(&u32::to_le_bytes(size));
+        });
+        assert!(bytes[88..104].iter().all(|byte| [0, b' '].contains(byte)));
+        assert_eq!(
+            (&bytes[..88], &bytes[104..]),
+            (&original[..88], &original[104..])
+        );
+        assert_eq!(report.changed, ["SummaryInformation: section 0: PID 2"]);
+    }
+}
+
 #[test]
 fn numbers_are_blanked_and_other_values_stay_unchecked() {
     for (type_code, changed) in [(6_u32, 1), (22, 1), (64, 1), (65, 0), (0x1003, 0)] {

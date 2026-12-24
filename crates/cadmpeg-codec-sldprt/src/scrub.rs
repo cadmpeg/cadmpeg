@@ -4,7 +4,7 @@
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{
-    code_page, reads_code_page, unit_width, Form, Value, ValueHeader,
+    code_page, reads_code_page, unit_width, Form, StoredText, Value, ValueHeader,
 };
 use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
@@ -143,7 +143,6 @@ fn properties(
             let mut cursor = slot.view;
             let type_code = ValueHeader::read_padded(&mut cursor)?.type_code;
             match Form::of(type_code) {
-                Form::Empty => continue,
                 Form::Binary | Form::Clipboard | Form::Guid | Form::Vector | Form::Unknown => {
                     report.unchecked.push(format!("{field}: unsupported type"));
                     continue;
@@ -151,25 +150,21 @@ fn properties(
                 _ => {}
             }
             let start = cursor.position();
-            let value = Value::read(&mut cursor, type_code, code_page)?;
-            let text = match value {
-                Value::Text(text) => Some((text.view, unit_width(text.code_page))),
-                _ => None,
+            let (start, width, units) = match Value::read(&mut cursor, type_code, code_page)? {
+                Value::Text(StoredText { view, code_page }) => {
+                    let width = unit_width(code_page);
+                    (view.start(), width, view.window().len() / width)
+                }
+                _ => (start, 1, 0),
             };
-            let (start, end) = text.map_or((start, cursor.position()), |(view, _)| {
-                (view.start(), view.end())
-            });
-            let range = start - stream.start()..end - stream.start();
+            // A writer can state a size that is too small for its text, so the
+            // rest of the slot is blanked with the value.
+            let range = start - stream.start()..slot.view.end() - stream.start();
             let bytes = &mut patched[range.clone()];
             bytes.fill(0);
-            if let Some((_, width)) = text {
-                if !bytes.len().is_multiple_of(width) {
-                    return Err(CodecError::malformed("property-set string size"));
-                }
-                if let Some(letters) = bytes.len().checked_sub(width) {
-                    for unit in bytes[..letters].chunks_exact_mut(width) {
-                        unit[0] = b' ';
-                    }
+            for (index, unit) in bytes.chunks_exact_mut(width).take(units).enumerate() {
+                if index + 1 < units {
+                    unit[0] = b' ';
                 }
             }
             if patched[range.clone()] != stream.window()[range] {

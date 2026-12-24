@@ -206,8 +206,8 @@ impl CodecBackend for F3dCodec {
         container::confidence(ctx, prefix.window())
     }
 
-    fn is_package_member(name: &str) -> bool {
-        container::is_marker_name(name)
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| container::is_marker_name(name))
     }
 
     fn inspect_impl(

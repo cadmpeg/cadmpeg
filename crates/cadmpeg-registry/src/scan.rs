@@ -135,17 +135,14 @@ fn detect_zip(
 ) -> Result<String, StopReason> {
     let mut archive = ScanZip::new(input, budget, true)?;
     let entries = archive.entries()?;
+    let members: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
     let mut selected = None;
     for codec in catalog
         .descriptors()
         .filter_map(crate::InputDescriptor::codec)
     {
-        let mut matched = false;
-        for entry in &entries {
-            budget.check()?;
-            matched |= codec.is_package_member(&entry.name);
-        }
-        if matched {
+        budget.check()?;
+        if codec.is_package(&members) {
             if selected.is_some() {
                 return Err(StopReason::Unrecognized);
             }

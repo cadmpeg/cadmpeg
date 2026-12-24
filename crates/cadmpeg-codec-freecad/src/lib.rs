@@ -839,8 +839,10 @@ impl CodecBackend for FcstdCodec {
         container::confidence(ctx, prefix.window())
     }
 
-    fn is_package_member(name: &str) -> bool {
-        container::is_document_member(name)
+    fn is_package(members: &[&str]) -> bool {
+        members
+            .iter()
+            .any(|name| container::is_document_member(name))
     }
 
     fn inspect_impl(

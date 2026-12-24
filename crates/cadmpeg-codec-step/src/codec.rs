@@ -94,8 +94,8 @@ impl CodecBackend for StepCodec {
         })
     }
 
-    fn is_package_member(name: &str) -> bool {
-        archive::is_root_name(name)
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| archive::is_root_name(name))
     }
 
     fn inspect_impl(

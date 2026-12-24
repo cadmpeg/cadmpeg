@@ -86,9 +86,6 @@ pub(crate) const OVER_BUDGET: Refusal =
 fn text(stored: StoredText<'_>, left: &mut u64) -> Result<String, Refusal> {
     let bytes = stored.view.window().len();
     *left = left.checked_sub(u64_from_index(bytes)).ok_or(OVER_BUDGET)?;
-    if bytes == 0 {
-        return Err(Fault::Unterminated.reason());
-    }
     stored.decode().map_err(Fault::reason)
 }
 
