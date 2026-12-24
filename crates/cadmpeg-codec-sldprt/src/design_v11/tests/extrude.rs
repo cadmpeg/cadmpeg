@@ -635,6 +635,26 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
     assert!(boss.unread("the offset of an extrude from its face"));
 }
 
+/// The lanes of an extrude can agree on its second end alone.
+#[test]
+fn a_second_end_without_a_first_one_charges_its_unread_offset_sense() {
+    let boss = boss(&[("D2", "3mm")], None, |objects, record| {
+        let mut spec = end_spec(None, Some(false), None);
+        spec.second = Some(SecondEnd::Read(Termination::Face {
+            condition: FaceCondition::OffsetFromFace,
+            reference: FaceReference::Canonical("face".into()),
+            selection: None,
+            walked: None,
+            identity: "face".into(),
+        }));
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let options = &boss.extrude.native_options;
+    assert!(options.contains_key(&cadmpeg_ir::codec_name!("sldprt:second_face_offset")));
+    assert!(boss.noted(SldprtLossCode::DesignExtrudeOffsetSenseUnread));
+    assert!(boss.unread("the sense of an extrude's offset from its face"));
+}
+
 /// A face of another document of the assembly is a pick in the context of that assembly, by the
 /// identity that the document gives it. It is not looked up in this part.
 #[test]
