@@ -8,6 +8,7 @@ use super::pointer;
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
+use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -145,6 +146,7 @@ pub(super) fn project(
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
+    let mut operands = BTreeSet::new();
     let mut losses = Vec::new();
 
     for entry in directory.iter().filter(|entry| {
@@ -547,6 +549,14 @@ pub(super) fn project(
             continue;
         }
         decoded.insert(*sequence);
+        operands.extend(
+            boolean_definitions[sequence]
+                .iter()
+                .filter_map(|term| match term {
+                    BooleanTerm::Operand(target) => Some(*target),
+                    BooleanTerm::Operation => None,
+                }),
+        );
     }
 
     for entry in directory
@@ -561,7 +571,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(_tree) = pointer(record, 1).filter(|sequence| {
+        let Some(tree) = pointer(record, 1).filter(|sequence| {
             decoded.contains(sequence)
                 && entries
                     .get(sequence)
@@ -601,6 +611,20 @@ pub(super) fn project(
             continue;
         }
         decoded.insert(entry.sequence);
+        operands.insert(tree);
+    }
+
+    for sequence in decoded.difference(&operands) {
+        let entry = entries[sequence];
+        super::push_attributed_loss(
+            &mut losses,
+            entry,
+            IgesLossCode::CsgSolidUnsynthesized,
+            format_args!(
+                "IGES entity type {} form {} is a constructed solid and has no body",
+                entry.entity_type, entry.form
+            ),
+        );
     }
 
     Ok(ProjectionOutcome { decoded, losses })

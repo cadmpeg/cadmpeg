@@ -2414,14 +2414,7 @@ impl<'a> DecodeContext<'a> {
         }
 
         losses.append(&mut self.report.typed_losses);
-        for diagnostic in &self.scan.warnings {
-            losses.push(
-                diagnostic
-                    .code
-                    .unwrap_or(RhinoLossCode::ContainerScanDiagnostic)
-                    .note(format_args!("{}", diagnostic.message)),
-            );
-        }
+        losses.extend(crate::container::warning_losses(self.scan));
 
         losses.append(&mut self.report.phase_losses);
         let mut phase_families = BTreeMap::<String, (usize, String)>::new();
