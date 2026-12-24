@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-mod components;
 mod depth_limits;
 mod draft;
 pub(crate) mod faces;

@@ -336,7 +336,7 @@ fn ellipse(center: (f64, f64)) -> PlanarCurve {
 
 #[test]
 fn a_picked_region_is_written_whatever_curve_its_sketch_does_not_write() {
-    const UNREAD: &str = "the sketch holds a curve that is not a line, arc, circle, or ellipse";
+    const UNREAD: &str = "the sketch holds a curve whose crossings are not read";
     let whole = [PickTarget::Sketch(sketch_id("profile"))];
     // An unread curve beside the square and inside it.
     for center in [(3.0 * SIDE, 0.0), (SIDE / 2.0, SIDE / 2.0)] {

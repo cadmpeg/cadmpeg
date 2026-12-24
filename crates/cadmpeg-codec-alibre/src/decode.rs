@@ -404,7 +404,14 @@ fn from_kernel(
     )?;
     if let Some((history, autograph)) = history {
         match crate::design::project(ctx, &mut ir, history, autograph, &root, &mut body.losses) {
-            Ok(()) => {}
+            Ok(derived) => {
+                let annotations = std::mem::take(&mut source_fidelity.annotations);
+                let mut annotations = AnnotationBuilder::resume(annotations);
+                for (feature, field) in derived {
+                    annotations.derived_field(&feature, field);
+                }
+                source_fidelity.annotations = annotations.build();
+            }
             Err(CodecError::Malformed(reason)) => {
                 let message =
                     format!("the feature history is not projected into the design layer: {reason}");
@@ -433,9 +440,6 @@ fn unknown_record_loss(id: &str) -> Option<LossNote> {
     } else if id.contains(":brep:shell#") {
         (AlibreLossCode::TopologyShellUnprojected,
             "shell has no admissible members or owner; shell omitted from region references; source record retained")
-    } else if id.contains(":brep:face#") {
-        (AlibreLossCode::TopologyFaceOwnerUnprojected,
-            "standalone source face has no shell owner required by the IR; face omitted; source record retained")
     } else if id.contains(":brep:untyped-record#") {
         (AlibreLossCode::SourceRecordNameUnresolved,
             "record name has no leading component; identity uses its record-table index; source record retained")
@@ -475,10 +479,6 @@ mod tests {
             (
                 "alibre:brep:shell#3",
                 AlibreLossCode::TopologyShellUnprojected,
-            ),
-            (
-                "alibre:brep:face#9",
-                AlibreLossCode::TopologyFaceOwnerUnprojected,
             ),
             (
                 "alibre:brep:untyped-record#12",

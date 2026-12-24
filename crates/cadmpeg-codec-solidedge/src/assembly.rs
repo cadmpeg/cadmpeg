@@ -87,10 +87,8 @@ const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
 const STATES_FREE: [u32; 2] = [1, 4];
 
-/// Largest deviation of a rotation entry from an orthonormal matrix.
+/// Largest [`Transform::rigid_deviation`] of a stored rotation.
 const EPS_ORTHO: f64 = 1e-6;
-/// Largest deviation of a rotation's determinant from +1.
-const EPS_DET: f64 = 1e-6;
 /// Largest deviation of the stored trailing word from `1`.
 const EPS_UNIT: f64 = 1e-9;
 
@@ -142,24 +140,32 @@ struct Stored {
     transform: Result<Transform, String>,
 }
 
-/// Whether `r` is orthonormal with determinant +1.
-fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
-    for (i, row_i) in r.iter().enumerate() {
-        for (j, row_j) in r.iter().enumerate() {
-            let dot: f64 = row_i.iter().zip(row_j).map(|(a, b)| a * b).sum();
-            let want = if i == j { 1.0 } else { 0.0 };
-            if (dot - want).abs() > EPS_ORTHO {
-                return false;
-            }
-        }
+/// The matrix whose rotation, translation in metres and unit value are at the
+/// given offsets of `bytes`. Its linear part is as stored.
+fn stored_matrix(
+    bytes: &[u8],
+    rotation: usize,
+    translation: usize,
+    unit: usize,
+) -> Result<Transform, String> {
+    let (Some(r), Some(t), Some([unit])) = (
+        View::finite_f64s_le_at::<9>(bytes, rotation),
+        View::finite_f64s_le_at::<3>(bytes, translation),
+        View::finite_f64s_le_at::<1>(bytes, unit),
+    ) else {
+        return Err("the rotation or translation holds a value that is not finite".into());
+    };
+    if (unit - 1.0).abs() > EPS_UNIT {
+        return Err("the word after the translation is not 1".into());
     }
-    let cross = [
-        r[1][1] * r[2][2] - r[1][2] * r[2][1],
-        r[1][2] * r[2][0] - r[1][0] * r[2][2],
-        r[1][0] * r[2][1] - r[1][1] * r[2][0],
-    ];
-    let det: f64 = r[0].iter().zip(&cross).map(|(a, b)| a * b).sum();
-    (det - 1.0).abs() <= EPS_DET
+    // CADIR rows are the columns of the stored rotation (§9.2).
+    let rows = std::array::from_fn(|j| [r[j], r[3 + j], r[6 + j], t[j] * MM_PER_M]);
+    Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
+}
+
+/// The rigid placement that a stored matrix states.
+fn rigid(stored: Transform) -> Option<Transform> {
+    stored.nearest_rigid(EPS_ORTHO).map(Transform::from)
 }
 
 /// The placement whose rotation, translation in metres and unit value are at
@@ -170,26 +176,8 @@ pub(crate) fn placement(
     translation: usize,
     unit: usize,
 ) -> Result<Transform, String> {
-    let (Some(flat), Some(t), Some([unit])) = (
-        View::finite_f64s_le_at::<9>(bytes, rotation),
-        View::finite_f64s_le_at::<3>(bytes, translation),
-        View::finite_f64s_le_at::<1>(bytes, unit),
-    ) else {
-        return Err("the rotation or translation holds a value that is not finite".into());
-    };
-    if (unit - 1.0).abs() > EPS_UNIT {
-        return Err("the word after the translation is not 1".into());
-    }
-    let r = [
-        [flat[0], flat[1], flat[2]],
-        [flat[3], flat[4], flat[5]],
-        [flat[6], flat[7], flat[8]],
-    ];
-    if !proper_rotation(&r) {
-        return Err("the rotation is not orthonormal with determinant +1".into());
-    }
-    let rows = std::array::from_fn(|j| [r[0][j], r[1][j], r[2][j], t[j] * MM_PER_M]);
-    Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
+    rigid(stored_matrix(bytes, rotation, translation, unit)?)
+        .ok_or_else(|| "the rotation is not orthonormal with determinant +1".into())
 }
 
 fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Stored, String> {

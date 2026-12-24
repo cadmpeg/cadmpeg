@@ -2,7 +2,8 @@
 //! Conic-arc classification and bounded neutral projection.
 
 use super::curve_conversion::angularly_equal;
-use super::geometry::{admit, entry_transform, source_object, WireProjectionOutcome};
+use super::free_edge::{FreeEdge, FreeSpan};
+use super::geometry::{admit, entry_transform, WireProjectionOutcome};
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -12,12 +13,9 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::EdgeId;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
@@ -26,82 +24,6 @@ const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
 const EPS_CONIC_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const CONIC_STANDARD_POSITION_RELATIVE_EPSILON: f64 = EPS_CONIC_EXACT_GEOMETRY;
-
-/// The bounded span one conic carrier is projected over.
-#[derive(Clone, Copy)]
-struct BoundedSpan {
-    start: FinitePoint3,
-    end: FinitePoint3,
-    parameter_range: [f64; 2],
-    tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
-}
-
-fn add_bounded_curve(
-    ir: &mut CadIr,
-    entry: &DirectoryEntry,
-    geometry: CurveGeometry,
-    span: BoundedSpan,
-    sequences: &mut super::geometry::SourceSequences,
-    ctx: &DecodeContext<'_>,
-) -> Result<EdgeId, cadmpeg_core::CodecError> {
-    let BoundedSpan {
-        start,
-        end,
-        parameter_range,
-        tolerance,
-    } = span;
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-    sequences.record_point(&start_point, &stem);
-    let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-    sequences.record_point(&end_point, &stem);
-    let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-    let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-    let curve = crate::ids::curve(&stem);
-    let edge = crate::ids::edge(&stem);
-
-    ctx.charge_entities(2, "iges_geometry_conics")?;
-    ir.geometry.points.extend([
-        Point::new(start_point.clone(), start, None),
-        Point::new(end_point.clone(), end, None),
-    ]);
-
-    ctx.charge_entities(2, "iges_geometry_conics")?;
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance,
-        },
-        Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance,
-        },
-    ]);
-    sequences.record_curve(&curve, entry.sequence);
-
-    ctx.charge_entities(1, "iges_geometry_conics")?;
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry,
-        source_object: Some(source_object(entry)?),
-    });
-
-    ctx.charge_entities(1, "iges_geometry_conics")?;
-    ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some(parameter_range))
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            start_vertex,
-            end_vertex,
-        )),
-        tolerance,
-    });
-    Ok(edge)
-}
 
 fn endpoint_agrees_with_coefficient_carrier(
     endpoint: Point3,
@@ -656,20 +578,19 @@ pub(super) fn project(
         } else {
             None
         };
-        let edge = match add_bounded_curve(
-            ir,
+        let staged = match FreeEdge::stage(
+            ctx,
+            "iges_geometry_conics",
             entry,
             geometry,
-            BoundedSpan {
+            FreeSpan {
                 start: start_position,
-                end: end_position,
-                parameter_range,
+                end: Some(end_position),
+                parameter_range: Some(parameter_range),
                 tolerance,
             },
-            sequences,
-            ctx,
         ) {
-            Ok(edge) => edge,
+            Ok(staged) => staged,
             Err(error) => {
                 let message = super::non_resource_error(error)?;
                 push_geometry_loss(
@@ -682,7 +603,7 @@ pub(super) fn project(
             }
         };
 
-        wire_edges.push(edge);
+        wire_edges.push(staged.push(ir, sequences));
         decoded.insert(entry.sequence);
     }
 

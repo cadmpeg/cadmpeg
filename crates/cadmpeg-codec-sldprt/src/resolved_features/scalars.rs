@@ -8,20 +8,23 @@ use super::{
     is_class_token, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER,
     VALUE_ONLY_SCALAR_HEADER,
 };
+use crate::carchive::declaration::schema_one_declarations;
 use crate::records::{
-    FeatureInputLane, FeatureInputName, FeatureInputOperand, FeatureInputOperandKind,
-    FeatureInputScalar,
+    Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
+    FeatureInputOperandKind, FeatureInputScalar,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::layout::feature_input_class_reference_trailer as class_reference;
 use crate::layout::feature_input_operand_cell12 as operand_cell;
 use crate::layout::feature_input_padded_scalar_cell as padded;
 use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
+use crate::sole::unanimous;
 
 pub(crate) fn named_scalars(
     payload: &[u8],
@@ -161,18 +164,13 @@ pub(super) fn short_header_witnesses(
             }
         }
     }
-    for (offset, class) in super::names::payload_classes(payload) {
-        if super::parameter_classes::relation_kind(class)
+    for declaration in schema_one_declarations(payload) {
+        if super::parameter_classes::relation_kind(declaration.name)
             != Some(crate::records::ArchiveParameterClass::Integer)
         {
             continue;
         }
-        let Some(end) = offset
-            .checked_add(6)
-            .and_then(|at| at.checked_add(class.len()))
-        else {
-            continue;
-        };
+        let end = declaration.body();
         let Some(token_at) = end.checked_add(4) else {
             continue;
         };
@@ -510,23 +508,6 @@ pub(crate) struct FeatureObjectNames<'a> {
 }
 
 impl<'a> FeatureObjectNames<'a> {
-    /// The name offset of each feature of `histories` that has a name here,
-    /// with its history and feature indexes, in history order.
-    pub(crate) fn feature_offsets(
-        &self,
-        histories: &[crate::records::FeatureHistory],
-    ) -> Vec<(u64, usize, usize)> {
-        let mut offsets = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = self.of(feature) {
-                    offsets.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
-        offsets
-    }
-
     pub(crate) fn new(names: &'a [FeatureInputName]) -> Self {
         let mut by_source = HashMap::new();
         let mut by_value = HashMap::<&str, Option<&FeatureInputName>>::new();
@@ -577,7 +558,7 @@ impl<'a> FeatureObjectNames<'a> {
     /// [`Self::last_repeat`].
     pub(crate) fn of_flat_sketch(
         &self,
-        feature: &crate::records::Feature,
+        feature: &Feature,
         flat: &std::collections::HashSet<&str>,
     ) -> Option<&'a FeatureInputName> {
         self.of(feature).or_else(|| {
@@ -587,7 +568,7 @@ impl<'a> FeatureObjectNames<'a> {
         })
     }
 
-    fn last_repeat(&self, feature: &crate::records::Feature) -> Option<&'a FeatureInputName> {
+    fn last_repeat(&self, feature: &Feature) -> Option<&'a FeatureInputName> {
         let found = self.last_repeat.get(&feature.source_value()?)?;
         (found.value == feature.name).then_some(*found)
     }
@@ -602,7 +583,7 @@ impl<'a> FeatureObjectNames<'a> {
     }
 
     /// Whether source-priority or display-name lookup has an owner candidate.
-    pub(super) fn has_candidate(&self, feature: &crate::records::Feature) -> bool {
+    pub(super) fn has_candidate(&self, feature: &Feature) -> bool {
         feature
             .source_value()
             .is_some_and(|source| self.by_source.contains_key(&source))
@@ -610,45 +591,172 @@ impl<'a> FeatureObjectNames<'a> {
     }
 
     /// The name [`feature_object_name`] finds for `feature` in this lane.
-    pub(crate) fn of(&self, feature: &crate::records::Feature) -> Option<&'a FeatureInputName> {
+    pub(crate) fn of(&self, feature: &Feature) -> Option<&'a FeatureInputName> {
         self.get(feature.source_value(), &feature.name)
+    }
+
+    /// The offset of the object of `feature`: its name in this lane.
+    pub(crate) fn start(&self, feature: &Feature) -> Option<usize> {
+        usize::try_from(self.of(feature)?.offset).ok()
     }
 }
 
-/// Object-name offsets of every history feature in one lane, in ascending order.
-pub(crate) struct FeatureObjectStarts(Vec<u64>);
+/// The objects that a set of features names in one lane, in stream order.
+///
+/// The object of a feature runs from its name to the next name of the set at a
+/// greater offset, else to the end of the lane's bytes. A feature outside the
+/// set does not end the object before it.
+pub(crate) struct FeatureObjects<'l, 'f> {
+    names: FeatureObjectNames<'l>,
+    /// The offset and feature of each object, ascending. The features at one
+    /// offset keep the order of the set.
+    objects: Vec<(usize, &'f Feature)>,
+    payload_len: usize,
+}
 
-impl FeatureObjectStarts {
-    pub(crate) fn new(
-        histories: &[crate::records::FeatureHistory],
-        names: &FeatureObjectNames<'_>,
+impl<'l, 'f> FeatureObjects<'l, 'f> {
+    /// The objects of every feature of `histories`.
+    pub(crate) fn new(histories: &'f [FeatureHistory], lane: &'l FeatureInputLane) -> Self {
+        Self::among(histories.iter().flat_map(|history| &history.features), lane)
+    }
+
+    /// The objects of `features`.
+    pub(crate) fn among(
+        features: impl IntoIterator<Item = &'f Feature>,
+        lane: &'l FeatureInputLane,
     ) -> Self {
-        let mut starts = histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter_map(|feature| names.of(feature))
-            .map(|name| name.offset)
+        let names = FeatureObjectNames::new(&lane.names);
+        let mut objects = features
+            .into_iter()
+            .filter_map(|feature| Some((names.start(feature)?, feature)))
             .collect::<Vec<_>>();
-        starts.sort_unstable();
-        Self(starts)
+        objects.sort_by_key(|(offset, _)| *offset);
+        Self {
+            names,
+            objects,
+            payload_len: lane.native_payload.len(),
+        }
     }
 
-    /// End of the feature object named at `start`: the next feature object
-    /// start after it, else `payload_len`.
-    pub(crate) fn end(&self, start: u64, payload_len: usize) -> usize {
-        self.next(start).unwrap_or(payload_len)
+    pub(crate) fn names(&self) -> &FeatureObjectNames<'l> {
+        &self.names
     }
 
-    /// The next feature object start after `start`.
-    pub(crate) fn next(&self, start: u64) -> Option<usize> {
-        self.0
-            .get(self.0.partition_point(|offset| *offset <= start))
-            .and_then(|offset| usize::try_from(*offset).ok())
+    /// The offset and feature of each object, in stream order.
+    pub(crate) fn in_order(&self) -> &[(usize, &'f Feature)] {
+        &self.objects
+    }
+
+    /// The objects that start before `offset`.
+    pub(crate) fn before(&self, offset: usize) -> &[(usize, &'f Feature)] {
+        &self.objects[..self.objects.partition_point(|(start, _)| *start < offset)]
+    }
+
+    /// The objects that start after `offset`.
+    pub(crate) fn after(&self, offset: usize) -> &[(usize, &'f Feature)] {
+        &self.objects[self.objects.partition_point(|(start, _)| *start <= offset)..]
+    }
+
+    /// The start of the first object after `offset`.
+    pub(crate) fn next_start(&self, offset: usize) -> Option<usize> {
+        self.after(offset).first().map(|(start, _)| *start)
+    }
+
+    /// The start of the object of `feature` and the start of the next one. Where
+    /// several features name one object, the last of them in the set owns it and
+    /// the interval of the others is empty.
+    pub(crate) fn interval(&self, feature: &Feature) -> Option<(usize, Option<usize>)> {
+        let start = self.names.start(feature)?;
+        let to = self.objects.partition_point(|(other, _)| *other <= start);
+        let is_owner = self.objects[..to]
+            .last()
+            .is_none_or(|(other, owner)| *other < start || owner.id == feature.id);
+        let end = if is_owner {
+            self.next_start(start)
+        } else {
+            Some(start)
+        };
+        Some((start, end))
+    }
+
+    /// The bytes of the object that `feature` names, a range within the lane.
+    /// Each of several features that name one object gets them.
+    pub(crate) fn span(&self, feature: &Feature) -> Option<Range<usize>> {
+        let start = self.names.start(feature)?;
+        self.range(start, self.next_start(start))
+    }
+
+    /// The start of each object, the start of the next one and the feature that
+    /// owns it, in stream order, as [`Self::interval`] gives them.
+    pub(crate) fn intervals(
+        &self,
+    ) -> impl Iterator<Item = (usize, Option<usize>, &'f Feature)> + '_ {
+        self.objects
+            .chunk_by(|(left, _), (right, _)| left == right)
+            .filter_map(|same| same.last())
+            .map(|&(start, feature)| (start, self.next_start(start), feature))
+    }
+
+    /// The feature and the bytes of each object, as [`Self::intervals`] gives
+    /// them.
+    pub(crate) fn spans(&self) -> impl Iterator<Item = (&'f Feature, Range<usize>)> + '_ {
+        self.intervals()
+            .filter_map(|(start, end, feature)| Some((feature, self.range(start, end)?)))
+    }
+
+    /// The bytes from the object of `feature` to the first later object whose
+    /// feature `ends` the range, a range within the lane.
+    pub(crate) fn span_until(
+        &self,
+        feature: &Feature,
+        mut ends: impl FnMut(&Feature) -> bool,
+    ) -> Option<Range<usize>> {
+        let start = self.names.start(feature)?;
+        let end = self.after(start).iter().find(|(_, next)| ends(next));
+        self.range(start, end.map(|(offset, _)| *offset))
+    }
+
+    fn range(&self, start: usize, end: Option<usize>) -> Option<Range<usize>> {
+        let end = end.unwrap_or(self.payload_len);
+        (start <= end && end <= self.payload_len).then_some(start..end)
+    }
+}
+
+/// The objects that the features of a document name in each of its lanes.
+pub(crate) struct LaneObjects<'a>(Vec<(&'a FeatureInputLane, FeatureObjects<'a, 'a>)>);
+
+impl<'a> LaneObjects<'a> {
+    pub(crate) fn new(histories: &'a [FeatureHistory], lanes: &'a [FeatureInputLane]) -> Self {
+        let objects = lanes
+            .iter()
+            .map(|lane| (lane, FeatureObjects::new(histories, lane)));
+        Self(objects.collect())
+    }
+
+    /// Each lane and its objects.
+    pub(crate) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (&'a FeatureInputLane, &FeatureObjects<'a, 'a>)> {
+        self.0.iter().map(|(lane, objects)| (*lane, objects))
+    }
+
+    /// What `read` gives for the bytes of the object of `feature`, when every
+    /// lane that holds the object gives it. A lane that holds the object and
+    /// reads nothing from it does not agree with a lane that reads a value.
+    pub(crate) fn agreed<T: PartialEq>(
+        &self,
+        feature: &Feature,
+        read: impl Fn(&FeatureInputLane, Range<usize>) -> Option<T>,
+    ) -> Option<T> {
+        let readings = self
+            .iter()
+            .filter_map(|(lane, objects)| Some(read(lane, objects.span(feature)?)));
+        unanimous(readings).flatten()
     }
 }
 
 pub(crate) fn feature_object_name<'a>(
-    feature: &crate::records::Feature,
+    feature: &Feature,
     lane: &'a FeatureInputLane,
 ) -> Option<&'a FeatureInputName> {
     if let Some(source_id) = feature.source_value() {

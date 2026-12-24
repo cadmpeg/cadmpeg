@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
+use cadmpeg_ir::units::{
+    FinitePoint3, FiniteVector3, NonzeroVector3, ProperRigidTransform, UnitVector3,
+};
 
 use super::maps::BodyOperand;
 use super::operation::{operands::FaceRead, Operation, Turn};
@@ -18,6 +19,7 @@ use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
 };
+use crate::assembly::constraints::MM_PER_CM;
 use crate::pmdc::PmDcReference;
 use crate::sketch::PmDcTransform;
 
@@ -257,71 +259,16 @@ fn decode<'a>(
 }
 
 fn rigid_motion(matrix: [[f64; 4]; 4]) -> Option<(FiniteVector3, Option<Turn>)> {
-    if matrix[3] != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    let transform = Transform::affine([matrix[0], matrix[1], matrix[2]])?;
-    if !transform.is_proper_rigid() {
-        return None;
-    }
-    let translation = FiniteVector3::new(Vector3::new(
-        matrix[0][3] * 10.0,
-        matrix[1][3] * 10.0,
-        matrix[2][3] * 10.0,
-    ))?;
-    let diagonal = [
-        1.0 + matrix[0][0] + matrix[1][1] + matrix[2][2],
-        1.0 + matrix[0][0] - matrix[1][1] - matrix[2][2],
-        1.0 - matrix[0][0] + matrix[1][1] - matrix[2][2],
-        1.0 - matrix[0][0] - matrix[1][1] + matrix[2][2],
-    ];
-    let largest = (0..4).max_by(|&left, &right| diagonal[left].total_cmp(&diagonal[right]))?;
-    let component = diagonal[largest].sqrt() * 0.5;
-    let divisor = component * 4.0;
-    let mut quaternion = match largest {
-        0 => [
-            component,
-            (matrix[2][1] - matrix[1][2]) / divisor,
-            (matrix[0][2] - matrix[2][0]) / divisor,
-            (matrix[1][0] - matrix[0][1]) / divisor,
-        ],
-        1 => [
-            (matrix[2][1] - matrix[1][2]) / divisor,
-            component,
-            (matrix[0][1] + matrix[1][0]) / divisor,
-            (matrix[0][2] + matrix[2][0]) / divisor,
-        ],
-        2 => [
-            (matrix[0][2] - matrix[2][0]) / divisor,
-            (matrix[0][1] + matrix[1][0]) / divisor,
-            component,
-            (matrix[1][2] + matrix[2][1]) / divisor,
-        ],
-        _ => [
-            (matrix[1][0] - matrix[0][1]) / divisor,
-            (matrix[0][2] + matrix[2][0]) / divisor,
-            (matrix[1][2] + matrix[2][1]) / divisor,
-            component,
-        ],
-    };
-    if quaternion[0] < 0.0 {
-        quaternion = quaternion.map(|value| -value);
-    }
-    let [w, x, y, z] = quaternion;
-    let sine = x.hypot(y).hypot(z);
-    if sine == 0.0 {
-        return Some((translation, None));
-    }
-    let direction = UnitVector3::normalized(Vector3::new(x / sine, y / sine, z / sine))?;
-    let angle = Angle::new(2.0 * sine.atan2(w))?;
-    Some((
-        translation,
-        Some(Turn {
-            origin: FinitePoint3::ZERO,
-            direction: NonzeroVector3::from(direction),
-            angle,
-        }),
-    ))
+    let transform = ProperRigidTransform::new(Transform::from_matrix(matrix)?)?;
+    let translation = transform
+        .scaled_translation(PositiveReal::new(MM_PER_CM)?)?
+        .translation();
+    let turn = transform.axis_angle().map(|(direction, angle)| Turn {
+        origin: FinitePoint3::ZERO,
+        direction: NonzeroVector3::from(direction),
+        angle,
+    });
+    Some((translation, turn))
 }
 
 pub(super) fn project(

@@ -18,8 +18,8 @@ pub(super) struct TreatmentIndex {
 }
 impl TreatmentIndex {
     fn new(result: &AsmHistoricalTopology, preceding: &AsmHistoricalTopology) -> Self {
-        let result_boundaries = super::treatment_candidates::face_boundary_edge_index(result);
-        let preceding_boundaries = super::treatment_candidates::face_boundary_edge_index(preceding);
+        let result_boundaries = super::topology_cache::complete_face_boundaries(result);
+        let preceding_boundaries = super::topology_cache::complete_face_boundaries(preceding);
         let rows = super::treatment_candidates::treatment_face_supports(
             &result.faces,
             result,
