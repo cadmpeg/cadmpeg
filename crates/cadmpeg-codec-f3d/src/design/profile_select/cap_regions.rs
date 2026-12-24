@@ -37,14 +37,15 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::planar::segment::point_chord_distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
     boundary_use_carrier_indexed, boundary_use_samples, boundary_use_samples_indexed,
-    point_in_polygon, point_segment_distance, profile_loop_contains_points, AtomicSketchRegion,
-    BoundaryCarrier, ProfileGeometryWork,
+    point_in_polygon, profile_loop_contains_points, AtomicSketchRegion, BoundaryCarrier,
+    ProfileGeometryWork,
 };
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPlane,
@@ -279,7 +280,7 @@ impl Piece {
     /// The distance from `point` to the piece.
     fn distance(&self, point: Point2) -> f64 {
         match *self {
-            Piece::Line(start, end) => point_segment_distance(point, (start, end)),
+            Piece::Line(start, end) => point_chord_distance(point, (start, end)),
             Piece::Arc {
                 center,
                 radius,
@@ -1734,7 +1735,7 @@ fn outlines_agree_indexed(
 fn polyline_distance(point: Point2, points: &[Point2]) -> f64 {
     points
         .windows(2)
-        .map(|pair| point_segment_distance(point, (pair[0], pair[1])))
+        .map(|pair| point_chord_distance(point, (pair[0], pair[1])))
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -2459,7 +2460,7 @@ fn edge_piece_indexed(
                 && off_line(to) <= tolerance
             {
                 return match interior {
-                    Some(point) if point_segment_distance(point, (start, end)) > tolerance => None,
+                    Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
                     _ => Some((Piece::Line(start, end), None)),
                 };
             }
@@ -2681,7 +2682,7 @@ fn edge_piece(
                 && off_line(to) <= tolerance
             {
                 return match interior {
-                    Some(point) if point_segment_distance(point, (start, end)) > tolerance => None,
+                    Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
                     _ => Some((Piece::Line(start, end), None)),
                 };
             }
@@ -2765,7 +2766,7 @@ fn sampled_piece(
         return None;
     }
     let Some(middle) =
-        interior.filter(|point| point_segment_distance(*point, (start, end)) > tolerance)
+        interior.filter(|point| point_chord_distance(*point, (start, end)) > tolerance)
     else {
         // An axis that ran along the chord would have proven the line.
         return axis.is_none().then_some(Piece::Line(start, end));
@@ -2843,7 +2844,7 @@ fn polygon_area(ring: &[Point2]) -> f64 {
 
 fn clearance(point: Point2, ring: &[Point2]) -> f64 {
     (0..ring.len())
-        .map(|i| point_segment_distance(point, (ring[i], ring[(i + 1) % ring.len()])))
+        .map(|i| point_chord_distance(point, (ring[i], ring[(i + 1) % ring.len()])))
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -2960,7 +2961,7 @@ fn sample_points(
                     }
                 }
             }
-            if point_segment_distance(point, (seg.a, seg.b)) <= tolerance {
+            if point_chord_distance(point, (seg.a, seg.b)) <= tolerance {
                 return true;
             }
         }
@@ -2995,7 +2996,7 @@ fn sample_points(
                     }
                 }
             }
-            let d = point_segment_distance(point, (seg.a, seg.b));
+            let d = point_chord_distance(point, (seg.a, seg.b));
             if d <= tolerance {
                 return false;
             }
@@ -3112,7 +3113,7 @@ fn sample_points(
                                 }
                             }
                         }
-                        let dist = point_segment_distance(point, (seg.a, seg.b));
+                        let dist = point_chord_distance(point, (seg.a, seg.b));
                         if dist < room {
                             room = dist;
                             room_sq = dist * dist;

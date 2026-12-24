@@ -223,11 +223,11 @@ fn an_inspecting_decode_marks_the_shell_and_lists_no_record() {
 
 #[test]
 fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
-    let orphan = "face $-1 -1 $-1 $-1 $-1 $-1 $-1 $8 forward single #";
-    let source = edited("End-of-ASM-data", &format!("{orphan}\nEnd-of-ASM-data"));
+    let vertex = "tvertex $-1 -1 $-1 $14 0 $19 $-1 0 -0.5 #";
+    let source = edited("vertex $-1 -1 $-1 $14 0 $19 #", vertex);
     let bytes = source.as_bytes();
     let brep = crate::test_support::with_service_context(bytes, |ctx| {
-        let parsed = crate::sat::parse(ctx, bytes).expect("cone with an orphan face");
+        let parsed = crate::sat::parse(ctx, bytes).expect("cone with an undecoded vertex");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
             inspect_with_source(
@@ -246,7 +246,7 @@ fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
     let [record] = brep.unknowns.as_slice() else {
         panic!("one undecoded source record");
     };
-    assert_eq!(record.data(), Some(orphan.as_bytes()));
+    assert_eq!(record.data(), Some(vertex.as_bytes()));
     let source = brep
         .annotation_records
         .iter()
@@ -286,6 +286,7 @@ fn a_face_whose_surface_names_no_record_drops_what_only_it_reaches_and_marks_its
         }],
     );
     let brep = decode(&source, DecodePurpose::Model);
+    assert!(!brep.withheld[0].is_face_on_no_shell());
     assert_eq!(brep.shells.len(), 1);
     assert_eq!(brep.shells[0].id.as_str(), "f3d:brep:entity#2");
     assert_eq!(brep.shells[0].unstated, Some(Unstated::Members));
@@ -476,14 +477,31 @@ fn a_region_with_no_body_is_given_up() {
 }
 
 #[test]
-fn a_face_on_no_shell_stays_retained() {
-    let source = edited(
-        "face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #",
-        "face $-1 -1 $-1 $-1 $6 $-1 $-1 $8 forward single #",
+fn a_face_on_no_shell_drops_its_surface_and_what_only_its_loops_reach() {
+    let face = "face $-1 -1 $-1 $-1 $6 $-1 $-1 $8 forward single #";
+    let source = edited("face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #", face);
+    assert_given_up(
+        &source,
+        &[Expected {
+            kind: "face",
+            line: face,
+            given_up: Cause::Undecoded,
+            cause: "standalone source face has no shell owner",
+            dropped: &[
+                "f3d:brep:entity#11",
+                "f3d:brep:entity#4",
+                "f3d:brep:entity#6",
+                "f3d:brep:entity#8",
+            ],
+            marked: &[],
+        }],
     );
     let brep = decode(&source, DecodePurpose::Model);
-    assert!(brep.withheld.is_empty());
-    assert!(brep.unknowns.len() > decode(cone(), DecodePurpose::Model).unknowns.len());
+    assert!(brep.withheld[0].is_face_on_no_shell());
+    assert_eq!(
+        brep.unknowns.len(),
+        decode(cone(), DecodePurpose::Model).unknowns.len()
+    );
 }
 
 #[test]

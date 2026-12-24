@@ -16,6 +16,32 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const POINT_DIRECTION_TYPE_GUID: &str = "F2A7590D-6654-4674-B393-A2AEF4FEC48A";
 
+/// The members of a point-direction record that depend on the version of its
+/// type [`POINT_DIRECTION_TYPE_GUID`], whichever scope names the record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PointDirectionVersion {
+    /// Whether the byte before the tangent point data is stored.
+    pub(crate) tangent_prefix: bool,
+    /// Whether the tangent point data is stored.
+    pub(crate) tangent: bool,
+}
+
+impl PointDirectionVersion {
+    /// `None` for a version whose members are not known.
+    pub(crate) fn new(version: u32) -> Option<Self> {
+        let (tangent_prefix, tangent) = match version {
+            1 => (false, false),
+            2 => (false, true),
+            4 => (true, true),
+            _ => return None,
+        };
+        Some(Self {
+            tangent_prefix,
+            tangent,
+        })
+    }
+}
+
 #[cfg(test)]
 std::thread_local! {
     pub(crate) static WORK_GEOMETRY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
