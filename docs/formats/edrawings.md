@@ -1,27 +1,44 @@
-# SolidWorks eDrawings package (`.eprt`, `.easm`): Format Specification
+# SolidWorks eDrawings package (`.eprt`, `.easm`, `.edrw`): Format Specification
 
 > **License:** This document is released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Attribute to the cadmpeg project.
 
-This specification covers the container of the eDrawings part (`.eprt`) and assembly (`.easm`) package, the wrapper around the model stream in its `eModel` member, and the model stream that the codec decodes. Unknown parts are in [`edrawings-open-items.md`](edrawings-open-items.md).
+This specification covers the container of the eDrawings part (`.eprt`), assembly (`.easm`), and drawing (`.edrw`) package, bare HSF model streams, the wrapper around the model stream in its `eModel` member, and the model stream that the codec decodes. Unknown parts are in [`edrawings-open-items.md`](edrawings-open-items.md).
 
 ## 1. Package
 
 ### 1.1 Container
 
-A package is a ZIP archive with the framing in [`zip.md`](zip.md). The first local member is `eModel`. Members use the DEFLATE method (8).
+A package is a ZIP archive with the framing in [`zip.md`](zip.md), or a bare HSF model stream (§2) outside a ZIP archive. The first local member of a package is `eModel`. Members use the stored (0) or DEFLATE (8) method.
+
+The optional 92-byte archive prefix precedes the ZIP archive:
+
+| Part | Size | Content |
+| ---- | ---- | ------- |
+| Magic | 7 bytes | `5b 01 00 00 00 be 0d`. |
+| Label | 13 bytes | ASCII `2008+ archive`. |
+| Padding | 68 bytes | Zero bytes. |
+| Sentinel | 4 bytes | `ff ff ff 7f` (`0x7fffffff` little-endian). |
+
+The layout table `docs/layouts/edrawings.toml` records these offsets as `archive_prefix`. In a prefixed archive, central directory and local header offsets are either relative to the start of the ZIP archive or relative to the start of the file. The codec derives the archive base from the central directory start and its declared offset, so it reads both forms.
+
+A ZIP central directory can list one member name more than once. When all declarations of a repeated name carry the same compression method, flags, CRC-32, declared sizes, and stored bytes, the codec keeps all declarations in inspection and reads the first declaration with no loss. When declarations of a repeated name differ, the codec reads the first declaration and reports `edrawings/container.duplicate-member`.
 
 ### 1.2 Members
 
 | Member name | Present in | Role |
 | ----------- | ---------- | ---- |
-| `eModel` | part, assembly | The model stream (§2). |
-| `preview.jpg` | part, assembly | JPEG preview image. |
-| `OLE` | part, assembly | 12 bytes: `38 4a 00 00` and eight zero bytes. |
-| `scene.xml` | part, assembly | XML `SceneData` root with environment and lighting. |
-| `materials.xml` | assembly | XML material table. |
-| `FileProperties.xml` | assembly | XML document properties. |
+| `eModel` | part, assembly, drawing | The model stream (§2). |
+| `preview.jpg`, `preview.png` | part, assembly, drawing | JPEG or PNG preview image (`preview-image`). |
+| `OLE` | part, assembly, drawing | 12 bytes: a little-endian `u32` equal to `(year - 2007) * 1000` for the release year of the writer (for example 5000 for 2012, 19000 for 2026), followed by eight zero bytes. |
+| `scene.xml` | part, assembly, drawing | XML `SceneData` root (`SceneDataVersion`) containing `Environment` (`IsSet`, `BGType`, `BGImageType`, `Color1`/`Color2`, `EnvMap`, `BGEnvMap`, `UpVector`), `Lighting` (`Ambient` with RGB, `Strength`, `DefaultGloss`, and `Lights` with `Light` elements carrying `Type`, `Ambient`, `Diffuse`, `Specular`, `Enabled`, `InModelSpace`, `Color`, `Direction`), and `Scene` (`IsSet`, `Walls`/`Wall`, `Floor`, `Corner1`..`Corner4`, `Normal`, `Tangent`, `Material`/`MaterialProps`, `RVAppearanceProps`, `TextureProps`, `FloorShadow`, `SelfShadow`, `FloorReflection`). |
+| `materials.xml` | part, assembly, drawing | XML `Materials` root (`MaterialsVersion`, `RealViewEnabled`) containing `Entity` elements (`name` attribute matching a body segment path). Each `Entity` holds `Material` with `MaterialProps` (`Ambient`, `Diffuse`, `Emission`, `Shininess`, `Specular`, `Transparency`) and optional `RVAppearanceProps` (`MaterialName`, `TextureMappingMode`, `FaceWidth`, `ColorForm`, `Reflectivity`, `ColorMix`, `SurfaceFinishShaderType`, `BumpTextureFilename`, `BumpStrength`, `DisplacementDistance`, `CustomBumpIsNormalMap`, `CustomBumpIsStencilMap`, `MaterialColor1`, `MaterialColor2`, `UDir`, `VDir`, `Center`) and optional `TextureProps` (`TextureAngle`, `TextureFilename`, `TextureMirrored`, `TextureRenderMode`, `TextureScale`, `TextureTrans`). |
+| `attachments.xml` | assembly | XML `Attachments` root (`AttachmentsVersion`, `AttachmentsArchivePath`) listing `Attachment` elements (`Type`, `File_Archive_Path`, `Configuration_Name`, `Preview_Image`). Mapped to `manifest`. |
+| `Attachments.zip` | assembly | Nested ZIP archive (which may also carry the 92-byte archive prefix) holding the files named by `attachments.xml`. Mapped to `nested-archive`. |
+| `AttachmentPreviews\<name>.jpg`, `.png` | assembly | Preview image of an attachment named by `attachments.xml` (forward or backward slash accepted). Mapped to `thumbnail`. |
+| `*.markup` | part, assembly, drawing | Review markup stream in HSF wrapper format. Mapped to `auxiliary`. |
+| `FileProperties.xml` | part, assembly | XML `FileProperties` root (`FilePropertiesVersion`) containing `Entity` elements (`PartName`, `Path`, `Visibility`) with `CustomProperties` (`PropCount`) and `ConfigSpecificProperties` (`ConfigCount`); entry child elements are unknown (open item EDR-06). Mapped to `properties`. |
 
-The codec compares member names byte for byte and requires only `eModel`. The order of the members has no meaning to the codec.
+The codec compares member names byte for byte except for the case-insensitive image extension of `AttachmentPreviews` entries, and requires only `eModel`. The order of the members has no meaning to the codec.
 
 ## 2. The `eModel` member
 
@@ -34,19 +51,20 @@ The member is one byte string in this order:
 | Comment line | 15 bytes | ASCII `;; HSF V<major>.<minor> ` and `0x0a`. |
 | `I` record | 5 bytes | Tag `0x49`, then a `u32` little-endian. |
 | `B` record | 26 bytes | Tag `0x42`, one flag byte, then six `f32` little-endian. |
+| `B` record (20.90 and later) | 27 bytes | Tag `0x42`, one precision byte, one flag byte, then six `f32` little-endian. |
 | `Z` record | to the end of the member | Tag `0x5a`, one zlib stream (§2.3), and the tail. |
 
-The six `f32` of the `B` record are the minimum corner `x y z` and the maximum corner `x y z` of a bounding box. The unit is not known (open item EDR-02). The flag byte and the `I` value have no known meaning (open item EDR-01).
+The `B` record (and the short `b` record, tag `0x62`) carries an optional precision byte on stream version `20.90` and later: `0` selects single-precision `f32` coordinates; any other value is unsupported and refused. The flag byte selects the representation: `0` holds six `f32` little-endian values, the minimum corner `x y z` and the maximum corner `x y z` of a bounding box; `1` holds four `f32` little-endian values. The bounds values use the same coordinate unit as the vertices of the model stream (open item EDR-02). The `I` record holds a `u32` (values `0`, `4`, and `0x8004` occur; open item EDR-01).
 
-Records follow in file order. Each starts with a tag byte, then the fields of that record, and the wrapper ends after the `Z` tag. A tag other than `I`, `B`, and `Z` is an error. A record occurs at most once. At most eight records precede the `Z` tag. The codec accepts any order of `I` and `B` and does not search for the `Z` tag. With the comment line, the `I` record, and the `B` record in this order, the zlib stream starts at offset 47 (15 + 5 + 26 + 1); the layout table `docs/layouts/edrawings.toml` gives the offsets.
+Records follow in file order. Each starts with a tag byte, then the fields of that record, and the wrapper ends after the `Z` tag. A tag other than `I`, `B`, `b`, and `Z` is an error. Each record occurs at most once. At most eight records precede the `Z` tag. The codec accepts any order of `I`, `B`, and `b` and does not search for the `Z` tag. With the comment line, the `I` record, and the `B` record in this order, the zlib stream starts at offset 47 (15 + 5 + 26 + 1) before version `20.90` and at offset 48 (15 + 5 + 27 + 1) at version `20.90` and later; the layout table `docs/layouts/edrawings.toml` gives the offsets.
 
 ### 2.2 Stream version
 
-The comment line states the HSF stream version. The codec maps the text `19.10` to the dialect `edrawings:hsf-19-10`, the text `18.00` to the dialect `edrawings:hsf-18-00`, and the text `19.00` to the dialect `edrawings:hsf-19-00`. Every other version text is `edrawings:unknown`, and its stream is read with the rules of `edrawings:hsf-19-10`. 
+The comment line states the HSF stream version. The codec maps the text `19.10` to the dialect `edrawings:hsf-19-10`, the text `18.00` to the dialect `edrawings:hsf-18-00`, the text `19.00` to the dialect `edrawings:hsf-19-00`, and the text `20.90` to the dialect `edrawings:hsf-20-90`. Every other version text is `edrawings:unknown`, and its stream is read with the rules of `edrawings:hsf-19-10`.
 
 ### 2.3 Zlib stream and tail
 
-The zlib stream starts at the first byte after the `Z` tag. The stream ends with the Adler-32 sum, and its end is found by inflating, not by a stored length. The bytes after the end of the stream are the tail. The decoder transfers no tail byte (open item EDR-05). A tail other than one zero byte is kept out of the model and reported as `edrawings/stream.trailing-bytes`.
+The zlib stream starts at the first byte after the `Z` tag. The stream ends with the Adler-32 sum, and its end is found by inflating, not by a stored length. If another `Z` tag immediately follows the end of a zlib stream, the codec inflates each consecutive `Z` block and concatenates the inflated bytes in order. The bytes after the end of the last zlib stream are the tail. The decoder transfers no tail byte (open item EDR-05). A tail other than one zero byte is kept out of the model and reported as `edrawings/stream.trailing-bytes`.
 
 The inflated bytes are the HOOPS Stream Format body. Its first byte is `5b`, the ASCII character `[`. Section 3 gives the layout of the body.
 
@@ -67,7 +85,7 @@ The model stream is the inflated body of the `eModel` member. It is a sequence o
 
 | Part | Content |
 | ---- | ------- |
-| Header block | `[`, a `u32` L, L + 1 bytes, `]`. The content has no use for decoding. |
+| Header block | `[`, a `u32` L, the application payload ending with `]`. When the payload starts with `0xbe`, it holds four `pstr` fields (writer release, build string, and two auxiliary strings), one flag byte (`0` or `1`), 16 `f32` matrix values, a `u32` revision integer, one flag byte (`0` or `1`), 16 opaque bytes, an include path `pstr`, two opaque `pstr` blobs (16 or 24 bytes, then 16 bytes), the active configuration `pstr`, two flag bytes, a semicolon-terminated revision history `pstr` ending in the revision integer, and (for revisions after 17) one flag byte, a third opaque `pstr` blob (16 or 24 bytes), and a fixed tail (4 bytes for revision 22, 12 bytes for revision 26, 48 bytes for revision 33 and later). The closing `]` sits at offset `L + 6` when the include path is non-empty, `L + 7` when it is empty (or three bytes further when `flag_0` is 1 with a non-empty include path; open item EDR-11). The decoder writes writer release, build string, and revision integer into source attributes (`hsf_writer`, `hsf_build`, `hsf_revision`) when present. |
 | Camera | `}`, one byte, eleven `f32`, a `pstr`. |
 | User options | `U` records. |
 | Line styles | One optional `h` record. |
@@ -311,14 +329,15 @@ The cause of a give-up sets its code. The charge is the one loss of the given-up
 
 ## 5. Detection
 
-Detection reads the byte prefix only. A prefix that starts with the ZIP local header, whose first member is named `eModel`, and whose first bytes open with `;; HSF V`, has high confidence. For a DEFLATE member the probe inflates the first 1024 compressed bytes. A package that names an `eModel` member any other way has medium confidence. Any other input has no confidence, including a ZIP without an `eModel` member. The file extension takes no part.
+Detection reads the byte prefix only. A bare stream that opens with a valid `;; HSF V<major>.<minor>` comment line ended by `\n` has high confidence. A prefix that starts with the 92-byte archive prefix (§1.1) skips those 92 bytes and applies the ZIP rule to the remainder; a truncated prefix shorter than 92 bytes has no confidence. A ZIP prefix whose first local member is named `eModel`, and whose first bytes open with `;; HSF V`, has high confidence. For a DEFLATE member the probe inflates the first 1024 compressed bytes. A ZIP package that names an `eModel` member any other way has medium confidence. Any other input has no confidence, including a ZIP (plain or prefixed) without an `eModel` member such as `Attachments.zip`. The file extension takes no part.
 
 ## 6. Losses
 
 | Code | Meaning |
 | ---- | ------- |
-| `edrawings/source.dialect-unverified` | The stream version is none of `19.10`, `18.00`, and `19.00`. |
+| `edrawings/source.dialect-unverified` | The stream version is none of `18.00`, `19.00`, `19.10`, and `20.90`. |
 | `edrawings/container.directory-recovered` | The ZIP central directory was unreadable. |
+| `edrawings/container.duplicate-member` | Repeated ZIP central entry names carry differing metadata or payloads; the first declaration was kept. |
 | `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream. |
 | `edrawings/model.no-geometry` | The model stream has no instance with a body that the decoder could build. |
 | `edrawings/model.object-invalid` | Shell slots outside every library body whose object is absent or is the source of a shell instance, or body references of instances that name no library body. The message counts them. The text of a given-up repeated object, object of a slot outside every library body, or instance node without a library body (§4.1) starts with this code. |

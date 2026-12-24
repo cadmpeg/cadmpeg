@@ -19,7 +19,8 @@ use crate::stream::StreamVersion;
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::{
-    EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_UNKNOWN,
+    EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_HSF_20_90,
+    EDRAWINGS_UNKNOWN,
 };
 
 /// Key of the stream version in [`DialectMatch::declared`].
@@ -31,6 +32,8 @@ const VERSION_19_10: &str = "19.10";
 const VERSION_18_00: &str = "18.00";
 /// The version of `edrawings:hsf-19-00`.
 const VERSION_19_00: &str = "19.00";
+/// The version of `edrawings:hsf-20-90`.
+const VERSION_20_90: &str = "20.90";
 
 /// The record rules a stream is walked with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +104,15 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification
             ),
             Grammar::SolidWorksLate,
         ),
+        Some(version) if version.text() == VERSION_20_90 => DialectClassification(
+            State::Admitted(
+                DialectMatch::admitted(EDRAWINGS_HSF_20_90).with_declared_entry(
+                    cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
+                    version.text(),
+                ),
+            ),
+            Grammar::Resaved,
+        ),
         Some(version) => DialectClassification(
             State::Residual(
                 DialectMatch::residual(EDRAWINGS_UNKNOWN).with_declared_entry(
@@ -147,7 +159,8 @@ mod tests {
     use cadmpeg_core::dialect::{Admission, DialectId};
 
     use super::registry_ids::{
-        EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_UNKNOWN,
+        EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_HSF_20_90,
+        EDRAWINGS_UNKNOWN,
     };
     use super::{classify, Grammar};
     use crate::loss::EdrawingsLossCode;
@@ -189,6 +202,12 @@ mod tests {
     fn the_late_solidworks_version_is_admitted_with_its_grammar() {
         let grammar = admitted("19.00", &EDRAWINGS_HSF_19_00);
         assert_eq!(grammar, Grammar::SolidWorksLate);
+    }
+
+    #[test]
+    fn version_20_90_is_admitted() {
+        let grammar = admitted("20.90", &EDRAWINGS_HSF_20_90);
+        assert_eq!(grammar, Grammar::Resaved);
     }
 
     #[test]

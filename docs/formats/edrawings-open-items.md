@@ -20,19 +20,19 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-01. Wrapper record meaning
 
-**Question.** What do the `u32` of the `I` record and the flag byte of the `B` record mean? Which other wrapper tags occur?
+**Question.** What do the `u32` bits of the `I` record (including `0x8000` in `0x8004`) and non-zero values of the `B` precision byte or flag byte mean? Which other wrapper tags occur?
 
-**Known.** `edrawings.md` §2.1 gives the layout. Both samples hold 4 and 0. The reader accepts only the tags `I`, `B`, and `Z`. Both samples hold the order `I`, `B`, `Z`, and the reader accepts any order of `I` and `B`. The comment line of both samples is 15 bytes, and the zlib stream starts at offset 47.
+**Known.** `edrawings.md` §2.1 gives the layout. The `I` record carries `0`, `4`, or `0x8004` (`32772`). Stream version `20.90` prepends a zero precision byte before the flag byte of `B`. The reader accepts `I`, `B`, `b`, and `Z` in any order before `Z`.
 
-**Need.** We must know whether a file with another value or another tag changes how we read the model stream.
+**Need.** We must know whether another `I` value, a non-zero precision byte, or another wrapper tag changes how we read the model stream.
 
-### EDR-02. Bounds unit and frame
+### EDR-02. Bounds frame and unit label
 
-**Question.** In which unit and which frame are the bounds of the `B` record?
+**Question.** In which frame are the bounds of the `B` record stored, and where is the unit stated when a stream uses document units instead of metres?
 
-**Known.** The six values form a small box near the origin in both samples, and each minimum value is at most the matching maximum value.
+**Known.** The six values of `B` flag `0` form a min/max box matching the coordinate unit of the model stream vertices: metres in `SWeModels` streams, and unscaled document units (mm, m, or inches) in add-in streams that write coordinates in those units.
 
-**Need.** We must convert the lengths of the model stream to millimetres.
+**Need.** We must confirm whether the bounds lie in the world frame for transformed assemblies and whether another member states the unit scale.
 
 ### EDR-03. Records with unknown meaning
 **Question.** What do these fields mean: the constant byte after the `S` opcode of a shell, the first mask byte of the `~` record, the flag byte of the `&` record, the `u32` of the `0` record, the `0xff` flag of the `-` and `0x0d` records, the symbol code of the `@` record, and the content of the header block, the camera, and the texture matrix?
@@ -43,11 +43,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-04. Other stream versions
 
-**Question.** Which stream versions other than `19.10`, `19.00`, and `18.00` occur, and do they change the wrapper or the model stream?
+**Question.** Which stream versions other than `18.00`, `19.00`, `19.10`, and `20.90` occur, and do they change the wrapper or the model stream?
 
-**Known.** `edrawings.md` §2.2 maps `19.10`, `19.00`, and `18.00` to a dialect. The re-saved samples declare `19.10`. The files that SolidWorks wrote declare `18.00` or `19.00`. Any other version is read with the rules of `19.10` and reported as `edrawings/source.dialect-unverified`.
+**Known.** `edrawings.md` §2.2 maps `18.00`, `19.00`, `19.10`, and `20.90` to dialects. Versions `7.00`, `8.05`, `10.02`, `12.00`, `12.15`, `13.05`, `14.50`, `16.10`, `17.85`, `21.00`, and `21.15` have not been verified here and remain on `edrawings:unknown`, read with the rules of `19.10` and reported as `edrawings/source.dialect-unverified`.
 
-**Need.** We must know whether the dialect rows `edrawings:hsf-19-10`, `edrawings:hsf-19-00`, and `edrawings:hsf-18-00` cover other files.
+**Need.** We must verify representative streams of each remaining version before adding dialect rows and record rules for them.
 
 ### EDR-05. Tail byte
 
@@ -59,11 +59,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-06. Auxiliary members
 
-**Question.** What are the grammars of `scene.xml`, `materials.xml`, `FileProperties.xml`, and `OLE`, and how do they relate to the model stream?
+**Question.** What are the child elements of `CustomProperties` and `ConfigSpecificProperties` in `FileProperties.xml`, and how do `scene.xml` lighting and `materials.xml` entries map onto the model stream?
 
-**Known.** `edrawings.md` §1.2 names the members. The codec lists them and does not read them. Both samples use the DEFLATE method for every member. The member order of both samples is `eModel`, `preview.jpg`, `OLE`, `materials.xml` (assembly), `scene.xml`, `FileProperties.xml` (assembly), so a part has four members and an assembly has six. The `OLE` member holds `38 4a 00 00` and eight zero bytes.
+**Known.** `edrawings.md` §1.2 documents the verified layouts of `OLE`, `scene.xml`, `materials.xml`, `attachments.xml`, `Attachments.zip`, `AttachmentPreviews`, `*.markup`, and the outer elements of `FileProperties.xml` (`FileProperties`, `Entity`, empty `CustomProperties`, and empty `ConfigSpecificProperties`). The `OLE` member holds a little-endian `u32` equal to `(year - 2007) * 1000` followed by eight zero bytes.
 
-**Need.** We must know them to transfer materials, document properties, and lighting.
+**Need.** Save a part or assembly with populated custom and configuration-specific properties to establish the entry child elements of `FileProperties.xml`, and verify how `materials.xml` and `scene.xml` override or supplement HSF attributes.
 
 ## 2. Model stream
 ### EDR-07. Attribute masks
@@ -94,12 +94,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must know whether the version or the writer selects the rules. The decoder can give up the `eModel` member of a file in the other combination, or read it with wrong rules.
 
-### EDR-11. Header length and trailer code
-**Question.** Why does the closing bracket of the header block stand L + 7 bytes after the opcode in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`, and L + 6 in `edrawings:hsf-19-10`? What do the trailer codes `be 2c` (`18.00`) and `be 2d` (`19.00`) mean, against `be 33` (`19.10`)?
+### EDR-11. Header length accounting and opaque fields
 
-**Known.** `edrawings.md` §3.11 gives the end offset. The reader skips the content between the length and the bracket and does not check the trailer code.
+**Question.** Why does the declared length `L` of the `[` `0xBE` header block fall short by `1` byte when the include path is non-empty, `2` bytes when it is empty, and `3` additional bytes on some flagged headers? What do the opaque byte blocks and 48-byte tail hold?
 
-**Need.** We must know the content of the header block to find a file where the end offset rule fails.
+**Known.** `edrawings.md` §3.2 gives the field walk and length accounting. The `revision` `u32` in the header matches the trailer code (`0x2c` for 44, `0x2d` for 45, `0x33` for 51) when the trailer carries the plain revision envelope. Longer terminal envelopes carry configuration bitmaps.
+
+**Need.** We must know the meaning of the opaque header fields and the source of the length deficit to accept future header variants without a heuristic adjustment.
 
 ### EDR-12. Material extra bytes
 **Question.** What do the seven extra bytes of a material with flags `01 09` hold, and which other flag values occur?

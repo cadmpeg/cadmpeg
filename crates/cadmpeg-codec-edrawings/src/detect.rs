@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Content detection for eDrawings packages.
+//! Content detection for eDrawings packages and bare HSF model streams.
 //!
-//! A ZIP prefix whose first local member is `eModel`, and whose bytes open
-//! with the HSF comment `;; HSF V`, is [`Confidence::High`]. A ZIP that names
-//! an `eModel` member any other way is [`Confidence::Medium`]. Any other
-//! input is [`Confidence::No`]: a ZIP without an `eModel` member is not an
-//! eDrawings package, so the codec stays out of the tie among generic ZIPs.
+//! A bare model stream that opens with a valid `;; HSF V<major>.<minor>`
+//! comment line is [`Confidence::High`]. A ZIP archive (plain or preceded by
+//! the 92-byte eDrawings archive prefix) whose first local member is `eModel`,
+//! and whose bytes open with the HSF comment `;; HSF V`, is
+//! [`Confidence::High`]. A ZIP that names an `eModel` member any other way is
+//! [`Confidence::Medium`]. Any other input is [`Confidence::No`]: a ZIP without
+//! an `eModel` member is not an eDrawings package, including a prefixed
+//! attachment archive, so the codec stays out of the tie among generic ZIPs.
 //! The file extension never takes part.
 
 use cadmpeg_container::{ArchiveSnapshot, LeadingMember};
@@ -14,9 +17,12 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
+use crate::layout::archive_prefix;
 use crate::package::{is_model_name, MODEL_MEMBER};
-use crate::stream::COMMENT_PREFIX;
+use crate::stream::{self, COMMENT_PREFIX};
 
+/// Length of the optional archive prefix that precedes a ZIP package.
+pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
 /// ZIP local file header signature.
 const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
 /// ZIP compression method of a stored member.
@@ -29,8 +35,40 @@ const DETECTION_COMPRESSED_BYTES: usize = 1024;
 /// Expanded bytes the probe accepts from that head.
 const DETECTION_EXPANDED_BYTES: usize = 64 * 1024;
 
-/// How strongly a byte prefix names an eDrawings package.
+/// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
+/// eDrawings archive prefix.
+pub(crate) fn has_archive_prefix(bytes: &[u8]) -> bool {
+    bytes.len() >= archive_prefix::LEN
+        && bytes.starts_with(&archive_prefix::MAGIC_VALUE)
+        && bytes
+            .get(archive_prefix::LABEL..archive_prefix::LABEL + archive_prefix::LABEL_VALUE.len())
+            == Some(&archive_prefix::LABEL_VALUE)
+        && View::u32_le_at(bytes, archive_prefix::SENTINEL) == Some(archive_prefix::SENTINEL_VALUE)
+}
+
+fn starts_with_prefix_head(bytes: &[u8]) -> bool {
+    bytes.starts_with(&archive_prefix::MAGIC_VALUE)
+        && bytes
+            .get(archive_prefix::LABEL..archive_prefix::LABEL + archive_prefix::LABEL_VALUE.len())
+            == Some(&archive_prefix::LABEL_VALUE)
+}
+
+/// How strongly a byte prefix names an eDrawings package or bare HSF stream.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
+    if stream::has_comment(prefix) {
+        return Ok(Confidence::High);
+    }
+    if starts_with_prefix_head(prefix) {
+        if !has_archive_prefix(prefix) {
+            return Ok(Confidence::No);
+        }
+        let archive = prefix.get(ARCHIVE_PREFIX_LEN..).unwrap_or_default();
+        return zip_confidence(ctx, archive);
+    }
+    zip_confidence(ctx, prefix)
+}
+
+fn zip_confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     if !prefix.starts_with(LOCAL_HEADER_MAGIC) {
         if ArchiveSnapshot::footer_lists(ctx, prefix, is_model_name)? {
             return Ok(Confidence::Medium);
@@ -125,13 +163,31 @@ mod tests {
     }
 
     #[test]
-    fn bytes_that_are_not_a_zip_are_no() {
+    fn a_bare_hsf_stream_is_high_and_invalid_bytes_are_no() {
         assert_eq!(
             confidence(&EdrawingsCodec, &emodel(b"body")),
+            Confidence::High
+        );
+        assert_eq!(
+            confidence(&EdrawingsCodec, b";; HSF Vnotaversion\n"),
             Confidence::No
         );
         assert_eq!(confidence(&EdrawingsCodec, b""), Confidence::No);
         assert_eq!(confidence(&EdrawingsCodec, b"PK\x03\x04"), Confidence::No);
+    }
+
+    #[test]
+    fn a_prefixed_package_is_high_even_when_truncated_past_the_model_header() {
+        let prefixed = crate::test_support::prefixed(&part_package(b"body"));
+        assert_eq!(confidence(&EdrawingsCodec, &prefixed), Confidence::High);
+        assert_eq!(
+            confidence(&EdrawingsCodec, &prefixed[..152]),
+            Confidence::High
+        );
+        assert_eq!(confidence(&EdrawingsCodec, &prefixed[..50]), Confidence::No);
+        let non_edrawings =
+            crate::test_support::prefixed(&stored_archive(&[("model.stp", b"ISO-10303-21;")]));
+        assert_eq!(confidence(&EdrawingsCodec, &non_edrawings), Confidence::No);
     }
 
     #[test]
