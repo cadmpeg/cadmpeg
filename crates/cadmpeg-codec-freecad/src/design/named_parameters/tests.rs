@@ -109,9 +109,14 @@ fn a_formula_reads_a_boolean_that_no_expression_binds() {
 
 #[test]
 fn a_formula_reads_an_offset_that_no_expression_binds() {
-    let decoded = decode(6.0, "Plane.AttachmentOffset.Base.z * 2");
-    assert_reads(&decoded, OFFSET);
-    assert!(operation(decoded.ir(), "Plane").contains(OFFSET));
+    for formula in [
+        "Plane.AttachmentOffset.Base.z * 2",
+        "Plane.AttachmentOffset.Base.z.Value * 2 mm",
+    ] {
+        let decoded = decode(6.0, formula);
+        assert_reads(&decoded, OFFSET);
+        assert!(operation(decoded.ir(), "Plane").contains(OFFSET));
+    }
 }
 
 #[test]

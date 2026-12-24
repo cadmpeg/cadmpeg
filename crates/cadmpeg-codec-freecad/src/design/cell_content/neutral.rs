@@ -442,9 +442,7 @@ fn unary(name: &str, operand: &Stated, quantity: Quantity) -> Option<Stated> {
             let root = internal(scaled(quantity, 1.0 / 3.0)?)?;
             let number = format!("({} / {})", operand.at(Level::Product), internal(quantity)?);
             Stated::new(
-                format!(
-                    "if({number} >= 0, {number}^(1 / 3), -(-{number})^(1 / 3)) * {root}"
-                ),
+                format!("if({number} >= 0, {number}^(1 / 3), -(-{number})^(1 / 3)) * {root}"),
                 Kind::Quantity(scaled(quantity, 1.0 / 3.0)?),
                 Level::Product,
             )

@@ -99,7 +99,12 @@ fn decode_all(cell: bool, objects: &[(&str, &str, &str)]) -> (CadIr, Vec<String>
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == code && loss.message.contains("has no place in the design operation"))
+        .filter(|loss| {
+            loss.code == code
+                && loss
+                    .message
+                    .contains("has no place in the design operation")
+        })
         .map(|loss| loss.message.clone())
         .collect();
     (decoded.ir().clone(), messages)

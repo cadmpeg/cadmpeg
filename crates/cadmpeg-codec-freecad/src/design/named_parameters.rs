@@ -9,12 +9,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::Length;
 
-use super::cell_content::formula::{self, Origin, Reference};
+use super::cell_content::formula::{self, Reference};
 use super::cell_content::{self, CellContent};
+use super::names::Names;
 use super::stored::{StoredParameter, StoredValue};
 use super::{
     bool_property, design_identity_text, feature_id, is_datum, is_design_object, is_sketch,
-    is_spreadsheet, property, ExpressionObjects,
+    is_spreadsheet, property,
 };
 use crate::native::{ObjectRecord, PropertyRecord};
 
@@ -27,12 +28,13 @@ pub(super) fn append(
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    names: &Names<'_>,
 ) -> Result<(), CodecError> {
     let mut existing = reads
         .iter()
         .filter_map(|parameter| Some((parameter.owner.clone()?, parameter.name.clone())))
         .collect::<HashSet<(FeatureId, String)>>();
-    for (position, path) in named(reads, objects, properties_by_owner)? {
+    for (position, path) in named(reads, objects, names)? {
         let object = &objects[position];
         let owned = properties_by_owner
             .get(object.id().as_str())
@@ -92,16 +94,15 @@ pub(super) fn append(
     Ok(())
 }
 
-/// The position in `objects` of the design object, and the path below it, that
-/// each path of each formula of `reads` names. A path finds its object as an
-/// expression's reference does: by name, then by a label that one object has,
-/// and else it is a path of the formula's own object.
+/// The position in `objects` of the design object, and the path from its
+/// property on, that each path of each formula of `reads` names (see
+/// [`Names::resolve`]). A path to the `Value` of a quantity names the quantity
+/// too.
 fn named(
     reads: &[StoredParameter],
     objects: &[ObjectRecord],
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    names: &Names<'_>,
 ) -> Result<BTreeSet<(usize, Vec<String>)>, CodecError> {
-    let names = ExpressionObjects::new(objects, properties_by_owner);
     let mut positions = HashMap::new();
     let mut owners = HashMap::new();
     let mut sheets = HashSet::new();
@@ -114,11 +115,15 @@ fn named(
             sheets.insert(feature.clone());
         }
         positions.insert(object.id().as_str(), position);
-        owners.insert(feature, position);
+        owners.insert(feature, object);
     }
     let mut found = BTreeSet::new();
     for parameter in reads {
-        let Some(owner) = &parameter.owner else {
+        let Some((owner, own)) = parameter
+            .owner
+            .as_ref()
+            .and_then(|owner| Some((owner, *owners.get(owner)?)))
+        else {
             continue;
         };
         let text = if parameter
@@ -142,25 +147,17 @@ fn named(
             let Reference::Path(path) = reference else {
                 continue;
             };
-            if path.indexed || path.origin == Origin::Outside {
+            let Some(named) = names.resolve(own, path) else {
                 continue;
-            }
-            let components = path.components.as_slice();
-            let other = match components.split_first() {
-                Some((first, rest)) if path.origin != Origin::Own && !rest.is_empty() => {
-                    let by_name = (path.origin != Origin::Label)
-                        .then(|| names.names.get(first.as_str()).copied())
-                        .flatten();
-                    by_name
-                        .or_else(|| names.labels.get(first.as_str()).copied().flatten())
-                        .map(|object| (positions.get(object.id().as_str()).copied(), rest))
-                }
-                _ => None,
             };
-            let (position, rest) =
-                other.unwrap_or_else(|| (owners.get(owner).copied(), components));
-            if let Some(position) = position {
-                found.insert((position, rest.to_vec()));
+            let Some(position) = positions.get(named.object.id().as_str()) else {
+                continue;
+            };
+            if let [quantity @ .., last] = named.rest {
+                if last == "Value" {
+                    found.insert((*position, quantity.to_vec()));
+                }
+                found.insert((*position, named.rest.to_vec()));
             }
         }
     }
