@@ -11,7 +11,6 @@ use super::{
     decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
 };
 use crate::layout::operation_table_header as header;
-use crate::pose_agreement::transforms_agree;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -31,6 +30,9 @@ pub(crate) struct OperationPose {
     pub(crate) path_ordinal: Option<u32>,
     /// The type version of the table.
     pub(crate) table_version: Option<u32>,
+    /// Whether the component-path record of the occurrence takes precedence. The
+    /// table then places nothing and states the last captured pose alone.
+    pub(crate) overruled: bool,
 }
 
 impl OperationPose {
@@ -404,6 +406,7 @@ fn register(
                 path_record_indices: pose.path_record_indices,
                 path_ordinal: pose.path_ordinal,
                 table_version: version,
+                overruled: false,
             }));
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {
@@ -443,7 +446,7 @@ fn matches_pose(pose: &crate::records::xref::XrefOperationPose, target: u64) -> 
 }
 
 pub(crate) fn agree(a: Transform, b: Transform) -> bool {
-    transforms_agree(a, b, POSE_TRANSLATION_MM, POSE_ROTATION)
+    a.agrees_with(b, POSE_TRANSLATION_MM, POSE_ROTATION)
 }
 
 #[cfg(test)]

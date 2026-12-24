@@ -7,14 +7,14 @@ use crate::loss::SolidEdgeLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
 use cadmpeg_ir::geometry::ProceduralSurface;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, FaceId, SurfaceId};
+use cadmpeg_ir::ids::{FaceId, Identity, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
@@ -36,154 +36,51 @@ pub(super) struct CarrierSource<'a, 'b> {
     pub stream: u32,
 }
 
-fn construction_inputs(
-    definition: &ProceduralSurfaceDefinition,
-) -> (Vec<SurfaceId>, Option<CurveId>) {
-    match definition {
-        ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-            (Vec::new(), Some(sweep.directrix().clone()))
-        }
-        ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
-            (Vec::new(), Some(revolution.directrix().clone()))
-        }
-        ProceduralSurfaceDefinition::Offset(offset) => (vec![offset.support().clone()], None),
-        ProceduralSurfaceDefinition::Blend(blend) => (
-            blend
-                .supports()
-                .iter()
-                .flatten()
-                .map(|support| support.surface.clone())
-                .collect(),
-            blend.spine().clone(),
-        ),
-        _ => (Vec::new(), None),
-    }
-}
-
 /// Drops the surface of each face of `dropped`, and each solved surface of
-/// `supports`, that no stated face uses and no stated construction names. Its
-/// construction leaves with it, and so do the surfaces and the curve of that
-/// construction where nothing else uses them. A procedural support stays,
-/// because its own construction carries it. An intersection curve that is
-/// stated without its construction names no support.
+/// `supports`, that nothing uses, and what then falls out of use. A procedural
+/// support stays, because its own construction carries it. An intersection
+/// curve that is stated without its construction names no support.
 pub(super) fn drop_unused_surfaces(
+    ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
     ir: &mut CadIr,
     stream: u32,
     supports: &BTreeSet<u32>,
     dropped: Vec<(FaceId, u32)>,
     losses: &mut Vec<LossNote>,
-) {
-    let constructions: BTreeMap<_, _> = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
-    let inputs: BTreeMap<SurfaceId, (Vec<SurfaceId>, Option<CurveId>)> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|surface| {
-            let definition = constructions.get(surface.geometry.procedural_construction()?)?;
-            Some((surface.id.clone(), construction_inputs(definition)))
-        })
-        .collect();
-    let mut pending: Vec<SurfaceId> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| face.surface.clone())
-        .collect();
-    for procedural in &ir.geometry.procedural_curves {
-        if let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() {
-            pending.extend(
-                context
-                    .sides()
-                    .iter()
-                    .filter_map(|side| side.surface.clone()),
-            );
-        }
+) -> Result<(), CodecError> {
+    if supports.is_empty() && dropped.is_empty() {
+        return Ok(());
     }
-    let mut named = BTreeSet::new();
-    while let Some(surface) = pending.pop() {
-        if let Some((surfaces, _)) = inputs.get(&surface) {
-            if !named.contains(&surface) {
-                pending.extend(surfaces.iter().cloned());
-            }
-        }
-        named.insert(surface);
-    }
-    let mut unused: Vec<(Option<FaceId>, SurfaceId, bool)> = supports
+    let supports: BTreeSet<SurfaceId> = supports
         .iter()
-        .map(|index| (None, resolved_surface(nodes, stream, *index), true))
-        .chain(
-            dropped
-                .into_iter()
-                .map(|(face, index)| (Some(face), resolved_surface(nodes, stream, index), false)),
-        )
+        .map(|index| resolved_surface(nodes, stream, *index))
         .collect();
-    let mut remaining = ir
-        .geometry
-        .surfaces
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    while let Some((face, surface, support)) = unused.pop() {
-        if named.contains(&surface) {
-            continue;
+    let faces: BTreeMap<Identity, FaceId> = dropped
+        .into_iter()
+        .map(|(face, index)| (resolved_surface(nodes, stream, index).into(), face))
+        .collect();
+    let removed = drop_unused_carriers(ctx, ir, &[], |carrier| match carrier {
+        Carrier::Surface(surface) => {
+            faces.contains_key(surface.id.as_ref())
+                || (supports.contains(&surface.id)
+                    && surface.geometry.procedural_construction().is_none())
         }
-        let Some(&slot) = remaining.get(&surface) else {
-            continue;
-        };
-        if support
-            && ir.geometry.surfaces[slot]
-                .geometry
-                .procedural_construction()
-                .is_some()
-        {
-            continue;
-        }
-        remaining.remove(&surface);
-        let record = &ir.geometry.surfaces[slot];
-        losses.push(match face {
-            Some(face) => dropped_with(&surface, &face),
-            None => SolidEdgeLossCode::IntersectionSupportDropped.note(format!(
+        Carrier::Curve(_) | Carrier::ProceduralSurface(_) | Carrier::ProceduralCurve(_) => false,
+    })?;
+    losses.extend(removed.into_iter().map(|carrier| {
+        if let Some(freed_by) = carrier.freed_by {
+            dropped_with(carrier.id, freed_by)
+        } else if let Some(face) = faces.get(&carrier.id) {
+            dropped_with(carrier.id, face)
+        } else {
+            SolidEdgeLossCode::IntersectionSupportDropped.note(format!(
                 "surface {} supports only intersection curves that are stated without their construction",
-                surface.as_str()
-            )),
-        });
-        let Some(construction) = record.geometry.procedural_construction() else {
-            continue;
-        };
-        ir.geometry
-            .procedural_surfaces
-            .retain(|procedural| &procedural.id != construction);
-        losses.push(dropped_with(construction, &surface));
-        let Some((surfaces, curve)) = inputs.get(&surface) else {
-            continue;
-        };
-        unused.extend(surfaces.iter().map(|input| (None, input.clone(), false)));
-        let Some(curve) = curve else {
-            continue;
-        };
-        let used = ir
-            .geometry
-            .edges
-            .iter()
-            .any(|edge| edge.carrier.curve() == Some(curve))
-            || ir.geometry.procedural_surfaces.iter().any(|procedural| {
-                construction_inputs(procedural.definition()).1.as_ref() == Some(curve)
-            });
-        if !used {
-            ir.geometry.curves.retain(|record| &record.id != curve);
-            losses.push(dropped_with(curve, &surface));
+                carrier.id
+            ))
         }
-    }
-    ir.geometry
-        .surfaces
-        .retain(|row| remaining.contains_key(&row.id));
+    }));
+    Ok(())
 }
 
 pub(super) fn construction_surface(

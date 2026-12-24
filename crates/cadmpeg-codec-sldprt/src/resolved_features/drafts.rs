@@ -2,7 +2,7 @@
 
 use super::axes::without_rounding;
 use super::is_class_token;
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::selections::{
     compact_mixed_component_path, component_vector_path_at, is_component_vector_selector,
     COMPACT_EDGE_VECTOR_MARKER,
@@ -732,27 +732,14 @@ fn draft_operand_candidates(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> Result<Vec<(String, DraftOperands)>, CodecError> {
-    let names = FeatureObjectNames::new(&lane.names);
-    let mut objects = Vec::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        if let Some(name) = names.of(feature) {
-            objects.push((name.offset, feature));
-        }
-    }
-    objects.sort_unstable_by_key(|(left, _)| *left);
+    let objects = FeatureObjects::new(histories, lane);
     let mut candidates = Vec::new();
-    for (index, (start, feature)) in objects.iter().enumerate() {
-        let Ok(start) = usize::try_from(*start) else {
+    for feature in histories.iter().flat_map(|history| &history.features) {
+        let Some(span) = objects.span(feature) else {
             continue;
         };
-        let end = objects
-            .get(index + 1)
-            .and_then(|(offset, _)| usize::try_from(*offset).ok())
-            .unwrap_or(lane.native_payload.len());
-        if let Some(operands) = draft_operands(feature, lane, start, end)? {
-            let mut id = String::new();
-            id.push_str(&feature.id);
-            candidates.push((id, operands));
+        if let Some(operands) = draft_operands(feature, lane, span.start, span.end)? {
+            candidates.push((feature.id.clone(), operands));
         }
     }
     Ok(candidates)
