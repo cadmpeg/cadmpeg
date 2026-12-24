@@ -377,7 +377,7 @@ fn mirror_combine(
         _ => return None,
     };
     let record = marked_record_reference(bytes, reference_at)?;
-    if stream_types.get(&u64::from(record)) != Some(&MIRROR_SETTINGS_TYPE) {
+    if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
         return None;
     }
     let at = *records.offsets(record).first()?;

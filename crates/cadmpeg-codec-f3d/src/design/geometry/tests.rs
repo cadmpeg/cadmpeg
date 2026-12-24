@@ -836,9 +836,9 @@ fn arc_loop_containment_rejects_crossing_and_touching_segments() {
 #[test]
 fn historical_edge_positions_require_a_complete_state_chain() {
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        edges: vec![7],
-        vertices: vec![8, 9],
-        points: vec![18, 19],
+        edges: vec![7].into(),
+        vertices: vec![8, 9].into(),
+        points: vec![18, 19].into(),
         edge_vertices: vec![crate::history_records::AsmHistoricalEdge {
             edge: 7,
             start_vertex: 8,

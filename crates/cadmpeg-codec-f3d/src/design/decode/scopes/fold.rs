@@ -288,7 +288,7 @@ pub(super) fn bind(
         return Ok(());
     }
     let mut groups = Vec::new();
-    for (&index, &(guid, version)) in types {
+    for (index, (guid, version)) in types {
         if !guid.eq_ignore_ascii_case(GROUP_GUID) || version != 0 {
             continue;
         }

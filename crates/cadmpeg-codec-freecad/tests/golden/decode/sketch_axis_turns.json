@@ -4705,12 +4705,12 @@
                         "kind": "pitch_height",
                         "value": {
                           "height": {
-                            "kind": "literal",
-                            "value": 30.0
+                            "kind": "parameter",
+                            "value": "fcstd:design:parameter#Helix:Height"
                           },
                           "pitch": {
-                            "kind": "literal",
-                            "value": 30.0
+                            "kind": "parameter",
+                            "value": "fcstd:design:parameter#Helix:Pitch"
                           }
                         }
                       }
@@ -6704,6 +6704,80 @@
           "value": {
             "kind": "number",
             "value": 0.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "30[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Helix:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Helix:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Helix"
+          },
+          "position": 10,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 30.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "30[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Helix:Pitch",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Pitch",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Helix:Pitch",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Helix"
+          },
+          "position": 17,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 30.0
           }
         },
         {

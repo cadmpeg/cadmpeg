@@ -224,7 +224,7 @@ fn chunked_outputs(
     workers: usize,
 ) -> Vec<StateOutput> {
     let len = states.order.len();
-    let chunk_count = workers.min(8).min(len / 16).max(1);
+    let chunk_count = workers.min(12).min(len / 16).max(1);
     let chunk_len = len.div_ceil(chunk_count);
     let spacing = checkpoint_spacing(history.states().len());
     let needs_warm = !history.has_checkpoints_through(len - 1);

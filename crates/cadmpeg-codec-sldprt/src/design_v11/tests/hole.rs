@@ -915,6 +915,26 @@ fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.standard"));
 }
 
+/// A tapped hole at two positions has a cosmetic thread at each, on faces that
+/// it made. Threads of one size give the sizes of the hole; threads of two
+/// sizes leave them unread.
+#[test]
+fn a_tapped_hole_takes_the_one_size_of_the_threads_on_its_faces() {
+    let size: &[(&str, &str)] = &[("D2", "&lt;MOD-DIAM&gt;6")];
+    let other: &[(&str, &str)] = &[("D2", "&lt;MOD-DIAM&gt;8")];
+    for (second, path, read) in [
+        (size, FacePath::Terminal, true),
+        (size, FacePath::Traversed, true),
+        (other, FacePath::Terminal, false),
+    ] {
+        let pair = hole_and_threads(3, &[], &[size, second], path);
+        let thread = pair.hole.thread.as_ref().expect("a thread");
+        assert_eq!(thread.major_diameter.is_some(), read);
+        let sizes = "the sizes of the thread of a hole";
+        assert_eq!(pair.operand_note.contains(sizes), !read);
+    }
+}
+
 /// A cosmetic thread that states no `D1` length dimension is a through thread,
 /// so the tapped hole states a full thread length (`sldprt.md` §2).
 #[test]

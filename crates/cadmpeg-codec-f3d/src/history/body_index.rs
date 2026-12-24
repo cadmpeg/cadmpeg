@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prove complete body membership from one immutable historical topology.
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-use std::collections::{HashMap, HashSet};
 
-fn occurrence_counts(slots: &[i64]) -> HashMap<i64, usize> {
-    let mut counts = HashMap::new();
+fn occurrence_counts(slots: &crate::history_records::PagedSlots) -> FastMap<i64, usize> {
+    let mut counts = FastMap::default();
     for &slot in slots {
         *counts.entry(slot).or_default() += 1;
     }
@@ -12,13 +12,15 @@ fn occurrence_counts(slots: &[i64]) -> HashMap<i64, usize> {
 }
 
 struct RelationIndex<'a> {
-    members_by_owner: HashMap<i64, Option<&'a [i64]>>,
-    owner_by_member: HashMap<i64, Option<i64>>,
+    members_by_owner: FastMap<i64, Option<&'a [i64]>>,
+    owner_by_member: FastMap<i64, Option<i64>>,
 }
 
-fn relation_index(relations: &[AsmHistoricalRelation]) -> RelationIndex<'_> {
-    let mut members_by_owner = HashMap::new();
-    let mut owner_by_member = HashMap::new();
+fn relation_index(
+    relations: &crate::history_records::SharedVec<AsmHistoricalRelation>,
+) -> RelationIndex<'_> {
+    let mut members_by_owner = FastMap::default();
+    let mut owner_by_member = FastMap::default();
     for relation in relations {
         members_by_owner
             .entry(relation.owner_ref)
@@ -38,10 +40,10 @@ fn relation_index(relations: &[AsmHistoricalRelation]) -> RelationIndex<'_> {
 }
 
 pub(super) struct CompleteBodyIndex<'a> {
-    body_counts: HashMap<i64, usize>,
-    region_counts: HashMap<i64, usize>,
-    shell_counts: HashMap<i64, usize>,
-    face_counts: HashMap<i64, usize>,
+    body_counts: FastMap<i64, usize>,
+    region_counts: FastMap<i64, usize>,
+    shell_counts: FastMap<i64, usize>,
+    face_counts: FastMap<i64, usize>,
     body_regions: RelationIndex<'a>,
     region_shells: RelationIndex<'a>,
     shell_faces: RelationIndex<'a>,
@@ -91,9 +93,9 @@ impl<'a> CompleteBodyIndex<'a> {
         if regions.is_empty() {
             return None;
         }
-        let mut seen_regions = HashSet::new();
-        let mut seen_shells = HashSet::new();
-        let mut seen_faces = HashSet::new();
+        let mut seen_regions = FastSet::default();
+        let mut seen_shells = FastSet::default();
+        let mut seen_faces = FastSet::default();
         for &region in regions {
             if !seen_regions.insert(region)
                 || region_counts.get(&region).copied() != Some(1)
@@ -145,10 +147,10 @@ mod tests {
     #[test]
     fn complete_body_queries_reuse_indexes_and_keep_snapshots_separate() {
         let topology = |face| AsmHistoricalTopology {
-            bodies: vec![1],
-            regions: vec![2],
-            shells: vec![3],
-            faces: vec![face],
+            bodies: vec![1].into(),
+            regions: vec![2].into(),
+            shells: vec![3].into(),
+            faces: vec![face].into(),
             body_regions: vec![AsmHistoricalRelation {
                 owner_ref: 1,
                 member_refs: vec![2],

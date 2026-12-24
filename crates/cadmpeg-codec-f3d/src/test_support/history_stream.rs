@@ -383,6 +383,52 @@ pub(crate) fn edge_revisions_smbh(idle: usize, archived: &[OneEdge]) -> Vec<u8> 
     smbh
 }
 
+/// A model of two bodies of one triangular face each with a history of two
+/// states: the last inserts the model, and the head updates the first edge
+/// from one with another parameter end, and the first body from an equal
+/// revision.
+pub(crate) fn one_body_update_smbh() -> Vec<u8> {
+    let scale = DesignScale {
+        states: 1,
+        bodies: 2,
+        faces_per_body: 1,
+        updates_per_state: 0,
+    };
+    let body = scale.body_base(0);
+    let face = body + BODY_HEADER_RECORDS;
+    let mut edge = edge_record(
+        face + FIRST_VERTEX,
+        face + FIRST_VERTEX + 1,
+        ARCHIVED_EDGE_END,
+    );
+    edge.pop();
+    let mut first = sheet_body_records(body, 0, 1).swap_remove(0);
+    first.pop();
+    let active = i64::try_from(scale.active_records()).unwrap();
+    let updates = [face + FIRST_EDGE, body];
+    let mut smbh = scale.active_smbh();
+    HistoryPartition {
+        states: vec![
+            vec![BulletinBoard {
+                number: 2,
+                changes: (active..)
+                    .zip(updates)
+                    .map(|(old, new)| EntityChange::Update { old, new })
+                    .collect(),
+            }],
+            vec![BulletinBoard {
+                number: 1,
+                changes: (1..active)
+                    .map(|new| EntityChange::Insert { new })
+                    .collect(),
+            }],
+        ],
+        snapshot: vec![edge, first],
+    }
+    .append_to(&mut smbh);
+    smbh
+}
+
 /// Gives the head state of the history of `smbh` the identity `0`, and the
 /// preamble the identity of the state before it.
 pub(crate) fn unnumber_head(smbh: &mut [u8]) {
