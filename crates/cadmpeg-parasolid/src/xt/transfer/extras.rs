@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::records::{node_type, PrimaryRead, PrimaryRecords};
+use crate::records::{node_type, PrimaryRecords};
 
 /// One SHELL record's wireframe-edge chain.
 pub(crate) struct PrimaryWireShell {
@@ -48,18 +48,6 @@ pub struct PrimaryExtras {
     pub groups: Vec<PrimaryGroup>,
     /// Solid REGION records that head no shell, with their owning BODY.
     pub(crate) faceless_solid_regions: Vec<(u32, u32)>,
-}
-
-/// Reads the wire topology and group records one transmit stream states.
-///
-/// A stream whose schema names no established base states no named field, so
-/// its wire and group material stays unread.
-#[must_use]
-pub fn primary_extras(source: &[u8]) -> PrimaryExtras {
-    let Ok(PrimaryRead::Framed(primary)) = PrimaryRecords::read_source(source) else {
-        return PrimaryExtras::default();
-    };
-    extras_from_records(&primary)
 }
 
 /// Read wire topology and groups from a framed primary stream.

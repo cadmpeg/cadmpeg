@@ -116,6 +116,43 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
         ]
     );
 }
+
+/// The archive walk corrects one extrusion class to another, and no other class.
+#[test]
+fn a_walked_extrusion_class_replaces_a_bound_one() {
+    let record = |ordinal: u32, source: &str, class: &str| {
+        let mut record = feature("boss", Some(source), ordinal);
+        record.input_class = Some(class.into());
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "moBossThin_c"),
+            record(1, "11", "moBossThin_c"),
+            record(2, "12", "moBossThin_c"),
+        ],
+    }];
+    let walked = [(10, "moICE_c"), (11, "moRefPlane_c")];
+    let walked = walked.map(|(source, class)| (source, class.to_owned()));
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from(walked),
+        configured: HashMap::new(),
+    };
+    enrich_design_classes(&mut histories, &design);
+    let features = histories[0].features.iter();
+    let bound = features.map(|feature| feature.input_class.as_deref().unwrap());
+    assert_eq!(
+        bound.collect::<Vec<_>>(),
+        ["moICE_c", "moBossThin_c", "moBossThin_c"]
+    );
+}
+
 /// A `Config-N` class of a record's own object goes before the class of a sibling of its type
 /// token, so a sibling that has a class does not keep the streams from being read.
 #[test]
@@ -150,6 +187,51 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
     assert_eq!(
         histories[0].features[1].input_class.as_deref(),
         Some("moExtrusion_c")
+    );
+}
+/// The archive walk reads a class token by the class map: its class of a sketch
+/// goes before the bound one. Its class of another kind of feature does not.
+#[test]
+fn a_walked_sketch_class_corrects_the_bound_one() {
+    let record = |ordinal: u32, source: &str, class: &str| {
+        let mut record = feature("sketch", Some(source), ordinal);
+        record.input_class = Some(class.into());
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "mo3DProfileFeature_c"),
+            record(1, "11", "moProfileFeature_c"),
+            record(2, "12", "moProfileFeature_c"),
+        ],
+    }];
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from([
+            (10, "moProfileFeature_c".to_owned()),
+            (11, "mo3DProfileFeature_c".to_owned()),
+            (12, "moExtrusion_c".to_owned()),
+        ]),
+        configured: HashMap::new(),
+    };
+
+    enrich_design_classes(&mut histories, &design);
+
+    let classes = histories[0].features.iter();
+    assert_eq!(
+        classes
+            .map(|feature| feature.input_class.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "moProfileFeature_c",
+            "mo3DProfileFeature_c",
+            "moProfileFeature_c"
+        ]
     );
 }
 /// A sketch element that shares its object and class with a feature takes the class of a sketch of

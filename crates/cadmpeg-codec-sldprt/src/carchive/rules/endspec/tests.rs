@@ -307,6 +307,31 @@ fn a_start_of_type_1_keeps_its_one_face() {
     }
 }
 
+/// A reference to a surface body or a solid body targets the body, by the list of its face.
+#[test]
+fn a_body_reference_targets_the_body_that_its_component_names() {
+    use crate::carchive::reader::WalkedEntity;
+
+    for class in ["moConstSurfRef_w", "moSolidRef_w"] {
+        for list in [Some(vec![74, 5, 7, 0, 1]), None] {
+            read_with(&[], None, |reader| {
+                reader.p = 1000;
+                reader.trace.push(Trace {
+                    class: class.into(),
+                    body: 12,
+                    at: 10,
+                });
+                let body = WalkedEntity::Body(list.clone());
+                reader.entity_reads.push((200, Some(body)));
+                assert_eq!(
+                    super::target_of(reader, [0; 3], class),
+                    list.map(WalkedEndTarget::Body)
+                );
+            });
+        }
+    }
+}
+
 #[test]
 fn an_up_to_surface_end_targets_its_one_face_of_this_or_another_part() {
     let list = Some(vec![81, 5, 7, 0, 0, 0, 0]);

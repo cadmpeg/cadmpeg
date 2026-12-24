@@ -13,7 +13,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, Tolerance};
+use cadmpeg_ir::design::parameter::{DeviationPair, FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
@@ -575,13 +575,10 @@ pub(super) fn decode(
                 .transpose()?
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
-                let (lower, upper) = if lower.value.get() > upper.value.get() {
-                    (upper, lower)
-                } else {
-                    (lower, upper)
-                };
-                let definition = &mut ir.model.pmi[index.get()].definition;
-                if let Some(why) = deviation_quantity_mismatch(definition, &lower, &upper) {
+                let annotation = &mut ir.model.pmi[index.get()];
+                if let Some(why) =
+                    deviation_quantity_mismatch(&annotation.definition, &lower, &upper)
+                {
                     exchange.lost().give_up_for(
                         id,
                         Cause::Unreadable,
@@ -589,13 +586,7 @@ pub(super) fn decode(
                             "PLUS_MINUS_TOLERANCE #{id}: {why}; the dimension has no tolerance from it"
                         )),
                     );
-                } else if set_dimension_tolerance(
-                    definition,
-                    Tolerance::Deviations(Deviations {
-                        lower: lower.value,
-                        upper: upper.value,
-                    }),
-                ) {
+                } else if state_deviations(annotation, lower, upper) {
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -764,7 +755,9 @@ pub(super) fn decode(
             (None, None)
         };
         let zone_limits = zones::limits(record, exchange, &mut measurements, ctx)?;
+        let mut names_datums = false;
         let datum_system = first_matching(datum_system_parameter(record), ctx, |id| {
+            names_datums = true;
             annotations.get(id).is_some_and(|index| {
                 matches!(
                     ir.model.pmi[index.get()].definition,
@@ -778,6 +771,7 @@ pub(super) fn decode(
                 .map(|index| &ir.model.pmi[index.get()].id)
         })
         .cloned();
+        let datums_unread = names_datums && datum_system.is_none();
         let targets = tolerance_targets(
             id,
             record,
@@ -787,7 +781,7 @@ pub(super) fn decode(
             &mut losses,
             ctx,
         )?;
-        annotations.push(
+        let index = annotations.push(
             ir,
             id,
             AnnotationDraft {
@@ -820,6 +814,12 @@ pub(super) fn decode(
                 },
             },
         );
+        if datums_unread {
+            ir.model.pmi[index.get()].unstated = Some(Unstated::Members);
+            losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                "geometric tolerance #{id} names datums that form no datum system of the document; it transfers without a datum system"
+            )));
+        }
         typed.insert(id);
         typed.extend(refs.iter().copied().filter(|reference| {
             exchange
@@ -911,7 +911,7 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
         ) => Tolerance::Fit {
             fit,
             mate,
-            deviations: unchecked_deviations(stored),
+            deviations: Some(FitDeviations::Unchecked(stored)),
         },
         (previous, _) => {
             dimension.tolerance = previous;
@@ -920,6 +920,46 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
     };
     dimension.tolerance = Some(merged);
     true
+}
+
+/// State the deviations of a `PLUS_MINUS_TOLERANCE` on its dimension; `false`
+/// where the dimension already holds a tolerance they cannot join. Two equal
+/// deviations are no tolerance and stay native.
+fn state_deviations(annotation: &mut PmiAnnotation, lower: PmiValue, upper: PmiValue) -> bool {
+    match DeviationPair::new(lower.value, upper.value) {
+        DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations) => {
+            set_dimension_tolerance(
+                &mut annotation.definition,
+                Tolerance::Deviations(deviations),
+            )
+        }
+        DeviationPair::Equal(_) => {
+            let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
+            let PmiDefinition::Dimension(PmiDimension {
+                tolerance:
+                    None
+                    | Some(Tolerance::Fit {
+                        deviations: None, ..
+                    }),
+                ..
+            }) = &annotation.definition
+            else {
+                return false;
+            };
+            if annotation.native_options.contains_key(&lower_name) {
+                return false;
+            }
+            for (name, value) in [
+                (lower_name, lower),
+                (cadmpeg_ir::codec_name!("step:upper_deviation"), upper),
+            ] {
+                annotation
+                    .native_options
+                    .insert(name, NativeOption::measured(value));
+            }
+            true
+        }
+    }
 }
 
 /// Why the deviations `lower` and `upper` cannot tolerance the dimension
@@ -939,13 +979,6 @@ fn deviation_quantity_mismatch(
         .quantity()
         .is_some_and(|quantity| quantity != lower.quantity)
         .then_some("dimension tolerance quantity disagrees with its kind or nominal")
-}
-
-/// The deviations stored beside a designation: STEP names no table the
-/// decoder holds, so they are unchecked, and 0 and 0 state none.
-fn unchecked_deviations(deviations: Deviations) -> Option<FitDeviations> {
-    (deviations.lower.get() != 0.0 || deviations.upper.get() != 0.0)
-        .then_some(FitDeviations::Unchecked(deviations))
 }
 
 /// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
@@ -1006,22 +1039,12 @@ struct AdmittedDimension {
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
-/// The deviation of `limit` from `nominal`: the shortest decimal that gives
-/// `limit`, or their difference.
-fn deviation(nominal: f64, limit: f64) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    let difference = limit - nominal;
-    let shortest = (0..17)
-        .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
-        .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
-    cadmpeg_ir::scalar::FiniteReal::new(shortest.unwrap_or(difference))
-}
-
 /// Admit a dimension of `kind` with its nominal, its limits, and its
 /// dimensional notes, refusing quantities that disagree with the kind.
 ///
 /// Limits about a nominal are its deviations, displayed as limits
-/// (`step:tolerance_display`); limits with no nominal state no deviations and
-/// stay native. [`state_theoretical`] states the `theoretical` note.
+/// (`step:tolerance_display`); limits with no nominal, and equal limits, state
+/// no deviations and stay native. [`state_theoretical`] states the `theoretical` note.
 fn admit_dimension(
     kind: &PmiDimensionKind,
     nominal: Option<PmiValue>,
@@ -1045,12 +1068,10 @@ fn admit_dimension(
         if lower.value.get() > upper.value.get() {
             return Err("dimension lower limit exceeds its upper limit".into());
         }
-        if let Some(deviations) = nominal.and_then(|nominal| {
-            Some(Deviations {
-                lower: deviation(nominal.value.get(), lower.value.get())?,
-                upper: deviation(nominal.value.get(), upper.value.get())?,
-            })
-        }) {
+        let pair = nominal
+            .and_then(|nominal| DeviationPair::of_limits(nominal.value, lower.value, upper.value));
+        if let Some(DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations)) = pair
+        {
             tolerance = Some(Tolerance::Deviations(deviations));
             source_settings.insert(
                 cadmpeg_ir::codec_name!("step:tolerance_display"),
@@ -1374,7 +1395,7 @@ fn attach_segments(
 }
 
 /// The references of one compartment, or why they are not all of those that
-/// it states as one datum.
+/// it states.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1385,16 +1406,16 @@ fn datum_references_for_compartment(
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<Vec<DatumReference>, String>, CodecError> {
     let Some(compartment_id) = value.reference() else {
-        return Ok(Ok(Vec::new()));
+        return Ok(Err(format!("compartment {precedence} is no reference")));
     };
-    let Some(compartment) = exchange.records().get(compartment_id) else {
-        return Ok(Ok(Vec::new()));
+    let Some(compartment) = exchange.records().get(compartment_id).filter(|record| {
+        record.partial("DATUM_REFERENCE_COMPARTMENT").is_some()
+            || record.partial("DATUM_REFERENCE_ELEMENT").is_some()
+    }) else {
+        return Ok(Err(format!(
+            "#{compartment_id} is no datum reference compartment"
+        )));
     };
-    if compartment.partial("DATUM_REFERENCE_COMPARTMENT").is_none()
-        && compartment.partial("DATUM_REFERENCE_ELEMENT").is_none()
-    {
-        return Ok(Ok(Vec::new()));
-    }
     typed.insert(compartment_id);
     let mut compartment_modifiers = Vec::new();
     for modifier in datum_modifiers(compartment)
@@ -1409,10 +1430,10 @@ fn datum_references_for_compartment(
     let base = datum_base(compartment);
     let mut output = Vec::new();
     if is_common_datum_list(base) {
-        let Some(Value::Typed(_, members)) = base else {
-            return Ok(Ok(output));
+        let members = match base {
+            Some(Value::Typed(_, members)) => members.list().unwrap_or_default(),
+            _ => &[],
         };
-        let members = members.list().unwrap_or_default();
         for element_id in members.iter().filter_map(ValueExt::reference) {
             let Some(element) = exchange.records().get(element_id) else {
                 continue;
@@ -1448,16 +1469,19 @@ fn datum_references_for_compartment(
                 modifiers,
             });
         }
-        if members.len() >= 2 && output.len() != members.len() {
-            return Ok(Err(format!(
+        return Ok(if output.is_empty() || output.len() != members.len() {
+            Err(format!(
                 "a member of the common datum #{compartment_id} is not transferred"
-            )));
-        }
-        return Ok(Ok(output));
+            ))
+        } else {
+            Ok(output)
+        });
     }
+    let mut unread = None;
     if let Some(base) = base {
         visit_datum_ids(base, ctx, &mut |datum| {
             if annotations.get(datum).is_none() {
+                unread.get_or_insert(datum);
                 return Ok(());
             }
             typed.insert(datum);
@@ -1469,12 +1493,16 @@ fn datum_references_for_compartment(
             Ok(())
         })?;
     }
-    if output.len() > 1 {
-        return Ok(Err(format!(
+    Ok(match (unread, output.len()) {
+        (Some(datum), _) => Err(format!(
+            "datum #{datum} of #{compartment_id} is not transferred"
+        )),
+        (None, 0) => Err(format!("#{compartment_id} names no datum")),
+        (None, 1) => Ok(output),
+        (None, _) => Err(format!(
             "#{compartment_id} names several datums that are not a common datum"
-        )));
-    }
-    Ok(Ok(output))
+        )),
+    })
 }
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {

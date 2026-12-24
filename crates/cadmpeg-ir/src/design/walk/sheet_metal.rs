@@ -50,6 +50,7 @@ walk_fields! {
     enum CornerSeamForm {
         Butt { gap => "CornerSeamForm::Butt.gap" },
         Overlap { gap => "CornerSeamForm::Overlap.gap", over: _ },
+        Open { gap => "CornerSeamForm::Open.gap" },
         Native(_),
     }
     struct Flange {
@@ -60,6 +61,7 @@ walk_fields! {
         height,
         width,
         outline,
+        corner,
         height_datum: _,
         position: _,
     }
@@ -109,7 +111,7 @@ walk_fields! {
         Sketched { profile, through: _ },
     }
     enum RipWidth { Gap { gap => "RipWidth::Gap.gap", side: _ }, Tear }
-    struct SheetMetal { kind, native_options, source_settings }
+    struct SheetMetal { kind, allowance, native_options, source_settings }
     enum SheetMetalKind {
         AttachedPlate { thickness, profile, side: _, attachment },
         AttachedBend {
@@ -141,6 +143,7 @@ walk_fields! {
         Convert(f0),
         BreakCorner { size => "SheetMetalKind::BreakCorner.size", corners, shape: _ },
         CornerSeam { rule, seam, relief, corners },
+        CornerRelief { relief, corners },
         ExtendWall { edge, to },
         ExtrudedHole {
             rule,

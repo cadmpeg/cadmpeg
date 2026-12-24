@@ -45,6 +45,7 @@ pub(super) fn operation(
     if super::sheet_native::is_flat_record(feature, history) {
         return FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::FlatPattern { fixed: None },
+            allowance: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }));

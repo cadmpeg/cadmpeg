@@ -2,10 +2,13 @@
 //! The operation of a feature, stated from its record.
 
 mod body;
+mod chamfer_witness;
 pub(super) mod datum;
+mod draft_witness;
 mod dressup;
 mod extrude;
 mod hole;
+mod offset_witness;
 mod pattern;
 mod picks;
 pub(super) mod revolve;

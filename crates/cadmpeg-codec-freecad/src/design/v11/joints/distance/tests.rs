@@ -7,14 +7,15 @@ use cadmpeg_ir::design::ops::shared::{Alignment, JointKind, JointMotion};
 use crate::loss::FreecadLossCode;
 
 use super::{
-    classify, restatement, CurveType, Element, Form, Restatement, Shape, Side, SurfaceType,
-    Unresolved,
+    classify, is_extrusion_end, restatement, CurveType, Element, Form, Restatement, Shape, Side,
+    SurfaceType, Unresolved,
 };
 
 fn face(surface: SurfaceType, radius: f64) -> Side {
     Side {
         kind: "Face".to_owned(),
         element: Ok(Some(Element::Face { surface, radius })),
+        extrusion_end: false,
     }
 }
 
@@ -22,6 +23,7 @@ fn edge(curve: CurveType, radius: f64) -> Side {
     Side {
         kind: "Edge".to_owned(),
         element: Ok(Some(Element::Edge { curve, radius })),
+        extrusion_end: false,
     }
 }
 
@@ -29,6 +31,7 @@ fn vertex() -> Side {
     Side {
         kind: "Vertex".to_owned(),
         element: Ok(None),
+        extrusion_end: false,
     }
 }
 
@@ -36,6 +39,7 @@ fn unresolved(kind: &str) -> Side {
     Side {
         kind: kind.to_owned(),
         element: Err(Unresolved),
+        extrusion_end: false,
     }
 }
 
@@ -123,6 +127,7 @@ fn a_face_of_no_shape_feature_has_no_type() {
     let none = Side {
         kind: "Face".to_owned(),
         element: Ok(None),
+        extrusion_end: false,
     };
     let plane = face(SurfaceType::Plane, 0.0);
     assert_eq!(classified(&none, &plane), (true, Form::Planar));
@@ -169,6 +174,7 @@ fn an_element_of_another_kind_is_the_default_case() {
     let datum = Side {
         kind: String::new(),
         element: Ok(None),
+        extrusion_end: false,
     };
     assert_eq!(classified(&plane, &datum), (false, Form::Planar));
     assert_eq!(classified(&datum, &vertex()), (false, Form::Planar));
@@ -341,5 +347,35 @@ fn only_the_stored_distance_itself_binds_its_parameter() {
         (Form::PointPoint, 0.0),
     ] {
         assert_eq!(bound(form, distance), (false, false), "{form:?}");
+    }
+}
+
+#[test]
+fn a_mapped_name_of_an_extrusion_end_is_told_from_other_faces() {
+    // Mapped names of end faces: the extruded face, the same face in a Body,
+    // and the face of the face maker.
+    for name in [
+        "Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6",
+        "P01a.;#14:1;:G0;XTR;:H735:8,F;:H736,F.Face6",
+        ";#d:1;FAC;:H-fc5:4,F.Face6",
+    ] {
+        assert!(is_extrusion_end(name, "Face6"), "{name}");
+    }
+    for name in [
+        // The element of another index.
+        "Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face5",
+        // A side face, and a face of a taper, of a cut, and of a revolution.
+        "Pad.;#d:1;:G;XTR;:Hfc5:7,F.Face6",
+        ";#d:1;:L#25;PSM;:H61e:a,F.Face6",
+        ";#14:1;:G0;XTR;:Hdf7:8,F;:M;CUT;:Hdf9:7,F.Face6",
+        "Revolution.;#17:4;:H-c24,F.Face6",
+        // An edge, no tag, no base, and no mapped name.
+        ";#14:1;:G0;XTR;:Hdf7:8,E.Face6",
+        ";#14:1;:G0;XTR.Face6",
+        ";;:G0;XTR;:Hdf7:8,F.Face6",
+        "Pad.Face6",
+        "Face6",
+    ] {
+        assert!(!is_extrusion_end(name, "Face6"), "{name}");
     }
 }

@@ -986,8 +986,8 @@ fn relative_moniker_states_its_long_path() {
     // An absolute moniker that does not read leaves the relative one.
     bytes[12 + file_moniker::UP_LEVEL] = 7;
     assert_eq!(
-        link_path(&bytes).as_ref().map(NonBlankString::as_str),
-        Some("long name.par")
+        link_path(&bytes).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("long name.par".to_owned(), false))
     );
 }
 
@@ -1112,6 +1112,7 @@ fn invalid_earlier_placement_keeps_occurrence_error() {
 fn absent_space_map_with_site_storage_charges_loss() {
     let result = decode(crate::test_support::document(&[
         ("PSMcluster0", vec![0; 40]),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         (
             "JSite10/\u{1}Ole",
             link_stream([ABSOLUTE, RELATIVE], [None, None]),
@@ -1123,7 +1124,7 @@ fn absent_space_map_with_site_storage_charges_loss() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("the space map stream is absent")));
+        .any(|loss| loss.message.contains("PSMspacemap/0x00000000 is absent")));
 }
 
 #[test]
@@ -1166,4 +1167,268 @@ fn unread_assembly_storage_keeps_the_decode() {
         assert!(occurrences(&result).is_empty());
         assert_eq!(count(&result, "feature.storage-unread"), 1);
     }
+}
+
+#[test]
+fn compact_structure_entries_stay_in_step_with_and_without_properties() {
+    // Leaf without extra words and without a property list (12 bytes).
+    let mut plain = Vec::new();
+    plain.extend_from_slice(&0x4000_0000_u32.to_le_bytes());
+    plain.extend_from_slice(&0_u32.to_le_bytes());
+    plain.extend_from_slice(&20_u32.to_le_bytes());
+    // Leaf without extra words and with a property list (12 + 4 + 8 = 24 bytes).
+    let mut with_props = Vec::new();
+    with_props.extend_from_slice(&0x4000_0002_u32.to_le_bytes());
+    with_props.extend_from_slice(&0x0001_0000_u32.to_le_bytes());
+    with_props.extend_from_slice(&21_u32.to_le_bytes());
+    with_props.extend_from_slice(&1_u32.to_le_bytes());
+    with_props.extend_from_slice(&7_u32.to_le_bytes());
+    with_props.extend_from_slice(&0_u32.to_le_bytes());
+    // Node whose child has extra words (0x0040_0000) holding 0x8000_0080 at offset 12.
+    let mut child = Vec::new();
+    child.extend_from_slice(&0x4000_0041_u32.to_le_bytes());
+    child.extend_from_slice(&0x0040_0000_u32.to_le_bytes());
+    child.extend_from_slice(&20_u32.to_le_bytes());
+    child.extend_from_slice(&0x8000_0080_u32.to_le_bytes());
+    child.extend_from_slice(&1_u32.to_le_bytes());
+    let node = structure_node(22, None, &[child]);
+    let stream = structure_items(&[plain, with_props, node]);
+    let specs = [20, 21, 22].map(|id| OccurrenceSpec::at_identity(id, SITE));
+    let result = decode(assembly_document_with_structure(
+        &[20, 21, 22],
+        &specs,
+        &[site()],
+        Some(stream),
+    ));
+    let found = occurrences(&result);
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[0].suppressed, Some(false));
+    assert_eq!(found[0].visible, Some(true));
+    assert_eq!(found[1].suppressed, Some(false));
+    assert_eq!(found[1].visible, Some(false));
+    assert_eq!(found[2].suppressed, Some(false));
+    assert_eq!(found[2].visible, None);
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+}
+
+#[test]
+fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
+    use crate::layout::file_moniker_extension;
+    let mut bytes = vec![0_u8; 12];
+    bytes.extend_from_slice(&file_moniker::CLSID_VALUE);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    let ansi = b"C:\\dir\\pe\xe7a.par\0";
+    bytes.extend_from_slice(&u32::try_from(ansi.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(ansi);
+    bytes.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+    bytes.extend_from_slice(&0xDEAD_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    let uni: Vec<u16> = "C:\\dir\\peça.par".encode_utf16().collect();
+    let uni_bytes = u32::try_from(uni.len() * 2).unwrap();
+    bytes.extend_from_slice(&(uni_bytes + 6).to_le_bytes());
+    bytes.extend_from_slice(&uni_bytes.to_le_bytes());
+    bytes.extend_from_slice(&3_u16.to_le_bytes());
+    for unit in uni {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    assert_eq!(
+        link_path(&bytes).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("C:\\dir\\peça.par".to_owned(), false))
+    );
+
+    let mut unc = vec![0_u8; 12];
+    unc.extend_from_slice(&file_moniker::CLSID_VALUE);
+    unc.extend_from_slice(&0_u16.to_le_bytes());
+    let unc_path = b"\\\\srv\\share\\a.par\0";
+    unc.extend_from_slice(&u32::try_from(unc_path.len()).unwrap().to_le_bytes());
+    unc.extend_from_slice(unc_path);
+    unc.extend_from_slice(&11_u16.to_le_bytes());
+    assert_eq!(
+        link_path(&unc).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("\\\\srv\\share\\a.par".to_owned(), false))
+    );
+
+    // Non-UNC paths require PATH_END (0xFFFF).
+    let mut bad_end = vec![0_u8; 12];
+    bad_end.extend_from_slice(&file_moniker::CLSID_VALUE);
+    bad_end.extend_from_slice(&0_u16.to_le_bytes());
+    let drive_path = b"C:\\dir\\a.par\0";
+    bad_end.extend_from_slice(&u32::try_from(drive_path.len()).unwrap().to_le_bytes());
+    bad_end.extend_from_slice(drive_path);
+    bad_end.extend_from_slice(&5_u16.to_le_bytes());
+    assert!(link_path(&bad_end).is_none());
+
+    // A truncated or invalid 0xDEAD extension falls back to an ASCII ANSI path,
+    // while a non-ASCII ANSI path with a broken extension stays refused.
+    let make_moniker = |up_level: u16, ansi: &[u8], tail: &[u8]| {
+        let mut out = Vec::new();
+        out.extend_from_slice(&file_moniker::CLSID_VALUE);
+        out.extend_from_slice(&up_level.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(ansi.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(ansi);
+        out.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+        out.extend_from_slice(tail);
+        out
+    };
+    let mut trunc_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    trunc_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    trunc_tail.extend_from_slice(&10_u32.to_le_bytes());
+    let mut mismatch_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    mismatch_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    mismatch_tail.extend_from_slice(&10_u32.to_le_bytes());
+    mismatch_tail.extend_from_slice(&2_u32.to_le_bytes());
+    mismatch_tail.extend_from_slice(&3_u16.to_le_bytes());
+    mismatch_tail.extend_from_slice(b"a\0");
+    let mut size_trunc_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    size_trunc_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    size_trunc_tail.extend_from_slice(&[0_u8; 2]);
+    let mut bad_utf16_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    bad_utf16_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    bad_utf16_tail.extend_from_slice(&8_u32.to_le_bytes());
+    bad_utf16_tail.extend_from_slice(&2_u32.to_le_bytes());
+    bad_utf16_tail.extend_from_slice(&3_u16.to_le_bytes());
+    bad_utf16_tail.extend_from_slice(&0xD800_u16.to_le_bytes());
+
+    let rel_drive = b"sub\\a.par\0";
+    for (name, tail) in [
+        ("truncated", trunc_tail.as_slice()),
+        ("size mismatch", mismatch_tail.as_slice()),
+        ("size word cut short", size_trunc_tail.as_slice()),
+        ("invalid utf16", bad_utf16_tail.as_slice()),
+    ] {
+        let mut abs = vec![0_u8; 12];
+        abs.extend_from_slice(&make_moniker(0, drive_path, tail));
+        let abs_end = 12 + file_moniker::LEN + drive_path.len() + 2;
+        let abs_parsed = super::moniker(&abs, 12, false).expect(name);
+        assert_eq!(abs_parsed.path.as_str(), "C:\\dir\\a.par", "abs {name}");
+        assert_eq!(abs_parsed.end, abs_end, "abs end {name}");
+        assert!(abs_parsed.short_assumed, "abs flag {name}");
+        assert_eq!(
+            link_path(&abs).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+            Some(("C:\\dir\\a.par".to_owned(), true)),
+            "abs {name}"
+        );
+
+        let mut rel_only = vec![0_u8; 12];
+        let mut broken_abs = make_moniker(0, drive_path, &[]);
+        broken_abs[file_moniker::UP_LEVEL] = 7;
+        let rel_at = 12 + broken_abs.len();
+        rel_only.extend_from_slice(&broken_abs);
+        rel_only.extend_from_slice(&make_moniker(1, rel_drive, tail));
+        let rel_end = rel_at + file_moniker::LEN + rel_drive.len() + 2;
+        let rel_parsed = super::moniker(&rel_only, rel_at, true).expect(name);
+        assert_eq!(rel_parsed.path.as_str(), "sub\\a.par", "rel {name}");
+        assert_eq!(rel_parsed.end, rel_end, "rel end {name}");
+        assert!(rel_parsed.short_assumed, "rel flag {name}");
+        assert_eq!(
+            link_path(&rel_only).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+            Some(("sub\\a.par".to_owned(), true)),
+            "rel {name}"
+        );
+    }
+
+    let mut non_ascii_broken = vec![0_u8; 12];
+    non_ascii_broken.extend_from_slice(&make_moniker(0, ansi, &trunc_tail));
+    assert!(link_path(&non_ascii_broken).is_none());
+
+    // An assembly site with a broken 0xDEAD extension keeps the ANSI path and
+    // charges assembly.reference-unread noting it may be the short form.
+    let mut bad_link = vec![0_u8; 12];
+    bad_link.extend_from_slice(&make_moniker(0, b"C:\\x\\SHORT~1.PAR\0", &trunc_tail));
+    let mut streams = crate::test_support::assembly_with_embedded_files(
+        &OccurrenceSpec::at_identity(20, SITE),
+        60,
+        &crate::test_support::BodyCopySpec {
+            part: 21,
+            reference: 22,
+            node: 70,
+            node_reference: 22,
+        },
+        None,
+    );
+    let site_stream = format!("JSite{SITE}/\u{1}Ole");
+    if let Some((_, bytes)) = streams.iter_mut().find(|(path, _)| path == &site_stream) {
+        *bytes = bad_link;
+    }
+    let decoded = decode(crate::test_support::document_of(&streams));
+    let [occ] = occurrences(&decoded) else {
+        panic!("one occurrence");
+    };
+    assert_eq!(path(&decoded, occ), Some("C:\\x\\SHORT~1.PAR"));
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "assembly.reference-unread"
+            && loss.message.contains("may be the short form")
+    }));
+}
+
+#[test]
+fn moniker_accepts_relative_up_level_above_one() {
+    let mut bytes = link_stream(["C:\\x\\a.par", "sub\\a.par"], [None, None]);
+    bytes[12 + file_moniker::UP_LEVEL] = 7;
+    let rel_at = 12
+        + bytes[12 + file_moniker::CLSID_VALUE.len()..]
+            .windows(file_moniker::CLSID_VALUE.len())
+            .position(|window| window == file_moniker::CLSID_VALUE)
+            .unwrap()
+        + file_moniker::CLSID_VALUE.len();
+    bytes[rel_at + file_moniker::UP_LEVEL] = 2;
+    assert_eq!(
+        link_path(&bytes).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("sub\\a.par".to_owned(), false))
+    );
+}
+
+#[test]
+fn non_assembly_cluster_with_sites_and_no_collection_adds_no_occurrence_warning() {
+    use crate::test_support::{cluster_and_map, document, type_table, Object};
+    let site_obj = Object {
+        id: SITE,
+        form: 0,
+        flags: 0,
+        body: vec![0_u8; 4],
+    };
+    let (cluster, map) = cluster_and_map(&[site_obj]);
+    let types = type_table(&["CLSID_JSite"], &[u16::MAX]);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", types),
+        (
+            "JSite10/\u{1}Ole",
+            link_stream([ABSOLUTE, RELATIVE], [None, None]),
+        ),
+    ]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+
+    let ref_site = Object {
+        id: SITE,
+        form: 0,
+        flags: 0,
+        body: vec![0_u8; 4],
+    };
+    let ref_obj = Object {
+        id: 20,
+        form: 1,
+        flags: 0,
+        body: vec![0_u8; 4],
+    };
+    let (cluster, map) = cluster_and_map(&[ref_site, ref_obj]);
+    let types = type_table(
+        &["CLSID_JSite", "CLSID_JAsmReference"],
+        &[u16::MAX, u16::MAX],
+    );
+    let with_ref = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", types),
+        (
+            "JSite10/\u{1}Ole",
+            link_stream([ABSOLUTE, RELATIVE], [None, None]),
+        ),
+    ]));
+    assert!(occurrences(&with_ref).is_empty());
+    assert_eq!(count(&with_ref, "assembly.occurrence-unread"), 1);
 }

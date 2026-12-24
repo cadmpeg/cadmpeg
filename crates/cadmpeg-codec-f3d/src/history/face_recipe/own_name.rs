@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Select the face that the first prefix operand of a bounded-face recipe
-//! names, for a recipe whose nodes bind no complete boundary.
+//! names, for a recipe whose nodes bind no complete boundary, or that of a face
+//! that the names of the recipe or its operation contradict.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
@@ -140,10 +141,10 @@ fn carried_names(
             return Err(BudgetExhausted);
         }
         for (ordinal, name) in names.iter().enumerate() {
-            if tag.token == name.token
+            if tag.token.as_ref() == name.token
                 && tag.token_integer == name.token_integer
                 && tag.discriminator == name.discriminator
-                && tag.design_references == name.design_references
+                && tag.design_references.as_ref() == name.design_references.as_slice()
             {
                 carried.entry(tag.entity_ref).or_default().insert(ordinal);
             }
@@ -173,6 +174,44 @@ impl FaceRecipeIndex {
         topology: &AsmHistoricalTopology,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
+        let ranked = self.rank_named_faces(operand, topology, work)?;
+        Ok(ranked.map(|(own, _)| own.slot))
+    }
+
+    /// The face of [`Self::resolve_own_name`], or, where the operation deletes
+    /// the faces `deleted` and keeps it, the one of `deleted` that repeats the
+    /// same stored names in full. Several such faces select none.
+    pub(in crate::history) fn resolve_deleted_own_name(
+        &self,
+        operand: &DesignFaceOperand,
+        topology: &AsmHistoricalTopology,
+        deleted: &HashSet<i64>,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        let Some((own, others)) = self.rank_named_faces(operand, topology, work)? else {
+            return Ok(None);
+        };
+        if own.names.is_empty() || deleted.contains(&own.slot) {
+            return Ok(Some(own.slot));
+        }
+        let mut rivals = others
+            .iter()
+            .filter(|face| face.names == own.names && deleted.contains(&face.slot))
+            .map(|face| face.slot);
+        Ok(match (rivals.next(), rivals.next()) {
+            (None, _) => Some(own.slot),
+            (rival, None) => rival,
+            _ => None,
+        })
+    }
+
+    /// The named face that outranks every other, and these others.
+    fn rank_named_faces(
+        &self,
+        operand: &DesignFaceOperand,
+        topology: &AsmHistoricalTopology,
+        work: &WorkBudget,
+    ) -> Result<Option<(NamedFace, Vec<NamedFace>)>, BudgetExhausted> {
         let Some(own) = OwnOperand::read(operand) else {
             return Ok(None);
         };
@@ -195,16 +234,18 @@ impl FaceRecipeIndex {
                 names: carried.remove(&slot).unwrap_or_default(),
             });
         }
-        let Some(best) = faces
-            .iter()
-            .reduce(|best, face| if face.outranks(best) { face } else { best })
-        else {
+        let Some(best) = (0..faces.len()).reduce(|best, face| {
+            if faces[face].outranks(&faces[best]) {
+                face
+            } else {
+                best
+            }
+        }) else {
             return Ok(None);
         };
-        let unique = faces
-            .iter()
-            .all(|face| face.slot == best.slot || best.outranks(face));
-        Ok((unique && !(best.nodes.is_empty() && best.names.is_empty())).then_some(best.slot))
+        let best = faces.swap_remove(best);
+        let unique = faces.iter().all(|face| best.outranks(face));
+        Ok((unique && !(best.nodes.is_empty() && best.names.is_empty())).then_some((best, faces)))
     }
 
     /// The faces of `named`, faces that carry a name of the own face of the

@@ -72,6 +72,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         axis_line: false,
         axis_reference: None,
         axis_entity: None,
+        directions: [None, None],
         body_carrier: None,
         mirror_plane: None,
         reverse: None,
@@ -83,7 +84,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
         (100, "CirPattern1".to_owned()),
     ]);
     assert_eq!(
-        super::super::pattern_seeds(&lists, &positions, &names),
+        super::super::pattern_seeds(&lists, &positions.into(), &names.into()),
         [super::super::PatternSeeds {
             at: 100,
             pattern: Some("CirPattern1".to_owned()),
@@ -94,6 +95,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
             axis_line: false,
             axis_reference: None,
             axis_entity: None,
+            directions: [None, None],
             body_carrier: None,
             mirror_plane: None,
             reverse: None,

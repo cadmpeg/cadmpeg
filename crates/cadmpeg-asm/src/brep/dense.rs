@@ -4,10 +4,10 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{Identity, IdentityNamespace};
+use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
 use cadmpeg_ir::topology::Sense;
 
-use super::geometry::is_asm_stream_delimiter;
+use super::geometry::is_stream_delimiter;
 use super::FastMap;
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token, TokenSlice};
@@ -224,7 +224,7 @@ impl RecordTableView {
                 flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
             }
-            if is_asm_stream_delimiter(&record.name) {
+            if is_stream_delimiter(&record.name) {
                 flag |= FLAG_IS_DELIMITER;
             }
             if head.is_empty() {
@@ -463,6 +463,7 @@ impl ReachableBits {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_reachable(view: &RecordTableView, reach: &super::Reachable) -> Self {
         let mut out = Self::new(view, reach.neutral);
         let mark_set = |out: &mut Self, set: &super::FastSet<i64>, flag: u32| {
@@ -487,27 +488,22 @@ impl ReachableBits {
             .clone_from(&reach.cached_unknown_procedural_surfaces);
         out.approximated_procedural_curves
             .clone_from(&reach.approximated_procedural_curves);
-        #[cfg(test)]
-        {
-            out.extra_reach = Some(super::Reachable {
-                neutral: reach.neutral,
-                faces: reach.faces.clone(),
-                loops: reach.loops.clone(),
-                coedges: reach.coedges.clone(),
-                edges: reach.edges.clone(),
-                vertices: reach.vertices.clone(),
-                points: reach.points.clone(),
-                surfaces: reach.surfaces.clone(),
-                curves: reach.curves.clone(),
-                pcurves: reach.pcurves.clone(),
-                unknown_surface_records: reach.unknown_surface_records.clone(),
-                cached_unknown_procedural_surfaces: reach
-                    .cached_unknown_procedural_surfaces
-                    .clone(),
-                undecoded_carriers: reach.undecoded_carriers.clone(),
-                approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
-            });
-        }
+        out.extra_reach = Some(super::Reachable {
+            neutral: reach.neutral,
+            faces: reach.faces.clone(),
+            loops: reach.loops.clone(),
+            coedges: reach.coedges.clone(),
+            edges: reach.edges.clone(),
+            vertices: reach.vertices.clone(),
+            points: reach.points.clone(),
+            surfaces: reach.surfaces.clone(),
+            curves: reach.curves.clone(),
+            pcurves: reach.pcurves.clone(),
+            unknown_surface_records: reach.unknown_surface_records.clone(),
+            cached_unknown_procedural_surfaces: reach.cached_unknown_procedural_surfaces.clone(),
+            undecoded_carriers: reach.undecoded_carriers.clone(),
+            approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
+        });
         out
     }
 
@@ -705,8 +701,7 @@ impl VisitedMarks {
 
 /// Per-`decode_graph` identity cache sharing a single `Arc<str>` per entity.
 pub(super) struct IdCache {
-    namespace: IdentityNamespace,
-    prefix: String,
+    prefix: AdmittedPrefix,
     by_pos: Vec<Option<Identity>>,
     overflow: FastMap<i64, Identity>,
 }
@@ -714,14 +709,8 @@ pub(super) struct IdCache {
 impl IdCache {
     pub(super) fn new(format: IdFormat, view: &RecordTableView) -> Self {
         let namespace = format.brep_namespace(&cadmpeg_ir::identity_component!("entity"));
-        let prefix = format!(
-            "{}:{}:{}#",
-            namespace.format(),
-            namespace.scope(),
-            namespace.kind()
-        );
+        let prefix = AdmittedPrefix::from_namespace(&namespace);
         Self {
-            namespace,
             prefix,
             by_pos: vec![None; view.indices.len()],
             overflow: FastMap::default(),
@@ -730,37 +719,7 @@ impl IdCache {
 
     #[inline]
     fn mint(&self, index: i64) -> Identity {
-        let mut buf = [0_u8; 128];
-        let prefix_bytes = self.prefix.as_bytes();
-        let mut digits = [0_u8; 20];
-        let mut d_pos = digits.len();
-        let neg = index < 0;
-        let mut abs = index.unsigned_abs();
-        loop {
-            d_pos -= 1;
-            let rem = u8::try_from(abs % 10).unwrap_or(0);
-            digits[d_pos] = b'0' + rem;
-            abs /= 10;
-            if abs == 0 {
-                break;
-            }
-        }
-        if neg {
-            d_pos -= 1;
-            digits[d_pos] = b'-';
-        }
-        let digit_bytes = &digits[d_pos..];
-        let total = prefix_bytes.len() + digit_bytes.len();
-        if total <= buf.len() {
-            buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
-            buf[prefix_bytes.len()..total].copy_from_slice(digit_bytes);
-            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
-                if let Ok(id) = Identity::from_shared(std::sync::Arc::from(text)) {
-                    return id;
-                }
-            }
-        }
-        Identity::compose(&self.namespace, index)
+        Identity::compose_admitted_i64(&self.prefix, index)
     }
 
     #[inline]

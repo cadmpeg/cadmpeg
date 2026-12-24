@@ -257,8 +257,10 @@ pub(crate) enum StepLossCode {
     AppearanceBindingMissingAsset,
     /// Appearance bindings reference appearances without a base color.
     AppearanceBindingNoBaseColor,
-    /// Appearance bindings target one body or face with conflicting styles.
+    /// Appearance bindings state another style than their target shows.
     AppearanceBindingTargetConflict,
+    /// Appearance bindings hold in one placed instance or one state only.
+    AppearanceBindingInstanceOmitted,
     /// Coedge pcurve references have no geometry.
     CoedgePcurveNoGeometry,
     /// Emitted coedge pcurves carry native-only metadata.
@@ -295,6 +297,9 @@ pub(crate) enum StepLossCode {
     OccurrenceMetadataOmitted,
     /// A suppressed occurrence cannot be represented in STEP.
     OccurrenceSuppressedOmitted,
+    /// An occurrence that a rolled-back feature creates cannot be represented
+    /// in STEP.
+    OccurrenceRolledBackOmitted,
     /// An instance that shows its own bodies or nested placements was
     /// written as an occurrence of a product definition of its own.
     InstanceDefinitionSplit,
@@ -495,6 +500,8 @@ pub(crate) enum StepLossCode {
     PmiTypeQualifierUnread,
     /// The magnitude of a geometric tolerance is not a measure of at least 0.
     PmiToleranceMagnitudeUnread,
+    /// A geometric tolerance names datums, one of which does not transfer.
+    PmiDatumSystemUnresolved,
     /// A geometric tolerance tolerances a dimension, which is no target.
     PmiToleranceOnDimension,
     /// A parameter or the datum of a datum target is not read.
@@ -642,6 +649,7 @@ impl StepLossCode {
             Self::AppearanceBindingMissingAsset => "appearance.binding-missing-asset",
             Self::AppearanceBindingNoBaseColor => "appearance.binding-no-base-color",
             Self::AppearanceBindingTargetConflict => "appearance.binding-target-conflict",
+            Self::AppearanceBindingInstanceOmitted => "appearance.binding-instance-omitted",
             Self::CoedgePcurveNoGeometry => "pcurve.coedge-no-geometry",
             Self::CoedgePcurveNativeMetadata => "pcurve.coedge-native-metadata",
             Self::PcurveUseNativeMetadata => "pcurve.use-native-metadata",
@@ -660,6 +668,7 @@ impl StepLossCode {
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
             Self::OccurrenceMetadataOmitted => "occurrence.metadata-omitted",
             Self::OccurrenceSuppressedOmitted => "occurrence.suppressed-omitted",
+            Self::OccurrenceRolledBackOmitted => "occurrence.rolled-back-omitted",
             Self::InstanceDefinitionSplit => "product.instance-definition-split",
             Self::InstancePathUnresolved => "product.instance-path-unresolved",
             Self::InstancePrototypeBodiesOmitted => "product.instance-prototype-bodies-omitted",
@@ -747,6 +756,7 @@ impl StepLossCode {
             Self::PmiProductTargetUnresolved => "pmi.product-target-unresolved",
             Self::PmiTypeQualifierUnread => "pmi.type-qualifier-unread",
             Self::PmiToleranceMagnitudeUnread => "pmi.tolerance-magnitude-unread",
+            Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
             Self::PmiToleranceOnDimension => "pmi.tolerance-on-dimension",
             Self::PmiDatumTargetParameterUnread => "pmi.datum-target-parameter-unread",
             Self::PmiDatumModifierUnread => "pmi.datum-modifier-unread",
@@ -981,6 +991,7 @@ impl StepLossCode {
             | Self::BodyConflictingMappedPlacements
             | Self::AssemblyOccurrenceOmittedNoParentProduct
             | Self::OccurrenceSuppressedOmitted
+            | Self::OccurrenceRolledBackOmitted
             | Self::InstancePathUnresolved
             | Self::AssemblyJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::NoExportableSolids => LossTaxonomy::NoExportableSolids,
@@ -1004,6 +1015,7 @@ impl StepLossCode {
             Self::AppearanceBindingMissingAsset
             | Self::AppearanceBindingNoBaseColor
             | Self::AppearanceBindingTargetConflict
+            | Self::AppearanceBindingInstanceOmitted
             | Self::WireBodyTransparencyOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::SubdOmitted => LossTaxonomy::SubdOmitted,
             Self::ParametricDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
@@ -1028,6 +1040,7 @@ impl StepLossCode {
             | Self::PmiProductTargetUnresolved
             | Self::PmiTypeQualifierUnread
             | Self::PmiToleranceMagnitudeUnread
+            | Self::PmiDatumSystemUnresolved
             | Self::PmiToleranceOnDimension
             | Self::PmiDatumTargetParameterUnread
             | Self::PmiDatumModifierUnread
@@ -1204,6 +1217,7 @@ mod tests {
                 "appearance.binding-missing-asset",
                 "appearance.binding-no-base-color",
                 "appearance.binding-target-conflict",
+                "appearance.binding-instance-omitted",
                 "pcurve.coedge-no-geometry",
                 "pcurve.coedge-native-metadata",
                 "pcurve.use-native-metadata",
@@ -1222,6 +1236,7 @@ mod tests {
                 "occurrence.no-writable-product",
                 "occurrence.metadata-omitted",
                 "occurrence.suppressed-omitted",
+                "occurrence.rolled-back-omitted",
                 "product.instance-definition-split",
                 "product.instance-path-unresolved",
                 "product.instance-prototype-bodies-omitted",
@@ -1305,6 +1320,7 @@ mod tests {
                 "pmi.product-target-unresolved",
                 "pmi.type-qualifier-unread",
                 "pmi.tolerance-magnitude-unread",
+                "pmi.datum-system-unresolved",
                 "pmi.tolerance-on-dimension",
                 "pmi.datum-target-parameter-unread",
                 "pmi.datum-modifier-unread",

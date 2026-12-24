@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores, as picks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
@@ -474,19 +474,13 @@ fn through<K: ConstructionKind>(
     role: Option<InputRole>,
     reference: OrderedSelection,
 ) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role,
-            reference: Some(InputReference::Picks(reference)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
+    let input = ConstructionInput {
+        role,
+        reference: Some(InputReference::Picks(reference)),
+        value: None,
+        reversed: None,
+    };
+    Construction::new(vec![input], None)
 }
 
 /// Metres to the millimetres of the model.
@@ -517,9 +511,16 @@ pub(super) fn axis_through(
 
 /// The construction that coincides with `reference`.
 pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
+    Construction::new(vec![ConstructionInput::coincident(reference)], None)
+}
+
+/// The direction parallel to `reference`: the normal of a face.
+pub(super) fn along(
+    reference: OrderedSelection,
+) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
     let role = InputRole {
         subject: Subject::Whole,
-        relation: Relation::Coincident,
+        relation: Relation::Parallel,
     };
     through(Some(role), reference)
 }

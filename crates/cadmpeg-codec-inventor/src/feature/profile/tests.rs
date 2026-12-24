@@ -933,7 +933,7 @@ fn loop_polylines(curves: &[LoopCurve]) -> Vec<Vec<Point2>> {
                 })
                 .collect::<Vec<_>>(),
             _ => {
-                let (start, end) = curve.ends();
+                let [start, end] = curve.ends();
                 vec![start, end]
             }
         })

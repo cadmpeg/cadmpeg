@@ -436,6 +436,17 @@ impl From<DesignEdgeIdentityOperand> for DesignEdgeIdentityOperandWire {
     }
 }
 
+/// A value that the decode keeps beside a record and does not store. Records
+/// that differ in it alone are equal.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DecodeOnly<T>(pub(crate) T);
+
+impl<T> PartialEq for DecodeOnly<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// Edge-selection operand owned by an edge-selecting parameter scope.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignEdgeOperandDraft")]
@@ -472,12 +483,16 @@ pub(crate) struct DesignEdgeOperand {
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
     /// Decode-only diagnostic, omitted from the wire representation.
     pub(crate) recipe_search_exhausted: bool,
-    /// Edges that the owning transition deletes and that the endpoint clauses
-    /// of the recipe bind, for a treatment operand. Decode-only, omitted from
-    /// the wire representation.
+    /// Edges that the endpoint clauses of the recipe bind: for a treatment
+    /// operand, among the edges that the owning transition deletes, and for an
+    /// edge-flange or hem operand, the one edge among those that it deletes or
+    /// updates. Decode-only, omitted from the wire representation.
     pub(crate) clause_edge_slots: Vec<i64>,
-    /// Alternate two-clause structure decoded from a `SurfacePatch` edge
-    /// recipe program.
+    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
+    /// when the reading of the operand assumes the rule of the tail.
+    pub(crate) two_clause_edge_slot: DecodeOnly<Option<i64>>,
+    /// Alternate two-clause structure decoded from a `SurfacePatch` or
+    /// `SurfaceExtend` edge recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) surface_patch_recipe_structure: Option<DesignSurfacePatchRecipeStructure>,
     /// Ordered local topology references when every nonzero root and side scalar
@@ -750,6 +765,7 @@ impl DesignEdgeOperand {
             recipe_structure: draft.recipe_structure,
             recipe_search_exhausted: false,
             clause_edge_slots: Vec::new(),
+            two_clause_edge_slot: DecodeOnly::default(),
             surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
             local_topology_references: draft.local_topology_references,
             candidate_faces: draft.candidate_faces,
@@ -900,8 +916,8 @@ pub(crate) struct DesignEdgeOperandDraft {
         deserialize_with = "deserialize_recipe_structure"
     )]
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
-    /// Alternate two-clause structure decoded from a `SurfacePatch` edge
-    /// recipe program.
+    /// Alternate two-clause structure decoded from a `SurfacePatch` or
+    /// `SurfaceExtend` edge recipe program.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

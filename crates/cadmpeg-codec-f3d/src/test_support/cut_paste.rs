@@ -172,7 +172,7 @@ fn fixture(identity: bool, shift: usize, typed: bool, source_world: bool) -> Des
     .unwrap()
     .unwrap();
     scope.id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{start}");
-    let mut types: std::collections::HashMap<_, _> = [
+    let mut types = [
         (10, (OCCURRENCE_PLACEMENT_TYPE_GUID, 0)),
         (11, (COMPONENT_TYPE, 0)),
         (3, (COMPONENT_TYPE, 0)),
@@ -180,7 +180,7 @@ fn fixture(identity: bool, shift: usize, typed: bool, source_world: bool) -> Des
         (8, (OWNER_TYPE, 0)),
     ]
     .into_iter()
-    .collect();
+    .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     if source_world {
         types.insert(22, ("2E3AC990-483D-4A55-8662-C064B976A957", 0));
     }
