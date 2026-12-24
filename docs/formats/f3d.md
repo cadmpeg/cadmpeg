@@ -2211,7 +2211,7 @@ An extended topology field program is complete only when it contains one or more
 
 Face-recipe side clauses use this same compact or extended field-program grammar before their counted topology entries.
 
-The face-node `-1`-delimited grammar uses delimiter-tagged fields: each field delimiter is independently `i32 -1` or `i32 0`. This applies to the root, both one-word prelude fields, and each topology-side field. Delimiter value does not change the retained field value or side structure.
+One tag follows each prefix-operand ordinal of a face node: the root, the first prelude word, and the header value and each scalar of a side clause. Each tag is independently i32 `-1`, `0`, or `1`, as in the edge-recipe program. One delimiter follows the second prelude word, one separates consecutive side clauses, and one can end the node. Each delimiter is independently i32 `-1` or `0`. The value of a tag or a delimiter does not change the retained ordinals or the side structure.
 
 For a `Loft` bounded-face section, the references of the first prefix operand form the target-face clause. The counted recipe header equals both the node count and the target face's boundary-edge count. The Loft transition contains single-face construction bodies copied from its bounded-face inputs; splitting a copied boundary edge may add vertices without changing the source boundary. A unique target-clause face in the exact preceding topology whose ordered boundary vertices occur cyclically, in either sense, on a single-face construction body resolves as the historical section profile. Multi-face result bodies do not participate in this proof.
 

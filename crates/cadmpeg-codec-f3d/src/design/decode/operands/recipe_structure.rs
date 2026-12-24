@@ -204,7 +204,7 @@ pub(super) fn edge_recipe_structure_tail(
     if side_count == 0 {
         return Ok(None);
     }
-    let Some(delimited) = edge_recipe_delimiter(remaining) else {
+    let Some(delimited) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     remaining = delimited;
@@ -283,15 +283,17 @@ pub(super) enum RecipeSideGrammar {
 }
 
 impl RecipeSideGrammar {
+    /// The words after the delimiter between two sides.
     pub(super) fn delimiter(self, words: &[i32]) -> Option<&[i32]> {
         match self {
-            Self::Edge => edge_recipe_delimiter(words),
+            Self::Edge => recipe_ordinal_tag(words),
             Self::Face => recipe_delimiter(words),
         }
     }
 }
 
-pub(super) fn edge_recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
+/// The words after the tag that follows an operand ordinal of a recipe.
+fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
 
@@ -406,7 +408,7 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
     let Some(&header_value) = words.get(1) else {
         return Vec::new();
     };
-    let Some(mut remaining) = words.get(2..).and_then(|tail| grammar.delimiter(tail)) else {
+    let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
         return Vec::new();
     };
     // Each scalar consumes at least one remaining word; a larger count is
@@ -420,7 +422,7 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
             return Vec::new();
         };
         scalars.push(scalar);
-        let Some(tail) = grammar.delimiter(tail) else {
+        let Some(tail) = recipe_ordinal_tag(tail) else {
             return Vec::new();
         };
         remaining = tail;
@@ -482,13 +484,13 @@ pub(crate) fn face_recipe_structure_within(
     let Some((&root, remaining)) = program.split_first() else {
         return Ok(None);
     };
-    let Some(remaining) = recipe_delimiter(remaining) else {
+    let Some(remaining) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     let Some((&first_prelude, remaining)) = remaining.split_first() else {
         return Ok(None);
     };
-    let Some(remaining) = recipe_delimiter(remaining) else {
+    let Some(remaining) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     let Some((&second_prelude, remaining)) = remaining.split_first() else {
