@@ -2,8 +2,8 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{
-    arc_runs_forward, bounded_domain, canonical_conic_range, conic_angle, conic_angle_within,
-    forward_range, snap_to_domain, vertex_parameters, within_period,
+    arc_runs_forward, bounded_domain, canonical_conic_range, canonical_periodic_range, conic_angle,
+    conic_angle_within, forward_range, snap_to_domain, vertex_parameters,
 };
 use crate::geometry::analytic::{CircleCurve, EllipseCurve};
 use crate::geometry::nurbs::NurbsCurve;
@@ -60,10 +60,30 @@ fn periodic_trim_starts_in_the_canonical_turn() {
 
 #[test]
 fn a_start_within_the_seam_is_the_lower_end() {
-    assert_eq!(within_period(TAU - 1.0e-10, TURN, 1.0e-9), Some(0.0));
-    assert_eq!(within_period(TAU - 1.0e-10, TURN, 0.0), Some(TAU - 1.0e-10));
-    assert_eq!(within_period(-1.0e-17, TURN, 0.0), Some(0.0));
-    assert_eq!(within_period(f64::NAN, TURN, 0.0), None);
+    let below = TAU - 1.0e-10;
+    let stored = |seam| canonical_periodic_range([below - TAU, 1.0], TURN, seam);
+    assert_eq!(stored(1.0e-9).map(|[start, _]| start), Some(0.0));
+    let [start, end] = stored(0.0).expect("range");
+    assert!((start - below).abs() < EPS_PARAMETER);
+    assert!((end - (1.0 + TAU)).abs() < EPS_PARAMETER);
+    assert_eq!(canonical_periodic_range([f64::NAN, 1.0], TURN, 0.0), None);
+
+    assert_eq!(forward_range([below, 1.0], TURN, 1.0e-9), Some([0.0, 1.0]));
+    assert_eq!(forward_range([below; 2], TURN, 1.0e-9), Some([0.0, TAU]));
+}
+
+#[test]
+fn an_arc_that_lies_within_the_seam_keeps_its_ends() {
+    let start = TAU - 1.0e-10;
+    let before = TAU - 1.0e-11;
+    assert_eq!(
+        forward_range([start, before], TURN, 1.0e-9),
+        Some([start, before])
+    );
+    assert_eq!(
+        forward_range([start, 0.0], TURN, 1.0e-9),
+        Some([start, TAU])
+    );
 }
 
 #[test]

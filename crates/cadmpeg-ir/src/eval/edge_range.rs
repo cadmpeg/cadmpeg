@@ -32,35 +32,23 @@ pub fn is_full_turn(sweep: f64) -> bool {
     (sweep.abs() - TAU).abs() < EPS_EDGE_RANGE_FULL_TURN
 }
 
-/// `parameter` moved by whole periods into `period`. A parameter within
-/// `seam` below the upper end is the lower end.
-#[must_use]
-pub fn within_period(
-    parameter: f64,
-    period: IncreasingParameterInterval,
-    seam: f64,
-) -> Option<f64> {
-    let [lower, upper] = period.endpoints();
-    let wrapped = wrap_parameter(parameter, lower, upper)?.get();
-    Some(if upper - wrapped <= seam {
-        lower
-    } else {
-        wrapped
-    })
-}
-
-/// A range moved by whole periods so that it starts within `period`, with the
-/// `seam` of [`within_period`]. The sweep is unchanged.
+/// A range moved by whole periods so that it starts within `period`. A start
+/// within `seam` below the upper end is the lower end. The sweep is unchanged.
 #[must_use]
 pub fn canonical_periodic_range(
     [start, end]: [f64; 2],
     period: IncreasingParameterInterval,
     seam: f64,
 ) -> Option<[f64; 2]> {
-    let sweep = end - start;
-    let start = within_period(start, period, seam)?;
-    let end = start + sweep;
-    end.is_finite().then_some([start, end])
+    let [lower, upper] = period.endpoints();
+    let wrapped = wrap_parameter(start, lower, upper)?.get();
+    let first = if upper - wrapped <= seam {
+        lower
+    } else {
+        wrapped
+    };
+    let last = first + (end - start);
+    last.is_finite().then_some([first, last])
 }
 
 /// The stored range of a circle or an ellipse in the form that validation
@@ -75,9 +63,9 @@ pub fn canonical_conic_range(range: [f64; 2], seam: f64) -> Option<[f64; 2]> {
 }
 
 /// The range that runs forward from the parameter of a start vertex to the
-/// parameter of an end vertex on a curve with `period`, with the `seam` of
-/// [`within_period`] at the start. One parameter for both vertices gives one
-/// whole period.
+/// parameter of an end vertex on a curve with `period`. One parameter for both
+/// vertices gives one whole period. A start within `seam` below the upper end
+/// of the period is the lower end, unless the whole range lies there.
 #[must_use]
 pub fn forward_range(
     [start, end]: [f64; 2],
@@ -85,14 +73,20 @@ pub fn forward_range(
     seam: f64,
 ) -> Option<[f64; 2]> {
     let [lower, upper] = period.endpoints();
-    let start = within_period(start, period, seam)?;
-    let end = wrap_parameter(end, lower, upper)?.get();
-    let end = if end <= start {
-        upper + (end - lower)
+    let first = wrap_parameter(start, lower, upper)?.get();
+    let last = wrap_parameter(end, lower, upper)?.get();
+    let at_seam = upper - first <= seam;
+    let range = if first == last {
+        let first = if at_seam { lower } else { first };
+        [first, upper + (first - lower)]
+    } else if first < last {
+        [first, last]
+    } else if at_seam && lower < last {
+        [lower, last]
     } else {
-        end
+        [first, upper + (last - lower)]
     };
-    end.is_finite().then_some([start, end])
+    range[1].is_finite().then_some(range)
 }
 
 /// `parameter`, or the end of `domain` that it passes by no more than the
@@ -205,11 +199,7 @@ pub fn conic_angle_within(
         .translated(conic.axes[0], conic.radii[0] * cosine / length)
         .translated(conic.axes[1], conic.radii[1] * sine / length);
     if point.distance(at_angle) <= allowance {
-        within_period(
-            sine.portable_atan2(cosine),
-            IncreasingParameterInterval::TURN,
-            0.0,
-        )
+        wrap_parameter(sine.portable_atan2(cosine), 0.0, TAU).map(FiniteReal::get)
     } else {
         None
     }

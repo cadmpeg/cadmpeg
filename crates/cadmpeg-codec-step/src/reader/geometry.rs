@@ -390,8 +390,8 @@ fn edge_parameter_range(
     let seam = (0.5 * upper - 0.5 * lower) * (2.0 * EPS_GEOMETRY_READ_GEOMETRY);
     let [start, end] = forward_range(parameters, period, seam)?;
     let turn = upper + (start - lower);
-    if closed && turn.is_finite() && (end - start <= seam || turn - end <= seam) {
-        return Some([start, turn]);
+    if closed && (end - start <= seam || turn - end <= seam) {
+        return forward_range([start; 2], period, seam);
     }
     (closed || end < turn).then_some([start, end])
 }
