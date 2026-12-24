@@ -99,6 +99,7 @@ pub(crate) mod stored_bodies;
 pub(crate) mod surface_rows;
 mod topology_cache;
 mod treatment_index;
+pub(crate) mod trim_pieces;
 
 const EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7: f64 = 1.0e-7;
 const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
