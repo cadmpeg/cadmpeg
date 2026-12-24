@@ -197,31 +197,33 @@ pub(crate) fn effective_frame(
     }
 }
 
+/// The links of a support. The former name can also hold one link instead of a
+/// list.
 fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, CodecError> {
-    if property.type_name != "App::PropertyLinkSubList" {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} has runtime type {}, expected App::PropertyLinkSubList",
-            property.id, property.type_name
-        )));
-    }
-    if property
+    let [_, former] = SUPPORT_NAMES;
+    let (list, item) = match property.type_name.as_str() {
+        "App::PropertyLinkSubList" => ("LinkSubList", "Link"),
+        "App::PropertyLinkSub" if property.name == former => ("LinkSub", "Sub"),
+        _ => {
+            return Err(CodecError::malformed(format_args!(
+                "attachment property {} has runtime type {}, expected App::PropertyLinkSubList",
+                property.id, property.type_name
+            )))
+        }
+    };
+    let is_list = property
         .values()
-        .first()
-        .is_none_or(|value| value.tag != "LinkSubList")
-        || property.values()[1..]
-            .iter()
-            .any(|value| value.tag != "Link")
-    {
+        .split_first()
+        .is_some_and(|(first, rest)| {
+            first.tag == list && rest.iter().all(|value| value.tag == item)
+        });
+    if !is_list {
         return Err(CodecError::malformed(format_args!(
-            "attachment property {} requires one LinkSubList value",
+            "attachment property {} requires one {list} value",
             property.id
         )));
     }
-    let mut links = Vec::new();
-    for link in property.links() {
-        links.push(link.clone());
-    }
-    Ok(links)
+    Ok(property.links().to_vec())
 }
 
 /// The name of the attachment mode `property` stores.
