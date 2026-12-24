@@ -39,7 +39,7 @@ use crate::feature::{
 };
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use names::{
     edge_name, edge_sketch_name, generated_name, BodyNames, EntityKind, NameFamily, EDGE_NAME,
     EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
@@ -358,16 +358,13 @@ pub(crate) fn project(
         if rse_segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = rse_segment.registry.map(|join| join.version_major) else {
+        let Some(version) = rse_segment.version_major() else {
             continue;
         };
         if !version_supported(version) {
             continue;
         }
-        let SegmentBulkState::Framed(bulk) = &rse_segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = rse_segment.record_table() else {
             continue;
         };
         let segment = Segment {

@@ -22,7 +22,7 @@ use crate::pmdc::{
 };
 use crate::record_identity::{push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 
 pub(crate) mod box_member;
 pub(crate) mod circle_parameter;
@@ -874,24 +874,10 @@ pub(crate) fn inventory(
         if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
-            continue;
-        }
-        // The class-offset words of segment major versions 10 through 13 are
-        // removed from `PmDc` records only; an `AmDc` segment of those
-        // versions keeps its stored bytes and is not read.
-        if segment.kind == SegmentKind::AmDc
-            && crate::pmdc::class_offsets::stores_class_offsets(version)
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in &table.records {
@@ -905,35 +891,44 @@ pub(crate) fn inventory(
                 });
                 continue;
             }
-            if box_member::is_box_member_type(record.type_id) {
-                match box_member::admit(record.type_id, record.payload, version) {
-                    Ok(member) => {
-                        ctx.charge_entities(1, "admit Inventor PmDc sketch box member")?;
+            let is_box = box_member::is_box_member_type(record.type_id);
+            if is_box || group_member::is_group_member_type(record.type_id) {
+                let admitted = if is_box {
+                    box_member::admit(record.type_id, record.payload, version).map(Some)
+                } else {
+                    group_member::admit(record.type_id, record.payload, version).map(|()| None)
+                };
+                match admitted {
+                    Ok(box_member) => {
+                        ctx.charge_entities(
+                            1,
+                            if is_box {
+                                "admit Inventor PmDc sketch box member"
+                            } else {
+                                "admit Inventor PmDc sketch group member"
+                            },
+                        )?;
                         inventory.text_members.push(text::TextMember {
                             segment_token: segment.pair.token.key().clone(),
                             record_ordinal: record.ordinal,
-                            box_member: Some(member),
+                            box_member,
                             role_failures: Vec::new(),
                         });
                     }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => {}
-                }
-                continue;
-            }
-            if group_member::is_group_member_type(record.type_id) {
-                match group_member::admit(record.type_id, record.payload, version) {
-                    Ok(()) => {
-                        ctx.charge_entities(1, "admit Inventor PmDc sketch group member")?;
-                        inventory.text_members.push(text::TextMember {
-                            segment_token: segment.pair.token.key().clone(),
-                            record_ordinal: record.ordinal,
-                            box_member: None,
-                            role_failures: Vec::new(),
-                        });
-                    }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => {}
+                    Err(CodecError::NotImplemented(_)) => {}
+                    Err(error) => RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Sketch {
+                            type_id: crate::record_identity::RecordTypeId::from_bytes(
+                                record.type_id,
+                            ),
+                        },
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc sketch issue",
+                        error,
+                    )?,
                 }
                 continue;
             }
@@ -1080,18 +1075,17 @@ pub(crate) fn inventory(
                 }
             };
             if let Err(error) = result {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc sketch issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Sketch {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Sketch {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc sketch issue",
+                    error,
+                )?;
             }
         }
     }

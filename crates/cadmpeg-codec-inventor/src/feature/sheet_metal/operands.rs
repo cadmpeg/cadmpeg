@@ -106,6 +106,55 @@ pub(crate) fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> 
     }
 }
 
+/// Whether the record is the plate profile selection with value 0.
+pub(crate) fn profile_selection(property: Option<&PmDcFeatureProperty>) -> bool {
+    property.is_some_and(|selection| {
+        selection.identity.type_id.as_str()
+            == crate::pmdc::type_id_string(crate::feature::PLATE_PROFILE_SELECTION_TYPE)
+            && matches!(
+                selection.kind,
+                PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
+            )
+    })
+}
+
+pub(crate) fn empty_edge_collection(property: Option<&PmDcFeatureProperty>) -> bool {
+    matches!(
+        property.map(|p| &p.kind),
+        Some(PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::EdgeCollection,
+            items,
+        }) if items.references().is_empty()
+    )
+}
+
+pub(crate) fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool {
+    matches!(
+        property.map(|p| &p.kind),
+        Some(PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::FeatureDimensions,
+            ..
+        })
+    )
+}
+
+/// Whether the record is the plate scalar 0.
+pub(crate) fn plate_control(property: Option<&PmDcFeatureProperty>) -> bool {
+    matches!(
+        property.and_then(sheet),
+        Some(SheetMetalProperty::PlateControl { value: 0 })
+    )
+}
+
+pub(crate) fn all_false<'a>(
+    references: [PmDcReference; 3],
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> bool {
+    references
+        .iter()
+        .all(|&reference| property(reference).and_then(boolean) == Some(false))
+}
+
 fn flange_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
     match property.kind {
         PmDcFeaturePropertyKind::Boolean { value: false, .. }
@@ -162,24 +211,12 @@ pub(crate) fn plate<'a>(
             PlateRefusal::PartOperation,
         )?,
     }
-    let selection = property(slots[0]).refuse(PlateRefusal::ProfileSelection)?;
     require(
-        selection.identity.type_id.as_str()
-            == crate::pmdc::type_id_string(crate::feature::PLATE_PROFILE_SELECTION_TYPE)
-            && matches!(
-                selection.kind,
-                PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
-            ),
+        profile_selection(property(slots[0])),
         PlateRefusal::ProfileSelection,
     )?;
     require(
-        matches!(
-            property(slots[7]).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::EdgeCollection,
-                items,
-            }) if items.references().is_empty()
-        ),
+        empty_edge_collection(property(slots[7])),
         PlateRefusal::EdgeCollection,
     )?;
     require(
@@ -187,19 +224,11 @@ pub(crate) fn plate<'a>(
         PlateRefusal::CornerControl,
     )?;
     require(
-        matches!(
-            property(slots[8]).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::FeatureDimensions,
-                ..
-            })
-        ),
+        feature_dimensions(property(slots[8])),
         PlateRefusal::FeatureDimensions,
     )?;
     require(
-        property(slots[13])
-            .and_then(sheet)
-            .is_some_and(|kind| matches!(kind, SheetMetalProperty::PlateControl { value: 0 })),
+        plate_control(property(slots[13])),
         PlateRefusal::PlateControl,
     )?;
     let SheetMetalProperty::Attachment {
@@ -262,9 +291,7 @@ pub(crate) fn plate<'a>(
     )?;
     require(same(*thickness, slots[3]), PlateRefusal::ThicknessReference)?;
     require(
-        [*control, *first_option, *second_option]
-            .iter()
-            .all(|&reference| property(reference).and_then(boolean) == Some(false)),
+        all_false([*control, *first_option, *second_option], &property),
         PlateRefusal::AttachmentBoolean,
     )?;
     require(
@@ -537,56 +564,62 @@ pub(crate) fn bend<'a>(
     let Some(form) = PlateForm::of(plate) else {
         return false;
     };
-    if b.len() != form.bend_count() || plate.identity.segment_token != bend.identity.segment_token {
-        return false;
-    }
-    let control = property(b[8]).and_then(sheet);
-    let shared: &[(usize, usize)] = match form {
-        PlateForm::Body => &[(7, 0), (3, 2), (4, 3), (10, 4), (6, 5), (11, 7)],
-        PlateForm::Collection => &[(7, 0), (3, 2), (4, 3), (10, 4), (11, 7), (15, 9)],
-    };
-    let form_controls = match form {
-        PlateForm::Body => {
-            matches!(
-                control,
-                Some(SheetMetalProperty::BendControl {
-                    value: 0,
-                    state: None
-                })
-            )
-        }
-        PlateForm::Collection => {
-            b[5].index() == 0
-                && match control {
-                    Some(SheetMetalProperty::BendControl {
-                        value: 6,
-                        state: Some(1),
-                    }) => true,
-                    Some(SheetMetalProperty::BendControl {
-                        value: 0,
-                        state: None,
-                    }) => bend.save_version_major == COLLECTION_BEND_UNSTATED_CONTROL_VERSION,
-                    _ => false,
-                }
-                && property(b[10]).and_then(boolean) == Some(true)
-        }
-    };
-    if !form_controls || !shared.iter().all(|&(left, right)| same(p[left], b[right])) {
-        return false;
-    }
     let Some(SheetMetalProperty::Attachment { radius, .. }) = property(p[4]).and_then(sheet) else {
         return false;
     };
-    same(*radius, b[1])
-        && property(b[6]).is_some_and(|property| {
-            matches!(
-                property.kind,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::FeatureDimensions,
-                    ..
-                }
-            )
-        })
+    match form {
+        PlateForm::Collection => collection_bend(plate, bend, *radius, p[3], &property),
+        PlateForm::Body => {
+            b.len() == form.bend_count()
+                && plate.identity.segment_token == bend.identity.segment_token
+                && [(7, 0), (3, 2), (4, 3), (10, 4), (6, 5), (11, 7)]
+                    .iter()
+                    .all(|&(left, right)| same(p[left], b[right]))
+                && same(*radius, b[1])
+                && feature_dimensions(property(b[6]))
+                && matches!(
+                    property(b[8]).and_then(sheet),
+                    Some(SheetMetalProperty::BendControl {
+                        value: 0,
+                        state: None
+                    })
+                )
+        }
+    }
+}
+
+/// Whether the 11-property bend repeats the operands of a 17-property plate
+/// and names `radius` in slot 1 and `thickness` in slot 2.
+pub(crate) fn collection_bend<'a>(
+    plate: &PmDcFeature,
+    bend: &PmDcFeature,
+    radius: PmDcReference,
+    thickness: PmDcReference,
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> bool {
+    let p = plate.properties.references();
+    let b = bend.properties.references();
+    b.len() == PlateForm::Collection.bend_count()
+        && plate.identity.segment_token == bend.identity.segment_token
+        && [(7, 0), (4, 3), (10, 4), (11, 7), (15, 9)]
+            .iter()
+            .all(|&(left, right)| same(p[left], b[right]))
+        && same(b[1], radius)
+        && same(b[2], thickness)
+        && b[5].index() == 0
+        && feature_dimensions(property(b[6]))
+        && match property(b[8]).and_then(sheet) {
+            Some(SheetMetalProperty::BendControl {
+                value: 6,
+                state: Some(1),
+            }) => true,
+            Some(SheetMetalProperty::BendControl {
+                value: 0,
+                state: None,
+            }) => bend.save_version_major == COLLECTION_BEND_UNSTATED_CONTROL_VERSION,
+            _ => false,
+        }
+        && property(b[10]).and_then(boolean) == Some(true)
 }
 
 #[cfg(test)]
