@@ -2331,14 +2331,16 @@ A type-99 field-name list is `00 63 [ff], field_count:u32 BE, xmt, name[field_co
 A type-81 entity/attribute-list record is `00 51 [ff], flags:u32 BE,
 xmt, sequence:u32 BE, definition, references`. XMT fields use the
 compact or extended XMT encoding. `xmt` is non-null, `sequence` is nonzero, and
-`flags` is in `1..=0x20`. The reference count is seven for `flags = 02`, nine
-for `flags = 04`, and in general five plus `flags`. The definition reference does not
+`flags` is in `0..=0x20`, and is `0` only in a record of a class that declares
+no fields. The reference count is seven for `flags = 02`, nine for `flags = 04`,
+and in general five plus `flags`. The definition reference does not
 affect framing.
 
 In a terminated node sequence, type-81 references are consecutive XMT values.
 The first byte of a reference is the first byte of its XMT encoding, so an index
-cell can start with `01`. Open item PS-41 records the reference form in a stream
-without a terminated node sequence.
+cell can start with `01`. [`parasolid.md`](parasolid.md) §7 gives the selection
+of the reference form in a stream without a terminated node sequence. Open item
+PS-41 records what is not known about that form.
 
 A topology attribute-list identity resolves only when exactly one type-81 record
 in the same stream has that xmt. The head record must have the topology XMT in

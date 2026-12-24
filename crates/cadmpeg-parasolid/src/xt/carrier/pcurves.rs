@@ -5502,7 +5502,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
-    use crate::xt::emitted::replay_solves::CompactInputKey;
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
     use cadmpeg_ir::index::FastBuildHasher;
     use std::collections::HashMap;
 

@@ -1324,6 +1324,6 @@ fn an_absent_intersection_limit_maps_to_its_named_loss() {
             offset: 40,
         },
         crate::loss::NxLossCode::IntersectionLimitAbsentAssumed,
-        "parasolid#1 intersection at byte 40 ",
+        "parasolid#1 intersection at stream byte 40 ",
     );
 }

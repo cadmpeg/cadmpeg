@@ -22,6 +22,10 @@ fn a_solid_region_that_heads_no_shell_is_listed_with_its_body() {
         .shell(901, 900, 902, 10)
         .face(10, 901, 1, 100, true, (1, 1), 1)
         .sphere(100, [0.0; 3], 1.0, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    let extras = super::primary_extras(&partition(&nodes));
+    let stream = partition(&nodes);
+    let primary = crate::records::PrimaryRecords::read(&stream)
+        .expect("the stream reads")
+        .expect("the stream frames");
+    let extras = super::extras_from_records(&primary);
     assert_eq!(extras.faceless_solid_regions, [(601, 900)]);
 }
