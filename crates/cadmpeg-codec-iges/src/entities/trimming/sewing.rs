@@ -1286,6 +1286,24 @@ struct EdgeMerge {
 const EDGE_SAMPLE_PARALLEL_THRESHOLD: usize = 64;
 const EDGE_SAMPLE_CHUNK: usize = 32;
 
+/// The first use of an edge, to evaluate the edge in its own direction.
+fn edge_eval_target<'a, 'entry, 'idx>(
+    ws: &'a SewingWorkspace<'entry>,
+    carrier_index: &'a ModelIndex<'idx>,
+    edge_id: &EdgeId,
+) -> Option<EdgeEvalTarget<'a, 'entry, 'idx>> {
+    let coedge = ws.coedges.get(ws.coedge_by_edge.get(edge_id)?)?;
+    let face_idx = *ws.face_by_loop.get(&coedge.owner_loop)?;
+    Some(EdgeEvalTarget {
+        ws,
+        face_idx,
+        edge: ws.edges.get(edge_id)?,
+        coedge,
+        surface_id: &ws.faces[&ws.face_slots[face_idx].face_id].surface,
+        carrier_index,
+    })
+}
+
 fn sample_edge_descriptor(
     ws: &SewingWorkspace<'_>,
     carrier_index: &ModelIndex<'_>,
@@ -1296,29 +1314,15 @@ fn sample_edge_descriptor(
     let Some(ends) = &edge.ends else {
         return Ok(None);
     };
-    let Some(coedge_id) = ws.coedge_by_edge.get(edge_id) else {
+    let Some(eval_target) = edge_eval_target(ws, carrier_index, edge_id) else {
         return Ok(None);
     };
-    let Some(coedge) = ws.coedges.get(coedge_id) else {
-        return Ok(None);
-    };
-    let Some(&face_idx) = ws.face_by_loop.get(&coedge.owner_loop) else {
-        return Ok(None);
-    };
-    let surface_id = &ws.faces[&ws.face_slots[face_idx].face_id].surface;
+    let face_idx = eval_target.face_idx;
     let (Some(p_start), Some(p_end)) = (ws.vertex_point(&ends.start), ws.vertex_point(&ends.end))
     else {
         return Ok(None);
     };
     let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
-    let eval_target = EdgeEvalTarget {
-        ws,
-        face_idx,
-        edge,
-        coedge,
-        surface_id,
-        carrier_index,
-    };
     for step in 0..=EDGE_SAMPLES {
         let frac = count_to_f64(step)? / EDGE_SAMPLES_F64;
         let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
@@ -1424,7 +1428,13 @@ fn match_and_merge_edges(
             {
                 continue;
             }
-            if let Some(opp) = edges_match(&descs[i], &descs[j]) {
+            let on_edge = |points: &[Point3], edge: &EdgeDescriptor, tol| {
+                let target = edge_eval_target(ws, carrier_index, &edge.edge_id);
+                target.map_or(Ok(false), |target| {
+                    points_on_edge(points, edge, target, tol, ctx)
+                })
+            };
+            if let Some(opp) = edges_match(&descs[i], &descs[j], on_edge)? {
                 adj[i].push((j, opp));
                 adj[j].push((i, opp));
             }
@@ -1732,7 +1742,14 @@ fn measure_shared_edge_deviation(
     Ok(max_dev)
 }
 
-fn edges_match(left: &EdgeDescriptor, right: &EdgeDescriptor) -> Option<bool> {
+/// Whether `right` runs along the curve of `left`, and if so whether it runs
+/// against it. `on_edge` tells whether points lie on the curve of an edge within
+/// a tolerance.
+fn edges_match(
+    left: &EdgeDescriptor,
+    right: &EdgeDescriptor,
+    on_edge: impl Fn(&[Point3], &EdgeDescriptor, f64) -> Result<bool, CodecError>,
+) -> Result<Option<bool>, CodecError> {
     let tol = left
         .tol
         .max(right.tol)
@@ -1740,10 +1757,10 @@ fn edges_match(left: &EdgeDescriptor, right: &EdgeDescriptor) -> Option<bool> {
     let same_ends = left.start.distance(right.start) <= tol && left.end.distance(right.end) <= tol;
     let opp_ends = left.start.distance(right.end) <= tol && left.end.distance(right.start) <= tol;
     if !same_ends && !opp_ends {
-        return None;
+        return Ok(None);
     }
 
-    let curves_agree = |reversed: bool| -> bool {
+    let curves_agree = |reversed: bool| -> Result<bool, CodecError> {
         let mut right_poly = right.samples.clone();
         if reversed {
             right_poly.reverse();
@@ -1759,43 +1776,60 @@ fn edges_match(left: &EdgeDescriptor, right: &EdgeDescriptor) -> Option<bool> {
                 // swaps quarter points `q1` and `q3`.
                 let q3_r = right_poly[(right_poly.len() * 3) / 4];
                 if q1_l.distance(q1_r) > q1_l.distance(q3_r) {
-                    return false;
+                    return Ok(false);
                 }
             }
         }
-        samples_within_polyline(&left.samples, &right_poly, tol)
-            && samples_within_polyline(&right_poly, &left.samples, tol)
+        Ok(on_edge(&left.samples, right, tol)? && on_edge(&right.samples, left, tol)?)
     };
 
-    if same_ends && opp_ends {
-        if curves_agree(true) {
-            return Some(true);
+    for (reversed, ends_meet) in [(true, opp_ends), (false, same_ends)] {
+        if ends_meet && curves_agree(reversed)? {
+            return Ok(Some(reversed));
         }
-        if curves_agree(false) {
-            return Some(false);
-        }
-        None
-    } else if opp_ends {
-        curves_agree(true).then_some(true)
-    } else {
-        curves_agree(false).then_some(false)
     }
+    Ok(None)
 }
 
-fn samples_within_polyline(samples: &[Point3], polyline: &[Point3], tol: f64) -> bool {
-    for &p in samples {
-        let mut min_dist = f64::INFINITY;
-        for w in polyline.windows(2) {
-            min_dist = min_dist.min(point_segment_distance(p, w[0], w[1]));
-            if min_dist <= tol {
-                break;
-            }
+/// Whether each of `points` lies within `tol` of the curve of `edge`, which
+/// `target` evaluates. A point off the nearest chord can still be on the arc
+/// that the chord cuts off.
+fn points_on_edge(
+    points: &[Point3],
+    edge: &EdgeDescriptor,
+    target: EdgeEvalTarget<'_, '_, '_>,
+    tol: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    for &point in points {
+        let nearest = edge
+            .samples
+            .windows(2)
+            .map(|ends| (point_segment_distance(point, ends[0], ends[1]), ends))
+            .enumerate()
+            .min_by(|(_, (left, _)), (_, (right, _))| left.total_cmp(right));
+        let Some((window, (gap, ends))) = nearest else {
+            return Ok(false);
+        };
+        if gap <= tol {
+            continue;
         }
-        if min_dist > tol {
-            return false;
+        if gap > near_chord(tol, ends[0].distance(ends[1])) {
+            return Ok(false);
+        }
+        let distance = |frac: f64| {
+            Ok(eval_edge_point(target, frac, ctx)?
+                .map_or(f64::INFINITY, |on_edge| on_edge.distance(point)))
+        };
+        let [start, end] = [
+            count_to_f64(window)? / EDGE_SAMPLES_F64,
+            count_to_f64(window + 1)? / EDGE_SAMPLES_F64,
+        ];
+        if distance(golden_section_min(start, end, distance)?)? > tol {
+            return Ok(false);
         }
     }
-    true
+    Ok(true)
 }
 
 fn point_segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {

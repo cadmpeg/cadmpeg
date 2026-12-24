@@ -424,6 +424,45 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
     assert_eq!(shared, 4, "each half of the arc has two uses");
 }
 
+/// A quarter disk and a quarter cone over it share an arc of 90 degrees. The disk
+/// states it as a circular arc and the cone as a rational spline, which reaches
+/// its points at other parameters.
+#[test]
+fn faces_that_state_one_arc_in_two_forms_are_sewn() {
+    let child = |entity_type, label, parameters: &str| {
+        entity(entity_type, 0, label, "00010000", parameters.into())
+    };
+    let entities = [
+        child(108, "PLANE", "108,0,0,1,0,0,0,0,0,0;"),
+        child(100, "ARC", "100,0,0,0,20,0,0,20;"),
+        child(110, "BACK", "110,0,20,0,0,0,0;"),
+        child(110, "OUT", "110,0,0,0,20,0,0;"),
+        child(102, "DISKRIM", "102,3,3,5,7;"),
+        child(142, "DISKBND", "142,0,1,0,9,2;"),
+        entity(144, 0, "DISK", "00000000", "144,1,1,0,11;".into()),
+        child(110, "AXIS", "110,0,0,0,0,0,1;"),
+        child(110, "SIDE", "110,20,0,0,0,0,100;"),
+        child(120, "CONE", "120,15,17,0,1.5707963267948966;"),
+        child(
+            126,
+            "SPLINE",
+            "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.7071067811865476,1,\
+             20,0,0,20,20,0,0,20,0,0,1,0,0,1;",
+        ),
+        child(110, "UP", "110,0,20,0,0,0,100;"),
+        child(110, "DOWN", "110,0,0,100,20,0,0;"),
+        child(102, "CONERIM", "102,3,21,23,25;"),
+        child(142, "CONEBND", "142,0,19,0,27,2;"),
+        entity(144, 0, "SHELL", "00000000", "144,19,1,0,29;".into()),
+    ];
+
+    let result = decode(owned_test_file(&entities));
+
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
+    assert_eq!(geometry.bodies.len(), 1);
+}
+
 /// Three faces lie along one edge of a fourth. The parameter curve of that edge
 /// leaves the edge at the second vertex between them, so the edge can only be
 /// split at the first one.
