@@ -185,7 +185,18 @@ pub(crate) enum Kind {
 }
 
 /// The navigator of `cluster`, with the kind of each feature it lists.
-pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
+#[cfg(test)]
+fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
+    read_navigator(cluster, types).0
+}
+
+/// Read the navigator or predecessor chain of `cluster`, returning whether
+/// the result came from the predecessor chain and any chain-order error when
+/// unread.
+fn read_navigator(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+) -> (Navigator, bool, Option<&'static str>) {
     let mut candidates = false;
     let mut damaged = false;
     for object in cluster.objects() {
@@ -203,47 +214,58 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         damaged = true;
         if let Some(entries) = entries(object.bytes) {
             if !valid_entries(cluster, types, &entries) {
-                return Navigator::Unread;
+                return (Navigator::Unread, false, None);
             }
             let unread_tail = entries.unread_tail;
             let sections = section_list(cluster, types, entries.sections);
-            return listed(cluster, types, &sections.objects).map_or(Navigator::Unread, |listed| {
-                Navigator::Features {
-                    last: sections.last,
-                    listed,
-                    sections,
-                    unread_tail,
-                }
-            });
+            let nav =
+                listed(cluster, types, &sections.objects).map_or(Navigator::Unread, |listed| {
+                    Navigator::Features {
+                        last: sections.last,
+                        listed,
+                        sections,
+                        unread_tail,
+                    }
+                });
+            return (nav, false, None);
         }
     }
     if damaged && !types.has_legacy_feature_storage() {
-        return Navigator::Unread;
+        return (Navigator::Unread, false, None);
     }
-    if let Ok(order) = chain_order(cluster, types) {
-        let groups = part_groups::placed(cluster, types, &order);
-        if let Some(listed) = listed_chain(cluster, types, &order, &groups) {
-            let last = match owner_last_feature(cluster, types) {
-                Some(0) => groups.last_feature(order.last().copied().unwrap_or(0)),
-                Some(last) => groups.last_feature(last),
-                None => 0,
-            };
-            return Navigator::Features {
-                last,
-                listed,
-                sections: SectionList {
-                    apart: groups.replaced(cluster, types),
-                    ..SectionList::default()
-                },
-                unread_tail: None,
-            };
+    let chain_err = match chain_order(cluster, types) {
+        Ok(order) => {
+            let groups = part_groups::placed(cluster, types, &order);
+            if let Some(listed) = listed_chain(cluster, types, &order, &groups) {
+                let last = match owner_last_feature(cluster, types) {
+                    Some(0) => groups.last_feature(order.last().copied().unwrap_or(0)),
+                    Some(last) => groups.last_feature(last),
+                    None => 0,
+                };
+                return (
+                    Navigator::Features {
+                        last,
+                        listed,
+                        sections: SectionList {
+                            apart: groups.replaced(cluster, types),
+                            ..SectionList::default()
+                        },
+                        unread_tail: None,
+                    },
+                    true,
+                    None,
+                );
+            }
+            None
         }
-    }
-    if candidates || damaged {
+        Err(reason) => Some(reason),
+    };
+    let nav = if candidates || damaged {
         Navigator::Unread
     } else {
         Navigator::Absent
-    }
+    };
+    (nav, false, chain_err)
 }
 
 /// The last built feature that the part owner states, or 0 where no feature is
@@ -333,8 +355,12 @@ fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Result<Vec<u32>, &'s
         predecessors.insert(object.id, previous);
     }
     follow_constructions(cluster, types, &mut predecessors);
+    let group_to_carrier: BTreeMap<u32, u32> = carriers
+        .iter()
+        .map(|(&carrier, &group)| (group, carrier))
+        .collect();
     for previous in predecessors.values_mut() {
-        if let Some((&carrier, _)) = carriers.iter().find(|(_, group)| **group == *previous) {
+        if let Some(&carrier) = group_to_carrier.get(previous) {
             *previous = carrier;
         }
     }
@@ -769,10 +795,11 @@ fn section_list(
     mut sections: Vec<Section>,
 ) -> SectionList {
     let mut list = SectionList::default();
+    // Each object apart from the items, with the number of items before it.
+    let mut skipped = Vec::new();
+    let mut planes = BASE_PLANES;
     if let [section] = sections.as_mut_slice() {
         list.last = section.last;
-        let mut skipped = Vec::new();
-        let mut planes = BASE_PLANES;
         for (link, object) in section.entries.drain(..) {
             if planes > 0 {
                 planes -= 1;
@@ -787,46 +814,39 @@ fn section_list(
                 list.objects.push(object);
             }
         }
-        list.built = skipped
-            .into_iter()
-            .find(|&(object, _)| object == list.last)
-            .map(|(_, built)| built);
-        return list;
-    }
-    sections.sort_by_key(|section| section.kind != section_kind::SYNCHRONOUS);
-    // Each object apart from the items, with the number of items before it.
-    let mut skipped = Vec::new();
-    let mut planes = BASE_PLANES;
-    for section in sections {
-        if section.kind == section_kind::FLAT {
-            list.apart
-                .extend(section.entries.iter().map(|(_, object)| *object));
-            list.flat += section.entries.len();
-            continue;
-        }
-        let empty = section.kind == section_kind::SYNCHRONOUS
-            && owns_no_body(cluster, types, section.owner);
-        if section.last != 0 {
-            list.last = section.last;
-        }
-        for (link, object) in section.entries {
-            let direct_edit = || {
-                cluster
-                    .object(object)
-                    .and_then(|found| function_name(&found))
-                    .is_some_and(|name| name == DIRECT_EDIT_FUNCTION)
-            };
-            if planes > 0 {
-                planes -= 1;
-            } else if link != 0 {
-                skipped.push((object, list.objects.len()));
-                list.apart.push(object);
-            } else if empty && direct_edit() {
-                skipped.push((object, list.objects.len()));
-                list.apart.push(object);
-                list.empty_synchronous = true;
-            } else {
-                list.objects.push(object);
+    } else {
+        sections.sort_by_key(|section| section.kind != section_kind::SYNCHRONOUS);
+        for section in sections {
+            if section.kind == section_kind::FLAT {
+                list.apart
+                    .extend(section.entries.iter().map(|(_, object)| *object));
+                list.flat += section.entries.len();
+                continue;
+            }
+            let empty = section.kind == section_kind::SYNCHRONOUS
+                && owns_no_body(cluster, types, section.owner);
+            if section.last != 0 {
+                list.last = section.last;
+            }
+            for (link, object) in section.entries {
+                let direct_edit = || {
+                    cluster
+                        .object(object)
+                        .and_then(|found| function_name(&found))
+                        .is_some_and(|name| name == DIRECT_EDIT_FUNCTION)
+                };
+                if planes > 0 {
+                    planes -= 1;
+                } else if link != 0 {
+                    skipped.push((object, list.objects.len()));
+                    list.apart.push(object);
+                } else if empty && direct_edit() {
+                    skipped.push((object, list.objects.len()));
+                    list.apart.push(object);
+                    list.empty_synchronous = true;
+                } else {
+                    list.objects.push(object);
+                }
             }
         }
     }
@@ -1063,6 +1083,15 @@ pub(crate) fn feature_id(object: u32) -> FeatureId {
     )
 }
 
+/// Map each feature identifier in `features` to its slice index.
+pub(crate) fn feature_indices(features: &[Feature]) -> BTreeMap<FeatureId, usize> {
+    features
+        .iter()
+        .enumerate()
+        .map(|(index, feature)| (feature.id.clone(), index))
+        .collect()
+}
+
 pub(crate) fn container_id() -> ContainerId {
     ContainerId::from(cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
@@ -1263,18 +1292,27 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
     names
 }
 
+fn object_positions(objects: &[u32]) -> BTreeMap<u32, usize> {
+    objects
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, &id)| (id, index))
+        .collect()
+}
+
 /// The rollback position after the first `built` listed items: before the next
 /// timeline member.
 fn rollback_after(
     built: usize,
-    objects: &[u32],
+    positions: &BTreeMap<u32, usize>,
     listed: &[Listed],
     members: &[Member],
 ) -> Rollback {
     listed
         .iter()
         .skip(built)
-        .find_map(|entry| objects.iter().position(|&object| object == entry.object))
+        .find_map(|entry| positions.get(&entry.object).copied())
         .and_then(|next| members.get(next))
         .map_or(Rollback::End, |next| Rollback::Before(next.clone()))
 }
@@ -1285,17 +1323,11 @@ fn rollback_after(
 /// states no position and adds the same loss.
 fn rollback(
     last: u32,
-    objects: &[u32],
+    positions: &BTreeMap<u32, usize>,
     listed: &[Listed],
     members: &[Member],
     losses: &mut Vec<LossNote>,
 ) -> Option<Rollback> {
-    let positions = objects
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(i, &id)| (id, i))
-        .collect::<BTreeMap<_, _>>();
     match positions.get(&last).copied() {
         Some(at) => match at.checked_add(1).and_then(|next| members.get(next)) {
             Some(next) => Some(Rollback::Before(next.clone())),
@@ -1479,9 +1511,12 @@ fn assembly_copies(
 fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
     use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
     let count = usize::try_from(View::u32_le_at(bytes, header::NAME_UNITS)?).ok()?;
-    let end = header::LEN.checked_add(count.checked_mul(2)?)?;
-    let units = (0..count)
-        .map(|unit| View::u16_le_at(bytes, header::LEN.checked_add(unit.checked_mul(2)?)?))
+    let byte_len = count.checked_mul(2)?;
+    let end = header::LEN.checked_add(byte_len)?;
+    let raw = bytes.get(header::LEN..end)?;
+    let units = raw
+        .chunks_exact(2)
+        .map(|chunk| View::u16_le_at(chunk, 0))
         .collect::<Option<Vec<_>>>()?;
     let name = String::from_utf16(&units).ok()?;
     Some((
@@ -1516,6 +1551,24 @@ pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     }
 }
 
+/// Carrier part identifier of a `JMGroupDummyFastPatternFunction` wrapper
+/// when it names a `CLSID_JMPart` object in `cluster`.
+pub(super) fn dummy_fast_carrier(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> Option<u32> {
+    let crate::patterns::DummyFastPattern::Slots { carrier, .. } =
+        crate::patterns::dummy_fast_pattern(group)
+    else {
+        return None;
+    };
+    cluster
+        .object(carrier)
+        .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
+        .then_some(carrier)
+}
+
 /// Expand each listed `JMUserDefinedPatternFunction` multi-hole group whose
 /// child `JMHoleFunction` parts are all distinct, unlisted, and reachable along
 /// the predecessor chain into a `Kind::Folder` followed by its child hole
@@ -1534,15 +1587,8 @@ fn expand_hole_groups(
             continue;
         }
         if let Some(group) = cluster.object(entry.object) {
-            if let crate::patterns::DummyFastPattern::Slots { carrier, .. } =
-                crate::patterns::dummy_fast_pattern(&group)
-            {
-                if cluster
-                    .object(carrier)
-                    .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
-                {
-                    chain.insert(carrier);
-                }
+            if let Some(carrier) = dummy_fast_carrier(cluster, types, &group) {
+                chain.insert(carrier);
             }
         }
     }
@@ -1706,7 +1752,8 @@ pub(crate) fn project<'a>(
         ));
         return Ok(crate::face_names::ProducerLinks::default());
     };
-    let (last, listed, apart, built) = match navigator(&cluster, &types) {
+    let (nav, chain_used, chain_err) = read_navigator(&cluster, &types);
+    let (last, listed, apart, built) = match nav {
         Navigator::Features {
             last,
             listed,
@@ -1750,8 +1797,7 @@ pub(crate) fn project<'a>(
             losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
                 "the feature navigator does not parse ({}); the feature order is not transferred",
                 if types.has_legacy_feature_storage() {
-                    chain_order(&cluster, &types)
-                        .err()
+                    chain_err
                         .unwrap_or("the listed chain does not read")
                         .to_owned()
                 } else {
@@ -1761,10 +1807,7 @@ pub(crate) fn project<'a>(
             return Ok(crate::face_names::ProducerLinks::default());
         }
     };
-    if !cluster
-        .objects()
-        .any(|object| names_navigator(object.bytes) && entries(object.bytes).is_some())
-    {
+    if chain_used {
         losses.push(
             SolidEdgeLossCode::FeatureChainAssumed
                 .note(chain_assumption(&cluster, &types, &listed)),
@@ -1829,9 +1872,10 @@ pub(crate) fn project<'a>(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
+    let positions = object_positions(&objects);
     let rollback = match built {
-        Some(built) => Some(rollback_after(built, &objects, &listed, &members)),
-        None => rollback(last, &objects, &listed, &members, losses),
+        Some(built) => Some(rollback_after(built, &positions, &listed, &members)),
+        None => rollback(last, &positions, &listed, &members, losses),
     };
     let id = container_id();
     let current = current_position(&id, rollback.as_ref(), &members).map(|at| CurrentState {

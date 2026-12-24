@@ -8,17 +8,14 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    carrier_candidates, function_name, function_span, Kind, Listed, GROUP_CLASS, OWNER_CLASS,
-    PART_CLASS,
+    carrier_candidates, dummy_fast_carrier, function_name, function_span, Kind, Listed,
+    GROUP_CLASS, OWNER_CLASS, PART_CLASS,
 };
 use crate::layout::{
     feature_predecessor, part_owner_body_entry, procedure_owner, section_view_owner,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::patterns::{
-    dummy_fast_pattern, mirror_copy_operands, smart_pattern_operands, smart_pattern_result_parts,
-    DummyFastPattern,
-};
+use crate::patterns::{mirror_copy_operands, smart_pattern_operands, smart_pattern_result_parts};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The entries that one byte of the block before the entry table covers (§4.1).
@@ -213,11 +210,9 @@ fn unlisted(
             continue;
         };
         known.extend(carrier_candidates(cluster, types, &group));
-        if let DummyFastPattern::Slots { carrier, .. } = dummy_fast_pattern(&group) {
-            if of_class(cluster, types, carrier, PART_CLASS).is_some() {
-                known.insert(carrier);
-                chain.insert(carrier);
-            }
+        if let Some(carrier) = dummy_fast_carrier(cluster, types, &group) {
+            known.insert(carrier);
+            chain.insert(carrier);
         }
         if let Some((result_group, parts)) = mirror_candidates(cluster, types, &listed_ids, &group)
         {

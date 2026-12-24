@@ -166,6 +166,7 @@ fn function_names_map_to_families() {
         ("JMProtrusionFunction", OperationFamily::Extrude),
         ("JMCutoutFunction", OperationFamily::Extrude),
         ("JMRevolvedProtrusionFunction", OperationFamily::Revolve),
+        ("JMRevolvedCutoutFunction", OperationFamily::Revolve),
         ("JMMultiSweepProtrusionFunction", OperationFamily::Sweep),
         ("JMMultiSweepCutoutFunction", OperationFamily::Sweep),
         ("JMLoftedProtrusionFunction", OperationFamily::Loft),
@@ -680,13 +681,14 @@ fn rollback_uses_decoded_object_order_across_unreadable_features() {
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
+    let positions = super::object_positions(&timeline.objects);
     for (last, expected, built) in [
         (10, Rollback::Before(members[1].clone()), vec![10]),
         (44, Rollback::Before(members[1].clone()), vec![10]),
         (11, Rollback::End, vec![10, 11]),
     ] {
         let mut losses = Vec::new();
-        let found = super::rollback(last, &timeline.objects, &listed, &members, &mut losses)
+        let found = super::rollback(last, &positions, &listed, &members, &mut losses)
             .expect("listed position states rollback");
         assert_eq!(found, expected);
         let end = match found {
@@ -797,14 +799,6 @@ fn predecessor_chain_rejects_incomplete_or_ambiguous_order() {
             None
         );
     }
-}
-
-#[test]
-fn revolved_cutout_has_revolve_family() {
-    assert_eq!(
-        function_family("JMRevolvedCutoutFunction"),
-        Some(OperationFamily::Revolve)
-    );
 }
 
 /// The navigator result of three older part objects in the chain 90, 7, 31.

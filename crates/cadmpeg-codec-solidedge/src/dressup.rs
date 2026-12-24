@@ -21,7 +21,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
@@ -42,14 +42,14 @@ use crate::extents::{
     DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT, MM_PER_M,
     SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, round_slots, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{
-    dressup_edge_selection, edge_line, face_selection, selects_several_edges, vertex_point,
-    PROXY_CLASS,
+    counted_name_ends, dressup_edge_selection, edge_line, face_selection, selects_several_edges,
+    vertex_point, PROXY_CLASS,
 };
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{
@@ -278,23 +278,10 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
 
 /// The end offset of the last counted hole-update function name in `bytes`.
 fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
-    let mut last: Option<usize> = None;
-    for name in HOLE_UPDATE_NAMES {
-        for (at, window) in bytes.windows(name.len()).enumerate() {
-            if window != name {
-                continue;
-            }
-            let count = at
-                .checked_sub(4)
-                .and_then(|start| View::u32_le_at(bytes, start))
-                .and_then(|count| usize::try_from(count).ok());
-            if count == Some(name.len()) {
-                let end = at.checked_add(name.len())?;
-                last = Some(last.map_or(end, |prev| prev.max(end)));
-            }
-        }
-    }
-    last
+    HOLE_UPDATE_NAMES
+        .into_iter()
+        .flat_map(|name| counted_name_ends(bytes, name))
+        .max()
 }
 
 /// The thread block stored after the update slots of a threaded
@@ -306,21 +293,7 @@ fn threaded_hole_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
     if parsed.kind != crate::thread::ThreadKind::Internal {
         return None;
     }
-    let designation = NonBlankString::new(parsed.designation)?;
-    let standard = match parsed.standard.and_then(NonBlankString::new) {
-        Some(std_name) => StandardSize {
-            standard: std_name,
-            kind: None,
-            size: Some(Dimension::Literal(designation)),
-            class: None,
-        },
-        None => StandardSize {
-            standard: designation,
-            kind: None,
-            size: None,
-            class: None,
-        },
-    };
+    let standard = crate::thread::standard_size(parsed.designation, parsed.standard)?;
     let major_mm = PositiveLength::new(parsed.major_mm).map(Dimension::Literal)?;
     let minor_mm = PositiveLength::new(parsed.minor_mm).map(Dimension::Literal)?;
     let depth = View::f64_le_at(bytes, hole_prop_data::THREAD_DEPTH)
@@ -488,17 +461,18 @@ fn variable_size(
     }))
 }
 
-/// The frame of the sketch `owner` owns.
 /// The frame of the sketch that the hole's profile slot names, owned by the
 /// hole or standalone (§5).
-fn frame_of(ir: &CadIr, owner: &FeatureId, object: &Object<'_>, end: usize) -> Option<FrameValue> {
+fn frame_of(
+    ir: &CadIr,
+    sketch_frames: &BTreeMap<SketchId, FrameValue>,
+    owner: &FeatureId,
+    object: &Object<'_>,
+    end: usize,
+) -> Option<FrameValue> {
     let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT).ok()?;
     let id = crate::sketches::stated_sketch(ir, owner, profile, "hole").ok()?;
-    let sketch = ir.design.sketches.iter().find(|s| s.id == id)?;
-    let SketchPlane::Placed(plane) = &sketch.plane else {
-        return None;
-    };
-    plane.resolved.clone()
+    sketch_frames.get(&id).cloned()
 }
 
 /// The hole positions of the profile the feature names: the points of its
@@ -993,6 +967,16 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
+    let sketch_frames: BTreeMap<SketchId, FrameValue> = ir
+        .design
+        .sketches
+        .iter()
+        .filter_map(|sketch| match &sketch.plane {
+            SketchPlane::Placed(plane) => Some((sketch.id.clone(), plane.resolved.clone()?)),
+            SketchPlane::Block => None,
+        })
+        .collect();
     let mut selections = 0_usize;
     let mut threads = 0_usize;
     let mut depths = 0_usize;
@@ -1008,7 +992,7 @@ pub(crate) fn project(
     }) {
         let id = feature_id(object_id);
         let read = match function {
-            "JMHoleFunction" => frame_of(ir, &id, &object, end)
+            "JMHoleFunction" => frame_of(ir, &sketch_frames, &id, &object, end)
                 .ok_or_else(|| "its profile is not a stated sketch".to_owned())
                 .and_then(|frame| hole(ir, &id, cluster, types, &object, end, &frame)),
             "JMRoundFunction" => round(cluster, types, &object, end),
@@ -1036,7 +1020,10 @@ pub(crate) fn project(
                          face"
                     )));
                 }
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
                     let face_unread = read.selection_unread
                         && matches!(read.operation, FeatureOperation::Shell(_));
                     feature.definition.operation = read.operation;

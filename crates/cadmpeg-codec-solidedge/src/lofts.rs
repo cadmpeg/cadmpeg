@@ -17,7 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::extents::{double_slot, is, output, slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_selection, PROXY_CLASS};
@@ -199,6 +199,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
         matches!(function, LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION)
     }) {
@@ -209,7 +210,10 @@ pub(crate) fn project(
                 let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
                     if loft.shape.closed.is_none()
                         && names_extent(&object, end, loft.sections.len()));
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
                     if extent_unread || incomplete {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                     }

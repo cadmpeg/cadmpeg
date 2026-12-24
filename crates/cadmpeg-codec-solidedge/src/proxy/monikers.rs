@@ -274,13 +274,11 @@ fn walk_node<'a>(
                     let (_, after_first) =
                         read_pair_list(bytes, after_guids, limit, guid_count, false)?;
                     let extra = usize::try_from(View::u32_le_at(bytes, after_first)?).ok()?;
-                    let end = skip_pair_lists(
-                        bytes,
-                        after_first.checked_add(WORD)?,
-                        limit,
-                        guid_count,
-                        extra,
-                    )?;
+                    let lists_start = after_first.checked_add(WORD)?;
+                    if extra > limit.checked_sub(lists_start)? / WORD {
+                        return None;
+                    }
+                    let end = skip_pair_lists(bytes, lists_start, limit, guid_count, extra)?;
                     leaves.push(FramedLeaf {
                         leaf: Leaf::Face46,
                         selector,
@@ -313,6 +311,9 @@ fn walk_node<'a>(
                             .ok()?;
                     let lists_start = after_head.checked_add(2 * WORD)?;
                     let extra_lists = first_extra.checked_add(second_extra)?;
+                    if extra_lists > limit.checked_sub(lists_start)? / WORD {
+                        return None;
+                    }
                     let end = skip_pair_lists(bytes, lists_start, limit, guid_count, extra_lists)?;
                     leaves.push(FramedLeaf {
                         leaf: Leaf::Edge46,

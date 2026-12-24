@@ -597,21 +597,33 @@ pub(crate) fn face_topo_name(feature: FeatureId, is_blend: bool) -> TopoName {
     }
 }
 
-fn mentioned_features(name: &TopoName) -> Vec<&FeatureId> {
-    let mut out = Vec::new();
+fn all_features_before(
+    name: &TopoName,
+    feature_order: &BTreeMap<FeatureId, usize>,
+    cutoff: usize,
+) -> bool {
+    let before = |fid: &FeatureId| feature_order.get(fid).is_some_and(|&pos| pos < cutoff);
     let mut stack = vec![name];
     while let Some(cur) = stack.pop() {
         match cur {
             TopoName::Generated { feature, .. }
             | TopoName::Blend { feature, .. }
             | TopoName::Instance { feature, .. }
-            | TopoName::Modified { feature, .. } => out.push(feature),
+            | TopoName::Modified { feature, .. } => {
+                if !before(feature) {
+                    return false;
+                }
+            }
             TopoName::Split { feature, from, .. } => {
-                out.extend(feature.as_ref());
+                if feature.as_ref().is_some_and(|fid| !before(fid)) {
+                    return false;
+                }
                 stack.push(from);
             }
             TopoName::Merged { feature, from } => {
-                out.extend(feature.as_ref());
+                if feature.as_ref().is_some_and(|fid| !before(fid)) {
+                    return false;
+                }
                 stack.extend(from);
             }
             TopoName::Bounded { faces, ends, .. } => {
@@ -622,7 +634,7 @@ fn mentioned_features(name: &TopoName) -> Vec<&FeatureId> {
             TopoName::Root { .. } => {}
         }
     }
-    out
+    true
 }
 
 /// Counts of surviving faces per structured name and surviving edges per
@@ -790,12 +802,7 @@ fn resolve_face_list(
         let Some(name) = ctx.face_topo.get(face) else {
             return SideState::Unresolved;
         };
-        let earlier = mentioned_features(name).into_iter().all(|fid| {
-            ctx.feature_order
-                .get(fid)
-                .is_some_and(|&pos| pos < feature_pos)
-        });
-        if !earlier {
+        if !all_features_before(name, ctx.feature_order, feature_pos) {
             return SideState::Unresolved;
         }
         match &agreed {
@@ -1014,11 +1021,6 @@ fn producer_topo_name(
     face_body: Option<&BodyId>,
     cutoff: usize,
 ) -> Option<TopoName> {
-    let within_cutoff = |name: &TopoName| {
-        mentioned_features(name)
-            .into_iter()
-            .all(|fid| feature_order.get(fid).is_some_and(|&pos| pos < cutoff))
-    };
     let fid = feature_id(cid);
     if let Some(&pos) = feature_order.get(&fid) {
         return (pos < cutoff).then(|| face_topo_name(fid.clone(), blend_features.contains(&fid)));
@@ -1031,7 +1033,7 @@ fn producer_topo_name(
         }
         None => return None,
     };
-    within_cutoff(&name).then_some(name)
+    all_features_before(&name, feature_order, cutoff).then_some(name)
 }
 
 /// Populate `Design.names` from Parasolid moniker and producer attributes, and
@@ -1156,27 +1158,23 @@ pub(crate) fn project(
         };
         match &mut feature.definition.operation {
             FeatureOperation::Fillet(fillet) => {
-                if ambiguity.is_some() {
-                    for set in &mut fillet.sets {
-                        if let FilletSet::Edges { edges, .. } = set {
-                            let c = for_each_named_pick(edges, |pick, counts| {
-                                resolve_edge_pick(&ctx, pick, feature_pos, counts);
-                            });
-                            totals.missing += c.missing;
-                            totals.ambiguous += c.ambiguous;
-                        }
-                    }
-                }
-            }
-            FeatureOperation::Chamfer(chamfer) => {
-                if ambiguity.is_some() {
-                    for set in &mut chamfer.sets {
-                        let c = for_each_named_pick(&mut set.edges, |pick, counts| {
+                for set in &mut fillet.sets {
+                    if let FilletSet::Edges { edges, .. } = set {
+                        let c = for_each_named_pick(edges, |pick, counts| {
                             resolve_edge_pick(&ctx, pick, feature_pos, counts);
                         });
                         totals.missing += c.missing;
                         totals.ambiguous += c.ambiguous;
                     }
+                }
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                for set in &mut chamfer.sets {
+                    let c = for_each_named_pick(&mut set.edges, |pick, counts| {
+                        resolve_edge_pick(&ctx, pick, feature_pos, counts);
+                    });
+                    totals.missing += c.missing;
+                    totals.ambiguous += c.ambiguous;
                 }
             }
             FeatureOperation::Shell(shell) => {
