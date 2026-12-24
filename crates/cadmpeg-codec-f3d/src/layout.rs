@@ -786,8 +786,6 @@ pub(crate) mod design_parameter_owner_legacy_88 {
 ///
 /// Spec §3.1. Record length 75 B.
 pub(crate) mod draft_parting_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 75;
     /// Offset of `first_scalar` (`f64`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SCALAR: usize = 57;
     /// Offset of `second_scalar` (`f64`, little-endian). Spec §3.1.
@@ -11908,14 +11906,18 @@ pub(crate) mod rib_scope_tail {
 
 /// Byte offsets for the `path_pattern_settings` record.
 ///
-/// Spec §Assembly operands. Record length 267 B.
+/// Spec §Assembly operands. Record length 136 B.
 ///
 /// ```text
-/// Offsets are relative to the record's indexed header; the next indexed header follows at offset 267.
+/// Offsets are relative to the record's indexed header. The counted references follow the prefix, and path_pattern_controls follows them.
 /// ```
 pub(crate) mod path_pattern_settings {
     /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 267;
+    pub(crate) const LEN: usize = 136;
+    /// Offset of `count_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const COUNT_OWNER_REFERENCE: usize = 24;
+    /// Offset of `distance_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_OWNER_REFERENCE: usize = 39;
     /// Offset of `settings_marker` (`u8`). Spec §Assembly operands.
     pub(crate) const SETTINGS_MARKER: usize = 79;
     /// Stated value of `settings_marker` (`u8`). Spec §Assembly operands.
@@ -11924,24 +11926,34 @@ pub(crate) mod path_pattern_settings {
     pub(crate) const FLIPPED: usize = 80;
     /// Offset of `path_oriented` (`u8`). Spec §Assembly operands.
     pub(crate) const PATH_ORIENTED: usize = 81;
+    /// Offset of `symmetric` (`u8`). Spec §Assembly operands.
+    pub(crate) const SYMMETRIC: usize = 82;
     /// Offset of `path_group_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const PATH_GROUP_REFERENCE: usize = 83;
-    /// Offset of `distance_type_marker` (`bytes[4]`). Spec §Assembly operands.
-    pub(crate) const DISTANCE_TYPE_MARKER: usize = 152;
-    /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
-    pub(crate) const DISTANCE_TYPE: usize = 156;
+    /// Offset of `first_distance` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const FIRST_DISTANCE: usize = 94;
+    /// Offset of `start_fraction` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const START_FRACTION: usize = 124;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const REFERENCE_COUNT: usize = 132;
 }
 
-/// Byte offsets for the `path_pattern_reordered_settings` record.
+/// Byte offsets for the `path_pattern_controls` record.
 ///
-/// Spec §Assembly operands. Record length 298 B.
-pub(crate) mod path_pattern_reordered_settings {
-    /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 298;
-    /// Offset of `count_owner_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const COUNT_OWNER_REFERENCE: usize = 24;
-    /// Offset of `distance_owner_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const DISTANCE_OWNER_REFERENCE: usize = 39;
+/// Spec §Assembly operands. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the end of the counted references of path_pattern_settings. The instance entries follow at offset 25.
+/// ```
+pub(crate) mod path_pattern_controls {
+    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const COMPUTE_OPTION: usize = 8;
+    /// Offset of `distance_type_marker` (`bytes[4]`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_TYPE_MARKER: usize = 16;
+    /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_TYPE: usize = 20;
+    /// Offset of `instance_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const INSTANCE_COUNT: usize = 21;
 }
 
 /// Byte offsets for the `path_pattern_start` record.
@@ -13149,6 +13161,10 @@ pub(crate) mod motion_link_rotation_scope {
 /// Byte offsets for the `motion_link_rotation_relation` record.
 ///
 /// Spec §Assembly operands. Record length 166 B.
+///
+/// ```text
+/// In the 202-byte form each field from first_joint on stands four bytes earlier.
+/// ```
 pub(crate) mod motion_link_rotation_relation {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 166;
@@ -13168,14 +13184,16 @@ pub(crate) mod motion_link_rotation_relation {
     pub(crate) const SECOND_AXIS: usize = 89;
     /// Offset of `phase` (`f64`, little-endian). Spec §Assembly operands.
     pub(crate) const PHASE: usize = 93;
-    /// Offset of `flags` (`bytes[6]`). Spec §Assembly operands.
-    pub(crate) const FLAGS: usize = 101;
-    /// Stated value of `flags` (`bytes[6]`). Spec §Assembly operands.
-    pub(crate) const FLAGS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-    /// Offset of `first_angle` (`f64`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIRST_ANGLE: usize = 107;
-    /// Offset of `second_angle` (`f64`, little-endian). Spec §Assembly operands.
-    pub(crate) const SECOND_ANGLE: usize = 115;
+    /// Offset of `reversed` (`u8`). Spec §Assembly operands.
+    pub(crate) const REVERSED: usize = 101;
+    /// Offset of `zero_run` (`bytes[5]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN: usize = 102;
+    /// Stated value of `zero_run` (`bytes[5]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 5] = [0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `first_value` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const FIRST_VALUE: usize = 107;
+    /// Offset of `second_value` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const SECOND_VALUE: usize = 115;
 }
 
 /// Byte offsets for the `sketch_item_geometry_member_run_head` record.

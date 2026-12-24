@@ -715,6 +715,15 @@ const PROFILE_CLASS: &str = "moCompProfile_c";
 /// The class of a component that names an entity of a sketch.
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
+/// Where a mesh feature takes its mesh from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeshSource {
+    /// Its own object holds the mesh.
+    Held,
+    /// The feature of this number holds the mesh.
+    Feature(u32),
+}
+
 /// What a `Chamfer_c` that the walk read selects.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedChamfer {
@@ -877,6 +886,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The chamfers read, in stream order.
     pub(crate) chamfers: Vec<WalkedChamfer>,
+    /// The numbers of the macro features read that take a mesh, each with the number of the feature
+    /// that it takes the mesh from, and of those that hold a mesh of their own.
+    pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -1077,6 +1089,7 @@ pub(crate) struct Snapshot {
     threads: usize,
     thin_walls: usize,
     chamfers: usize,
+    mesh_sources: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1150,6 +1163,7 @@ impl<'b> Reader<'b> {
             threads: Vec::new(),
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
+            mesh_sources: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1272,6 +1286,7 @@ impl<'b> Reader<'b> {
             threads: self.threads.len(),
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
+            mesh_sources: self.mesh_sources.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1334,6 +1349,7 @@ impl<'b> Reader<'b> {
         self.threads.truncate(snapshot.threads);
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
+        self.mesh_sources.truncate(snapshot.mesh_sources);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
