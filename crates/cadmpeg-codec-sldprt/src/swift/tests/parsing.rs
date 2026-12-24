@@ -540,8 +540,12 @@ fn source_with_swift_annotation(annotation: Entity) -> Vec<u8> {
         class: annotation.class.clone(),
     });
     root.annotations.entities.push(annotation);
+    source_with_swift_root(&root)
+}
+
+fn source_with_swift_root(root: &Entity) -> Vec<u8> {
     let mut payload = Vec::new();
-    encode_entity(&root, &mut payload);
+    encode_entity(root, &mut payload);
     let mut source = crate::test_support::container::outer_header();
     source.extend(crate::test_support::container::make_block(
         0x40,
@@ -567,14 +571,7 @@ fn a_swift_tolerance_without_a_read_magnitude_keeps_the_rest() {
             Some(value) => position.doubles.insert("Tolerance".into(), value),
             None => position.doubles.remove("Tolerance"),
         };
-        let mut payload = Vec::new();
-        encode_entity(&root, &mut payload);
-        let mut source = crate::test_support::container::outer_header();
-        source.extend(crate::test_support::container::make_block(
-            0x40,
-            "SWIFT/Schema",
-            &payload,
-        ));
+        let source = source_with_swift_root(&root);
         let scan = crate::test_support::container::scan(&source);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut provenance = cadmpeg_ir::annotations::Annotations::default();
@@ -606,23 +603,94 @@ fn a_swift_tolerance_without_a_read_magnitude_keeps_the_rest() {
     }
 }
 
+/// The applied datum of the first datum collection of the position of `root`.
+fn applied_datum(root: &mut Entity) -> &mut Entity {
+    let position = root.annotations.entities.get_mut(1).expect("position");
+    let collection = position.related.first_mut().expect("collection");
+    &mut collection
+        .entity
+        .related
+        .first_mut()
+        .expect("applied datum")
+        .entity
+}
+
 #[test]
-fn a_swift_common_datum_with_an_unread_member_transfers_no_tolerance() {
-    for (member, transferred) in [("A10", true), ("A99", false)] {
+fn a_swift_tolerance_with_an_unread_datum_transfers_without_a_datum_system() {
+    type Change = fn(&mut Entity);
+    let changes: [(&str, Change); 5] = [
+        ("the datum has no target", |root| {
+            root.annotations.entities[0].features.references[0].id = " ".into();
+        }),
+        ("the datum is suppressed", |root| {
+            root.annotations.entities[0]
+                .integers
+                .insert("IsSuppressed".into(), 1);
+        }),
+        ("no datum has the identity", |root| {
+            applied_datum(root).annotations.references[0].id = "A99".into();
+        }),
+        ("one member of a common datum", |root| {
+            let mut second = applied_datum(root).clone();
+            second.annotations.references[0].id = "A99".into();
+            root.annotations.entities[1].related[0]
+                .entity
+                .related
+                .push(super::RelatedObject {
+                    name: "SubAnnotation1".into(),
+                    class: "PrizMetrik.GdtAnalysis.GdtAppliedDatum".into(),
+                    entity: second,
+                });
+        }),
+        ("the secondary datum", |root| {
+            let mut secondary = root.annotations.entities[1].related[0].clone();
+            secondary.name = "SecondaryDatums".into();
+            secondary.entity.related[0].entity.annotations.references[0].id = "A99".into();
+            root.annotations.entities[1].related.push(secondary);
+        }),
+    ];
+    for (name, change) in changes {
         let mut root = semantic_root();
-        let position = root.annotations.entities.get_mut(1).expect("position");
-        let collection = &mut position.related.first_mut().expect("collection").entity;
-        let mut second = collection.related.first().expect("applied datum").clone();
-        second.name = "SubAnnotation1".into();
-        second.entity.annotations.references = vec![super::reference(member, "GdtDatum")];
-        collection.related.push(second);
-        let projected = project(&root);
+        change(&mut root);
+        let source = source_with_swift_root(&root);
+        let scan = crate::test_support::container::scan(&source);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut provenance = cadmpeg_ir::annotations::Annotations::default();
+        let mut losses = Vec::new();
+        let projected =
+            crate::swift::annotations(&ctx, &scan, &mut provenance, None, &[], &[], &mut losses)
+                .expect("a tolerance with an unread datum decodes");
+        let position = projected
+            .iter()
+            .find(|annotation| annotation.id == pmi_id("A20").unwrap())
+            .expect(name);
+        assert!(
+            matches!(
+                &position.definition,
+                PmiDefinition::GeometricTolerance {
+                    datum_system: None,
+                    ..
+                }
+            ),
+            "{name}"
+        );
         assert_eq!(
-            projected
-                .iter()
-                .any(|annotation| annotation.id == pmi_id("A20").unwrap()),
-            transferred,
-            "{member}"
+            position.unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members),
+            "{name}"
+        );
+        assert!(
+            !projected.iter().any(|annotation| matches!(
+                annotation.definition,
+                PmiDefinition::DatumSystem { .. }
+            )),
+            "{name}"
+        );
+        let code = crate::loss::SldprtLossCode::PmiSwiftDatumSystemUnresolved.kind();
+        assert_eq!(
+            losses.iter().filter(|loss| loss.code == code).count(),
+            1,
+            "{name}"
         );
     }
 }

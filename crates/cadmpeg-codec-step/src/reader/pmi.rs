@@ -754,7 +754,9 @@ pub(super) fn decode(
             (None, None)
         };
         let zone_limits = zones::limits(record, exchange, &mut measurements, ctx)?;
+        let mut names_datums = false;
         let datum_system = first_matching(datum_system_parameter(record), ctx, |id| {
+            names_datums = true;
             annotations.get(id).is_some_and(|index| {
                 matches!(
                     ir.model.pmi[index.get()].definition,
@@ -768,6 +770,7 @@ pub(super) fn decode(
                 .map(|index| &ir.model.pmi[index.get()].id)
         })
         .cloned();
+        let datums_unread = names_datums && datum_system.is_none();
         let targets = tolerance_targets(
             id,
             record,
@@ -777,7 +780,7 @@ pub(super) fn decode(
             &mut losses,
             ctx,
         )?;
-        annotations.push(
+        let index = annotations.push(
             ir,
             id,
             AnnotationDraft {
@@ -810,6 +813,12 @@ pub(super) fn decode(
                 },
             },
         );
+        if datums_unread {
+            ir.model.pmi[index.get()].unstated = Some(Unstated::Members);
+            losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                "geometric tolerance #{id} names datums that form no datum system of the document; it transfers without a datum system"
+            )));
+        }
         typed.insert(id);
         typed.extend(refs.iter().copied().filter(|reference| {
             exchange
@@ -1378,7 +1387,7 @@ fn attach_segments(
 }
 
 /// The references of one compartment, or why they are not all of those that
-/// it states as one datum.
+/// it states.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1389,16 +1398,16 @@ fn datum_references_for_compartment(
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<Vec<DatumReference>, String>, CodecError> {
     let Some(compartment_id) = value.reference() else {
-        return Ok(Ok(Vec::new()));
+        return Ok(Err(format!("compartment {precedence} is no reference")));
     };
-    let Some(compartment) = exchange.records().get(compartment_id) else {
-        return Ok(Ok(Vec::new()));
+    let Some(compartment) = exchange.records().get(compartment_id).filter(|record| {
+        record.partial("DATUM_REFERENCE_COMPARTMENT").is_some()
+            || record.partial("DATUM_REFERENCE_ELEMENT").is_some()
+    }) else {
+        return Ok(Err(format!(
+            "#{compartment_id} is no datum reference compartment"
+        )));
     };
-    if compartment.partial("DATUM_REFERENCE_COMPARTMENT").is_none()
-        && compartment.partial("DATUM_REFERENCE_ELEMENT").is_none()
-    {
-        return Ok(Ok(Vec::new()));
-    }
     typed.insert(compartment_id);
     let mut compartment_modifiers = Vec::new();
     for modifier in datum_modifiers(compartment)
@@ -1413,10 +1422,10 @@ fn datum_references_for_compartment(
     let base = datum_base(compartment);
     let mut output = Vec::new();
     if is_common_datum_list(base) {
-        let Some(Value::Typed(_, members)) = base else {
-            return Ok(Ok(output));
+        let members = match base {
+            Some(Value::Typed(_, members)) => members.list().unwrap_or_default(),
+            _ => &[],
         };
-        let members = members.list().unwrap_or_default();
         for element_id in members.iter().filter_map(ValueExt::reference) {
             let Some(element) = exchange.records().get(element_id) else {
                 continue;
@@ -1452,16 +1461,19 @@ fn datum_references_for_compartment(
                 modifiers,
             });
         }
-        if members.len() >= 2 && output.len() != members.len() {
-            return Ok(Err(format!(
+        return Ok(if output.is_empty() || output.len() != members.len() {
+            Err(format!(
                 "a member of the common datum #{compartment_id} is not transferred"
-            )));
-        }
-        return Ok(Ok(output));
+            ))
+        } else {
+            Ok(output)
+        });
     }
+    let mut unread = None;
     if let Some(base) = base {
         visit_datum_ids(base, ctx, &mut |datum| {
             if annotations.get(datum).is_none() {
+                unread.get_or_insert(datum);
                 return Ok(());
             }
             typed.insert(datum);
@@ -1473,12 +1485,16 @@ fn datum_references_for_compartment(
             Ok(())
         })?;
     }
-    if output.len() > 1 {
-        return Ok(Err(format!(
+    Ok(match (unread, output.len()) {
+        (Some(datum), _) => Err(format!(
+            "datum #{datum} of #{compartment_id} is not transferred"
+        )),
+        (None, 0) => Err(format!("#{compartment_id} names no datum")),
+        (None, 1) => Ok(output),
+        (None, _) => Err(format!(
             "#{compartment_id} names several datums that are not a common datum"
-        )));
-    }
-    Ok(Ok(output))
+        )),
+    })
 }
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {

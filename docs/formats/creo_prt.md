@@ -7418,8 +7418,11 @@ pair selects neutral attributes with matching `ref_id` and `ref_type`.
 datum-reference labels of the first tolerance segment. The corresponding
 `PTC_GTOL_2_DTM_*` fields state the second segment's labels. A hyphen joins
 labels in one common-datum compartment. A circled M or L after a label states
-its maximum- or least-material requirement. `PTC_GTOL_2_TOL_STRING` carries
-the displayed second-segment magnitude and its tolerance-zone symbols.
+its maximum- or least-material requirement. A segment with a label outside this
+grammar has no datum system: its tolerance states `unstated: members`, and the
+decoder counts the label in `pmi.datum-label-unresolved`.
+`PTC_GTOL_2_TOL_STRING` carries the displayed second-segment magnitude and its
+tolerance-zone symbols.
 
 `PTC_GTOL_ALLAROUND_SYMBOL` is a logical attribute. Integer `0` clears the
 all-around symbol and integer `1` enables it for the owning tolerance frame.
