@@ -301,6 +301,46 @@ fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
             .is_some_and(|base| base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID))
 }
 
+/// Whether the Design stream `stream` registers a component naming space other
+/// than that of `component`, bound or not.
+pub(crate) fn registers_other_component(
+    types: &[SegmentType],
+    stream: &str,
+    component: u64,
+) -> bool {
+    registered_components(types, stream).any(|entity| entity != component)
+}
+
+/// Whether the Design stream `stream` registers more than one component naming
+/// space, bound or not.
+pub(crate) fn registers_several_components(types: &[SegmentType], stream: &str) -> bool {
+    registered_components(types, stream)
+        .next()
+        .is_some_and(|first| registers_other_component(types, stream, first))
+}
+
+/// The root entity of each component naming space that the Design stream
+/// `stream` registers.
+fn registered_components<'a>(
+    types: &'a [SegmentType],
+    stream: &str,
+) -> impl Iterator<Item = u64> + 'a {
+    stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+        .into_iter()
+        .flat_map(move |entry| {
+            types
+                .iter()
+                .filter(|design_type| is_component_naming_space_type(design_type))
+                .filter(move |design_type| {
+                    native_stream(design_type.id())
+                        .is_some_and(|scope| meta_scope_matches_bulk(scope, &entry))
+                })
+        })
+        .flat_map(|design_type| design_type.entities.values().copied())
+}
+
 /// Decode each component entity's UUID-bound local naming space.
 pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,

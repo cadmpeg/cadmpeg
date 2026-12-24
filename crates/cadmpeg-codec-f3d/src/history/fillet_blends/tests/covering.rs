@@ -5,6 +5,7 @@ use super::{
     bind_unbound, blend_cylinder, blends, history_between, input, line, native, output, proven, x,
     y, z, SCOPE_ID,
 };
+use crate::history::fillet_blends::FastSet;
 use crate::history::fillet_blends::{
     consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
 };
@@ -18,7 +19,6 @@ use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::single_loop_faces;
 use crate::test_support::treatments::historical_slots;
 use cadmpeg_ir::math::Point3;
-use std::collections::HashSet;
 
 /// Give edge `edge` end points at heights `start` and `end` on the z axis.
 fn ends(topology: &mut AsmHistoricalTopology, edge: i64, [start, end]: [f64; 2]) {
@@ -410,7 +410,7 @@ fn consuming(edge: i64, consumed: i64) -> Blend {
 
 #[test]
 fn two_covering_blends_that_consume_one_edge_conflict() {
-    let replaced = |edges: &[i64]| edges.iter().copied().collect::<HashSet<_>>();
+    let replaced = |edges: &[i64]| edges.iter().copied().collect::<FastSet<_>>();
     assert!(!consumption_conflicts(
         &[consuming(17, 18), consuming(19, 20)],
         &replaced(&[17, 19])

@@ -15,11 +15,14 @@ use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::body::Source;
 use super::joint::Places;
 use super::records::Records;
+use crate::design::features::{composed_name_loss, stored_name};
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
 use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
@@ -263,6 +266,71 @@ pub(super) fn creations(
         feature.native_ref = cadmpeg_ir::native::native_record_id(group.id.clone());
     }
     moves
+}
+
+/// Give each item that pastes or cuts one occurrence the name that Fusion
+/// shows: the stored kind spelling and the name of the occurrence. Each name
+/// is composed and charged; an item whose occurrence has no known name keeps
+/// the kind spelling and the ordinal.
+pub(super) fn names(
+    features: &mut [Feature],
+    occurrences: &[Occurrence],
+    definitions: &[ProductDefinition],
+    records: &Records,
+    losses: &mut Vec<LossNote>,
+) {
+    let scopes = records
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| {
+            matches!(scope.kind_name(), "CopyPaste" | "CutPaste") && stored_name(scope).is_none()
+        })
+        .map(|scope| (scope.id.as_str(), scope))
+        .collect::<HashMap<_, _>>();
+    if scopes.is_empty() {
+        return;
+    }
+    let occurrences = occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect::<HashMap<_, _>>();
+    let definitions = definitions
+        .iter()
+        .filter_map(|definition| Some((&definition.id, definition.source_name.as_deref()?)))
+        .collect::<HashMap<_, _>>();
+    let ordinals = records
+        .design_component_occurrences
+        .iter()
+        .map(|carrier| (carrier.id.as_str(), carrier.occurrence_ordinal()))
+        .collect::<HashMap<_, _>>();
+    for feature in features {
+        let Some(scope) = feature
+            .native_ref
+            .as_ref()
+            .and_then(|id| scopes.get(id.as_str()))
+        else {
+            continue;
+        };
+        let shown = match &feature.definition.operation {
+            FeatureOperation::Place(place) => {
+                occurrences.get(&place.occurrence).and_then(|occurrence| {
+                    occurrence.name.clone().or_else(|| {
+                        let ordinal = ordinals.get(occurrence.native_ref.as_ref()?.as_str())?;
+                        let definition = definitions.get(&occurrence.prototype)?;
+                        Some(format!("{definition}:{ordinal}"))
+                    })
+                })
+            }
+            _ => None,
+        };
+        if let Some(shown) = shown {
+            feature.name = Some(format!("{} {shown}", scope.source_kind_name()));
+        }
+        losses.push(composed_name_loss(
+            scope,
+            feature.name.as_deref().unwrap_or_default(),
+        ));
+    }
 }
 
 /// The occurrences that the scope places. A source whose record joins no

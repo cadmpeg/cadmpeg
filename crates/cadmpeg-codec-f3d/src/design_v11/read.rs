@@ -1052,15 +1052,22 @@ impl<'a> Read<'a> {
         scope: &DesignParameterScope,
         settings: &DesignSheetMetalSettings,
     ) -> Option<SheetMetalRuleId> {
+        self.rule_record(scope, settings.rule_record_index)
+    }
+
+    /// The rule at `record` of the stream of `scope`.
+    pub(super) fn rule_record(
+        &self,
+        scope: &DesignParameterScope,
+        record: u64,
+    ) -> Option<SheetMetalRuleId> {
         let stream = native_stream(&scope.id)?;
         let definition = self
             .scope
             .definitions
             .get(crate::ids::document_prefix(stream))?;
         Some(crate::ids::neutral_sheet_metal_rule_id(
-            definition,
-            stream,
-            settings.rule_record_index,
+            definition, stream, record,
         ))
     }
 
