@@ -405,13 +405,14 @@ fn an_instance_without_a_class_does_not_guess_a_value_family() {
 }
 
 #[test]
-fn a_zero_field_instance_is_refused_with_a_fact() {
+fn a_zero_field_instance_of_a_class_with_fields_is_refused_with_a_fact() {
     let fixture = Fixture::new(&[
         key(60, "CLASS"),
         definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]),
         instance(40, 7, 50, 300, &[]),
     ]);
-    assert!(crate::xt::attribute::entity_51_records(&fixture.bytes).is_empty());
+    let records = crate::xt::attribute::entity_51_records(&fixture.bytes);
+    assert!(records[0].trailing_references.values().is_empty());
     let facts = attribute_facts(&fixture.bytes).unwrap();
     assert!(facts.instances.is_empty());
     assert_eq!(
