@@ -931,6 +931,12 @@ fn exclude_explicit_unowned_faces(
         .surfaces
         .quilt_geometry_ids
         .intersection(&face_ids)
+        .filter(|face| {
+            !scan.surfaces.row_owners.iter().any(|row| {
+                row.surface_id == **face
+                    && matches!(row.owner, crate::surface::owners::SurfaceOwner::Body(_))
+            })
+        })
         .copied()
         .collect();
     let excluded_faces: BTreeSet<_> = unowned_faces.union(&quilt_faces).copied().collect();

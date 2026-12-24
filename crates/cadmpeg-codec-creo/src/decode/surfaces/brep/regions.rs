@@ -613,6 +613,14 @@ pub(super) fn disjoint_planar_regions<'a>(
                 for (second_index, c) in second.iter().enumerate() {
                     let c = *c;
                     let d = second[(second_index + 1) % second.len()];
+                    let shared_endpoint = [a, b].iter().any(|first| {
+                        parameter_points_agree(*first, c) || parameter_points_agree(*first, d)
+                    }) || [c, d].iter().any(|second| {
+                        parameter_points_agree(*second, a) || parameter_points_agree(*second, b)
+                    });
+                    if shared_endpoint {
+                        continue;
+                    }
                     let [a, b, c, d] = [a, b, c, d].map(|point| Point2::new(point[0], point[1]));
                     if cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, tolerance) {
                         return None;
