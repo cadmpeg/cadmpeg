@@ -672,8 +672,11 @@ that link emitted parameters to typed feature fields. Two-sided asymmetric
 cutout second-direction depth (`tag == 2, (2, 342)`), disabled thin-wall
 thickness options on solid protrusions and revolutions (`tag == 3, z = 6`),
 part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
-distances (`ReferencePlaneObject`), and contour-flange neutral factor,
-deduction, allowance, and start/end angles remain unlinked.
+distances (`ReferencePlaneObject`), `CLSID_JPattern2d` count and spacing
+inputs driven by `0M` relations, and contour-flange neutral factor,
+deduction, allowance, and start/end angles remain unlinked. Formulas on
+emitted sketch dimensions whose inputs are unnamed `CLSID_JDim` objects keep
+their literal values and emit a grouped `parameters.expression-unread` loss.
 
 **Need.** Save a part in an early release with one named variable and one
 driven formula. Save a part with a radial/diameter dimension and change only
