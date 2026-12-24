@@ -3607,10 +3607,20 @@ a u32 count and that many u32 values, a cross-segment reference, a reference to
 the component aggregate (type `E03784ED-5E19-4E14-B9F2-3B07017018CD`), a
 reference to the joint record, a zero byte, and a nullable reference. In version
 2 it follows the six slots and has the same members without the kind byte, the
-u32 values, and the cross-segment reference.
+u32 values, and the cross-segment reference. A version-3 record can leave out
+these members too.
 
-Where no parent of a motion record is a joint, the decoder takes the joint from
-the base level. A record with a joint parent stands for the records without one
+A motion record can name a joint of another document: a parent entry or the
+base level then refers to the joint record with a context token or by a
+cross-document reference. The joint has a motion record in its own document,
+which gives its motion. What the values of the other record state for the
+inserted joint is open (DR-4637B). The decoder keeps the values of the joint's
+own document, and reports `assembly.joint-motion-record-unbound` where the other
+record stores a freedom value, a lock, a suppression, or a light bulb that is
+off.
+
+Where no parent of another motion record is a joint, the decoder takes the joint
+from the base level. A record with a joint parent stands for the records without one
 that name the same joint. Without such a record, the records of one joint that
 store the same freedom codes and the same state give its motion. A record whose
 base level names no joint, and records of one joint that differ, bind no joint,

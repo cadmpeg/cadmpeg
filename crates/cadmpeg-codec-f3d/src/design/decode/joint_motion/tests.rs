@@ -987,6 +987,65 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
     assert!(super::unnamed_motion_loss(&[]).is_none());
 }
 
+/// A motion record of a joint in another document binds no joint. It is named
+/// where it stores a lock, a light bulb that is off, or a freedom value.
+#[test]
+fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() {
+    let decode = |lock: u8, light_bulb: bool, word: u32| {
+        let mut bytes = Vec::new();
+        joint(&mut bytes, 10, None);
+        scope(&mut bytes, 11, 10);
+        let start = bytes.len();
+        registered_motion(&mut bytes, 20, Some(10), 10, light_bulb);
+        let mut parent = vec![1, 10, 0, 0, 0, 0, 0, 0, 0, 1];
+        parent.extend_from_slice(&[7; 8]);
+        parent.push(0);
+        parent.extend_from_slice(&36_u32.to_le_bytes());
+        parent.extend_from_slice(JOINT_TYPE_GUID.as_bytes());
+        parent.push(0);
+        // The lock byte follows the parent entry, nine bytes, two empty slots,
+        // and the count of the third one.
+        let at = start + super::MOTION_JOINT_REFERENCE;
+        let locked = at + 11 + 4 + 9 + 8 + 4;
+        assert_eq!(bytes[locked], 1);
+        bytes[locked] = lock;
+        bytes[locked + 13..locked + 17].copy_from_slice(&word.to_le_bytes());
+        bytes.splice(at..at + 11, parent);
+        header(&mut bytes, *b"350", 40);
+        super::decode_stream(
+            &bytes,
+            "Design/BulkStream.dat",
+            &crate::metastream::IndexedRecordOffsets::build(&bytes),
+            &HashMap::from([(11, true)]),
+            &AsBuiltJoints {
+                types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
+                ..AsBuiltJoints::default()
+            },
+        )
+    };
+    for (lock, light_bulb, word, external) in [
+        (0, true, 3, &[][..]),
+        (1, true, 3, &[20][..]),
+        (0, false, 3, &[20][..]),
+        (0, true, 1, &[20][..]),
+    ] {
+        let decoded = decode(lock, light_bulb, word);
+        assert!(decoded.motions.is_empty() && decoded.unnamed.is_empty());
+        assert!(decoded.ungrammatical.is_empty());
+        assert_eq!(decoded.external, external, "{lock} {light_bulb} {word}");
+    }
+    let named = [super::SkippedMotion {
+        stream: "f3d:Design/BulkStream.dat".to_owned(),
+        record_index: 20,
+    }];
+    let loss = super::external_motion_loss(&named).expect("the record is named");
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::AssemblyJointMotionRecordUnbound.kind()
+    );
+    assert!(super::external_motion_loss(&[]).is_none());
+}
+
 /// A locked entry is read only in a registered motion record.
 #[test]
 fn a_locked_entry_found_by_its_bytes_is_not_a_freedom() {

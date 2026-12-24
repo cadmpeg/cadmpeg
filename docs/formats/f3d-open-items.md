@@ -3203,6 +3203,18 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Need.** A rigid group whose motion record stores the light-bulb byte `0`, with the visibility that the application shows.
 
+### DR-4637B. Motion record of a joint in another document
+
+**Question.** What do the freedom values and the state of a motion record that names a joint of another document state for that joint in the design that inserts it?
+
+**Known.** `f3d.md` "Assembly operands" gives the record and its references to the joint. The joint has a motion record in its own document. A freedom entry of the other record can store the word `1` with a value (DR-94).
+
+**Need.** A design that inserts a design with a sliding joint, with the joint moved in the inserting design, and one with the joint locked or suppressed there.
+
+**Conflict.** None.
+
+**Note.** The decoder keeps the values of the joint's own document and charges `assembly.joint-motion-record-unbound` where the other record stores a freedom value, a lock, a suppression, or a light bulb that is off.
+
 ### DR-250. Motion of a joint record that an Assemble scope does not bind
 
 **Question.** When several version-3 `Assemble` scopes reference one joint record, which scope does its motion record bind, and do the other scopes take the same freedoms, limits, and rest state? Which operands and which motion does a version-3 scope take when it alone references a joint record at another index than the one before it, and the occurrence lists of that joint record are not those of its operand paths?
