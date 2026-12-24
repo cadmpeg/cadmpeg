@@ -2054,7 +2054,7 @@ The reader classifies the effect of a bound feature's step on the part solids fr
 
 | Class | Rule |
 | --- | --- |
-| `attributes-only` | Every record the step inserted or deleted is an attribute record, whose name ends in `attrib`, and every record the step updated equals its earlier revision in all payload fields but the first, the attribute reference. |
+| `attributes-only` | Every record the step inserted or deleted is an attribute record, whose last name component is `attrib`. Every record the step updated is an attribute record in both revisions, or equals its earlier revision in name and in all payload fields but the first, the attribute reference. |
 | `makes-or-removes-part-solid` | The step inserted or deleted a `body` record whose key is a part-solid key. |
 | `no-part-solid-touched` | No record the step made or changed lies in the records a part solid reaches after the step, and no record the step deleted lies in the records a part solid reached before it. |
 | `changes-solid` | Any other step. The reader runs no outline test, so a step that only divides faces is not separated from a step that changes the shape (DE-58). |

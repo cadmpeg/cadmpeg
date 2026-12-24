@@ -3,7 +3,7 @@
 use super::edge_operand_history::historical_edge_axis;
 use super::hem_gap_forms::parallel_directions;
 use crate::history_records::same_axis_line;
-use crate::history_records::states::unique_history_state_pair;
+use crate::history_records::states::scope_state_pair;
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::{math::Vector3, scalar::PositiveLength};
@@ -17,11 +17,7 @@ pub(super) fn inside_radius_for_scope(
     thickness: f64,
     histories: &[AsmHistory],
 ) -> Option<PositiveLength> {
-    let state_id = scope.history_state_id()?;
-    let previous_id = crate::history_records::states::effective_scope_previous_history_state_id(
-        scope, histories,
-    )?;
-    let (history, state, previous) = unique_history_state_pair(histories, state_id, previous_id)?;
+    let (history, state, previous) = scope_state_pair(scope, histories)?;
     let previous_topology = history.topology(previous)?;
     let current_topology = history.topology(state)?;
     let transition = state.transition.as_ref()?;

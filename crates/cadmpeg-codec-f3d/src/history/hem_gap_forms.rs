@@ -4,9 +4,7 @@
 use super::edge_operand_history::historical_edge_axis;
 use super::{EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7, EPS_HISTORY_PARALLEL_DIRECTIONS_E7};
 use crate::history_records::same_axis_line;
-use crate::history_records::states::{
-    effective_scope_previous_history_state_id, unique_history_state_pair,
-};
+use crate::history_records::states::scope_state_pair;
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
 use crate::records::feature::sheet_metal::DesignHemGapForm;
 
@@ -16,14 +14,7 @@ pub(super) fn hem_gap_length_form_for_scope(
     edge_slot: i64,
     histories: &[AsmHistory],
 ) -> Option<DesignHemGapForm> {
-    let (Some(state_id), Some(previous_state_id)) = (
-        scope.history_state_id(),
-        effective_scope_previous_history_state_id(scope, histories),
-    ) else {
-        return None;
-    };
-    let (history, state, previous) =
-        unique_history_state_pair(histories, state_id, previous_state_id)?;
+    let (history, state, previous) = scope_state_pair(scope, histories)?;
     let (Some(previous_topology), Some(transition)) =
         (history.topology(previous), state.transition.as_ref())
     else {

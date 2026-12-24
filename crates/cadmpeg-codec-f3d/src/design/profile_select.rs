@@ -20,6 +20,7 @@ use crate::design::geometry::{
     project_to_sketch, region_containing_points, ProfileGeometryWork,
 };
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
+use crate::history_records::states::histories_of_scope;
 use crate::ids::native_stream;
 use crate::records::{
     decal::DesignRecordHeader,
@@ -204,19 +205,6 @@ impl<'a> ExtrudeProfileResolution<'a> {
             profile_work: self.profile_work,
             ctx: self.ctx,
         }
-    }
-}
-
-fn histories_for_scope<'a>(
-    scope_id: &str,
-    scope_histories: &HashMap<String, String>,
-    histories: &'a [crate::history_records::AsmHistory],
-) -> &'a [crate::history_records::AsmHistory] {
-    if scope_histories.contains_key(scope_id) {
-        crate::history_records::states::bound_scope_history(scope_id, scope_histories, histories)
-            .map_or(&[], std::slice::from_ref)
-    } else {
-        histories
     }
 }
 
@@ -515,8 +503,7 @@ fn own_ring_profile(
     resolution: &ExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
-    let histories =
-        histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
     let scoped = ExtrudeProfileResolution {
         profile_work: &work,
         ..*resolution
@@ -643,11 +630,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 unresolved_profile_group = scope
                     .extrude_native_profiles()
                     .is_some_and(composable_sketch_profiles);
-                let scoped_histories = histories_for_scope(
-                    &scope.id,
-                    resolution.scope_histories,
-                    resolution.histories,
-                );
+                let scoped_histories =
+                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
                 let scoped_resolution = resolution.scoped(scoped_histories);
                 let effective_previous_history_state_id =
                     crate::history_records::states::effective_scope_previous_history_state_id(
@@ -1585,11 +1569,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 scope.history_state_id(),
                 cap_regions::after_state_cap_offsets(travel),
             ) {
-                let histories = histories_for_scope(
-                    &scope.id,
-                    resolution.scope_histories,
-                    resolution.histories,
-                );
+                let histories =
+                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
                 let required = scope
                     .extrude_profile()
                     .and_then(|operand| {
@@ -1722,7 +1703,7 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if to_distance_info.is_none() && is_to_termination {
             let scoped_histories =
-                histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
             let previous =
                 crate::history_records::states::effective_scope_previous_history_state_id(
                     scope,

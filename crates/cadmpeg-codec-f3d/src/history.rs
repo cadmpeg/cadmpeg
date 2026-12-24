@@ -13,20 +13,19 @@
 #[cfg(test)]
 use crate::history_records::archive::HistoricalRecordArchive;
 use crate::history_records::{
-    fast_map::{FastBuildHasher, FastMap},
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistory,
     AsmHistoryRecord, AsmPreamble,
 };
 use cadmpeg_asm::history::{
-    delta_state_offsets, frame_state_records, read_delta_state_header, snapshot_revision_ids,
-    walk_bulletin_boards, BulletinBoardItem, DeltaStateHeader, DeltaStateHeaderRead,
-    DeltaStateView, EntityChange, StateRecords,
+    delta_state_offsets, frame_state_records, read_delta_state, snapshot_revision_ids,
+    BulletinBoardItem, DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange,
+    EntityVersionWalker, StateChain, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
@@ -112,37 +111,11 @@ const PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
 const WORK_POINT_POSITION_TOLERANCE: f64 = 1.0e-9;
 
 pub(crate) fn graph_is_coherent(history: &AsmHistory) -> bool {
-    if history.states().is_empty() {
+    let states = history.states();
+    let chain = StateChain::new(states, AsmDeltaState::links);
+    if !chain.complete {
         return false;
     }
-    let mut by_index = HashMap::new();
-    for state in history.states() {
-        by_index.insert(state.node_index, state);
-    }
-    if by_index.len() != history.states().len()
-        || history
-            .states()
-            .iter()
-            .any(|state| state.node_index < 0 || state.parent != history.id)
-    {
-        return false;
-    }
-    let mut heads = history
-        .states()
-        .iter()
-        .filter(|state| state.previous_ref.is_none());
-    let head = heads.next();
-    let tails = history
-        .states()
-        .iter()
-        .filter(|state| state.next_ref.is_none())
-        .count();
-    if head.is_none() || heads.next().is_some() || tails != 1 {
-        return false;
-    }
-    let Some(head) = head else {
-        return false;
-    };
     // The preamble's first field need not name the head state (asm-open-items HS-01).
     if history
         .preamble
@@ -150,38 +123,23 @@ pub(crate) fn graph_is_coherent(history: &AsmHistory) -> bool {
     {
         return false;
     }
-    let mut visited = HashSet::new();
     let mut previous = None;
-    let mut current = Some(head.node_index);
-    while let Some(index) = current {
-        let Some(state) = by_index.get(&index) else {
-            return false;
-        };
-        if visited.contains(&index) || state.previous_ref != previous {
-            return false;
-        }
-        visited.insert(index);
-        if state.version_flag != 1 || state.state_flag != 0 {
-            return false;
-        }
-        for board in &state.bulletin_boards {
-            if board.parent != state.id
-                || board.changes.iter().any(|change| change.parent != board.id)
-            {
-                return false;
-            }
-        }
-        if state
-            .records
-            .iter()
-            .any(|record| record.parent != state.id || record.raw_bytes.is_empty())
-        {
-            return false;
-        }
-        previous = Some(index);
-        current = state.next_ref;
-    }
-    visited.len() == history.states().len()
+    chain.ordinals.iter().all(|&ordinal| {
+        let state = &states[ordinal];
+        state.node_index >= 0
+            && state.parent == history.id
+            && state.previous_ref == previous.replace(state.node_index)
+            && state.version_flag == 1
+            && state.state_flag == 0
+            && state.bulletin_boards.iter().all(|board| {
+                board.parent == state.id
+                    && board.changes.iter().all(|change| change.parent == board.id)
+            })
+            && state
+                .records
+                .iter()
+                .all(|record| record.parent == state.id && !record.raw_bytes.is_empty())
+    })
 }
 
 #[cfg(test)]
@@ -211,11 +169,11 @@ pub(crate) fn decode(
     {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let local = ctx.checkpoint().resume(&arena);
-        let framing = HistoryFraming::scan(bytes, stream);
+        let framing = HistoryFraming::scan(bytes, 0);
         let children =
             read_states(&local, bytes, stream, width, &framing, None).map_err(|error| {
                 HistoryFailure {
-                    start: framing.history_offset,
+                    start: framing.history_offset(),
                     error,
                 }
             })?;
@@ -271,7 +229,7 @@ pub(crate) fn decode_with_budget_from(
 ) -> Result<Option<AsmHistory>, HistoryFailure> {
     decode_framed(ctx, bytes, stream, width, history_boundary, budget).map_err(|error| {
         HistoryFailure {
-            start: HistoryFraming::scan_from(bytes, "", history_boundary)
+            start: HistoryFraming::scan(bytes, history_boundary)
                 .partition_start()
                 .unwrap_or(0),
             error,
@@ -283,7 +241,7 @@ pub(crate) fn decode_with_budget_from(
 /// the history preamble, or at the first `delta_state` record of a stream
 /// without one. `None` when the stream stores neither.
 pub(crate) fn partition_start(bytes: &[u8]) -> Option<usize> {
-    HistoryFraming::scan(bytes, "").partition_start()
+    HistoryFraming::scan(bytes, 0).partition_start()
 }
 
 /// An ASM history whose states do not read.
@@ -303,7 +261,7 @@ fn decode_framed(
     history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
-    let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
+    let framing = HistoryFraming::scan(bytes, history_boundary);
     let mut read =
         compact::read_states_compact(ctx, bytes, stream, width, &framing, budget.workers, true)?;
     if read.headers.is_empty() {
@@ -338,7 +296,13 @@ fn decode_framed(
             budget.workers,
         )?;
     }
-    let mut history = framing.into_history(bytes, width, skipped, read.headers);
+    let mut history = AsmHistory::new(
+        framing.history_id(stream),
+        u64_from_index(framing.history_offset()),
+        framing.preamble(bytes, width),
+        skipped,
+        read.headers,
+    );
     history.changes = read.views;
     history.snapshot_edges = read.edges;
     history.framing_errors = read.errors;
@@ -358,27 +322,23 @@ fn read_states(
     framing: &HistoryFraming,
     row_stream: Option<&str>,
 ) -> Result<Vec<AsmDeltaState>, cadmpeg_core::CodecError> {
+    let history_id = framing.history_id(stream);
     let mut states = Vec::new();
     for (ordinal, &offset) in framing.delta_offsets.iter().enumerate() {
-        let header = match state_header(bytes, offset, width) {
-            DeltaStateHeaderRead::Framed(header) => header,
-            DeltaStateHeaderRead::Unframed => continue,
-            DeltaStateHeaderRead::Invalid => {
-                return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "the ASM delta_state record at byte {offset} of {stream} has a missing or mistagged header integer"
-                )));
-            }
-        };
-        let state_record_id = delta_state_record_id(&header, stream);
+        let state_record_id = delta_state_record_id(offset, stream);
         // The boards and records of the state share the text of its id.
         let parent = crate::history_records::SharedText::from(state_record_id.as_str());
-        let Some((bulletin_boards, body_end)) =
-            decode_bulletin_boards(bytes, header.body_start, row_stream, offset, &parent, width)
+        let mut bulletin_boards = Vec::new();
+        let Some((header, body_end)) = state_at(bytes, offset, stream, width, |item| {
+            push_board_item(&mut bulletin_boards, item, row_stream, offset, &parent);
+        })?
         else {
-            return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
-            )));
+            continue;
         };
+        if let Some(board) = bulletin_boards.last_mut() {
+            board.changes.shrink_to_fit();
+        }
+        bulletin_boards.shrink_to_fit();
         let records = decode_history_records(
             ctx,
             bytes,
@@ -390,7 +350,7 @@ fn read_states(
         states.push(delta_state_from_header(
             header,
             state_record_id,
-            &framing.history_id,
+            &history_id,
             bulletin_boards,
             records,
         ));
@@ -416,7 +376,7 @@ fn decode_unbound(
     )>,
     CodecError,
 > {
-    let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
+    let framing = HistoryFraming::scan(bytes, history_boundary);
     let mut read =
         compact::read_states_compact(ctx, bytes, stream, width, &framing, workers.max(1), false)?;
     if read.views.is_empty() {
@@ -448,7 +408,7 @@ fn decode_state_children(
 ) -> Result<Option<Vec<AsmDeltaState>>, cadmpeg_core::CodecError> {
     let width =
         cadmpeg_asm::asm_header::parse(bytes).map_or(RefWidth::Eight, |header| header.width);
-    let framing = HistoryFraming::scan(bytes, stream);
+    let framing = HistoryFraming::scan(bytes, 0);
     read_states(ctx, bytes, stream, width, &framing, Some(stream)).map(Some)
 }
 
@@ -505,121 +465,89 @@ pub(crate) fn restore_state_children(
     Ok(())
 }
 
-/// Decode the header-only index of one ASM history stream.
-///
-/// Each state carries its identity and chain links (state id, node index,
-/// previous and next references) and no bulletin boards, record table or
-/// bound transition. The index rejects a stream on the same header, framing
-/// and bulletin-board conditions as [`decode_with_budget`]; it frames the boards without
-/// retaining them.
-#[cfg(test)]
-pub(crate) fn decode_header_index(
+/// The `delta_state` record at `offset` of the BREP stream `stream`: its
+/// header, the offset after its bulletin boards, and the boards through
+/// `visit`. `None` where the record states no state.
+fn state_at(
     bytes: &[u8],
+    offset: usize,
     stream: &str,
     width: RefWidth,
-) -> Option<AsmHistory> {
-    decode_header_index_from(bytes, stream, width, 0)
+    visit: impl FnMut(BulletinBoardItem),
+) -> Result<Option<(DeltaStateHeader, usize)>, CodecError> {
+    read_delta_state(bytes, offset, width, visit).map_err(|fault| match fault {
+        DeltaStateFault::Header => CodecError::malformed(format_args!(
+            "the ASM delta_state record at byte {offset} of {stream} has a missing or mistagged header integer"
+        )),
+        DeltaStateFault::Boards => CodecError::malformed(format_args!(
+            "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
+        )),
+    })
 }
 
-pub(crate) fn history_from_cached_header(
-    cached: &crate::container::CachedHistoryHeaderIndex,
-    stream: &str,
-) -> AsmHistory {
-    let history_offset = cached.preamble_offset.unwrap_or(0);
-    let history_id =
-        crate::ids::native_scoped_id(stream, "asm-history", format_args!("{history_offset:010}"));
-    let states = cached
-        .states
-        .iter()
-        .map(|header| {
-            delta_state_from_header(
-                *header,
-                delta_state_record_id(header, stream),
-                &history_id,
-                Vec::new(),
-                Vec::new(),
-            )
-        })
-        .collect();
-    let preamble = cached
-        .preamble
-        .map(|(stream_size, history_entry_count)| AsmPreamble {
-            stream_size,
-            history_entry_count,
-        });
-    AsmHistory::new(
-        history_id,
-        u64_from_index(history_offset),
-        preamble,
-        false,
-        states,
-    )
+/// The header-only index of one ASM history stream: its preamble and the
+/// identity and chain links of each state, without bulletin boards, record
+/// tables or bound transitions.
+#[derive(Debug, Clone)]
+pub(crate) struct HistoryHeaderIndex {
+    history_offset: usize,
+    preamble: Option<AsmPreamble>,
+    states: Vec<DeltaStateHeader>,
 }
 
-pub(crate) fn decode_header_index_from(
-    bytes: &[u8],
-    stream: &str,
-    width: RefWidth,
-    history_boundary: usize,
-) -> Option<AsmHistory> {
-    let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
-    let mut states = Vec::new();
-    for &offset in &framing.delta_offsets {
-        let header = match state_header(bytes, offset, width) {
-            DeltaStateHeaderRead::Framed(header) => header,
-            DeltaStateHeaderRead::Unframed => continue,
-            DeltaStateHeaderRead::Invalid => return None,
-        };
-        walk_bulletin_boards(bytes, header.body_start, width, |_| {})?;
-        states.push(delta_state_from_header(
-            header,
-            delta_state_record_id(&header, stream),
-            &framing.history_id,
-            Vec::new(),
-            Vec::new(),
-        ));
-    }
-    if states.is_empty() {
-        return None;
-    }
-    Some(framing.into_history(bytes, width, false, states))
-}
-
-/// Length of the `delta_state` marker, from the `0x11` that ends the record
-/// before it through the record name.
-const STATE_MARKER_LEN: usize = b"\x11\x0d\x0bdelta_state".len();
-
-/// The header of the `delta_state` record whose marker is at `offset`. A
-/// marker that ends the stream stores no header, so, like a header that
-/// frames no state body, it states no state.
-fn state_header(bytes: &[u8], offset: usize, width: RefWidth) -> DeltaStateHeaderRead {
-    match read_delta_state_header(bytes, offset, width) {
-        DeltaStateHeaderRead::Invalid
-            if bytes
-                .len()
-                .checked_sub(offset)
-                .is_none_or(|rest| rest <= STATE_MARKER_LEN) =>
-        {
-            DeltaStateHeaderRead::Unframed
+impl HistoryHeaderIndex {
+    /// Read the index of the history of `bytes` at or after
+    /// `history_boundary`. The index rejects a stream on the same header and
+    /// bulletin-board conditions as [`decode_with_budget_from`].
+    pub(crate) fn read(bytes: &[u8], width: RefWidth, history_boundary: usize) -> Option<Self> {
+        let framing = HistoryFraming::scan(bytes, history_boundary);
+        let mut states = Vec::new();
+        for &offset in &framing.delta_offsets {
+            let state = read_delta_state(bytes, offset, width, |_| {}).ok()?;
+            states.extend(state.map(|(header, _)| header));
         }
-        read => read,
+        (!states.is_empty()).then(|| Self {
+            history_offset: framing.history_offset(),
+            preamble: framing.preamble(bytes, width),
+            states,
+        })
+    }
+
+    /// The history of the BREP stream `stream` that this index describes.
+    pub(crate) fn history(&self, stream: &str) -> AsmHistory {
+        let history_id = history_record_id(self.history_offset, stream);
+        let states = self
+            .states
+            .iter()
+            .map(|header| {
+                delta_state_from_header(
+                    *header,
+                    delta_state_record_id(header.offset, stream),
+                    &history_id,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            })
+            .collect();
+        AsmHistory::new(
+            history_id,
+            u64_from_index(self.history_offset),
+            self.preamble,
+            false,
+            states,
+        )
     }
 }
 
 /// Stream-level layout of one ASM history: its preamble and `delta_state` offsets.
 struct HistoryFraming {
     preamble_offset: Option<usize>,
-    history_offset: usize,
-    history_id: String,
     delta_offsets: Vec<usize>,
 }
 
 impl HistoryFraming {
-    fn scan(bytes: &[u8], stream: &str) -> Self {
-        Self::scan_from(bytes, stream, 0)
-    }
-
-    fn scan_from(bytes: &[u8], stream: &str, history_boundary: usize) -> Self {
+    /// The layout of the history of `bytes` at or after `history_boundary`.
+    fn scan(bytes: &[u8], history_boundary: usize) -> Self {
         let start = if history_boundary > 0 {
             history_boundary - 1
         } else {
@@ -627,23 +555,12 @@ impl HistoryFraming {
         }
         .min(bytes.len());
         let tail = &bytes[start..];
-        let preamble_offset =
-            cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset);
-        let history_offset = preamble_offset.unwrap_or(0);
-        let history_id = crate::ids::native_scoped_id(
-            stream,
-            "asm-history",
-            format_args!("{history_offset:010}"),
-        );
-        let delta_offsets = delta_state_offsets(tail)
-            .into_iter()
-            .map(|offset| start + offset)
-            .collect();
         Self {
-            preamble_offset,
-            history_offset,
-            history_id,
-            delta_offsets,
+            preamble_offset: cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset),
+            delta_offsets: delta_state_offsets(tail)
+                .into_iter()
+                .map(|offset| start + offset)
+                .collect(),
         }
     }
 
@@ -652,32 +569,32 @@ impl HistoryFraming {
             .or_else(|| self.delta_offsets.first().copied())
     }
 
-    fn into_history(
-        self,
-        bytes: &[u8],
-        width: RefWidth,
-        binding_budget_exceeded: bool,
-        states: Vec<AsmDeltaState>,
-    ) -> AsmHistory {
-        let preamble = self
-            .preamble_offset
-            .and_then(|offset| decode_preamble(bytes, offset + PREAMBLE.len(), width))
-            .map(|(stream_size, history_entry_count)| AsmPreamble {
-                stream_size,
-                history_entry_count,
-            });
-        AsmHistory::new(
-            self.history_id,
-            u64_from_index(self.history_offset),
-            preamble,
-            binding_budget_exceeded,
-            states,
-        )
+    fn history_offset(&self) -> usize {
+        self.preamble_offset.unwrap_or(0)
+    }
+
+    fn history_id(&self, stream: &str) -> String {
+        history_record_id(self.history_offset(), stream)
+    }
+
+    fn preamble(&self, bytes: &[u8], width: RefWidth) -> Option<AsmPreamble> {
+        let mut position = self.preamble_offset? + PREAMBLE.len();
+        let stream_size = take_tagged_int(bytes, &mut position, 0x04, width)?;
+        let duplicate = take_tagged_int(bytes, &mut position, 0x04, width)?;
+        let zero = take_tagged_int(bytes, &mut position, 0x04, width)?;
+        let history_entry_count = take_tagged_int(bytes, &mut position, 0x04, width)?;
+        (stream_size == duplicate && zero == 0).then_some(AsmPreamble {
+            stream_size,
+            history_entry_count,
+        })
     }
 }
 
-fn delta_state_record_id(header: &DeltaStateHeader, stream: &str) -> String {
-    let offset = header.offset;
+fn history_record_id(offset: usize, stream: &str) -> String {
+    crate::ids::native_scoped_id(stream, "asm-history", format_args!("{offset:010}"))
+}
+
+fn delta_state_record_id(offset: usize, stream: &str) -> String {
     crate::ids::native_scoped_id(stream, "asm-delta-state", format_args!("{offset:010}"))
 }
 
@@ -695,8 +612,8 @@ fn delta_state_from_header(
         state_id: header.state_id,
         version_flag: header.version_flag,
         state_flag: header.state_flag,
-        previous_ref: (header.previous >= 0).then_some(header.previous),
-        next_ref: (header.next >= 0).then_some(header.next),
+        previous_ref: header.previous_ref(),
+        next_ref: header.next_ref(),
         node_index: header.node_index,
         partner_ref: (header.partner >= 0).then_some(header.partner),
         owner_ref: header.owner_ref,
@@ -839,15 +756,17 @@ fn reserve_history_binding(
         return HistoryBindingAdmission::Admitted;
     };
     let mut changed_slots = Some(0_u64);
-    if !walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
+    let mut walker = EntityVersionWalker::new(states, active_count, archived_ids);
+    while let Some(ordinal) = walker.next_step() {
         let state = &states[ordinal];
         if state.next_ref.is_none() {
-            changed_slots =
-                changed_slots.and_then(|total| total.checked_add(u64_from_index(versions.len())));
+            changed_slots = changed_slots
+                .and_then(|total| total.checked_add(u64_from_index(walker.versions().len())));
         }
         changed_slots =
             changed_slots.and_then(|total| total.checked_add(u64_from_index(state.changes.len())));
-    }) {
+    }
+    if !walker.complete() {
         return HistoryBindingAdmission::Admitted;
     }
     let Some(remaining) = changed_slots
@@ -884,20 +803,6 @@ pub(crate) fn walk_entity_versions(
 ) -> bool {
     cadmpeg_asm::history::walk_entity_versions(
         &delta_state_views(states),
-        active_count,
-        archived_ids,
-        visit,
-    )
-}
-
-fn walk_entity_versions_hashed(
-    states: &[DeltaStateView<'_>],
-    active_count: i64,
-    archived_ids: &[i64],
-    visit: impl FnMut(usize, &FastMap<i64, i64>),
-) -> bool {
-    cadmpeg_asm::history::walk_entity_versions_hashed::<FastBuildHasher>(
-        states,
         active_count,
         archived_ids,
         visit,
@@ -993,16 +898,16 @@ fn entity_change_kind(kind: EntityChange) -> AsmEntityChangeKind {
     }
 }
 
-fn decode_bulletin_boards(
-    bytes: &[u8],
-    position: usize,
+/// Add `item` of the bulletin boards of the state `state_id`, whose record is
+/// at `state_offset`, to `boards`.
+fn push_board_item(
+    boards: &mut Vec<AsmBulletinBoard>,
+    item: BulletinBoardItem,
     stream: Option<&str>,
     state_offset: usize,
     state_id: &crate::history_records::SharedText,
-    width: RefWidth,
-) -> Option<(Vec<AsmBulletinBoard>, usize)> {
-    let mut boards = Vec::<AsmBulletinBoard>::new();
-    let end = walk_bulletin_boards(bytes, position, width, |item| match item {
+) {
+    match item {
         BulletinBoardItem::Board {
             offset,
             owner_ref,
@@ -1047,12 +952,7 @@ fn decode_bulletin_boards(
                 kind: entity_change_kind(kind),
             });
         }
-    })?;
-    if let Some(board) = boards.last_mut() {
-        board.changes.shrink_to_fit();
     }
-    boards.shrink_to_fit();
-    Some((boards, end))
 }
 
 fn decode_history_records(
@@ -1146,14 +1046,6 @@ fn row_id(
     static EMPTY: std::sync::LazyLock<crate::history_records::SharedText> =
         std::sync::LazyLock::new(Default::default);
     stream.map_or_else(|| EMPTY.clone(), |stream| mint(stream).into())
-}
-
-fn decode_preamble(bytes: &[u8], mut position: usize, width: RefWidth) -> Option<(i64, i64)> {
-    let size = take_tagged_int(bytes, &mut position, 0x04, width)?;
-    let duplicate = take_tagged_int(bytes, &mut position, 0x04, width)?;
-    let zero = take_tagged_int(bytes, &mut position, 0x04, width)?;
-    let entry_count = take_tagged_int(bytes, &mut position, 0x04, width)?;
-    (size == duplicate && zero == 0).then_some((size, entry_count))
 }
 
 #[cfg(test)]

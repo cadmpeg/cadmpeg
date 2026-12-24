@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
+use cadmpeg_ir::design::selection::{Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -24,7 +24,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::body::{input, Source, MM_PER_CM};
+use super::body::{input, names_bodies, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
 use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
@@ -33,6 +33,7 @@ use crate::design::feature_project::hole::{
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::recipes::ConstructionRecipeKind;
@@ -144,36 +145,33 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
 }
 
 /// The participant bodies of the hole: the whole bodies of its one group of
-/// role `0x4` or `0x8`.
+/// role `0x4` or `0x8`. A hole is a cut.
 fn targets(source: &mut Source<'_>) -> Targets {
-    const BODIES: &str = "the target bodies";
-    let (read, scope) = (source.read, source.scope);
-    let types = read.index.design_types;
-    let mut groups = read.groups(scope).iter().copied().filter(|group| {
-        matches!(
-            group.role(),
-            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-        )
-    });
-    let group = groups.next().filter(|group| {
-        groups.next().is_none()
-            && !group.members().is_empty()
-            && foreign_bodies(scope, group, types).is_empty()
-    });
-    let Some(group) = group else {
-        source.unread.push(BODIES);
-        return Targets::unread(Anchor::Input);
-    };
-    let unverified = unverified_bodies(scope, group, types);
-    if !unverified.is_empty() {
-        source.assume(
-            F3dLossCode::HoleParticipantBodyUnverified,
-            format_args!(
-                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
-            ),
-        );
-    }
-    Targets::Selected(source.members(Some(group), BODIES))
+    let held = source.holds_bodies();
+    source.targets(DesignExtrudeOperation::Cut, held, |source| {
+        let (read, scope) = (source.read, source.scope);
+        let types = read.index.design_types;
+        let mut groups = read
+            .groups(scope)
+            .iter()
+            .copied()
+            .filter(|group| names_bodies(group.role()));
+        let group = groups.next().filter(|group| {
+            groups.next().is_none()
+                && !group.members().is_empty()
+                && foreign_bodies(scope, group, types).is_empty()
+        });
+        let unverified = group.map(|group| unverified_bodies(scope, group, types));
+        if let Some(unverified) = unverified.filter(|unverified| !unverified.is_empty()) {
+            source.assume(
+                F3dLossCode::HoleParticipantBodyUnverified,
+                format_args!(
+                    "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+                ),
+            );
+        }
+        source.members(group, TARGET_BODIES)
+    })
 }
 
 /// The tap type of a tapped hole.
