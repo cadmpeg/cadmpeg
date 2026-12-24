@@ -1438,6 +1438,15 @@ fn bind_one_extrude_profile_selection_indexed(
                         unresolved_region_operand = Some(operand);
                     }
                 }
+                // The caps of the transition can state the profile where rings of
+                // an assumed member kind state none.
+                let assumed_kind = unresolved_region_operand
+                    .is_some_and(DesignSketchProfileOperand::has_assumed_member_kind);
+                let cap_loss = || {
+                    crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
+                        "Feature {feature_id} takes its profile from the regions that the caps of its stored transition show; its stored rings have members of kind 0 and state no region."
+                    ))
+                };
                 if unresolved_region_operand.is_some() {
                     if let Some(current) = absent_curves::current_profile(
                         feature_id,
@@ -1479,10 +1488,13 @@ fn bind_one_extrude_profile_selection_indexed(
                             match (&explicit_profiles, unresolved_region_operand, &merged) {
                                 (None, None, _) => true,
                                 (None, Some(operand), ProfileRef::Planar(_)) => {
-                                    operand.region_selection.as_ref().is_some_and(|selection| {
-                                        selection.is_beyond_one_face_rings()
-                                            || selection.has_secondary_identity()
-                                    })
+                                    assumed_kind
+                                        || operand.region_selection.as_ref().is_some_and(
+                                            |selection| {
+                                                selection.is_beyond_one_face_rings()
+                                                    || selection.has_secondary_identity()
+                                            },
+                                        )
                                 }
                                 (Some(explicit), _, merged) => {
                                     selects_explicit_regions(merged, sketch_id, explicit)
@@ -1572,8 +1584,8 @@ fn bind_one_extrude_profile_selection_indexed(
                     break 'feature_edit;
                 }
                 if unresolved_region_operand.is_some() {
-                    if let Some(native) = native_group_id {
-                        *profile = ProfileRef::Planar(PlanarProfileRef::Native(native));
+                    if let Some(native) = &native_group_id {
+                        *profile = ProfileRef::Planar(PlanarProfileRef::Native(native.clone()));
                     } else {
                         *profile = ProfileRef::Planar(
                             PlanarProfileRef::sketch_selection(
@@ -1583,7 +1595,19 @@ fn bind_one_extrude_profile_selection_indexed(
                             .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone())),
                         );
                     }
-                    break 'feature_edit;
+                    if !assumed_kind {
+                        break 'feature_edit;
+                    }
+                    if let Some(own) = own_ring_profile(
+                        scope,
+                        false,
+                        curve_resolution,
+                        &resolution,
+                        own_rings::Coincident::Assumed,
+                    )? {
+                        *profile = ProfileRef::Planar(own);
+                        break 'feature_edit;
+                    }
                 }
                 if native_group_id.is_some() {
                     break 'feature_edit;
@@ -1647,14 +1671,19 @@ fn bind_one_extrude_profile_selection_indexed(
                             travel,
                         )? {
                             *profile = ProfileRef::Planar(selected);
+                            if assumed_kind {
+                                *inferred = true;
+                                transition_loss = Some(cap_loss());
+                            }
                             break 'feature_edit;
                         }
                     }
                 }
                 if matching_groups.is_empty() {
-                    if scope
-                        .extrude_profile()
-                        .is_none_or(|operand| operand.region_selection.is_none())
+                    if assumed_kind
+                        || scope
+                            .extrude_profile()
+                            .is_none_or(|operand| operand.region_selection.is_none())
                     {
                         if let Some(states) = scope
                             .history_state_id()
@@ -1669,7 +1698,11 @@ fn bind_one_extrude_profile_selection_indexed(
                                 states,
                                 travel,
                             )? {
-                                if !selects_whole_sketch(&candidate, sketch) {
+                                if assumed_kind {
+                                    *inferred = true;
+                                    transition_loss = Some(cap_loss());
+                                }
+                                if assumed_kind || !selects_whole_sketch(&candidate, sketch) {
                                     *profile = ProfileRef::Planar(candidate);
                                 }
                             }
@@ -7563,6 +7596,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         };
         if let Some(profile) = resolved {
             losses.extend(profile.flags_assumption_loss());
+            losses.extend(profile.member_kind_assumption_loss());
             group.sketch_profile = Some(profile);
         }
     }
@@ -8030,7 +8064,13 @@ pub(crate) fn bind_face_source_profiles(
             items.push((stream, owner, operand));
         }
     }
-    bind_planar_selection_operands(ctx, profile_work, &items, resolution)
+    let mut bound = bind_planar_selection_operands(ctx, profile_work, &items, resolution)?;
+    bound.losses.extend(
+        items
+            .iter()
+            .filter_map(|(_, _, operand)| operand.member_kind_assumption_loss()),
+    );
+    Ok(bound)
 }
 
 /// Bind the planar sketch-profile selections owned by each matching scope (or its
