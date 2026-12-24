@@ -39,15 +39,13 @@ fn planar_line_and_circle_offsets() {
 
 #[test]
 fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
-    use crate::geometry::analytic::{ConeSurface, LineCurve};
+    use crate::geometry::analytic::ConeSurface;
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use crate::geometry::surface_curves::ProjectionTail;
-    use crate::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    use crate::ids::{CurveId, SurfaceId};
+    use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use crate::ids::SurfaceId;
 
-    let mut ir = crate::CadIr::empty();
+    let mut ir = CadIr::empty();
     let source = CurveId::mint("test:projection:curve#source").unwrap();
     let support = SurfaceId::mint("test:projection:surface#cone").unwrap();
     let up = Vector3::new(0.0, 0.0, 1.0);
@@ -86,6 +84,7 @@ fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
         false,
         source,
         ProjectionTail::EarlyClose { flag: false },
+        None,
     )
     .unwrap();
     let index = ModelIndex::build(&ir);
