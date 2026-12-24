@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{validate_nurbs_trim, WritableEdge, WritableEdgeCurve, WritablePcurve};
+use super::super::trims::validate_trim;
+use super::super::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
 use cadmpeg_ir::{
     geometry::{
         nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
@@ -12,6 +13,16 @@ use cadmpeg_ir::{
 };
 use cadmpeg_test_support::model::unit_square_surface;
 const EPS_FIT: f64 = 1e-6;
+
+/// A face on `surface`.
+pub(super) fn nurbs_face(surface: &NurbsSurface) -> WritableFaceSurface<'_> {
+    WritableFaceSurface::Nurbs {
+        surface,
+        pole_count: i32::try_from(surface.u_count() * surface.v_count())
+            .expect("a small fixture net"),
+    }
+}
+
 #[test]
 fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
     let source = Edge {
@@ -97,9 +108,9 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
             let ends = [Point3::new(x, 0., 0.), Point3::new(x, 1., 0.)];
             assert_eq!(
                 matches!(
-                    validate_nurbs_trim(
+                    validate_trim(
                         &cadmpeg_core::decode::test_support::service_decode_context(),
-                        &surface,
+                        nurbs_face(&surface),
                         EPS_FIT,
                         &edge,
                         &std::cell::OnceCell::new(),
@@ -193,9 +204,9 @@ fn trim_finding_on(
         Point3::new(0.5, edge_domain[0], 0.),
         Point3::new(0.5, edge_domain[1], 0.),
     ];
-    validate_nurbs_trim(
+    validate_trim(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        surface,
+        nurbs_face(surface),
         EPS_FIT,
         &edge,
         &std::cell::OnceCell::new(),

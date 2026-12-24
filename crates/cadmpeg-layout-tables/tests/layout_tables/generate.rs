@@ -287,6 +287,10 @@ pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
     ("ironcad", "crates/cadmpeg-codec-ironcad/src/layout.rs"),
     ("nx", "crates/cadmpeg-codec-nx/src/layout.rs"),
     ("parasolid", "crates/cadmpeg-parasolid/src/layout.rs"),
+    (
+        "property_set",
+        "crates/cadmpeg-container/src/property_set/layout.rs",
+    ),
     ("protein", "crates/cadmpeg-protein/src/layout.rs"),
     ("rhino", "crates/cadmpeg-codec-rhino/src/layout.rs"),
     ("sldprt", "crates/cadmpeg-codec-sldprt/src/layout.rs"),

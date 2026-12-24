@@ -6,15 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Seek, Write};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::lowering::lowering_report;
 use cadmpeg_ir::codec::write::{
     ArenaDisposition, ArenaDispositions, DesignArenaDispositions, MissingStateForm,
     NativeDispositions,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::design_v11::configurations::rebase::{rebased, Rebased};
+use crate::design_v11::configurations::rebase::{rebased, rebased_features, Rebased};
 use crate::design_v11::configurations::ActiveRows;
 use crate::manifest::{self, GENERATED_DESIGN_ASSET_FOLDER as DESIGN_FOLDER};
 use crate::writer::primitives::f3d_native;
@@ -58,6 +60,8 @@ pub(super) struct Generated {
     /// Whether the file holds the current geometry in the geometry-true
     /// form where the request names the history-true form.
     pub(super) geometry_true: bool,
+    /// What became of each feature, where no native Design record states it.
+    pub(super) lowering: Option<LoweringReport>,
 }
 
 /// Write a source-less F3D archive of everything in `target` the generator
@@ -71,6 +75,16 @@ pub(super) fn write_new(
     missing_states: MissingStateForm,
     writer: &mut dyn Write,
 ) -> Result<Generated, CodecError> {
+    // The Design stream stores the state of the active row (f3d.md §1.2). A
+    // native Design states the features of the state it stores, and the
+    // reduction takes them from the active configuration where it leaves one.
+    let rebased = rebased(target);
+    let target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
+    let features = match target.native.own(token) {
+        Some(_) => None,
+        None => rebased_features(target),
+    };
+    let target = features.as_ref().unwrap_or(target);
     // The history-true form writes the state at its timeline marker, which
     // an evaluation can hold in place of the current state.
     let staged = match missing_states {
@@ -85,13 +99,10 @@ pub(super) fn write_new(
     };
     let displayed = cadmpeg_ir::display::with_own_display(target);
     let target = displayed.as_ref().unwrap_or(target);
-    // The Design stream stores the state of the active row (f3d.md §1.2).
-    let rebased = rebased(target);
-    let target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
     let configuration_source = design::configurations::Source::new(ctx, token, target)?;
     let mut reduction = Reduction::new(ctx, token, target, missing_states);
     reduction.prepare()?;
-    let (staged, mut coverage, design_losses, restated_parameters) = loop {
+    let (staged, attempted) = loop {
         let mut staged = std::io::Cursor::new(Vec::new());
         let form = AttemptForm {
             write_design: reduction.writes_design(),
@@ -103,11 +114,7 @@ pub(super) fn write_new(
             configuration_source: &configuration_source,
         };
         match attempt(ctx, token, reduction.ir(), &form, &mut staged) {
-            Ok(Attempted {
-                coverage,
-                losses,
-                restated_parameters,
-            }) => break (staged, coverage, losses, restated_parameters),
+            Ok(attempted) => break (staged, attempted),
             Err(failure) => {
                 reduction.degrade(failure, |target, stage| {
                     writes_alone(ctx, token, target, stage)
@@ -115,6 +122,17 @@ pub(super) fn write_new(
             }
         }
     };
+    let Attempted {
+        mut coverage,
+        losses: design_losses,
+        restated_parameters,
+        lowering,
+    } = attempted;
+    let lowering = match lowering {
+        None if !reduction.writes_design() => Some(lowering_report(reduction.ir(), [], [])?),
+        lowering => lowering,
+    }
+    .filter(|lowering| !lowering.features.is_empty());
     if reduction.drops_neutral_design() {
         coverage.design = DesignArenaDispositions {
             configurations: coverage.design.configurations,
@@ -147,6 +165,7 @@ pub(super) fn write_new(
         native,
         losses,
         geometry_true,
+        lowering,
     })
 }
 
@@ -422,6 +441,7 @@ fn attempt(
             coverage.design.evaluations = ArenaDisposition::Reported;
         }
         let restated_parameters = Some(design.restated_parameters());
+        let lowering = Some(design.lowering(target).map_err(Failure::terminal)?);
         let mut losses = appearance_losses(target);
         losses.extend(configuration_losses);
         losses.extend(design.into_losses());
@@ -436,6 +456,7 @@ fn attempt(
                 coverage,
                 losses,
                 restated_parameters,
+                lowering,
             });
         }
         losses.extend(unstated_visibility);
@@ -453,6 +474,7 @@ fn attempt(
             coverage,
             losses,
             restated_parameters,
+            lowering,
         });
     }
     let mut neutral_records = None;
@@ -639,6 +661,7 @@ fn attempt(
                 coverage: coverage(write_design, false, ArenaDisposition::Written),
                 losses,
                 restated_parameters,
+                lowering: None,
             });
         }
         None => {}
@@ -647,6 +670,11 @@ fn attempt(
     let restated_parameters = neutral
         .as_ref()
         .map(design::NeutralDesign::restated_parameters);
+    let lowering = neutral
+        .as_ref()
+        .map(|design| design.lowering(target))
+        .transpose()
+        .map_err(Failure::terminal)?;
     let mut losses = neutral.map_or_else(Vec::new, design::NeutralDesign::into_losses);
     losses.extend(native_losses);
     losses.extend(unstated_visibility);
@@ -656,17 +684,19 @@ fn attempt(
         coverage: coverage(write_design, written, ArenaDisposition::Written),
         losses,
         restated_parameters,
+        lowering,
     })
 }
 
 /// What one attempt wrote: the arena coverage, the losses of the design
 /// scope's records, and, where it regenerated the native parameter records
 /// from the neutral parameters, the ids of those the written records
-/// restate.
+/// restate, and what became of the features of a written design scope.
 struct Attempted {
     coverage: ArenaDispositions,
     losses: Vec<LossNote>,
     restated_parameters: Option<std::collections::BTreeSet<cadmpeg_ir::design::ids::ParameterId>>,
+    lowering: Option<LoweringReport>,
 }
 
 /// The snapshot stream of a Base Feature design: the B-rep stream of
@@ -834,7 +864,7 @@ fn write_archive<W: Write + Seek>(
     entries: &ArchiveEntries<'_>,
 ) -> Result<(), CodecError> {
     let mut archive = zip::ZipWriter::new(staged);
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     // A name ending in `/` is a directory entry.
     let mut entry = |name: String, bytes: &[u8]| -> Result<(), CodecError> {
         let created = if name.ends_with('/') {

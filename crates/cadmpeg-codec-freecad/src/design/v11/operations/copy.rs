@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Link, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::Extract;
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::Length;
@@ -129,11 +129,7 @@ pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperat
         ),
         (cadmpeg_ir::codec_name!("fcstd:format"), format),
     ] {
-        let value = match NonBlankString::new(value.to_owned()) {
-            Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
-            None => BlankText::new(value.to_owned()).map(NativeOption::Blank),
-        };
-        native_options.extend(value.map(|value| (key, value)));
+        native_options.insert(key, NativeOption::text(value));
     }
     let operation = stored(
         feature,

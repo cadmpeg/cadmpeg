@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 use super::dimension::Dimension;
 use super::names::{CodecId, CodecName, NativeNameValue};
 use super::options::NativeOptions;
-use super::selection::OrderedSelection;
-use crate::design::ids::ConfigurationId;
+use super::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
+use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::math::portable::Portable;
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3};
@@ -392,6 +392,30 @@ impl ConstructionInput {
             reversed: None,
         }
     }
+
+    /// The one principal element that the input picks, and the container
+    /// whose origin it belongs to. `None` where the input picks several
+    /// elements or another kind of element, a part of the element, or an
+    /// element of another definition or occurrence.
+    ///
+    /// The state of the selection does not count: a principal element is the
+    /// same in every state.
+    #[must_use]
+    pub fn principal(&self) -> Option<(PrincipalEntity, Option<&ContainerId>)> {
+        let Some(InputReference::Picks(selection)) = &self.reference else {
+            return None;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            return None;
+        };
+        match picks.as_slice() {
+            [pick] if pick.context.is_none() && pick.domain.is_none() => match &pick.target {
+                PickTarget::Principal { entity, container } => Some((*entity, container.as_ref())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 /// The reference of a construction input.
@@ -739,6 +763,15 @@ impl FrameValue {
             && self.z_axis == UnitVector3::Z_AXIS
     }
 
+    /// The point of the model at the coordinates `point` along the x and the y
+    /// axis of the frame.
+    #[must_use]
+    pub fn model_point(&self, point: Point2) -> Point3 {
+        let offset =
+            Vector3::from(self.x_axis).scale(point.u) + Vector3::from(self.y_axis).scale(point.v);
+        self.origin.get().translated(offset, 1.0)
+    }
+
     /// The frame of an affine transform: its translation and its columns, or
     /// `None` where a column has no unit direction.
     #[must_use]
@@ -752,6 +785,16 @@ impl FrameValue {
             y_axis: column(1)?,
             z_axis: column(2)?,
         })
+    }
+
+    /// The affine map the frame states: its axes as columns, then its
+    /// origin.
+    #[must_use]
+    pub fn to_transform(&self) -> Transform {
+        let [x, y, z] = [self.x_axis, self.y_axis, self.z_axis]
+            .map(|axis| FiniteVector3::from(axis).components());
+        let origin = self.origin.coordinates();
+        Transform::from_finite_rows([0, 1, 2].map(|row| [x[row], y[row], z[row], origin[row]]))
     }
 
     /// The right-handed frame whose z axis is `normal` and whose x axis is

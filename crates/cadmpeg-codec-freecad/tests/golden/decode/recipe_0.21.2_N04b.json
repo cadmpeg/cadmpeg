@@ -543,8 +543,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                4.0
+                4.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:PartShape.brp:5%3A2%3A1"
             }
@@ -591,8 +591,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.0
+                6.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:PartShape.brp:3%3A2%3A1"
             }
@@ -1190,9 +1190,9 @@
       "surfaces": [
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#Body:Shape:PartShape.brp:1:construction"
             }
           },
           "id": "fcstd:model:surface#Body:Shape:PartShape.brp:1",

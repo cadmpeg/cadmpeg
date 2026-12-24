@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
+use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
@@ -25,6 +26,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::CoedgeId;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
 use super::{AsmBrep, FastMap};
@@ -110,10 +112,13 @@ pub(super) fn restate_line_pcurves(
             let Some(ends) = &edge.ends else {
                 continue;
             };
-            let (Some(start), Some(end)) = (
-                vertices.get(ends.start.as_str()),
-                vertices.get(ends.end.as_str()),
-            ) else {
+            let [start, end] = match coedge.sense {
+                Sense::Forward => [&ends.start, &ends.end],
+                Sense::Reversed => [&ends.end, &ends.start],
+            };
+            let (Some(start), Some(end)) =
+                (vertices.get(start.as_str()), vertices.get(end.as_str()))
+            else {
                 continue;
             };
             let (Some(start_point), Some(end_point)) = (
@@ -172,34 +177,36 @@ pub(super) fn restate_line_pcurves(
                     Err(_) => Ok(None),
                 }
             };
-            // Whether the images at `range` meet the vertices in edge order,
-            // and in the opposite order.
-            let orders =
-                |range: [f64; 2], base: f64, rounding: f64| -> Result<(bool, bool), CodecError> {
-                    let (Some(a), Some(b)) = (image(range[0])?, image(range[1])?) else {
-                        return Ok((false, false));
-                    };
-                    let meets = |image: Point3, vertex: Point3| {
-                        let magnitude = [image.x, image.y, image.z, vertex.x, vertex.y, vertex.z]
-                            .into_iter()
-                            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
-                        Point3::distance(image, vertex) <= base + rounding * magnitude
-                    };
-                    Ok((
-                        meets(a, start) && meets(b, end),
-                        meets(a, end) && meets(b, start),
-                    ))
+            // The orders in which the images at `range` meet the vertices of the
+            // coedge.
+            let order = |range: [f64; 2],
+                         base: f64,
+                         rounding: f64|
+             -> Result<Option<EndOrder>, CodecError> {
+                let (Some(a), Some(b)) = (image(range[0])?, image(range[1])?) else {
+                    return Ok(None);
                 };
-            if orders(candidate.held, held_base, EVALUATION_ROUNDING)? != (false, false) {
+                let meets = |image: Point3, vertex: Point3| {
+                    let magnitude = [image.x, image.y, image.z, vertex.x, vertex.y, vertex.z]
+                        .into_iter()
+                        .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+                    Point3::distance(image, vertex) <= base + rounding * magnitude
+                };
+                Ok(EndOrder::of(
+                    meets(a, start) && meets(b, end),
+                    meets(a, end) && meets(b, start),
+                ))
+            };
+            if order(candidate.held, held_base, EVALUATION_ROUNDING)?.is_some() {
                 continue;
             }
             // The stated values, ordered by the vertex each one reaches. Where
             // both orders meet, as on a closed edge, the direction is unknown.
             let [first, last] = candidate.stated;
-            let range = match orders(candidate.stated, stated_base, 0.0)? {
-                (true, false) => [first, last],
-                (false, true) => [last, first],
-                _ => continue,
+            let range = match order(candidate.stated, stated_base, 0.0)?.and_then(EndOrder::sense) {
+                Some(Sense::Forward) => [first, last],
+                Some(Sense::Reversed) => [last, first],
+                None => continue,
             };
             accepted.insert(candidate.coedge, range);
             if !candidate.outside {

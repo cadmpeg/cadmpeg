@@ -3,10 +3,15 @@
 
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::{CoedgeId, EdgeId, FaceId, LoopId, ShellId, SurfaceId};
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Sense};
+use cadmpeg_ir::ids::{CoedgeId, EdgeId, FaceId, LoopId, PcurveId, ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::topology::{
+    Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
+    Sense,
+};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::{id, push_edge, push_vertex};
@@ -55,17 +60,72 @@ pub(super) fn push_side<K: ToString>(
 ) -> CoedgeId {
     let ends = ends.map(|end| end.to_string());
     push_edge(ir, key, curve, range, [&ends[0], &ends[1]]);
+    push_coedge(ir, key, owner, key, sense)
+}
+
+/// Appends the edge and coedge `key`, which has no curve and both ends at the
+/// vertex `corner`, the coedge in the loop `owner`, and returns the coedge.
+pub(super) fn push_point_side(ir: &mut CadIr, key: &str, owner: &str, corner: &str) -> CoedgeId {
+    let corner: VertexId = id(VertexId::mint, "vertex", corner);
+    ir.geometry.edges.push(Edge {
+        id: id(EdgeId::mint, "edge", key),
+        carrier: EdgeCarrier::Free,
+        ends: Some(EdgeEnds::new(corner.clone(), corner)),
+        tolerance: None,
+    });
+    push_coedge(ir, key, owner, key, Sense::Forward)
+}
+
+/// Appends the coedge `key` of the edge `edge` in the loop `owner`, and returns
+/// it.
+pub(super) fn push_coedge(
+    ir: &mut CadIr,
+    key: &str,
+    owner: &str,
+    edge: &str,
+    sense: Sense,
+) -> CoedgeId {
     let coedge = id(CoedgeId::mint, "coedge", key);
     ir.geometry.coedges.push(Coedge {
         id: coedge.clone(),
         owner_loop: id(LoopId::mint, "loop", owner),
-        edge: id(EdgeId::mint, "edge", key),
+        edge: id(EdgeId::mint, "edge", edge),
         radial_next: coedge.clone(),
         sense,
         pcurves: Vec::new(),
         use_curve: None,
     });
     coedge
+}
+
+/// Gives the coedge `key` the straight pcurve from `origin` along `direction`,
+/// over `range` where the use states one.
+pub(super) fn push_line_pcurve(
+    ir: &mut CadIr,
+    key: &str,
+    origin: [f64; 2],
+    direction: [f64; 2],
+    range: Option<[f64; 2]>,
+) {
+    let pcurve = id(PcurveId::mint, "pcurve", key);
+    let [origin, direction] = [origin, direction].map(|[u, v]| Point2::new(u, v));
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve.clone(),
+        geometry: PcurveGeometry::Line(LinePcurve::try_new(origin, direction).unwrap()),
+        metadata: PcurveMetadata::default(),
+    });
+    let coedge: CoedgeId = id(CoedgeId::mint, "coedge", key);
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|found| found.id == coedge)
+        .unwrap();
+    coedge.pcurves = vec![PcurveUse {
+        pcurve,
+        isoparametric: None,
+        parameter_range: range.map(|range| DirectedParameterRange::new(range).unwrap()),
+    }];
 }
 
 /// Appends the straight side of the polygon `corners` that runs from corner

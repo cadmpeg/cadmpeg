@@ -204,7 +204,7 @@ fn with_own_brep(bytes: Vec<u8>) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(bytes)).unwrap();
     zip.start_file(
         "FusionAssetName[Active]/Breps.BlobParts/BREP.own.smbh",
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     )
     .unwrap();
     std::io::Write::write_all(

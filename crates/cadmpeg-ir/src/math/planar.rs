@@ -6,10 +6,12 @@ use super::{
     Point2,
 };
 use crate::math::portable::Portable;
-use crate::scalar::FiniteReal;
+use crate::scalar::{Angle, FiniteReal};
 use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 
+pub mod circle;
+pub mod ellipse;
 /// Bounded lines and circular arcs.
 pub mod segment;
 
@@ -42,6 +44,54 @@ pub fn orientation(a: Point2, b: Point2, p: Point2) -> Option<Ordering> {
         Some(value) => value.rescale(value.exponent())?.get().partial_cmp(&0.0),
         None => Some(Ordering::Equal),
     }
+}
+
+/// Whether the ray from `point` toward increasing `u` crosses the segment
+/// from `start` to `end`. The segment holds its lower end and not its upper
+/// end, so the ray through a corner of a ring crosses the ring once there where
+/// the ring passes the ray and an even number of times where it turns back. A
+/// point on the segment does not cross it.
+#[inline]
+pub fn ray_crosses(point: Point2, start: Point2, end: Point2) -> bool {
+    let side = match (start.v > point.v, end.v > point.v) {
+        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Less,
+        _ => return false,
+    };
+    orientation(start, end, point) == Some(side)
+}
+
+/// Whether the closed ring of `corners` encloses `point` by the even-odd rule.
+/// The side of a point on the ring itself is not defined.
+pub fn encloses(
+    corners: impl IntoIterator<Item = impl Into<Point2>>,
+    point: impl Into<Point2>,
+) -> bool {
+    let point = point.into();
+    let mut corners = corners.into_iter().map(Into::into);
+    let Some(first) = corners.next() else {
+        return false;
+    };
+    let mut start = first;
+    let mut inside = false;
+    for end in corners.chain(std::iter::once(first)) {
+        inside ^= ray_crosses(point, start, end);
+        start = end;
+    }
+    inside
+}
+
+/// The range of the arc about `center` that runs counterclockwise from the
+/// direction of `from` to the direction of `to`: the end lies above the start
+/// by at most one turn. Two points in one direction span the full turn.
+/// `None` for a direction that is not finite.
+pub fn ccw_range(center: Point2, from: Point2, to: Point2) -> Option<[Angle; 2]> {
+    let [start, mut end] =
+        [from, to].map(|point| (point.v - center.v).portable_atan2(point.u - center.u));
+    while end <= start {
+        end += std::f64::consts::TAU;
+    }
+    Some([Angle::new(start)?, Angle::new(end)?])
 }
 
 /// Twice the signed area of a finite polygon. Exact products preserve small
@@ -488,6 +538,85 @@ pub fn line_line_parameters(a: Point2, b: Point2, c: Point2, d: Point2) -> Optio
     ])
 }
 
+/// The crossing of the infinite lines through `a` and `b` and through `c` and
+/// `d`. `None` where the sine of the angle between them is at most `sine`.
+pub fn line_crossing(
+    a: Point2,
+    b: Point2,
+    c: Point2,
+    d: Point2,
+    sine: f64,
+) -> Option<FinitePoint2> {
+    let (ab, cd) = ([b.u - a.u, b.v - a.v], [d.u - c.u, d.v - c.v]);
+    let cross = ab[0] * cd[1] - ab[1] * cd[0];
+    if cross.abs() <= sine * ab[0].portable_hypot(ab[1]) * cd[0].portable_hypot(cd[1]) {
+        return None;
+    }
+    let along = line_line_parameters(a, b, c, d)?[0].get();
+    FinitePoint2::new(Point2::new(
+        along.mul_add(ab[0], a.u),
+        along.mul_add(ab[1], a.v),
+    ))
+}
+
+/// Where the infinite line through `start` and `end` touches a circle: the
+/// parameter and the point of the line nearest to `center`, if its distance
+/// from the center is `radius` to within `contact`.
+///
+/// Call it before [`line_circle_intersections`] to read two crossings of so
+/// shallow a chord as one contact, or after it to admit only a line that
+/// misses the circle.
+pub fn line_circle_touch(
+    start: Point2,
+    end: Point2,
+    center: Point2,
+    radius: f64,
+    contact: f64,
+) -> Option<(FiniteReal, FinitePoint2)> {
+    let parameter = line_projection_parameter(start, end, center)?;
+    let foot = Point2::new(
+        parameter.get().mul_add(end.u - start.u, start.u),
+        parameter.get().mul_add(end.v - start.v, start.v),
+    );
+    let distance = (foot.u - center.u).portable_hypot(foot.v - center.v);
+    ((distance - radius).abs() <= contact).then_some((parameter, FinitePoint2::new(foot)?))
+}
+
+/// Where two circles touch, from the outside or from the inside, to within
+/// `contact`: the point of their line of centers midway between them.
+///
+/// Call it before or after [`circle_intersections`], as
+/// [`line_circle_touch`] states. `None` for centers at most `contact` apart:
+/// such circles run along each other.
+pub fn circle_touch(
+    first: Point2,
+    first_radius: f64,
+    second: Point2,
+    second_radius: f64,
+    contact: f64,
+) -> Option<FinitePoint2> {
+    let (du, dv) = (second.u - first.u, second.v - first.v);
+    let distance = du.portable_hypot(dv);
+    if distance <= contact {
+        return None;
+    }
+    // Where each circle passes the line of centers, measured from the first
+    // center: outside of each other, the second in the first, the first in the
+    // second.
+    let [own, other] = [
+        [first_radius, distance - second_radius],
+        [first_radius, distance + second_radius],
+        [-first_radius, distance - second_radius],
+    ]
+    .into_iter()
+    .find(|[own, other]| (own - other).abs() <= contact)?;
+    let along = f64::midpoint(own, other);
+    FinitePoint2::new(Point2::new(
+        along.mul_add(du / distance, first.u),
+        along.mul_add(dv / distance, first.v),
+    ))
+}
+
 /// The finite intersections of two positive-radius circles.
 /// Coincident circles and invalid or unrepresentable results return `None`.
 /// Disjoint circles return two empty slots; a tangent returns one point.
@@ -563,9 +692,78 @@ pub fn circle_intersections(
 mod tests {
     use std::cmp::Ordering;
 
-    use super::{circle_intersections, line_circle_intersections, orientation, Point2};
+    use super::{
+        circle_intersections, encloses, line_circle_intersections, orientation, ray_crosses, Point2,
+    };
     use crate::scalar::FiniteReal;
     use crate::units::FinitePoint2;
+
+    #[test]
+    fn a_ring_encloses_by_the_even_odd_rule() {
+        let square = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+        assert!(encloses(square, [1.0, 1.0]));
+        assert!(!encloses(square, [3.0, 1.0]));
+        assert!(!encloses(square, [1.0, -0.5]));
+        let reversed = square.into_iter().rev();
+        assert!(encloses(reversed, [1.0, 1.0]));
+        let bow = [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]];
+        assert!(encloses(bow, [0.25, 1.0]));
+        assert!(!encloses(bow, [1.0, 0.25]));
+        assert!(!encloses(square.into_iter().take(0), [0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_ray_through_a_corner_counts_it_once_or_as_a_pair() {
+        let diamond = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+        assert!(encloses(diamond, [0.0, 0.0]));
+        assert!(!encloses(diamond, [-2.0, 0.0]));
+        assert!(!encloses(diamond, [-2.0, 1.0]));
+        assert!(!encloses(diamond, [-2.0, -1.0]));
+    }
+
+    /// The side crosses the ray at a third, which lies above its nearest f64.
+    #[test]
+    fn a_crossing_next_to_the_point_keeps_its_side() {
+        let (start, end) = (Point2::new(0.0, 0.0), Point2::new(1.0, 3.0));
+        let third = 1.0_f64 / 3.0;
+        for (u, crosses) in [
+            (third.next_down(), true),
+            (third, true),
+            (third.next_up(), false),
+        ] {
+            assert_eq!(ray_crosses(Point2::new(u, 1.0), start, end), crosses);
+            assert_eq!(ray_crosses(Point2::new(u, 1.0), end, start), crosses);
+        }
+    }
+
+    #[test]
+    fn a_counterclockwise_range_ends_at_most_one_turn_above_its_start() {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let center = Point2::new(1.0, 2.0);
+        let (right, top) = (Point2::new(3.0, 2.0), Point2::new(1.0, 5.0));
+        let (left, below) = (Point2::new(-1.0, 2.0), Point2::new(1.0, 1.0));
+        for (from, to, expected) in [
+            (right, top, [0.0, FRAC_PI_2]),
+            (top, right, [FRAC_PI_2, TAU]),
+            (left, below, [PI, 3.0 * FRAC_PI_2]),
+            (top, top, [FRAC_PI_2, FRAC_PI_2 + TAU]),
+        ] {
+            let range = super::ccw_range(center, from, to).unwrap();
+            assert_eq!(range.map(crate::scalar::Angle::get), expected);
+        }
+    }
+
+    #[test]
+    fn a_direction_on_the_branch_cut_spans_the_full_turn_with_itself() {
+        use std::f64::consts::{PI, TAU};
+        let center = Point2::new(0.0, 0.0);
+        // The angles are pi and -pi, one turn apart.
+        let range = super::ccw_range(center, Point2::new(-1.0, 0.0), Point2::new(-1.0, -0.0));
+        assert_eq!(
+            range.map(|range| range.map(crate::scalar::Angle::get)),
+            Some([PI, PI + TAU])
+        );
+    }
 
     #[test]
     fn numerical_audit_projection_preserves_underflowed_product_ratio() {
@@ -860,6 +1058,74 @@ mod tests {
                 assert_eq!(hits.map(|(_, point)| point), [expected; 2]);
             }
         }
+    }
+
+    #[test]
+    fn a_line_touches_a_circle_from_either_side_within_the_contact() {
+        let touch = |height: f64| {
+            super::line_circle_touch(
+                Point2::new(-3.0, height),
+                Point2::new(1.0, height),
+                Point2::new(0.0, 0.0),
+                2.0,
+                1e-3,
+            )
+        };
+        for height in [2.0 - 5e-4, 2.0, 2.0 + 5e-4] {
+            let (parameter, point) = touch(height).expect("contact");
+            assert!((parameter.get() - 0.75).abs() <= 1e-15);
+            assert_eq!(point.get(), Point2::new(0.0, height));
+        }
+        assert_eq!(touch(2.0 - 2e-3), None);
+        assert_eq!(touch(2.0 + 2e-3), None);
+    }
+
+    #[test]
+    fn circles_touch_midway_between_them_from_outside_and_inside() {
+        const GAP: f64 = 5e-4;
+        let touch = |first_radius: f64, distance: f64, second_radius: f64| {
+            super::circle_touch(
+                Point2::new(1.0, -2.0),
+                first_radius,
+                Point2::new(1.0, -2.0 + distance),
+                second_radius,
+                1e-3,
+            )
+            .map(|point| point.get().v + 2.0)
+        };
+        for (first, distance, second, expected) in [
+            (3.0, 5.0 + GAP, 2.0, 3.0 + 0.5 * GAP),
+            (3.0, 5.0 - GAP, 2.0, 3.0 - 0.5 * GAP),
+            (3.0, 1.0 - GAP, 2.0, 3.0 - 0.5 * GAP),
+            (2.0, 1.0 - GAP, 3.0, -2.0 - 0.5 * GAP),
+            // The radical line of these circles is far from both.
+            (3.0, 0.01 - GAP, 2.99, 3.0 - 0.5 * GAP),
+        ] {
+            let along = touch(first, distance, second).expect("contact");
+            assert!((along - expected).abs() <= 1e-14, "{along} {expected}");
+        }
+        assert_eq!(touch(3.0, 5.0 + 4.0 * GAP, 2.0), None);
+        assert_eq!(touch(3.0, 3.0, 2.0), None);
+        assert_eq!(touch(3.0, 1e-3, 3.0), None);
+        // The rounding of the large radius hides the small circle.
+        assert_eq!(touch(1.0, 1e200, 1e200), None);
+    }
+
+    #[test]
+    fn lines_cross_only_past_the_least_sine() {
+        let crossing = |rise: f64, sine: f64| {
+            super::line_crossing(
+                Point2::new(0.0, 0.0),
+                Point2::new(2.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(2.0, rise),
+                sine,
+            )
+            .map(FinitePoint2::get)
+        };
+        assert_eq!(crossing(1e-6, 1e-7), Some(Point2::new(1.0, 0.0)));
+        assert_eq!(crossing(1e-6, 1e-5), None);
+        assert_eq!(crossing(0.0, 0.0), None);
     }
 
     #[test]

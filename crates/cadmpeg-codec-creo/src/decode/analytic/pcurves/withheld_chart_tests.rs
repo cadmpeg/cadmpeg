@@ -111,17 +111,13 @@ fn cap_ruling_requires_constant_angle_and_one_zero_station() {
         vec![[[0.0, 0.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0]]],
     ] {
         scan.curves.two_chart_pcurves[0].samples = samples;
-        crate::decode::with_service_context(|ctx| {
-            assert!(super::cap_adjacent_cylinder_ruling(
-                ctx,
-                &scan,
-                &ModelSurfaceIndex::new(&ir.geometry.surfaces),
-                &scan.curves.two_chart_pcurves[0],
-                &crate::decode::source_carriers::SourceUnitCarriers::default()
-            )
-            .expect("bounded ruling")
-            .is_none());
-        });
+        assert!(super::cap_adjacent_cylinder_ruling(
+            &scan,
+            &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &scan.curves.two_chart_pcurves[0],
+            &crate::decode::source_carriers::SourceUnitCarriers::default()
+        )
+        .is_none());
     }
 }
 

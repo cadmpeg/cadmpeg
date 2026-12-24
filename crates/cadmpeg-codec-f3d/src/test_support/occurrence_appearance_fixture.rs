@@ -143,7 +143,7 @@ pub(crate) fn f3d_without_body_with_occurrence_appearance(record: &Record, asset
     let mut zip = zip::ZipWriter::new_append(Cursor::new(archive)).expect("the archive");
     zip.start_file(
         "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     )
     .expect("the asset entry");
     zip.write_all(&protein_asset(&generated_instance_properties_for(

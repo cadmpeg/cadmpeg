@@ -261,3 +261,32 @@ fn coordinate_system_bound_to_a_distinct_state_keeps_the_delta_of_that_state() {
     assert_eq!(content(a).1.records.points, vec![point("p", 1.0)]);
     assert!(frame.native_ref.is_some() && a.native_ref.is_some());
 }
+
+#[test]
+fn a_forwarded_state_past_the_chain_ceiling_stops_the_walk() {
+    let design = design(&["a", "group", "b"], "b", Vec::new());
+    let (stored, reads) = two_state_fixture();
+    let under = |max_state_chain_depth| {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_state_chain_depth = max_state_chain_depth;
+        run_under(
+            &policy,
+            &design,
+            vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
+            &stored,
+            &reads,
+            &[Consumed::default()],
+            &no_fidelity(),
+        )
+    };
+    evaluations_after(&under(2), ["group", "a"]);
+    let outcome = under(1);
+    assert!(outcome.evaluations.is_empty());
+    let [loss] = outcome.losses.as_slice() else {
+        panic!("one loss: {:#?}", outcome.losses);
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    assert!(loss
+        .message
+        .contains("the state chain ceiling 1 is reached"));
+}

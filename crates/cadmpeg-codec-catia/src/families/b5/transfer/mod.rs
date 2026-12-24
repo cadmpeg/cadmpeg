@@ -805,7 +805,6 @@ fn build_plan(
                         endpoint_parameters.map(FiniteReal::get),
                         edge_start,
                         edge_end,
-                        refusal,
                     ) {
                         Ok(helix) => helix,
                         Err(error) => return Some(Err(error)),

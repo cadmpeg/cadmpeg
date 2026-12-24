@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body intersection, touching, and closure walks.
 
-use super::topology_rows::{KeyedRows, ShellRanks};
+use super::topology_rows::ShellRanks;
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation, AsmHistoricalRowDelta,
@@ -337,6 +338,61 @@ fn apply_optional_carrier_delta(
         if let Some(carrier) = row.carrier {
             attach_parent(reverse, carrier, row.entity);
         }
+    }
+}
+
+/// The body closures of the state that a walk along a chain visited last.
+#[derive(Default)]
+pub(super) struct WalkedClosures(Option<(usize, EntityBodyCache)>);
+
+impl WalkedClosures {
+    /// Moves the closures over the transition from the state `previous` to the
+    /// state `index`, or forgets them when they are of another state.
+    /// `topology` is that of `index`.
+    pub(super) fn pass(
+        &mut self,
+        previous: Option<usize>,
+        index: usize,
+        transition: &AsmHistoricalTransition,
+        topology: &AsmHistoricalTopology,
+    ) {
+        self.0 = self
+            .0
+            .take()
+            .filter(|(at, _)| Some(*at) == previous)
+            .map(|(_, mut closures)| {
+                closures.advance(transition, topology);
+                (index, closures)
+            });
+    }
+
+    /// The closures of the state `index`, when the walk holds them.
+    pub(super) fn held(&self, index: usize) -> Option<&EntityBodyCache> {
+        self.0
+            .as_ref()
+            .filter(|(at, _)| *at == index)
+            .map(|(_, closures)| closures)
+    }
+
+    /// Holds the closures of the state `index`, whose topology is `topology`.
+    pub(super) fn hold(&mut self, index: usize, topology: &AsmHistoricalTopology) {
+        if self.held(index).is_none() {
+            self.0 = Some((index, EntityBodyCache::from_topology(topology)));
+        }
+    }
+
+    /// For each of `queries`, the bodies that hold one of its entities in the
+    /// state `index`, whose topology is `topology`.
+    pub(super) fn bodies_touching(
+        &mut self,
+        index: usize,
+        topology: &AsmHistoricalTopology,
+        queries: &[&[i64]],
+    ) -> Option<Vec<Vec<i64>>> {
+        self.hold(index, topology);
+        self.held(index)
+            .and_then(|closures| closures.bodies_touching(queries))
+            .or_else(|| bodies_touching(topology, queries))
     }
 }
 

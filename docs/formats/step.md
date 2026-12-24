@@ -1648,8 +1648,15 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. Every other similarity is written
-as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the written basis. The half-turn
+conic pcurve under a proper rigid motion. A conic record states its first axis
+alone, and its second axis is a quarter turn counterclockwise. A conic pcurve
+that has other points at its parameters, such as one that runs clockwise, one
+under another placement, one with skew axes, or a parabola without a trim that
+has another parameter than `C + F(u^2 x + 2u y)`, is written as the exact
+quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the parameter range of the use, a
+circle or an ellipse with at most a quarter turn in a span. Every other
+similarity is written as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the
+written basis. The half-turn
 of a reversed cone chart is a proper rigid motion and follows the same rule.
 `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states a similarity only. A procedural
 replica under another transform is written as its solved carrier, charged
@@ -2031,7 +2038,8 @@ that boundary. Curve-only and point-only sets remain
 standalone geometry. The writer states a region of a body that is not a
 solid and has no wire topology (a sheet or a general body) as a `GEOMETRIC_SET` of its faces' surfaces in a
 `GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION` when every face of the
-region is a forward face that either has no loops and a surface that carries
+region has the normal of the surface that is written for it, because a set
+member states no sense, and either has no loops and a surface that carries
 no procedural construction and has a solved NURBS geometry, has no loops and
 a rectangular parameter subset surface (written as a
 `RECTANGULAR_TRIMMED_SURFACE`), or has a curve-bounded surface whose outer
@@ -2052,7 +2060,11 @@ writer states a curve-bounded face as a `CURVE_BOUNDED_SURFACE` on its support,
 with each boundary composite curve of the construction as a member of its
 boundary list. A boundary that shares a segment curve with the face's outer
 loop is an `OUTER_BOUNDARY_CURVE`; each other boundary is a
-`BOUNDARY_CURVE`. Other
+`BOUNDARY_CURVE`. A face with no loops on a NURBS surface that is not periodic
+takes the `OPEN_SHELL` path where the set does not qualify, with the sides of
+the knot domain as its `FACE_OUTER_BOUND`. A face with no loops for which the
+writer has no bound stays a set member, and where the member has the opposite
+normal the loss `topology.face-normal-not-written` names the face. Other
 procedural surfaces, among them an exact NURBS whose retained ranges can make
 the written spline wider than the face and a sub-surface, which the writer
 states by its solved carrier rather than a trim to its ranges, take the
@@ -2197,7 +2209,13 @@ reference links. Unclassified loops state no outer role. A `FACE` may carry
 only `FACE_BOUND` records; its `FACE_OUTER_BOUND` count need not be positive.
 
 `AXIS2_PLACEMENT_2D` defines the origin and positive-u axis of a parameter-space
-conic. Its positive-v axis is the counterclockwise perpendicular. ISO
+conic. Its positive-v axis is the counterclockwise perpendicular. A
+two-dimensional `PARABOLA` with focal distance `F` has the point
+`C + F (t² x + 2 t y)` at `t`. A CADIR parabola pcurve has the point
+`C + t² / (4 F) X + t Y`, so the reader gives it the axes `X = 4 F² x` and
+`Y = 2 F y`, and a trim keeps its parameters. The writer states the vertex,
+axis and focal distance of the shape and maps the parameters of a trim to those
+of the record. ISO
 10303-42:2021 §4.5.47 requires a pcurve's definitional representation to have
 exactly one item, that item to be a `CURVE`, and its dimensionality to be two.
 Sections §4.5.56 and §4.6.2 require a `CURVE_REPLICA` transformation to have
@@ -2270,9 +2288,17 @@ same-direction invariants. CADIR does not claim global pcurve fidelity for
 these relations.
 Strict decode does not refuse this warning, because the relation transfers the
 source data with its verification status. A finite sample set can miss a
-divergent interval or a lower-residual basin. A stale
-finite trim therefore keeps a recovered interval only on the coedge use, and an
-unbounded candidate uses the same witness rule.
+divergent interval or a lower-residual basin. A stale finite trim therefore
+keeps a recovered interval only on the coedge use, and an unbounded candidate
+uses the same witness rule. The coedge use also states the recovered interval
+of an untrimmed carrier when the ends of the carrier's knot domain, in the
+`curve_3d` direction, miss the vertices by more than that bound. A stated
+interval ends at the parameters nearest to the two vertices. It runs in the
+direction of the coedge use, from the start of the use to its end, so a use
+against `curve_3d` states the interval of the edge from its second value to its
+first. When both ends of the domain have one model point, an endpoint there
+takes the end of the domain for which the interval passes the middle of the
+edge. An edge that runs across that point states no interval.
 
 Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.
@@ -2340,11 +2366,11 @@ as a void, and reports
 `topology.region-shell-order-assumed`.
 
 CADIR export decision: a face whose every loop is one edge used forward and
-reversed, where the two coedges carry equal pcurves on one parameter range,
-encloses no (u, v) area. An `ADVANCED_FACE` with that bound is not a valid
-face, so the writer omits the face with `topology.face-zero-area-omitted`, and a
-shell whose every face is such a face with it. Neither counts as lost shell or
-region topology.
+reversed, where the two coedges carry equal pcurves over one parameter interval,
+each in its own direction, encloses no (u, v) area. An `ADVANCED_FACE` with that
+bound is not a valid face, so the writer omits the face with
+`topology.face-zero-area-omitted`, and a shell whose every face is such a face
+with it. Neither counts as lost shell or region topology.
 The face stays in the IR. A seam loop whose two pcurves differ, such as a
 full turn of a cylinder, keeps its face.
 
@@ -2357,8 +2383,10 @@ and `application` references an `APPLICATION_CONTEXT` with one application
 string. Each declaration retains its own identity and context reference.
 CADIR stores these fields as source attributes under
 `application_protocol_definition.<instance-name>.`, including the referenced
-context's application string as `application_context.application`. The header
-`FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
+context's application string as `application_context.application`. A string
+field leaves out control characters and is then charged
+`step/metadata.header-controls-omitted`; a string without another
+character keeps its field with an empty value. The header `FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
 or context remains a native record with `decode.opaque-record-preserved`;
 readable declaration fields still transfer to source attributes.
 
@@ -3234,8 +3262,17 @@ four inherited `GEOMETRIC_TOLERANCE` attributes and then `datum_system` as its
 fifth attribute. Another tolerance kind references a datum system only through
 a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. CADIR
 decision: a `DATUM_SYSTEM` with a compartment whose datum does not transfer is
-given up. A tolerance that names datums and no datum system of the document
-transfers without a datum system, states `unstated: members`, and reports
+given up. The attribute `datum_system` also takes a set of `DATUM_REFERENCE`
+instances (ISO 10303-47 §4.4.12). Each states the precedence of one datum, and
+its subtype `REFERENCED_MODIFIED_DATUM` adds a `limit_condition`: maximum
+material, least material, or regardless of feature size, which is no modifier. A
+reference to a `COMMON_DATUM` references the datums that the common datum relates
+to. CADIR decision: such a set is the datum system of its tolerance, with the
+stated precedences. The set does not read when one of its references or datums
+does not, or when two references have one precedence, which ISO 10303-47 gives no
+meaning. A `MODIFIED_GEOMETRIC_TOLERANCE` partial states a `limit_condition` of
+the tolerance itself. A tolerance that names datums and has no datum system that reads
+transfers without one, states `unstated: members`, and reports
 `pmi.datum-system-unresolved`. The defined-unit and defined-area-unit
 partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in

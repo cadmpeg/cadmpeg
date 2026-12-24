@@ -33,7 +33,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
@@ -133,57 +133,25 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    /// Sample points of the profile curves: the line ends, the arc ends and
-    /// the four quadrant points of each circle and ellipse.
+    /// Sample points of the profile curves: the ends of each open curve and the
+    /// four quadrant points of each circle and ellipse.
     pub(crate) fn samples(&self) -> Vec<Vector3> {
-        let (x, y) = (
-            Vector3::from(self.frame.x_axis),
-            Vector3::from(self.frame.y_axis),
-        );
-        let place = |point: FinitePoint2| model_point(&self.frame, point.get().u, point.get().v);
         let mut samples = Vec::new();
-        let mut on_arcs = Vec::new();
         for curve in &self.curves {
-            let (centre, [du, dv], [first, second], range) = match curve {
-                PlanarCurve::Line { start, end } => {
-                    samples.extend([place(*start), place(*end)]);
-                    continue;
-                }
-                PlanarCurve::Circle { center, radius } => (center, [1.0, 0.0], [*radius; 2], None),
-                PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start,
-                    end,
-                } => (center, [1.0, 0.0], [*radius; 2], Some([*start, *end])),
-                PlanarCurve::Ellipse {
-                    center,
-                    major,
-                    radii,
-                    range,
-                } => (center, major.get(), *radii, *range),
-                _ => continue,
-            };
-            let centre = place(*centre);
-            let (first, second) = (first.get(), second.get());
-            let across = x.scale(first * du) + y.scale(first * dv);
-            let up = x.scale(-second * dv) + y.scale(second * du);
-            let mut at = |t: f64| on_arcs.push(centre + across.scale(t.cos()) + up.scale(t.sin()));
-            match range {
-                Some([start, end]) => {
-                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
-                    at(start.get());
-                    at(start.get() + sweep);
-                }
-                None => {
-                    for quarter in 0..4 {
-                        at(f64::from(quarter) * std::f64::consts::FRAC_PI_2);
-                    }
-                }
+            match curve.ends() {
+                Some(ends) => samples.extend(ends.map(|end| self.place(end))),
+                None => samples.extend((0..4).filter_map(|quarter| {
+                    curve
+                        .conic_point(f64::from(quarter) * std::f64::consts::FRAC_PI_2)
+                        .map(|point| self.place(point))
+                })),
             }
         }
-        samples.append(&mut on_arcs);
         samples
+    }
+
+    fn place(&self, point: FinitePoint2) -> Vector3 {
+        model_point(&self.frame, point.u, point.v)
     }
 }
 
@@ -1112,14 +1080,8 @@ fn revolve(
 
 /// The model-space point of profile coordinates (`u`, `v`), in millimetres.
 pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
-    let origin = frame.origin.get();
-    let x = Vector3::from(frame.x_axis);
-    let y = Vector3::from(frame.y_axis);
-    Vector3::new(
-        origin.x + u * x.x + v * y.x,
-        origin.y + u * x.y + v * y.y,
-        origin.z + u * x.z + v * y.z,
-    )
+    let point = frame.model_point(Point2 { u, v });
+    Vector3::new(point.x, point.y, point.z)
 }
 
 fn entity_pick_filter_in<'a>(
@@ -1216,16 +1178,19 @@ fn profile_of_selection_indexed(
     profile_from_iter(sketch, selection, rows)
 }
 
-/// The object of the first listed feature that can make or change a body:
-/// a function or a pattern group. Sketches, planes and folders precede it.
-fn first_feature(listed: &[Listed]) -> Option<u32> {
+/// The objects of the listed features whose input state holds no body: the
+/// functions and pattern groups up to the first that is not suppressed.
+/// Sketches, planes and folders make no body.
+fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
+    let mut empty = true;
     listed
         .iter()
-        .find(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .filter(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .take_while(move |entry| std::mem::replace(&mut empty, entry.suppressed == Some(true)))
         .map(|entry| entry.object)
 }
 
-/// A protrusion that no feature precedes creates the part's first body.
+/// A protrusion whose input state holds no body creates the part's body.
 fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
@@ -1241,14 +1206,13 @@ fn create_body(operation: &mut FeatureOperation) {
     }
 }
 
-/// Let the first listed feature create the part's body where it is a
-/// protrusion of any kind (§6.1).
+/// Let the first active feature, and each suppressed one before it, create the
+/// part's body where it is a protrusion of any kind (§6.1).
 pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr) {
-    let Some(id) = first_feature(listed).map(feature_id) else {
-        return;
-    };
-    if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-        create_body(&mut feature.definition.operation);
+    for id in first_features(listed).map(feature_id) {
+        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            create_body(&mut feature.definition.operation);
+        }
     }
 }
 

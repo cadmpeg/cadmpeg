@@ -50,7 +50,6 @@ fn corner_flange_decodes_both_class_pairs_and_round_trips() {
     for class in ["361", "362"] {
         let operation =
             exact_edge_flange_operation(&bytes, 0, layout::LEN, class, "258", &references)
-                .unwrap()
                 .expect("two-edge operation");
         let edges = operation.selection.shape().edges().collect::<Vec<_>>();
         assert_eq!(edges.len(), 2);
@@ -96,7 +95,6 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
         invalid[offset..offset + 4].copy_from_slice(&7u32.to_le_bytes());
         assert!(
             exact_edge_flange_operation(&invalid, 0, layout::LEN, "361", "258", &references)
-                .unwrap()
                 .is_none(),
             "offset {offset}"
         );
@@ -118,7 +116,6 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
         invalid[offset] = 0;
         assert!(
             exact_edge_flange_operation(&invalid, 0, layout::LEN, "361", "258", &references)
-                .unwrap()
                 .is_none(),
             "offset {offset}"
         );
@@ -129,9 +126,7 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
         ("361", "258", layout::LEN - 1),
     ] {
         assert!(
-            exact_edge_flange_operation(&bytes, 0, length, class, paired, &references)
-                .unwrap()
-                .is_none()
+            exact_edge_flange_operation(&bytes, 0, length, class, paired, &references).is_none()
         );
     }
     for count in [1u32, 3] {
@@ -139,23 +134,18 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
         invalid[layout::EDGE_COUNT..layout::EDGE_COUNT + 4].copy_from_slice(&count.to_le_bytes());
         assert!(
             exact_edge_flange_operation(&invalid, 0, layout::LEN, "361", "258", &references)
-                .unwrap()
                 .is_none()
         );
     }
     let mut duplicate = references.clone();
     duplicate[10] = duplicate[9];
     assert!(
-        exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &duplicate)
-            .unwrap()
-            .is_none()
+        exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &duplicate).is_none()
     );
     let mut unordered = references.clone();
     unordered.swap(9, 10);
     assert!(
-        exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &unordered)
-            .unwrap()
-            .is_none()
+        exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &unordered).is_none()
     );
     let mut duplicate_result = bytes.clone();
     write_marked_reference(&mut duplicate_result, layout::RESULT_TWO_REFERENCE, 151);
@@ -167,7 +157,6 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
         "258",
         &references
     )
-    .unwrap()
     .is_none());
     for (offset, length) in [
         (layout::SIDE_PADDING, layout::SIDE_PADDING_VALUE.len()),
@@ -185,7 +174,6 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
                 "258",
                 &references
             )
-            .unwrap()
             .is_none());
         }
     }
@@ -195,24 +183,17 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
             .copy_from_slice(&radius.to_le_bytes());
         assert!(
             exact_edge_flange_operation(&invalid, 0, layout::LEN, "361", "258", &references)
-                .unwrap()
                 .is_none()
         );
     }
     let mut extra = references.clone();
     extra.push(181);
-    assert!(
-        exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &extra)
-            .unwrap()
-            .is_none()
-    );
+    assert!(exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &extra).is_none());
     for position in 0..references.len() {
         let mut invalid = references.clone();
         invalid.remove(position);
         assert!(
-            exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &invalid)
-                .unwrap()
-                .is_none()
+            exact_edge_flange_operation(&bytes, 0, layout::LEN, "361", "258", &invalid).is_none()
         );
     }
 }
