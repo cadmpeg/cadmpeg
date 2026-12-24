@@ -5,10 +5,13 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, ParameterInterval};
 
@@ -318,7 +321,7 @@ fn strip_ends() -> Vec<([f64; 2], [f64; 2])> {
 
 #[test]
 fn loop_pcurves_in_other_periods_move_onto_the_previous_pcurve() {
-    let shifts = super::loop_period_shifts(&strip_ends(), [Some(TAU), None]);
+    let shifts = super::loop_period_shifts(&strip_ends(), LoopWalk::new([Some(TAU), None]));
     let expected = [[0.0, 0.0], [-TAU, 0.0], [0.0, 0.0], [TAU, 0.0]];
     for (shift, expected) in shifts.iter().zip(expected) {
         assert!((shift[0] - expected[0]).abs() < EPS_KNOT);
@@ -326,14 +329,64 @@ fn loop_pcurves_in_other_periods_move_onto_the_previous_pcurve() {
     }
 }
 
+/// The two sides of the seam of a whole sphere meet at the poles a turn apart.
+/// A shift there would put both on one meridian.
+#[test]
+fn the_seam_sides_of_a_sphere_stay_a_turn_apart_at_its_poles() {
+    use std::f64::consts::FRAC_PI_2;
+
+    let sphere = SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .unwrap(),
+    );
+    let ends = [
+        ([TAU, -FRAC_PI_2], [TAU, FRAC_PI_2]),
+        ([0.0, FRAC_PI_2], [0.0, -FRAC_PI_2]),
+    ];
+    let shifts = super::loop_period_shifts(&ends, LoopWalk::on(&sphere));
+    assert_eq!(shifts, [[0.0; 2]; 2]);
+}
+
+/// A placement keeps the parameters of its cylinder, and their period.
+#[test]
+fn loop_pcurves_on_a_placed_cylinder_move_onto_the_previous_pcurve() {
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .unwrap(),
+    );
+    let placement = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+    ])
+    .unwrap();
+    let placed = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(Box::new(cylinder), placement).unwrap(),
+    );
+    assert_eq!(
+        super::loop_period_shifts(&strip_ends(), LoopWalk::on(&placed)),
+        super::loop_period_shifts(&strip_ends(), LoopWalk::new([Some(TAU), None])),
+    );
+}
+
 #[test]
 fn a_gap_that_no_whole_period_closes_and_a_nonperiodic_surface_keep_their_pcurves() {
     let mut ends = strip_ends();
     ends[1].0[0] += 0.5;
-    let shifts = super::loop_period_shifts(&ends, [Some(TAU), None]);
+    let shifts = super::loop_period_shifts(&ends, LoopWalk::new([Some(TAU), None]));
     assert_eq!(shifts[1], [0.0, 0.0]);
 
-    let shifts = super::loop_period_shifts(&strip_ends(), [None, None]);
+    let shifts = super::loop_period_shifts(&strip_ends(), LoopWalk::new([None, None]));
     assert!(shifts.iter().all(|shift| *shift == [0.0, 0.0]));
 }
 
@@ -884,7 +937,7 @@ fn reflected_ellipse_uses_follow_edge_ranges_and_loop_shifts() {
             ([0.0, 0.0], [start.u - TAU, start.v]),
             ([start.u, start.v], [end.u, end.v]),
         ],
-        [Some(TAU), None],
+        LoopWalk::new([Some(TAU), None]),
     );
     let moved = super::shifted(&aligned, shifts[1]).unwrap();
     for parameter in [10.0, 15.0, 20.0] {

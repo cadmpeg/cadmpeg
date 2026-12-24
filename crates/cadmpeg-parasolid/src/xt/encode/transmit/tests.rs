@@ -391,19 +391,25 @@ fn a_written_stream_walks_by_the_transmit_field_lists() {
     assert!(widths(12).is_some());
 }
 
+/// The example cube whose first coedge runs along a line pcurve over [0, 1].
 fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let mut ends = crate::test_support::pcurve::first_coedge_ends(&ir).expect("the coedge ends");
+    if ir.geometry.coedges[0].sense == cadmpeg_ir::topology::Sense::Reversed {
+        ends.reverse();
+    }
+    let [start, end] = ends;
     let pcurve_id =
         cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#line").expect("identity grammar");
     ir.geometry.pcurves.push(Pcurve {
         id: pcurve_id.clone(),
         geometry: PcurveGeometry::Line(
             LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                cadmpeg_ir::math::Point2::new(10.0, 0.0),
+                start,
+                cadmpeg_ir::math::Point2::new(end.u - start.u, end.v - start.v),
             )
             .expect("line pcurve"),
         ),

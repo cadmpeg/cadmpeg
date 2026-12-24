@@ -25,10 +25,10 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::math::planar::ellipse;
 use cadmpeg_ir::math::planar::segment::{
     chord_distance, chords_meet, directed_angle_parameter, point_chord_distance, PlanarSegment,
 };
+use cadmpeg_ir::math::planar::{ellipse, encloses, ray_crosses};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -2060,7 +2060,7 @@ pub(super) fn arrangement_region_containing_points(
                     break;
                 }
                 Some(true) => {}
-                None if point_in_polygon(*point, &face.polyline) => assumed_in = true,
+                None if encloses(face.polyline.iter().copied(), *point) => assumed_in = true,
                 None => assumed_out = true,
             }
         }
@@ -6957,7 +6957,7 @@ impl ProfileBoundary {
             }
         }
         match self {
-            Self::Polygon(vertices) => Some(point_in_polygon(point, vertices)),
+            Self::Polygon(vertices) => Some(encloses(vertices.iter().copied(), point)),
             Self::CircularArcLoop(segments) => Some(point_in_circular_arc_loop(point, segments)),
             Self::Circle { center, radius } => Some(point_distance(*center, point) < radius.get()),
             Self::CertifiedLoop(loop_) => loop_.contains_point(point),
@@ -6992,7 +6992,7 @@ impl ProfileBoundary {
                     < outer_radius.get()
             }
             (Self::Polygon(outer), Self::Circle { center, radius }) => {
-                point_in_polygon(*center, outer)
+                encloses(outer.iter().copied(), *center)
                     && polygon_edges(outer)
                         .all(|edge| point_chord_distance(*center, edge) > radius.get())
             }
@@ -7012,7 +7012,7 @@ impl ProfileBoundary {
                 !polygon_arc_loop_intersects(outer, inner)
                     && inner
                         .first()
-                        .is_some_and(|segment| point_in_polygon(segment.ends().0, outer))
+                        .is_some_and(|segment| encloses(outer.iter().copied(), segment.ends().0))
             }
             (Self::CircularArcLoop(outer), Self::Polygon(inner)) => {
                 !polygon_arc_loop_intersects(inner, outer)
@@ -7926,28 +7926,10 @@ fn boundary_segment_max_distance(point: Point2, segment: &PlanarSegment) -> f64 
     }
 }
 
-pub(super) fn ray_crosses(point: Point2, start: Point2, end: Point2) -> bool {
-    (start.v > point.v) != (end.v > point.v)
-        && point.u < start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v)
-}
-
-pub(super) fn point_in_polygon(point: Point2, vertices: &[Point2]) -> bool {
-    let Some(&last) = vertices.last() else {
-        return false;
-    };
-    let mut inside = false;
-    let mut start = last;
-    for &end in vertices {
-        if ray_crosses(point, start, end) {
-            inside = !inside;
-        }
-        start = end;
-    }
-    inside
-}
-
 fn polygon_strictly_contains(outer: &[Point2], inner: &[Point2]) -> bool {
-    inner.iter().all(|point| point_in_polygon(*point, outer))
+    inner
+        .iter()
+        .all(|point| encloses(outer.iter().copied(), *point))
         && !polygon_edges(outer).any(|outer_edge| {
             polygon_edges(inner).any(|inner_edge| chords_meet(outer_edge, inner_edge))
         })
@@ -9029,7 +9011,7 @@ fn tangent_nested_line_profile(
         })
     };
     let contains = |outer: usize, inner: usize| {
-        probe(&cycles[inner]).is_some_and(|point| point_in_polygon(point, &points[outer]))
+        probe(&cycles[inner]).is_some_and(|point| encloses(points[outer].iter().copied(), point))
     };
     let outer = if areas[0].abs() > areas[1].abs() && contains(0, 1) {
         0

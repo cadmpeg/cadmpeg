@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -34,7 +35,8 @@ use cadmpeg_ir::CadIr;
 use super::closed_surfaces;
 use super::closed_surfaces::spindle::Spindle;
 use super::edge_split;
-use super::implicit_outer::{self, OuterBound};
+use super::implicit_outer::OuterBound;
+use super::natural_bound;
 use super::pcurves;
 use super::{
     single_vertex, will_emit_procedural_curve, will_emit_procedural_surface, FastMap, FastSet,
@@ -642,9 +644,9 @@ impl<'a> ModelTables<'a> {
             else {
                 continue;
             };
-            let periods = pcurves::surface_periods(surface);
-            if periods != [None, None] {
-                candidates.push((face, periods));
+            let walk = LoopWalk::on(surface);
+            if walk.periods() != [None, None] {
+                candidates.push((face, walk));
             }
         }
         let shifts = map_sharing_feet(
@@ -652,7 +654,7 @@ impl<'a> ModelTables<'a> {
             workers,
             support_feet,
             &candidates,
-            |ctx, &(face, periods)| {
+            |ctx, (face, walk)| {
                 let mut local = Vec::new();
                 for loop_id in face.loops.stated() {
                     let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
@@ -669,7 +671,7 @@ impl<'a> ModelTables<'a> {
                     for (coedge_id, shift) in lp
                         .coedges()
                         .iter()
-                        .zip(pcurves::loop_period_shifts(&ends, periods))
+                        .zip(pcurves::loop_period_shifts(&ends, walk.clone()))
                     {
                         if shift != [0.0, 0.0] {
                             local.push((coedge_id.as_str(), shift));
@@ -1350,7 +1352,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     if let Some(OuterBound::Rectangle(rectangle)) = s.tables().implicit_outer_bounds.get(face_id) {
         let rectangle = rectangle.clone();
         let Some(bound) =
-            implicit_outer::emit_parameter_rectangle(s.emitter(), &rectangle, surf_ref, bound_flag)
+            natural_bound::emit_natural_bound(s.emitter(), &rectangle, surf_ref, bound_flag)
         else {
             s.topology_relation_loss(
                 format!("face:{face_id}:implicit-outer"),

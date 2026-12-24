@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayLists` descriptor tables.
 
-use cadmpeg_ir::math::planar::{point_segment_distance, segments_intersect};
+use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
@@ -3247,6 +3247,8 @@ fn cone_angle(
         .then_some(angle.rem_euclid(std::f64::consts::TAU))
 }
 
+/// The start and the span of the smallest arc that holds `angles`, each in
+/// `[0, 2π)`: a full turn where they are one direction, on either side of zero.
 fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     angles.retain(|angle| angle.is_finite());
     if angles.is_empty() {
@@ -3254,6 +3256,11 @@ fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     }
     angles.sort_by(f64::total_cmp);
     angles.dedup_by(|left, right| (*left - *right).abs() <= EPS_CYLINDER_ANGLE);
+    if let [first, .., last] = angles[..] {
+        if first + std::f64::consts::TAU - last <= EPS_CYLINDER_ANGLE {
+            angles.pop();
+        }
+    }
     if angles.len() == 1 {
         return Some((angles[0], std::f64::consts::TAU));
     }
@@ -3574,19 +3581,10 @@ fn crossings_odd(
     edges: impl IntoIterator<Item = usize>,
     point: Point2,
 ) -> bool {
-    let mut inside = false;
-    for index in edges {
-        let start = polygon[index];
+    edges.into_iter().fold(false, |inside, index| {
         let end = polygon[(index + 1) % polygon.len()];
-        if (start.v > point.v) == (end.v > point.v) {
-            continue;
-        }
-        let crossing = start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v);
-        if crossing > point.u {
-            inside = !inside;
-        }
-    }
-    inside
+        inside ^ ray_crosses(point, polygon[index], end)
+    })
 }
 
 /// Polygons with fewer edges are scanned whole.

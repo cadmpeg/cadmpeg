@@ -1747,7 +1747,7 @@ fn build_multi_group<'entry>(
     let closed_manifold =
         !coedges_by_edge.is_empty() && coedges_by_edge.values().all(|list| list.len() == 2);
 
-    let orientable = propagate_orientation_bfs(ws, component, &coedges_by_edge);
+    let orientable = orient_component(ws, component, &coedges_by_edge);
     let mut is_solid = false;
     if closed_manifold && orientable {
         if let Some(volume) = component_signed_volume(ws, component, carrier_index, ctx)? {
@@ -1868,60 +1868,34 @@ fn collect_component_edge_coedges(
     by_edge
 }
 
-fn propagate_orientation_bfs(
+/// Turns the faces of `component` so that the two uses of each edge run
+/// opposite ways, from the first face on. Whether every edge with two uses
+/// then has them so: a face that uses an edge twice in one direction, or a
+/// ring of faces that comes back turned over, has one side only.
+fn orient_component(
     ws: &mut SewingWorkspace<'_>,
     component: &[usize],
     coedges_by_edge: &BTreeMap<EdgeId, Vec<(usize, CoedgeId)>>,
 ) -> bool {
-    let mut adj: HashMap<usize, Vec<(usize, CoedgeId, CoedgeId)>> = HashMap::new();
-    for list in coedges_by_edge.values() {
-        if list.len() != 2 {
-            continue;
-        }
-        let (f0, ref c0) = list[0];
-        let (f1, ref c1) = list[1];
-        if f0 != f1 {
-            adj.entry(f0)
-                .or_default()
-                .push((f1, c0.clone(), c1.clone()));
-            adj.entry(f1)
-                .or_default()
-                .push((f0, c1.clone(), c0.clone()));
-        }
-    }
-
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    visited.insert(component[0]);
-    queue.push_back(component[0]);
-
-    while let Some(u) = queue.pop_front() {
-        let Some(neighbors) = adj.get(&u) else {
-            continue;
+    let place: HashMap<usize, usize> = component
+        .iter()
+        .enumerate()
+        .map(|(place, &face)| (face, place))
+        .collect();
+    let pairs = coedges_by_edge.values().filter_map(|uses| {
+        let [(first, first_use), (second, second_use)] = uses.as_slice() else {
+            return None;
         };
-        for (v, cu_id, cv_id) in neighbors {
-            if visited.contains(v) {
-                continue;
-            }
-            if ws.coedges[cu_id].sense == ws.coedges[cv_id].sense {
-                flip_face_orientation(ws, *v);
-            }
-            visited.insert(*v);
-            queue.push_back(*v);
+        let apart = ws.coedges[first_use].sense == ws.coedges[second_use].sense;
+        Some((place[first], place[second], apart))
+    });
+    let flips = disjoint_set::flips(&vec![None; component.len()], pairs);
+    for (&face, flipped) in component.iter().zip(flips.flipped) {
+        if flipped {
+            flip_face_orientation(ws, face);
         }
     }
-
-    // Verify all manifold edges have opposite coedge senses after BFS.
-    for list in coedges_by_edge.values() {
-        if list.len() == 2 && list[0].0 != list[1].0 {
-            let s0 = ws.coedges[&list[0].1].sense;
-            let s1 = ws.coedges[&list[1].1].sense;
-            if s0 == s1 {
-                return false;
-            }
-        }
-    }
-    true
+    flips.conflicts.is_empty()
 }
 
 fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
@@ -2138,3 +2112,6 @@ fn assemble_component_draft(
     draft.model_mut().finalize();
     Ok(draft)
 }
+
+#[cfg(test)]
+mod tests;

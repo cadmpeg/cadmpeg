@@ -15,6 +15,7 @@ use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -1328,31 +1329,31 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }) {
             oriented.rotate_left(start);
         }
-        let mut end: Option<[f64; 2]> = None;
+        let mut walk = LoopWalk::new(periods);
         for at in oriented.iter() {
             let Some((Catalog::Nurbs, index)) = self.brep.oriented_edges[*at].pcurve else {
-                end = None;
+                walk.break_off();
                 continue;
             };
-            let pole = end.is_some_and(|previous| self.at_pole(surface, previous));
             let record = &mut self.brep.nurbs_pcurves[index];
-            // At a pole the parameter jumps between branches; joining there
-            // would fold a seam onto one branch.
-            if let (Some(previous), Some(first), false) =
-                (end, record.points.first().copied(), pole)
-            {
-                for axis in 0..2 {
-                    if let Some(period) = periods[axis] {
-                        let shift = ((previous[axis] - first[axis]) / period).round() * period;
-                        if shift != 0.0 {
-                            for point in &mut record.points {
-                                point[axis] += shift;
-                            }
-                        }
-                    }
+            let (Some(first), Some(last)) = (
+                record.points.first().copied(),
+                record.points.last().copied(),
+            ) else {
+                walk.break_off();
+                continue;
+            };
+            let shift = walk.step([first, last]).shift;
+            if shift != [0.0; 2] {
+                for point in &mut record.points {
+                    *point = [point[0] + shift[0], point[1] + shift[1]];
                 }
             }
-            end = record.points.last().copied();
+            // At a pole the parameter jumps between branches; joining there
+            // would fold a seam onto one branch.
+            if self.at_pole(surface, last) {
+                walk.break_off();
+            }
         }
     }
 

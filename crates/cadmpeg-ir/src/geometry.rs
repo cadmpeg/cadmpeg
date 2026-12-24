@@ -52,6 +52,8 @@ pub mod isoline;
 pub mod nurbs;
 pub mod parallel;
 pub mod pcurve;
+#[doc(hidden)]
+pub mod periods;
 pub mod placement;
 pub mod revolved;
 pub mod sampled;

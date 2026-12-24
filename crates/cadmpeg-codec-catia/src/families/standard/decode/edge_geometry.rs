@@ -309,6 +309,12 @@ pub(super) fn standard_pcurve_geometry(
     }
     let reference_uv = uv[0];
     unwrap_standard_uv(surface, &mut uv[1], reference_uv);
+    if matches!(
+        support.geometry,
+        crate::families::standard::records::StandardCurveGeometry::Circle { .. }
+    ) {
+        level_circle_ends(surface, &mut uv);
+    }
 
     if let (
         crate::families::standard::records::StandardCurveGeometry::Circle { center, radius },
@@ -445,6 +451,32 @@ pub(super) fn standard_pcurve_geometry(
     Ok(on_curve.then_some((PcurveGeometry::Line(line), [0.0, 1.0])))
 }
 
+/// Gives the end of a circle on a sphere or a torus the value of its start in
+/// the angle along which the circle does not run. The two values differ there
+/// by the rounding of the stored points, within the distance at which a point
+/// lies on the surface.
+fn level_circle_ends(surface: &SurfaceGeometry, [start, end]: &mut [Point2; 2]) {
+    let [u_radius, v_radius] = match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
+            [sphere.radius().get().abs(); 2]
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+            let tube = torus.minor_radius().get().abs();
+            [torus.major_radius().get() + tube, tube]
+        }
+        _ => return,
+    };
+    let travel = [
+        (end.u - start.u).abs() * u_radius,
+        (end.v - start.v).abs() * v_radius,
+    ];
+    if travel[0] < travel[1] && travel[0] <= STANDARD_SURFACE_POINT_TOLERANCE {
+        end.u = start.u;
+    } else if travel[1] < travel[0] && travel[1] <= STANDARD_SURFACE_POINT_TOLERANCE {
+        end.v = start.v;
+    }
+}
+
 pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Option<f64> {
     let delta = short_end - start;
     if delta == 0.0 {
@@ -470,59 +502,51 @@ pub(super) fn witnessed_surface_circle_end(
     let Some(witness_uv) = analytic_surface_parameters(surface, witness) else {
         return Ok(None);
     };
-    let lanes: &[usize] = match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => &[0],
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => &[0],
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => &[0],
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => &[0, 1],
+    let [start, mut end] = uv;
+    let along_tube = match surface {
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_)
+            | SolvedSurfaceGeometry::Sphere(_),
+        ) => false,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
+            (end.v - start.v).abs() > (end.u - start.u).abs()
+        }
         _ => return Ok(None),
     };
-    let mut selected_candidate = None;
-    for lane in lanes {
-        let mut candidate = uv[1];
-        let (start, short_end, witness) = if *lane == 0 {
-            (uv[0].u, uv[1].u, witness_uv.u)
-        } else {
-            (uv[0].v, uv[1].v, witness_uv.v)
-        };
-        let Some(selected) = witness_arc_end(start, short_end, witness) else {
-            continue;
-        };
-        if *lane == 0 {
-            candidate.u = selected;
-        } else {
-            candidate.v = selected;
-        }
-        let Some(midpoint) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                ctx,
-                surface,
-                0.5 * (uv[0].u + candidate.u),
-                0.5 * (uv[0].v + candidate.v),
-            ))?,
-        )?
-        else {
-            continue;
-        };
-        if (midpoint.distance_squared(center).sqrt() - radius).abs() <= 2e-3 {
-            if selected_candidate.is_some() {
-                return Ok(None);
-            }
-            selected_candidate = Some(candidate);
-        }
+    let selected = if along_tube {
+        witness_arc_end(start.v, end.v, witness_uv.v)
+    } else {
+        witness_arc_end(start.u, end.u, witness_uv.u)
+    };
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    if along_tube {
+        end.v = selected;
+    } else {
+        end.u = selected;
     }
-    Ok(selected_candidate)
+    let midpoint = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+        cadmpeg_ir::eval::decode::surface_point(
+            ctx,
+            surface,
+            0.5 * (start.u + end.u),
+            0.5 * (start.v + end.v),
+        ),
+    )?)?;
+    Ok(midpoint
+        .is_some_and(|midpoint| (midpoint.distance_squared(center).sqrt() - radius).abs() <= 2e-3)
+        .then_some(end))
 }
 
 pub(super) fn unwrap_standard_uv(surface: &SurfaceGeometry, value: &mut Point2, reference: Point2) {
     match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-            value.u = unwrap_angle(value.u, reference.u);
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-            value.u = unwrap_angle(value.u, reference.u);
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_)
+            | SolvedSurfaceGeometry::Sphere(_),
+        ) => {
             value.u = unwrap_angle(value.u, reference.u);
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {

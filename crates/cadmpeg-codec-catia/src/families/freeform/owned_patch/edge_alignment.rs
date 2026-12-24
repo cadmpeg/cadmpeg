@@ -4,6 +4,7 @@
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint3;
@@ -230,21 +231,8 @@ fn reproject_with_tolerance(
                 let seed = seed_fn(fraction);
                 let point = curve_point(&edge.curve, parameter)?;
                 let mut uv = eval::analytic_surface_parameters_solved(analytic, point)?.get();
-                if matches!(
-                    analytic,
-                    SolvedSurfaceGeometry::Cylinder(_)
-                        | SolvedSurfaceGeometry::Cone(_)
-                        | SolvedSurfaceGeometry::Sphere(_)
-                        | SolvedSurfaceGeometry::Torus(_)
-                ) {
-                    if let Some(seed) = seed {
-                        uv.u += ((seed.u - uv.u) / std::f64::consts::TAU).round()
-                            * std::f64::consts::TAU;
-                        if matches!(analytic, SolvedSurfaceGeometry::Torus(_)) {
-                            uv.v += ((seed.v - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                        }
-                    }
+                if let Some(seed) = seed {
+                    uv = lifted(uv, seed, analytic.parameter_periods());
                 }
                 let lifted = solved_lift(surface, uv)?;
                 (point.distance(lifted) <= max_lift).then_some([uv.u, uv.v, 0.0])

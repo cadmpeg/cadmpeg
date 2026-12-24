@@ -9,6 +9,8 @@
 //! coordinates and map points and partials by the composed placement.
 
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -217,64 +219,27 @@ fn no_value(message: &str) -> MeasureFailure {
     )
 }
 
-/// The points to which the first and the last `v` side of the pole grid of
-/// `surface` collapse under `placement`, where the poles of the side coincide
-/// within `tolerance`. A point both sides collapse to is given once.
-fn collapsed_v_sides(
-    surface: &NurbsSurface,
-    placement: Placement,
-    tolerance: f64,
-) -> [Option<Point3>; 2] {
-    let Some(last) = surface.v_count().checked_sub(1) else {
-        return [None; 2];
-    };
-    let [first, second] = [0, last].map(|side| {
-        let first = placement.point(surface.pole(0, side)?.get());
-        (1..surface.u_count())
-            .all(|column| {
-                surface
-                    .pole(column, side)
-                    .is_some_and(|pole| placement.point(pole.get()).distance(first) <= tolerance)
-            })
-            .then_some(first)
-    });
-    [first, second.filter(|_| second != first)]
-}
-
 impl<'ir> NurbsChart<'ir> {
     /// The chart of `surface` under `placement`, or `None` when a knot
     /// domain is empty.
     pub(crate) fn new(surface: &'ir NurbsSurface, placement: Placement) -> Option<Self> {
-        let domain = |knots: &[f64], degree: u32, count: usize| -> Option<[f64; 2]> {
-            let degree = usize::try_from(degree).ok()?;
-            let low = *knots.get(degree)?;
-            let high = *knots.get(count)?;
-            (high > low).then_some([low, high])
+        let domain = |degree, knots: &[f64], count| {
+            nurbs_domain_knots(degree, knots, count).filter(|[low, high]| high > low)
         };
-        let u = domain(
-            surface.u_knots().as_slice(),
-            surface.u_degree(),
-            surface.u_count(),
-        )?;
-        let v = domain(
-            surface.v_knots().as_slice(),
-            surface.v_degree(),
-            surface.v_count(),
-        )?;
+        let u = domain(surface.u_degree(), surface.u_knots(), surface.u_count())?;
+        let v = domain(surface.v_degree(), surface.v_knots(), surface.v_count())?;
         let mut chart = Self {
             surface,
             placement,
             evaluation: None,
             offset_reach: 0.0,
             column_offset: None,
-            collapsed_v: collapsed_v_sides(surface, placement, 0.0),
+            collapsed_v: [None; 2],
             domain: [u, v],
-            periods: [
-                surface.u_periodic().then_some(u[1] - u[0]),
-                surface.v_periodic().then_some(v[1] - v[0]),
-            ],
+            periods: surface.parameter_periods(),
             control_hull: None,
         };
+        chart.collapsed_v = chart.collapsed_v_sides(0.0);
         // A clamped axis whose two boundary curves are one curve closes at a
         // seam, and its parameter repeats there as a periodic one does.
         let base_hull = chart.compute_control_hull();
@@ -329,47 +294,49 @@ impl<'ir> NurbsChart<'ir> {
                 .is_some_and(|tail| tail.iter().all(|knot| *knot == high))
     }
 
-    /// The placed pole and weight at `index` of the pole column `side` of
-    /// `axis`, when its weight is positive.
-    fn side_pole(&self, axis: usize, side: usize, index: usize) -> Option<(Point3, f64)> {
-        let [u, v] = if axis == 0 {
-            [side, index]
-        } else {
-            [index, side]
-        };
-        let point = self.placement.point(self.surface.pole(u, v)?.get());
-        let weight = self
-            .surface
-            .weight(u, v)
-            .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get);
-        (weight > 0.0).then_some((point, weight))
+    /// The placed poles, each with its weight, of the pole column `side` of
+    /// `axis`.
+    fn side(&self, axis: usize, side: usize) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        (0..self.counts()[1 - axis]).filter_map(move |index| {
+            let [u, v] = if axis == 0 {
+                [side, index]
+            } else {
+                [index, side]
+            };
+            let weight = self
+                .surface
+                .weight(u, v)
+                .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get);
+            Some((self.placement.point(self.surface.pole(u, v)?.get()), weight))
+        })
     }
 
-    /// Whether the first and last pole columns of `axis` coincide within
-    /// `tolerance`, with equal weights.
+    /// Whether the first and last pole columns of `axis` are one curve within
+    /// `tolerance`.
     fn seam(&self, axis: usize, tolerance: f64) -> bool {
         let last = self.counts()[axis] - 1;
-        (0..self.counts()[1 - axis]).all(|index| {
-            match (
-                self.side_pole(axis, 0, index),
-                self.side_pole(axis, last, index),
-            ) {
-                (Some((a, w)), Some((b, v))) => w == v && a.distance(b) <= tolerance,
-                _ => false,
-            }
-        })
+        side_gap(self.side(axis, 0), self.side(axis, last)).is_some_and(|gap| gap <= tolerance)
     }
 
     /// Whether the pole column `side` of `axis` collapses to one point
     /// within `tolerance`.
     fn collapsed(&self, axis: usize, side: usize, tolerance: f64) -> bool {
-        let Some((origin, _)) = self.side_pole(axis, side, 0) else {
-            return false;
-        };
-        (0..self.counts()[1 - axis]).all(|index| {
-            self.side_pole(axis, side, index)
-                .is_some_and(|(point, _)| origin.distance(point) <= tolerance)
-        })
+        side_extent(self.side(axis, side).map(|(point, _)| point))
+            .is_some_and(|extent| extent <= tolerance)
+    }
+
+    /// The points to which the first and the last `v` side of the pole grid
+    /// collapse within `tolerance`. A point both sides collapse to is given
+    /// once.
+    fn collapsed_v_sides(&self, tolerance: f64) -> [Option<Point3>; 2] {
+        let last = self.counts()[1] - 1;
+        let [first, second] = [0, last].map(|side| {
+            self.side(1, side)
+                .next()
+                .filter(|_| self.collapsed(1, side, tolerance))
+                .map(|(point, _)| point)
+        });
+        [first, second.filter(|_| second != first)]
     }
 
     /// `[u, v]` with each periodic parameter moved by whole periods into the
@@ -1292,7 +1259,7 @@ impl Chart<'_> {
                 ..torus
             }),
             Self::Nurbs(nurbs) => Self::Nurbs(NurbsChart {
-                collapsed_v: collapsed_v_sides(nurbs.surface, nurbs.placement, tolerance),
+                collapsed_v: nurbs.collapsed_v_sides(tolerance),
                 ..nurbs
             }),
             other => other,

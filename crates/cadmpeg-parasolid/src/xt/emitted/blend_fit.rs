@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
@@ -1830,9 +1831,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     /// The spine parameter nearest `point`. A periodic parameter is taken on
     /// the turn nearest `reference`.
     fn spine_parameter(&self, point: Point3, reference: Option<f64>) -> Option<f64> {
-        let tau = std::f64::consts::TAU;
         let near = |angle: f64| match reference {
-            Some(reference) => angle + ((reference - angle) / tau).round() * tau,
+            Some(reference) => nearest_turn(angle, reference, std::f64::consts::TAU),
             None => angle,
         };
         match self.spine {

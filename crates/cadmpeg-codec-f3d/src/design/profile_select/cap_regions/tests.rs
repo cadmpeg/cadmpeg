@@ -8,6 +8,7 @@ use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
@@ -1494,7 +1495,7 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
     for v in [-1.0, -0.0, 0.0, 0.5, 1.0, 2.0] {
         for u in [-1.0, 0.0, 0.5, 1.0, 2.0] {
             let point = Point2::new(u, v);
-            assert_eq!(scan.contains(point), super::point_in_polygon(point, &ring));
+            assert_eq!(scan.contains(point), encloses(ring.iter().copied(), point));
         }
     }
     assert!(scan.contains(Point2::new(0.5, 0.0)));

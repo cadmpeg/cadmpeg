@@ -93,6 +93,7 @@ mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
+mod natural_bound;
 mod non_manifold;
 mod ownership;
 mod parallel;

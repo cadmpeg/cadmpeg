@@ -16,6 +16,8 @@ use crate::xt::emitted::replay_solves::{
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::eval::foot::{self, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::geometry::periods::{lifted, LoopWalk};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 
 fn ordered_fits<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
@@ -1398,17 +1400,9 @@ pub(super) fn refined_chart_pcurve(
             }
         }
     }
-    let periods = crate::xt::carrier::offset::solved_surface_periods(surface);
-    let unwrap_uv = |mut uv: cadmpeg_ir::math::Point2, prev: Option<cadmpeg_ir::math::Point2>| {
-        if let Some(prev) = prev {
-            if let Some(period) = periods[0] {
-                uv.u = crate::xt::carrier::offset::lift_periodic_parameter(uv.u, prev.u, period);
-            }
-            if let Some(period) = periods[1] {
-                uv.v = crate::xt::carrier::offset::lift_periodic_parameter(uv.v, prev.v, period);
-            }
-        }
-        uv
+    let periods = surface.parameter_periods();
+    let unwrap_uv = |uv: cadmpeg_ir::math::Point2, prev: Option<cadmpeg_ir::math::Point2>| {
+        prev.map_or(uv, |prev| lifted(uv, prev, periods))
     };
     let mut nodes = Vec::with_capacity(REFINED_PCURVE_NODES + 1);
     let mut prev_uv = None;
@@ -1732,7 +1726,7 @@ fn meridian_turn(
 /// B-spline surface that is not periodic in it. `None` for an unbounded one.
 fn parameter_widths(surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> [Option<f64>; 2] {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    let periods = crate::xt::carrier::offset::solved_surface_periods(surface);
+    let periods = surface.parameter_periods();
     let SolvedSurfaceGeometry::Nurbs(nurbs) = surface.unplaced() else {
         return periods;
     };
@@ -3312,7 +3306,7 @@ fn pcurve_on_cache(
         return Ok(None);
     };
     let knots = nurbs.knots().as_slice();
-    let periods = crate::xt::carrier::offset::nurbs_surface_periods(cache);
+    let periods = cache.parameter_periods();
     let mut poles: Vec<cadmpeg_ir::units::FinitePoint2> = Vec::with_capacity(points.len());
     let mut images = Vec::with_capacity(points.len());
     let mut seed = None;
@@ -3342,21 +3336,7 @@ fn pcurve_on_cache(
         }
         seed = Some(uv.get());
         let lifted = if let Some(previous) = poles.last() {
-            let mut point = uv.get();
-            if let Some(period) = periods[0] {
-                point.u = crate::xt::carrier::offset::lift_periodic_parameter(
-                    point.u,
-                    previous.get().u,
-                    period,
-                );
-            }
-            if let Some(period) = periods[1] {
-                point.v = crate::xt::carrier::offset::lift_periodic_parameter(
-                    point.v,
-                    previous.get().v,
-                    period,
-                );
-            }
+            let point = lifted(uv.get(), previous.get(), periods);
             let Some(lifted) = cadmpeg_ir::units::FinitePoint2::new(point) else {
                 return Ok(None);
             };
@@ -4147,7 +4127,7 @@ pub struct DerivedBoundary {
 /// Phase full-turn edge ranges and derive the parameter-space curve of every
 /// coedge whose face and edge carriers determine one.
 ///
-/// The planar, cylindrical, revolved-circle, spherical, and NURBS passes run in
+/// The planar, cylindrical, cone and torus, spherical, and NURBS passes run in
 /// that order. The sink's memo shares the NURBS pass's derivations with the
 /// other decodes of the site.
 ///
@@ -4231,12 +4211,12 @@ pub fn derive_boundary_geometry(
             .map(|(index, pcurve)| (index, pcurve, None))
             .collect(),
     )?;
-    let revolved = super::derive_revolved_circle_pcurves_with_lookup(
+    let revolved = super::derive_revolved_pcurves_with_lookup(
         &lookup,
         &brep.coedges,
         policy,
         scope_role,
-        "revolved-circle:",
+        ["revolved-circle:", "cone-generator:"],
     )?;
     stage_derived_uses(
         &mut brep.pcurves,
@@ -4605,8 +4585,90 @@ pub fn complete_boundaries(
     })
 }
 
-/// Moves each pcurve of a loop on a periodic surface by whole periods so
-/// that it starts where the pcurve of the coedge before it ends. A pcurve
+/// One use of a pcurve in a loop.
+struct LoopUse {
+    /// Slot of the pcurve.
+    slot: usize,
+    /// Whether no other coedge uses the pcurve.
+    movable: bool,
+    /// Whether the pcurve is a line.
+    line: bool,
+    /// The ends of the pcurve in the direction of the coedge.
+    ends: [[f64; 2]; 2],
+}
+
+/// The whole periods that join the uses of a loop, by pcurve slot, where `None`
+/// stands for a use with no image. The uses join to the anchor on both sides of
+/// it, up to a use with no image or to a pole, and the uses past those join to
+/// each other. A use moves along an axis only to leave less than a quarter
+/// period to the use beside it.
+fn loop_use_shifts(start: &LoopWalk, chain: &[Option<LoopUse>]) -> Vec<(usize, [f64; 2])> {
+    let count = chain.len();
+    let Some(anchor) = chain
+        .iter()
+        .position(|link| link.as_ref().is_some_and(|used| used.line))
+        .or_else(|| chain.iter().position(Option::is_some))
+    else {
+        return Vec::new();
+    };
+    let periods = start.periods();
+    let mut shifts = Vec::new();
+    let mut join = |walk: &mut LoopWalk, used: &LoopUse, ends: [[f64; 2]; 2]| {
+        let joint = walk.joint(ends);
+        let shift = std::array::from_fn(|axis| {
+            let near = periods[axis].is_some_and(|period| joint.gap[axis].abs() < period / 4.0);
+            if used.movable && near {
+                joint.shift[axis]
+            } else {
+                0.0
+            }
+        });
+        if shift != [0.0; 2] {
+            shifts.push((used.slot, shift));
+        }
+        walk.advance(ends, shift);
+    };
+    let mut placed = vec![false; chain.len()];
+    for backward in [false, true] {
+        let mut walk = start.clone();
+        for step in 0..count {
+            let at = if backward {
+                (anchor + count - step) % count
+            } else {
+                (anchor + step) % count
+            };
+            let Some(used) = &chain[at] else {
+                break;
+            };
+            let mut ends = used.ends;
+            if backward {
+                ends.reverse();
+            }
+            if step > 0 && (placed[at] || walk.through_pole(ends)) {
+                break;
+            }
+            if step == 0 {
+                walk.advance(ends, [0.0; 2]);
+            } else {
+                join(&mut walk, used, ends);
+            }
+            placed[at] = true;
+        }
+    }
+    let mut walk = start.clone();
+    for at in (anchor + 1..count).chain(0..anchor) {
+        match &chain[at] {
+            Some(used) if !placed[at] => join(&mut walk, used, used.ends),
+            _ => walk.break_off(),
+        }
+    }
+    shifts
+}
+
+/// Moves each pcurve of a loop on a surface of revolution by whole turns so
+/// that it starts where the pcurve of the coedge before it ends. The pcurves
+/// on a periodic B-spline surface stay on the period that the stream states: a
+/// stream can state the interval of a FIN pcurve against the FIN. A pcurve
 /// that one coedge alone uses moves; the chain starts at a line pcurve, which
 /// states the parameters of its edge, where the loop holds one. The use
 /// interval of a FIN pcurve, which a coedge in `fin_uses` holds, runs in the
@@ -4622,21 +4684,13 @@ pub(super) fn align_periodic_loop_pcurves(
     solves: Option<&ReplaySolves>,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::topology::{LoopBoundary, Sense};
-    const TURN: f64 = std::f64::consts::TAU;
-    let periods: HashMap<_, _> = brep
+    let surfaces: HashMap<_, _> = brep
         .surfaces
         .iter()
         .filter_map(|surface| {
-            let periods = match surface.geometry.solved()? {
-                SolvedSurfaceGeometry::Torus(_) => [Some(TURN), Some(TURN)],
-                SolvedSurfaceGeometry::Cylinder(_)
-                | SolvedSurfaceGeometry::Cone(_)
-                | SolvedSurfaceGeometry::Sphere(_) => [Some(TURN), None],
-                _ => return None,
-            };
-            Some((surface.id.clone(), periods))
+            let solved = surface.geometry.solved()?;
+            RevolvedForm::of(solved.unplaced()).map(|_| (&surface.id, solved))
         })
         .collect();
     let mut uses: HashMap<_, usize> = HashMap::default();
@@ -4663,16 +4717,19 @@ pub(super) fn align_periodic_loop_pcurves(
         let LoopBoundary::Ring(ring) = &lp.boundary else {
             continue;
         };
-        let Some(&period) = faces
+        let Some(&surface) = faces
             .get(&lp.face)
-            .and_then(|face| periods.get(&face.surface))
+            .and_then(|face| surfaces.get(&face.surface))
         else {
             continue;
         };
-        periodic_loops.push((ring, period));
+        periodic_loops.push((ring, surface));
     }
     let align_loop = |ctx: &DecodeContext<'_>,
-                      &(ring, period): &(&cadmpeg_ir::topology::LoopRing, [Option<f64>; 2])|
+                      &(ring, surface): &(
+        &cadmpeg_ir::topology::LoopRing,
+        &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    )|
      -> Result<Vec<(usize, [f64; 2])>, CodecError> {
         // Each coedge's pcurve slot, whether it is a line, and its ends in
         // the coedge's direction.
@@ -4724,81 +4781,14 @@ pub(super) fn align_periodic_loop_pcurves(
             if coedge.sense == Sense::Reversed && !coedge_directed {
                 std::mem::swap(&mut start, &mut end);
             }
-            let movable = uses.get(&used.pcurve) == Some(&1);
-            let line = matches!(pcurve.geometry, PcurveGeometry::Line(_));
-            chain.push(Some((slot, movable, line, start, end)));
+            chain.push(Some(LoopUse {
+                slot,
+                movable: uses.get(&used.pcurve) == Some(&1),
+                line: matches!(pcurve.geometry, PcurveGeometry::Line(_)),
+                ends: [start.into(), end.into()],
+            }));
         }
-        let count = chain.len();
-        let anchor = chain
-            .iter()
-            .position(|link| matches!(link, Some((_, _, true, ..))))
-            .or_else(|| chain.iter().position(Option::is_some));
-        let Some(anchor) = anchor else {
-            return Ok(Vec::new());
-        };
-        let whole_periods = |from: cadmpeg_ir::math::Point2, to: cadmpeg_ir::math::Point2| {
-            let mut shift = [0.0, 0.0];
-            for (axis, (gap, period)) in [to.u - from.u, to.v - from.v]
-                .into_iter()
-                .zip(period)
-                .enumerate()
-            {
-                let Some(period) = period else {
-                    continue;
-                };
-                let turns = (gap / period).round();
-                if turns != 0.0 && (gap - turns * period).abs() < period / 4.0 {
-                    shift[axis] = turns * period;
-                }
-            }
-            shift
-        };
-        let moved = |point: cadmpeg_ir::math::Point2, shift: [f64; 2]| {
-            cadmpeg_ir::math::Point2::new(point.u + shift[0], point.v + shift[1])
-        };
-        // Forward from the anchor, each pcurve starts where the one before it
-        // ends; backward from the anchor, each ends where the next starts.
-        let mut loop_shifts = Vec::new();
-        let mut placed = vec![false; chain.len()];
-        placed[anchor] = true;
-        let mut previous = chain[anchor].map(|(_, _, _, _, end)| end);
-        for step in 1..count {
-            let at = (anchor + step) % count;
-            let (Some((slot, movable, _, start, end)), Some(before)) = (chain[at], previous) else {
-                previous = chain[at].map(|(_, _, _, _, end)| end);
-                continue;
-            };
-            placed[at] = true;
-            let shift = if movable {
-                whole_periods(start, before)
-            } else {
-                [0.0, 0.0]
-            };
-            if shift != [0.0, 0.0] {
-                loop_shifts.push((slot, shift));
-            }
-            previous = Some(moved(end, shift));
-        }
-        let mut next = chain[anchor].map(|(_, _, _, start, _)| start);
-        for step in 1..count {
-            let at = (anchor + count - step) % count;
-            if placed[at] {
-                break;
-            }
-            let (Some((slot, movable, _, start, end)), Some(after)) = (chain[at], next) else {
-                break;
-            };
-            let shift = if movable {
-                whole_periods(end, after)
-            } else {
-                [0.0, 0.0]
-            };
-            if shift != [0.0, 0.0] {
-                loop_shifts.push((slot, shift));
-            }
-            next = Some(moved(start, shift));
-        }
-        Ok(loop_shifts)
+        Ok(loop_use_shifts(&LoopWalk::on(surface), &chain))
     };
     let loop_shifts = if periodic_loops.len() >= 16 {
         ordered_fits(ctx, solves, &periodic_loops, align_loop)?
@@ -4887,7 +4877,7 @@ fn move_loop_attributes(
     }
 }
 
-/// Closes each complete cylindrical face with its derived seam, then derives
+/// Closes each cylinder or cone band with its derived seam, then derives
 /// the seams of sphere faces over that result. The result holds the loops
 /// that a seam joined into another loop.
 fn synthesize_seams(
@@ -4899,21 +4889,21 @@ fn synthesize_seams(
     admission: &mut dyn super::EdgeAdmission,
 ) -> Result<super::seams::JoinedLoops, CodecError> {
     use super::seams::{
-        apply_seam_rewrites, apply_seam_steps, synthesize_cylinder_seams, synthesize_sphere_seams,
-        CylinderSeamInputs, SphereSeamInputs,
+        apply_seam_rewrites, apply_seam_steps, synthesize_band_seams, synthesize_sphere_seams,
+        BandSeamInputs, SphereSeamInputs,
     };
     use super::BrepArenas;
 
     let stream = cadmpeg_ir::annotations::StreamHandle::new(stream.clone());
-    let cylinders = synthesize_cylinder_seams(
+    let bands = synthesize_band_seams(
         ctx,
         BrepArenas::of(brep),
-        CylinderSeamInputs {
+        BandSeamInputs {
             policy,
             scope_role: XtScopeRole::Stream(0),
             key_prefix: "seam:",
             label: "derived_periodic_seam",
-            loop_operation: "bind Parasolid cylinder seam loop",
+            loop_operation: "bind Parasolid band seam loop",
         },
     )?
     .steps;
@@ -4925,7 +4915,7 @@ fn synthesize_seams(
         },
         &stream,
         admission,
-        cylinders,
+        bands,
     )?;
     let mut joined = apply_seam_rewrites(brep, rewrites)?;
     let spheres = synthesize_sphere_seams(

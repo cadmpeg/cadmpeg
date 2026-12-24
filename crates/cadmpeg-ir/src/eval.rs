@@ -32,6 +32,7 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::sweep_surfaces::SweepSurfaceLayout;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::math::period::{nearest_lift, nearest_turn};
 use crate::math::sum::{scaled_ratio_products, ExactSignedSum};
 use crate::math::{product_quotient, scaled_sinh_cosh};
 use crate::math::{Point2, Point3, Vector3};
@@ -5288,114 +5289,25 @@ fn model_curve_parameter_near_point_with_tolerance(
                 (denominator.is_finite() && denominator > 0.0)
                     .then(|| offset.dot(tangent) / denominator)
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
+            SurfaceGeometry::Solved(
+                solved @ (SolvedSurfaceGeometry::Cylinder(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Sphere(_)
+                | SolvedSurfaceGeometry::Torus(_)),
+            ) => analytic_surface_parameters(&surface.geometry, point)
+                .map(Point2::from)
+                .and_then(|uv| {
+                    let [u_period, v_period] = solved.parameter_periods();
+                    if direction.v == 0.0 && direction.u != 0.0 {
+                        let expected = origin.u + direction.u * seed;
+                        Some((nearest_lift(uv.u, expected, u_period) - origin.u) / direction.u)
+                    } else if direction.u == 0.0 && direction.v != 0.0 {
+                        let expected = origin.v + direction.v * seed;
+                        Some((nearest_lift(uv.v, expected, v_period) - origin.v) / direction.v)
+                    } else {
+                        None
+                    }
+                }),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
                 let (fixed_axis, fixed_parameter, varying_origin, varying_scale) =
                     if direction.u == 0.0 && direction.v != 0.0 {
@@ -5595,9 +5507,7 @@ fn subset_parameter_near_point(
     let parameter = local(parameter.get());
     let period = edge_range::model_curve_period(index, subset.source())
         .map(|period| period.upper() - period.lower());
-    let next = period.map_or(parameter, |period| {
-        parameter + ((seed - parameter) / period).round() * period
-    });
+    let next = nearest_lift(parameter, seed, period);
     let places = match period {
         Some(period) if !(0.0..=span).contains(&next) => {
             [Some(next), Some(next - period), Some(next + period)]
@@ -5678,11 +5588,7 @@ fn direct_curve_parameter_near_point(
             }
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
                 let canonical = edge_range::conic_angle(geometry, point)?;
-                FiniteReal::new(
-                    canonical
-                        + ((seed.get() - canonical) / std::f64::consts::TAU).round()
-                            * std::f64::consts::TAU,
-                )?
+                FiniteReal::new(nearest_turn(canonical, seed.get(), std::f64::consts::TAU))?
             }
             SolvedCurveGeometry::Parabola(parabola_curve) => {
                 let vertex = parabola_curve.vertex().get();
@@ -8425,6 +8331,12 @@ fn pcurve_uv_differential(
             .iter()
             .all(|(wrapper, _)| matches!(wrapper, Wrapper::Trimmed));
     let mut evaluated = pcurve_uv_unsettled(scratch, current, parameter, point_only);
+    if let PcurveGeometry::Nurbs { nurbs } = current {
+        if nurbs.periodic() {
+            evaluated =
+                evaluated.and_then(|within| advance_by_periods(scratch, nurbs, parameter, within));
+        }
+    }
     if let Some(refusal) = scratch.refused() {
         return Some(PcurveEvaluation::refused(refusal));
     }
@@ -8444,6 +8356,87 @@ fn pcurve_uv_differential(
         Some(refusal) => Some(PcurveEvaluation::refused(refusal)),
         None => evaluated,
     }
+}
+
+/// Part of a coordinate by which the ends of a periodic pcurve that closes in
+/// the parameter plane differ through rounding.
+const EPS_PERIODIC_PCURVE_CLOSURE: f64 = 1.0e-9;
+
+/// `evaluated`, which a periodic pcurve has at `parameter` mapped into its knot
+/// domain, moved to `parameter`. A pcurve that goes around a periodic surface
+/// closes on the surface only. In the parameter plane each period of the pcurve
+/// ends a period of the surface after its start.
+fn advance_by_periods(
+    scratch: &decode::Scratch<'_, '_>,
+    nurbs: &crate::geometry::pcurve::PcurveNurbs,
+    parameter: FiniteReal,
+    mut evaluated: PcurveEvaluation,
+) -> Option<PcurveEvaluation> {
+    use crate::geometry::pcurve::PcurveNurbsPoles;
+
+    let Ok(point) = evaluated.point else {
+        return Some(evaluated);
+    };
+    let poles = nurbs.pole_rows();
+    let (knots, count) = (nurbs.knots(), poles.count());
+    let degree = usize::try_from(nurbs.degree()).ok()?;
+    let within = canonical_periodic_parameter(knots, degree, count, true, parameter)?;
+    if within == parameter {
+        return Some(evaluated);
+    }
+    let [start, end] =
+        [degree, count].map(|index| knots.get(index).copied().and_then(FiniteReal::new));
+    let (start, end) = (start?, end?);
+    let weights = match poles {
+        PcurveNurbsPoles::Polynomial { .. } => None,
+        PcurveNurbsPoles::Rational { points } => {
+            Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
+        }
+    };
+    let pole = |index: usize| {
+        match poles {
+            PcurveNurbsPoles::Polynomial { points } => points.get(index).copied(),
+            PcurveNurbsPoles::Rational { points } => points.get(index).map(|pole| pole.point),
+        }
+        .map(planar_pole)
+    };
+    let mut ends = [[0.0; 2]; 2];
+    for (corner, parameter) in ends.iter_mut().zip([start, end]) {
+        let reached = nurbs_pcurve_point_with(
+            scratch,
+            nurbs.degree(),
+            knots,
+            count,
+            pole,
+            weights.as_deref(),
+            parameter,
+        );
+        *corner = match reached {
+            Ok(point) => point.get().into(),
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => {
+                return Some(evaluated)
+            }
+            Err(EvaluationFailure::WorkExhausted) => {
+                return Some(PcurveEvaluation::refused(EvaluationRefusal::WorkExhausted))
+            }
+            Err(EvaluationFailure::ResourceLimit(limit)) => {
+                return Some(PcurveEvaluation::refused(limit))
+            }
+        };
+    }
+    let turns = ((parameter.get() - within.get()) / (end.get() - start.get())).round();
+    let moved = |coordinate: f64, axis: usize| {
+        let [first, last] = [ends[0][axis], ends[1][axis]];
+        let step = last - first;
+        if step.abs() <= EPS_PERIODIC_PCURVE_CLOSURE * first.abs().max(last.abs()) {
+            coordinate
+        } else {
+            coordinate + turns * step
+        }
+    };
+    let moved = Point2::new(moved(point.get().u, 0), moved(point.get().v, 1));
+    evaluated.point = FinitePoint2::new(moved).ok_or(moved);
+    Some(evaluated)
 }
 
 fn transform_pcurve_evaluation(
