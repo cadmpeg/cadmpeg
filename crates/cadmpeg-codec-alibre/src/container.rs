@@ -67,27 +67,24 @@ pub(crate) enum DocumentKind {
     Assembly,
 }
 
-fn has_stream(paths: &[String], name: &str) -> bool {
-    paths.iter().any(|path| path.eq_ignore_ascii_case(name))
-}
-
-/// The document kind that directory paths carry the streams of.
-pub(crate) fn document_kind(paths: &[String]) -> Option<DocumentKind> {
-    if !has_stream(paths, STEP_STREAM) {
+/// The document kind that a directory carries the streams of; `has` states
+/// whether it holds a path.
+pub(crate) fn document_kind(has: impl Fn(&str) -> bool) -> Option<DocumentKind> {
+    if !has(STEP_STREAM) {
         return None;
     }
-    if has_stream(paths, SAB_STREAM) {
+    if has(SAB_STREAM) {
         Some(DocumentKind::Part)
-    } else if has_stream(paths, CONSTITUENTS_STREAM) {
+    } else if has(CONSTITUENTS_STREAM) {
         Some(DocumentKind::Assembly)
     } else {
         None
     }
 }
 
-/// Whether directory paths carry the streams of a part or of an assembly.
-pub(crate) fn has_alibre_evidence(paths: &[String]) -> bool {
-    document_kind(paths).is_some()
+/// Whether a directory carries the streams of a part or of an assembly.
+pub(crate) fn has_alibre_evidence(has: impl Fn(&str) -> bool) -> bool {
+    document_kind(has).is_some()
 }
 
 /// One parsed Alibre compound container.
@@ -99,12 +96,13 @@ pub(crate) struct AlibreContainer<'a> {
 impl<'a> AlibreContainer<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
         let snapshot = CompoundSnapshot::new(ctx, root)?;
-        let paths: Vec<String> = snapshot
-            .entries()
-            .iter()
-            .map(|entry| entry.path().to_owned())
-            .collect();
-        let Some(kind) = document_kind(&paths) else {
+        let has = |path: &str| {
+            snapshot
+                .entries()
+                .iter()
+                .any(|entry| entry.path().eq_ignore_ascii_case(path))
+        };
+        let Some(kind) = document_kind(has) else {
             return Err(CodecError::WrongFormat(
                 "not an Alibre document: the compound file lacks the SAB_DATA and STEP_DATA streams of a part and the CONSTITUENTS and STEP_DATA streams of an assembly"
                     .into(),
@@ -331,45 +329,45 @@ mod tests {
         assert!(!is_empty_form("PROP_DATA", &[0; 20]));
     }
 
-    fn paths(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
+    fn paths<'a>(names: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        |path| names.iter().any(|name| name.eq_ignore_ascii_case(path))
     }
 
     #[test]
     fn a_part_has_both_body_streams() {
-        assert!(has_alibre_evidence(&paths(&[
+        assert!(has_alibre_evidence(paths(&[
             "PROP_DATA",
             "SAB_DATA",
             "STEP_DATA"
         ])));
-        assert!(has_alibre_evidence(&paths(&["sab_data", "step_data"])));
+        assert!(has_alibre_evidence(paths(&["sab_data", "step_data"])));
     }
 
     #[test]
     fn an_assembly_has_the_component_stream_and_no_body_stream() {
-        assert!(has_alibre_evidence(&paths(&[
+        assert!(has_alibre_evidence(paths(&[
             "CONSTITUENTS",
             "PROP_DATA",
             "STEP_DATA"
         ])));
         assert_eq!(
-            super::document_kind(&paths(&["constituents", "step_data"])),
+            super::document_kind(paths(&["constituents", "step_data"])),
             Some(super::DocumentKind::Assembly)
         );
         assert_eq!(
-            super::document_kind(&paths(&["CONSTITUENTS", "SAB_DATA", "STEP_DATA"])),
+            super::document_kind(paths(&["CONSTITUENTS", "SAB_DATA", "STEP_DATA"])),
             Some(super::DocumentKind::Part)
         );
     }
 
     #[test]
     fn other_compound_files_are_not_claimed() {
-        assert!(!has_alibre_evidence(&paths(&["CONSTITUENTS", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(&paths(&["STEP_DATA", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(&paths(&[
+        assert!(!has_alibre_evidence(paths(&["CONSTITUENTS", "PROP_DATA"])));
+        assert!(!has_alibre_evidence(paths(&["STEP_DATA", "PROP_DATA"])));
+        assert!(!has_alibre_evidence(paths(&[
             "RSeStorage",
             "RSeStorage/RSeSegInfo"
         ])));
-        assert!(!has_alibre_evidence(&paths(&["SAB_DATA"])));
+        assert!(!has_alibre_evidence(paths(&["SAB_DATA"])));
     }
 }

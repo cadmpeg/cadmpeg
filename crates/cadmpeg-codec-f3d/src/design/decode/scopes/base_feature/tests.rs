@@ -284,7 +284,11 @@ fn timeline_object_names_its_scope_after_the_counted_references() {
     assert_eq!(owners.keys().copied().collect::<Vec<_>>(), [51]);
     let (construction, losses) =
         owned_body_runs(&bytes, &scope, owners[&51][0]).expect("owned two-body scope");
-    assert!(losses.is_empty());
+    // The object stores no removal key and no moved bodies.
+    assert_eq!(
+        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
+    );
     assert_eq!(construction.timeline_owner(), Some(50));
     assert_eq!(
         construction.body_entity_suffixes().collect::<Vec<_>>(),
@@ -660,7 +664,7 @@ fn a_timeline_object_registered_twice_is_one_owner() {
     assert_eq!(owners[&51].len(), 1);
     assert_eq!(
         owned_with_losses(&bytes, &scope, &owners[&51], &PasteNodes::default()).1,
-        []
+        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
     );
 }
 
@@ -781,7 +785,7 @@ fn a_paste_owned_scope_keeps_its_bodies_when_its_guid_pairs_do_not_read() {
         cut_tail.extend(owner_paired_header());
         assert_eq!(
             owned_construction(PASTE_OBJECT, &cut_tail, &trailer, &source_nodes()).1,
-            [],
+            [F3dLossCode::FeaturePasteSourcesUnresolved.kind()],
             "{trailer:?}"
         );
     }
@@ -1495,6 +1499,17 @@ fn a_paste_object_names_its_timeline_item() {
         (name.kind.value.as_str(), name.ordinal.value),
         ("CopyPasteBodies", 3)
     );
+    assert_eq!(name.label, None);
+    // A custom label follows the ordinal and a zero word.
+    let mut labeled = 3u32.to_le_bytes().to_vec();
+    labeled.extend([0; 4]);
+    crate::test_support::lp_utf16(&mut labeled, "Spare parts");
+    let construction = tail("CopyPasteBodies", u32::MAX, &labeled);
+    let label = construction
+        .owner_timeline_name()
+        .and_then(|name| name.label.as_ref())
+        .expect("a custom label");
+    assert_eq!(label.value, "Spare parts");
     // Another value in place of 0xffffffff names nothing.
     assert!(tail("CopyPasteBodies", 0, &3u32.to_le_bytes())
         .owner_timeline_name()
@@ -1638,5 +1653,34 @@ fn only_the_object_of_a_paste_that_keeps_its_sources_is_a_copy_paste() {
         let owners = timeline_body_owners(&bytes, &records, types.iter());
         assert_eq!(owners[&51][0].is_copy_paste(50), copies, "{key}");
         assert!(!owners[&51][0].is_copy_paste(51), "{key}");
+    }
+}
+
+/// The placement of the bodies stands between the owned-scope reference and
+/// the removal key of an object that moves them.
+#[test]
+fn an_object_that_moves_its_bodies_names_its_timeline_item() {
+    for (owner, kind) in [
+        (PASTE_OBJECT, "CutPasteBodies"),
+        (BODY_TO_COMPONENT_OBJECT, "Body->Comp"),
+    ] {
+        let mut owner_tail = vec![0, 0, 0, 0, 1, 0, 0, 0, 3];
+        owner_tail.extend(removal_key(24, SOURCE_A));
+        owner_tail.extend([0, 0, 0]);
+        owner_tail.extend(2u32.to_le_bytes());
+        for member in [80, 81] {
+            crate::test_support::push_marked_reference(&mut owner_tail, member);
+        }
+        owner_tail.extend(u32::MAX.to_le_bytes());
+        crate::test_support::lp_utf16(&mut owner_tail, kind);
+        owner_tail.extend(2u32.to_le_bytes());
+        owner_tail.extend(owner_paired_header());
+        let construction =
+            owned_construction(owner, &owner_tail, &two_source_pairs(), &source_nodes())
+                .0
+                .expect("owned two-body scope");
+        assert_eq!(construction.copy_source_suffixes().len(), 0);
+        let name = construction.owner_timeline_name().expect("timeline name");
+        assert_eq!((name.kind.value.as_str(), name.ordinal.value), (kind, 2));
     }
 }

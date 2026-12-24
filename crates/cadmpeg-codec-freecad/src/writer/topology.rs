@@ -336,20 +336,13 @@ impl Shapes<'_> {
                     wires,
                 ),
                 if reversed {
-                    opposite(face.sense)
+                    face.sense.reversed()
                 } else {
                     face.sense
                 },
             ));
         }
         Ok(self.add(id, "Sh\n".to_owned(), faces))
-    }
-}
-
-fn opposite(sense: Sense) -> Sense {
-    match sense {
-        Sense::Forward => Sense::Reversed,
-        Sense::Reversed => Sense::Forward,
     }
 }
 

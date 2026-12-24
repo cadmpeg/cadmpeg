@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+mod at_target;
 mod chain;
 
 use cadmpeg_ir::design::construction::{
@@ -280,6 +281,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
+    at_target::charge(stored, span.as_ref(), source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -1511,7 +1513,7 @@ pub(super) fn resolve_symmetric_measures(
                 if let Some(Span::Symmetric { measure, .. }) = &mut extrude.span {
                     *measure = Some(measured);
                     marks.push(super::exactness::Mark {
-                        feature: fid,
+                        owner: super::exactness::MarkOwner::Feature(fid),
                         field: "value.span.measure".to_owned(),
                         exactness: Exactness::Derived,
                     });

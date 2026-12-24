@@ -2240,7 +2240,6 @@ mod tests {
     fn a_face_from_a_reversed_source_carrier_reads_back_with_its_sense() {
         use crate::test_support::native_fixture::f3d_native_mut;
         use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-        use cadmpeg_ir::topology::Sense;
 
         let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
             &synthetic_geometry_smbh(),
@@ -2257,10 +2256,7 @@ mod tests {
                 .find(|metadata| metadata.face == face)
                 .expect("the face has its sidedness record");
             sidedness.carrier_flipped = true;
-            sidedness.native_sense = match sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            sidedness.native_sense = sense.reversed();
         }
         let mut output = Vec::new();
         write_new(

@@ -664,7 +664,7 @@ impl Node {
 
     /// Decode this graph-owned fixed analytic surface carrier.
     pub fn surface_geometry(&self) -> Option<cadmpeg_ir::geometry::SurfaceGeometry> {
-        self.surface_record()?.ok().map(|(geometry, _)| geometry)
+        self.surface_record()?.ok()
     }
 
     /// The support surface reference of this `OFFSET_SURF` record.
@@ -684,9 +684,8 @@ impl Node {
 
     fn surface_record(
         &self,
-    ) -> Option<
-        Result<(cadmpeg_ir::geometry::SurfaceGeometry, bool), crate::xt::carrier::SurfaceRefusal>,
-    > {
+    ) -> Option<Result<cadmpeg_ir::geometry::SurfaceGeometry, crate::xt::carrier::SurfaceRefusal>>
+    {
         matches!(
             self.kind,
             NodeKind::Plane
