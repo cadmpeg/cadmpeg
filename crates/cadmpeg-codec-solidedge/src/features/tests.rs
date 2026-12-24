@@ -1314,3 +1314,99 @@ fn classes_without_readable_suppression_state_charge_suppression_unread() {
         );
     }
 }
+
+#[test]
+fn expand_hole_groups_advances_built_count_past_inserted_holes() {
+    let classes = ["CLSID_JMGroup", "CLSID_JMPart"];
+    let mut group_body = vec![0_u8; 48];
+    group_body[32..36].copy_from_slice(&2_u32.to_le_bytes());
+    for word in [36, 40, 44] {
+        group_body[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    for (idx, name) in ["H0\0", "H1\0"].iter().enumerate() {
+        let len = u32::try_from(name.len()).unwrap();
+        group_body.extend_from_slice(&len.to_le_bytes());
+        group_body.extend_from_slice(name.as_bytes());
+        group_body.extend_from_slice(&1_u32.to_le_bytes());
+        if idx == 0 {
+            group_body.extend_from_slice(&1_u32.to_le_bytes());
+        }
+    }
+    group_body.push(3);
+    group_body.extend_from_slice(&2_u32.to_le_bytes());
+    group_body.push(0);
+    for hole_id in [20_u32, 21] {
+        group_body.extend_from_slice(&hole_id.to_le_bytes());
+        group_body.push(4);
+        group_body.push(0);
+    }
+    let fn_name = b"JMUserDefinedPatternFunction\0";
+    group_body.extend_from_slice(&u32::try_from(fn_name.len()).unwrap().to_le_bytes());
+    group_body.extend_from_slice(fn_name);
+    let hole_body = |prev: u32| {
+        let mut body = part_body("JMHoleFunction");
+        body.resize(body.len() + 44, 0);
+        let at = body.len() - 4;
+        body[at..at + 4].copy_from_slice(&prev.to_le_bytes());
+        body
+    };
+    let objects = [
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 15,
+            form: 0,
+            flags: 0,
+            body: group_body,
+        },
+        Object {
+            id: 20,
+            form: 1,
+            flags: 0,
+            body: hole_body(10),
+        },
+        Object {
+            id: 21,
+            form: 1,
+            flags: 0,
+            body: hole_body(20),
+        },
+        Object {
+            id: 30,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+    ];
+    let listed = vec![
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 15,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 30,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+    ];
+    with_cluster(&objects, &classes, |cluster, types| {
+        let (_, built_all, expanded_all) =
+            super::expand_hole_groups(cluster, types, 30, Some(3), listed.clone());
+        assert_eq!(built_all, Some(5));
+        assert_eq!(expanded_all.len(), 5);
+        let (_, built_mid, expanded_mid) =
+            super::expand_hole_groups(cluster, types, 30, Some(2), listed);
+        assert_eq!(built_mid, Some(4));
+        assert_eq!(expanded_mid.len(), 5);
+    });
+}

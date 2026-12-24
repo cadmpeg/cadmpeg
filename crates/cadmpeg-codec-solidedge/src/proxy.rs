@@ -9,8 +9,8 @@ use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{Base64Bytes, NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
-    Selection, Witness,
+    Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
+    Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{
@@ -521,6 +521,72 @@ fn record_name(proxy: &Object<'_>, index: i64) -> NativeName {
         codec: cadmpeg_ir::codec_id!("solidedge"),
         value: NativeNameValue::Integers(vec![i64::from(proxy.id), index]),
     }
+}
+
+/// The edge selection of a round or chamfer proxy. When every record reads
+/// without a 1-to-1 edge moniker and the header frames cleanly as
+/// `SEGetSmoothEdgeSeq` wrappers over `0x02 93 42 02` start-edge monikers,
+/// returns a G1 tangent-connected rule selection retaining all geometry
+/// witnesses in `resolved`.
+pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
+    let (picks, unread) = edge_picks(proxy);
+    if !picks.is_empty() && unread.is_empty() && picks.iter().all(|pick| pick.native.is_none()) {
+        let records: Vec<usize> = geometry_records(proxy.bytes).collect();
+        let stated = stated_records(proxy.bytes);
+        let raw_seeds = records
+            .first()
+            .and_then(|first| first.checked_sub(GEOMETRY_CLASS_BYTES))
+            .filter(|_| stated == Some(records.len()))
+            .and_then(|first_class_at| {
+                monikers::smooth_edge_seq_monikers(proxy.bytes, first_class_at, records.len())
+            });
+        if let Some(raw_seeds) = raw_seeds {
+            let mut seed_picks = Vec::with_capacity(raw_seeds.len());
+            for raw in raw_seeds {
+                let pick = native_pick(
+                    Some(NativeName {
+                        codec: cadmpeg_ir::codec_id!("solidedge"),
+                        value: NativeNameValue::Bytes(Base64Bytes(raw.to_vec())),
+                    }),
+                    None,
+                );
+                if !seed_picks.contains(&pick) {
+                    seed_picks.push(pick);
+                }
+            }
+            if let (Ok(seeds), Ok(resolved)) =
+                (Members::new(seed_picks), Members::new(picks.clone()))
+            {
+                return (
+                    Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Rule {
+                            terms: vec![RuleTerm {
+                                rule: SelectionRule::Explicit,
+                                seeds,
+                                propagation: Some(Propagation::Connected {
+                                    continuity: Some(Continuity::G1),
+                                    angle: None,
+                                    gap: None,
+                                }),
+                            }],
+                            excluded: Vec::new(),
+                            resolved: Some(resolved),
+                        },
+                        native: None,
+                    },
+                    true,
+                );
+            }
+        }
+    }
+    let complete = unread.is_empty();
+    let mut all = picks;
+    if !all.is_empty() {
+        let mut rest = unread;
+        all.append(&mut rest);
+    }
+    selection(all, complete)
 }
 
 /// The edges a proxy selects, and whether each of them reads. A selection is

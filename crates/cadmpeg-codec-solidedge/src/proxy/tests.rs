@@ -848,3 +848,105 @@ fn guid_ascii_round_trips_in_mixed_endian_order() {
     );
     assert!(super::monikers::parse_guid_ascii(b"not-a-guid").is_none());
 }
+
+#[test]
+fn dressup_edge_selection_emits_g1_rule_for_smooth_edge_seq_and_keeps_others_named() {
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::{Continuity, Picks, Propagation, SelectionRule};
+    let g0 = [0x77_u8; 16];
+    let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
+    let f0 = face_moniker(0x42, &[g0], &[(0, 5)]);
+    let geom_two = [
+        proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec(),
+        proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..].to_vec(),
+    ]
+    .concat();
+    let run = |node: Vec<u8>| {
+        let bytes = framed_edge_proxy(false, &node, 2, &geom_two);
+        let obj = crate::psm::Object {
+            id: 9,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        super::dressup_edge_selection::<cadmpeg_ir::design::selection::Unordered>(&obj)
+    };
+
+    let (rule_sel, ok) = run(wrap_selector(b"SEGetSmoothEdgeSeq\0", &m0));
+    assert!(ok);
+    let Picks::Rule {
+        terms,
+        excluded,
+        resolved,
+    } = rule_sel.picks
+    else {
+        panic!("expected rule selection for SEGetSmoothEdgeSeq");
+    };
+    assert!(excluded.is_empty());
+    assert_eq!(terms.len(), 1);
+    assert_eq!(terms[0].rule, SelectionRule::Explicit);
+    assert_eq!(
+        terms[0].propagation,
+        Some(Propagation::Connected {
+            continuity: Some(Continuity::G1),
+            angle: None,
+            gap: None,
+        })
+    );
+    assert_eq!(terms[0].seeds.as_slice().len(), 1);
+    assert_eq!(
+        terms[0].seeds.as_slice()[0].native.as_ref().unwrap().value,
+        NativeNameValue::Bytes(cadmpeg_ir::design::names::Base64Bytes(m0.clone()))
+    );
+    let witnesses = resolved.unwrap();
+    assert_eq!(witnesses.as_slice().len(), 2);
+    assert!(witnesses
+        .as_slice()
+        .iter()
+        .all(|pick| pick.native.is_none() && pick.witness.is_some()));
+
+    let one_edge = framed_edge_proxy(
+        false,
+        &wrap_selector(b"SEGetSmoothEdgeSeq\0", &m0),
+        1,
+        &proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..],
+    );
+    let first_class_at = super::geometry_at(&one_edge)
+        .unwrap()
+        .checked_sub(super::GEOMETRY_CLASS_BYTES)
+        .unwrap();
+    assert!(super::monikers::smooth_edge_seq_monikers(&one_edge, first_class_at, 1).is_none());
+
+    let mut bad_flags = wrap_selector(b"SEGetSmoothEdgeSeq\0", &m0);
+    let flag_pos = 4 + 4 + b"SEGetSmoothEdgeSeq\0".len();
+    bad_flags[flag_pos] = 0x00;
+
+    let mut e46 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    e46.extend(1_u32.to_le_bytes());
+    e46.extend(1_u32.to_le_bytes());
+    e46.extend(pair_list_bytes(&[(0, 3)]));
+    e46.extend(pair_list_bytes(&[(0, 4)]));
+    let mut mixed = vec![0x08, 0x93, 0x20, 0x00];
+    mixed.extend(wrap_list(&[
+        wrap_selector(b"SEGetSmoothEdgeSeq\0", &m0),
+        wrap_selector(b"SEGetSmoothEdgeSeq\0", &e46),
+    ]));
+
+    for node in [
+        wrap_selector(b"SEGetRoundableEdgeSeq\0", &m0),
+        wrap_selector(b"JMGetRoundableEdgesOfFace2\0", &f0),
+        bad_flags,
+        mixed,
+    ] {
+        let (sel, complete) = run(node);
+        assert!(complete);
+        let Picks::Named(members) = sel.picks else {
+            panic!("expected named selection to remain unchanged");
+        };
+        assert_eq!(members.as_slice().len(), 2);
+        assert!(members
+            .as_slice()
+            .iter()
+            .all(|pick| pick.native.is_none() && pick.witness.is_some()));
+    }
+}

@@ -8,9 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::{Container, Rollback};
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NameEntry, NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{
+    InstanceIndex, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::refs::{EntityRef, Member};
@@ -491,7 +493,81 @@ fn format_monikers(monikers: &BTreeSet<MonikerPair>) -> Option<NativeName> {
     ))
 }
 
-fn is_blend_operation(operation: &FeatureOperation) -> bool {
+/// How a non-timeline PSM carrier or copy object maps to the structured face
+/// name of faces carrying its identifier in `SolidEdge/MNKR_ATTR_CID`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProducerLink {
+    /// A carrier or unresolved-group copy whose faces belong to the emitted
+    /// group feature without a proven copy coordinate or seed face.
+    GroupFeature { group: FeatureId },
+    /// A copy part created by a mirror or smart pattern with a proven copy
+    /// index and seed name.
+    Instance {
+        group: FeatureId,
+        instance: InstanceIndex,
+        of: Box<TopoName>,
+    },
+}
+
+impl ProducerLink {
+    pub(crate) fn to_topo_name(&self, blend_features: &BTreeSet<FeatureId>) -> TopoName {
+        match self {
+            Self::GroupFeature { group } => {
+                face_topo_name(group.clone(), blend_features.contains(group))
+            }
+            Self::Instance {
+                group,
+                instance,
+                of,
+            } => TopoName::Instance {
+                feature: group.clone(),
+                instance: instance.clone(),
+                of: of.clone(),
+            },
+        }
+    }
+}
+
+/// Non-timeline carrier, copy, and face-set object links collected during
+/// `features::project`.
+#[derive(Debug, Default)]
+pub(crate) struct ProducerLinks {
+    by_cid: BTreeMap<u32, ProducerLink>,
+    conflicts: BTreeSet<u32>,
+    face_sets: BTreeSet<u32>,
+}
+
+impl ProducerLinks {
+    /// Record `link` for non-timeline object `cid`. A conflicting link from a
+    /// different group clears the entry instead of choosing arbitrarily.
+    pub(crate) fn insert(&mut self, cid: u32, link: ProducerLink) {
+        if self.conflicts.contains(&cid) {
+            return;
+        }
+        if let Some(existing) = self.by_cid.get(&cid) {
+            if existing != &link {
+                self.by_cid.remove(&cid);
+                self.conflicts.insert(cid);
+            }
+            return;
+        }
+        self.by_cid.insert(cid, link);
+    }
+
+    pub(crate) fn get(&self, cid: u32) -> Option<&ProducerLink> {
+        self.by_cid.get(&cid)
+    }
+
+    pub(crate) fn insert_face_set(&mut self, cid: u32) {
+        self.face_sets.insert(cid);
+    }
+
+    pub(crate) fn is_face_set(&self, cid: u32) -> bool {
+        self.face_sets.contains(&cid)
+    }
+}
+
+pub(crate) fn is_blend_operation(operation: &FeatureOperation) -> bool {
     matches!(
         operation,
         FeatureOperation::Fillet(_)
@@ -503,7 +579,7 @@ fn is_blend_operation(operation: &FeatureOperation) -> bool {
     )
 }
 
-fn face_topo_name(feature: FeatureId, is_blend: bool) -> TopoName {
+pub(crate) fn face_topo_name(feature: FeatureId, is_blend: bool) -> TopoName {
     if is_blend {
         TopoName::Blend {
             feature,
@@ -559,30 +635,35 @@ struct AmbiguityIndex {
     face_body: BTreeMap<FaceId, BodyId>,
 }
 
+fn build_face_body_map(ir: &CadIr) -> BTreeMap<FaceId, BodyId> {
+    let region_body: FastMap<&RegionId, &BodyId> = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|r| (&r.id, &r.body))
+        .collect();
+    let shell_body: FastMap<&ShellId, &BodyId> = ir
+        .geometry
+        .shells
+        .iter()
+        .filter_map(|s| Some((&s.id, *region_body.get(&s.region)?)))
+        .collect();
+    let mut face_body = BTreeMap::new();
+    for face in &ir.geometry.faces {
+        if let Some(&body) = shell_body.get(&face.shell) {
+            face_body.insert(face.id.clone(), body.clone());
+        }
+    }
+    face_body
+}
+
 impl AmbiguityIndex {
     fn build(ir: &CadIr, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
         let mut face_counts = BTreeMap::new();
         for name in face_topo.values() {
             *face_counts.entry(name.clone()).or_default() += 1;
         }
-        let region_body: FastMap<&RegionId, &BodyId> = ir
-            .geometry
-            .regions
-            .iter()
-            .map(|r| (&r.id, &r.body))
-            .collect();
-        let shell_body: FastMap<&ShellId, &BodyId> = ir
-            .geometry
-            .shells
-            .iter()
-            .filter_map(|s| Some((&s.id, *region_body.get(&s.region)?)))
-            .collect();
-        let mut face_body = BTreeMap::new();
-        for face in &ir.geometry.faces {
-            if let Some(&body) = shell_body.get(&face.shell) {
-                face_body.insert(face.id.clone(), body.clone());
-            }
-        }
+        let face_body = build_face_body_map(ir);
         let loop_face: FastMap<&LoopId, &FaceId> = ir
             .geometry
             .loops
@@ -792,10 +873,24 @@ fn resolve_face_pick(ctx: &ResolveCtx<'_>, pick: &mut Picked, feature_pos: usize
     }
 }
 
+fn pick_has_bytes(pick: &Picked) -> bool {
+    matches!(
+        &pick.native,
+        Some(NativeName {
+            value: NativeNameValue::Bytes(_),
+            ..
+        })
+    )
+}
+
 fn selection_has_bytes<O: MemberOrder>(selection: &Selection<O>) -> bool {
-    matches!(&selection.picks, Picks::Named(members) if members.as_slice().iter().any(|pick| {
-        matches!(&pick.native, Some(NativeName { value: NativeNameValue::Bytes(_), .. }))
-    }))
+    match &selection.picks {
+        Picks::Named(members) => members.as_slice().iter().any(pick_has_bytes),
+        Picks::Rule { terms, .. } => terms
+            .iter()
+            .any(|term| term.seeds.as_slice().iter().any(pick_has_bytes)),
+        Picks::Unread => false,
+    }
 }
 
 fn has_edge_byte_picks(features: &[cadmpeg_ir::design::feature::Feature]) -> bool {
@@ -813,16 +908,10 @@ fn has_edge_byte_picks(features: &[cadmpeg_ir::design::feature::Feature]) -> boo
         })
 }
 
-fn for_each_named_pick<O: MemberOrder>(
-    selection: &mut Selection<O>,
+fn update_members<O: MemberOrder>(
+    members: Members<Picked, O>,
     mut f: impl FnMut(&mut Picked, &mut PickCounts),
-) -> PickCounts {
-    if !selection_has_bytes(selection) {
-        return PickCounts::default();
-    }
-    let Picks::Named(members) = std::mem::replace(&mut selection.picks, Picks::Unread) else {
-        return PickCounts::default();
-    };
+) -> (Members<Picked, O>, PickCounts) {
     let original = members.into_vec();
     let mut updated = original.clone();
     let mut counts = PickCounts::default();
@@ -830,20 +919,130 @@ fn for_each_named_pick<O: MemberOrder>(
         f(pick, &mut counts);
     }
     if let Ok(rebuilt) = Members::new(updated) {
-        selection.picks = Picks::Named(rebuilt);
-        counts
+        (rebuilt, counts)
+    } else if let Ok(restored) = Members::new(original) {
+        (restored, PickCounts::default())
     } else {
-        if let Ok(restored) = Members::new(original) {
-            selection.picks = Picks::Named(restored);
-        }
-        PickCounts::default()
+        (Members::default(), PickCounts::default())
     }
+}
+
+fn for_each_named_pick<O: MemberOrder>(
+    selection: &mut Selection<O>,
+    mut f: impl FnMut(&mut Picked, &mut PickCounts),
+) -> PickCounts {
+    if !selection_has_bytes(selection) {
+        return PickCounts::default();
+    }
+    match std::mem::replace(&mut selection.picks, Picks::Unread) {
+        Picks::Named(members) => {
+            let (rebuilt, counts) = update_members(members, f);
+            selection.picks = Picks::Named(rebuilt);
+            counts
+        }
+        Picks::Rule {
+            mut terms,
+            excluded,
+            resolved,
+        } => {
+            let mut totals = PickCounts::default();
+            for term in &mut terms {
+                if term.seeds.as_slice().iter().any(pick_has_bytes) {
+                    let seeds = std::mem::take(&mut term.seeds);
+                    let (rebuilt, counts) = update_members(seeds, &mut f);
+                    term.seeds = rebuilt;
+                    totals.missing += counts.missing;
+                    totals.ambiguous += counts.ambiguous;
+                }
+            }
+            selection.picks = Picks::Rule {
+                terms,
+                excluded,
+                resolved,
+            };
+            totals
+        }
+        Picks::Unread => PickCounts::default(),
+    }
+}
+
+/// The sole `StoredOrigin::Base` owner of a body when the ordered timeline is
+/// built to its end and holds only one feature that can change a body.
+pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
+    let at_end = ir.design.containers.iter().any(|container| {
+        matches!(
+            container,
+            Container::Ordered {
+                rollback: Some(Rollback::End),
+                ..
+            }
+        )
+    });
+    if !at_end {
+        return None;
+    }
+    let mut changing = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| !feature.definition.operation.cannot_change_state());
+    let (Some(sole), None) = (changing.next(), changing.next()) else {
+        return None;
+    };
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        origin: StoredOrigin::Base {},
+        ..
+    } = &sole.definition.operation
+    else {
+        return None;
+    };
+    match bodies.as_slice() {
+        [body] => Some((body.clone(), sole.id.clone())),
+        _ => None,
+    }
+}
+
+/// Resolve one `SolidEdge/MNKR_ATTR_CID` value to its structured `TopoName`
+/// when every referenced feature lies in the ordered timeline before `cutoff`.
+fn producer_topo_name(
+    cid: u32,
+    links: &ProducerLinks,
+    feature_order: &BTreeMap<FeatureId, usize>,
+    blend_features: &BTreeSet<FeatureId>,
+    stored_owner: Option<&(BodyId, FeatureId)>,
+    face_body: Option<&BodyId>,
+    cutoff: usize,
+) -> Option<TopoName> {
+    let within_cutoff = |name: &TopoName| {
+        mentioned_features(name)
+            .into_iter()
+            .all(|fid| feature_order.get(fid).is_some_and(|&pos| pos < cutoff))
+    };
+    let fid = feature_id(cid);
+    if let Some(&pos) = feature_order.get(&fid) {
+        return (pos < cutoff).then(|| face_topo_name(fid.clone(), blend_features.contains(&fid)));
+    }
+    let name = match links.get(cid) {
+        Some(link) => link.to_topo_name(blend_features),
+        None if links.is_face_set(cid) => {
+            let (owned_body, owner_fid) = stored_owner?;
+            (face_body == Some(owned_body)).then(|| face_topo_name(owner_fid.clone(), false))?
+        }
+        None => return None,
+    };
+    within_cutoff(&name).then_some(name)
 }
 
 /// Populate `Design.names` from Parasolid moniker and producer attributes, and
 /// resolve round/chamfer edge picks and face picks to structured `TopoName`
 /// targets where their referenced faces survive and link to earlier features.
-pub(crate) fn project(names: &BodyNames, ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+pub(crate) fn project(
+    names: &BodyNames,
+    links: &ProducerLinks,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
     let (feature_order, rollback_cutoff) = timeline_positions(ir);
     let blend_features: BTreeSet<FeatureId> = ir
         .design
@@ -852,6 +1051,8 @@ pub(crate) fn project(names: &BodyNames, ir: &mut CadIr, losses: &mut Vec<LossNo
         .filter(|feature| is_blend_operation(&feature.definition.operation))
         .map(|feature| feature.id.clone())
         .collect();
+    let stored_owner = sole_stored_body_owner(ir);
+    let face_body = stored_owner.as_ref().map(|_| build_face_body_map(ir));
 
     let surviving_faces: BTreeSet<FaceId> = ir
         .geometry
@@ -887,12 +1088,15 @@ pub(crate) fn project(names: &BodyNames, ir: &mut CadIr, losses: &mut Vec<LossNo
             }
             let mut parts = BTreeSet::new();
             for &cid in &attrs.producers {
-                let fid = feature_id(cid);
-                let &pos = feature_order.get(&fid)?;
-                if pos >= cutoff {
-                    return None;
-                }
-                parts.insert(face_topo_name(fid.clone(), blend_features.contains(&fid)));
+                parts.insert(producer_topo_name(
+                    cid,
+                    links,
+                    &feature_order,
+                    &blend_features,
+                    stored_owner.as_ref(),
+                    face_body.as_ref().and_then(|map| map.get(face_id)),
+                    cutoff,
+                )?);
             }
             match parts.len() {
                 0 => None,

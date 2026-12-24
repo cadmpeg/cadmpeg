@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::names::{Base64Bytes, NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{
+    Base64Bytes, InstanceIndex, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
 };
@@ -14,12 +16,15 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::SolidOutput;
 use cadmpeg_ir::design::refs::{EntityRef, Member};
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, Continuity, Members, PickTarget, Picked, Picks, Propagation, RuleTerm, Selection,
+    SelectionRule,
+};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-use super::{project, read_partition, BodyNames};
+use super::{project, read_partition, BodyNames, ProducerLink, ProducerLinks};
 use crate::brep;
 use crate::features::feature_id;
 use crate::loss::SolidEdgeLossCode;
@@ -272,7 +277,7 @@ fn face_names_read_guid_table_monikers_and_producer_cids_for_single_and_merged_f
         Rollback::End,
     );
     let mut losses = Vec::new();
-    project(&names, &mut ir, &mut losses);
+    project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
     assert!(losses.is_empty());
 
     let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
@@ -320,7 +325,7 @@ fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() 
         )],
         Rollback::End,
     );
-    project(&names, &mut ir, &mut Vec::new());
+    project(&names, &ProducerLinks::default(), &mut ir, &mut Vec::new());
     let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
     assert!(entry.native.is_none());
     assert!(entry.name.is_some());
@@ -338,13 +343,23 @@ fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() 
         )],
         Rollback::End,
     );
-    project(&emb_names, &mut emb_ir, &mut Vec::new());
+    project(
+        &emb_names,
+        &ProducerLinks::default(),
+        &mut emb_ir,
+        &mut Vec::new(),
+    );
     let emb_entry = &emb_ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
     assert!(emb_entry.native.is_some());
     assert!(emb_entry.name.is_none());
 
     let mut emb_losses = Vec::new();
-    project(&emb_names, &mut emb_ir, &mut emb_losses);
+    project(
+        &emb_names,
+        &ProducerLinks::default(),
+        &mut emb_ir,
+        &mut emb_losses,
+    );
     assert_eq!(emb_losses.len(), 1);
     assert_eq!(
         emb_losses[0].code,
@@ -367,7 +382,7 @@ fn rolled_back_producer_omits_structured_name() {
         ],
         Rollback::Before(Member::Feature(feature_id(102))),
     );
-    project(&names, &mut ir, &mut Vec::new());
+    project(&names, &ProducerLinks::default(), &mut ir, &mut Vec::new());
     let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
     assert!(entry.native.is_some());
     assert!(entry.name.is_none());
@@ -444,7 +459,7 @@ fn bounded_edge_picks_handle_two_one_zero_and_later_faces() {
     });
     ir.design.features = features;
     let mut losses = Vec::new();
-    project(&names, &mut ir, &mut losses);
+    project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
 
     let pick_of = |fid: u32| -> &Picked {
         let f = ir
@@ -578,7 +593,7 @@ fn face_picks_resolve_extrude_limit_and_ignore_removed_shell_face_loss() {
         Rollback::End,
     );
     let mut losses = Vec::new();
-    project(&names, &mut ir, &mut losses);
+    project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
     assert!(losses.is_empty());
 
     let FeatureOperation::Extrude(ext) = &ir.design.features[1].definition.operation else {
@@ -603,4 +618,431 @@ fn face_picks_resolve_extrude_limit_and_ignore_removed_shell_face_loss() {
             index: None,
         })
     );
+}
+
+#[test]
+fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces() {
+    let g0 = "11223344-5566-7788-99aa-bbccddeeff00";
+    let mut names = BodyNames::default();
+    for (stream, cids) in [
+        (0_u32, &[501_u32][..]),
+        (1, &[502]),
+        (2, &[503]),
+        (3, &[101, 504]),
+        (4, &[505]),
+    ] {
+        let raw = partition_with_face_attrs(g0, None, (0, stream + 1), cids);
+        let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+        names.extend(read_partition(&records, stream, true));
+    }
+    let mut links = ProducerLinks::default();
+    // Fast pattern / body pattern carrier -> Generated(group).
+    links.insert(
+        501,
+        ProducerLink::GroupFeature {
+            group: feature_id(201),
+        },
+    );
+    // Smart pattern copy -> Instance(group, [2], Generated(seed)).
+    let seed_name = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: feature_id(101),
+        role: None,
+        generator: None,
+        index: None,
+    };
+    let copy1 = TopoName::Instance {
+        feature: feature_id(202),
+        instance: InstanceIndex(vec![2]),
+        of: Box::new(seed_name.clone()),
+    };
+    links.insert(
+        502,
+        ProducerLink::Instance {
+            group: feature_id(202),
+            instance: InstanceIndex(vec![2]),
+            of: Box::new(seed_name.clone()),
+        },
+    );
+    // Mirror of earlier smart pattern copy -> nested Instance.
+    links.insert(
+        503,
+        ProducerLink::Instance {
+            group: feature_id(203),
+            instance: InstanceIndex(vec![1]),
+            of: Box::new(copy1.clone()),
+        },
+    );
+    // Mirror copy merged with timeline feature 101.
+    links.insert(
+        504,
+        ProducerLink::Instance {
+            group: feature_id(203),
+            instance: InstanceIndex(vec![1]),
+            of: Box::new(seed_name.clone()),
+        },
+    );
+    // 505 has no known group link and stays unlinked.
+
+    let mut ir = bare_ir(
+        &[4],
+        vec![
+            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            feature(201, FeatureOperation::unresolved(OperationFamily::Pattern)),
+            feature(202, FeatureOperation::unresolved(OperationFamily::Pattern)),
+            feature(203, FeatureOperation::unresolved(OperationFamily::Pattern)),
+        ],
+        Rollback::End,
+    );
+    ir.geometry.faces.clear();
+    for stream in 0..5_u32 {
+        ir.geometry.faces.push(Face {
+            id: brep::face_id(stream, 4),
+            shell: brep::shell_id(stream, 3),
+            surface: brep::surface_id(stream, 5),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    let mut losses = Vec::new();
+    project(&names, &links, &mut ir, &mut losses);
+
+    let name_of = |stream: u32| -> Option<TopoName> {
+        ir.design
+            .names
+            .entries()
+            .get(&EntityRef::Face(brep::face_id(stream, 4)))
+            .and_then(|entry| entry.name.clone())
+    };
+    assert_eq!(
+        name_of(0),
+        Some(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: feature_id(201),
+            role: None,
+            generator: None,
+            index: None,
+        })
+    );
+    assert_eq!(name_of(1), Some(copy1.clone()));
+    assert_eq!(
+        name_of(2),
+        Some(TopoName::Instance {
+            feature: feature_id(203),
+            instance: InstanceIndex(vec![1]),
+            of: Box::new(copy1),
+        })
+    );
+    assert_eq!(
+        name_of(3),
+        Some(TopoName::Merged {
+            feature: None,
+            from: BTreeSet::from([
+                seed_name.clone(),
+                TopoName::Instance {
+                    feature: feature_id(203),
+                    instance: InstanceIndex(vec![1]),
+                    of: Box::new(seed_name),
+                },
+            ]),
+        })
+    );
+    assert_eq!(name_of(4), None);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        SolidEdgeLossCode::FaceProducerUnlinked.note("").code
+    );
+    assert!(losses[0].message.starts_with("1 surviving face(s)"));
+
+    // Rolling back before 202 blocks nested copy 503 because its ancestor lies at/after cutoff.
+    let mut rolled = ir.clone();
+    if let Container::Ordered { rollback, .. } = &mut rolled.design.containers[0] {
+        *rollback = Some(Rollback::Before(Member::Feature(feature_id(202))));
+    }
+    rolled.design.names = cadmpeg_ir::design::names::NameTable::default();
+    project(&names, &links, &mut rolled, &mut Vec::new());
+    assert!(rolled
+        .design
+        .names
+        .entries()
+        .get(&EntityRef::Face(brep::face_id(2, 4)))
+        .is_none_or(|entry| entry.name.is_none()));
+}
+
+#[test]
+fn producer_links_clear_conflicting_group_claims() {
+    let mut links = ProducerLinks::default();
+    links.insert(
+        700,
+        ProducerLink::GroupFeature {
+            group: feature_id(10),
+        },
+    );
+    assert!(links.get(700).is_some());
+    links.insert(
+        700,
+        ProducerLink::GroupFeature {
+            group: feature_id(20),
+        },
+    );
+    assert!(links.get(700).is_none());
+    links.insert(
+        700,
+        ProducerLink::GroupFeature {
+            group: feature_id(10),
+        },
+    );
+    assert!(links.get(700).is_none());
+}
+
+#[test]
+fn rule_seed_edge_monikers_resolve_to_bounded_names_and_keep_resolved_witnesses() {
+    let g0 = "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed";
+    let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
+    let mut names = BodyNames::default();
+    for (stream, face_idx, cid) in [(0_u32, 1_u32, 101_u32), (1_u32, 2_u32, 102_u32)] {
+        let raw = partition_with_face_attrs(g0, None, (0, face_idx), &[cid]);
+        let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+        names.extend(read_partition(&records, stream, true));
+    }
+    let witness_pick = Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: None,
+        domain: None,
+        witness: Some(cadmpeg_ir::design::selection::Witness {
+            point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                1.0, 2.0, 3.0,
+            )),
+            direction: None,
+            endpoints: None,
+            frame: None,
+            curves: Vec::new(),
+            surface: None,
+            body: None,
+        }),
+        resolved: None,
+        resolution: None,
+    };
+    let fillet = feature(
+        201,
+        FeatureOperation::Fillet(Box::new(Fillet {
+            sets: vec![FilletSet::Edges {
+                edges: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Rule {
+                        terms: vec![RuleTerm {
+                            rule: SelectionRule::Explicit,
+                            seeds: Members::new(vec![native_bytes_pick(edge_moniker_bytes(
+                                guid,
+                                (0, 1),
+                                (0, 2),
+                            ))])
+                            .unwrap(),
+                            propagation: Some(Propagation::Connected {
+                                continuity: Some(Continuity::G1),
+                                angle: None,
+                                gap: None,
+                            }),
+                        }],
+                        excluded: Vec::new(),
+                        resolved: Some(Members::new(vec![witness_pick.clone()]).unwrap()),
+                    },
+                    native: None,
+                },
+                section: FilletSection {
+                    size: Some(FilletSize::Radius(
+                        cadmpeg_ir::design::dimension::Dimension::Literal(
+                            cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+                        ),
+                    )),
+                    profile: None,
+                    weight: None,
+                },
+                spine: None,
+                hold: [None, None],
+            }],
+            controls: BlendControls::default(),
+            native_options: std::collections::BTreeMap::default(),
+            source_settings: std::collections::BTreeMap::default(),
+        })),
+    );
+    let mut ir = bare_ir(
+        &[4],
+        vec![
+            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            feature(102, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            fillet,
+        ],
+        Rollback::End,
+    );
+    ir.geometry.faces.clear();
+    for stream in [0_u32, 1_u32] {
+        ir.geometry.faces.push(Face {
+            id: brep::face_id(stream, 4),
+            shell: brep::shell_id(0, 3),
+            surface: brep::surface_id(0, 5),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    let mut losses = Vec::new();
+    project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
+    let FeatureOperation::Fillet(f) = &ir.design.features[2].definition.operation else {
+        panic!("expected fillet");
+    };
+    let FilletSet::Edges { edges, .. } = &f.sets[0] else {
+        panic!("expected edges");
+    };
+    let Picks::Rule {
+        terms, resolved, ..
+    } = &edges.picks
+    else {
+        panic!("expected rule picks");
+    };
+    assert_eq!(
+        terms[0].seeds.as_slice()[0].target,
+        PickTarget::Entity(TopoName::Bounded {
+            faces: BTreeSet::from([
+                TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(101),
+                    role: None,
+                    generator: None,
+                    index: None,
+                },
+                TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(102),
+                    role: None,
+                    generator: None,
+                    index: None,
+                },
+            ]),
+            ends: BTreeSet::new(),
+            index: None,
+        })
+    );
+    assert_eq!(resolved.as_ref().unwrap().as_slice(), &[witness_pick]);
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn sole_stored_body_links_face_set_cids_and_keeps_other_cids_unlinked() {
+    use cadmpeg_ir::design::feature::StoredOrigin;
+    use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
+
+    let g0 = "33445566-7788-99aa-bbcc-ddeeff001122";
+    let mut names = BodyNames::default();
+    for (stream, cids) in [(0_u32, &[5001_u32][..]), (1, &[5001, 6001]), (2, &[5001])] {
+        let raw = partition_with_face_attrs(g0, None, (0, stream + 1), cids);
+        let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+        names.extend(read_partition(&records, stream, true));
+    }
+    let mut links = ProducerLinks::default();
+    links.insert_face_set(5001);
+
+    let body0 = BodyId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "body"),
+        0,
+    );
+    let body1 = BodyId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "body"),
+        1,
+    );
+    let stored_feat = feature(
+        101,
+        FeatureOperation::Stored {
+            bodies: Some(vec![body0.clone()]),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+        },
+    );
+    let mut ir = bare_ir(&[4], vec![stored_feat], Rollback::End);
+    ir.geometry.bodies.push(Body {
+        id: body0.clone(),
+        kind: BodyKind::Solid,
+        name: None,
+        color: None,
+        transform: None,
+        visible: None,
+        unstated: None,
+    });
+    ir.geometry.bodies.push(Body {
+        id: body1.clone(),
+        kind: BodyKind::Solid,
+        name: None,
+        color: None,
+        transform: None,
+        visible: None,
+        unstated: None,
+    });
+    ir.geometry.regions.push(Region::new(
+        brep::region_id(0, 1),
+        body0,
+        vec![brep::shell_id(0, 3)],
+    ));
+    ir.geometry.regions.push(Region::new(
+        brep::region_id(2, 1),
+        body1,
+        vec![brep::shell_id(2, 3)],
+    ));
+    ir.geometry.shells.push(Shell {
+        id: brep::shell_id(0, 3),
+        region: brep::region_id(0, 1),
+        members: Vec::new(),
+        unstated: None,
+    });
+    ir.geometry.shells.push(Shell {
+        id: brep::shell_id(2, 3),
+        region: brep::region_id(2, 1),
+        members: Vec::new(),
+        unstated: None,
+    });
+    ir.geometry.faces.clear();
+    for (stream, shell_stream) in [(0_u32, 0_u32), (1, 0), (2, 2)] {
+        ir.geometry.faces.push(Face {
+            id: brep::face_id(stream, 4),
+            shell: brep::shell_id(shell_stream, 3),
+            surface: brep::surface_id(stream, 5),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    let mut losses = Vec::new();
+    project(&names, &links, &mut ir, &mut losses);
+    let name_of = |stream: u32| {
+        ir.design
+            .names
+            .entries()
+            .get(&EntityRef::Face(brep::face_id(stream, 4)))
+            .and_then(|entry| entry.name.clone())
+    };
+    assert_eq!(
+        name_of(0),
+        Some(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: feature_id(101),
+            role: None,
+            generator: None,
+            index: None,
+        })
+    );
+    assert_eq!(name_of(1), None);
+    assert_eq!(name_of(2), None);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.starts_with("2 surviving face(s)"));
 }
