@@ -539,8 +539,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
     /// Complete analytic carriers from legacy visible surface prototypes.
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
-    /// The pcurve `v` sign of each face of `legacy_carriers`.
-    pub(crate) legacy_pcurve_v_signs: crate::legacy_geometry::LegacyPcurveVSigns,
+    /// The pcurve parameter sign of each face of `legacy_carriers`.
+    pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
 
 impl SurfaceScan {
@@ -3593,7 +3593,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_prototype_records: nonvisible_surface_prototype_records,
             prototype_field_refusals: prototype_refusals.take_records(),
             nonvisible_prototype_field_refusals: nonvisible_prototype_refusals.take_records(),
-            legacy_pcurve_v_signs: crate::legacy_geometry::LegacyPcurveVSigns::new(
+            legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns::new(
                 &legacy_geometry.carriers,
             ),
             legacy_carriers: legacy_geometry.carriers,

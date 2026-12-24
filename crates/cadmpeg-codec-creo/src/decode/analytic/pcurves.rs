@@ -286,7 +286,7 @@ pub(in crate::decode) fn canonicalized_pcurve_endpoints(
     std::array::from_fn(|side| {
         faces[side].map_or(endpoint_sets[side], |face| {
             scan.surfaces
-                .legacy_pcurve_v_signs
+                .legacy_chart_signs
                 .canonicalize(face.get(), endpoint_sets[side])
         })
     })
@@ -1366,7 +1366,15 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        let endpoint_tolerance = EPS_STORED_SAMPLE;
+        // Only the binary layouts round a stored sample.
+        let endpoint_tolerance = if matches!(
+            scan.framing.layout,
+            crate::container::Layout::LegacyAscii(_)
+        ) {
+            EPS_CURVE_SAMPLE
+        } else {
+            EPS_STORED_SAMPLE
+        };
         process_paths(
             pcurve.curve_id,
             faces,

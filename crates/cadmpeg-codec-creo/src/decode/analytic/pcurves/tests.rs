@@ -852,6 +852,41 @@ fn non_angular_two_chart_mapping_and_evidence_accept_stored_sample_rounding() {
 }
 
 #[test]
+fn legacy_sampled_path_needs_exact_endpoint_agreement_for_evidence() {
+    let evidence_with_offset = |offset: f64| {
+        let (mut scan, mut ir) = one_plane_pcurve_fixture();
+        scan.framing.layout = crate::test_support::legacy_layout();
+        scan.curves.pcurves.clear();
+        ir.geometry.surfaces.push(xy_plane_surface(11));
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 9,
+                faces: [10, 11],
+                samples: vec![
+                    [[1.0, 2.0], [1.0, 2.0 + offset]],
+                    [[2.0, 3.5], [2.0, 3.5]],
+                    [[3.0, 4.0], [3.0, 4.0]],
+                ],
+                offset: 0,
+            });
+        crate::decode::with_service_context(|ctx| {
+            pcurve_edge_endpoint_evidence_with_carriers(
+                ctx,
+                &scan,
+                &ir,
+                &BTreeMap::new(),
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            )
+        })
+        .expect("resolve legacy endpoint evidence")
+        .0
+    };
+    assert!(evidence_with_offset(1.0e-9).contains_key(&9));
+    assert!(evidence_with_offset(5.0e-6).is_empty());
+}
+
+#[test]
 fn vertex_domain_agreement_uses_stored_sample_precision() {
     let constraints = vec![
         ([1, 2], [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),

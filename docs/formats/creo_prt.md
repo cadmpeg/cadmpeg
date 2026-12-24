@@ -216,8 +216,9 @@ orthonormal frame. Its unique scalar `half_angle` is finite, nonzero, and has
 absolute value in `(0, pi/2)`. A positive angle selects column two as the axis;
 a negative angle selects its negation. The carrier is circular with zero apex
 radius, unit radial ratio, and the absolute half-angle. For a negative angle,
-the source `v` parameter is negated when it is mapped into that positive-angle
-frame; the source `u` parameter is unchanged. A missing, repeated,
+the reference direction does not change, so the transverse direction reverses
+with the axis. The source `u` and `v` parameters are therefore both negated when
+they are mapped into that positive-angle frame. A missing, repeated,
 incomplete, non-finite, zero, out-of-range, or conflicting field leaves the
 bounded row and prototype native.
 
@@ -3258,7 +3259,10 @@ first row is endpoint A and the last row is endpoint B:
 
 Intermediate rows are samples between the endpoints. The path binds to the
 same `F0`/`F1` faces as the topology row. In the chart of a cone whose stored
-half angle is negative, each `v` changes sign with the endpoint `v`. A complete legacy curve namespace
+half angle is negative, each sample changes the sign of `u` and `v` in the same
+way as an endpoint. The array stores complete double-precision values. A path
+whose endpoints do not agree in the two charts within `1e-7` of their coordinate
+scale gives no endpoint witness. A complete legacy curve namespace
 uses the same half-edge successor, vertex-orbit, face-loop, and carrier
 admission rules as the binary `crv_array` namespace.
 
