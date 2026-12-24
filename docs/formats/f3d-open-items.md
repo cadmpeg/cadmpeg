@@ -2540,6 +2540,27 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The F3Z reader reads each followed source member as a definition that no occurrence places, and links the stored feature of a derive scope to it and removes the source omission from `feature.design-operand-omitted` for it. A frame omission remains until its frame is resolved. A derive scope whose feature does not project as a stored feature stays native and keeps the loss. The decoder projects the derived base scopes that name one owner as one feature at the owner's timeline position when the owner is a timeline item that no scope occupies and no other feature claims, no scope of the group holds its own timeline position, the scopes' history states chain, and no derived base scope without an owner reference continues or precedes the chain. The feature lists the group's record indices in its `derived_base_scopes` source property. Of several source-pair scopes of one owner, the one scope whose result body only the history holds takes the owner's timeline position, with the states of the other scopes, and `feature.design-operand-omitted` names the bodies of the other components. A one-body source-pair scope that takes its owner's timeline position projects as a Base Feature over the body that its history states make, current or consumed, and reports `feature.design-operand-omitted` for the source and the frame. Its local frame and mirror plane remain unresolved. Unresolved derived base operations remain native or retain a stored result snapshot with `feature.design-operand-omitted`. Component context bindings identify the result owners of such scopes. The source-body and source-frame joins require the derivation references independently of those owner bindings.
 
+### DR-4764. Layout of versions `0`, `1`, and `2` of the `ExternalDerived` record
+
+**Question.** Which stored versions select the layout of an `ExternalDerived` record of type version `0`, `1`, or `2`, and are the layouts those that Note states? Which version selects the form of a source element? What do the zero bytes before the asset GUID, the slot after the document name, and the Boolean bytes encode?
+
+**Known.** `f3d.md` §1.5 "A derive operation is stored as one `ExternalDerived` record" gives version `4`. `f3d.md` §3.1 "**References.**" gives the plain, the inline-typed, and the cross-document reference.
+
+**Need.** Published designs with records of version `0`, `1`, and `2`, and the source document of each at the stored version: a derive of bodies and a derive of components for each version. A design whose segment type table states version `3` of the operation base type `A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB` and one that states version `4`, both with version `1` records, show what selects the slot after the document name.
+
+**Conflict.** None.
+
+**Note.** The decoder does not read a record of these versions, and the operation states no source document. The layout below is an assumption.
+
+- The indexed header and eight zero bytes come first. In version `2` the byte `1`, the u32 result count, and the result run of version `4` follow. In versions `0` and `1` one zero byte follows and the frame stores no result run.
+- A Boolean byte follows, with a zero u32 when it is one. Then zero bytes follow: none in version `0`, four in version `1`, and eight in version `2`. Then the frame stores the LP-UTF16 asset GUID, the source element of the root component, and the LP-UTF16 document name, once.
+- A local reference has the inline-typed form in version `0` and the plain form in versions `1` and `2`.
+- A source element is a cross-document reference with a link name, or the typed reference element of version `4` and a zero byte. The bytes after the cross-document flag tell the two forms apart.
+- Where the operation base type has version `4`, one zero byte follows the document name. Version `3` stores no byte there.
+- A Boolean byte follows: one for a derive of bodies and zero for a derive of components. A u32 count of component scopes, a local reference to each, a zero u32, a local reference, and three zero bytes follow. Where the operation base type has version `4`, a Boolean byte is next. A zero u32 follows.
+- A u32 count of entries follows. An entry is a scope slot, a u32 count of source elements, the elements, and a local reference. For a derive of bodies, the slot is a local reference to a derived base scope. For a derive of components, the slot is a zero byte.
+- Four lists follow, each with a u32 count. An item is a source element and a local reference. Then the frame stores a zero u32, u32 `3`, an LP-UTF16 GUID, seven zero bytes, four bytes `FF`, and the LP-UTF16 kind `ExternalDerived`.
+
 ### DR-552. Sphere frame assumptions and unresolved placement references
 
 **Question.** Which typed prefix applies when its leading padding byte is absent, how do unresolved local-frame markers and placement flags change a sphere centre, and which support frame applies when its reference is unresolved?
