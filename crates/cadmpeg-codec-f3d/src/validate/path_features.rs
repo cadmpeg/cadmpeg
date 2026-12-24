@@ -264,10 +264,11 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                         )
                 });
                 (closed_groups_hold || unclosed_groups_complete)
-                    && sweep_flag_holds(scope, *operation_offset, values, *solid_flag)
-                    && sweep_orientation_holds(
+                    && sweep_flag_holds(scope, *operation_offset, *solid_flag)
+                    && sweep_controls_hold(
                         *operation_offset,
                         values.len(),
+                        *solid_flag,
                         *orientation,
                         profile_scaling.is_some(),
                     )
@@ -457,47 +458,50 @@ fn loft_conditions_hold(
 }
 
 /// Whether the solid flag of a Sweep construction is absent, or a byte of the
-/// body of a six-lane compact or standard scope 11 bytes after its operation.
+/// body of a compact or standard scope.
 fn sweep_flag_holds(
     scope: &records::feature::scope::DesignParameterScope,
     operation_offset: u64,
-    values: &[cadmpeg_ir::scalar::FiniteReal],
     solid_flag: Option<records::feature::path_features::DesignStoredFlag>,
 ) -> bool {
     use crate::layout::{compact_sweep_prologue as compact, standard_sweep_prologue as standard};
     solid_flag.is_none_or(|flag| {
-        let form = operation_offset
+        operation_offset
             .checked_sub(scope.byte_offset())
-            .and_then(|offset| usize::try_from(offset).ok());
-        values.len() == 6
-            && form
-                .is_some_and(|offset| offset == compact::OPERATION || offset == standard::OPERATION)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .is_some_and(|offset| offset == compact::OPERATION || offset == standard::OPERATION)
             && flag.offset < scope.reference_count_offset()
-            && u64::try_from(crate::layout::six_lane_sweep_controls::SOLID_FLAG)
-                .ok()
-                .and_then(|delta| operation_offset.checked_add(delta))
-                == Some(flag.offset)
     })
 }
 
-/// Whether the orientation of a Sweep construction with `lanes` scalar lanes
-/// stands where the scope body stores it, and a profile scaling belongs to a
-/// six-lane Sweep with a guide rail.
-fn sweep_orientation_holds(
+/// Whether one body form of a Sweep scope with `lanes` scalar lanes stores both
+/// the solid flag and the orientation of the construction at their offsets, and
+/// a profile scaling belongs to a six-lane Sweep with a guide rail.
+fn sweep_controls_hold(
     operation_offset: u64,
     lanes: usize,
+    solid_flag: Option<records::feature::path_features::DesignStoredFlag>,
     orientation: Option<records::feature::path_features::DesignSweepOrientation>,
     is_scaled: bool,
 ) -> bool {
-    let placed = orientation.is_none_or(|orientation| {
-        orientation
-            .kind()
-            .and_then(|kind| kind.offset_from_operation(lanes))
-            .and_then(|delta| operation_offset.checked_add(u64::try_from(delta).ok()?))
-            == Some(orientation.offset)
-    });
-    let follows_rail = orientation
-        .and_then(records::feature::path_features::DesignSweepOrientation::kind)
-        .is_none_or(records::feature::path_features::DesignSweepOrientationKind::follows_rail);
+    use records::feature::path_features::{
+        DesignSweepBodyForm, DesignSweepOrientation, DesignSweepOrientationKind,
+    };
+    let stands = |delta: Option<usize>, offset: u64| {
+        delta.and_then(|delta| operation_offset.checked_add(u64::try_from(delta).ok()?))
+            == Some(offset)
+    };
+    let kind = orientation.and_then(DesignSweepOrientation::kind);
+    let placed = (solid_flag.is_none() && orientation.is_none())
+        || DesignSweepBodyForm::of_lanes(lanes).iter().any(|form| {
+            solid_flag.is_none_or(|flag| stands(form.solid_flag(), flag.offset))
+                && orientation.is_none_or(|orientation| {
+                    stands(
+                        kind.and_then(|kind| form.orientation(kind)),
+                        orientation.offset,
+                    )
+                })
+        });
+    let follows_rail = kind.is_none_or(DesignSweepOrientationKind::follows_rail);
     placed && (!is_scaled || (lanes == 6 && follows_rail))
 }
