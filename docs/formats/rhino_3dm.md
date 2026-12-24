@@ -3854,7 +3854,9 @@ identity by walking each directed loop ring and by joining both uses of an
 edge, with `reversed-3D` selecting which trim endpoint corresponds to each
 edge endpoint. It then averages the incident C3 endpoints for the vertex
 position. The decoder applies this same endpoint-equivalence rule. An edge
-with no trim uses its C3 endpoints as independent vertex positions.
+with no trim uses its C3 endpoints as independent vertex positions. Such an
+endpoint shares a vertex only with another endpoint of these edges at the same
+position. It never joins a vertex of a trim.
 
 The face, loop, and trim bounds are cached source boxes. The source reader
 fills missing trim and loop boxes from the C2 curves after topology loading;
