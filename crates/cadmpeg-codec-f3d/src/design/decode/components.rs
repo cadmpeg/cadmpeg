@@ -1737,7 +1737,7 @@ pub(crate) fn unbound_naming_spaces_loss(
     count: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note(format!(
-        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced."
+        "{count} registered Design component(s) have no context-UUID binding in this document; their naming spaces were dropped and occurrences naming them stay unplaced. In a Design stream with one bound component that has no product definition of its own, the root definition is assumed to stand for that component."
     )))
 }
 
