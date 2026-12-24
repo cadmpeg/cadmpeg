@@ -125,9 +125,12 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
         ir.model.tessellations[0].of.body().cloned(),
         Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
     );
+    // The rulings through the major axis are at 45 degrees, so a gap of 0.1
+    // across the axis is `0.1 * cos(45 degrees)` along the normal.
+    let deflection = 0.1 * std::f64::consts::FRAC_1_SQRT_2;
     assert!(ir.model.tessellations[0]
         .chordal_deflection()
-        .is_some_and(|deflection| deflection.get() > 0.09 && deflection.get() < 0.11));
+        .is_some_and(|measured| (measured.get() - deflection).abs() <= 1e-9));
 }
 
 #[test]

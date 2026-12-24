@@ -10,6 +10,10 @@ use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::units::FinitePoint3;
 
+/// The share of the radius of a cone up to which the radius of a section is
+/// rounding of the slope, so that the section is the apex.
+const EPS_APEX: f64 = 2.0 * f64::EPSILON;
+
 impl SolvedSurfaceGeometry {
     /// The distance from `point` to a plane, a cylinder, a cone, a sphere or a
     /// torus, also where a rigid motion places it.
@@ -134,7 +138,10 @@ impl RevolvedForm {
     fn meridian_foot(&self, height: f64, across: f64) -> MeridianFoot {
         match self.profile {
             RevolvedProfile::Ruled { radius, slope, .. } => {
-                let section = slope.mul_add(height, radius);
+                let section = match slope.mul_add(height, radius) {
+                    section if section.abs() <= EPS_APEX * radius.abs() => 0.0,
+                    section => section,
+                };
                 let outward = if section < 0.0 { -slope } else { slope };
                 let gap = across - section.abs();
                 let step = gap / slope.mul_add(slope, 1.0);
