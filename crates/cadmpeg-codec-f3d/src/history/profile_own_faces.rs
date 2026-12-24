@@ -4,10 +4,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::extrude_target::{share_plane, transitions_between};
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
@@ -19,6 +20,7 @@ use crate::design::face_resolve::{
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use crate::loss::F3dLossCode;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 
@@ -29,12 +31,17 @@ pub(crate) struct Inputs<'a> {
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
+    /// The groups whose transition states a face set, though they stay native.
+    pub(crate) contradicted: &'a HashSet<String>,
+    pub(crate) linear_tolerance: f64,
+    pub(crate) angular_tolerance: f64,
 }
 
 /// Give each member without a face, of an Extrude profile group that every
 /// other rule leaves native, the planar face that the first prefix operand of
 /// its recipe names. A group whose members then each have a face of their own
-/// is the profile, and `losses` drops the notes that keep it native.
+/// is the profile. `losses` then drops the notes that keep it native, and
+/// restates the one of a transition that states another face set.
 pub(crate) fn bind(
     ctx: &DecodeContext<'_>,
     extrusions: &mut [Extrusion<'_>],
@@ -67,16 +74,31 @@ pub(crate) fn bind(
             continue;
         };
         let histories = histories_of_scope(&scope.id, input.scope_histories, input.histories);
-        let Some(topology) = unique_history_state_pair(histories, state_id, previous_state_id)
-            .and_then(|(history, _, previous)| history.topology(previous))
+        let Some((history, current, previous)) =
+            unique_history_state_pair(histories, state_id, previous_state_id)
         else {
             continue;
         };
-        name_faces(&members, input, &topology);
+        let Some(topology) = history.topology(previous) else {
+            continue;
+        };
+        let changed = transitions_between(input.histories, history, current, previous)
+            .unwrap_or_default()
+            .iter()
+            .map(|transition| &transition.topology.faces)
+            .flat_map(|faces| faces.deleted.iter().chain(&faces.updated).copied())
+            .collect();
+        if !name_faces(&members, input, &topology, &changed, losses) {
+            continue;
+        }
         let Some(faces) = member_faces(&members, input.operands) else {
             continue;
         };
         let group = root.id.clone();
+        let stays_native = format!("Extrude profile group {group} stays native:");
+        let takes_faces = format!(
+            "Extrude profile group {group} takes the faces {faces:?} that the recipes of its members name:"
+        );
         let Ok(selected) =
             PlanarProfileRef::historical_faces(previous_state_id, faces, vec![group.clone()])
         else {
@@ -84,15 +106,29 @@ pub(crate) fn bind(
         };
         extrusion.profile = ProfileRef::Planar(selected);
         extrusion.inferred = true;
-        let stays_native = format!("Extrude profile group {group} stays native:");
-        losses.retain(|loss| !loss.message.starts_with(&stays_native));
+        if input.contradicted.contains(&group) {
+            for loss in &mut *losses {
+                loss.message = loss.message.replacen(&stays_native, &takes_faces, 1);
+            }
+        } else {
+            losses.retain(|loss| !loss.message.contains(&stays_native));
+        }
     }
     Ok(())
 }
 
-/// Select the named face of each of `members` that has none. A face that
-/// another member has or names selects nothing.
-fn name_faces(members: &[usize], input: &mut Inputs<'_>, topology: &AsmHistoricalTopology) {
+/// Select the named face of each of `members` that has none, after an operation
+/// that deletes and updates the faces `changed`. Whether a member takes one: a
+/// face that another member has or names selects nothing, and faces of several
+/// planes select none.
+fn name_faces(
+    members: &[usize],
+    input: &mut Inputs<'_>,
+    topology: &AsmHistoricalTopology,
+    changed: &HashSet<i64>,
+    losses: &mut Vec<LossNote>,
+) -> bool {
+    let mut faces = Vec::<i64>::new();
     let mut named = Vec::new();
     let mut held = HashMap::<i64, usize>::new();
     let mut recipes = None;
@@ -101,6 +137,7 @@ fn name_faces(members: &[usize], input: &mut Inputs<'_>, topology: &AsmHistorica
         let Some(operand) = input.operands.get(*index) else {
             continue;
         };
+        faces.extend(&operand.resolved_face_slots);
         for face in &operand.resolved_face_slots {
             *held.entry(*face).or_default() += 1;
         }
@@ -113,9 +150,17 @@ fn name_faces(members: &[usize], input: &mut Inputs<'_>, topology: &AsmHistorica
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let own = recipes
             .get_or_insert_with(|| FaceRecipeIndex::new(topology))
-            .resolve_own_name(operand, topology, &work);
-        let Ok(Some(face)) = own else {
-            continue;
+            .resolve_changed_own_name(operand, topology, changed, &work);
+        let face = match own {
+            Ok(Some(face)) => face,
+            Ok(None) => continue,
+            Err(BudgetExhausted) => {
+                losses.push(F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that its first prefix operand names; its source recipe is retained.",
+                    operand.id
+                )));
+                continue;
+            }
         };
         // A profile face is planar and borders the faces of each prefix operand.
         if super::selection::unique_face_plane(topology, face).is_some()
@@ -126,10 +171,13 @@ fn name_faces(members: &[usize], input: &mut Inputs<'_>, topology: &AsmHistorica
             named.push((*index, face));
         }
     }
+    named.retain(|(_, face)| held.get(face) == Some(&1));
+    faces.extend(named.iter().map(|(_, face)| *face));
+    let tolerances = (input.linear_tolerance, input.angular_tolerance);
+    if named.is_empty() || !share_plane(&faces, topology, tolerances) {
+        return false;
+    }
     for (index, face) in named {
-        if held.get(&face) != Some(&1) {
-            continue;
-        }
         if let Some(operand) = input.operands.get_mut(index) {
             operand.resolved_face_slots = vec![face];
             input.own_names.push(OwnNameFace {
@@ -138,6 +186,7 @@ fn name_faces(members: &[usize], input: &mut Inputs<'_>, topology: &AsmHistorica
             });
         }
     }
+    true
 }
 
 /// The one face of each of `members`, where no two have the same one.

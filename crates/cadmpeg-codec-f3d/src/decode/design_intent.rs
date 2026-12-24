@@ -64,7 +64,7 @@ use crate::records::{
         historical_context::AsmFaceBoundary,
     },
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Everything phase 2 reads.
 pub(super) struct DesignInputs<'a> {
@@ -1670,6 +1670,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_parameter_scopes,
         &timeline_scopes,
     )?;
+    let mut contradicted = HashSet::new();
     let mut face_profile_losses =
         crate::design::profile_select::face_profile_sets::bind_extrude_face_profile_sets(
             &mut extrusions,
@@ -1681,6 +1682,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 linear_tolerance: geometry.tolerances.linear.get(),
                 ctx,
             },
+            &mut contradicted,
         )?;
     crate::history::profile_own_faces::bind(
         ctx,
@@ -1691,6 +1693,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             own_names: &mut own_names,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
+            contradicted: &contradicted,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
         },
         &mut face_profile_losses,
     )?;

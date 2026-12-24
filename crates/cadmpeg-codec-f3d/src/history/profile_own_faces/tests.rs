@@ -4,22 +4,23 @@ use super::{bind, Inputs};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::face_operand_history::OwnNameFace;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
-    AsmHistory,
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane,
+    AsmHistoricalTopology, AsmHistory,
 };
+use crate::ids::brep_face_id;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{
-    bounded_face_member, changed_boundary_operand, delta_state, operand_group_wire,
-    referencing_history_scope, tetrahedron_topology,
+    bounded_face_member, changed_boundary_operand, delta_state, face_name_tag, operand_group_wire,
+    referencing_history_scope, tetrahedron_topology, two_tetrahedra_topology,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const GROUP: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#100";
 
@@ -47,8 +48,40 @@ fn member(record: u32, ordinal: u32) -> DesignFaceOperand {
     member
 }
 
-/// The states 1 and 2, where state 1 holds `preceding`.
-fn history(preceding: AsmHistoricalTopology) -> AsmHistory {
+/// An operation between two topologies.
+struct Case {
+    preceding: AsmHistoricalTopology,
+    current: AsmHistoricalTopology,
+    /// The faces of both topologies whose records the operation replaces.
+    updated: Vec<i64>,
+    /// Whether the transition states another face set.
+    contradicted: bool,
+}
+
+impl Case {
+    /// The operation that deletes each face of `preceding`.
+    fn of(preceding: AsmHistoricalTopology) -> Self {
+        Self {
+            preceding,
+            current: AsmHistoricalTopology::default(),
+            updated: Vec::new(),
+            contradicted: false,
+        }
+    }
+
+    /// The operation that deletes `deleted` of the faces of `preceding`.
+    fn deleting(preceding: AsmHistoricalTopology, deleted: &[i64]) -> Self {
+        let mut current = preceding.clone();
+        current.faces.retain(|face| !deleted.contains(face));
+        Self {
+            current,
+            ..Self::of(preceding)
+        }
+    }
+}
+
+/// The states 1 and 2 before and after the operation of `case`.
+fn history(case: Case) -> AsmHistory {
     let state = |state_id: i64, topology, next_ref| {
         let state = AsmDeltaState {
             next_ref,
@@ -58,7 +91,15 @@ fn history(preceding: AsmHistoricalTopology) -> AsmHistory {
                 state_id,
             )
         };
-        (state, Some(topology), Vec::new())
+        let versions = case
+            .updated
+            .iter()
+            .map(|&entity_ref| AsmEntityVersion {
+                entity_ref,
+                record_ref: state_id,
+            })
+            .collect::<Vec<_>>();
+        (state, Some(topology), versions)
     };
     crate::test_support::history::history(
         "f3d:history".into(),
@@ -66,25 +107,32 @@ fn history(preceding: AsmHistoricalTopology) -> AsmHistory {
         None,
         false,
         vec![
-            state(1, preceding, None),
-            state(2, AsmHistoricalTopology::default(), Some(1)),
+            state(1, case.preceding, None),
+            state(2, case.current, Some(1)),
         ],
     )
 }
 
+/// `topology` with each face of `faces` on the plane at its height.
+fn on_planes(mut topology: AsmHistoricalTopology, faces: &[(i64, f64)]) -> AsmHistoricalTopology {
+    for &(face, height) in faces {
+        let surface = face + 800;
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: face,
+            carrier: surface,
+        });
+        topology.surface_planes.push(AsmHistoricalPlane {
+            surface,
+            origin: Point3::new(0.0, 0.0, height),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+        });
+    }
+    topology
+}
+
 /// The tetrahedron with face 100 on a plane.
 fn planar() -> AsmHistoricalTopology {
-    let mut topology = tetrahedron_topology();
-    topology.face_surfaces.push(AsmHistoricalCarrierBinding {
-        entity: 100,
-        carrier: 900,
-    });
-    topology.surface_planes.push(AsmHistoricalPlane {
-        surface: 900,
-        origin: Point3::new(0.0, 0.0, 0.0),
-        normal: Vector3::new(0.0, 0.0, 1.0),
-    });
-    topology
+    on_planes(tetrahedron_topology(), &[(100, 0.0)])
 }
 
 struct Bound {
@@ -92,12 +140,12 @@ struct Bound {
     inferred: bool,
     faces: Vec<Vec<i64>>,
     named: Vec<OwnNameFace>,
-    losses: usize,
+    losses: Vec<LossNote>,
 }
 
-/// The profile of an Extrude of the group of `operands` after `preceding`,
-/// beside a note that keeps the group native and one of another group.
-fn bound(preceding: AsmHistoricalTopology, mut operands: Vec<DesignFaceOperand>) -> Bound {
+/// The profile of an Extrude of the group of `operands` with the operation of
+/// `case`, beside a note that keeps the group native and one of another group.
+fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
     let records = operands
         .iter()
         .map(DesignFaceOperand::record_index)
@@ -112,7 +160,12 @@ fn bound(preceding: AsmHistoricalTopology, mut operands: Vec<DesignFaceOperand>)
         1,
         references,
     );
-    let history = history(preceding);
+    let contradicted = case
+        .contradicted
+        .then(|| GROUP.to_owned())
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let history = history(case);
     let mut extrusion = new_body(
         &scope,
         ProfileRef::Planar(PlanarProfileRef::Native(GROUP.into())),
@@ -134,6 +187,9 @@ fn bound(preceding: AsmHistoricalTopology, mut operands: Vec<DesignFaceOperand>)
                 own_names: &mut named,
                 histories: std::slice::from_ref(&history),
                 scope_histories: &HashMap::new(),
+                contradicted: &contradicted,
+                linear_tolerance: 1e-6,
+                angular_tolerance: 1e-9,
             },
             &mut losses,
         )
@@ -147,7 +203,7 @@ fn bound(preceding: AsmHistoricalTopology, mut operands: Vec<DesignFaceOperand>)
             .map(|operand| operand.resolved_face_slots)
             .collect(),
         named,
-        losses: losses.len(),
+        losses,
     }
 }
 
@@ -160,7 +216,7 @@ fn is_native(bound: &Bound) -> bool {
 
 #[test]
 fn a_profile_member_takes_the_face_that_its_recipe_names() {
-    let bound = bound(planar(), vec![member(110, 0)]);
+    let bound = bound(Case::of(planar()), vec![member(110, 0)]);
     assert_eq!(
         bound.profile,
         ProfileRef::Planar(
@@ -173,27 +229,124 @@ fn a_profile_member_takes_the_face_that_its_recipe_names() {
         panic!("one named face")
     };
     assert_eq!(own.face, 100);
-    assert_eq!(bound.losses, 1, "the group no longer stays native");
+    assert_eq!(bound.losses.len(), 1, "the group no longer stays native");
 }
 
 #[test]
 fn a_group_with_a_member_without_a_named_face_stays_native() {
     let mut unnamed = member(111, 1);
     unnamed.recipe_references[0].candidate_faces.clear();
-    let bound = bound(planar(), vec![member(110, 0), unnamed]);
+    let bound = bound(Case::of(planar()), vec![member(110, 0), unnamed]);
     assert!(is_native(&bound));
     assert_eq!(bound.faces, [vec![100], Vec::new()]);
-    assert_eq!(bound.losses, 2);
+    assert_eq!(bound.losses.len(), 2);
 }
 
 #[test]
 fn a_face_that_two_members_name_or_that_has_no_plane_is_not_selected() {
-    let twice = bound(planar(), vec![member(110, 0), member(111, 1)]);
+    let twice = bound(Case::of(planar()), vec![member(110, 0), member(111, 1)]);
     assert!(is_native(&twice));
     assert_eq!(twice.faces, [Vec::<i64>::new(), Vec::new()]);
 
-    let curved = bound(tetrahedron_topology(), vec![member(110, 0)]);
+    let curved = bound(Case::of(tetrahedron_topology()), vec![member(110, 0)]);
     assert!(is_native(&curved));
     assert_eq!(curved.faces, [Vec::<i64>::new()]);
     assert!(curved.named.is_empty());
+}
+
+#[test]
+fn of_the_pieces_of_a_split_face_the_one_that_the_operation_changes_is_selected() {
+    // Faces 100, 101 and 103 repeat the stored name; face 100 binds more nodes.
+    let pieces = [100, 101, 103];
+    let mut topology = on_planes(tetrahedron_topology(), &pieces.map(|face| (face, 0.0)));
+    topology.persistent_subentity_tags = pieces
+        .map(|face| face_name_tag(face, "face0", &[0]))
+        .to_vec()
+        .into();
+    let mut operand = member(110, 0);
+    operand.recipe_references[0].candidate_faces = pieces.map(brep_face_id).to_vec();
+    let selected = |deleted: &[i64], updated: &[i64]| {
+        let mut case = Case::deleting(topology.clone(), deleted);
+        case.updated = updated.to_vec();
+        let bound = bound(case, vec![operand.clone()]);
+        assert_eq!(is_native(&bound), bound.faces[0].is_empty());
+        bound.faces[0].clone()
+    };
+    assert_eq!(selected(&[101], &[]), [101]);
+    assert_eq!(selected(&[], &[101]), [101]);
+    assert_eq!(selected(&[100, 101], &[]), [100]);
+    assert_eq!(selected(&[], &[]), [100], "the operation keeps each piece");
+    assert_eq!(selected(&[102], &[]), [100], "face 102 has another name");
+    assert!(selected(&[101], &[103]).is_empty());
+}
+
+#[test]
+fn a_changed_face_without_the_complete_name_does_not_replace_the_named_face() {
+    let mut topology = on_planes(tetrahedron_topology(), &[(100, 0.0), (101, 0.0)]);
+    let mut operand = member(110, 0);
+    operand.recipe_references[0].candidate_faces = vec![brep_face_id(100), brep_face_id(101)];
+    let selected = |topology: &AsmHistoricalTopology| {
+        let case = Case::deleting(topology.clone(), &[101]);
+        bound(case, vec![operand.clone()]).faces[0].clone()
+    };
+    assert_eq!(selected(&topology), [100]);
+    topology.persistent_subentity_tags = vec![face_name_tag(100, "face0", &[0])].into();
+    assert_eq!(selected(&topology), [100]);
+}
+
+#[test]
+fn a_named_face_apart_from_the_faces_of_another_prefix_operand_is_not_selected() {
+    let selected = |neighbor: i64| {
+        let mut operand = member(110, 0);
+        operand.recipe_references[1].candidate_faces = vec![brep_face_id(neighbor)];
+        let topology = on_planes(two_tetrahedra_topology(), &[(100, 0.0)]);
+        bound(Case::of(topology), vec![operand])
+    };
+    assert_eq!(selected(101).faces, [[100]]);
+    let apart = selected(105);
+    assert!(is_native(&apart));
+    assert_eq!(apart.faces, [Vec::<i64>::new()]);
+    assert!(apart.named.is_empty());
+}
+
+#[test]
+fn the_faces_of_a_group_lie_on_one_plane() {
+    let bound_at = |height: f64| {
+        let mut second = member(111, 1);
+        second.recipe_references[0].candidate_faces = vec![brep_face_id(101)];
+        second.recipe_references[1].candidate_faces = vec![brep_face_id(100)];
+        let topology = on_planes(tetrahedron_topology(), &[(100, 0.0), (101, height)]);
+        bound(Case::of(topology), vec![member(110, 0), second])
+    };
+    let level = bound_at(0.0);
+    assert!(!is_native(&level));
+    assert_eq!(level.faces, [[100], [101]]);
+
+    let stepped = bound_at(1.0);
+    assert!(is_native(&stepped));
+    assert_eq!(stepped.faces, [Vec::<i64>::new(), Vec::new()]);
+    assert!(stepped.named.is_empty());
+    assert_eq!(stepped.losses.len(), 2);
+}
+
+#[test]
+fn a_transition_that_states_another_face_set_keeps_its_note() {
+    let bound = bound(
+        Case {
+            contradicted: true,
+            ..Case::of(planar())
+        },
+        vec![member(110, 0)],
+    );
+    assert!(!is_native(&bound));
+    let [own, other] = bound.losses.as_slice() else {
+        panic!("two notes: {:?}", bound.losses)
+    };
+    assert_eq!(
+        own.message,
+        format!(
+            "Extrude profile group {GROUP} takes the faces [100] that the recipes of its members name: a cap cannot be read."
+        )
+    );
+    assert!(other.message.contains("another stays native:"));
 }
