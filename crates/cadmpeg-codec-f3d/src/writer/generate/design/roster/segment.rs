@@ -6,7 +6,9 @@
 use cadmpeg_core::CodecError;
 
 use super::super::frames::DesignRecords;
+use crate::metastream::RecordIndexEntry;
 use crate::records::references::DesignClassTag;
+use crate::writer::generate::metastream::{GeneratedMetaStream, SegmentHeader};
 use crate::writer::generate::presentation::{dynamic_class_tag, GeneratedDesignRegistry, TypeRow};
 
 /// The three segments of a Base Feature design.
@@ -196,53 +198,38 @@ impl Segment<'_> {
         ])
     }
 
-    /// The header with the generation words `1234, 8, 36, 708837440` and the
-    /// zero asset GUID, the type table, the named-entity list, the primary
-    /// and secondary indexes, the next-entity-ID counter, and an empty
-    /// version-context list and property block.
     fn metastream(&self) -> Result<Vec<u8>, CodecError> {
-        let mut out = DesignRecords::default();
-        out.lp_ascii(self.kind.name())?
-            .u32(self.kind.id())
-            .lp_utf16("00000000-0000-0000-0000-000000000000")?;
-        for word in [1234, 8, 36, 708_837_440] {
-            out.u32(word);
+        GeneratedMetaStream {
+            header: SegmentHeader {
+                name: self.kind.name(),
+                id: self.kind.id(),
+                generation: [8, 36, 708_837_440],
+                type_name: self.kind.name(),
+                type_code: self.kind.code(),
+            },
+            types: &self.table.registry.types,
+            named: &self.named,
+            primary: &index(&self.records.primaries)?,
+            secondary: &index(&self.records.secondaries)?,
+            next_entity: self.next_entity,
         }
-        out.lp_ascii(self.kind.name())?
-            .lp_ascii("Fusion")?
-            .u32(self.kind.code())
-            .u32(0)
-            .u32(count(self.table.registry.types.len())?);
-        for row in &self.table.registry.types {
-            out.lp_ascii(row.type_guid.as_str())?
-                .lp_ascii(row.base_type_guid.as_ref().map_or("", |guid| guid.as_str()))?
-                .u32(row.version)
-                .lp_ascii(&row.module)?
-                .u32(count(row.entity_ids.len())?);
-            for id in &row.entity_ids {
-                out.u64(*id);
-            }
-        }
-        out.u32(count(self.named.len())?);
-        for id in &self.named {
-            out.u64(u64::from(*id));
-        }
-        for index in [&self.records.primaries, &self.records.secondaries] {
-            let mut entries = index.clone();
-            entries.sort_by_key(|&(_, offset)| offset);
-            out.u32(count(entries.len())?);
-            for (id, offset) in entries {
-                out.u64(u64::from(id))
-                    .u64(u64::try_from(offset).map_err(|_| {
-                        CodecError::NotImplemented("Design record offset exceeds u64".into())
-                    })?);
-            }
-        }
-        out.u64(self.next_entity).u32(0).u32(0);
-        Ok(out.bytes)
+        .encode()
     }
 }
 
-fn count(length: usize) -> Result<u32, CodecError> {
-    u32::try_from(length).map_err(|_| CodecError::NotImplemented("Design run exceeds u32".into()))
+/// The index entries of `records` in ascending offset order.
+fn index(records: &[(u32, usize)]) -> Result<Vec<RecordIndexEntry>, CodecError> {
+    let mut entries = records
+        .iter()
+        .map(|&(id, offset)| {
+            Ok(RecordIndexEntry {
+                entity_id: u64::from(id),
+                bulk_offset: u64::try_from(offset).map_err(|_| {
+                    CodecError::NotImplemented("Design record offset exceeds u64".into())
+                })?,
+            })
+        })
+        .collect::<Result<Vec<_>, CodecError>>()?;
+    entries.sort_by_key(|entry| entry.bulk_offset);
+    Ok(entries)
 }

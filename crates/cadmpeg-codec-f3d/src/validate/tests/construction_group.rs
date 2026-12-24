@@ -43,6 +43,7 @@ fn draft_edge_groups_require_an_explicit_parting_tool_or_fixed_edge_reference() 
                 flags: Some(DesignDraftFlags {
                     parting: Some(DesignDraftParting {
                         form: 3,
+                        moving_direction: None,
                         mode: 1,
                         prefix_scalars: [cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap(); 2],
                         boundary_flag: false,

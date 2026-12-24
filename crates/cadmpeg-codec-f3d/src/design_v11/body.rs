@@ -37,7 +37,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
-use super::exactness::{self, Mark};
+use super::exactness::{self, Mark, MarkOwner};
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
@@ -583,7 +583,7 @@ pub(super) fn project(
             let marked = source.marks.iter();
             let marked = marked.map(|(field, exactness)| ((*field).to_owned(), *exactness));
             let mark = |(field, exactness)| Mark {
-                feature: feature.id.clone(),
+                owner: MarkOwner::Feature(feature.id.clone()),
                 field,
                 exactness,
             };
@@ -651,6 +651,22 @@ pub(super) fn project(
                         tessellation.operands.len()
                     )));
                 }
+            } else if let Some(positions) = &scope.captured_positions {
+                let stated = super::captured_positions::state(ctx, scope, positions);
+                if stated.options.is_none() || losses.len() == charged {
+                    losses.push(
+                        F3dLossCode::FeatureNativeValueOmitted
+                            .note(format!("feature {}: {}.", feature.id, stated.omitted)),
+                    );
+                }
+                if let FeatureOperation::Native { native_options, .. }
+                | FeatureOperation::Unresolved { native_options, .. } =
+                    &mut feature.definition.operation
+                {
+                    for (key, option) in stated.options.into_iter().flatten() {
+                        native_options.entry(key).or_insert(option);
+                    }
+                }
             } else if losses.len() == charged && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
@@ -660,27 +676,8 @@ pub(super) fn project(
             }
             continue;
         };
-        let solid = match &mut operation {
-            FeatureOperation::Extrude(extrude) => {
-                Some((&mut extrude.output, &mut extrude.source_settings))
-            }
-            FeatureOperation::Revolve(revolve) => {
-                Some((&mut revolve.output, &mut revolve.source_settings))
-            }
-            FeatureOperation::Sweep(sweep) => Some((&mut sweep.output, &mut sweep.source_settings)),
-            FeatureOperation::HelicalSweep(sweep) => {
-                Some((&mut sweep.output, &mut sweep.source_settings))
-            }
-            FeatureOperation::Loft(loft) => Some((&mut loft.output, &mut loft.source_settings)),
-            FeatureOperation::Primitive(primitive) => {
-                Some((&mut primitive.output, &mut primitive.source_settings))
-            }
-            _ => None,
-        };
-        if let Some((output, settings)) =
-            solid.filter(|_| scope.input_states.iter().any(|state| state.empty))
-        {
-            first_solid(output, settings);
+        if scope.input_states.iter().any(|state| state.empty) {
+            first_solid(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -696,17 +693,25 @@ pub(super) fn project(
 }
 
 /// A join of a solid with the empty state makes a new body.
-fn first_solid(output: &mut SolidOutput, settings: &mut NativeOptions) {
-    if output.body == Some(BodyForm::Solid)
-        && matches!(
-            output.boolean,
-            Some(Boolean::Apply {
-                op: BooleanOp::Join,
-                ..
-            })
-        )
-    {
-        output.boolean = Some(Boolean::NewBody);
+fn first_solid(operation: &mut FeatureOperation) {
+    let Some(SolidOutput {
+        body: Some(BodyForm::Solid),
+        boolean: Some(boolean),
+    }) = operation.solid_output_mut()
+    else {
+        return;
+    };
+    if !matches!(
+        boolean,
+        Boolean::Apply {
+            op: BooleanOp::Join,
+            ..
+        }
+    ) {
+        return;
+    }
+    *boolean = Boolean::NewBody;
+    if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
             NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
@@ -988,6 +993,15 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
     selection
 }
 
+/// The corner law of a stored corner type.
+pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
+    if rounded {
+        OffsetJoin::Round
+    } else {
+        OffsetJoin::Sharp
+    }
+}
+
 /// The result of a solid operation that stores `operation`.
 pub(super) fn output(
     operation: DesignExtrudeOperation,
@@ -1093,11 +1107,12 @@ fn split(
 
 /// The tool that `group` selects: the plane of its one datum or principal
 /// entity, else its members. The stored choice to extend the tool does not
-/// change a split by a plane, so there it is a source setting.
+/// change a split by a plane, so there it is a source setting. `projected`
+/// states that the members are Sketch curves whose projection the split states.
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
-    sketch_normal: bool,
+    projected: bool,
     source_settings: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> SplitTool {
@@ -1112,7 +1127,7 @@ fn split_tool(
         }
         return plane;
     }
-    if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !sketch_normal) {
+    if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !projected) {
         source.assume(
             F3dLossCode::FeatureSplitToolFaceUnresolved,
             format_args!("tool group {}: {reason}", group.record_index),
@@ -1164,6 +1179,7 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
         matches!(
             target,
             PickTarget::SketchEntity(_)
+                | PickTarget::SpatialSketchEntity(_)
                 | PickTarget::Native {
                     within: Some(NativeOwner::Sketch(_)),
                 }
@@ -1236,7 +1252,9 @@ pub(crate) fn restate_split_tool_faces(
     });
 }
 
-/// The projection of a tool group whose members all select Sketch curves (DR-1075).
+/// The projection of a tool group whose members all select curves of planar
+/// Sketches: a split cuts with the surface that a curve sweeps along its Sketch
+/// normal. For a split of bodies this is an assumption (DR-1075).
 fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
     use cadmpeg_ir::design::selection::PickTarget;
     (!picks.is_empty()
@@ -1244,6 +1262,22 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
             .iter()
             .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_))))
     .then(|| SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal)))
+}
+
+/// The projection of the curves `picks` of spatial Sketches along the one normal
+/// of the stored planes of these Sketches. A split of faces is assumed to cut
+/// with this sweep (DR-4065G).
+fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
+    let mut normals = picks.iter().map(|pick| read.spatial_curve_normal(pick));
+    let normal = normals.next()??;
+    normals.all(|other| other == Some(normal)).then(|| {
+        SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
+            kinds::Direction,
+        >::new(
+            Vec::new(),
+            Some(normal),
+        ))))
+    })
 }
 
 /// A split of bodies stores its tool group before its target group.
@@ -1297,6 +1331,7 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     use crate::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethod, DesignSplitFaceOperation,
     };
+    use cadmpeg_ir::design::selection::PickTarget;
     let groups = source.read.groups(source.scope);
     let at_start = groups
         .iter()
@@ -1361,13 +1396,28 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             Construction::<kinds::Direction>::new(inputs, resolved),
         ))))
     };
+    let picks = tool.map_or_else(Vec::new, |tool| source.read.members(source.scope, tool));
+    let curves = picks.iter().all(|pick| {
+        matches!(
+            pick.target,
+            PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_)
+        )
+    });
     let (extend, method) = match source.scope.split_face_operation().map_or(
         DesignSplitFaceMethod::Unresolved,
         DesignSplitFaceOperation::method,
     ) {
         DesignSplitFaceMethod::Unresolved => (None, None),
         DesignSplitFaceMethod::SurfaceIntersection { extend } => {
-            (Some(extend), Some(SplitMethod::Intersect))
+            let method = sketch_split_method(&picks).or_else(|| {
+                let method = spatial_split_method(&picks, source.read)?;
+                source.assume(
+                    F3dLossCode::FeatureSplitSketchNormalAssumed,
+                    "the surface intersection cuts with the surface that each curve of a spatial Sketch sweeps along the normal of the stored Sketch plane (DR-4065G)",
+                );
+                Some(method)
+            });
+            (Some(extend), Some(method.unwrap_or(SplitMethod::Intersect)))
         }
         DesignSplitFaceMethod::ClosestPoint => (
             None,
@@ -1380,9 +1430,18 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     if method.is_none() {
         source.unstated("the split method");
     }
+    if let Some(SplitMethod::Project(direction)) = &method {
+        if matches!(direction.as_ref(), ProjectionDirection::Along(along) if along.resolved.is_none())
+        {
+            source.unstated("the vector of the split direction");
+        }
+    }
     let mut source_settings = NativeOptions::new();
     let tools = match tool {
-        Some(tool) => split_tool(tool, extend, false, &mut source_settings, source),
+        Some(tool) => {
+            let projected = curves && matches!(method, Some(SplitMethod::Project(_)));
+            split_tool(tool, extend, projected, &mut source_settings, source)
+        }
         None => SplitTool::Geometry {
             tools: source.unread("the splitting tool"),
             extend: None,
@@ -1631,13 +1690,7 @@ fn shell(
         removed,
         thickness: Some(thickness),
         faces: Vec::new(),
-        join: slots.map(|slots| {
-            if slots.rounded_corners {
-                OffsetJoin::Round
-            } else {
-                OffsetJoin::Sharp
-            }
-        }),
+        join: slots.map(|slots| offset_join(slots.rounded_corners)),
         face_meeting: None,
         native_options,
         source_settings: NativeOptions::new(),
