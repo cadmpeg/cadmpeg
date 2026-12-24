@@ -482,6 +482,14 @@ Built through the Fusion API in Fusion `2706.1.17` on an `80 × 80 × 5 mm` plat
 | `circular_axis_sketch_arc.f3d` | `2` over `180°` about a sketch arc of `10 mm` radius about `(40, 40) mm` on the top face; the plate has the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
 | `circular_negative_angle.f3d` | `3` over `−90°` about an upward construction axis through `(40, 40) mm` | `(20, 40)`, `(25.86, 54.14)`, `(40, 60)` | `31748.67` |
 
+#### Sense of a positive circular angle
+
+Built through the Fusion API in Fusion `2706.1.17` on a `5 mm` plate about the origin with a `4 mm` hole at `(30, 0) mm`, which the pattern repeats `3` times over `90°`, and exported without a cloud save. Fusion read back the axis entity and the centre of each hole.
+
+| File | Axis | Holes of the pattern (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `circular_axis_sketch_circle_down.f3d` | Sketch circle about the origin; the normal of its Sketch is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31811.50` |
+
 #### Suppressed circular instances
 
 Built on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(55, 40) mm`, patterned with `Compute Optimized` about an axis through `(40, 40) mm` normal to the top face.

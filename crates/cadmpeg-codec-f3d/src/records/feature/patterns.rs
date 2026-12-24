@@ -120,9 +120,6 @@ impl DesignPlane {
 
 /// Entity kind of a circular-pattern axis that a face of revolution supplies.
 pub(crate) const AXIS_OF_FACE: u32 = 6;
-/// Entity kind of a circular-pattern axis that an origin axis or a work axis
-/// supplies.
-pub(crate) const AXIS_ENTITY: u32 = 7;
 /// Entity kind of a circular-pattern axis that a circular edge supplies.
 pub(crate) const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
 /// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.

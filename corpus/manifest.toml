@@ -1682,6 +1682,18 @@ sha256 = "09970f87e921162086cfd5d6b80e0a5a6219519d6d6b7dbe208bc07506b11ed9"
 notes = "CC0 Fusion API save. Circular pattern of a cut feature, quantity 2 over 180 degrees, about a sketch arc."
 
 [[file]]
+filename = "f3d/circular_axis_sketch_circle_down.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "7dbb0aea8fb6c4a496c037fdde357999c042b53df789a9a955189fbf89d3e52b"
+notes = "CC0 Fusion API save. Circular pattern of a hole, quantity 3 over 90 degrees, about a sketch circle whose Sketch has a downward normal."
+
+[[file]]
 filename = "f3d/circular_negative_angle.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -26,7 +26,6 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
-    AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
@@ -274,29 +273,18 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
-/// The axis about which the sense of travel is open (DR-338). It is settled for
-/// an origin axis or a work axis in a 220-byte or 221-byte record.
+/// The axis about which the sense of travel is open (DR-338). A 220-byte or
+/// 221-byte record settles it for every entity that supplies an axis.
 fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str> {
     use crate::layout::circular_pattern_axis_record as extended;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
-    let DesignCircularPatternAxis::Inline {
-        entity_kind,
-        record_length,
-        ..
-    } = &stored.axis
-    else {
+    let DesignCircularPatternAxis::Inline { record_length, .. } = &stored.axis else {
         return Some("the axis of a historical entity");
     };
-    let settled_form = record_length
+    let settled = record_length
         .and_then(|length| usize::try_from(length).ok())
         .is_some_and(|length| matches!(length, extended::LEN | spacing::LEN));
-    match *entity_kind {
-        Some(AXIS_ENTITY) if settled_form => None,
-        Some(AXIS_OF_FACE) => Some("the axis of a face"),
-        Some(AXIS_OF_CIRCULAR_EDGE) => Some("the axis of a circular edge"),
-        Some(AXIS_OF_CIRCULAR_SKETCH_CURVE) => Some("the axis of a sketch circle or arc"),
-        _ => Some("the axis of this record form"),
-    }
+    (!settled).then_some("the axis of this record form")
 }
 
 /// Whether the reversed sense of travel places other instances. It places the

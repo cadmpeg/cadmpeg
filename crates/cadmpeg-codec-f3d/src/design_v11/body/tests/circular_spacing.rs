@@ -289,11 +289,6 @@ fn a_one_sided_partial_turn_with_a_read_payload_keeps_the_equal_spacing_assumpti
     ));
 }
 
-/// `about_axis` with a 221-byte axis record.
-fn about_entity(kind: u32, count: u32, degrees: f64, payload: Option<(bool, Vec<u32>)>) -> Stated {
-    about_axis(kind, 221, count, degrees, payload)
-}
-
 /// A circular pattern whose stored axis an entity of `kind` supplies, in an axis
 /// record of `length` bytes.
 fn about_axis(
@@ -319,37 +314,37 @@ fn about_axis(
     stated_with_one_seed(scope)
 }
 
-/// The sense of travel about a face (6), a circular edge (9) and a sketch
-/// circle or arc (11) is an assumption (DR-338). The stated axis stays.
+/// The stored displacement runs along the own direction of the entity that
+/// supplies the axis, and a positive angle turns counterclockwise about it, in a
+/// 221-byte record of each entity kind and in a 220-byte record. Another record
+/// form keeps the assumption (DR-338). The stated axis stays.
 #[test]
-fn the_sense_of_travel_about_an_entity_with_its_own_axis_is_assumed() {
+fn the_sense_of_travel_is_assumed_for_an_open_record_form() {
     let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
-    for (kind, entity) in [
-        (6, "the axis of a face (DR-338)"),
-        (9, "the axis of a circular edge (DR-338)"),
-        (11, "the axis of a sketch circle or arc (DR-338)"),
-    ] {
-        let one_sided = about_entity(kind, 3, 90.0, Some((false, vec![])));
-        assert!(noted_with(&one_sided, code, entity));
-        assert_eq!(axis_sense(&one_sided).0, Some(1.0));
-        let unpaired = about_entity(kind, 4, 90.0, Some((true, vec![])));
-        assert!(noted_with(&unpaired, code, entity));
-        assert_eq!(axis_sense(&unpaired).0, Some(-1.0));
-    }
+    let text = "counterclockwise about the direction of the axis of this record form (DR-338)";
     for (kind, length, settled) in [
-        (7, 220, true),
+        (6, 221, true),
         (7, 221, true),
+        (8, 221, true),
+        (9, 221, true),
+        (10, 221, true),
+        (11, 221, true),
+        (7, 220, true),
+        (6, 195, false),
         (7, 195, false),
+        (7, 215, false),
         (7, 241, false),
-        (8, 221, false),
-        (10, 221, false),
     ] {
-        let stated = about_axis(kind, length, 3, 90.0, Some((false, vec![])));
+        let one_sided = about_axis(kind, length, 3, 90.0, Some((false, vec![])));
         assert_eq!(
-            !noted_with(&stated, code, "counterclockwise"),
-            settled,
+            noted_with(&one_sided, code, text),
+            !settled,
             "{kind} {length}"
         );
+        assert_eq!(axis_sense(&one_sided).0, Some(1.0));
+        let unpaired = about_axis(kind, length, 4, 90.0, Some((true, vec![])));
+        assert_eq!(unpaired.noted(code), !settled, "{kind} {length}, symmetric");
+        assert_eq!(axis_sense(&unpaired).0, Some(-1.0));
     }
 }
 
@@ -419,12 +414,12 @@ fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
         (1, 90.0, Some((false, vec![])), false),
     ] {
         let label = format!("{count} over {degrees}, {payload:?}");
-        let stated = about_entity(9, count, degrees, payload);
+        let stated = about_axis(7, 241, count, degrees, payload);
         assert_eq!(
             noted_with(
                 &stated,
                 F3dLossCode::FeatureCircularPatternControlsAssumed,
-                "counterclockwise about the direction of the axis of a circular edge"
+                "counterclockwise about the direction of the axis"
             ),
             charged,
             "{label}"
