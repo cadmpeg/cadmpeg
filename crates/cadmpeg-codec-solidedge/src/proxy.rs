@@ -20,6 +20,8 @@ use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
+pub(crate) mod monikers;
+
 use crate::extents::MM_PER_M;
 use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
 use crate::psm::Object;
@@ -48,16 +50,6 @@ const GEOMETRY_ARC: u8 = 16;
 /// and a circular arc (§7.6).
 const CIRCLE_CLASS: [u8; 6] = [0x92, 0xda, 0x66, 0x66, 0x16, 0x3a];
 const ARC_CLASS: [u8; 6] = [0x16, 0x66, 0x43, 0x6b, 0x16, 0x3a];
-/// Framing of an edge moniker record in a topology proxy header (§7.6).
-const MONIKER_PREFIX: [u8; 2] = [0x02, 0x93];
-const EDGE_MONIKER_TAG: u8 = 0x42;
-const MONIKER_VERSION: u8 = 0x02;
-const MONIKER_SENTINEL: [u8; 4] = [0xff; 4];
-const MONIKER_GUID_FLAG: u8 = 0x02;
-const MONIKER_HEADER_BYTES: usize = 17;
-const MONIKER_GUID_COUNT_OFFSET: usize = 13;
-const MONIKER_GUID_BYTES: usize = 16;
-const MONIKER_PAIR_BYTES: usize = 8;
 /// Offset of the `u32` `0` trailer relative to the kind byte of a circular
 /// edge record (§7.6).
 const CIRCLE_TRAILER: usize = 81;
@@ -473,15 +465,33 @@ fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     })
 }
 
+/// The `0x01 93 42 02` face moniker bytes of a single-face proxy, when the
+/// header frames sequentially and states one record.
+pub(crate) fn single_face_moniker(bytes: &[u8]) -> Option<&[u8]> {
+    let first_class_at = geometry_at(bytes)?.checked_sub(GEOMETRY_CLASS_BYTES)?;
+    let mut records = monikers::face_monikers(bytes, first_class_at, 1)?.into_iter();
+    let first = records.next()?;
+    records.next().is_none().then_some(first)
+}
+
 /// The faces a proxy selects, one pick for each geometry record, and whether
 /// each of them states its surface and their number is the stored one. Two
-/// faces can share one surface, so each pick is named by its object and its
-/// index in the proxy. A record of another geometry class leaves the selection
-/// unread.
+/// faces can share one surface, so each pick carries its `0x01 93 42 02`
+/// moniker when the header frames cleanly, or its object and record index. A
+/// record of another geometry class leaves the selection unread.
 pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
     let mut picks = Vec::new();
-    let mut complete = stated_records(proxy.bytes) == Some(geometry_records(proxy.bytes).count());
-    for (index, at) in (0_i64..).zip(geometry_records(proxy.bytes)) {
+    let records: Vec<usize> = geometry_records(proxy.bytes).collect();
+    let stated = stated_records(proxy.bytes);
+    let mut complete = stated == Some(records.len());
+    let monikers = records
+        .first()
+        .and_then(|first| first.checked_sub(GEOMETRY_CLASS_BYTES))
+        .filter(|_| stated == Some(records.len()))
+        .and_then(|first_class_at| {
+            monikers::face_monikers(proxy.bytes, first_class_at, records.len())
+        });
+    for (index, at) in (0_i64..).zip(records) {
         if !FACE_CLASSES
             .iter()
             .any(|class| geometry_class(proxy.bytes, at, *class).is_some())
@@ -490,7 +500,17 @@ pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O
         }
         let witness = face_witness_at(proxy.bytes, at);
         complete &= witness.is_some();
-        picks.push(native_pick(Some(record_name(proxy, index)), witness));
+        let native = monikers
+            .as_ref()
+            .and_then(|list| usize::try_from(index).ok().and_then(|i| list.get(i)))
+            .map_or_else(
+                || record_name(proxy, index),
+                |raw| NativeName {
+                    codec: cadmpeg_ir::codec_id!("solidedge"),
+                    value: NativeNameValue::Bytes(Base64Bytes(raw.to_vec())),
+                },
+            );
+        picks.push(native_pick(Some(native), witness));
     }
     selection(picks, complete)
 }
@@ -577,73 +597,21 @@ pub(crate) fn curve_path(
     }
 }
 
-/// The `0x42` edge moniker records before the first geometry record of a
-/// proxy, in stored order (§7.6). Returns `None` when a record uses another
-/// tag, fails validation, or no record is present.
-fn edge_monikers(bytes: &[u8]) -> Option<Vec<&[u8]>> {
-    let header = bytes.get(..geometry_at(bytes)?)?;
-    let mut monikers = Vec::new();
-    let mut at = 0_usize;
-    while let Some(prefix_end) = at.checked_add(MONIKER_HEADER_BYTES) {
-        if prefix_end > header.len() {
-            break;
-        }
-        if header.get(at..at + 2) != Some(&MONIKER_PREFIX)
-            || header.get(at + 3) != Some(&MONIKER_VERSION)
-            || header.get(at + 8..at + 12) != Some(&MONIKER_SENTINEL)
-            || header.get(at + 12) != Some(&MONIKER_GUID_FLAG)
-        {
-            at += 1;
-            continue;
-        }
-        if header.get(at + 2) != Some(&EDGE_MONIKER_TAG) {
-            return None;
-        }
-        let guid_count =
-            usize::try_from(View::u32_le_at(header, at + MONIKER_GUID_COUNT_OFFSET)?).ok()?;
-        if guid_count == 0 {
-            return None;
-        }
-        let mut cursor = prefix_end.checked_add(guid_count.checked_mul(MONIKER_GUID_BYTES)?)?;
-        if cursor > header.len() {
-            return None;
-        }
-        for _ in 0..2 {
-            let pair_count = usize::try_from(View::u32_le_at(header, cursor)?).ok()?;
-            if pair_count == 0 {
-                return None;
-            }
-            cursor = cursor.checked_add(WORD)?;
-            let pairs_end = cursor.checked_add(pair_count.checked_mul(MONIKER_PAIR_BYTES)?)?;
-            if pairs_end > header.len() {
-                return None;
-            }
-            for pair_at in (cursor..pairs_end).step_by(MONIKER_PAIR_BYTES) {
-                let guid_index = usize::try_from(View::u32_le_at(header, pair_at)?).ok()?;
-                if guid_index >= guid_count {
-                    return None;
-                }
-            }
-            cursor = pairs_end;
-        }
-        monikers.push(header.get(at..cursor)?);
-        at = cursor;
-    }
-    (!monikers.is_empty()).then_some(monikers)
-}
-
 /// The distinct edges of the records that read, and one named pick for each
-/// other record. When every record has a matching `0x42` edge moniker in the
-/// header and the record count matches the proxy's stated count, each readable
-/// pick preserves that moniker verbatim in `native`.
+/// other record. When the header frames sequentially as `0x02 93 42 02` edge
+/// monikers matching the stated geometry record count, each readable pick
+/// preserves that moniker verbatim in `native`.
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
     let records: Vec<usize> = geometry_records(proxy.bytes).collect();
-    let monikers = (stated_records(proxy.bytes) == Some(records.len()))
-        .then(|| edge_monikers(proxy.bytes))
-        .flatten()
-        .filter(|list| list.len() == records.len());
+    let monikers = records
+        .first()
+        .and_then(|first| first.checked_sub(GEOMETRY_CLASS_BYTES))
+        .filter(|_| stated_records(proxy.bytes) == Some(records.len()))
+        .and_then(|first_class_at| {
+            monikers::edge_monikers(proxy.bytes, first_class_at, records.len())
+        });
     for (index, at) in (0_i64..).zip(records) {
         match edge_witness(proxy.bytes, at) {
             Some(witness) => {

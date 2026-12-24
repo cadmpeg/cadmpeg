@@ -837,36 +837,77 @@ Unstated regions:
 - `0..92` (92 B): §8.2 states no field before the seed count.
 - `100..329` (229 B): Offsets after the seed list move with the seed count c. §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c. §8.3 states the function name length at 232 + 4·c.
 
+## `dummy_fast_pattern_slots`
+
+Spec §8.1 · layout: byte offsets · size: 72 B
+
+Offsets start after the counted function name JMGroupDummyFastPatternFunction including its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 32 | 4 | `carrier_tag` | `u32` | little | spec | \| 32 \| `u32` `0x10` \| · value `16` |
+| 36 | 4 | `carrier_mark` | `u32` | little | spec | \| 36 \| `u32` `0x80000000` \| · value `2147483648` |
+| 40 | 4 | `carrier` | `u32` | little | spec | \| 40 \| `u32` identifier of the carrier `CLSID_JMPart` |
+| 60 | 4 | `seed_tag` | `u32` | little | spec | \| 60 \| `u32` `0x10` \| · value `16` |
+| 64 | 4 | `seed_mark` | `u32` | little | spec | \| 64 \| `u32` `0x80000000` \| · value `2147483648` |
+| 68 | 4 | `seed` | `u32` | little | spec | \| 68 \| `u32` identifier of the seed feature \| |
+
+Unstated regions:
+
+- `0..32` (32 B): Self reference triple and GUID.
+- `44..60` (16 B): Carrier reference GUID.
+
 ## `smart_pattern_group`
 
 Spec §8.3 · layout: byte offsets · size: 56 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 40 | 4 | `occurrence_count` | `u32` | little | spec | \| 40 \| `u32` occurrence count `n` \| |
+| 40 | 4 | `occurrence_count` | `u32` | little | spec | \| 40 \| `u32` occurrence count `n` (`n >= 2`) \| |
+| 44 | 12 | `header` | `u32[3]` | little | spec | \| 44 \| three `u32` header words: `1`, `0`, `1` \| |
 
 Unstated regions:
 
 - `0..40` (40 B): §8.3 states no field before the occurrence count.
-- `44..56` (12 B): §8.3 states no field between the occurrence count and the first occurrence entry.
 
-## `pattern_result_group`
+## `smart_pattern_driver`
 
-Spec §8.3 · layout: byte offsets · size: 60 B
+Spec §8.3 · layout: byte offsets · size: 72 B
+
+Offsets start after the counted function name JMSmartPatternFunction including its zero byte.
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 4 | `name_length` | `u32` | little | spec | \| 56 \| `u32` byte count `L` of the name of the result group, with its zero byte \| |
+| 68 | 4 | `driver` | `u32` | little | spec | \| 68 \| `u32` identifier of the pattern driver |
 
 Unstated regions:
 
-- `0..56` (56 B): §8.3 states no field before the name of the result group.
+- `0..68` (68 B): Other slots after the function name are not read.
+
+## `pattern_result_group`
+
+Spec §8.3 · layout: byte offsets · size: 56 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `entry_count` | `u32` | little | spec | \| 40 \| `u32` entry count `m` \| |
+| 44 | 12 | `header` | `u32[3]` | little | spec | \| 44 \| three `u32` header words: `1`, `1`, `1` \| |
+
+Unstated regions:
+
+- `0..40` (40 B): §8.3 states no field before the entry count.
 
 ## `reference_plane`
 
@@ -3329,6 +3370,25 @@ Unstated regions:
 
 - `0..12` (12 B): Object frame and flag word.
 - `34..44` (10 B): The zero byte of the name, then bytes that §4.1 does not state.
+
+## `procedure_owner`
+
+Spec §4.1 · layout: byte offsets · size: 63 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `name_length` | `u32` | little | spec | \| 12 \| `u32` `10`, the byte count of the name with its zero byte \| · value `10` |
+| 16 | 9 | `name` | `bytes[9]` | little | spec | \| 16 \| ASCII `PROCEDURE` and one zero byte \| · value `"PROCEDURE"` |
+| 58 | 1 | `form` | `u8` | little | spec | \| 58 \| `u8` `3` \| · value `3` |
+| 59 | 4 | `entry_count` | `u32` | little | spec | \| 59 \| `u32` count `N` of procedural entries \| |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and flag word.
+- `25..58` (33 B): The zero byte of the name, then bytes that §4.1 does not state.
 
 ## `part_owner_rollback`
 

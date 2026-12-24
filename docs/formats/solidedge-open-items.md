@@ -401,9 +401,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which relation identifies a listed feature or body for a mirror seed outside the feature list?
 
-**Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part that the copy list of an earlier mirror names is a copy that this mirror made (§8.2). The decoder states the earlier mirror as the seed when all of its copies are seeds. CADIR has no pick for one copy of an implicit mirror with several seeds, so a seed list with only some of the copies stays unresolved. Another unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
+**Known.** An unlisted `CLSID_JMPart` named by the copy list of an earlier mirror or by the result groups of an earlier smart pattern is a copy that this group made (§8.2, §8.3). The decoder states the earlier group as the seed when all of its copies are seeds. CADIR has no pick for one copy of an implicit pattern or mirror with several seeds, so a seed list with only some of the copies stays unresolved. A `JMSmartPatternFunction` group stores its occurrence name separator `1` at offset 92 and the first occurrence name length `8` at offset 96, so offset 96 can coincide with an unrelated `NameServer` object when read as a mirror seed slot. Other unlisted seed classes remain unresolved and name the seed class in the loss.
 
-**Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to the body. Repeat with fast mirror. Compare the seed class, direct links and feature-list membership after each edit.
+**Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to a body, and a copy that mirrors only one copy of an earlier multi-seed mirror. Compare the seed class, direct links, and feature-list membership after each edit.
 
 ### DR-4389. Lists of pattern and mirror groups without a carrier
 
@@ -413,21 +413,37 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
 
-### DR-4389A. Smart pattern groups
+### DR-4389A. Smart pattern skipped instances and remaining header words
 
-**Question.** How does a smart pattern group store more than one seed, what do the two words after each occurrence name state, and which fields hold the counts, the spacing and the directions?
+**Question.** How does a smart pattern group store a skipped occurrence, and what do the three header words at offset 44 state?
 
-**Known.** Section 8.3 states the occurrence entries, the seed and the result list of a group with one seed. The decoder uses them only to find the copies that the group made. The group itself stays unresolved with `feature.pattern-unread`.
+**Known.** Section 8.3 states the occurrence entries, the seed count and seed list, the result groups, and the driver slot at function-name end + 68. When the driver is a `CLSID_JProfile` with one `CLSID_JPattern2d`, the decoder reads the layout and checks that its instance count equals the occurrence count `n`. When the counts disagree, the group stays unresolved with `feature.pattern-unread`.
 
-**Need.** A smart rectangular pattern of one cutout, then a copy with a second cutout in the pattern, a copy with one suppressed occurrence, and copies with only a count or only a spacing changed. Compare the group objects and their result groups.
+**Need.** Save a smart rectangular pattern of one cutout, then a copy with one occurrence suppressed, and a copy with only the suppression reversed. Compare the occurrence entries, header words, result list, and `CLSID_JPattern2d` counts.
 
-### DR-4389B. Parts of an owner that no navigator section names
+### DR-4389B. Procedural features under a `PROCEDURE` part owner
 
-**Question.** Is a part that a `CLSID_JMPartOwner` object with the name `PROCEDURE` holds a feature?
+**Question.** Which objects held by a `CLSID_JMPartOwner` named `PROCEDURE` represent independent model features that belong in the design timeline?
 
-**Known.** A part with the function `JMSTSMMaterialThicknessAssocFunction` can be absent from all sections of the navigator. Its predecessor slot (§4.2) names a `Double Value Object` and not a feature, and no part names it as predecessor. The owner that holds it is not the owner of a section. The decoder charges `feature.unlisted` for the part.
+**Known.** Section 4.1 states the `PROCEDURE` owner entry layout. Objects absent from the feature navigator can belong to this owner, including `JMThreadFunction`, `JMDMSectionAssocFunction`, `JMSTSMMaterialThicknessAssocFunction`, `JMMirrorCopyFunction`, `JMSmartPatternFunction`, and `JMUserDefinedPatternFunction` groups together with their carrier parts, result groups, and child holes. A `CLSID_JMPatternDefinition` with `SEPatternDefRectCircAssocFunc` can appear alongside a procedural `JMSmartPatternFunction`. The decoder charges `feature.unlisted` and states the `PROCEDURE` owner count.
 
-**Need.** A sheet-metal part with a material thickness from the gage table, then a copy with only the thickness changed. Compare the owner and the part.
+**Need.** Save a sheet-metal part with a material thickness from the gage table and a part with a synchronous mirror, a synchronous smart pattern, and a procedural thread. Compare the `PROCEDURE` owner entries, navigator sections, and exported geometry after changing one parameter of each.
+
+### DR-4525. Curve-driven smart pattern (`CLSID_JMPattern3dCurve`)
+
+**Question.** Which fields of `CLSID_JMPattern3dCurve` state the drive curve, orientation mode, counts, spacing, and alignment of a curve-driven smart pattern?
+
+**Known.** A `JMSmartPatternFunction` group can name a `CLSID_JMPattern3dCurve` object in its driver slot at function-name end + 68 (§8.3). The object carries the counted function name `JMPattern3dCurveAssocFunc` followed by reference triples naming a `CLSID_JMTopologyProxy` and several `Double Value Object` records. The group stays unresolved with `feature.pattern-unread`.
+
+**Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the count, only the spacing, only the alignment mode, and only the anchor point. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
+
+### DR-4526. Body pattern carrier (`JMBodyPatternFunction`)
+
+**Question.** Does `JMBodyPatternFunction` always share the `JMFastPatternFunction` profile layout and seed semantics for whole-body patterns?
+
+**Known.** A `JMGroupDummyFastPatternFunction` wrapper group can name a `CLSID_JMPart` with function `JMBodyPatternFunction` at name end + 40 and a `JMPartCopyFunction` seed at name end + 68 (§8.1). The carrier stores a `CLSID_JProfile` with a `CLSID_JPattern2d` at function-name end + 68. The decoder reads it as a pattern of the seed under `feature.body-pattern-assumed`.
+
+**Need.** Save parts with rectangular and circular body patterns of a body copy and of a protrusion body, with copies changing only count, only spacing, and only join/copy mode. Compare the carrier slots and `CLSID_JPattern2d` parameters.
 
 ### DR-3811. Empty profile-side selection with several profiles
 
@@ -581,13 +597,13 @@ folded and flattened states. Also save a document that contains both
 `STREAM<n>.P_B` and `STREAM<n>.X_B` for one index `<n>` and compare both body
 graphs against the exported solid.
 
-### DR-4517. Compound edge monikers and moniker-to-face resolution
+### DR-4517. Remaining moniker tags, group/face-set producers, and delta replay
 
-**Question.** How do moniker tags `0x43` and `0x46`, `0x42` record counts that differ from the stated edge count, and the `MONIKER/MONIKER_DATA_ATTRIB` and `SolidEdge/MNKR_ATTR_CID` Parasolid attributes map topology-proxy edge picks to persistent face identities?
+**Question.** What do the third pair list and non-body GUIDs of `0x02 93 43 02`, the extra pair lists of `0x46`, the `0x8B` variant tag byte, the `0x0C 93 20 00` / `0x01 09 93 20 00` face wrappers, and multi-edge selector monikers represent; how should `CLSID_JMGroup` child `CLSID_JMPart` identifiers map to structured face names; and how do `STREAM<n>.D_B` deltas supply `Anchor::Input` evaluations?
 
-**Known.** Section 7.6 defines the `0x42` edge moniker record and its relation to `MONIKER/GUID_TABLE_ATTRIB` and `MONIKER/MONIKER_DATA_ATTRIB` in the primary Parasolid partition. A proxy can hold `0x43` or `0x46` moniker records beside `0x42` records, or hold a different number of `0x42` records than geometry records; in those cases the decoder leaves the pick's native name unset. In the primary Parasolid partition, `MONIKER/GUID_TABLE_ATTRIB` maps integer indices to GUID strings attached to the body, and `MONIKER/MONIKER_DATA_ATTRIB` attaches three-field records whose first and second fields hold integer `(guid_index, face_index)` values on surviving faces and whose third field is null; a merged face can carry more than one attribute. `SolidEdge/MNKR_ATTR_CID` and `SDL/TYSA_BLEND_ID` also appear on faces with feature-object integer values. The partition reader currently reads only `MONIKER/BODY_ID_ATTRIB` and does not expose moniker attributes or delta-state evaluations (`STREAM<n>.D_B`) to feature projection, so input-anchored dressup picks remain native picks with witness geometry and without `resolved` entities.
+**Known.** Section 7.6 defines the sequential `0x93`-tagged proxy header grammar, the 30-byte footer, and how `0x02 93 42 02` and `0x01 93 42 02` monikers resolve against `MONIKER/GUID_TABLE_ATTRIB`, `MONIKER/MONIKER_DATA_ATTRIB`, and `SolidEdge/MNKR_ATTR_CID` (§12.1). `SDL/TYSA_BLEND_ID` sits on surface nodes and carries a six-character marker and blend or chamfer parameters rather than feature identifiers. `0x02 93 43 02` frames three pair lists whose GUIDs do not appear in body GUID tables. `0x02 93 46 02` frames two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists; `0x01 93 46 02` frames one pair list, `u32 k`, and `k` pair lists. The `0x8B` tag byte replaces `0x93` on rare single-edge headers, and `0x0C 93 20 00` with `0x01 09 93 20 00` wraps region-face selections. Some edge proxies wrap a selector such as `SEGetSmoothEdgeSeq`, `SEGetRoundableEdgeSeq`, or `JMGetRoundableEdgesOfFace2` whose leaf count is smaller than the geometry record count, so those picks keep no moniker bytes. Every `SolidEdge/MNKR_ATTR_CID` identifier resolves in `PSMcluster0` through `PSMclustertable`; faces without a structured `TopoName` carry either a `CLSID_JMPart` member of a `CLSID_JMGroup` (pattern or mirror group, including `JMFastPatternFunction` and `JMFastMirrorFunction`), a `CLSID_JFaceSet` owned by `CLSID_JFaceSetOwner` under `Part Graphic Support Object`, a rare unlisted function such as `JMThreadFunction`, or no attribute, and charge `face.producer-unlinked`. Because `SolidEdge/MNKR_ATTR_CID` carries no per-face role or generator, picks whose sides share a feature name stay native with `feature.pick-name-ambiguous`, and ambiguous two-sided `TopoName::Bounded` picks also charge `feature.pick-name-ambiguous`. Because `STREAM<n>.D_B` delta replay is not implemented, `Anchor::Input` picks carry no `resolved` entities.
 
-**Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, and the `STREAM<n>.D_B` delta stream.
+**Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, a reference-geometry edge pick, a region-face binding, a pattern or mirror copy, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46`/`0x0C` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, the `CLSID_JMGroup` membership, and the `STREAM<n>.D_B` delta stream.
 
 ### DR-4518. Quantization and scaling of `0x4006OBGR` style library diffuse colours
 

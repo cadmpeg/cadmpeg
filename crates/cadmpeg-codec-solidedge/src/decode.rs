@@ -15,8 +15,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, 
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, partition,
-    parts_lite, settings, sheet_metal, variables,
+    assembly, brep, container, dialect, embedded, face_names, features, loss::SolidEdgeLossCode,
+    partition, parts_lite, settings, sheet_metal, variables,
 };
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_parasolid::precision;
@@ -41,6 +41,7 @@ pub(crate) fn decode(
         }),
     );
     let mut stored_bodies = brep::StoredBodies::default();
+    let mut body_names = face_names::BodyNames::default();
     let mut face_node_ids: std::collections::BTreeMap<
         BodyId,
         std::collections::BTreeMap<u32, cadmpeg_ir::ids::FaceId>,
@@ -169,6 +170,7 @@ pub(crate) fn decode(
                     all_design_bodies_read &= admitted.terminated && admitted.construction == 0;
                     design_bodies.extend(admitted.design_bodies);
                     stored_resolutions.extend(admitted.resolutions);
+                    body_names.extend(admitted.names);
                 }
                 Some(admitted) => {
                     for (key, body) in admitted.keys {
@@ -176,6 +178,7 @@ pub(crate) fn decode(
                     }
                     face_node_ids.extend(admitted.face_node_ids);
                     stored_resolutions.extend(admitted.resolutions);
+                    body_names.extend(admitted.names);
                 }
                 None => all_design_bodies_read &= !primary,
             }
@@ -214,6 +217,7 @@ pub(crate) fn decode(
                     keys.extend(admitted.keys);
                     bodies.extend(admitted.bodies);
                     stored_resolutions.extend(admitted.resolutions);
+                    body_names.extend(admitted.names);
                 }
             }
             embedded.state(ctx, &keys, &bodies, &mut ir, &mut body.losses)?;
@@ -292,6 +296,7 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
+        face_names::project(&body_names, &mut ir, &mut body.losses);
         let root_id = root_definition();
         let display_targets = crate::display::Targets {
             body_keys: &stored_bodies.keys,
@@ -540,6 +545,7 @@ struct Admitted {
     /// Whether the node framing reaches the terminator.
     terminated: bool,
     resolutions: std::collections::BTreeMap<BodyId, Option<f64>>,
+    names: face_names::BodyNames,
 }
 
 /// The kernel declarations of the read partitions, and the partitions that
@@ -712,6 +718,7 @@ impl Partitions {
                 construction,
                 terminated: records.is_terminated(),
                 resolutions,
+                names: face_names::read_partition(&records, stream, !embedded),
             })
         })?;
         match result {

@@ -115,6 +115,9 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureThreadUnread,
     FeatureThreadDepthAssumed,
     FeatureSelectionUnread,
+    FeaturePickFaceMissing,
+    FeaturePickNameAmbiguous,
+    FaceProducerUnlinked,
     FeaturePatternUnread,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
@@ -124,6 +127,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureConstructionIntersectionUnread,
     FeatureSweepCurvePathAssumed,
     FeatureMirrorLayoutAssumed,
+    FeatureBodyPatternAssumed,
     FamilyMemberUnread,
     FamilyReplacementAssumed,
     FamilyOccurrenceMismatch,
@@ -532,8 +536,24 @@ impl SolidEdgeLossCode {
             Self::FeatureSelectionUnread => {
                 ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
             }
+            Self::FeaturePickFaceMissing => (
+                "feature.pick-face-missing",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FeaturePickNameAmbiguous => (
+                "feature.pick-name-ambiguous",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FaceProducerUnlinked => (
+                "face.producer-unlinked",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FeatureMirrorLayoutAssumed => (
                 "feature.mirror-layout-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureBodyPatternAssumed => (
+                "feature.body-pattern-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePlaneConstructionAssumed => (
@@ -946,6 +966,9 @@ mod tests {
             SolidEdgeLossCode::PartitionIncomplete,
             SolidEdgeLossCode::ChainTruncated,
             SolidEdgeLossCode::CurveUnsupported,
+            SolidEdgeLossCode::FeaturePickFaceMissing,
+            SolidEdgeLossCode::FeaturePickNameAmbiguous,
+            SolidEdgeLossCode::FaceProducerUnlinked,
             SolidEdgeLossCode::ParametersUnread,
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
@@ -953,6 +976,27 @@ mod tests {
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
+        assert_eq!(
+            SolidEdgeLossCode::FeaturePickFaceMissing
+                .note("")
+                .code
+                .local_code(),
+            "feature.pick-face-missing"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FeaturePickNameAmbiguous
+                .note("")
+                .code
+                .local_code(),
+            "feature.pick-name-ambiguous"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FaceProducerUnlinked
+                .note("")
+                .code
+                .local_code(),
+            "face.producer-unlinked"
+        );
         assert_eq!(
             SolidEdgeLossCode::ParametersUnread
                 .note("")
@@ -980,6 +1024,13 @@ mod tests {
                 .code
                 .local_code(),
             "sketch.relation-disagrees"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FeatureBodyPatternAssumed
+                .note("")
+                .code
+                .local_code(),
+            "feature.body-pattern-assumed"
         );
     }
 }
