@@ -1185,13 +1185,6 @@ pub(crate) fn reverse_curve_geometry(
                 )
             })
         }
-        CurveGeometry::Solved(
-            conic @ (SolvedCurveGeometry::Parabola(_) | SolvedCurveGeometry::Hyperbola(_)),
-        ) => {
-            let mut reversed = conic.clone();
-            reversed.reverse_parameterization()?;
-            Some((CurveGeometry::Solved(reversed), [-range[1], -range[0]]))
-        }
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
             note_refusal(reverse_nurbs_curve(nurbs, range), refusal, record).map(|curve| {
                 (
@@ -1199,6 +1192,11 @@ pub(crate) fn reverse_curve_geometry(
                     range,
                 )
             })
+        }
+        CurveGeometry::Solved(other) => {
+            let mut reversed = other.clone();
+            reversed.reverse_parameterization()?;
+            Some((CurveGeometry::Solved(reversed), [-range[1], -range[0]]))
         }
         _ => None,
     }

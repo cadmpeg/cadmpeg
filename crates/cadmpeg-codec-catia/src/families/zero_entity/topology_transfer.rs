@@ -1457,7 +1457,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_curve_reversal_keeps_topology_with_unknown_carrier() {
+    fn a_parabola_that_runs_against_its_coedge_is_reversed() {
         let points = [
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(1.0, 0.0, 0.0),
@@ -1549,15 +1549,26 @@ mod tests {
         .expect("topology remains transferable");
 
         assert_eq!(counts.edges, 3);
+        let curve = &ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == curve_ids[&5])
+            .expect("reversed carrier")
+            .geometry;
         assert!(matches!(
-            ir.geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == curve_ids[&5])
-                .expect("reversed carrier")
-                .geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+            curve,
+            CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_))
         ));
+        for (parameter, end) in [(-2.0, points[2]), (0.0, points[1])] {
+            let on_curve = cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                curve,
+                parameter,
+            )
+            .expect("a point of the parabola");
+            assert!(on_curve.distance(end) < 1.0e-12);
+        }
         assert!(crate::assemble::neutral_model_is_admissible(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut ir,

@@ -223,11 +223,11 @@ fn an_inspecting_decode_marks_the_shell_and_lists_no_record() {
 
 #[test]
 fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
-    let orphan = "face $-1 -1 $-1 $-1 $-1 $-1 $-1 $8 forward single #";
-    let source = edited("End-of-ASM-data", &format!("{orphan}\nEnd-of-ASM-data"));
+    let vertex = "tvertex $-1 -1 $-1 $14 0 $19 $-1 0 -0.5 #";
+    let source = edited("vertex $-1 -1 $-1 $14 0 $19 #", vertex);
     let bytes = source.as_bytes();
     let brep = crate::test_support::with_service_context(bytes, |ctx| {
-        let parsed = crate::sat::parse(ctx, bytes).expect("cone with an orphan face");
+        let parsed = crate::sat::parse(ctx, bytes).expect("cone with an undecoded vertex");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
             inspect_with_source(
@@ -246,7 +246,7 @@ fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
     let [record] = brep.unknowns.as_slice() else {
         panic!("one undecoded source record");
     };
-    assert_eq!(record.data(), Some(orphan.as_bytes()));
+    assert_eq!(record.data(), Some(vertex.as_bytes()));
     let source = brep
         .annotation_records
         .iter()

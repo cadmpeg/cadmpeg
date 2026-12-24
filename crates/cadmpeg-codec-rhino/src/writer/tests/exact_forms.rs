@@ -184,6 +184,10 @@ fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
     } else {
         (0.0, 1.0, [[0.0, PI / 2.0], [PI / 2.0, PI]])
     };
+    let replaced = std::mem::take(&mut ir.geometry.coedges[0].pcurves);
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| replaced.iter().all(|use_| use_.pcurve != pcurve.id));
     ir.geometry.coedges[0].pcurves = ranges
         .into_iter()
         .enumerate()
