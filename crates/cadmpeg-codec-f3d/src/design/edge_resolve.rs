@@ -175,13 +175,13 @@ fn edge_flange_edges(
 /// Resolve a selectorless `EdgeFlange` group from its updated source edges.
 ///
 /// An `EdgeFlange` operation preserves the selected source edge as an updated
-/// edge. This fallback is admitted only when each group member has exactly one
-/// such edge and carries no selector evidence and no names that a zero
-/// discriminator closes. A member whose discriminated names select an edge keeps
-/// it, also beside a member without names. A multi-edge update therefore remains
-/// native instead of assigning every changed boundary edge to the group. An
-/// updated edge beside names that select none is an assumption, which a loss
-/// states for each such member.
+/// edge. This fallback is admitted only when no member carries names that a zero
+/// discriminator closes, and each member whose names select no edge has exactly
+/// one such edge and carries no selector evidence. A member whose discriminated
+/// names select an edge keeps it, also beside a member without names. A
+/// multi-edge update therefore remains native instead of assigning every
+/// changed boundary edge to the group. An updated edge beside names that select
+/// none is an assumption, which a loss states for each such member.
 fn edge_flange_updated_edges(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],
