@@ -1206,3 +1206,139 @@ mod rule_roles {
         }
     }
 }
+
+/// Two locators with the poses of
+/// [`crate::test_support::direction_frame::located_direction`].
+fn write_locators(bytes: &mut Vec<u8>, types: &mut HashMap<u64, (&'static str, u32)>) {
+    use crate::test_support::direction_frame::{push_locator, Locator};
+    let owner = [
+        [1.0, 0.0, 0.0, 5.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let source = [
+        [0.0, 0.0, 1.0, 10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (record, pose) in [(140, owner), (141, source)] {
+        let locator = Locator {
+            prefix: Some(3),
+            table: Some(20),
+            pose: Some(pose),
+        };
+        push_locator(bytes, record, 1, locator);
+        types.insert(
+            u64::from(record),
+            ("2E3AC990-483D-4A55-8662-C064B976A957", 5),
+        );
+    }
+    indexed_header(bytes, *b"257", 142);
+}
+
+fn locator_pair() -> Vec<u8> {
+    let mut pair = Vec::new();
+    crate::test_support::push_reference_u64(&mut pair, 140);
+    crate::test_support::push_reference_u64(&mut pair, 141);
+    pair
+}
+
+/// A version-3 point-data record whose tail names the two locators.
+fn write_located_point(bytes: &mut Vec<u8>, record_index: u32, point: [f64; 3]) {
+    indexed_header(bytes, *b"433", record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 17]);
+    for value in point {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    for value in [-1.0_f64; 3] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    crate::test_support::push_reference_u64(bytes, 77);
+    bytes.extend_from_slice(&locator_pair());
+    bytes.extend_from_slice(&[1, 0, 0, 0]);
+    indexed_header(bytes, *b"260", record_index);
+}
+
+#[track_caller]
+fn assert_line(read: &ReadAxis, origin: [f64; 3], direction: [f64; 3]) {
+    let axis = read.axis().unwrap();
+    let at = axis.origin().unwrap().get();
+    let along = axis.direction().unwrap();
+    for (value, expected) in [at.x, at.y, at.z, along.x, along.y, along.z]
+        .into_iter()
+        .zip(origin.into_iter().chain(direction))
+    {
+        assert!((value - expected).abs() < 1.0e-9, "{at:?} {along:?}");
+    }
+}
+
+/// An edge along Z of a component with a quarter turn about Y runs along X of a
+/// component with a quarter turn about X.
+#[test]
+fn an_axis_along_an_edge_of_another_component_has_the_frame_of_its_own() {
+    let mut bytes = Vec::new();
+    Carrier {
+        version: 4,
+        inputs: vec![Input::Plain(FIRST_INPUT)],
+        ..Carrier::new([0.3, 0.5, 0.7, 0.0, 0.0, 1.4, 0.0, 0.0], 8)
+    }
+    .write(&mut bytes);
+    // The writer ends the carrier with two null references, a word, and the
+    // paired header.
+    let references = bytes.len() - 17;
+    assert_eq!(bytes[references..references + 6], [0, 0, 1, 0, 0, 0]);
+    let own = read(&bytes, &carrier_types(4));
+    assert_line(&own, [3.0, 5.0, 7.0], [0.0, 0.0, 1.0]);
+    bytes.splice(references..references + 2, locator_pair());
+    let mut types = carrier_types(4);
+    write_locators(&mut bytes, &mut types);
+    let located = read(&bytes, &types);
+    assert_line(&located, [57.0, -3.0, -5.0], [1.0, 0.0, 0.0]);
+    let candidate = &located.evidence.candidates[0];
+    assert_eq!(
+        candidate.frame,
+        crate::test_support::direction_frame::located_direction()
+    );
+    assert_eq!(candidate.origin, own.evidence.candidates[0].origin);
+}
+
+/// The carrier stores the line in the frame of the axis, and each point record
+/// stores its point in the frame of the picked vertex.
+#[test]
+fn the_points_of_another_component_corroborate_a_two_point_axis() {
+    let mut bytes = Vec::new();
+    Carrier {
+        version: 4,
+        ..Carrier::new([5.7, -0.3, -0.5, 1.4, -1.0, -1.2, 0.0, 0.0], 12)
+    }
+    .write(&mut bytes);
+    let mut types = carrier_types(4);
+    for (record, point) in [
+        (FIRST_INPUT, [0.3, 0.5, 0.7]),
+        (SECOND_INPUT, [1.3, 1.7, 2.1]),
+    ] {
+        write_located_point(&mut bytes, record, point);
+        types.insert(u64::from(record), (POINT_DATA_TYPE_GUID, 3));
+    }
+    write_locators(&mut bytes, &mut types);
+    let read = read(&bytes, &types);
+    let length = 4.4_f64.sqrt();
+    assert_line(
+        &read,
+        [57.0, -3.0, -5.0],
+        [1.4 / length, -1.0 / length, -1.2 / length],
+    );
+    assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisTwoPointConflictSolvedAssumed));
+    let axis = read.axis().unwrap();
+    assert!(axis.inputs().iter().all(|input| {
+        input.role.as_ref().is_some_and(|role| {
+            role.relation == cadmpeg_ir::design::construction::Relation::Coincident
+        })
+    }));
+}

@@ -4407,7 +4407,7 @@ name = "direction"
 offset = 49
 type = "f64[3]"
 source = "spec"
-anchor = "the model-space direction triple at offset `49`"
+anchor = "the direction triple at offset `49`"
 
 [[record.field]]
 name = "point_parameters"
@@ -4486,7 +4486,7 @@ name = "direction"
 offset = 49
 type = "f64[3]"
 source = "spec"
-anchor = "the model-space direction triple at offset `49`"
+anchor = "the direction triple at offset `49`"
 
 [[record.field]]
 name = "point_parameters"
@@ -4644,7 +4644,7 @@ name = "direction"
 offset = 49
 type = "f64[3]"
 source = "spec"
-anchor = "the model-space direction triple at offset `49`"
+anchor = "the direction triple at offset `49`"
 
 [[record.field]]
 name = "point_parameters"
@@ -4688,7 +4688,7 @@ kind = "byte"
 section = "3.1"
 anchor = "After the counted input run, a version-4 point-direction record stores two nullable references."
 size = 22
-note = "Offsets are relative to the end of the counted input run, when both references are present."
+note = "Offsets are relative to the end of the counted input run, when both references are present. A version-3 point-data record stores the same references after its counted input run."
 
 [[record.field]]
 name = "owner_locator"

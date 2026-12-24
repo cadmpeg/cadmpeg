@@ -12,7 +12,7 @@ use crate::layout::{
     assembly_wide_operand_path_locator as wide_locator,
 };
 use crate::loss::F3dLossCode;
-use crate::metastream::next_indexed_record_offset;
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::direction_frame::{DesignDirectionFrame, DesignDirectionLocator};
 use crate::records::feature::hole::DesignHoleTangentPoint;
 use crate::records::feature::scope::DesignParameterScope;
@@ -22,6 +22,8 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use std::collections::HashMap;
+use std::ops::Range;
 
 #[derive(Clone, Copy)]
 pub(in crate::design::decode) enum PointDirectionBoundary {
@@ -72,18 +74,86 @@ impl PointDirectionCarrier<'_> {
         version: u32,
         locate: impl Fn(u32) -> Option<(usize, (&'t str, u32))>,
     ) -> DesignDirectionFrame {
+        self.tail().frame(bytes, version == 4, locate)
+    }
+
+    /// [`Self::frame`] of the carrier of a Hole or a Work Axis: a tail of an
+    /// older type version without the two references states no locators.
+    pub(super) fn placement_frame(
+        &self,
+        bytes: &[u8],
+        version: u32,
+        records: &IndexedRecordOffsets,
+        types: &HashMap<u64, (&str, u32)>,
+    ) -> DesignDirectionFrame {
+        self.tail()
+            .placement_frame(bytes, version == 4, records, types)
+    }
+
+    fn tail(&self) -> FrameTail {
+        FrameTail {
+            length: self.tail_length,
+            references: self.frame_references,
+        }
+    }
+}
+
+/// The bytes of a point-direction or point-data record after its input run.
+pub(super) struct FrameTail {
+    length: usize,
+    /// The two nullable references that the bytes start with.
+    references: Option<[Option<u32>; 2]>,
+}
+
+impl FrameTail {
+    pub(super) fn read(bytes: &[u8], tail: &Range<usize>) -> Self {
+        Self {
+            length: tail.len(),
+            references: bytes
+                .get(..tail.end)
+                .and_then(|record| frame_references(record, tail.start)),
+        }
+    }
+
+    /// The frame of the numbers of the record, where `current` is false for an
+    /// older type version. A tail of an older version without the two references
+    /// states no locators.
+    pub(super) fn placement_frame(
+        &self,
+        bytes: &[u8],
+        current: bool,
+        records: &IndexedRecordOffsets,
+        types: &HashMap<u64, (&str, u32)>,
+    ) -> DesignDirectionFrame {
+        if !current && self.references.is_none() {
+            return DesignDirectionFrame::Unstated;
+        }
+        self.frame(bytes, current, |record| {
+            Some((
+                *records.offsets(record).first()?,
+                *types.get(&u64::from(record))?,
+            ))
+        })
+    }
+
+    fn frame<'t>(
+        &self,
+        bytes: &[u8],
+        current: bool,
+        locate: impl Fn(u32) -> Option<(usize, (&'t str, u32))>,
+    ) -> DesignDirectionFrame {
         let read = |record_index| {
             let (start, registered) = locate(record_index)?;
             locator_at(bytes, start, record_index, registered)
         };
         let frame = || {
-            let (owner, source) = match self.frame_references? {
+            let (owner, source) = match self.references? {
                 [None, None] => return Some(DesignDirectionFrame::Owner),
                 [Some(owner), Some(source)] => (owner, source),
                 _ => return None,
             };
             let (owner_frame, source_frame) = (read(owner)?, read(source)?);
-            let assumed = version != 4 || owner_frame.assumed || source_frame.assumed;
+            let assumed = !current || owner_frame.assumed || source_frame.assumed;
             let source_pose = source_frame.pose?;
             let Some(owner_pose) = owner_frame.pose else {
                 return (!assumed).then_some(DesignDirectionFrame::Unplaced { owner, source });
@@ -100,7 +170,7 @@ impl PointDirectionCarrier<'_> {
                 assumed,
             })
         };
-        if self.tail_length == 0 {
+        if self.length == 0 {
             return DesignDirectionFrame::Unstated;
         }
         frame().unwrap_or(DesignDirectionFrame::Unread)

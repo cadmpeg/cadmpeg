@@ -6,6 +6,7 @@ use crate::design_v11::body::tests::{
     Stated, SCOPE, STREAM,
 };
 use crate::records::dimensions::DesignRecipeReference;
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::hole::{DesignHoleEdge, DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -1659,4 +1660,74 @@ fn a_proven_direct_face_keeps_precedence_over_the_carriers_sketch_plane() {
     let start = hole(&stated).start.as_ref().unwrap();
     assert_eq!(names(start), [70]);
     assert!(!format!("{:?}", start.picks).contains("SketchFrame"));
+}
+
+/// The hole of [`document`] whose carrier and point record have the frame
+/// `frame`: its position, its direction, and the losses that name a frame.
+fn framed(document: &mut Document, frame: &DesignDirectionFrame) -> ([f64; 3], [f64; 3], usize) {
+    let DesignScopePayloadMut::Hole(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("hole scope")
+    };
+    let point = slot.point.as_mut().unwrap();
+    point.frame = frame.clone();
+    point.locations[0].frame = frame.clone();
+    let stated = document.stated();
+    let held = hole(&stated);
+    let HolePositions::Placed(points) = &held.positions else {
+        panic!("expected a placed point")
+    };
+    let at = points[0].resolved.unwrap().get();
+    let along = Vector3::from(held.direction.as_ref().unwrap().resolved.unwrap());
+    let charged = stated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureDirectionFrameAssumed.kind())
+        .count();
+    ([at.x, at.y, at.z], [along.x, along.y, along.z], charged)
+}
+
+#[test]
+fn a_hole_at_an_entity_of_another_component_has_the_frame_of_its_own() {
+    use crate::test_support::direction_frame::{
+        assumed_direction, located_direction, own_direction,
+    };
+    let unplaced = DesignDirectionFrame::Unplaced {
+        owner: 140,
+        source: 141,
+    };
+    let stored = ([10.0, 20.0, 30.0], [0.0, 0.0, -1.0]);
+    let turned = ([80.0, -10.0, -20.0], [-1.0, 0.0, 0.0]);
+    for (frame, expected, charged) in [
+        (DesignDirectionFrame::Owner, stored, 0),
+        (located_direction(), turned, 0),
+        (assumed_direction(), turned, 2),
+        (own_direction(), stored, 0),
+        (unplaced, stored, 2),
+        (DesignDirectionFrame::Unstated, stored, 2),
+        (DesignDirectionFrame::Unread, stored, 2),
+    ] {
+        let (at, along, losses) = framed(&mut document(extent()), &frame);
+        for (value, expected) in at
+            .into_iter()
+            .chain(along)
+            .zip(expected.0.into_iter().chain(expected.1))
+        {
+            assert!((value - expected).abs() < 1.0e-9, "{frame:?} {at:?}");
+        }
+        assert_eq!(losses, charged, "{frame:?}");
+    }
+}
+
+#[test]
+fn a_hole_record_without_locators_is_not_charged_in_a_design_with_one_component() {
+    use crate::test_support::origin_types::component_row;
+    for (components, charged) in [(vec![1], 0), (vec![1, 60], 2)] {
+        let mut document = document(extent());
+        let row = component_row("f3d:Design/MetaStream.dat", components);
+        document.records.design_types.push(row);
+        let (_, _, losses) = framed(&mut document, &DesignDirectionFrame::Unstated);
+        assert_eq!(losses, charged);
+    }
 }

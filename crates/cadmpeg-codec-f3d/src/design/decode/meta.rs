@@ -1250,6 +1250,14 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
     Some(entries)
 }
 
+/// Whether the Design type table lists one component for `stream`.
+pub(crate) fn has_one_component(types: &[SegmentType], stream: &str) -> bool {
+    stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+        .is_some_and(|entry| with_origin_summary(types, &entry, |summary| summary.components == 1))
+}
+
 /// The entities of the origin of a stream that stores one component.
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
     let Some(entry) = stream

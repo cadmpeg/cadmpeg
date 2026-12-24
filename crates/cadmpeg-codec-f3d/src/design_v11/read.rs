@@ -43,7 +43,7 @@ use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
-    classify_origin_entity, component_origins, is_construction_axis_entity,
+    classify_origin_entity, component_origins, has_one_component, is_construction_axis_entity,
     is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
 };
 use crate::ids::native_stream;
@@ -2038,6 +2038,13 @@ impl<'a> Read<'a> {
         native_stream(&scope.id)
             .and_then(|stream| self.index.origins.get(stream))
             .is_some_and(|origin| !origin.is_empty())
+    }
+
+    /// Whether the stream of `scope` has one component, so that all its numbers
+    /// have one frame.
+    pub(super) fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .is_some_and(|stream| has_one_component(self.index.design_types, stream))
     }
 
     /// The origin entity, Work Plane, or Work Axis whose persistent identity is

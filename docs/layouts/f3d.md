@@ -1404,7 +1404,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 4 | `input_count` | `u32` | little | spec | the counted input-reference count at offset `93` |
@@ -1426,7 +1426,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 24 | `tangent_point_data` | `f64[3]` | little | spec | Version `2` stores a tangent triple at offset `93` |
@@ -1477,7 +1477,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 1 | `tangent_prefix` | `u8` | little | spec | a tangent-data prefix byte at offset `93` |
@@ -1488,7 +1488,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 22 B
 
-Offsets are relative to the end of the counted input run, when both references are present.
+Offsets are relative to the end of the counted input run, when both references are present. A version-3 point-data record stores the same references after its counted input run.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs`

@@ -12,6 +12,7 @@ use crate::records::feature::combine::{
     DesignCombineBodyNode, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
     DesignCombineOperation, DesignCombineTools,
 };
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleLocation};
 use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::records::feature::sheet_metal::fold::DesignRefoldOperation;
@@ -164,6 +165,7 @@ impl Document {
             record_index: 46,
             position: crate::test_support::reals([1.0, 2.0, 0.0]),
             position_offset: 0,
+            frame: DesignDirectionFrame::Owner,
             reference_type: 10,
             vertex_input: Some(sketch_point()),
             plane: None,

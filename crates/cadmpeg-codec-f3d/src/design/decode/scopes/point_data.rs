@@ -13,10 +13,14 @@ use crate::records::feature::work_geometry::DesignWorkPointInput;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
 use cadmpeg_core::decode::View;
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// Type GUID of the point-data class a `WorkPoint` scope references. Every
 /// record of this class carries the `point3d` member sequence below.
 pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
+
+/// Type version of a point-data record whose tail has a settled frame.
+pub(super) const POINT_DATA_VERSION: u32 = 3;
 
 /// The base class level of a point-data record, read under one record version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +35,18 @@ struct PointDataLevel {
     reference_type_at: usize,
     /// Counted input-reference run that closes the level.
     inputs: Vec<DesignWorkPointInput>,
+    /// Byte offset of the end of the input run.
+    inputs_end: usize,
+}
+
+/// A point-data record and the places of its members that the construction
+/// does not hold.
+pub(super) struct ExactPointData {
+    pub(super) construction: DesignWorkPointConstruction,
+    /// Byte offset of the two point parameters.
+    pub(super) parameters_at: usize,
+    /// The bytes after the input run.
+    pub(super) tail: Range<usize>,
 }
 
 /// Read the base class level of the point-data class at `start` under one
@@ -90,6 +106,7 @@ fn point_data_level(
         reference_type,
         reference_type_at,
         inputs,
+        inputs_end: cursor,
     })
 }
 
@@ -126,17 +143,16 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     stream_types: &HashMap<u64, (&str, u32)>,
 ) -> Option<DesignWorkPointConstruction> {
     exact_point_data(bytes, records, point_record_indices, stream_types)
-        .map(|(construction, _)| construction)
+        .map(|point| point.construction)
 }
 
-/// The construction of a point-data record and the byte offset of its two
-/// point parameters.
+/// The one point-data record among `point_record_indices`.
 pub(super) fn exact_point_data<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     point_record_indices: impl IntoIterator<Item = &'a u32>,
     stream_types: &HashMap<u64, (&str, u32)>,
-) -> Option<(DesignWorkPointConstruction, usize)> {
+) -> Option<ExactPointData> {
     let mut candidate = None;
     for record_index in point_record_indices {
         for (start, paired) in records.frames(*record_index) {
@@ -194,7 +210,11 @@ pub(super) fn exact_point_data<'a>(
                         .ok()?,
                     reference_type_offset: u64::try_from(level.reference_type_at).ok()?,
                 };
-                let located = (construction, level.parameters_at);
+                let located = ExactPointData {
+                    construction,
+                    parameters_at: level.parameters_at,
+                    tail: level.inputs_end..paired,
+                };
                 if candidate.replace(located).is_some() {
                     return None;
                 }

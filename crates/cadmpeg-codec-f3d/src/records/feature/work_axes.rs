@@ -1,3 +1,4 @@
+use super::direction_frame::DesignDirectionFrame;
 use crate::bytes::reference_fields::{ReadField, ReferenceFields};
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -90,6 +91,9 @@ pub(crate) struct DesignWorkAxisCandidate {
     pub(crate) prefix: AxisCarrierPrefix,
     pub(crate) origin: [ReadField<FiniteReal>; 3],
     pub(crate) displacement: [ReadField<FiniteReal>; 3],
+    /// The frame of `origin` and `displacement`.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) frame: DesignDirectionFrame,
     pub(crate) source: Option<DesignWorkAxisSource>,
     pub(crate) endpoints: Vec<AxisEndpoint>,
     pub(crate) complete: bool,
@@ -137,6 +141,9 @@ pub(crate) struct AxisEndpointReading {
     pub(crate) parameters: [ReadField<FiniteReal>; 2],
     pub(crate) pick_point_parameter: ReadField<AxisReference>,
     pub(crate) position: [ReadField<FiniteReal>; 3],
+    /// The frame of `position`.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) frame: DesignDirectionFrame,
     pub(crate) reference_type: ReadField<u32>,
     pub(crate) tangent: [ReadField<FiniteReal>; 3],
     pub(crate) inputs: AxisReferenceRun,
