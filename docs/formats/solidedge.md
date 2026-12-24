@@ -1775,12 +1775,21 @@ edge between the pair), the decoder also charges
 undifferentiated feature name, the pick stays native with its moniker bytes
 and charges `feature.pick-name-ambiguous`. When only one side or neither side
 survives, the pick stays native with its moniker bytes and charges
-`feature.pick-face-missing`. Similarly, face selections and extent
-end-face picks preserve `0x01 93 42 02` bytes when the header frames cleanly
-and resolve surviving earlier faces to their structured names. Moniker records
-with another tag (`0x43`, `0x46`, or `0x04`) or a mismatched count leave the
-native name unset (for edges) or fall back to the proxy object identifier and
-record index (for faces).
+`feature.pick-face-missing`. When a round or chamfer proxy header frames sequentially to the 30-byte footer,
+every leaf is a `0x02 93 42 02` edge moniker wrapped directly by a
+`0x07 93 20 00` node named `SEGetSmoothEdgeSeq\0` with flag bytes `01 01`, and
+the leaf count differs from the geometry record count, the decoder emits
+`Picks::Rule` with one `SelectionRule::Explicit` term holding the distinct
+start-edge monikers and `Propagation::Connected` with `Continuity::G1`, and
+retains every decoded geometry witness in `resolved`. `SEGetRoundableEdgeSeq`
+can turn sharp corners, and `JMGetRoundableEdgesOfFace2` wraps one
+`0x01 93 42 02` face moniker while omitting non-roundable edges of that face,
+so those selectors stay `Picks::Named` with their witnesses. Similarly, face
+selections and extent end-face picks preserve `0x01 93 42 02` bytes when the
+header frames cleanly and resolve surviving earlier faces to their structured
+names. Moniker records with another tag (`0x43`, `0x46`, or `0x04`) or a
+mismatched count leave the native name unset (for edges) or fall back to the
+proxy object identifier and record index (for faces).
 
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.
@@ -1932,7 +1941,20 @@ A circular pattern references one `CLSID_JArc2d` object. Its centre is on
 the pattern axis, which is normal to the profile plane. The first count is
 the number of instances, and the angle between instances is the
 `f64` at `E` + 34. The instances follow the seed counter-clockwise about
-the profile normal `A` (§5.1).
+the profile normal `A` (§5.1). For a `JMSmartPatternFunction` circular pattern
+(§8.3), the `CLSID_JArc2d` direction byte at offset `34` (§5.2) gives the
+result-group order: `1` steps counter-clockwise so result group `r` (counted
+from `0`) is instance `[r + 1]`, and `0` steps clockwise so, for a full-turn
+pattern, result group `r` is instance `[count - (r + 1)]` in the
+counter-clockwise frame convention.
+
+A `JMFastPatternFunction` or `JMBodyPatternFunction` carrier part names no
+per-copy instance identifier or seed face in the face attributes, so faces
+referencing that carrier link to `TopoName::Generated` for the group feature.
+A `JMFastMirrorFunction` carrier part names one mirrored copy, so faces
+referencing it link to `TopoName::Instance` with index `[1]` over the seed
+feature or copy name when the seed resolves to a solid or group feature, and
+otherwise to `TopoName::Generated` for the mirror feature.
 
 All values are in profile coordinates, metres and radians.
 
@@ -3108,14 +3130,35 @@ persistent topology names and producing features:
   feature object identifier.
 
 The decoder records resolved `guid:index` native names in `Design.names` for
-surviving faces, edges, and vertices. For non-embedded documents, when every
-`SolidEdge/MNKR_ATTR_CID` value on a surviving face names a feature in the
-ordered timeline before the rollback position, the decoder emits
-`TopoName::Blend` (with empty `between`) for fillet and chamfer features,
-`TopoName::Generated` (with `NameKind::Face` and no role) for other features,
-and `TopoName::Merged` (with no merger feature) when the face carries more
-than one distinct producer. Surviving faces that carry no resolved producer
-charge one `face.producer-unlinked` summary note per document.
+surviving faces, edges, and vertices. For non-embedded documents, the decoder
+maps each `SolidEdge/MNKR_ATTR_CID` identifier on a surviving face either
+directly to a feature in the ordered timeline or through a listed
+`CLSID_JMGroup` (§8.1–§8.3):
+
+- `JMFastPatternFunction`, `JMBodyPatternFunction`, unresolved
+  `CLSID_JMGroup` features, and multi-run or partial-clockwise smart patterns
+  emit `TopoName::Generated` (with `NameKind::Face` and no role) for the group
+  feature.
+- `JMFastMirrorFunction` and `JMMirrorCopyFunction` copy parts emit
+  `TopoName::Instance` with index `[1]` over the seed name (recursively
+  resolving nested copies) when the mirror layout resolves, copy and seed
+  function names align, and the seed resolves to a feature or copy.
+- One-run linear and circular `JMSmartPatternFunction` result parts emit
+  `TopoName::Instance` with the occurrence coordinate from §8.1 over the
+  paired seed name (recursively resolving nested copies).
+- Fillet and chamfer features emit `TopoName::Blend` (with empty `between`);
+  other timeline features emit `TopoName::Generated` (with `NameKind::Face`
+  and no role).
+- A face carrying more than one distinct contributor emits `TopoName::Merged`
+  (with no merger feature).
+
+Every feature mentioned by the resulting name must lie in the ordered timeline
+before the rollback position. Child `JMHoleFunction` parts of expanded
+`JMUserDefinedPatternFunction` multi-hole groups (§8.3) are timeline features
+and link directly. Surviving faces that carry no resolved producer (such as
+`CLSID_JFaceSet` objects, unlisted features outside the navigator, or faces
+under an unread rollback) charge one `face.producer-unlinked` summary note per
+document.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is

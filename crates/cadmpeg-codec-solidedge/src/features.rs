@@ -927,7 +927,7 @@ fn folder_members(object: &Object<'_>) -> Option<Vec<u32>> {
 
 /// The function name of a `CLSID_JMPart` object (§4.2): a counted block at
 /// offset 132, then a counted ASCII name ending with one zero byte.
-fn function_name(object: &Object<'_>) -> Option<String> {
+pub(crate) fn function_name(object: &Object<'_>) -> Option<String> {
     function_span(object).map(|(name, _)| name)
 }
 
@@ -1637,12 +1637,12 @@ pub(crate) fn project<'a>(
     stored: &crate::brep::StoredBodies,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<crate::face_names::ProducerLinks, CodecError> {
     let Some(types_entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM space map or type table is absent; the feature order is not transferred",
         ));
-        return Ok(());
+        return Ok(crate::face_names::ProducerLinks::default());
     };
     let maps = match open_cluster_maps(
         |path| snapshot.stream(path),
@@ -1654,7 +1654,7 @@ pub(crate) fn project<'a>(
                 "{}; the feature order is not transferred",
                 error.message()
             )));
-            return Ok(());
+            return Ok(crate::face_names::ProducerLinks::default());
         }
     };
     let types = match snapshot.open(ctx, types_entry) {
@@ -1665,14 +1665,14 @@ pub(crate) fn project<'a>(
                 "the PSM space map or type table could not be read: {error}; the feature order \
                  is not transferred"
             )));
-            return Ok(());
+            return Ok(crate::face_names::ProducerLinks::default());
         }
     };
     let Some(types) = TypeTable::parse(types.window()) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM space map or type table does not parse; the feature order is not transferred",
         ));
-        return Ok(());
+        return Ok(crate::face_names::ProducerLinks::default());
     };
     if types.finite_relations() > 0 {
         losses.push(SolidEdgeLossCode::FeatureTypeRelationUnread.note(format!(
@@ -1685,7 +1685,7 @@ pub(crate) fn project<'a>(
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM cluster does not match its space map; the feature order is not transferred",
         ));
-        return Ok(());
+        return Ok(crate::face_names::ProducerLinks::default());
     };
     let (last, listed, apart, built) = match navigator(&cluster, &types) {
         Navigator::Features {
@@ -1724,7 +1724,7 @@ pub(crate) fn project<'a>(
                      order is not transferred",
                 ));
             }
-            return Ok(());
+            return Ok(crate::face_names::ProducerLinks::default());
         }
         Navigator::Unread => {
             losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
@@ -1738,7 +1738,7 @@ pub(crate) fn project<'a>(
                     unread_form(&cluster)
                 },
             )));
-            return Ok(());
+            return Ok(crate::face_names::ProducerLinks::default());
         }
     };
     if !cluster
@@ -1793,7 +1793,7 @@ pub(crate) fn project<'a>(
                 "a listed feature has no readable kind; the feature order is not transferred",
             ),
         );
-        return Ok(());
+        return Ok(crate::face_names::ProducerLinks::default());
     };
     losses.extend(notes);
     if features.is_empty() {
@@ -1803,7 +1803,7 @@ pub(crate) fn project<'a>(
                     .note("the navigator lists items, but the listed items state no feature"),
             );
         }
-        return Ok(());
+        return Ok(crate::face_names::ProducerLinks::default());
     }
     let members: Vec<Member> = features
         .iter()
@@ -1884,7 +1884,7 @@ pub(crate) fn project<'a>(
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::coord_system::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);
-    crate::patterns::project(&cluster, &types, &listed, ir, losses);
+    let producer_links = crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
     if targets_at_end {
         let one_design_body = match design_entries {
@@ -1917,7 +1917,7 @@ pub(crate) fn project<'a>(
              family only"
         )));
     }
-    Ok(())
+    Ok(producer_links)
 }
 
 #[cfg(test)]

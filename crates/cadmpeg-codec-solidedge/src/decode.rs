@@ -250,11 +250,12 @@ pub(crate) fn decode(
                     displays.len(),
                 )));
         }
+        let mut producer_links = face_names::ProducerLinks::default();
         if let Ok(cluster) = cluster {
             if design {
                 stored_bodies.sole =
                     all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
-                features::project(
+                producer_links = features::project(
                     ctx,
                     &member,
                     cluster,
@@ -294,7 +295,7 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
-        face_names::project(&body_names, &mut ir, &mut body.losses);
+        face_names::project(&body_names, &producer_links, &mut ir, &mut body.losses);
         let root_id = root_definition();
         let display_targets = crate::display::Targets {
             body_keys: &stored_bodies.keys,

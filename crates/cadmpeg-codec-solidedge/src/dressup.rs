@@ -48,7 +48,8 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{
-    edge_line, edge_selection, face_selection, selects_several_edges, vertex_point, PROXY_CLASS,
+    dressup_edge_selection, edge_line, face_selection, selects_several_edges, vertex_point,
+    PROXY_CLASS,
 };
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
@@ -200,7 +201,7 @@ fn edges_of<O: MemberOrder>(
     after: usize,
 ) -> Result<(Selection<O>, bool), String> {
     let (proxy, _) = named(cluster, types, slot(object, end, after)?, "edge proxy")?;
-    Ok(edge_selection(&proxy))
+    Ok(dressup_edge_selection(&proxy))
 }
 
 /// The thread a tapped hole's properties object stores (§7.2): the diameters

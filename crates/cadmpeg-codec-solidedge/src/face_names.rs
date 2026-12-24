@@ -10,7 +10,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NameEntry, NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{
+    InstanceIndex, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::refs::{EntityRef, Member};
@@ -491,7 +493,53 @@ fn format_monikers(monikers: &BTreeSet<MonikerPair>) -> Option<NativeName> {
     ))
 }
 
-fn is_blend_operation(operation: &FeatureOperation) -> bool {
+/// How a non-timeline PSM carrier or copy object maps to the structured face
+/// name of faces carrying its identifier in `SolidEdge/MNKR_ATTR_CID`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProducerLink {
+    /// A carrier or unresolved-group copy whose faces belong to the emitted
+    /// group feature without a proven copy coordinate or seed face.
+    GroupFeature { group: FeatureId },
+    /// A copy part created by a mirror or smart pattern with a proven copy
+    /// index and seed name.
+    Instance {
+        group: FeatureId,
+        instance: InstanceIndex,
+        of: Box<TopoName>,
+    },
+}
+
+/// Non-timeline carrier and copy object links collected from `CLSID_JMGroup`
+/// features during `features::project`.
+#[derive(Debug, Default)]
+pub(crate) struct ProducerLinks {
+    by_cid: BTreeMap<u32, ProducerLink>,
+    conflicts: BTreeSet<u32>,
+}
+
+impl ProducerLinks {
+    /// Record `link` for non-timeline object `cid`. A conflicting link from a
+    /// different group clears the entry instead of choosing arbitrarily.
+    pub(crate) fn insert(&mut self, cid: u32, link: ProducerLink) {
+        if self.conflicts.contains(&cid) {
+            return;
+        }
+        if let Some(existing) = self.by_cid.get(&cid) {
+            if existing != &link {
+                self.by_cid.remove(&cid);
+                self.conflicts.insert(cid);
+            }
+            return;
+        }
+        self.by_cid.insert(cid, link);
+    }
+
+    pub(crate) fn get(&self, cid: u32) -> Option<&ProducerLink> {
+        self.by_cid.get(&cid)
+    }
+}
+
+pub(crate) fn is_blend_operation(operation: &FeatureOperation) -> bool {
     matches!(
         operation,
         FeatureOperation::Fillet(_)
@@ -503,7 +551,7 @@ fn is_blend_operation(operation: &FeatureOperation) -> bool {
     )
 }
 
-fn face_topo_name(feature: FeatureId, is_blend: bool) -> TopoName {
+pub(crate) fn face_topo_name(feature: FeatureId, is_blend: bool) -> TopoName {
     if is_blend {
         TopoName::Blend {
             feature,
@@ -792,10 +840,24 @@ fn resolve_face_pick(ctx: &ResolveCtx<'_>, pick: &mut Picked, feature_pos: usize
     }
 }
 
+fn pick_has_bytes(pick: &Picked) -> bool {
+    matches!(
+        &pick.native,
+        Some(NativeName {
+            value: NativeNameValue::Bytes(_),
+            ..
+        })
+    )
+}
+
 fn selection_has_bytes<O: MemberOrder>(selection: &Selection<O>) -> bool {
-    matches!(&selection.picks, Picks::Named(members) if members.as_slice().iter().any(|pick| {
-        matches!(&pick.native, Some(NativeName { value: NativeNameValue::Bytes(_), .. }))
-    }))
+    match &selection.picks {
+        Picks::Named(members) => members.as_slice().iter().any(pick_has_bytes),
+        Picks::Rule { terms, .. } => terms
+            .iter()
+            .any(|term| term.seeds.as_slice().iter().any(pick_has_bytes)),
+        Picks::Unread => false,
+    }
 }
 
 fn has_edge_byte_picks(features: &[cadmpeg_ir::design::feature::Feature]) -> bool {
@@ -813,16 +875,10 @@ fn has_edge_byte_picks(features: &[cadmpeg_ir::design::feature::Feature]) -> boo
         })
 }
 
-fn for_each_named_pick<O: MemberOrder>(
-    selection: &mut Selection<O>,
+fn update_members<O: MemberOrder>(
+    members: Members<Picked, O>,
     mut f: impl FnMut(&mut Picked, &mut PickCounts),
-) -> PickCounts {
-    if !selection_has_bytes(selection) {
-        return PickCounts::default();
-    }
-    let Picks::Named(members) = std::mem::replace(&mut selection.picks, Picks::Unread) else {
-        return PickCounts::default();
-    };
+) -> (Members<Picked, O>, PickCounts) {
     let original = members.into_vec();
     let mut updated = original.clone();
     let mut counts = PickCounts::default();
@@ -830,20 +886,97 @@ fn for_each_named_pick<O: MemberOrder>(
         f(pick, &mut counts);
     }
     if let Ok(rebuilt) = Members::new(updated) {
-        selection.picks = Picks::Named(rebuilt);
-        counts
+        (rebuilt, counts)
+    } else if let Ok(restored) = Members::new(original) {
+        (restored, PickCounts::default())
     } else {
-        if let Ok(restored) = Members::new(original) {
-            selection.picks = Picks::Named(restored);
-        }
-        PickCounts::default()
+        (Members::default(), PickCounts::default())
     }
+}
+
+fn for_each_named_pick<O: MemberOrder>(
+    selection: &mut Selection<O>,
+    mut f: impl FnMut(&mut Picked, &mut PickCounts),
+) -> PickCounts {
+    if !selection_has_bytes(selection) {
+        return PickCounts::default();
+    }
+    match std::mem::replace(&mut selection.picks, Picks::Unread) {
+        Picks::Named(members) => {
+            let (rebuilt, counts) = update_members(members, f);
+            selection.picks = Picks::Named(rebuilt);
+            counts
+        }
+        Picks::Rule {
+            mut terms,
+            excluded,
+            resolved,
+        } => {
+            let mut totals = PickCounts::default();
+            for term in &mut terms {
+                if term.seeds.as_slice().iter().any(pick_has_bytes) {
+                    let seeds = std::mem::take(&mut term.seeds);
+                    let (rebuilt, counts) = update_members(seeds, &mut f);
+                    term.seeds = rebuilt;
+                    totals.missing += counts.missing;
+                    totals.ambiguous += counts.ambiguous;
+                }
+            }
+            selection.picks = Picks::Rule {
+                terms,
+                excluded,
+                resolved,
+            };
+            totals
+        }
+        Picks::Unread => PickCounts::default(),
+    }
+}
+
+/// Resolve one `SolidEdge/MNKR_ATTR_CID` value to its structured `TopoName`
+/// when every referenced feature lies in the ordered timeline before `cutoff`.
+fn producer_topo_name(
+    cid: u32,
+    links: &ProducerLinks,
+    feature_order: &BTreeMap<FeatureId, usize>,
+    blend_features: &BTreeSet<FeatureId>,
+    cutoff: usize,
+) -> Option<TopoName> {
+    let within_cutoff = |name: &TopoName| {
+        mentioned_features(name)
+            .into_iter()
+            .all(|fid| feature_order.get(fid).is_some_and(|&pos| pos < cutoff))
+    };
+    let fid = feature_id(cid);
+    if let Some(&pos) = feature_order.get(&fid) {
+        return (pos < cutoff).then(|| face_topo_name(fid.clone(), blend_features.contains(&fid)));
+    }
+    let name = match links.get(cid)? {
+        ProducerLink::GroupFeature { group } => {
+            face_topo_name(group.clone(), blend_features.contains(group))
+        }
+        ProducerLink::Instance {
+            group,
+            instance,
+            of,
+        } => TopoName::Instance {
+            feature: group.clone(),
+            instance: instance.clone(),
+            of: of.clone(),
+        },
+    };
+    within_cutoff(&name).then_some(name)
 }
 
 /// Populate `Design.names` from Parasolid moniker and producer attributes, and
 /// resolve round/chamfer edge picks and face picks to structured `TopoName`
 /// targets where their referenced faces survive and link to earlier features.
-pub(crate) fn project(names: &BodyNames, ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+pub(crate) fn project(
+    names: &BodyNames,
+    links: &ProducerLinks,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
     let (feature_order, rollback_cutoff) = timeline_positions(ir);
     let blend_features: BTreeSet<FeatureId> = ir
         .design
@@ -887,12 +1020,13 @@ pub(crate) fn project(names: &BodyNames, ir: &mut CadIr, losses: &mut Vec<LossNo
             }
             let mut parts = BTreeSet::new();
             for &cid in &attrs.producers {
-                let fid = feature_id(cid);
-                let &pos = feature_order.get(&fid)?;
-                if pos >= cutoff {
-                    return None;
-                }
-                parts.insert(face_topo_name(fid.clone(), blend_features.contains(&fid)));
+                parts.insert(producer_topo_name(
+                    cid,
+                    links,
+                    &feature_order,
+                    &blend_features,
+                    cutoff,
+                )?);
             }
             match parts.len() {
                 0 => None,

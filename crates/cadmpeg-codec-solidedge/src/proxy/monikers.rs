@@ -61,6 +61,19 @@ pub(crate) struct ParsedFaceMoniker {
     pub(crate) pairs: Vec<(u32, u32)>,
 }
 
+/// Selector name wrapping each start edge of a smooth (G1-tangent) edge chain.
+const SMOOTH_EDGE_SEQ_NAME: &[u8] = b"SEGetSmoothEdgeSeq\0";
+/// Flag pair stored on `0x07 93 20 00` selector wrapper nodes.
+const SELECTOR_WRAPPER_FLAGS: [u8; 2] = [0x01, 0x01];
+
+/// One leaf record yielded by walking a proxy header sequentially, paired with
+/// its direct `0x07 93 20 00` selector name when flags equal `[0x01, 0x01]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FramedLeaf<'a> {
+    leaf: Leaf<'a>,
+    selector: Option<&'a [u8]>,
+}
+
 /// One leaf record yielded by walking a proxy header sequentially.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leaf<'a> {
@@ -160,12 +173,13 @@ fn walk_node<'a>(
     mut pos: usize,
     limit: usize,
     depth: usize,
-    leaves: &mut Vec<Leaf<'a>>,
+    leaves: &mut Vec<FramedLeaf<'a>>,
 ) -> Option<usize> {
     if depth > MAX_DEPTH {
         return None;
     }
     let mut step = depth;
+    let mut selector: Option<&'a [u8]> = None;
     loop {
         if step > MAX_DEPTH {
             return None;
@@ -192,10 +206,17 @@ fn walk_node<'a>(
         if kind == 0x07 && sub == 0x20 && sub2 == 0x00 {
             let name_len = usize::try_from(View::u32_le_at(bytes, after_tag)?).ok()?;
             let name_start = after_tag.checked_add(WORD)?;
-            let next = name_start.checked_add(name_len)?.checked_add(2)?;
+            let name_end = name_start.checked_add(name_len)?;
+            let next = name_end.checked_add(2)?;
             if next > limit {
                 return None;
             }
+            let flags = bytes.get(name_end..next)?;
+            selector = if selector.is_none() && flags == SELECTOR_WRAPPER_FLAGS {
+                bytes.get(name_start..name_end)
+            } else {
+                None
+            };
             pos = next;
             step += 1;
             continue;
@@ -224,6 +245,7 @@ fn walk_node<'a>(
             if next > limit {
                 return None;
             }
+            selector = None;
             pos = next;
             step += 1;
             continue;
@@ -242,7 +264,10 @@ fn walk_node<'a>(
             match (kind, sub) {
                 (0x01, 0x42) => {
                     let (_, end) = read_pair_list(bytes, after_guids, limit, guid_count, true)?;
-                    leaves.push(Leaf::Face42(bytes.get(pos..end)?));
+                    leaves.push(FramedLeaf {
+                        leaf: Leaf::Face42(bytes.get(pos..end)?),
+                        selector,
+                    });
                     return Some(end);
                 }
                 (0x01, 0x46) => {
@@ -256,19 +281,28 @@ fn walk_node<'a>(
                         guid_count,
                         extra,
                     )?;
-                    leaves.push(Leaf::Face46);
+                    leaves.push(FramedLeaf {
+                        leaf: Leaf::Face46,
+                        selector,
+                    });
                     return Some(end);
                 }
                 (0x02, 0x42) => {
                     let (_, after_first) =
                         read_pair_list(bytes, after_guids, limit, guid_count, true)?;
                     let (_, end) = read_pair_list(bytes, after_first, limit, guid_count, true)?;
-                    leaves.push(Leaf::Edge42(bytes.get(pos..end)?));
+                    leaves.push(FramedLeaf {
+                        leaf: Leaf::Edge42(bytes.get(pos..end)?),
+                        selector,
+                    });
                     return Some(end);
                 }
                 (0x02, 0x43) => {
                     let end = skip_pair_lists(bytes, after_guids, limit, guid_count, 3)?;
-                    leaves.push(Leaf::Edge43);
+                    leaves.push(FramedLeaf {
+                        leaf: Leaf::Edge43,
+                        selector,
+                    });
                     return Some(end);
                 }
                 (0x02, 0x46) => {
@@ -280,7 +314,10 @@ fn walk_node<'a>(
                     let lists_start = after_head.checked_add(2 * WORD)?;
                     let extra_lists = first_extra.checked_add(second_extra)?;
                     let end = skip_pair_lists(bytes, lists_start, limit, guid_count, extra_lists)?;
-                    leaves.push(Leaf::Edge46);
+                    leaves.push(FramedLeaf {
+                        leaf: Leaf::Edge46,
+                        selector,
+                    });
                     return Some(end);
                 }
                 _ => return None,
@@ -293,7 +330,10 @@ fn walk_node<'a>(
             let (guids, after_guids) =
                 read_guids(bytes, after_tag.checked_add(2 * WORD + 1)?, limit)?;
             let (_, end) = read_pair_list(bytes, after_guids, limit, guids.len(), false)?;
-            leaves.push(Leaf::Other);
+            leaves.push(FramedLeaf {
+                leaf: Leaf::Other,
+                selector,
+            });
             return Some(end);
         }
         return None;
@@ -302,7 +342,7 @@ fn walk_node<'a>(
 
 /// Walk the moniker header of `bytes` up to `first_class_at` and verify its
 /// 30-byte footer matches `stated`.
-fn walk_header(bytes: &[u8], first_class_at: usize, stated: usize) -> Option<Vec<Leaf<'_>>> {
+fn walk_header(bytes: &[u8], first_class_at: usize, stated: usize) -> Option<Vec<FramedLeaf<'_>>> {
     let start = header_start(bytes)?;
     if start >= first_class_at || first_class_at > bytes.len() {
         return None;
@@ -334,13 +374,37 @@ pub(crate) fn edge_monikers(
 ) -> Option<Vec<&[u8]>> {
     let leaves = walk_header(bytes, first_class_at, stated)?;
     let mut out = Vec::with_capacity(leaves.len());
-    for leaf in leaves {
-        let Leaf::Edge42(raw) = leaf else {
+    for entry in leaves {
+        let Leaf::Edge42(raw) = entry.leaf else {
             return None;
         };
         out.push(raw);
     }
     (out.len() == stated && !out.is_empty()).then_some(out)
+}
+
+/// The `0x02 93 42 02` start-edge monikers of a framed `SEGetSmoothEdgeSeq`
+/// selector proxy whose leaf count differs from `stated` (§7.6).
+pub(crate) fn smooth_edge_seq_monikers(
+    bytes: &[u8],
+    first_class_at: usize,
+    stated: usize,
+) -> Option<Vec<&[u8]>> {
+    let leaves = walk_header(bytes, first_class_at, stated)?;
+    if leaves.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(leaves.len());
+    for entry in leaves {
+        let Leaf::Edge42(raw) = entry.leaf else {
+            return None;
+        };
+        if entry.selector != Some(SMOOTH_EDGE_SEQ_NAME) {
+            return None;
+        }
+        out.push(raw);
+    }
+    Some(out)
 }
 
 /// The `0x01 93 42 02` face moniker records in a sequentially framed proxy
@@ -353,8 +417,8 @@ pub(crate) fn face_monikers(
 ) -> Option<Vec<&[u8]>> {
     let leaves = walk_header(bytes, first_class_at, stated)?;
     let mut out = Vec::with_capacity(leaves.len());
-    for leaf in leaves {
-        let Leaf::Face42(raw) = leaf else {
+    for entry in leaves {
+        let Leaf::Face42(raw) = entry.leaf else {
             return None;
         };
         out.push(raw);
