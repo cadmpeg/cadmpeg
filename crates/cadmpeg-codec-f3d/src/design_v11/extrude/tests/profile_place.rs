@@ -238,6 +238,8 @@ fn a_profile_that_also_selects_in_the_component_of_the_feature_states_no_placeme
     }
 }
 
+type Change = fn(&mut Document);
+
 #[test]
 fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
     let unknown = |document: &mut Document| {
@@ -255,7 +257,7 @@ fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
         document.definitions[0].occurrences.push(other.id.clone());
         document.occurrences.push(other);
     };
-    let cases: [(fn(&mut Document), f64, bool); 6] = [
+    let cases: [(Change, f64, bool); 6] = [
         (unknown, 10.0, false),
         (unknown, 30.0, true),
         (elsewhere, 10.0, false),
