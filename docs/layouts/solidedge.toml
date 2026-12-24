@@ -1948,7 +1948,7 @@ name = "pattern_group"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
 section = "8.1"
-anchor = "A pattern is a `CLSID_JMGroup` entry of the navigator (§4.1). The group"
+anchor = "When no counted `JMGroupDummyFastPatternFunction` name is present, the group"
 size = 341
 
 [[record.gap]]
@@ -2040,9 +2040,74 @@ size = 229
 note = "Offsets after the seed list move with the seed count c. §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c. §8.3 states the function name length at 232 + 4·c."
 
 [[record]]
+name = "dummy_fast_pattern_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+section = "8.1"
+anchor = "Relative to the end of"
+size = 72
+note = "Offsets start after the counted function name JMGroupDummyFastPatternFunction including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 32
+note = "Self reference triple and GUID."
+
+[[record.field]]
+name = "carrier_tag"
+offset = 32
+type = "u32"
+value = 0x10
+source = "spec"
+anchor = "| 32 | `u32` `0x10` |"
+
+[[record.field]]
+name = "carrier_mark"
+offset = 36
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 36 | `u32` `0x80000000` |"
+
+[[record.field]]
+name = "carrier"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "| 40 | `u32` identifier of the carrier `CLSID_JMPart`"
+
+[[record.gap]]
+offset = 44
+size = 16
+note = "Carrier reference GUID."
+
+[[record.field]]
+name = "seed_tag"
+offset = 60
+type = "u32"
+value = 0x10
+source = "spec"
+anchor = "| 60 | `u32` `0x10` |"
+
+[[record.field]]
+name = "seed_mark"
+offset = 64
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 64 | `u32` `0x80000000` |"
+
+[[record.field]]
+name = "seed"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | `u32` identifier of the seed feature |"
+
+[[record]]
 name = "smart_pattern_group"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/features/unlisted.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
 section = "8.3"
 anchor = "A smart pattern group is a `CLSID_JMGroup` entry of the navigator."
 size = 56
@@ -2057,32 +2122,62 @@ name = "occurrence_count"
 offset = 40
 type = "u32"
 source = "spec"
-anchor = "| 40 | `u32` occurrence count `n` |"
+anchor = "| 40 | `u32` occurrence count `n` (`n >= 2`) |"
+
+[[record.field]]
+name = "header"
+offset = 44
+type = "u32[3]"
+source = "spec"
+anchor = "| 44 | three `u32` header words: `1`, `0`, `1` |"
+
+[[record]]
+name = "smart_pattern_driver"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+section = "8.3"
+anchor = "Relative to the end of `JMSmartPatternFunction` including its zero byte"
+size = 72
+note = "Offsets start after the counted function name JMSmartPatternFunction including its zero byte."
 
 [[record.gap]]
-offset = 44
-size = 12
-note = "§8.3 states no field between the occurrence count and the first occurrence entry."
+offset = 0
+size = 68
+note = "Other slots after the function name are not read."
+
+[[record.field]]
+name = "driver"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | `u32` identifier of the pattern driver"
 
 [[record]]
 name = "pattern_result_group"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/features/unlisted.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
 section = "8.3"
-anchor = "result group lists the parts of one occurrence:"
-size = 60
+anchor = "That result group"
+size = 56
 
 [[record.gap]]
 offset = 0
-size = 56
-note = "§8.3 states no field before the name of the result group."
+size = 40
+note = "§8.3 states no field before the entry count."
 
 [[record.field]]
-name = "name_length"
-offset = 56
+name = "entry_count"
+offset = 40
 type = "u32"
 source = "spec"
-anchor = "| 56 | `u32` byte count `L` of the name of the result group, with its zero byte |"
+anchor = "| 40 | `u32` entry count `m` |"
+
+[[record.field]]
+name = "header"
+offset = 44
+type = "u32[3]"
+source = "spec"
+anchor = "| 44 | three `u32` header words: `1`, `1`, `1` |"
 
 [[record]]
 name = "reference_plane"
@@ -5144,7 +5239,7 @@ name = "fast_mirror_slots"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
 section = "8.2"
-anchor = "A fast-mirror group stores its `JMFastMirrorFunction` part identifier at"
+anchor = "A fast-mirror group is a `JMGroupDummyFastPatternFunction` wrapper group"
 size = 72
 note = "Offsets start after the function name, including its zero byte."
 
@@ -8035,6 +8130,55 @@ source = "spec"
 anchor = "| 44 | `u32` count `N` of section views |"
 
 [[record]]
+name = "procedure_owner"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/unlisted.rs"
+section = "4.1"
+anchor = "The procedural owner is the `CLSID_JMPartOwner` object with the name"
+size = 63
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "Object frame and flag word."
+
+[[record.field]]
+name = "name_length"
+offset = 12
+type = "u32"
+value = 10
+source = "spec"
+anchor = "| 12 | `u32` `10`, the byte count of the name with its zero byte |"
+
+[[record.field]]
+name = "name"
+offset = 16
+type = "bytes[9]"
+value = "PROCEDURE"
+source = "spec"
+anchor = "| 16 | ASCII `PROCEDURE` and one zero byte |"
+
+[[record.gap]]
+offset = 25
+size = 33
+note = "The zero byte of the name, then bytes that §4.1 does not state."
+
+[[record.field]]
+name = "form"
+offset = 58
+type = "u8"
+value = 3
+source = "spec"
+anchor = "| 58 | `u8` `3` |"
+
+[[record.field]]
+name = "entry_count"
+offset = 59
+type = "u32"
+source = "spec"
+anchor = "| 59 | `u32` count `N` of procedural entries |"
+
+[[record]]
 name = "part_owner_rollback"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
@@ -9191,3 +9335,318 @@ anchor = "and a `u32` object identifier at record offset `8`."
 offset = 12
 size = 16
 note = "§17.3 states no field after the object identifier."
+
+[[record]]
+name = "reference_plane_display"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/reference_planes.rs"
+section = "8.2"
+anchor = "A reference plane also stores a unit local X-axis vector as three `f64` at"
+size = 222
+
+[[record.gap]]
+offset = 0
+size = 61
+note = "Point, normal, and object header covered by reference_plane."
+
+[[record.field]]
+name = "x_axis"
+offset = 61
+type = "f64[3]"
+source = "spec"
+anchor = "offset 61, and a five-point closed coplanar orthogonal display rectangle at"
+
+[[record.gap]]
+offset = 85
+size = 17
+note = "Header bytes before the five-point display rectangle."
+
+[[record.field]]
+name = "rect_corner_0"
+offset = 102
+type = "f64[3]"
+source = "spec"
+anchor = "offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres)."
+
+[[record.field]]
+name = "rect_corner_1"
+offset = 126
+type = "f64[3]"
+source = "spec"
+anchor = "offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres)."
+
+[[record.field]]
+name = "rect_corner_2"
+offset = 150
+type = "f64[3]"
+source = "spec"
+anchor = "offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres)."
+
+[[record.field]]
+name = "rect_corner_3"
+offset = 174
+type = "f64[3]"
+source = "spec"
+anchor = "offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres)."
+
+[[record.field]]
+name = "rect_corner_4"
+offset = 198
+type = "f64[3]"
+source = "spec"
+anchor = "offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres)."
+
+[[record]]
+name = "reference_plane_construction_current"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/reference_planes.rs"
+section = "8.2"
+anchor = "When the slot header lies at offset 433,"
+size = 613
+
+[[record.gap]]
+offset = 0
+size = 433
+note = "Resolved plane, display rectangle, and object header."
+
+[[record.field]]
+name = "slot_tag"
+offset = 433
+type = "u32"
+value = 0x10
+source = "spec"
+anchor = "When the slot header lies at offset 433,"
+
+[[record.field]]
+name = "slot_mark"
+offset = 437
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "Those offsets apply when the slot header `(0x10, 0x80000000)`"
+
+[[record.field]]
+name = "kind"
+offset = 441
+type = "u32"
+source = "spec"
+anchor = "the selector is at offset 441, the three parent slots are at offsets 469, 497"
+
+[[record.gap]]
+offset = 445
+size = 24
+note = "Slot GUID and next slot header."
+
+[[record.field]]
+name = "first_parent"
+offset = 469
+type = "u32"
+source = "spec"
+anchor = "the selector is at offset 441, the three parent slots are at offsets 469, 497"
+
+[[record.gap]]
+offset = 473
+size = 24
+note = "Slot GUID and next slot header."
+
+[[record.field]]
+name = "second_parent"
+offset = 497
+type = "u32"
+source = "spec"
+anchor = "the selector is at offset 441, the three parent slots are at offsets 469, 497"
+
+[[record.gap]]
+offset = 501
+size = 24
+note = "Slot GUID and next slot header."
+
+[[record.field]]
+name = "third_parent"
+offset = 525
+type = "u32"
+source = "spec"
+anchor = "and 525, the dimension or `Double Value Object` parameter is at offset 553,"
+
+[[record.gap]]
+offset = 529
+size = 24
+note = "Slot GUID and next slot header."
+
+[[record.field]]
+name = "value"
+offset = 553
+type = "u32"
+source = "spec"
+anchor = "and 525, the dimension or `Double Value Object` parameter is at offset 553,"
+
+[[record.gap]]
+offset = 557
+size = 24
+note = "Slot GUID and next slot header."
+
+[[record.field]]
+name = "side"
+offset = 581
+type = "u32"
+source = "spec"
+anchor = "and optional side and mode scalar slots lie at offsets 581 and 609."
+
+[[record.gap]]
+offset = 585
+size = 24
+note = "Slot GUID and next slot header."
+
+[[record.field]]
+name = "option"
+offset = 609
+type = "u32"
+source = "spec"
+anchor = "and optional side and mode scalar slots lie at offsets 581 and 609."
+
+[[record]]
+name = "coord_system_transform"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/coord_system.rs"
+section = "8.2"
+anchor = "offset 1727 the object stores a 13-`f64` world transform:"
+size = 1831
+
+[[record.gap]]
+offset = 0
+size = 1727
+note = "Header, associative function name, scalar slots, and parent reference."
+
+[[record.field]]
+name = "x_axis"
+offset = 1727
+type = "f64[3]"
+source = "spec"
+anchor = "nine row-major"
+
+[[record.field]]
+name = "y_axis"
+offset = 1751
+type = "f64[3]"
+source = "spec"
+anchor = "nine row-major"
+
+[[record.field]]
+name = "z_axis"
+offset = 1775
+type = "f64[3]"
+source = "spec"
+anchor = "nine row-major"
+
+[[record.field]]
+name = "origin"
+offset = 1799
+type = "f64[3]"
+source = "spec"
+anchor = "three origin coordinates in"
+
+[[record.field]]
+name = "one"
+offset = 1823
+type = "f64"
+source = "spec"
+anchor = "and `1.0` at offset 1823."
+
+[[record]]
+name = "thread_slots"
+kind = "slot"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/thread.rs"
+section = "7.2"
+anchor = "A `CLSID_JMPart` feature with function `JMThreadFunction` stores these"
+
+[[record.field]]
+name = "properties"
+type = "u32"
+source = "spec"
+anchor = "| 60 | single | the `CLSID_JMHolePropData` object with type `5` |"
+
+[[record.field]]
+name = "face"
+type = "u32"
+source = "spec"
+anchor = "| 88 | list of 1 | the `CLSID_JMTopologyProxy` that selects the cylindrical face |"
+
+[[record.field]]
+name = "direction"
+type = "u32"
+source = "spec"
+anchor = "| 120 | list of 1 | a `Double Value Object` direction code |"
+
+[[record.field]]
+name = "start"
+type = "u32"
+source = "spec"
+anchor = "| 152 | list of 1 | the start `CLSID_JMTopologyProxy` (edge or vertex) |"
+
+[[record.field]]
+name = "depth"
+type = "u32"
+source = "spec"
+anchor = "| 184 | single | a `Double Value Object` blind depth in metres, or `0` for full length |"
+
+[[record]]
+name = "draft_slots"
+kind = "slot"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/draft_move.rs"
+section = "7.8"
+anchor = "A `CLSID_JMPart` feature with function `JMAddDraftAssocFuntionEx` (without"
+
+[[record.field]]
+name = "angle"
+type = "u32"
+source = "spec"
+anchor = "| 60 | list of 1 | a `CLSID_JDim` draft angle in radians |"
+
+[[record.field]]
+name = "faces"
+type = "u32"
+source = "spec"
+anchor = "| 92 | list of 1 | the drafted `CLSID_JMTopologyProxy` faces |"
+
+[[record.field]]
+name = "mode"
+type = "u32"
+source = "spec"
+anchor = "| 124 | single | a `Double Value Object` mode code |"
+
+[[record.field]]
+name = "neutral"
+type = "u32"
+source = "spec"
+anchor = "| 152 | single | the neutral `ReferencePlaneObject` (§8.2) |"
+
+[[record]]
+name = "move_face_slots"
+kind = "slot"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/draft_move.rs"
+section = "7.8"
+anchor = "A `CLSID_JMPart` feature with function `SEMoveFaceAssocFunction` stores these"
+
+[[record.field]]
+name = "faces"
+type = "u32"
+source = "spec"
+anchor = "| 60 | single | the moved `CLSID_JMTopologyProxy` face or faces |"
+
+[[record.field]]
+name = "references"
+type = "u32"
+source = "spec"
+anchor = "| 88, 116, 144 | single | optional reference `CLSID_JMTopologyProxy` objects |"
+
+[[record.field]]
+name = "distance"
+type = "u32"
+source = "spec"
+anchor = "| 172 | single | a `CLSID_JDim` or `Double Value Object` distance in metres |"
+
+[[record.field]]
+name = "modes"
+type = "u32"
+source = "spec"
+anchor = "| 200, 228, 256, 340, 368, 396 | single | `Double Value Object` mode codes |"

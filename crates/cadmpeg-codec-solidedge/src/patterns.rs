@@ -28,6 +28,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
+use crate::assembly::collection::flagged_objects;
 use crate::extents::input_selection;
 use crate::extents::model_point;
 use crate::extents::named;
@@ -43,7 +44,8 @@ use crate::features::Kind;
 use crate::features::Listed;
 use crate::features::GROUP_CLASS;
 use crate::layout::{
-    arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group, pattern_group_older,
+    arc_2d, dummy_fast_pattern_slots, fast_mirror_slots, line_2d, mirror_group, pattern_group,
+    pattern_group_older, pattern_result_group, smart_pattern_driver, smart_pattern_group,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -53,8 +55,25 @@ use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 const FAST_PATTERN_FUNCTION: &str = "JMFastPatternFunction";
 /// The function of a fast-mirror part.
 const FAST_MIRROR_FUNCTION: &str = "JMFastMirrorFunction";
+/// The function of a body-pattern part (§8.1).
+const BODY_PATTERN_FUNCTION: &str = "JMBodyPatternFunction";
+/// The function of a multi-hole group child (§8.3).
+pub(crate) const HOLE_FUNCTION: &str = "JMHoleFunction";
+/// The counted function name of a wrapper group around a fast pattern, fast
+/// mirror, or body pattern (§8.1).
+const DUMMY_FAST_PATTERN_FUNCTION: &[u8] = b"JMGroupDummyFastPatternFunction\0";
+/// The counted function name of a mirror copy group (§8.3).
+const MIRROR_FUNCTION: &[u8] = b"JMMirrorCopyFunction\0";
+/// The counted function name of a smart pattern group (§8.3).
+const SMART_PATTERN_FUNCTION: &[u8] = b"JMSmartPatternFunction\0";
+/// The counted function name of a user-defined multi-hole group (§8.3).
+const USER_DEFINED_PATTERN_FUNCTION: &[u8] = b"JMUserDefinedPatternFunction\0";
 /// The class of the pattern parameters.
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
+/// The class of a profile object.
+const PROFILE_CLASS: &str = "CLSID_JProfile";
+/// The class of a 3D curve pattern driver.
+const PATTERN_3D_CURVE_CLASS: &str = "CLSID_JMPattern3dCurve";
 /// The classes of the sketch geometry a pattern references.
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
@@ -65,6 +84,21 @@ const MIRROR_PLANE_BASE: usize = 325;
 /// Object offset of the copy-list identifier of a mirror of no seeds; the
 /// identifier stands at this offset plus 4 per seed (§8.2).
 pub(crate) const MIRROR_COPIES_BASE: usize = 106;
+/// Offset of the mirror function length word for a group of no seeds (§8.3).
+const FUNCTION_LENGTH_BASE: usize = 232;
+/// The header words at offsets 44, 48, and 52 of a smart pattern group (§8.3).
+const SMART_HEADER_WORDS: [u32; 3] = [1, 0, 1];
+/// The header words at offsets 44, 48, and 52 of a result or hole group (§8.3).
+const RESULT_HEADER_WORDS: [u32; 3] = [1, 1, 1];
+/// Separator word between counted names in a smart pattern, result, or hole
+/// group (§8.3).
+const LIST_FLAG_SEPARATOR: u32 = 1;
+/// Word terminating the occurrence names before the seed count in a smart
+/// pattern group (§8.3).
+const LIST_TERMINATOR: u32 = 0;
+/// Word between the seed identifiers and the result list in a smart pattern
+/// group (§8.3).
+const SMART_RESULTS_SEPARATOR: u32 = 1;
 /// The class of a mirror plane and of a limiting plane.
 pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
@@ -95,9 +129,274 @@ const TRIPLE: usize = 12;
 /// Bytes of one `f64`.
 const REAL: usize = 8;
 
+/// Operands of a listed `JMSmartPatternFunction` group (§8.3).
+pub(crate) struct SmartPattern {
+    pub(crate) seeds: Vec<u32>,
+    pub(crate) results: Vec<u32>,
+    occurrences: usize,
+    name_end: usize,
+}
+
 fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
     View::u32_le_at(object.bytes, at)
         .ok_or_else(|| format!("the group object is too short for the {what}"))
+}
+
+/// The offset right after the unique length-prefixed ASCII name `name` in
+/// `bytes`. `None` when absent or repeated.
+fn unique_counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
+    let count = u32::try_from(name.len()).ok()?.to_le_bytes();
+    let mut found = None;
+    for at in 0..bytes.len() {
+        let Some(start) = at.checked_add(WORD) else {
+            break;
+        };
+        let Some(end) = start.checked_add(name.len()) else {
+            break;
+        };
+        if bytes.get(at..start) == Some(&count[..]) && bytes.get(start..end) == Some(name) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(end);
+        }
+    }
+    found
+}
+
+/// The identifier of a reference triple `(0x10, 0x80000000, id)` at `at`.
+fn reference_triple_id(bytes: &[u8], at: usize) -> Option<u32> {
+    let mark = at.checked_add(WORD)?;
+    let id = mark.checked_add(WORD)?;
+    (View::u32_le_at(bytes, at) == Some(REFERENCE_TAG)
+        && View::u32_le_at(bytes, mark) == Some(REFERENCE_MARK))
+    .then(|| View::u32_le_at(bytes, id))?
+}
+
+/// The offset after a `u32`-counted NUL-terminated ASCII name at `at`.
+fn after_counted_name(bytes: &[u8], at: usize) -> Option<usize> {
+    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    let start = at.checked_add(WORD)?;
+    let end = start.checked_add(length)?;
+    (bytes.get(start..end)?.last() == Some(&0)).then_some(end)
+}
+
+/// Check the three header words at `at`.
+fn header_words_match(bytes: &[u8], at: usize, expected: [u32; 3]) -> bool {
+    expected.iter().enumerate().all(|(index, &value)| {
+        index
+            .checked_mul(WORD)
+            .and_then(|offset| at.checked_add(offset))
+            .and_then(|pos| View::u32_le_at(bytes, pos))
+            == Some(value)
+    })
+}
+
+/// Advance past `count` counted names starting at `start`, checking the
+/// separator words after each entry. Entries before the last carry `[1, 1]`;
+/// the last carries `last_sep`.
+fn skip_separator_names(bytes: &[u8], start: usize, count: usize, last_sep: u32) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let mut at = start;
+    for index in 0..count {
+        at = after_counted_name(bytes, at)?;
+        if index + 1 < count {
+            if View::u32_le_at(bytes, at)? != LIST_FLAG_SEPARATOR
+                || View::u32_le_at(bytes, at.checked_add(WORD)?)? != LIST_FLAG_SEPARATOR
+            {
+                return None;
+            }
+            at = at.checked_add(2 * WORD)?;
+        } else {
+            if View::u32_le_at(bytes, at)? != last_sep {
+                return None;
+            }
+            at = at.checked_add(WORD)?;
+        }
+    }
+    Some(at)
+}
+
+/// Operands read from a `JMGroupDummyFastPatternFunction` wrapper group (§8.1).
+pub(crate) enum DummyFastPattern {
+    Absent,
+    Invalid,
+    Slots { carrier: u32, seed: u32 },
+}
+
+/// The carrier part and seed identifiers of a `JMGroupDummyFastPatternFunction`
+/// wrapper group (§8.1).
+pub(crate) fn dummy_fast_pattern(group: &Object<'_>) -> DummyFastPattern {
+    let Some(end) = unique_counted_name_end(group.bytes, DUMMY_FAST_PATTERN_FUNCTION) else {
+        return DummyFastPattern::Absent;
+    };
+    let parsed = (|| {
+        let carrier = reference_triple_id(
+            group.bytes,
+            end.checked_add(dummy_fast_pattern_slots::CARRIER_TAG)?,
+        )?;
+        let seed = reference_triple_id(
+            group.bytes,
+            end.checked_add(dummy_fast_pattern_slots::SEED_TAG)?,
+        )?;
+        Some((carrier, seed))
+    })();
+    match parsed {
+        Some((carrier, seed)) => DummyFastPattern::Slots { carrier, seed },
+        None => DummyFastPattern::Invalid,
+    }
+}
+
+/// Read `count` consecutive little-endian `u32` values starting at `at`.
+fn read_u32_list(bytes: &[u8], at: usize, count: usize) -> Option<Vec<u32>> {
+    let size = count.checked_mul(WORD)?;
+    let end = at.checked_add(size)?;
+    bytes
+        .get(at..end)?
+        .chunks_exact(WORD)
+        .map(|chunk| View::u32_le_at(chunk, 0))
+        .collect()
+}
+
+/// The seed identifiers and copy-list identifier of a `JMMirrorCopyFunction`
+/// group (§8.2, §8.3). `None` for a group of another form.
+pub(crate) fn mirror_copy_operands(group: &Object<'_>) -> Option<(Vec<u32>, u32)> {
+    let count = usize::try_from(View::u32_le_at(group.bytes, mirror_group::SEED_COUNT)?).ok()?;
+    if count == 0 {
+        return None;
+    }
+    let seeds_size = count.checked_mul(WORD)?;
+    let length_at = FUNCTION_LENGTH_BASE.checked_add(seeds_size)?;
+    let name_at = length_at.checked_add(WORD)?;
+    let length = usize::try_from(View::u32_le_at(group.bytes, length_at)?).ok()?;
+    if group.bytes.get(name_at..name_at.checked_add(length)?)? != MIRROR_FUNCTION {
+        return None;
+    }
+    let seeds = read_u32_list(group.bytes, mirror_group::FIRST_SEED, count)?;
+    let copy_list = View::u32_le_at(group.bytes, MIRROR_COPIES_BASE.checked_add(seeds_size)?)?;
+    Some((seeds, copy_list))
+}
+
+/// The seeds, result groups, occurrence count, and function-name end offset
+/// of a `JMSmartPatternFunction` group (§8.3).
+pub(crate) fn smart_pattern_operands(group: &Object<'_>) -> Option<SmartPattern> {
+    let name_end = unique_counted_name_end(group.bytes, SMART_PATTERN_FUNCTION)?;
+    let occurrences = usize::try_from(View::u32_le_at(
+        group.bytes,
+        smart_pattern_group::OCCURRENCE_COUNT,
+    )?)
+    .ok()?;
+    if occurrences < 2
+        || occurrences > group.bytes.len() / (WORD + 1)
+        || !header_words_match(group.bytes, smart_pattern_group::HEADER, SMART_HEADER_WORDS)
+    {
+        return None;
+    }
+    let mut at = skip_separator_names(
+        group.bytes,
+        smart_pattern_group::LEN,
+        occurrences,
+        LIST_TERMINATOR,
+    )?;
+    let seed_count = usize::try_from(View::u32_le_at(group.bytes, at)?).ok()?;
+    at = at.checked_add(WORD)?;
+    if seed_count == 0 || seed_count > group.bytes.len().checked_sub(at)? / WORD {
+        return None;
+    }
+    let seeds = read_u32_list(group.bytes, at, seed_count)?;
+    at = at.checked_add(seed_count.checked_mul(WORD)?)?;
+    if View::u32_le_at(group.bytes, at)? != SMART_RESULTS_SEPARATOR {
+        return None;
+    }
+    let results = flagged_objects(group.bytes, at.checked_add(WORD)?)?;
+    if results.len() != occurrences.checked_sub(1)? {
+        return None;
+    }
+    Some(SmartPattern {
+        seeds,
+        results,
+        occurrences,
+        name_end,
+    })
+}
+
+/// Read the form-3 `CLSID_JMPart` list of a group using the `[count, 1, 1, 1]`
+/// header and `[1, 1]` name separators (§8.3).
+fn result_group_parts(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    expected_count: Option<usize>,
+) -> Option<Vec<u32>> {
+    let count = usize::try_from(View::u32_le_at(
+        object.bytes,
+        pattern_result_group::ENTRY_COUNT,
+    )?)
+    .ok()?;
+    if count == 0
+        || expected_count.is_some_and(|expected| count != expected)
+        || !header_words_match(
+            object.bytes,
+            pattern_result_group::HEADER,
+            RESULT_HEADER_WORDS,
+        )
+    {
+        return None;
+    }
+    let parts_at = skip_separator_names(
+        object.bytes,
+        pattern_result_group::LEN,
+        count,
+        LIST_FLAG_SEPARATOR,
+    )?;
+    let parts = flagged_objects(object.bytes, parts_at)?;
+    if parts.len() != count {
+        return None;
+    }
+    parts
+        .iter()
+        .all(|&part_id| {
+            cluster
+                .object(part_id)
+                .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
+        })
+        .then_some(parts)
+}
+
+/// The `CLSID_JMPart` identifiers that a smart-pattern result group holds for
+/// an occurrence of `seed_count` seeds (§8.3).
+pub(crate) fn smart_pattern_result_parts(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+    seed_count: usize,
+) -> Option<Vec<u32>> {
+    let result = cluster
+        .object(id)
+        .filter(|object| types.class_name(object.form, object.flags) == Some(GROUP_CLASS))?;
+    result_group_parts(cluster, types, &result, Some(seed_count))
+}
+
+/// The child `JMHoleFunction` identifiers of a listed
+/// `JMUserDefinedPatternFunction` multi-hole group (§8.3).
+pub(crate) fn user_defined_hole_group_parts(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> Option<Vec<u32>> {
+    unique_counted_name_end(group.bytes, USER_DEFINED_PATTERN_FUNCTION)?;
+    let parts = result_group_parts(cluster, types, group, None)?;
+    parts
+        .iter()
+        .all(|&part_id| {
+            cluster
+                .object(part_id)
+                .and_then(|part| function_span(&part))
+                .is_some_and(|(name, _)| name == HOLE_FUNCTION)
+        })
+        .then_some(parts)
 }
 
 /// The feature `id` names, listed before the group object `group`.
@@ -163,12 +462,7 @@ fn referenced<'a>(
     let mut found = Vec::new();
     let mut at = 0_usize;
     while at < bytes.len() {
-        let word_at = |offset: usize| {
-            at.checked_add(offset)
-                .and_then(|next| View::u32_le_at(bytes, next))
-        };
-        let triple = (word_at(0), word_at(WORD)) == (Some(REFERENCE_TAG), Some(REFERENCE_MARK));
-        let id = word_at(2 * WORD).filter(|_| triple);
+        let id = reference_triple_id(bytes, at);
         if let Some(curve) = id.and_then(|id| cluster.object(id)) {
             if types.class_name(curve.form, curve.flags) == Some(class) {
                 found.push(curve);
@@ -267,23 +561,12 @@ fn seed_offset(group: &Object<'_>, part: u32) -> usize {
     }
 }
 
-/// The pattern of a group whose `JMFastPatternFunction` part is `part` (§8.1).
-fn read_pattern(
-    cluster: &Cluster<'_>,
+/// The profile frame and sole `CLSID_JPattern2d` member of profile `profile`.
+fn pattern_2d_of_profile<'a>(
+    cluster: &Cluster<'a>,
     types: &TypeTable,
-    listed: &[Listed],
-    group: &Object<'_>,
-    part: &Object<'_>,
-    end: usize,
-) -> Result<FeatureOperation, String> {
-    let seed = seed_of(
-        cluster,
-        types,
-        listed,
-        group.id,
-        word(group, seed_offset(group, part.id), "seed")?,
-    )?;
-    let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
+    profile: u32,
+) -> Result<(FrameValue, Object<'a>), String> {
     let frame = profile_frame(cluster, types, profile)
         .ok_or_else(|| "its profile frame does not read".to_owned())?;
     let members = profile_members(cluster, types, profile)
@@ -296,10 +579,95 @@ fn read_pattern(
     let (Some(object), None) = (parameters.next(), parameters.next()) else {
         return Err("its profile has no single pattern-2d member".to_owned());
     };
+    Ok((frame, object))
+}
+
+/// The pattern of a group whose `JMFastPatternFunction` or
+/// `JMBodyPatternFunction` part is `part` (§8.1).
+fn read_pattern(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+    part: &Object<'_>,
+    end: usize,
+    seed_override: Option<u32>,
+) -> Result<FeatureOperation, String> {
+    let raw_seed = match seed_override {
+        Some(seed) => seed,
+        None => word(group, seed_offset(group, part.id), "seed")?,
+    };
+    let seed = seed_of(cluster, types, listed, group.id, raw_seed)?;
+    let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
+    let (frame, object) = pattern_2d_of_profile(cluster, types, profile)?;
     let seeds = seeds(&[seed])?;
     let base = parameter_base(types, &object)?;
     let layout = sketch_layout(cluster, types, &frame, &object, base)?;
     Ok(pattern(seeds, layout))
+}
+
+/// The total number of instances stated by a linear or circular layout.
+fn expected_instances(layout: &PatternLayout) -> Option<usize> {
+    match layout {
+        PatternLayout::Linear(linear) => {
+            let count_of = |pattern_run: &PatternRun<Length>| match pattern_run.spacing {
+                Spacing::Pitch {
+                    count: Some(Dimension::Literal(value)),
+                    ..
+                } => usize::try_from(value).ok(),
+                _ => None,
+            };
+            let first = count_of(&linear.first.run)?;
+            let second = match &linear.second {
+                Some(second) => count_of(&second.run)?,
+                None => 1,
+            };
+            first.checked_mul(second)
+        }
+        PatternLayout::Circular(circular) => match circular.angular.spacing {
+            Spacing::Pitch {
+                count: Some(Dimension::Literal(value)),
+                ..
+            } => usize::try_from(value).ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The pattern of a listed `JMSmartPatternFunction` group whose driver at
+/// `name_end + 68` is a `CLSID_JProfile` with one `CLSID_JPattern2d` (§8.3).
+fn read_smart_pattern(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+    smart: &SmartPattern,
+    prior: &CopyIndex,
+) -> Result<FeatureOperation, String> {
+    let driver_id = slot(group, smart.name_end, smart_pattern_driver::DRIVER)
+        .map_err(|reason| format!("smart pattern driver slot at name end + 68: {reason}"))?;
+    let (_, class) = named(cluster, types, driver_id, "smart pattern driver")?;
+    if class == PATTERN_3D_CURVE_CLASS {
+        return Err(
+            "the smart pattern follows a 3D curve (CLSID_JMPattern3dCurve), which is not read"
+                .to_owned(),
+        );
+    }
+    if class != PROFILE_CLASS {
+        return Err(format!("the smart pattern driver slot names class {class}"));
+    }
+    let (frame, object) = pattern_2d_of_profile(cluster, types, driver_id)?;
+    let base = parameter_base(types, &object)?;
+    let layout = sketch_layout(cluster, types, &frame, &object, base)?;
+    if expected_instances(&layout) != Some(smart.occurrences) {
+        return Err(format!(
+            "the pattern occurrence count {} does not match the pattern-2d counts",
+            smart.occurrences
+        ));
+    }
+    let ids = resolve_seeds(cluster, types, listed, group.id, smart.seeds.clone(), prior)?;
+    Ok(pattern(seeds(&ids)?, layout))
 }
 
 /// The offset `E` of the parameters of a part pattern's pattern-2d object: the
@@ -448,51 +816,80 @@ fn mirror_copies(
     (named.len() == count).then_some(named)
 }
 
-/// The listed mirror before the group object `group` that made the feature
-/// copy `id`, and every copy that this mirror made (§8.2).
-fn copying_mirror(
+/// The unlisted copy parts created by an earlier listed mirror or smart pattern
+/// group (§8.2, §8.3).
+fn group_copy_parts(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    listed_ids: &BTreeSet<u32>,
+    group: &Object<'_>,
+) -> Option<(&'static str, BTreeSet<u32>)> {
+    if let Some(smart) = smart_pattern_operands(group) {
+        let mut copies = BTreeSet::new();
+        for &result_id in &smart.results {
+            if listed_ids.contains(&result_id) {
+                return None;
+            }
+            let parts = smart_pattern_result_parts(cluster, types, result_id, smart.seeds.len())?;
+            for part_id in parts {
+                if listed_ids.contains(&part_id) || !copies.insert(part_id) {
+                    return None;
+                }
+            }
+        }
+        return (!copies.is_empty()).then_some(("smart pattern", copies));
+    }
+    if !matches!(group_function_part(cluster, types, group), Ok(None)) {
+        return None;
+    }
+    mirror_copies(cluster, types, listed, group).map(|copies| ("mirror", copies))
+}
+
+/// Index of copy parts created by earlier listed mirror and smart-pattern
+/// groups, built incrementally in timeline order for `O(log n)` seed lookup.
+struct CopyIndex {
+    owners: Vec<(u32, &'static str, BTreeSet<u32>)>,
+    by_part: BTreeMap<u32, Option<usize>>,
+}
+
+impl CopyIndex {
+    fn new() -> Self {
+        Self {
+            owners: Vec::new(),
+            by_part: BTreeMap::new(),
+        }
+    }
+
+    fn record(&mut self, owner: u32, kind: &'static str, copies: BTreeSet<u32>) {
+        let index = self.owners.len();
+        for &part_id in &copies {
+            self.by_part
+                .entry(part_id)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+        }
+        self.owners.push((owner, kind, copies));
+    }
+
+    fn owner_of(&self, id: u32) -> Option<(u32, &'static str, &BTreeSet<u32>)> {
+        let index = (*self.by_part.get(&id)?)?;
+        let (owner, kind, copies) = &self.owners[index];
+        Some((*owner, *kind, copies))
+    }
+}
+
+/// Resolve stored seed identifiers into listed feature identifiers before
+/// `group`. Copies made by an earlier mirror or smart pattern stand for that
+/// group when all of them are present in `stored` (§8.2, §8.3).
+fn resolve_seeds(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
     group: u32,
-    id: u32,
-) -> Option<(u32, BTreeSet<u32>)> {
-    let mut mirrors = listed
-        .iter()
-        .take_while(|entry| entry.object != group)
-        .filter(|entry| entry.kind == Kind::Group)
-        .filter_map(|entry| {
-            let mirror = cluster.object(entry.object)?;
-            if group_function_part(cluster, types, &mirror).is_some() {
-                return None;
-            }
-            let copies = mirror_copies(cluster, types, listed, &mirror)?;
-            copies.contains(&id).then_some((entry.object, copies))
-        });
-    let first = mirrors.next()?;
-    mirrors.next().is_none().then_some(first)
-}
-
-/// The seed features of a mirror group, in stored order, and the offset of
-/// the plane identifier that follows them (§8.2). The copies that an earlier
-/// mirror made stand for that mirror when all of them are seeds.
-fn mirror_seeds(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed: &[Listed],
-    group: &Object<'_>,
-) -> Result<(Vec<u32>, usize), String> {
-    let (count, bytes) = mirror_seed_count(group)?;
-    let overflow = || "a seed offset overflows".to_owned();
-    let plane_at = MIRROR_PLANE_BASE.checked_add(bytes).ok_or_else(overflow)?;
-    let mut stored = Vec::new();
-    for index in 0..count {
-        let at = index
-            .checked_mul(WORD)
-            .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
-            .ok_or_else(overflow)?;
-        stored.push(word(group, at, "seed")?);
-    }
+    stored: Vec<u32>,
+    prior: &CopyIndex,
+) -> Result<Vec<u32>, String> {
     let distinct = stored.iter().copied().collect::<BTreeSet<_>>();
     let features = listed
         .iter()
@@ -505,23 +902,48 @@ fn mirror_seeds(
         let copied = if features.contains(&id) {
             None
         } else {
-            copying_mirror(cluster, types, listed, group.id, id)
+            prior.owner_of(id)
         };
         let seed = match copied {
-            Some((mirror, copies)) if copies.is_subset(&distinct) => mirror,
-            Some((mirror, copies)) => {
+            Some((owner, _, copies)) if copies.is_subset(&distinct) => owner,
+            Some((owner, kind, copies)) => {
                 return Err(format!(
-                    "the seed {id:#x} is one of {} copies of the mirror {mirror:#x}, and the \
+                    "the seed {id:#x} is one of {} copies of the {kind} {owner:#x}, and the \
                      others are not all seeds",
                     copies.len()
                 ))
             }
-            None => seed_of(cluster, types, listed, group.id, id)?,
+            None => seed_of(cluster, types, listed, group, id)?,
         };
         if stated.insert(seed) {
             ids.push(seed);
         }
     }
+    Ok(ids)
+}
+
+/// The seed features of a mirror group, in stored order, and the offset of
+/// the plane identifier that follows them (§8.2). The copies that an earlier
+/// mirror or smart pattern made stand for that group when all of them are seeds.
+fn mirror_seeds(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+    prior: &CopyIndex,
+) -> Result<(Vec<u32>, usize), String> {
+    let (count, bytes) = mirror_seed_count(group)?;
+    let overflow = || "a seed offset overflows".to_owned();
+    let plane_at = MIRROR_PLANE_BASE.checked_add(bytes).ok_or_else(overflow)?;
+    let mut stored = Vec::new();
+    for index in 0..count {
+        let at = index
+            .checked_mul(WORD)
+            .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
+            .ok_or_else(overflow)?;
+        stored.push(word(group, at, "seed")?);
+    }
+    let ids = resolve_seeds(cluster, types, listed, group.id, stored, prior)?;
     Ok((ids, plane_at))
 }
 
@@ -531,8 +953,9 @@ fn read_mirror(
     types: &TypeTable,
     listed: &[Listed],
     group: &Object<'_>,
+    prior: &CopyIndex,
 ) -> Result<FeatureOperation, String> {
-    let (ids, plane_at) = mirror_seeds(cluster, types, listed, group)?;
+    let (ids, plane_at) = mirror_seeds(cluster, types, listed, group, prior)?;
     let plane = named_of_class(
         cluster,
         types,
@@ -576,24 +999,80 @@ fn read_own_mirror(
     ))
 }
 
-/// The fast-pattern or fast-mirror part of a group and the end of its name.
+struct CarrierPart<'a> {
+    part: Object<'a>,
+    function: String,
+    end: usize,
+    seed_override: Option<u32>,
+}
+
+/// The carrier part of a group, its function name end offset, and any seed
+/// identifier stored by a `JMGroupDummyFastPatternFunction` wrapper (§8.1).
+/// A wrapper whose reference triples fail to read returns `Err` instead of
+/// falling back to fixed offsets.
 fn group_function_part<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
     group: &Object<'_>,
-) -> Option<(Object<'a>, usize)> {
-    let id = crate::features::group_carrier(cluster, types, group)
-        .or_else(|| View::u32_le_at(group.bytes, pattern_group::FAST_PATTERN_PART))?;
-    let part = cluster.object(id)?;
+) -> Result<Option<CarrierPart<'a>>, String> {
+    let (id, seed_override) = match dummy_fast_pattern(group) {
+        DummyFastPattern::Slots { carrier, seed } => (carrier, Some(seed)),
+        DummyFastPattern::Invalid => {
+            return Err(
+                "the JMGroupDummyFastPatternFunction wrapper reference triples do not read"
+                    .to_owned(),
+            );
+        }
+        DummyFastPattern::Absent => {
+            let Some(id) = crate::features::group_carrier(cluster, types, group)
+                .or_else(|| View::u32_le_at(group.bytes, pattern_group::FAST_PATTERN_PART))
+            else {
+                return Ok(None);
+            };
+            (id, None)
+        }
+    };
+    let Some(part) = cluster.object(id) else {
+        return if seed_override.is_some() {
+            Err(format!("the wrapper carrier {id:#x} is absent"))
+        } else {
+            Ok(None)
+        };
+    };
     if types.class_name(part.form, part.flags) != Some(PART_CLASS) {
-        return None;
+        return if seed_override.is_some() {
+            Err(format!("the wrapper carrier {id:#x} is not a {PART_CLASS}"))
+        } else {
+            Ok(None)
+        };
     }
-    let (function, end) = function_span(&part)?;
-    matches!(
+    let Some((function, end)) = function_span(&part) else {
+        return if seed_override.is_some() {
+            Err(format!(
+                "the wrapper carrier {id:#x} function name does not read"
+            ))
+        } else {
+            Ok(None)
+        };
+    };
+    let matched = matches!(
         function.as_str(),
         FAST_PATTERN_FUNCTION | FAST_MIRROR_FUNCTION
-    )
-    .then_some((part, end))
+    ) || (function == BODY_PATTERN_FUNCTION && seed_override.is_some());
+    if matched {
+        Ok(Some(CarrierPart {
+            part,
+            function,
+            end,
+            seed_override,
+        }))
+    } else if seed_override.is_some() {
+        Err(format!(
+            "the wrapper carrier {id:#x} has unread function {function}"
+        ))
+    } else {
+        Ok(None)
+    }
 }
 
 fn read_fast_mirror(
@@ -603,15 +1082,19 @@ fn read_fast_mirror(
     group: &Object<'_>,
     part: &Object<'_>,
     end: usize,
+    seed_override: Option<u32>,
 ) -> Result<FeatureOperation, String> {
-    let seed = seed_of(
-        cluster,
-        types,
-        listed,
-        group.id,
-        word(group, pattern_group::SEED, "seed slot at 337")?,
-    )
-    .map_err(|reason| format!("seed slot at 337: {reason}"))?;
+    let seed = match seed_override {
+        Some(seed) => seed_of(cluster, types, listed, group.id, seed)?,
+        None => seed_of(
+            cluster,
+            types,
+            listed,
+            group.id,
+            word(group, pattern_group::SEED, "seed slot at 337")?,
+        )
+        .map_err(|reason| format!("seed slot at 337: {reason}"))?,
+    };
     let plane_id = slot(part, end, fast_mirror_slots::PLANE)
         .map_err(|reason| format!("plane slot at name end + 68: {reason}"))?;
     let (plane, class) = named(cluster, types, plane_id, "plane slot at name end + 68")?;
@@ -646,6 +1129,8 @@ pub(crate) fn project(
         .enumerate()
         .map(|(i, row)| (row.id.clone(), i))
         .collect::<std::collections::BTreeMap<_, _>>();
+    let listed_ids: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let mut prior = CopyIndex::new();
     for entry in listed.iter().filter(|entry| entry.kind == Kind::Group) {
         let Some(group) = cluster.object(entry.object) else {
             continue;
@@ -654,33 +1139,84 @@ pub(crate) fn project(
             .has_legacy_feature_storage()
             .then(|| mirror_group_of(group.bytes))
             .flatten();
-        let (read, what) = match group_function_part(cluster, types, &group) {
-            Some((part, end))
-                if function_span(&part)
-                    .is_some_and(|(function, _)| function == FAST_MIRROR_FUNCTION) =>
-            {
-                (
-                    read_fast_mirror(cluster, types, listed, &group, &part, end),
-                    "fast mirror",
-                )
-            }
-            Some((part, end)) => (
-                read_pattern(cluster, types, listed, &group, &part, end),
-                "pattern",
+        let (read, what, wrapped_fast_mirror) = match group_function_part(cluster, types, &group) {
+            Err(reason) => (Err(reason), "pattern wrapper", false),
+            Ok(Some(CarrierPart {
+                part,
+                function,
+                end,
+                seed_override,
+            })) if function == FAST_MIRROR_FUNCTION => (
+                read_fast_mirror(cluster, types, listed, &group, &part, end, seed_override),
+                "fast mirror",
+                seed_override.is_some(),
             ),
-            None => match &own_mirror {
-                Some(mirror) => (
-                    read_own_mirror(cluster, types, listed, &group, mirror),
-                    "mirror",
-                ),
-                None => (read_mirror(cluster, types, listed, &group), "mirror"),
-            },
+            Ok(Some(CarrierPart {
+                part,
+                function,
+                end,
+                seed_override,
+            })) if function == BODY_PATTERN_FUNCTION => (
+                read_pattern(cluster, types, listed, &group, &part, end, seed_override),
+                "body pattern",
+                false,
+            ),
+            Ok(Some(CarrierPart {
+                part,
+                end,
+                seed_override,
+                ..
+            })) => (
+                read_pattern(cluster, types, listed, &group, &part, end, seed_override),
+                "pattern",
+                false,
+            ),
+            Ok(None) => {
+                if let Some(mirror) = &own_mirror {
+                    (
+                        read_own_mirror(cluster, types, listed, &group, mirror),
+                        "mirror",
+                        false,
+                    )
+                } else if let Some(smart) = smart_pattern_operands(&group) {
+                    (
+                        read_smart_pattern(cluster, types, listed, &group, &smart, &prior),
+                        "smart pattern",
+                        false,
+                    )
+                } else if let Some(holes) = user_defined_hole_group_parts(cluster, types, &group) {
+                    (
+                        Err(format!(
+                            "the group holds {} child JMHoleFunction feature(s); it is not a \
+                             pattern of a seed",
+                            holes.len()
+                        )),
+                        "multi-hole group",
+                        false,
+                    )
+                } else {
+                    (
+                        read_mirror(cluster, types, listed, &group, &prior),
+                        "mirror",
+                        false,
+                    )
+                }
+            }
         };
+        if let Some((kind, copies)) = group_copy_parts(cluster, types, listed, &listed_ids, &group)
+        {
+            prior.record(entry.object, kind, copies);
+        }
         match read {
             Ok(operation) => {
-                if what == "fast mirror" {
+                if what == "fast mirror" && !wrapped_fast_mirror {
                     losses.push(SolidEdgeLossCode::FeatureMirrorLayoutAssumed.note(
                         "the fast-mirror group seed and function plane are read as a mirror pattern",
+                    ));
+                }
+                if what == "body pattern" {
+                    losses.push(SolidEdgeLossCode::FeatureBodyPatternAssumed.note(
+                        "the body-pattern carrier and profile are read as a pattern of the seed",
                     ));
                 }
                 if what == "mirror" && own_mirror.is_some() {

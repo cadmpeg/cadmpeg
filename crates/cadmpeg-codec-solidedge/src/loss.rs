@@ -71,6 +71,8 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureBodySourceUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
+    FeatureStoredBodyUnread,
+    FeatureStoredBodyAssumed,
     FeaturePartCopyAssumed,
     FeaturePartCopyUnread,
     FeatureBooleanTargetAssumed,
@@ -106,15 +108,23 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
     FeaturePlaneUnread,
+    FeatureCsysConstructionAssumed,
+    FeatureCsysUnread,
     FeatureHelixThinWallNative,
     FeatureHelixPitchInvalid,
     FeatureHelixTaperSideAssumed,
     FeatureHelixTaperSideUnread,
     FeatureSweepScaleUnread,
     FeatureDressupUnread,
+    FeatureDraftAssumed,
+    FeatureMoveFaceAssumed,
     FeatureThreadUnread,
+    FeatureThreadAssumed,
     FeatureThreadDepthAssumed,
     FeatureSelectionUnread,
+    FeaturePickFaceMissing,
+    FeaturePickNameAmbiguous,
+    FaceProducerUnlinked,
     FeaturePatternUnread,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
@@ -124,6 +134,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureConstructionIntersectionUnread,
     FeatureSweepCurvePathAssumed,
     FeatureMirrorLayoutAssumed,
+    FeatureBodyPatternAssumed,
     FamilyMemberUnread,
     FamilyReplacementAssumed,
     FamilyOccurrenceMismatch,
@@ -430,6 +441,13 @@ impl SolidEdgeLossCode {
                 ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
             }
             Self::FeatureKindUnknown => ("feature.kind-unknown", LossTaxonomy::RecordNotTyped),
+            Self::FeatureStoredBodyUnread => {
+                ("feature.stored-body-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureStoredBodyAssumed => (
+                "feature.stored-body-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureFolderUnread => (
                 "feature.folder-unread",
                 LossTaxonomy::FeatureHistoryRetained,
@@ -517,7 +535,14 @@ impl SolidEdgeLossCode {
             }
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDraftAssumed => ("feature.draft-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::FeatureMoveFaceAssumed => {
+                ("feature.move-face-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadAssumed => {
+                ("feature.thread-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureHoleSideAssumed => {
                 ("feature.hole-side-assumed", LossTaxonomy::DecodeDiagnostic)
             }
@@ -532,8 +557,24 @@ impl SolidEdgeLossCode {
             Self::FeatureSelectionUnread => {
                 ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
             }
+            Self::FeaturePickFaceMissing => (
+                "feature.pick-face-missing",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FeaturePickNameAmbiguous => (
+                "feature.pick-name-ambiguous",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FaceProducerUnlinked => (
+                "face.producer-unlinked",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FeatureMirrorLayoutAssumed => (
                 "feature.mirror-layout-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureBodyPatternAssumed => (
+                "feature.body-pattern-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePlaneConstructionAssumed => (
@@ -541,6 +582,11 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePlaneUnread => ("feature.plane-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureCsysConstructionAssumed => (
+                "feature.csys-construction-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureCsysUnread => ("feature.csys-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureConstructionOffsetAssumed => (
                 "feature.construction-offset-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -946,6 +992,9 @@ mod tests {
             SolidEdgeLossCode::PartitionIncomplete,
             SolidEdgeLossCode::ChainTruncated,
             SolidEdgeLossCode::CurveUnsupported,
+            SolidEdgeLossCode::FeaturePickFaceMissing,
+            SolidEdgeLossCode::FeaturePickNameAmbiguous,
+            SolidEdgeLossCode::FaceProducerUnlinked,
             SolidEdgeLossCode::ParametersUnread,
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
@@ -953,6 +1002,27 @@ mod tests {
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
+        assert_eq!(
+            SolidEdgeLossCode::FeaturePickFaceMissing
+                .note("")
+                .code
+                .local_code(),
+            "feature.pick-face-missing"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FeaturePickNameAmbiguous
+                .note("")
+                .code
+                .local_code(),
+            "feature.pick-name-ambiguous"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FaceProducerUnlinked
+                .note("")
+                .code
+                .local_code(),
+            "face.producer-unlinked"
+        );
         assert_eq!(
             SolidEdgeLossCode::ParametersUnread
                 .note("")
@@ -981,5 +1051,46 @@ mod tests {
                 .local_code(),
             "sketch.relation-disagrees"
         );
+        assert_eq!(
+            SolidEdgeLossCode::FeatureBodyPatternAssumed
+                .note("")
+                .code
+                .local_code(),
+            "feature.body-pattern-assumed"
+        );
+        for (code, expected) in [
+            (
+                SolidEdgeLossCode::FeatureStoredBodyUnread,
+                "feature.stored-body-unread",
+            ),
+            (
+                SolidEdgeLossCode::FeatureStoredBodyAssumed,
+                "feature.stored-body-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureCsysConstructionAssumed,
+                "feature.csys-construction-assumed",
+            ),
+            (SolidEdgeLossCode::FeatureCsysUnread, "feature.csys-unread"),
+            (
+                SolidEdgeLossCode::FeatureDraftAssumed,
+                "feature.draft-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureMoveFaceAssumed,
+                "feature.move-face-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureThreadUnread,
+                "feature.thread-unread",
+            ),
+            (
+                SolidEdgeLossCode::FeatureThreadAssumed,
+                "feature.thread-assumed",
+            ),
+        ] {
+            assert_eq!(code.note("").code.local_code(), expected);
+            assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
+        }
     }
 }

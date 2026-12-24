@@ -886,36 +886,77 @@ Unstated regions:
 - `0..92` (92 B): §8.2 states no field before the seed count.
 - `100..329` (229 B): Offsets after the seed list move with the seed count c. §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c. §8.3 states the function name length at 232 + 4·c.
 
+## `dummy_fast_pattern_slots`
+
+Spec §8.1 · layout: byte offsets · size: 72 B
+
+Offsets start after the counted function name JMGroupDummyFastPatternFunction including its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 32 | 4 | `carrier_tag` | `u32` | little | spec | \| 32 \| `u32` `0x10` \| · value `16` |
+| 36 | 4 | `carrier_mark` | `u32` | little | spec | \| 36 \| `u32` `0x80000000` \| · value `2147483648` |
+| 40 | 4 | `carrier` | `u32` | little | spec | \| 40 \| `u32` identifier of the carrier `CLSID_JMPart` |
+| 60 | 4 | `seed_tag` | `u32` | little | spec | \| 60 \| `u32` `0x10` \| · value `16` |
+| 64 | 4 | `seed_mark` | `u32` | little | spec | \| 64 \| `u32` `0x80000000` \| · value `2147483648` |
+| 68 | 4 | `seed` | `u32` | little | spec | \| 68 \| `u32` identifier of the seed feature \| |
+
+Unstated regions:
+
+- `0..32` (32 B): Self reference triple and GUID.
+- `44..60` (16 B): Carrier reference GUID.
+
 ## `smart_pattern_group`
 
 Spec §8.3 · layout: byte offsets · size: 56 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 40 | 4 | `occurrence_count` | `u32` | little | spec | \| 40 \| `u32` occurrence count `n` \| |
+| 40 | 4 | `occurrence_count` | `u32` | little | spec | \| 40 \| `u32` occurrence count `n` (`n >= 2`) \| |
+| 44 | 12 | `header` | `u32[3]` | little | spec | \| 44 \| three `u32` header words: `1`, `0`, `1` \| |
 
 Unstated regions:
 
 - `0..40` (40 B): §8.3 states no field before the occurrence count.
-- `44..56` (12 B): §8.3 states no field between the occurrence count and the first occurrence entry.
 
-## `pattern_result_group`
+## `smart_pattern_driver`
 
-Spec §8.3 · layout: byte offsets · size: 60 B
+Spec §8.3 · layout: byte offsets · size: 72 B
+
+Offsets start after the counted function name JMSmartPatternFunction including its zero byte.
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 4 | `name_length` | `u32` | little | spec | \| 56 \| `u32` byte count `L` of the name of the result group, with its zero byte \| |
+| 68 | 4 | `driver` | `u32` | little | spec | \| 68 \| `u32` identifier of the pattern driver |
 
 Unstated regions:
 
-- `0..56` (56 B): §8.3 states no field before the name of the result group.
+- `0..68` (68 B): Other slots after the function name are not read.
+
+## `pattern_result_group`
+
+Spec §8.3 · layout: byte offsets · size: 56 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `entry_count` | `u32` | little | spec | \| 40 \| `u32` entry count `m` \| |
+| 44 | 12 | `header` | `u32[3]` | little | spec | \| 44 \| three `u32` header words: `1`, `1`, `1` \| |
+
+Unstated regions:
+
+- `0..40` (40 B): §8.3 states no field before the entry count.
 
 ## `reference_plane`
 
@@ -3379,6 +3420,25 @@ Unstated regions:
 - `0..12` (12 B): Object frame and flag word.
 - `34..44` (10 B): The zero byte of the name, then bytes that §4.1 does not state.
 
+## `procedure_owner`
+
+Spec §4.1 · layout: byte offsets · size: 63 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `name_length` | `u32` | little | spec | \| 12 \| `u32` `10`, the byte count of the name with its zero byte \| · value `10` |
+| 16 | 9 | `name` | `bytes[9]` | little | spec | \| 16 \| ASCII `PROCEDURE` and one zero byte \| · value `"PROCEDURE"` |
+| 58 | 1 | `form` | `u8` | little | spec | \| 58 \| `u8` `3` \| · value `3` |
+| 59 | 4 | `entry_count` | `u32` | little | spec | \| 59 \| `u32` count `N` of procedural entries \| |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and flag word.
+- `25..58` (33 B): The zero byte of the name, then bytes that §4.1 does not state.
+
 ## `part_owner_rollback`
 
 Spec §4.3 · layout: byte offsets · size: 72 B
@@ -3901,6 +3961,118 @@ Unstated regions:
 
 - `0..6` (6 B): §17.3 states no field before the port flag.
 - `12..28` (16 B): §17.3 states no field after the object identifier.
+
+## `reference_plane_display`
+
+Spec §8.2 · layout: byte offsets · size: 222 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 61 | 24 | `x_axis` | `f64[3]` | little | spec | offset 61, and a five-point closed coplanar orthogonal display rectangle at |
+| 102 | 24 | `rect_corner_0` | `f64[3]` | little | spec | offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). |
+| 126 | 24 | `rect_corner_1` | `f64[3]` | little | spec | offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). |
+| 150 | 24 | `rect_corner_2` | `f64[3]` | little | spec | offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). |
+| 174 | 24 | `rect_corner_3` | `f64[3]` | little | spec | offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). |
+| 198 | 24 | `rect_corner_4` | `f64[3]` | little | spec | offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). |
+
+Unstated regions:
+
+- `0..61` (61 B): Point, normal, and object header covered by reference_plane.
+- `85..102` (17 B): Header bytes before the five-point display rectangle.
+
+## `reference_plane_construction_current`
+
+Spec §8.2 · layout: byte offsets · size: 613 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 433 | 4 | `slot_tag` | `u32` | little | spec | When the slot header lies at offset 433, · value `16` |
+| 437 | 4 | `slot_mark` | `u32` | little | spec | Those offsets apply when the slot header `(0x10, 0x80000000)` · value `2147483648` |
+| 441 | 4 | `kind` | `u32` | little | spec | the selector is at offset 441, the three parent slots are at offsets 469, 497 |
+| 469 | 4 | `first_parent` | `u32` | little | spec | the selector is at offset 441, the three parent slots are at offsets 469, 497 |
+| 497 | 4 | `second_parent` | `u32` | little | spec | the selector is at offset 441, the three parent slots are at offsets 469, 497 |
+| 525 | 4 | `third_parent` | `u32` | little | spec | and 525, the dimension or `Double Value Object` parameter is at offset 553, |
+| 553 | 4 | `value` | `u32` | little | spec | and 525, the dimension or `Double Value Object` parameter is at offset 553, |
+| 581 | 4 | `side` | `u32` | little | spec | and optional side and mode scalar slots lie at offsets 581 and 609. |
+| 609 | 4 | `option` | `u32` | little | spec | and optional side and mode scalar slots lie at offsets 581 and 609. |
+
+Unstated regions:
+
+- `0..433` (433 B): Resolved plane, display rectangle, and object header.
+- `445..469` (24 B): Slot GUID and next slot header.
+- `473..497` (24 B): Slot GUID and next slot header.
+- `501..525` (24 B): Slot GUID and next slot header.
+- `529..553` (24 B): Slot GUID and next slot header.
+- `557..581` (24 B): Slot GUID and next slot header.
+- `585..609` (24 B): Slot GUID and next slot header.
+
+## `coord_system_transform`
+
+Spec §8.2 · layout: byte offsets · size: 1831 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/coord_system.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1727 | 24 | `x_axis` | `f64[3]` | little | spec | nine row-major |
+| 1751 | 24 | `y_axis` | `f64[3]` | little | spec | nine row-major |
+| 1775 | 24 | `z_axis` | `f64[3]` | little | spec | nine row-major |
+| 1799 | 24 | `origin` | `f64[3]` | little | spec | three origin coordinates in |
+| 1823 | 8 | `one` | `f64` | little | spec | and `1.0` at offset 1823. |
+
+Unstated regions:
+
+- `0..1727` (1727 B): Header, associative function name, scalar slots, and parent reference.
+
+## `thread_slots`
+
+Spec §7.2 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/thread.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `properties` | `u32` | little | spec | \| 60 \| single \| the `CLSID_JMHolePropData` object with type `5` \| |
+| 1 | `face` | `u32` | little | spec | \| 88 \| list of 1 \| the `CLSID_JMTopologyProxy` that selects the cylindrical face \| |
+| 2 | `direction` | `u32` | little | spec | \| 120 \| list of 1 \| a `Double Value Object` direction code \| |
+| 3 | `start` | `u32` | little | spec | \| 152 \| list of 1 \| the start `CLSID_JMTopologyProxy` (edge or vertex) \| |
+| 4 | `depth` | `u32` | little | spec | \| 184 \| single \| a `Double Value Object` blind depth in metres, or `0` for full length \| |
+
+## `draft_slots`
+
+Spec §7.8 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/draft_move.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `angle` | `u32` | little | spec | \| 60 \| list of 1 \| a `CLSID_JDim` draft angle in radians \| |
+| 1 | `faces` | `u32` | little | spec | \| 92 \| list of 1 \| the drafted `CLSID_JMTopologyProxy` faces \| |
+| 2 | `mode` | `u32` | little | spec | \| 124 \| single \| a `Double Value Object` mode code \| |
+| 3 | `neutral` | `u32` | little | spec | \| 152 \| single \| the neutral `ReferencePlaneObject` (§8.2) \| |
+
+## `move_face_slots`
+
+Spec §7.8 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/draft_move.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `faces` | `u32` | little | spec | \| 60 \| single \| the moved `CLSID_JMTopologyProxy` face or faces \| |
+| 1 | `references` | `u32` | little | spec | \| 88, 116, 144 \| single \| optional reference `CLSID_JMTopologyProxy` objects \| |
+| 2 | `distance` | `u32` | little | spec | \| 172 \| single \| a `CLSID_JDim` or `Double Value Object` distance in metres \| |
+| 3 | `modes` | `u32` | little | spec | \| 200, 228, 256, 340, 368, 396 \| single \| `Double Value Object` mode codes \| |
 
 ## Not tabulated
 

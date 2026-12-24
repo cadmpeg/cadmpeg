@@ -987,7 +987,10 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
         "JMScaleBodyFunction" => OperationFamily::TransformBodies,
+        "JMAddDraftAssocFuntionEx" => OperationFamily::Draft,
+        "SEMoveFaceAssocFunction" => OperationFamily::MoveFaces,
         "JMHoleFunction" => OperationFamily::Hole,
+        "JMThreadFunction" => OperationFamily::Thread,
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
         "JMThinwallAssocFunctionNew" => OperationFamily::Shell,
@@ -1008,7 +1011,11 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
         Kind::Group => Some(OperationFamily::Pattern),
         Kind::Other(class) if class == "CLSID_JProfile" => Some(OperationFamily::Sketch),
         Kind::Function(Some(function)) => function_family(function),
-        Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
+        Kind::Other(class)
+            if class == "ReferencePlaneObject" || class == crate::coord_system::CSYS_CLASS =>
+        {
+            Some(OperationFamily::Datum)
+        }
         Kind::Construction(Some(function)) if function == EXTRUDE_FUNCTION => {
             Some(OperationFamily::Extrude)
         }
@@ -1105,7 +1112,9 @@ fn timeline(
             continue;
         }
         let (operation, unmapped) = operation(&entry.kind)?;
-        if let Some(name) = unmapped.filter(|name| name != "JMPartCopyFunction") {
+        if let Some(name) = unmapped.filter(|name| {
+            name != "JMPartCopyFunction" && !crate::stored_body::is_handled(&entry.kind)
+        }) {
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note(format!(
                 "feature object {:#x} is of kind {name}, which has no operation family; it is \
                  stated as a native operation",
@@ -1495,6 +1504,126 @@ pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     }
 }
 
+/// Expand each listed `JMUserDefinedPatternFunction` multi-hole group whose
+/// child `JMHoleFunction` parts are all distinct, unlisted, and reachable along
+/// the predecessor chain into a `Kind::Folder` followed by its child hole
+/// entries (§8.3). Returns the updated rollback target and feature list.
+fn expand_hole_groups(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    mut last: u32,
+    mut listed: Vec<Listed>,
+) -> (u32, Vec<Listed>) {
+    let mut listed_ids: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let mut chain: BTreeSet<u32> = listed_ids.clone();
+    for entry in &listed {
+        if entry.kind != Kind::Group {
+            continue;
+        }
+        if let Some(group) = cluster.object(entry.object) {
+            if let crate::patterns::DummyFastPattern::Slots { carrier, .. } =
+                crate::patterns::dummy_fast_pattern(&group)
+            {
+                if cluster
+                    .object(carrier)
+                    .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
+                {
+                    chain.insert(carrier);
+                }
+            }
+        }
+    }
+    let mut expanded_members: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    loop {
+        let mut changed = false;
+        let mut next = Vec::with_capacity(listed.len());
+        for entry in listed {
+            if entry.kind != Kind::Group {
+                next.push(entry);
+                continue;
+            }
+            let Some(group) = cluster.object(entry.object) else {
+                next.push(entry);
+                continue;
+            };
+            let Some(hole_ids) =
+                crate::patterns::user_defined_hole_group_parts(cluster, types, &group)
+            else {
+                next.push(entry);
+                continue;
+            };
+            let mut distinct = BTreeSet::new();
+            let mut parts_map = BTreeMap::new();
+            let ready = hole_ids.iter().all(|&hole_id| {
+                !listed_ids.contains(&hole_id)
+                    && distinct.insert(hole_id)
+                    && cluster
+                        .object(hole_id)
+                        .and_then(|part| unlisted::predecessor(&part))
+                        .is_some_and(|prev| {
+                            parts_map.insert(hole_id, prev);
+                            true
+                        })
+            });
+            if !ready || unlisted::reachable_atomic(&parts_map, &chain).is_none() {
+                next.push(entry);
+                continue;
+            }
+            changed = true;
+            if last == entry.object {
+                last = *hole_ids.last().unwrap_or(&entry.object);
+            }
+            listed_ids.extend(hole_ids.iter().copied());
+            chain.extend(hole_ids.iter().copied());
+            expanded_members.insert(entry.object, hole_ids.clone());
+            next.push(Listed {
+                object: entry.object,
+                kind: Kind::Folder(Some(hole_ids.clone())),
+                suppressed: None,
+            });
+            for hole_id in hole_ids {
+                let suppressed = if entry.suppressed == Some(true) {
+                    Some(true)
+                } else {
+                    cluster.object(hole_id).and_then(|part| {
+                        View::u32_le_at(part.bytes, function_object::STATE)
+                            .map(|state| state & SUPPRESSED_BIT != 0)
+                    })
+                };
+                next.push(Listed {
+                    object: hole_id,
+                    kind: Kind::Function(Some(crate::patterns::HOLE_FUNCTION.to_owned())),
+                    suppressed,
+                });
+            }
+        }
+        listed = next;
+        if !changed {
+            break;
+        }
+    }
+    if !expanded_members.is_empty() {
+        for entry in &mut listed {
+            if let Kind::Folder(Some(members)) = &mut entry.kind {
+                if !expanded_members.contains_key(&entry.object)
+                    && members.iter().any(|id| expanded_members.contains_key(id))
+                {
+                    let mut rewritten = Vec::with_capacity(members.len());
+                    for id in members.drain(..) {
+                        if let Some(children) = expanded_members.get(&id) {
+                            rewritten.extend(children.iter().copied());
+                        } else {
+                            rewritten.push(id);
+                        }
+                    }
+                    *members = rewritten;
+                }
+            }
+        }
+    }
+    (last, listed)
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
@@ -1584,6 +1713,7 @@ pub(crate) fn project<'a>(
                      the feature order is transferred"
                 )));
             }
+            let (last, listed) = expand_hole_groups(&cluster, &types, last, listed);
             (last, listed, sections.apart, sections.built)
         }
         Navigator::Absent => {
@@ -1735,6 +1865,7 @@ pub(crate) fn project<'a>(
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, &cluster, &types, &listed, ir, losses)?;
+    crate::stored_body::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::extents::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
     crate::helix::project(&cluster, &types, &listed, ir, losses);
@@ -1747,8 +1878,11 @@ pub(crate) fn project<'a>(
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
+    crate::thread::project(&cluster, &types, &listed, ir, losses);
+    crate::draft_move::project(&cluster, &types, &listed, ir, losses);
     crate::construction_features::project(&cluster, &types, &listed, ir, losses);
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
+    crate::coord_system::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
