@@ -493,6 +493,74 @@ fn fixed_radii_are_not_paired_with_groups_by_their_order() {
 }
 
 #[test]
+fn the_edges_of_faces_that_are_not_held_completely_keep_that_apart() {
+    let mut scope = fixed_fillet(cadmpeg_core::json!({"groups": [{
+        "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]
+    }]}));
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let mut faces = group(1, 110, &[111], DesignOperandRole::ROLE_0X10);
+    faces.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 4,
+        member_slots: vec![Some(3)],
+        slots: vec![3, 4],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES), faces])
+        .stated();
+    let (edges, _) = section(&fillet(&stated).sets[1]);
+    let Picks::Rule {
+        terms,
+        resolved: None,
+        ..
+    } = &edges.picks
+    else {
+        panic!("expected Rule picks with no resolved set")
+    };
+    assert_eq!(
+        terms[0].rule,
+        cadmpeg_ir::design::selection::SelectionRule::Native(cadmpeg_ir::codec_name!(
+            "f3d:unheld_group_face_edges"
+        ))
+    );
+}
+
+#[test]
+fn a_set_that_is_not_held_completely_states_its_seeds_and_no_result() {
+    let mut scope = scope(DesignFeatureKind::Fillet);
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let mut edges = group(0, 100, &[101], EDGES);
+    edges.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 8],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = Document::new([scope]).groups([edges]).stated();
+    let (edges, _) = section(&fillet(&stated).sets[0]);
+    assert_eq!(seeds(edges), [101]);
+    assert!(matches!(&edges.picks, Picks::Rule { resolved: None, .. }));
+}
+
+#[test]
 fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together() {
     let mut scope = scope(DesignFeatureKind::Fillet);
     scope
@@ -1576,6 +1644,35 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
     );
     assert_eq!(terms[0].seeds.as_slice().len(), 1);
     assert_eq!(resolved.as_slice().len(), 2);
+
+    // A set that the state does not hold: the rule stays the group's, so the
+    // seed is not read as the whole chain.
+    let mut unheld_group = group(0, 100, &[101], EDGES);
+    unheld_group.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 9],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let unheld = Document::new([scope.clone()])
+        .groups([unheld_group])
+        .owners([(20, 0.2), (30, 0.9)])
+        .stated();
+    let (unheld_edges, _) = section(&fillet(&unheld).sets[0]);
+    let Picks::Rule {
+        terms,
+        resolved: None,
+        ..
+    } = &unheld_edges.picks
+    else {
+        panic!("expected Rule picks with no resolved set")
+    };
+    assert_eq!(
+        terms[0].rule,
+        SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+    );
 
     // Incomplete chain: seed 101 resolved to 7, seed 102 is NotFound -> propagation stays G1 on seeds, resolved is None.
     let mut partial_group = group(0, 100, &[101, 102], EDGES);

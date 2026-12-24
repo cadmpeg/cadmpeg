@@ -95,6 +95,10 @@ pub(crate) enum SolidcraftLossCode {
     LookOpacityUnread,
     /// The writer replaced an unsupported result or history prefix with STEP.
     WriterHistoryStepFallback,
+    /// A fillet or chamfer is written with only the edges its members name,
+    /// since the source selects a set that nothing states and no stored result
+    /// can replace the feature.
+    WriterSelectionPartial,
     /// A text parameter has no numeric value, so the writer omits it.
     WriterTextParameterOmitted,
     /// The sheet's parameters remain editable without the sheet layout.
@@ -158,6 +162,7 @@ impl SolidcraftLossCode {
         Self::SplitSideInferred,
         Self::LookOpacityUnread,
         Self::WriterHistoryStepFallback,
+        Self::WriterSelectionPartial,
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
         Self::WriterSketchTextOmitted,
@@ -210,6 +215,7 @@ impl SolidcraftLossCode {
             Self::SplitSideInferred => "history.split-side-inferred",
             Self::LookOpacityUnread => "appearance.opacity-unread",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
+            Self::WriterSelectionPartial => "writer.selection-partial",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
@@ -270,6 +276,7 @@ impl SolidcraftLossCode {
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
+            | Self::WriterSelectionPartial
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
@@ -296,6 +303,7 @@ impl SolidcraftLossCode {
             | Self::SketchConstraintNative
             | Self::SplitSideInferred
             | Self::WriterHistoryStepFallback
+            | Self::WriterSelectionPartial
             | Self::WriterPresentationFeatureOmitted
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
@@ -416,6 +424,7 @@ mod tests {
                 "history.split-side-inferred",
                 "appearance.opacity-unread",
                 "writer.history-step-fallback",
+                "writer.selection-partial",
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
                 "writer.sketch-text-omitted",

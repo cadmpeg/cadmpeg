@@ -8,9 +8,11 @@ use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::selection::Unordered;
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::read::{Read, Together};
 use super::records::Records;
 use crate::design::features::Feature;
 use crate::design::parameters::expression_identifiers;
@@ -25,6 +27,7 @@ pub(super) fn report(
     losses: &mut Vec<LossNote>,
 ) {
     losses.extend(definition_incomplete(records, design, unread));
+    losses.extend(unheld_sets(records, stored, design));
     let stated_scopes = design
         .features
         .iter()
@@ -204,6 +207,40 @@ pub(super) fn restate_definition_incomplete(
     }
 }
 
+/// A note for each feature with an operand group that selects more than its
+/// members, where the stored input state does not hold every entity of that set.
+fn unheld_sets(records: &Records, stored: &[Feature<'_>], design: &Design) -> Vec<LossNote> {
+    let stated = design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.native_ref.as_ref()?.as_str(), &feature.id)))
+        .collect::<HashMap<_, _>>();
+    let scopes = stored
+        .iter()
+        .filter_map(|feature| {
+            let id = *stated.get(feature.scope.id.as_str())?;
+            let stream = native_stream(&feature.scope.id)?;
+            Some(((stream, feature.scope.record_index), (feature.scope, id)))
+        })
+        .collect::<HashMap<_, _>>();
+    records
+        .design_construction_operand_groups
+        .iter()
+        .filter_map(|group| {
+            let key = (native_stream(&group.id)?, group.scope_record_index);
+            let &(scope, id) = scopes.get(&key)?;
+            matches!(Read::together::<Unordered>(scope, group), Together::Unheld).then_some(id)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| {
+            F3dLossCode::FeatureOperandSetIncomplete.note(format!(
+                "feature {id}: an operand group selects a set that differs from what its members state each, and the stored input state does not hold every entity of that set; no resolved set is stated."
+            ))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,6 +320,68 @@ mod tests {
             &mut losses,
         );
         assert!(losses.is_empty());
+    }
+
+    #[test]
+    fn a_set_that_the_input_state_does_not_hold_completely_is_reported() {
+        use crate::design_v11::body::tests::{edge_at, group, scope, state};
+        use crate::records::feature::scope::DesignFeatureKind;
+        use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
+        use crate::records::topology::extrude_selection::DesignOperandRole;
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::units::FinitePoint3;
+
+        let edge = |slot: i32| {
+            let middle = FinitePoint3::new(Point3::new(f64::from(slot), 0.0, 0.0)).unwrap();
+            edge_at(i64::from(slot), middle)
+        };
+        let mut edges = group(0, 100, &[101], DesignOperandRole::BODIES_B);
+        edges.selected = Some(DesignGroupSelection {
+            entity: DesignGroupEntity::Edge,
+            state_id: 4,
+            member_slots: vec![Some(7)],
+            slots: vec![7, 8],
+            inferred: false,
+            member_evidence: Vec::new(),
+        });
+        for (held, notes) in [(vec![edge(7)], 1), (vec![edge(7), edge(8)], 0)] {
+            let mut scope = scope(DesignFeatureKind::Fillet);
+            scope.input_states = vec![state(4, held)];
+            let stored = [Feature {
+                scope: &scope,
+                id: crate::record_ids::neutral_feature_id(&scope),
+                ordinal: 0,
+                name: "Fillet".into(),
+                suppressed: false,
+                sketch: None,
+            }];
+            let records = Records {
+                design_construction_operand_groups: vec![edges.clone()],
+                ..Default::default()
+            };
+            let mut design = Design::default();
+            design.features.push(cadmpeg_ir::design::feature::Feature {
+                id: stored[0].id.clone(),
+                name: None,
+                suppressed: None,
+                definition: FeatureDefinition {
+                    operation: FeatureOperation::MaterialRemoval,
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
+            });
+            let found = unheld_sets(&records, &stored, &design);
+            assert_eq!(found.len(), notes);
+            assert!(found
+                .iter()
+                .all(|note| note.code == F3dLossCode::FeatureOperandSetIncomplete.kind()));
+        }
     }
 
     #[test]

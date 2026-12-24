@@ -771,7 +771,7 @@ pub(super) fn edge_flange(
 ) -> FeatureOperation {
     let stored = EdgeFlange::read(stored, source.scope.class_tag.as_str());
     let mut native_options = NativeOptions::new();
-    let edges = source.listed(stored.edges.iter().copied(), "the edges");
+    let edges = source.listed_sets(stored.edges.iter().copied(), "the edges");
     if stored.unread_edge && !stored.edges.is_empty() {
         source.unstated("an edge of the flange");
     }
@@ -896,7 +896,7 @@ pub(super) fn edge_flange(
 
 /// A hem. The edge group holds its picked edge.
 pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> FeatureOperation {
-    let edges = source.listed([stored.edge_group_record_index.get()], "the edges");
+    let edges = source.listed_sets([stored.edge_group_record_index.get()], "the edges");
     let mut native_options = NativeOptions::new();
     let scalar = stored.thickness_copy.get();
     if !is_rule_thickness(

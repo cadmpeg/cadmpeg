@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    edge_at, group, names, scope, scope_at, state, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -12,16 +12,20 @@ use crate::records::feature::sheet_metal::{DesignBaseFlangeOperation, DesignHemP
 use crate::records::sheet_metal_settings::{
     DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
 };
+use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
 use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 mod bend;
 mod bend_radius;
 mod contour;
 mod convert;
+mod fold;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const SETTINGS: u32 = 150;
@@ -532,6 +536,37 @@ fn an_edge_flange_states_its_operands_in_their_roles() {
     assert_eq!(flange.height_datum, Some(HeightDatum::InnerSharp));
     assert_eq!(flange.position, Some(BendPosition::AtEdge));
     assert!(sheet(&stated).native_options.is_empty());
+}
+
+#[test]
+fn an_edge_flange_states_the_set_of_its_group_only_where_the_state_holds_it() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    for (held, complete) in [(vec![7, 8], true), (vec![7], false)] {
+        let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
+        document.records.design_parameter_scopes[0].input_states = vec![state(
+            4,
+            held.into_iter()
+                .map(|slot| edge_at(slot, interior))
+                .collect(),
+        )];
+        document.records.design_construction_operand_groups[0].selected =
+            Some(DesignGroupSelection {
+                entity: DesignGroupEntity::Edge,
+                state_id: 4,
+                member_slots: vec![Some(7)],
+                slots: vec![7, 8],
+                inferred: false,
+                member_evidence: Vec::new(),
+            });
+        let stated = document.stated();
+        let Picks::Rule { resolved, .. } = &flange(&stated).edges.picks else {
+            panic!("expected the rule of the group")
+        };
+        assert_eq!(
+            resolved.as_ref().map(|set| set.as_slice().len()),
+            complete.then_some(2)
+        );
+    }
 }
 
 #[test]
@@ -1297,86 +1332,6 @@ fn a_contour_flange_under_a_rule_assumes_that_it_takes_the_radius_of_the_rule() 
         assert_eq!(sheet(&own).native_options.get(&name), None);
         assert!(!own.noted(F3dLossCode::ContourRuleRadiusAssumed));
     }
-}
-
-#[test]
-fn an_unfold_leaves_its_references_unread_and_names_their_groups() {
-    let stored: DesignUnfoldOperation = json::from_value(cadmpeg_core::json!({
-        "control": {"value": 1, "offset": 0},
-        "prefix_end": 80,
-        "bend_group": {"value": 100, "offset": 0},
-        "settings": {"value": SETTINGS, "offset": 0},
-        "wrapper": {"value": 90, "offset": 0},
-        "stationary_group": {"value": 110, "offset": 0},
-    }))
-    .unwrap();
-    let stated = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
-    assert!(stated.marked && stated.lost("the neutral-axis factor"));
-    assert!(stated.noted(F3dLossCode::UnfoldAllBendsFlagAssumed));
-    assert!(stated.noted(F3dLossCode::UnfoldSelectionSlotsAssumed));
-    let SheetMetalKind::Unfold {
-        fixed: Some(fixed),
-        bends: Some(BendSet::Selected(bends)),
-    } = &sheet(&stated).kind
-    else {
-        panic!("expected an unfold")
-    };
-    for (selection, record) in [(fixed, 110), (bends, 100)] {
-        assert!(matches!(selection.picks, Picks::Unread));
-        assert_eq!(
-            selection.native.as_ref().unwrap().as_slice(),
-            [format!("{STREAM}:group#{record}")]
-        );
-    }
-    assert_eq!(
-        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:unfold_all_bends")],
-        NativeOption::Bool(Dimension::Literal(true))
-    );
-}
-
-#[test]
-fn an_unfold_charges_the_rule_reference_only_when_it_states_the_factor() {
-    let mut stored: DesignUnfoldOperation = json::from_value(cadmpeg_core::json!({
-        "control": {"value": 1, "offset": 0}, "prefix_end": 80,
-        "bend_group": {"value": 100, "offset": 0},
-        "settings": {"value": SETTINGS, "offset": 0},
-        "wrapper": {"value": 90, "offset": 0},
-        "stationary_group": {"value": 110, "offset": 0},
-        "rule_record_index": 160, "rule_reference_assumed": true
-    }))
-    .unwrap();
-    let without = flange_document(DesignScopePayload::Unfold(Some(stored.clone()))).stated();
-    assert!(!without.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
-    stored.rule_k_factor = Some(Located {
-        value: real(0.4),
-        offset: 0,
-    });
-    let with = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
-    assert!(with.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
-}
-
-#[test]
-fn a_refold_names_the_operations_of_its_group() {
-    let stored: DesignRefoldOperation = json::from_value(cadmpeg_core::json!({
-        "group_record_index": 120,
-        "group_byte_offset": 0,
-        "group_paired_byte_offset": 0,
-        "members": [{"value": 5, "offset": 0}, {"value": SCOPE, "offset": 11}],
-        "preceding_unfolds": [5],
-    }))
-    .unwrap();
-    let stated = Document::new([
-        scope(DesignScopePayload::Refold(Some(stored))),
-        scope_at(DesignScopePayload::Unfold(None), 5),
-    ])
-    .stated();
-    assert!(stated.lost("the bends") && stated.marked);
-    let NativeOption::OrderedSelection(group) =
-        &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:refold_group")]
-    else {
-        panic!("expected a selection")
-    };
-    assert_eq!(names(group), [5, i64::from(SCOPE)]);
 }
 
 #[test]

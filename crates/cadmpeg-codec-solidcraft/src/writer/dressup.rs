@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Generate edge fillets and chamfers.
 
-use super::lower::Lineage;
+use super::lower::{Lineage, PartialSets};
 use super::planes::fixed;
 use super::references::{edge_resolver, ResolvedEdge};
+use crate::loss::SolidcraftLossCode;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::{
@@ -36,9 +37,14 @@ fn controls(c: &BlendControls) -> Result<(), CodecError> {
     Ok(())
 }
 
+/// The refusal of an edge set whose source selects more than its members
+/// name, where nothing states the set.
+pub(super) const UNSTATED_SET: &str = "edge selection does not state its whole set";
+
 fn edges<O: MemberOrder>(
     ir: &CadIr,
     lineage: &Lineage,
+    name: &str,
     selection: &Selection<O>,
 ) -> Result<Vec<ResolvedEdge>, CodecError> {
     if !matches!(selection.at, Anchor::Input) {
@@ -57,6 +63,22 @@ fn edges<O: MemberOrder>(
                 .iter()
                 .all(|term| matches!(term.rule, SelectionRule::Explicit))
             {
+                terms
+                    .iter()
+                    .flat_map(|term| term.seeds.as_slice())
+                    .collect()
+            } else if terms.iter().all(|term| {
+                term.rule == SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+            }) {
+                if lineage.partial_sets == PartialSets::Refuse {
+                    lineage.refused_partial_set.set(true);
+                    return Err(refuse(UNSTATED_SET));
+                }
+                lineage.losses.borrow_mut().push(
+                    SolidcraftLossCode::WriterSelectionPartial.note(format!(
+                        "{name}: writes only the edges that its members name; the source selects a set that nothing states."
+                    )),
+                );
                 terms
                     .iter()
                     .flat_map(|term| term.seeds.as_slice())
@@ -195,7 +217,7 @@ pub(super) fn fillet(
         let radius =
             super::expr::dimension(Some(size), &lineage.parameters, PositiveLength::get, " mm")?;
         propagation_off &= tangent_off(selection);
-        let next = edges(ir, lineage, selection)?;
+        let next = edges(ir, lineage, name, selection)?;
         radii.extend(std::iter::repeat_n(radius, next.len()));
         selected.extend(next);
     }
@@ -236,7 +258,7 @@ pub(super) fn chamfer(
         id,
         name,
         suppressed,
-        &edges(ir, lineage, &set.edges)?,
+        &edges(ir, lineage, name, &set.edges)?,
         lineage,
     )?;
     let length = |v| super::expr::dimension(v, &lineage.parameters, PositiveLength::get, " mm");
@@ -623,6 +645,36 @@ mod tests {
     use cadmpeg_ir::design::options::{NativeOption, Thickness, WallSide};
     use cadmpeg_ir::design::selection::Members;
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn an_edge_set_that_is_not_stated_whole_is_written_only_as_a_last_resort() {
+        let ir = design::cube();
+        let mut lineage = Lineage::default();
+        let selection: Selection<cadmpeg_ir::design::selection::Unordered> =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "at": {"kind": "input"},
+                "picks": {"kind": "rule", "value": {
+                    "terms": [{
+                        "rule": {"kind": "native", "value": "f3d:operand_group"},
+                        "seeds": [{
+                            "target": {"kind": "native", "value": {}},
+                            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [201]}}
+                        }]
+                    }],
+                    "excluded": []
+                }}
+            }))
+            .unwrap();
+        assert!(matches!(
+            edges(&ir, &lineage, "Fillet", &selection),
+            Err(CodecError::NotImplemented(reason)) if reason.contains(UNSTATED_SET)
+        ));
+        assert!(lineage.losses.borrow().is_empty());
+        lineage.partial_sets = PartialSets::Write;
+        // The set is then read as its one seed, and the loss says so.
+        drop(edges(&ir, &lineage, "Fillet", &selection));
+        assert_eq!(lineage.losses.borrow().len(), 1);
+    }
 
     #[test]
     fn a_closed_shell_ignores_source_settings_but_not_options_or_unread_faces() {

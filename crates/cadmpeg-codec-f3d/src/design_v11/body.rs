@@ -14,6 +14,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Heal, Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
     ToolExtension,
@@ -26,8 +27,8 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Anchor, Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm,
-    Selection, SelectionRule, SetSelection, Unordered,
+    Anchor, Continuity, MemberOrder, Members, OrderedSelection, Picked, Picks, Propagation,
+    RuleTerm, Selection, SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -39,7 +40,7 @@ use cadmpeg_ir::Exactness;
 
 use super::exactness::{self, Mark, MarkOwner};
 use super::parameters::OwnerPlace;
-use super::read::{self, Read};
+use super::read::{self, group_picks, group_rule, unheld_face_edges, Read, Together};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::design::feature_project::delete_face::known_delete_face_frame;
 use crate::loss::F3dLossCode;
@@ -144,22 +145,68 @@ impl<'a> Source<'a> {
     }
 
     /// The selection of the members of the groups at `records`, in that order.
-    /// A record that is no group of the scope is a pick of its own.
+    /// A record that is no group of the scope is a pick of its own. Where the
+    /// input state does not hold all that a group selects, no set is stated.
     pub(super) fn listed<O: MemberOrder>(
         &mut self,
         records: impl IntoIterator<Item = u32>,
         operand: &'static str,
     ) -> Selection<O> {
+        let listed = self.operands_at::<O>(records);
+        self.combined(listed, false, operand)
+    }
+
+    /// As [`Self::listed`], and a set that the input state holds is stated.
+    pub(super) fn listed_sets<O: MemberOrder>(
+        &mut self,
+        records: impl IntoIterator<Item = u32>,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let listed = self.operands_at::<O>(records);
+        self.combined(listed, true, operand)
+    }
+
+    fn operands_at<O: MemberOrder>(&self, records: impl IntoIterator<Item = u32>) -> Listed {
         let groups = self.read.groups(self.scope);
-        let mut picks = Vec::new();
+        let mut listed = Listed::default();
         for record in records {
             let group = groups.iter().find(|group| group.record_index == record);
             match group.filter(|group| !group.members().is_empty()) {
-                Some(group) => picks.extend(self.read.members(self.scope, group)),
-                None => picks.push(self.read.pick(self.scope, record)),
+                Some(group) => listed.add(
+                    self.read.members(self.scope, group),
+                    Read::together::<O>(self.scope, group),
+                ),
+                None => listed.add::<O>(vec![self.read.pick(self.scope, record)], Together::Alone),
             }
         }
-        self.selection(picks, operand)
+        listed
+    }
+
+    /// The selection of the picks of `listed`. It states the sets that the
+    /// groups select where `sets` and the input state holds all of them.
+    pub(super) fn combined<O: MemberOrder>(
+        &mut self,
+        listed: Listed,
+        sets: bool,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let selection = self.selection::<O>(listed.seeds, operand);
+        let resolved = if listed.unheld {
+            None
+        } else {
+            let held = (sets && listed.held)
+                .then(|| Members::new(listed.set).ok())
+                .flatten();
+            if held.is_none() {
+                return selection;
+            }
+            held
+        };
+        let picks = match selection.picks {
+            Picks::Named(seeds) => group_picks(seeds, resolved),
+            picks => picks,
+        };
+        Selection { picks, ..selection }
     }
 
     /// The selection of the members of every group whose role `admits`.
@@ -168,14 +215,15 @@ impl<'a> Source<'a> {
         admits: impl Fn(DesignOperandRole) -> bool,
         operand: &'static str,
     ) -> Selection<O> {
-        let picks = self
-            .read
-            .groups(self.scope)
-            .iter()
-            .filter(|group| admits(group.role()))
-            .flat_map(|group| self.read.members(self.scope, group))
-            .collect();
-        self.selection(picks, operand)
+        let mut listed = Listed::default();
+        let groups = self.read.groups(self.scope);
+        for group in groups.iter().filter(|group| admits(group.role())) {
+            listed.add(
+                self.read.members(self.scope, group),
+                Read::together::<O>(self.scope, group),
+            );
+        }
+        self.combined(listed, false, operand)
     }
 
     /// The form of the bodies that the feature makes or changes.
@@ -931,14 +979,72 @@ pub(super) fn input(
     }
 }
 
+/// The picks of several operands, and the entities that they select.
+#[derive(Default)]
+pub(super) struct Listed {
+    seeds: Vec<Picked>,
+    set: Vec<Picked>,
+    /// Whether a group selects more than its members name.
+    held: bool,
+    /// Whether the input state does not hold all that a group selects.
+    unheld: bool,
+}
+
+impl Listed {
+    pub(super) fn is_empty(&self) -> bool {
+        self.seeds.is_empty()
+    }
+
+    /// Add an operand that `seeds` name, whose group selects `together`.
+    pub(super) fn add<O: MemberOrder>(&mut self, seeds: Vec<Picked>, together: Together<O>) {
+        let set = match together {
+            Together::Alone => seeds.clone(),
+            Together::Held(held) => {
+                self.held = true;
+                held.into_vec()
+            }
+            Together::Unheld => {
+                self.unheld = true;
+                Vec::new()
+            }
+        };
+        for pick in set {
+            let listed = self.set.iter().any(|other| {
+                other.target == pick.target
+                    && other.context == pick.context
+                    && other.native == pick.native
+                    && other.domain == pick.domain
+            });
+            if !listed {
+                self.set.push(pick);
+            }
+        }
+        self.seeds.extend(seeds);
+    }
+}
+
 /// The selection of what `rule` takes from the picks of `selection`.
 pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRule) -> Selection<O> {
-    let (terms, resolved) = match selection.picks {
+    let (terms, resolved, unheld) = match selection.picks {
         Picks::Unread => return selection,
-        Picks::Named(seeds) => (vec![seeds], None),
+        Picks::Named(seeds) => (vec![seeds], None, false),
         Picks::Rule {
             terms, resolved, ..
-        } => (terms.into_iter().map(|term| term.seeds).collect(), resolved),
+        } => {
+            let unheld = resolved.is_none() && terms.iter().any(|term| term.rule == group_rule());
+            let seeds = terms.into_iter().map(|term| term.seeds).collect();
+            (seeds, resolved, unheld)
+        }
+    };
+    // The faces of a set that is not held stay apart from a complete list of
+    // faces.
+    let edges = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    let rule = if unheld && *rule == edges {
+        unheld_face_edges()
+    } else {
+        rule.clone()
     };
     Selection {
         picks: Picks::Rule {
@@ -1011,8 +1117,12 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
         Picks::Named(seeds) => Some((seeds, seeds)),
         Picks::Rule {
             terms, resolved, ..
-        } => match terms.as_slice() {
-            [term] => Some((&term.seeds, resolved.as_ref().unwrap_or(&term.seeds))),
+        } => match (terms.as_slice(), resolved) {
+            ([term], Some(set)) => Some((&term.seeds, set)),
+            // The group selects more than its seeds, and that set is not held.
+            ([term], None) if term.rule != group_rule() && term.rule != unheld_face_edges() => {
+                Some((&term.seeds, &term.seeds))
+            }
             _ => None,
         },
     };

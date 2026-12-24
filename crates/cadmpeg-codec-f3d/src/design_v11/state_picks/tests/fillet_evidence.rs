@@ -46,9 +46,10 @@ fn make_fillet_candidate_ir(
                 .slots
                 .iter()
                 .enumerate()
-                .map(|(i, _)| {
+                .map(|(i, slot)| {
                     cadmpeg_core::json!({
                         "target": {"kind": "native", "value": {}},
+                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [1, slot]}},
                         "witness": {"point": {"x": f64::from(u32::try_from(i).unwrap()), "y": 0.0, "z": 0.0}, "curves": []}
                     })
                 })

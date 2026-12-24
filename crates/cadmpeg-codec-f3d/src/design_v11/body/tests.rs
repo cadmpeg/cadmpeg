@@ -36,6 +36,8 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
+mod operand_sets;
+
 mod circular_spacing;
 mod mirror_origin_plane;
 mod named_delete_face;

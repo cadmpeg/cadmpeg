@@ -161,7 +161,8 @@ fn explicit_chained_group<O: MemberOrder>(selection: Selection<O>) -> Selection<
             terms,
             excluded,
             resolved,
-        } => Picks::Rule {
+            // A set that is not held keeps its rule: the seeds are not all of it.
+        } if resolved.is_some() => Picks::Rule {
             terms: terms
                 .into_iter()
                 .map(|term| {

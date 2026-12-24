@@ -179,8 +179,15 @@ pub(crate) fn read(
     for scope in sources.scopes {
         let key = (native_stream(&scope.id), scope.record_index);
         let groups = groups.get(&key).map_or(&[][..], Vec::as_slice);
-        for (group, state_id, slots) in limits(scope, groups, targets, sources) {
+        for (group, state_id, slots, body) in limits(scope, groups, targets, sources) {
             selected.faces(sources, &group, state_id, &slots, false);
+            // A limit takes one face or one body. Several faces of a body are
+            // that body, not a set that the group selects beside its members.
+            if body && slots.len() > 1 {
+                if let Some(selection) = selected.groups.get_mut(&group) {
+                    selection.member_slots.clear();
+                }
+            }
         }
     }
     selected
@@ -239,7 +246,7 @@ fn limits(
     groups: &[&DesignConstructionOperandGroup],
     targets: &Targets,
     sources: &Sources<'_>,
-) -> Vec<(String, i64, Vec<i64>)> {
+) -> Vec<(String, i64, Vec<i64>, bool)> {
     let groups = groups.iter().copied();
     let ends = match scope.payload() {
         DesignScopePayload::Revolve(Some(stored)) => {
@@ -261,10 +268,9 @@ fn limits(
     };
     let target = targets.get(scope.id.as_str());
     let limit = |group: &DesignConstructionOperandGroup| {
+        let body = group.extrude_face_role().is_none();
         let (state_id, slots) = match target {
-            _ if group.extrude_face_role().is_none() => {
-                body_recipe_faces(scope, group, sources.bodies)
-            }
+            _ if body => body_recipe_faces(scope, group, sources.bodies),
             Some(target)
                 if group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination) =>
             {
@@ -272,7 +278,7 @@ fn limits(
             }
             _ => group_faces(scope, group, sources.faces),
         }?;
-        Some((group.id.clone(), state_id, slots))
+        Some((group.id.clone(), state_id, slots, body))
     };
     ends.into_iter().filter_map(limit).collect()
 }

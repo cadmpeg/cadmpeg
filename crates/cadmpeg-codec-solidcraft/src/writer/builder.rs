@@ -8,9 +8,11 @@
 //! held before later features changed them. `SolidCraft` evaluates the history
 //! on open and rebuilds the cache. Feature dimensions preserve parameter bindings.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
+use std::rc::Rc;
 
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
@@ -44,7 +46,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, System, ZipWriter};
 
 use super::assembly::{strings, AssemblyPlan};
-use super::lower::{LoweredDesign, LoweredFeature};
+use super::lower::{LoweredDesign, LoweredFeature, PartialSets};
 use crate::dialect::CURRENT_FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
@@ -1762,11 +1764,32 @@ fn independent_histories<'a>(
     ))
 }
 
-/// The document and cut boundary of `ir`.
+/// The generated document. An edge set that nothing states refuses its
+/// feature, which a stored result then replaces. Where none can, the design is
+/// written with the edges that the set's members name, rather than not at all.
 fn build_document(
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
+) -> Result<BuiltDocument, CodecError> {
+    // An attempt at a stored-result cut can meet the set after another feature
+    // has failed, and its error is then not the one that comes back.
+    let refused = Rc::<Cell<bool>>::default();
+    match build_once(ir, encoding, step_exporter, PartialSets::Refuse, &refused) {
+        Err(CodecError::NotImplemented(_)) if refused.get() => {
+            build_once(ir, encoding, step_exporter, PartialSets::Write, &refused)
+        }
+        result => result,
+    }
+}
+
+/// The document and cut boundary of `ir`.
+fn build_once(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+    partial_sets: PartialSets,
+    refused_partial_set: &Rc<Cell<bool>>,
 ) -> Result<BuiltDocument, CodecError> {
     let assembly = AssemblyPlan::build(ir)?;
     let mut joints = Vec::new();
@@ -1790,6 +1813,8 @@ fn build_document(
         }
         Err(error) => return Err(error),
     };
+    lowered.lineage.partial_sets = partial_sets;
+    lowered.lineage.refused_partial_set = Rc::clone(refused_partial_set);
     if lowered
         .features
         .iter()
@@ -2126,6 +2151,8 @@ fn build_document(
                         lineage: super::lower::Lineage {
                             parameters: base.lineage.parameters.clone(),
                             losses: base.lineage.losses.clone(),
+                            partial_sets,
+                            refused_partial_set: Rc::clone(refused_partial_set),
                             body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
                             active_bodies: names.clone(),
                             ..Default::default()
@@ -4135,6 +4162,59 @@ mod tests {
         design::push_extrusion(&mut ir, "Boss2", "Sketch2", Boolean::NewBody, 5.0);
         let reason = refusal(document(&ir, Encoding::Json, None));
         assert!(reason.contains("body counter is unavailable"), "{reason}");
+    }
+
+    #[test]
+    fn an_unstated_edge_set_after_a_refused_feature_does_not_fail_the_export() {
+        // The first feature has no serializer and the stored state follows it.
+        // A cut there leaves the fillet, whose edge set nothing states.
+        let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+        ir.design.features.truncate(1);
+        let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+            &mut ir.design.containers[0]
+        else {
+            panic!()
+        };
+        members.truncate(1);
+        let edge = ir.geometry.edges[0].id.to_string();
+        let fillet: FeatureOperation = cadmpeg_core::serde_erase::json::from_value(json!({
+            "kind": "fillet",
+            "value": {
+                "sets": [{
+                    "kind": "edges",
+                    "edges": {"at": {"kind": "input"}, "picks": {"kind": "rule", "value": {
+                        "terms": [{
+                            "rule": {"kind": "native", "value": "f3d:operand_group"},
+                            "seeds": [{
+                                "target": {"kind": "native", "value": {}},
+                                "resolved": [{"kind": "edge", "value": edge}]
+                            }]
+                        }],
+                        "excluded": []
+                    }}},
+                    "section": {"size": {"kind": "radius",
+                        "value": {"kind": "literal", "value": 1.0}}},
+                    "hold": [null, null]
+                }],
+                "controls": {"corners": [], "limits": [], "transitions": []},
+                "native_options": {},
+                "source_settings": {}
+            }
+        }))
+        .unwrap();
+        design::push_feature(&mut ir, "Fillet", fillet);
+        ir.design.scopes[0].current.clear();
+        let (output, _, imported, _, losses) = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert!(imported);
+        assert_eq!(output["features"][1]["type"], "fillet");
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::WriterSelectionPartial.kind()
+        }));
     }
 
     #[test]

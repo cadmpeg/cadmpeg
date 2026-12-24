@@ -90,6 +90,74 @@ type OperandKey<'a> = (&'a str, u32, u32);
 /// edge's slot.
 type EdgeSlot = (Option<i64>, i64);
 
+/// What the members of an operand group select together.
+pub(super) enum Together<O: MemberOrder> {
+    /// Nothing more than they select each.
+    Alone,
+    /// These entities, which are more than they select each.
+    Held(Members<Picked, O>),
+    /// More than they select each, but the stored input state does not hold
+    /// every one of those entities.
+    Unheld,
+}
+
+/// The rule of an operand group whose members select more than they name.
+pub(super) fn group_rule() -> SelectionRule {
+    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+}
+
+/// The rule of the edges of faces that an operand group selects, where the
+/// stored input state does not hold every one of those faces.
+pub(super) fn unheld_face_edges() -> SelectionRule {
+    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:unheld_group_face_edges"))
+}
+
+/// The picks of an operand group that selects `resolved` from `seeds`.
+pub(super) fn group_picks<O: MemberOrder>(
+    seeds: Members<Picked, O>,
+    resolved: Option<Members<Picked, O>>,
+) -> Picks<O> {
+    Picks::Rule {
+        terms: vec![RuleTerm {
+            rule: group_rule(),
+            seeds,
+            propagation: None,
+        }],
+        excluded: Vec::new(),
+        resolved,
+    }
+}
+
+/// The first integer of the native name of a held face or edge. The second is
+/// its history slot. One integer alone names a record.
+const HELD_FACE: i64 = 0;
+const HELD_EDGE: i64 = 1;
+
+/// The native name of a held entity. It identifies the pick, since two
+/// entities of a state can have one witness.
+fn held_name(entity: DesignGroupEntity, slot: i64) -> NativeName {
+    let tag = match entity {
+        DesignGroupEntity::Face => HELD_FACE,
+        DesignGroupEntity::Edge => HELD_EDGE,
+    };
+    NativeName {
+        codec: cadmpeg_ir::codec_id!("f3d"),
+        value: NativeNameValue::Integers(vec![tag, slot]),
+    }
+}
+
+/// The held entity that a pick names.
+pub(super) fn held_entity(pick: &Picked) -> Option<(DesignGroupEntity, i64)> {
+    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+        return None;
+    };
+    match *values.as_slice() {
+        [HELD_FACE, slot] => Some((DesignGroupEntity::Face, slot)),
+        [HELD_EDGE, slot] => Some((DesignGroupEntity::Edge, slot)),
+        _ => None,
+    }
+}
+
 /// The records of the design by the references that name them. A key that two
 /// records have names neither of them.
 pub(super) struct Index<'a> {
@@ -1452,20 +1520,10 @@ impl<'a> Read<'a> {
             Picks::Named(seeds) => seeds,
             _ => return None,
         };
-        let together = Members::new(Self::together(scope, group))
-            .ok()
-            .filter(|together| !together.as_slice().is_empty());
-        let picks = match together {
-            None => Picks::Named(seeds),
-            Some(together) => Picks::Rule {
-                terms: vec![RuleTerm {
-                    rule: SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
-                    seeds,
-                    propagation: None,
-                }],
-                excluded: Vec::new(),
-                resolved: Some(together),
-            },
+        let picks = match Self::together(scope, group) {
+            Together::Alone => Picks::Named(seeds),
+            Together::Held(together) => group_picks(seeds, Some(together)),
+            Together::Unheld => group_picks(seeds, None),
         };
         let at = self.face_state_anchor(scope, group).unwrap_or(selection.at);
         Some(Selection {
@@ -1477,16 +1535,16 @@ impl<'a> Read<'a> {
 
     /// The entities that the members of `group` select together, where they are
     /// more than the entities that its members select each.
-    fn together(
+    pub(super) fn together<O: MemberOrder>(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
-    ) -> Vec<Picked> {
+    ) -> Together<O> {
         let Some(selected) = group
             .selected
             .as_ref()
             .filter(|selected| selects_together(selected))
         else {
-            return Vec::new();
+            return Together::Alone;
         };
         selected
             .slots
@@ -1494,12 +1552,14 @@ impl<'a> Read<'a> {
             .map(|slot| {
                 let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
+                    native: Some(held_name(selected.entity, *slot)),
                     witness: Some(held.witness.clone()),
                     ..selections::picked(PickTarget::Native { within: None })
                 })
             })
-            .collect::<Option<_>>()
-            .unwrap_or_default()
+            .collect::<Option<Vec<_>>>()
+            .and_then(|picks| Members::new(picks).ok())
+            .map_or(Together::Unheld, Together::Held)
     }
 
     /// Whether the operand of `scope` at `record` is an edge recipe.
@@ -2707,7 +2767,10 @@ impl<'a> Read<'a> {
 pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
-    !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
+    // No member slots: the members name a body, and the slots are its faces.
+    !selected.member_slots.is_empty()
+        && !selected.slots.is_empty()
+        && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
 /// The model-space place of `point` of the plane of `frame`.
