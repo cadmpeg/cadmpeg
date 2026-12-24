@@ -500,9 +500,13 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
 }
 
 /// The pieces that the trim removes. Each is one of the numbered pieces of the
-/// face that its recipe names.
+/// face that its recipe names. A trim removes at least one piece, so an empty
+/// list is unread.
 fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
     let operation = source.read.trim_cells(source.scope)?;
+    if operation.removed_pieces.is_empty() {
+        return None;
+    }
     let picks = operation
         .removed_pieces
         .iter()
