@@ -1302,7 +1302,10 @@ fn with_constraint(geometry: &[&str], constraint: &str) -> String {
             "</GeometryList>",
             &format!("{}</GeometryList>", geometry.concat()),
         )
-        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
+        .replace(
+            r#"<ConstraintList count="7">"#,
+            r#"<ConstraintList count="8">"#,
+        )
         .replace(
             "</ConstraintList>",
             &format!("{constraint}</ConstraintList>"),
@@ -1434,8 +1437,10 @@ fn a_constraint_names_the_ends_and_the_center_of_each_conic() {
             [parabola(-2.1), parabola(2.4), [60.0, 20.0]],
         ),
     ] {
-        for (position, (name, expected)) in
-            ["start", "end", "center"].into_iter().zip(positions).enumerate()
+        for (position, (name, expected)) in ["start", "end", "center"]
+            .into_iter()
+            .zip(positions)
+            .enumerate()
         {
             let document = with_constraint(
                 &[curve],

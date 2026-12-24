@@ -2297,6 +2297,12 @@ The neutral knot vector prepends the last `q` entries before the final `m` entri
 entries of `U`, each plus `b - a`. It appends the first `q` poles and weights to
 the stored poles and weights. The periodic flag stays set. The neutral domain is
 `[a,b]`; the extension preserves the rational basis and its parameter values.
+An internal alignment names a pole or a knot by `InternalAlignmentIndex`, from zero. A pole circle has its
+center at the pole and the weight of the pole as its radius. The knot index counts the stored `Knot`
+records, not their multiplicities: in `corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd` the cubic
+of sketch `SplineWeightRelation` stores two knots of multiplicity 4, and the point aligned to knot 1 is at
+the end of the curve. The neutral role `Knot(i)` names the first entry of the neutral knot vector with the
+value of that knot. An index past the stored poles or knots leaves the alignment native.
 A declared count or multiplicity sum that disagrees with these relations is malformed.
 A record with no admitted finite planar neutral representation remains native with a loss.
 

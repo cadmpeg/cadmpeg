@@ -17,6 +17,7 @@ mod profile_operands;
 mod property_bags;
 mod resource_admission;
 mod revolution;
+mod sketch_helpers;
 pub(crate) mod sketches;
 mod taper;
 

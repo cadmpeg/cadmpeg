@@ -266,6 +266,52 @@ impl ReadGeometry {
         matches!(self, Self::Curve(SketchCurve::Ellipse { turned: true, .. }))
     }
 
+    /// The index in the neutral knot vector of the knot `stored`, where the
+    /// element is a spline.
+    ///
+    /// An internal alignment counts the distinct knots that the element
+    /// stores. The neutral vector repeats each knot by its multiplicity, and
+    /// extends a periodic curve past both ends of its domain. The index is
+    /// that of the first entry with the value of the knot. `None` where the
+    /// spline stores no such knot.
+    pub(super) fn knot_index(&self, stored: u32) -> Option<u32> {
+        let Self::Curve(SketchCurve::Nurbs { curve }) = self else {
+            return Some(stored);
+        };
+        let knots = curve.knots().as_slice();
+        let held = if curve.periodic() {
+            let start = *knots.get(usize::try_from(curve.degree()).ok()?)?;
+            let end = *knots.get(curve.pole_rows().count())?;
+            start..=end
+        } else {
+            *knots.first()?..=*knots.last()?
+        };
+        let index = knots
+            .iter()
+            .enumerate()
+            .filter(|(index, knot)| {
+                held.contains(*knot)
+                    && index
+                        .checked_sub(1)
+                        .and_then(|before| knots.get(before))
+                        .is_none_or(|before| *before < **knot)
+            })
+            .map(|(index, _)| index)
+            .nth(usize::try_from(stored).ok()?)?;
+        u32::try_from(index).ok()
+    }
+
+    /// The index `stored` of a pole, where the element is no spline or a
+    /// spline with such a pole.
+    pub(super) fn pole_index(&self, stored: u32) -> Option<u32> {
+        match self {
+            Self::Curve(SketchCurve::Nurbs { curve }) => usize::try_from(stored)
+                .is_ok_and(|index| index < curve.pole_rows().count())
+                .then_some(stored),
+            _ => Some(stored),
+        }
+    }
+
     /// A center locus the neutral symmetry constraint accepts.
     pub(super) fn admits_center(&self) -> bool {
         matches!(
