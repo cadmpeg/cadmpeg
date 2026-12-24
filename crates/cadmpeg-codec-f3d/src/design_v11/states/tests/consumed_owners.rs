@@ -281,6 +281,8 @@ fn consumed_of(
             fidelity: &no_fidelity(),
             scope: &design.scope,
             tails: &Tails::new(),
+            owned: &crate::design_v11::states::owned::Items::default(),
+            unread: &mut BTreeMap::new(),
             pairs,
             bindings,
             body_states: &BTreeSet::new(),
