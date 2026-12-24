@@ -7724,10 +7724,12 @@ When `family_name` equals `name`, the row references the child model file
 `<name>.asm` for type `01` or `<name>.prt` for type `02`.
 
 A `NeuAsmSld` section can also carry `ConfigName` attributes keyed by the
-component identifier: each `e3 ConfigName\0 e2 33 <value>\0 <id>` record names
-the family-table configuration of the member with compact integer `id`. The
-member keeps that configuration name when present, and the transferred
-occurrence uses it as its name instead of the component `name`.
+component identifier: each `e3 ConfigName\0 e2 33 <value>\0 <ref_id>
+<ref_type>` record has compact integer owner fields. A row whose `ref_type` is
+`0x027b` names a component-owned attribute; the transfer keeps `name` as the
+occurrence name and records `value` as the occurrence's named configuration.
+The meaning of this attribute and of `ref_type = 0x027b` is open item AS-06,
+and attaching such a value charges `assembly.configuration-name-assumed`.
 
 `e1`, `e2`, and `e3` are the child x, y, and z axes in assembly coordinates.
 They form a right-handed orthonormal frame. `origin` is the child origin in

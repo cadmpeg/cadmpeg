@@ -207,19 +207,18 @@ fn table_rows_decode_in_source_order() {
 }
 
 #[test]
-fn config_names_attach_to_their_member_rows() {
-    let payload =
-        b"\xe3ConfigName\0\xe2\x33CONFIG_A\0\x2a\xe3ConfigName\0\xe2\x33CONFIG_B\0\x8a\x0f";
-    let names = config_names(payload);
+fn config_names_attach_to_their_component_member_rows() {
+    let rows = b"\xe3ConfigName\0\xe2\x33CONFIG_A\0\x2a\x82\x7b\xe1\xe1\x00\xe3ConfigName\0\xe2\x33STALE\0\x2a\x02\xe1\xe1\x00\xe3ConfigName\0\xe2\x33CONFIG_B\0\x8a\x0f\x82\x7b\xe1\xe1\x00";
+    let names = config_names(rows);
+    assert_eq!(names.len(), 2);
     assert_eq!(names.get(&0x2a).map(String::as_str), Some("CONFIG_A"));
     assert_eq!(names.get(&0x0a0f).map(String::as_str), Some("CONFIG_B"));
 
     let mut table = members_table();
-    table.extend_from_slice(
-        b"\xe3ConfigName\0\xe2\x33CONFIG_A\0\x2a\xe3ConfigName\0\xe2\x33CONFIG_B\0\x8a\x0f",
-    );
+    table.extend_from_slice(rows);
     let parsed = member_table(&table).expect("member table");
     assert_eq!(parsed.members[0].config_name.as_deref(), Some("CONFIG_A"));
+    assert_eq!(parsed.members[1].config_name.as_deref(), Some("CONFIG_B"));
     assert_eq!(parsed.members[2].config_name, None);
 }
 

@@ -110,8 +110,13 @@ impl MemberTable {
     }
 }
 
+/// Attribute owner type stored by component-owned `ConfigName` rows in saved
+/// assemblies; its general meaning is open item AS-06.
+const COMPONENT_ATTRIBUTE_REF_TYPE: u32 = 0x027b;
+
 /// Family-table configuration names from the `attributes` object array of a
-/// `NeuAsmSld` section, keyed by the member identifier in `ref_id`.
+/// `NeuAsmSld` section, keyed by the member identifier in `ref_id` when
+/// `ref_type` names a component.
 fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
     use cadmpeg_core::bytes::find_from;
     const MARKER: &[u8] = b"\xe3ConfigName\0\xe2\x33";
@@ -127,13 +132,19 @@ fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
         };
         let value = &payload[start..start + length];
         let after = start + length + 1;
-        let Some((id, end)) = crate::psb::complete_compact_int(payload, after) else {
+        let Some((id, after_id)) = crate::psb::complete_compact_int(payload, after) else {
             from = at + 1;
             continue;
         };
-        if let Ok(text) = std::str::from_utf8(value) {
-            if !text.is_empty() && !text.chars().any(char::is_control) {
-                names.insert(id, text.to_owned());
+        let Some((ref_type, end)) = crate::psb::complete_compact_int(payload, after_id) else {
+            from = after_id.max(at + 1);
+            continue;
+        };
+        if ref_type == COMPONENT_ATTRIBUTE_REF_TYPE {
+            if let Ok(text) = std::str::from_utf8(value) {
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    names.insert(id, text.to_owned());
+                }
             }
         }
         from = end.max(at + 1);
