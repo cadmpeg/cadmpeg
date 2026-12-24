@@ -57,6 +57,8 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The body splits taken to keep every piece.
+    split_pieces: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -270,6 +272,15 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.split_pieces.is_empty() {
+            let features = self.split_pieces.iter();
+            notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
+                "no field that states whether a body split consumes a piece is known; {} body \
+                 splits are taken to keep every piece: {}",
+                self.split_pieces.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
