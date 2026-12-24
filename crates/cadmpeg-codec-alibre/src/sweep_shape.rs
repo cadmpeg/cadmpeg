@@ -36,7 +36,7 @@ pub(crate) struct SweepShape {
     /// same faces on a path that does not turn.
     pub(crate) turns: bool,
     /// Whether a twist of the section would show. The turn of a circle or an
-    /// arc about its own centre stays on the same surface.
+    /// arc about its own axis stays on the same surface.
     pub(crate) twist_shows: bool,
     /// The number of sharp corners of the path. The faces of the two pieces
     /// beside each one meet with no further face.
@@ -143,7 +143,7 @@ pub(crate) fn prove(
     let Some(Operation::Sketch(profile)) = operation(history, profile) else {
         return Err(Unproven::Reason("the profile is no planar sketch"));
     };
-    let near = members(profile).concat().first().copied();
+    let near = members(profile)?.concat().first().copied();
     let pieces = pieces(history, path, &profile.frame, near)?;
     // One face holds one profile curve on one piece at most, so this bounds
     // the work by the number of faces.
@@ -357,7 +357,7 @@ fn walk(pieces: &[Piece], first: usize, start: Point3, resolution: f64) -> Optio
 }
 
 /// The points of each curve of the profile.
-fn members(profile: &Sketch) -> Vec<Vec<Point3>> {
+fn members(profile: &Sketch) -> Result<Vec<Vec<Point3>>, Unproven> {
     let shares = || (0..=CURVE_PARTS).map(|part| f64::from(part) / f64::from(CURVE_PARTS));
     let around = |center: Vec2, start: Vec2, turn: f64| {
         let (u, v) = (start[0] - center[0], start[1] - center[1]);
@@ -376,28 +376,32 @@ fn members(profile: &Sketch) -> Vec<Vec<Point3>> {
         .iter()
         .filter_map(|primitive| match primitive.curve {
             Curve::Point(_) => None,
-            Curve::Line { start, end } => Some(
-                shares()
-                    .map(|share| {
-                        [
-                            start[0] + share * (end[0] - start[0]),
-                            start[1] + share * (end[1] - start[1]),
-                        ]
-                    })
-                    .collect(),
-            ),
+            Curve::Line { start, end } => Some(Ok(shares()
+                .map(|share| {
+                    [
+                        start[0] + share * (end[0] - start[0]),
+                        start[1] + share * (end[1] - start[1]),
+                    ]
+                })
+                .collect())),
             Curve::Circle { center, radius } => {
-                Some(around(center, [center[0] + radius, center[1]], TAU))
+                Some(Ok(around(center, [center[0] + radius, center[1]], TAU)))
             }
             Curve::Arc {
                 center, start, end, ..
-            } => Some(around(center, start, turn_of(center, start, end)?)),
+            } => Some(
+                turn_of(center, start, end)
+                    .map(|turn| around(center, start, turn))
+                    .ok_or(Unproven::Reason(
+                        "an arc of the profile has no finite angle",
+                    )),
+            ),
         })
-        .map(|points: Vec<Vec2>| {
-            points
+        .map(|points: Result<Vec<Vec2>, Unproven>| {
+            Ok(points?
                 .into_iter()
                 .map(|at| placed(&profile.frame, at))
-                .collect()
+                .collect())
         })
         .collect()
 }
@@ -447,23 +451,27 @@ fn along(
     let no_cap = Unproven::Reason(
         "no flat stored face closes the body at an end of the path, across the section there",
     );
-    let mut members = members(profile);
+    let mut members = members(profile)?;
     let (Some(first), false) = (chain.pieces.first(), members.is_empty()) else {
         return Err(Unproven::Reason("the profile or the path holds no curve"));
     };
     let start = first.ends()[0];
+    let [departs, _] = first.tangents().ok_or(BENT)?;
+    let across = departs.dot(Vector3::from(profile.frame.z)).abs();
+    // Along the path, a circle at an angle to it is an ellipse, whose half axes
+    // are the radius and `across` times the radius.
     let twist_shows = !profile
         .primitives
         .iter()
         .all(|primitive| match primitive.curve {
             Curve::Point(_) => true,
-            Curve::Circle { center, .. } | Curve::Arc { center, .. } => {
+            Curve::Circle { center, radius } | Curve::Arc { center, radius, .. } => {
                 placed(&profile.frame, center).distance(start) <= resolution
+                    && radius * (1.0 - across) <= resolution
             }
             Curve::Line { .. } => false,
         });
-    let [departs, _] = first.tangents().ok_or(BENT)?;
-    if departs.dot(Vector3::from(profile.frame.z)).abs() <= SMOOTH_SINE {
+    if across <= SMOOTH_SINE {
         return Err(Unproven::Reason(
             "the path starts along the plane of the profile",
         ));

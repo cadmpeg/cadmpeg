@@ -19,6 +19,7 @@ use crate::design::extrusions::Extrusion;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
@@ -374,11 +375,6 @@ pub(super) fn share_plane(
             (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular && offset.abs() <= linear
         })
     })
-}
-
-fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
-    let row = rows.next()?;
-    rows.next().is_none().then_some(row)
 }
 
 /// The transitions from the preceding state to the result state, in order: the
