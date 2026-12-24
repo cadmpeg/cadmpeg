@@ -8,7 +8,8 @@ const EDGE: &str = r##"<CosmeticEdge type="TechDraw::CosmeticEdge"><Style value=
 const LINE: &str = r##"<CenterLine type="TechDraw::CenterLine"><Start X="0" Y="1" Z="0"/><End X="0" Y="6" Z="0"/><Mode value="1"/><HShift value="0"/><VShift value="0"/><Rotate value="0"/><Extend value="3"/><Type value="0"/><Flip value="0"/><Faces FaceCount="1"><Face value="Face2"/></Faces><Edges EdgeCount="0"/><CLPoints CLPointCount="0"/><Style value="4"/><Weight value="0.18"/><Color value="#00ff00"/><Visible value="1"/><GeometryType value="7"/><GeomType value="7"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="2"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Points PointsCount="2"><Point X="0" Y="1" Z="0"/><Point X="0" Y="6" Z="0"/></Points></CenterLine>"##;
 const VERTEX: &str = r##"<CosmeticVertex type="TechDraw::CosmeticVertex"><Point X="2" Y="3" Z="0"/><Extract value="0"/><HLRVisible value="1"/><Ref3D value="-1"/><IsCenter value="0"/><Cosmetic value="1"/><CosmeticLink value="-1"/><CosmeticTag value="12345678-1234-1234-1234-123456789abc"/><PermaPoint X="2" Y="3" Z="0"/><LinkGeom value="-1"/><Color value="#0000ff"/><Size value="3"/><Style value="1"/><Visible value="0"/><Tag value="12345678-1234-1234-1234-123456789abc"/></CosmeticVertex>"##;
 
-fn literal(kind: &str, value: serde_json::Value) -> serde_json::Value {
+fn literal(kind: &str, value: impl Into<serde_json::Value>) -> serde_json::Value {
+    let value = value.into();
     cadmpeg_core::json!({"kind": kind, "value": {"kind": "literal", "value": value}})
 }
 
@@ -55,9 +56,9 @@ fn a_cosmetic_edge_keeps_its_line_format_beside_its_curve() {
     assert_eq!(
         options,
         cadmpeg_core::json!({
-            "fcstd:CosmeticEdges.Style": list(&[literal("integer", 2.into())]),
-            "fcstd:CosmeticEdges.Weight": list(&[literal("real", 0.35.into())]),
-            "fcstd:CosmeticEdges.Color": list(&[literal("text", "#ff0000".into())])
+            "fcstd:CosmeticEdges.Style": list(&[literal("integer", 2)]),
+            "fcstd:CosmeticEdges.Weight": list(&[literal("real", 0.35)]),
+            "fcstd:CosmeticEdges.Color": list(&[literal("text", "#ff0000")])
         })
     );
 }
@@ -78,15 +79,15 @@ fn a_record_without_a_field_and_an_unread_value_keep_their_place_in_the_list() {
     assert_eq!(
         options["fcstd:CosmeticEdges.Weight"],
         list(&[
-            literal("real", 0.35.into()),
-            literal("real", 0.35.into()),
-            literal("text", "nan".into())
+            literal("real", 0.35),
+            literal("real", 0.35),
+            literal("text", "nan")
         ])
     );
     let blank = cadmpeg_core::json!({"kind": "blank", "value": ""});
     assert_eq!(
         options["fcstd:CosmeticEdges.LineNumber"],
-        list(&[blank.clone(), literal("integer", 7.into()), blank])
+        list(&[blank.clone(), literal("integer", 7), blank])
     );
     let [loss] = losses
         .iter()
@@ -107,15 +108,15 @@ fn an_adjusted_center_line_keeps_its_adjustments_and_references() {
             && loss.contains("CenterLine 0")
     ));
     for (field, value) in [
-        ("Mode", literal("integer", 1.into())),
-        ("Type", literal("integer", 0.into())),
-        ("Extend", literal("real", 3.0.into())),
-        ("Flip", literal("bool", false.into())),
-        ("Faces", list(&[literal("text", "Face2".into())])),
+        ("Mode", literal("integer", 1)),
+        ("Type", literal("integer", 0)),
+        ("Extend", literal("real", 3.0)),
+        ("Flip", literal("bool", false)),
+        ("Faces", list(&[literal("text", "Face2")])),
         ("Edges", list(&[])),
-        ("Style", literal("integer", 4.into())),
-        ("Weight", literal("real", 0.18.into())),
-        ("Color", literal("text", "#00ff00".into())),
+        ("Style", literal("integer", 4)),
+        ("Weight", literal("real", 0.18)),
+        ("Color", literal("text", "#00ff00")),
     ] {
         assert_eq!(
             options[format!("fcstd:CenterLines.{field}").as_str()],
@@ -140,15 +141,15 @@ fn a_cosmetic_vertex_is_options_of_its_view_and_a_loss() {
         options,
         cadmpeg_core::json!({
             "fcstd:CosmeticVertexes.Point": list(std::slice::from_ref(&point)),
-            "fcstd:CosmeticVertexes.HLRVisible": list(&[literal("bool", true.into())]),
-            "fcstd:CosmeticVertexes.IsCenter": list(&[literal("bool", false.into())]),
+            "fcstd:CosmeticVertexes.HLRVisible": list(&[literal("bool", true)]),
+            "fcstd:CosmeticVertexes.IsCenter": list(&[literal("bool", false)]),
             "fcstd:CosmeticVertexes.PermaPoint": list(std::slice::from_ref(&point)),
-            "fcstd:CosmeticVertexes.LinkGeom": list(&[literal("integer", (-1).into())]),
-            "fcstd:CosmeticVertexes.Color": list(&[literal("text", "#0000ff".into())]),
-            "fcstd:CosmeticVertexes.Size": list(&[literal("real", 3.0.into())]),
-            "fcstd:CosmeticVertexes.Style": list(&[literal("integer", 1.into())]),
-            "fcstd:CosmeticVertexes.Visible": list(&[literal("bool", false.into())]),
-            "fcstd:CosmeticVertexes.Tag": list(&[literal("text", tag.into())])
+            "fcstd:CosmeticVertexes.LinkGeom": list(&[literal("integer", -1)]),
+            "fcstd:CosmeticVertexes.Color": list(&[literal("text", "#0000ff")]),
+            "fcstd:CosmeticVertexes.Size": list(&[literal("real", 3.0)]),
+            "fcstd:CosmeticVertexes.Style": list(&[literal("integer", 1)]),
+            "fcstd:CosmeticVertexes.Visible": list(&[literal("bool", false)]),
+            "fcstd:CosmeticVertexes.Tag": list(&[literal("text", tag)])
         })
     );
     // A point that is not finite keeps its stored text.
@@ -174,12 +175,12 @@ fn a_line_format_names_the_edge_it_changes() {
         options,
         cadmpeg_core::json!({
             "fcstd:GeomFormats.GeomIndex":
-                list(&[literal("integer", 3.into()), literal("integer", 8.into())]),
-            "fcstd:GeomFormats.Style": twice(literal("integer", 2.into())),
-            "fcstd:GeomFormats.Weight": twice(literal("real", 0.5.into())),
-            "fcstd:GeomFormats.Color": twice(literal("text", "#123456".into())),
+                list(&[literal("integer", 3), literal("integer", 8)]),
+            "fcstd:GeomFormats.Style": twice(literal("integer", 2)),
+            "fcstd:GeomFormats.Weight": twice(literal("real", 0.5)),
+            "fcstd:GeomFormats.Color": twice(literal("text", "#123456")),
             "fcstd:GeomFormats.Visible":
-                list(&[literal("bool", true.into()), literal("bool", false.into())])
+                list(&[literal("bool", true), literal("bool", false)])
         })
     );
     assert_eq!(
