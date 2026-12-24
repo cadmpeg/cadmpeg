@@ -54,7 +54,7 @@ use crate::layout::b2_unbounded_bitmask_plane_header as unbounded_plane_hdr;
 use crate::wire::bytes::{allocation_reference, compact_int, f64_le, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
-use super::rolling_ball_patch::{fit_edge_with_error, fit_refusable_edge, pcurve_seed_knots};
+use super::rolling_ball_patch::{fit_refusable_edge, pcurve_seed_knots};
 use super::weighted_plane::lift_plane_pcurve;
 use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 
