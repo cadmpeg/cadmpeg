@@ -777,12 +777,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .iter()
                 .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Shell)
             {
-                let added = self.append_shell(ctx, ir, &region_id, child, transform, reversed)?;
+                let added = self.append_shell(ir, &region_id, child, transform, reversed)?;
                 shells.extend(added);
             }
         } else {
             let added =
-                self.append_shell_shape(ctx, ir, &region_id, shape_index, transform, reversed)?;
+                self.append_shell_shape(ir, &region_id, shape_index, transform, reversed)?;
             shells.extend(added);
         }
         if !shells.is_empty() {
@@ -804,7 +804,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shell_use: &TextShapeUse,
@@ -813,7 +812,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     ) -> Result<Vec<ShellId>, CodecError> {
         let transform = self.compose(parent, self.location(shell_use.location)?)?;
         self.append_shell_shape(
-            ctx,
             ir,
             region,
             shell_use.shape,
@@ -824,7 +822,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell_shape(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shape_index: usize,

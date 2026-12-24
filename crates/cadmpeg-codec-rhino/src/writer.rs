@@ -3870,7 +3870,7 @@ fn point_scopes(ir: &CadIr) -> Vec<PointScope<'_>> {
             );
         }
     }
-    let mut free = vec![BTreeSet::new(); scopes.len()];
+    let mut free = vec![BTreeSet::<usize>::new(); scopes.len()];
     let places = geometry
         .vertices
         .iter()

@@ -3031,7 +3031,7 @@ impl<'a> TopoIndex<'a> {
             })?;
         let mut curve = self.inline_curve(topo.curve.as_ref()?.as_str())?;
         if !forward {
-            reverse_inline_curve(&mut curve);
+            curve.reverse_parameterization()?;
         }
         Some(curve)
     }
@@ -3152,11 +3152,11 @@ impl<'a> TopoIndex<'a> {
                 };
             let curve = local_curve
                 .and_then(|curve_id| self.inline_curve(curve_id))
-                .map(|mut c| {
+                .and_then(|mut curve| {
                     if !forward {
-                        reverse_inline_curve(&mut c);
+                        curve.reverse_parameterization()?;
                     }
-                    c
+                    Some(curve)
                 })
                 .or_else(|| self.edge_inline_curve(edge_id, forward));
             if let Some(curve) = curve {

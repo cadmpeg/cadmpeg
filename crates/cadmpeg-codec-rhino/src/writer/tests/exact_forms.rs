@@ -200,7 +200,7 @@ fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
                 pcurve: id,
                 isoparametric: None,
                 parameter_range: Some(
-                    DirectedParameterRange::new(range[0], range[1]).expect("a directed range"),
+                    DirectedParameterRange::new(range).expect("a directed range"),
                 ),
             }
         })

@@ -23,7 +23,6 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::ids::PointId;
-use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Edge;
@@ -68,23 +67,26 @@ fn composite_degradation_reasons_render_at_the_admitted_loss_boundary() {
 
 #[test]
 fn composite_index_admits_added_entity_nodes_and_identity_keys() {
-    let curve = CurveId::mint("test:model:curve#added").unwrap();
-    let start = VertexId::mint("test:model:vertex#start").unwrap();
-    let end = VertexId::mint("test:model:vertex#end").unwrap();
     let position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+    let staged = crate::test_support::with_service_context(&[], |ctx| {
+        super::FreeEdge::stage(
+            ctx,
+            "test",
+            &crate::entities::tests::curve_entry(7),
+            super::CurveGeometry::Solved(super::SolvedCurveGeometry::Unknown { record: None }),
+            super::FreeSpan {
+                start: position,
+                end: Some(position),
+                parameter_range: None,
+                tolerance: None,
+            },
+        )
+    })
+    .unwrap();
     let mut index = CompositeIndex::default();
-    index.add_model_entity(
-        &curve,
-        0,
-        super::CompositeEdge {
-            start: start.clone(),
-            end: end.clone(),
-            param_range: None,
-        },
-        [(start, position), (end, position)],
-    );
+    index.add_edge(&staged, 0, None);
     assert_eq!(index.curve_positions.len(), 1);
-    assert_eq!(index.edges[&curve].len(), 1);
+    assert_eq!(index.edges[&staged.curve.id].len(), 1);
     assert_eq!(index.vertex_points.len(), 2);
 }
 
