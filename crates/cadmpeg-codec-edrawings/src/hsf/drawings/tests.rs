@@ -444,6 +444,13 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
     push_close(&mut s);
     push_open(&mut s, "2dmodel");
     push_open(&mut s, "layer-1");
+    push_open(&mut s, "hyperlink2");
+    push_user_option(&mut s, "viewlink=sheet0/view0,geometrylink=2dmodel");
+    push_open(&mut s, "text2");
+    push_font(&mut s, "sans-test", 0.005);
+    push_close(&mut s);
+    s.push(b'q'); // slot 2 -> "C" (unlabeled, must not shadow hyperlink1)
+    push_close(&mut s);
     push_open(&mut s, "hyperlink1");
     push_user_option(&mut s, "viewlink=sheet0/view0,geometrylink=2dmodel");
     push_open(&mut s, "text1");
@@ -472,6 +479,9 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
 
     push_reopen(&mut s, 1);
     push_text(&mut s, 10, [0.0, 0.0, 0.0], b"DETAIL A");
+    push_close(&mut s);
+    push_reopen(&mut s, 2);
+    push_text(&mut s, 10, [0.0, 0.0, 0.0], b"C");
     push_close(&mut s);
     s.push(b'z');
 
@@ -505,7 +515,7 @@ fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
             _ => None,
         })
         .collect();
-    assert_eq!(texts.len(), 3);
+    assert_eq!(texts.len(), 4);
     let cjk = texts
         .iter()
         .find(|p| p.text.as_deref() == Some("設計 42 mm"))

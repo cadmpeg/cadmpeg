@@ -508,6 +508,8 @@ impl<'a, 't> Collector<'a, 't> {
             return inherited.clone();
         };
         let mut style = inherited.clone();
+        let prev_links_len = links.len();
+        let prev_texts_len = texts.len();
         if segment.name.starts_with(PREFIX_LAYER) {
             style.layer = Some(segment.name.clone());
             self.record_layer_visibility(&segment.name, seg_id);
@@ -533,8 +535,6 @@ impl<'a, 't> Collector<'a, 't> {
         }
         let mut child_styles: BTreeMap<SegmentId, StyleState> = BTreeMap::new();
         let mut active_reopen: Vec<(u32, SegmentId)> = Vec::new();
-        let prev_links_len = links.len();
-        let prev_texts_len = texts.len();
 
         for record in &segment.records {
             match record.kind {
