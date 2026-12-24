@@ -938,6 +938,11 @@ fn targeted_surface_resolution_stops_a_deep_offset_chain_at_its_own_bound() {
             let next = (object_id + 1).to_le_bytes();
             let mut payload = vec![0x82, 0x18, next[0], next[1], 0x18, next[0], next[1]];
             payload.extend_from_slice(&(-0.5f64).to_le_bytes());
+            // A cylinder carrier and the four parameter bounds.
+            payload.push(0x05);
+            for bound in [0.0f64, 1.0, 0.0, 1.0] {
+                payload.extend_from_slice(&bound.to_le_bytes());
+            }
             (
                 u32::from(object_id),
                 Some(B5Record {
@@ -1700,4 +1705,51 @@ fn a_surface_with_a_refused_construction_still_reaches_an_earlier_record() {
     assert!(graph.surfaces.contains_key(&1));
     assert_eq!(graph.surfaces.get(&10), graph.surfaces.get(&1));
     assert_eq!(graph.surfaces.get(&20), graph.surfaces.get(&1));
+}
+
+#[test]
+fn two_offsets_that_name_one_cache_both_take_it() {
+    let record = |class, object_id, payload| B5Record {
+        offset: 0,
+        family: 0xb5,
+        class,
+        object_id,
+        payload,
+    };
+    let mut cache = vec![0x81, 0x83];
+    for value in [-0.5f64, -2.0, -4.0, 3.0, 5.0] {
+        cache.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut offset = vec![0x82, 0x82, 0x83];
+    offset.extend_from_slice(&(-0.5f64).to_le_bytes());
+    offset.push(0x01);
+    for value in [-2.0f64, 3.0, -4.0, 5.0] {
+        offset.extend_from_slice(&value.to_le_bytes());
+    }
+    let records = [
+        record(
+            0x27,
+            3,
+            crate::test_support::test_b5::b5_plane_payload([0.0; 3]),
+        ),
+        record(0x31, 2, cache),
+        record(0x30, 8, offset.clone()),
+        record(0x30, 9, offset),
+    ];
+    let graph = crate::test_support::with_service_context(|ctx| {
+        super::super::parse_from_records(
+            ctx,
+            &[],
+            &records,
+            &[],
+            super::super::B5GraphScope::Carriers,
+            None,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse the records")
+    .expect("carrier graph");
+    for offset in [8, 9] {
+        assert!(graph.offset_surfaces.contains_key(&offset), "{offset}");
+    }
 }

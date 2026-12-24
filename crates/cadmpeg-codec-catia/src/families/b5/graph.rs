@@ -2368,14 +2368,12 @@ impl TargetedSurfaceResolver<'_> {
         record: &B5Record,
         depth: usize,
     ) -> Result<Option<B5Surface>, CodecError> {
-        if record.payload.first() != Some(&0x82) {
-            return Ok(None);
-        }
-        let mut position = 1;
-        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
-            return Ok(None);
-        };
-        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
+        let Some(B5OffsetSurface {
+            carrier_surface: carrier_id,
+            source_surface: source_id,
+            ..
+        }) = parse_offset_surface_fields(record)
+        else {
             return Ok(None);
         };
         let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
@@ -4237,13 +4235,13 @@ fn parse_offset_surface_cached(
         )
         .then_some(B5OffsetCarrierKind::Torus)?,
         Some(B5Surface::RollingBall { .. }) => B5OffsetCarrierKind::RollingBall,
-        Some(B5Surface::Unknown {
+        // An offset that names the same cache stores it as unread.
+        None
+        | Some(B5Surface::Unknown {
             family: 0xb5,
-            class: 0x2c,
+            class: 0x31,
             ..
-        }) => return None,
-        Some(_) => return None,
-        None => {
+        }) => {
             if let (Some(source), Some(carrier)) = (
                 extrusion_surfaces.get(&source_surface),
                 records
@@ -4279,6 +4277,7 @@ fn parse_offset_surface_cached(
             }
             B5OffsetCarrierKind::Cache
         }
+        Some(_) => return None,
     };
     (carrier_kind == expected_kind).then_some(fields)
 }
