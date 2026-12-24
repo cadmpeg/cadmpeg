@@ -196,9 +196,9 @@ pub fn apply_seam_steps(
     Ok(rewrites)
 }
 
-/// The inputs of the cylinder-seam synthesis.
+/// The inputs of the band-seam synthesis.
 #[derive(Clone, Copy)]
-pub struct CylinderSeamInputs<'a> {
+pub struct BandSeamInputs<'a> {
     /// The host policy that names the scope and kind text.
     pub policy: &'a dyn EmittedProjectionHost,
     /// The scope role the host mints under.
@@ -211,9 +211,9 @@ pub struct CylinderSeamInputs<'a> {
     pub loop_operation: &'static str,
 }
 
-/// The cylinder seam records one synthesis stages, in application order.
+/// The band seam records one synthesis stages, in application order.
 #[derive(Debug, Default)]
-pub struct CylinderSeams {
+pub struct BandSeams {
     /// The writes to apply.
     pub steps: Vec<SeamStep>,
 }
@@ -231,11 +231,11 @@ pub struct CylinderSeams {
 ///
 /// Returns [`CodecError::Malformed`] when a generated carrier, ring, or face
 /// loop does not admit, and propagates the face-loop allocation refusal.
-pub fn synthesize_cylinder_seams(
+pub fn synthesize_band_seams(
     ctx: &DecodeContext<'_>,
     arenas: BrepArenas<'_>,
-    inputs: CylinderSeamInputs<'_>,
-) -> Result<CylinderSeams, CodecError> {
+    inputs: BandSeamInputs<'_>,
+) -> Result<BandSeams, CodecError> {
     let BrepArenas {
         faces,
         surfaces,
@@ -379,7 +379,7 @@ pub fn synthesize_cylinder_seams(
         ));
     }
 
-    let mut seams = CylinderSeams::default();
+    let mut seams = BandSeams::default();
     let mut moved = std::collections::HashSet::new();
     let placed = place_ring_seams(&rings);
     for ((face_id, loop_a, loop_b, circle_a, circle_b), (ring, seam)) in

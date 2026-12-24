@@ -4993,7 +4993,7 @@ fn move_loop_attributes(
     }
 }
 
-/// Closes each complete cylindrical face with its derived seam, then derives
+/// Closes each cylinder or cone band with its derived seam, then derives
 /// the seams of sphere faces over that result. The result holds the loops
 /// that a seam joined into another loop.
 fn synthesize_seams(
@@ -5005,21 +5005,21 @@ fn synthesize_seams(
     admission: &mut dyn super::EdgeAdmission,
 ) -> Result<super::seams::JoinedLoops, CodecError> {
     use super::seams::{
-        apply_seam_rewrites, apply_seam_steps, synthesize_cylinder_seams, synthesize_sphere_seams,
-        CylinderSeamInputs, SphereSeamInputs,
+        apply_seam_rewrites, apply_seam_steps, synthesize_band_seams, synthesize_sphere_seams,
+        BandSeamInputs, SphereSeamInputs,
     };
     use super::BrepArenas;
 
     let stream = cadmpeg_ir::annotations::StreamHandle::new(stream.clone());
-    let cylinders = synthesize_cylinder_seams(
+    let bands = synthesize_band_seams(
         ctx,
         BrepArenas::of(brep),
-        CylinderSeamInputs {
+        BandSeamInputs {
             policy,
             scope_role: XtScopeRole::Stream(0),
             key_prefix: "seam:",
             label: "derived_periodic_seam",
-            loop_operation: "bind Parasolid cylinder seam loop",
+            loop_operation: "bind Parasolid band seam loop",
         },
     )?
     .steps;
@@ -5031,7 +5031,7 @@ fn synthesize_seams(
         },
         &stream,
         admission,
-        cylinders,
+        bands,
     )?;
     let mut joined = apply_seam_rewrites(brep, rewrites)?;
     let spheres = synthesize_sphere_seams(
