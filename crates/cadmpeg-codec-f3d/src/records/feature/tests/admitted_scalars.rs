@@ -166,6 +166,7 @@ fn circular_pattern_construction_refuses_a_zero_angle() {
                 .expect("unit axis"),
                 direction_offset: 124,
                 entity_kind: Some(9),
+                record_length: Some(221),
             },
             axis_record_index: 13,
             selection_record_index: 14,

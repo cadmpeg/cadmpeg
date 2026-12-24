@@ -551,8 +551,8 @@ pub(crate) enum F3dLossCode {
     /// suppressed full turn with a 130-byte axis record, a separator byte that
     /// does not reverse the direction of travel. It also assumes the order of
     /// the suppressed keys and the sides of a negative angle of a symmetric
-    /// pattern, and the sense of travel about the axis of a face, a circular
-    /// edge or a sketch circle or arc.
+    /// pattern, and the sense of travel about every axis but an origin axis or
+    /// a work axis in a 220-byte or 221-byte record.
     FeatureCircularPatternControlsAssumed,
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.

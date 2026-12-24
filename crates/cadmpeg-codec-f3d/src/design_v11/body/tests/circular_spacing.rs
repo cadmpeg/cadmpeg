@@ -289,15 +289,33 @@ fn a_one_sided_partial_turn_with_a_read_payload_keeps_the_equal_spacing_assumpti
     ));
 }
 
-/// A circular pattern whose stored axis an entity of `kind` supplies.
+/// `about_axis` with a 221-byte axis record.
 fn about_entity(kind: u32, count: u32, degrees: f64, payload: Option<(bool, Vec<u32>)>) -> Stated {
+    about_axis(kind, 221, count, degrees, payload)
+}
+
+/// A circular pattern whose stored axis an entity of `kind` supplies, in an axis
+/// record of `length` bytes.
+fn about_axis(
+    kind: u32,
+    length: u32,
+    count: u32,
+    degrees: f64,
+    payload: Option<(bool, Vec<u32>)>,
+) -> Stated {
     use crate::records::feature::patterns::DesignCircularPatternAxis;
     let mut scope = circular_with(count, degrees.to_radians(), payload, false);
     let construction = scope.circular_pattern_construction_mut().unwrap();
-    let DesignCircularPatternAxis::Inline { entity_kind, .. } = &mut construction.axis else {
+    let DesignCircularPatternAxis::Inline {
+        entity_kind,
+        record_length,
+        ..
+    } = &mut construction.axis
+    else {
         panic!("expected a stored line")
     };
     *entity_kind = Some(kind);
+    *record_length = Some(length);
     stated_with_one_seed(scope)
 }
 
@@ -318,9 +336,69 @@ fn the_sense_of_travel_about_an_entity_with_its_own_axis_is_assumed() {
         assert!(noted_with(&unpaired, code, entity));
         assert_eq!(axis_sense(&unpaired).0, Some(-1.0));
     }
-    for kind in [7, 8, 10] {
-        let stated = about_entity(kind, 3, 90.0, Some((false, vec![])));
-        assert!(!noted_with(&stated, code, "counterclockwise"), "{kind}");
+    for (kind, length, settled) in [
+        (7, 220, true),
+        (7, 221, true),
+        (7, 195, false),
+        (7, 241, false),
+        (8, 221, false),
+        (10, 221, false),
+    ] {
+        let stated = about_axis(kind, length, 3, 90.0, Some((false, vec![])));
+        assert_eq!(
+            !noted_with(&stated, code, "counterclockwise"),
+            settled,
+            "{kind} {length}"
+        );
+    }
+}
+
+/// The direction of a historical axis is that of its carrier, about which the
+/// sense of travel is an assumption (DR-338).
+#[test]
+fn the_sense_of_travel_about_a_historical_axis_is_assumed() {
+    use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisWrapper};
+    for (count, angle, symmetric, charged) in [
+        (3, std::f64::consts::FRAC_PI_2, false, true),
+        (4, std::f64::consts::FRAC_PI_2, true, true),
+        (3, std::f64::consts::TAU, false, false),
+    ] {
+        let mut scope = circular_with(count, angle, Some((symmetric, Vec::new())), false);
+        scope.circular_pattern_construction_mut().unwrap().axis =
+            DesignCircularPatternAxis::HistoricalEdge {
+                wrappers: vec![DesignPatternAxisWrapper {
+                    record_index: 15,
+                    identity_offset: 0,
+                }]
+                .try_into()
+                .unwrap(),
+                persistent_identity: 77,
+                resolved: None,
+            };
+        assert_eq!(
+            noted_with(
+                &stated_with_one_seed(scope),
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "the direction of the axis of a historical entity (DR-338)"
+            ),
+            charged
+        );
+    }
+}
+
+/// An angle above a full turn is neither the full turn nor the partial turn
+/// whose spacing the payload states.
+#[test]
+fn an_angle_above_a_full_turn_keeps_the_equal_spacing_assumption() {
+    for degrees in [450.0, -450.0] {
+        for symmetric in [false, true] {
+            let stated = about_axis(7, 221, 5, degrees, Some((symmetric, vec![])));
+            assert!(noted_with(
+                &stated,
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "equal spacing"
+            ));
+        }
     }
 }
 
@@ -346,7 +424,7 @@ fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
             noted_with(
                 &stated,
                 F3dLossCode::FeatureCircularPatternControlsAssumed,
-                "counterclockwise about the stored displacement"
+                "counterclockwise about the direction of the axis of a circular edge"
             ),
             charged,
             "{label}"

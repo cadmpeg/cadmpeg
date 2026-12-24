@@ -26,7 +26,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
-    AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
+    AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
@@ -274,17 +274,28 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
-/// The entity that supplies the axis, where the sense in which the instances
-/// turn about the stored displacement is open (DR-338).
+/// The axis about which the sense of travel is open (DR-338). It is settled for
+/// an origin axis or a work axis in a 220-byte or 221-byte record.
 fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str> {
-    let DesignCircularPatternAxis::Inline { entity_kind, .. } = &stored.axis else {
-        return None;
+    use crate::layout::circular_pattern_axis_record as extended;
+    use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
+    let DesignCircularPatternAxis::Inline {
+        entity_kind,
+        record_length,
+        ..
+    } = &stored.axis
+    else {
+        return Some("the axis of a historical entity");
     };
+    let settled_form = record_length
+        .and_then(|length| usize::try_from(length).ok())
+        .is_some_and(|length| matches!(length, extended::LEN | spacing::LEN));
     match *entity_kind {
-        Some(AXIS_OF_FACE) => Some("a face"),
-        Some(AXIS_OF_CIRCULAR_EDGE) => Some("a circular edge"),
-        Some(AXIS_OF_CIRCULAR_SKETCH_CURVE) => Some("a sketch circle or arc"),
-        _ => None,
+        Some(AXIS_ENTITY) if settled_form => None,
+        Some(AXIS_OF_FACE) => Some("the axis of a face"),
+        Some(AXIS_OF_CIRCULAR_EDGE) => Some("the axis of a circular edge"),
+        Some(AXIS_OF_CIRCULAR_SKETCH_CURVE) => Some("the axis of a sketch circle or arc"),
+        _ => Some("the axis of this record form"),
     }
 }
 
@@ -323,9 +334,14 @@ fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
 
 /// Whether the read payload settles equal spacing: a one-sided full turn or a
 /// symmetric partial turn of a positive angle whose placements do not depend on
-/// the axis separator byte.
-fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
-    !separator_decides(stored, full)
+/// the axis separator byte. An angle above a full turn is neither.
+fn equal_spacing_stated(
+    stored: &DesignCircularPatternConstruction,
+    angle: f64,
+    full: bool,
+) -> bool {
+    (full || angle < std::f64::consts::TAU)
+        && !separator_decides(stored, full)
         && !sides_exchanged(stored)
         && stored.suppressed.is_some()
         && stored
@@ -361,7 +377,7 @@ fn circle(
     let angle = stored.angle.abs().get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
     let separator = separator_decides(stored, full);
-    if !equal_spacing_stated(stored, full) {
+    if !equal_spacing_stated(stored, angle, full) {
         let travel = if separator {
             " and its separator byte is assumed not to reverse the direction of travel"
         } else {
@@ -379,11 +395,11 @@ fn circle(
             ),
         );
     }
-    if let Some(entity) = open_sense(stored).filter(|_| sense_decides(stored, angle, full)) {
+    if let Some(axis) = open_sense(stored).filter(|_| sense_decides(stored, angle, full)) {
         source.assume(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
             format_args!(
-                "a positive total angle is assumed to turn counterclockwise about the stored displacement of the axis of {entity} (DR-338)"
+                "a positive total angle is assumed to turn counterclockwise about the direction of {axis} (DR-338)"
             ),
         );
     }
