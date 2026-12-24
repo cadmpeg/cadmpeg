@@ -56,6 +56,14 @@ fn attachment_map_mode_invalid_index_is_malformed() {
 
 #[test]
 fn retains_support_attachment_and_distinct_offset_frame() {
+    for name in super::SUPPORT_NAMES {
+        assert_support_attachment_and_offset_frame(name);
+    }
+}
+
+/// A sketch keeps the support of its property `name` and its two frames.
+#[track_caller]
+fn assert_support_attachment_and_offset_frame(name: &str) {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="PartDesign::Feature" name="Support" id="1"/>
@@ -70,10 +78,11 @@ fn retains_support_attachment_and_distinct_offset_frame() {
   <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
   <Property name="AttachmentOffset" type="App::PropertyPlacement"><PropertyPlacement Px="2" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
  </Properties></Object>
-</ObjectData></Document>"#;
+</ObjectData></Document>"#
+        .replace("AttachmentSupport", name);
     let result = FcstdCodec
         .decode(
-            &mut Cursor::new(archive(document)),
+            &mut Cursor::new(archive(&document)),
             &DecodeOptions::default(),
         )
         .expect("attachment");

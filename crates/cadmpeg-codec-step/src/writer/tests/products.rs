@@ -10,11 +10,11 @@ use cadmpeg_test_support::assembly::{part_definition, resolved_transform, transl
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::appearance::{bare_appearance, bare_binding};
 use crate::test_support::exchange::written_and_decoded;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::{mirror_x_with_translation, root_definition};
 use crate::{StepSchema, StepWriteOptions};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding};
 
 fn unnamed_occurrence(id: &str, definition: &str) -> Occurrence {
     Occurrence::new(

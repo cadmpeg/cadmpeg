@@ -188,6 +188,7 @@ pub(super) fn plan_without_history(
 
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
+    let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let mut first_refused = None;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut losses = Vec::new();
@@ -219,8 +220,8 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         if let Some(transform) = body.transform {
             placement(&mut builder, &name, "Placement", transform)?;
         }
-        let color = body
-            .color
+        let color = display
+            .color(&body.id)
             .unwrap_or(cadmpeg_ir::topology::Color::from_rgba8(204, 204, 204, 255));
         let mut channels = [0_u32; 3];
         for (target, source) in
@@ -242,7 +243,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
             }
         }
         let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,body.visible.unwrap_or(true)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }
     let definitions = ir
@@ -375,7 +376,10 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         }
     }
     for face in &ir.geometry.faces {
-        if face.color.is_some() || face.name.is_some() {
+        let colored = display
+            .stated(&face.id)
+            .is_some_and(|look| look.color.is_some());
+        if colored || face.name.is_some() {
             dropped(&mut losses, face.id.as_str(), "face name and face color");
         }
     }

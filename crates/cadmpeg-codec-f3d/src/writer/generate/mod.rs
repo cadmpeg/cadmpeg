@@ -84,6 +84,8 @@ pub(super) fn write_new(
         Some((staged, loss)) => (staged, loss.clone()),
         None => (target, None),
     };
+    let displayed = cadmpeg_ir::display::with_own_display(target);
+    let target = displayed.as_ref().unwrap_or(target);
     // The Design stream stores the state of the active row (f3d.md §1.2).
     let rebased = rebased(target);
     let target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);

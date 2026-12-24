@@ -124,6 +124,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftToleranceMagnitudeUnread,
     /// A SWIFT geometric tolerance names a datum that does not transfer.
     PmiSwiftDatumSystemUnresolved,
+    /// A SWIFT dimension stores a lower deviation above its upper deviation; the two are exchanged.
+    PmiSwiftReversedDeviationsAssumed,
     /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
     /// Counted spherical-diameter text selects a second sphere by equal radius.
@@ -1204,6 +1206,7 @@ impl SldprtLossCode {
             Self::PmiSwiftImplicitNominalUnresolved => "pmi.swift-implicit-nominal-unresolved",
             Self::PmiSwiftToleranceMagnitudeUnread => "pmi.swift-tolerance-magnitude-unread",
             Self::PmiSwiftDatumSystemUnresolved => "pmi.swift-datum-system-unresolved",
+            Self::PmiSwiftReversedDeviationsAssumed => "pmi.swift-reversed-deviations-assumed",
             Self::PmiSwiftPositionTargetUnresolved => "pmi.swift-position-target-unresolved",
             Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed => {
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed"
@@ -1688,6 +1691,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
             | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -2253,6 +2257,7 @@ impl SldprtLossCode {
             Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
             | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -2591,6 +2596,7 @@ mod tests {
                 "pmi.swift-implicit-nominal-unresolved",
                 "pmi.swift-tolerance-magnitude-unread",
                 "pmi.swift-datum-system-unresolved",
+                "pmi.swift-reversed-deviations-assumed",
                 "pmi.swift-position-target-unresolved",
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed",
                 "pmi.swift-spherical-diameter-target-unresolved",
