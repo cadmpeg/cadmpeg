@@ -1145,11 +1145,7 @@ fn curve_range_in_domain(
     end: f64,
     relative_tolerance: f64,
 ) -> bool {
-    let mut evaluated = curve.solved();
-    while let Some(SolvedCurveGeometry::Transformed(placed)) = evaluated {
-        evaluated = Some(placed.basis());
-    }
-    match evaluated {
+    match curve.solved().map(SolvedCurveGeometry::unplaced) {
         Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
             nurbs_range_in_domain(nurbs, start, end, relative_tolerance)
         }
