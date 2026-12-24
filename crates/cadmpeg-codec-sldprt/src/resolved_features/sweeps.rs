@@ -2,30 +2,78 @@
 
 mod paths;
 pub(super) mod read;
+pub(super) mod section;
 
-use super::scalars::FeatureObjectNames;
-use super::selections::{
-    compact_child_prefix_at, compact_general_curve_ref_at, compact_profile_general_curve_ref_at,
-    declared_general_curve_profile_prefix, header_word_source_at, identified_section_prefix_at,
-    section_profile_source_at, short_component_source_at,
-};
+use super::scalars::LaneObjects;
+use super::selections::{header_word_source_at, short_component_source_at};
 use super::terminations::sweep_source_feature;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
-use crate::records::{FeatureHistory, FeatureInputLane};
-use crate::sole::sole;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sole::{sole, unanimous};
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a mut Vec<SketchEntity>,
     pub(crate) spatial_entities: &'a mut Vec<SpatialSketchEntity>,
+}
+
+/// The positions in `entities` of the entities that `curves` select, in path
+/// order. A curve selects the one entity that `represents` it, else the
+/// `entity` that it states, which `entities` gains when it lacks the
+/// identifier. `same` gives whether two entities of one identifier agree.
+///
+/// A curve that several entities represent and an entity that two curves
+/// select bind no path, and `entities` stays as it is.
+fn bind<E, G>(
+    entities: &mut Vec<E>,
+    curves: Vec<paths::Curve<G>>,
+    represents: impl Fn(&E, &paths::Curve<G>) -> bool,
+    entity: impl Fn(paths::Curve<G>) -> Option<E>,
+    same: impl Fn(&E, &E) -> Option<bool>,
+) -> Option<Vec<usize>> {
+    let mut bound = Vec::with_capacity(curves.len());
+    let mut added = Vec::new();
+    for curve in curves {
+        let mut represented = (0..entities.len()).filter(|at| represents(&entities[*at], &curve));
+        let position = if let Some(position) = represented.next() {
+            if represented.next().is_some() {
+                return None;
+            }
+            position
+        } else {
+            let entity = entity(curve)?;
+            let known = entities
+                .iter()
+                .chain(&added)
+                .enumerate()
+                .find_map(|(at, known)| Some((at, same(known, &entity)?)));
+            match known {
+                Some((at, true)) => at,
+                Some((_, false)) => return None,
+                None => {
+                    added.push(entity);
+                    entities.len() + added.len() - 1
+                }
+            }
+        };
+        if bound.contains(&position) {
+            return None;
+        }
+        bound.push(position);
+    }
+    if bound.is_empty() {
+        return None;
+    }
+    entities.extend(added);
+    Some(bound)
 }
 
 fn bind_path(
@@ -35,6 +83,7 @@ fn bind_path(
     geometry: &mut Geometry<'_>,
     classes: Option<&HashMap<u16, String>>,
 ) -> Option<(SweepPath, Vec<paths::Assumption>)> {
+    let identifier = |sketch: &str, offset: usize| format!("{sketch}:sweep-path:{offset}");
     match &producer.role {
         Role::Sketch(Some(sketch)) => {
             geometry
@@ -44,93 +93,68 @@ fn bind_path(
                 .resolved_placement()?;
             let read = paths::planar(lane, native, classes)?;
             let assumed = assumptions(&read);
-            let mut ids = Vec::with_capacity(read.curves.len());
-            let mut pending = Vec::new();
-            for curve in read.curves {
-                let mut represented = geometry.entities.iter().filter(|entity| {
+            let bound = bind(
+                geometry.entities,
+                read.curves,
+                |entity, curve| {
                     entity.sketch == *sketch
                         && !entity.construction
                         && entity.native_ref.as_deref() == Some(curve.native.as_str())
                         && paths::same_curve(&entity.geometry, &curve.geometry)
-                });
-                if let Some(existing) = represented.next() {
-                    if represented.next().is_some() {
-                        return None;
-                    }
-                    ids.push(existing.id().clone());
-                    continue;
-                }
-                let id = SketchEntityId::mint(format!(
-                    "{}:sweep-path:{}",
-                    sketch.as_str(),
-                    curve.offset
-                ))
-                .ok()?;
-                if let Some(existing) = geometry.entities.iter().find(|entity| entity.id() == &id) {
-                    if existing.geometry != curve.geometry || existing.sketch != *sketch {
-                        return None;
-                    }
-                } else {
-                    pending.push(
-                        SketchEntity::new(id.clone(), sketch.clone(), curve.geometry)
+                },
+                |curve| {
+                    let id =
+                        SketchEntityId::mint(identifier(sketch.as_str(), curve.offset)).ok()?;
+                    Some(
+                        SketchEntity::new(id, sketch.clone(), curve.geometry)
                             .with_native_ref(Some(curve.native)),
-                    );
-                }
-                ids.push(id);
-            }
-            if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-                return None;
-            }
-            geometry.entities.extend(pending);
+                    )
+                },
+                |known, new| {
+                    (known.id() == new.id())
+                        .then(|| known.sketch == new.sketch && known.geometry == new.geometry)
+                },
+            )?;
+            let ids = bound
+                .into_iter()
+                .map(|at| geometry.entities[at].id().clone())
+                .collect();
             Some((SweepPath::Planar(ids), assumed))
         }
         Role::SpatialSketch(Some(sketch)) => {
             let read = paths::spatial(lane, native)?;
             let assumed = assumptions(&read);
-            let mut ids = Vec::with_capacity(read.curves.len());
-            let mut pending = Vec::new();
-            for curve in read.curves {
-                let mut represented = geometry.spatial_entities.iter_mut().filter(|entity| {
+            let bound = bind(
+                geometry.spatial_entities,
+                read.curves,
+                |entity, curve| {
                     entity.sketch == *sketch
                         && entity.construction != Some(true)
                         && entity.native_ref.as_deref() == Some(curve.native.as_str())
                         && entity.geometry == curve.geometry
-                });
-                if let Some(existing) = represented.next() {
-                    if represented.next().is_some() {
-                        return None;
-                    }
-                    existing.construction = Some(false);
-                    ids.push(existing.id().clone());
-                    continue;
-                }
-                let id = SpatialSketchEntityId::mint(format!(
-                    "{}:sweep-path:{}",
-                    sketch.as_str(),
-                    curve.offset
-                ))
-                .ok()?;
-                if let Some(existing) = geometry
-                    .spatial_entities
-                    .iter()
-                    .find(|entity| entity.id() == &id)
-                {
-                    if existing.geometry != curve.geometry || existing.sketch != *sketch {
-                        return None;
-                    }
-                } else {
-                    pending.push(
-                        SpatialSketchEntity::new(id.clone(), sketch.clone(), curve.geometry)
+                },
+                |curve| {
+                    let id = SpatialSketchEntityId::mint(identifier(sketch.as_str(), curve.offset))
+                        .ok()?;
+                    Some(
+                        SpatialSketchEntity::new(id, sketch.clone(), curve.geometry)
                             .with_construction(false)
                             .with_native_ref(Some(curve.native)),
-                    );
-                }
-                ids.push(id);
-            }
-            if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-                return None;
-            }
-            geometry.spatial_entities.extend(pending);
+                    )
+                },
+                |known, new| {
+                    (known.id() == new.id())
+                        .then(|| known.sketch == new.sketch && known.geometry == new.geometry)
+                },
+            )?;
+            let ids = bound
+                .into_iter()
+                .map(|at| {
+                    let entity = &mut geometry.spatial_entities[at];
+                    entity.construction = Some(false);
+                    entity.id().clone()
+                })
+                .collect();
             Some((SweepPath::Spatial(ids), assumed))
         }
         _ => None,
@@ -187,27 +211,6 @@ fn agrees<'map>(
     }
 }
 
-/// The bytes of `lane` from the name record of `record` to the next name
-/// record of a history feature.
-fn object_span(
-    record: &crate::records::Feature,
-    histories: &[FeatureHistory],
-    lane: &FeatureInputLane,
-    names: &FeatureObjectNames<'_>,
-) -> Option<(usize, usize)> {
-    let name = names.of(record)?;
-    let start = usize::try_from(name.offset).ok()?;
-    let end = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter_map(|candidate| names.of(candidate))
-        .filter(|candidate| candidate.offset > name.offset)
-        .filter_map(|candidate| usize::try_from(candidate.offset).ok())
-        .min()
-        .unwrap_or(lane.native_payload.len());
-    Some((start, end))
-}
-
 /// The placements of a sweep's component sources that no stored surface
 /// confirms.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -220,144 +223,56 @@ struct SourceForms {
 
 /// The unconfirmed placements through which a lane names the sketches of the
 /// sweep `record`.
-fn source_forms(
-    record: &crate::records::Feature,
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> SourceForms {
+fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
     let mut forms = SourceForms::default();
-    for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let Some((start, end)) = object_span(record, histories, lane, &names) else {
-            continue;
-        };
-        let payload = &lane.native_payload[..end];
-        let path = read::path_prefix(lane, start, end);
-        let section = used_section_prefix(lane, start, end);
+    for (lane, objects) in lanes.iter() {
+        let path = objects.span(record).and_then(|object| {
+            let prefix = read::path_prefix(lane, object.clone())?;
+            Some((&lane.native_payload[..object.end], prefix))
+        });
+        let section = section::reference_span(record, lane, objects.names()).and_then(|object| {
+            let payload = &lane.native_payload[..object.end];
+            Some((payload, section::section(lane, object)?.source?.prefix))
+        });
         forms.short |= [path, section]
             .into_iter()
             .flatten()
-            .any(|prefix| short_component_source_at(payload, prefix));
+            .any(|(payload, prefix)| short_component_source_at(payload, prefix));
         forms.section_header |=
-            section.is_some_and(|prefix| header_word_source_at(payload, prefix));
+            section.is_some_and(|(payload, prefix)| header_word_source_at(payload, prefix));
     }
     forms
-}
-
-/// The child prefix of the one pre-contact section `lane` uses in
-/// `start..end`. Ambiguous offsets or sources use none.
-fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {
-    let contact = lane
-        .classes
-        .iter()
-        .filter(|class| class.name == "moWireContact_c")
-        .filter_map(|class| usize::try_from(class.offset).ok())
-        .filter(|offset| (start..end).contains(offset))
-        .min()
-        .unwrap_or(end);
-    let scoped = lane.native_payload.get(..contact)?;
-    let mut stated = Vec::new();
-    for class in &lane.classes {
-        if class.name != "moGeneralCurveRef_w" {
-            continue;
-        }
-        let Ok(offset) = usize::try_from(class.offset) else {
-            continue;
-        };
-        if offset < start || offset >= contact {
-            continue;
-        }
-        stated.push((
-            offset,
-            declared_general_curve_profile_prefix(scoped, offset),
-        ));
-    }
-    // A declaration states the section of its object where its source record
-    // reads as a component profile.
-    let declared = stated
-        .iter()
-        .filter_map(|(_, prefix)| *prefix)
-        .filter(|prefix| section_profile_source_at(scoped, *prefix).is_some())
-        .collect::<Vec<_>>();
-    let mut seen_offset = None;
-    let mut seen_prefix = None;
-    let mut ambiguous = false;
-    let mut observe = |offset: usize, prefix: Option<usize>| {
-        if seen_offset.is_some_and(|existing| existing != offset) {
-            ambiguous = true;
-        } else {
-            seen_offset = Some(offset);
-        }
-        let Some(prefix) = prefix else {
-            return;
-        };
-        if seen_prefix.is_some_and(|existing| existing != prefix) {
-            ambiguous = true;
-        } else if seen_prefix.is_none() {
-            seen_prefix = Some(prefix);
-        }
-    };
-    for (offset, prefix) in stated {
-        // A declaration and the classless form at its child prefix name the
-        // same child, so a declaration that states a prefix is observed at it.
-        observe(prefix.unwrap_or(offset), prefix);
-    }
-    // A declared class states the section of its object. The forms that state
-    // no class are read only where no declaration states a prefix, so a second
-    // candidate cannot withdraw a section the object states.
-    if declared.is_empty() {
-        if let Some(scan_end) = contact.checked_sub(16) {
-            let scan_end = scan_end.min(scoped.len());
-            for offset in start..scan_end {
-                if compact_general_curve_ref_at(scoped, offset) {
-                    observe(offset, None);
-                }
-                if compact_profile_general_curve_ref_at(scoped, offset) {
-                    let prefix = offset.checked_add(6);
-                    let resolved = prefix
-                        .filter(|prefix| section_profile_source_at(scoped, *prefix).is_some());
-                    observe(offset, resolved);
-                }
-            }
-        }
-        let section_end = read::first_wire_contact_body(scoped, start, contact)
-            .unwrap_or(contact)
-            .min(scoped.len());
-        for offset in start..section_end {
-            if compact_child_prefix_at(scoped, offset) {
-                continue;
-            }
-            if identified_section_prefix_at(scoped, offset) {
-                observe(offset, Some(offset));
-            }
-        }
-    }
-    (!ambiguous).then_some(seen_prefix).flatten()
 }
 
 /// The path operand each lane that holds `record` states, and whether a lane
 /// stores a wire contact that states no unique path.
 fn votes<'a>(
-    record: &crate::records::Feature,
-    histories: &[FeatureHistory],
-    lanes: &'a [FeatureInputLane],
+    record: &Feature,
+    lanes: &LaneObjects<'a>,
 ) -> (Vec<(&'a FeatureInputLane, read::Read)>, bool) {
     let mut votes = Vec::new();
     let mut retained = false;
-    for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        if !names.has_candidate(record) {
+    for (lane, objects) in lanes.iter() {
+        if !objects.names().has_candidate(record) {
             continue;
         }
-        let Some((start, end)) = object_span(record, histories, lane, &names) else {
-            votes.push((lane, read::Read::Absent));
-            continue;
-        };
-        let operand = read::path(lane, start, end);
+        let operand = objects
+            .span(record)
+            .map_or(read::Read::Absent, |object| read::path(lane, object));
         retained |= operand.retains_contact();
         votes.push((lane, operand));
     }
     (votes, retained)
+}
+
+/// The operand of the first of `votes`, when every other vote states the same.
+fn agreed_operand<'v>(votes: &'v [(&FeatureInputLane, read::Read)]) -> Option<&'v read::Operand> {
+    unanimous(
+        votes
+            .iter()
+            .map(|(_, read)| read.operand().map(read::Operand::stated)),
+    )??;
+    votes.first()?.1.operand()
 }
 
 /// The operands of a sweep that its lanes store.
@@ -370,27 +285,16 @@ pub(crate) struct SweepOperands {
 
 /// The operands of the sweep `record` that every lane that holds it stores.
 pub(crate) fn operands(
-    record: &crate::records::Feature,
+    record: &Feature,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Option<SweepOperands> {
-    let (votes, _) = votes(record, histories, lanes);
-    let agreed = votes.first()?.1.clone();
-    let operand = agreed.operand()?;
-    if votes
-        .iter()
-        .any(|(_, candidate)| !candidate.agrees(&agreed))
-    {
-        return None;
-    }
-    let source = operand.source;
+    let (votes, _) = votes(record, &LaneObjects::new(histories, lanes));
+    let operand = agreed_operand(&votes)?;
     Some(SweepOperands {
-        path: source
-            .and_then(|source| {
-                sweep_source_feature(source, record, histories, |feature| {
-                    feature.parent == record.parent
-                })
-            })
+        path: operand
+            .source
+            .and_then(|source| sweep_source_feature(source, record, histories))
             .map(|feature| feature.id.clone()),
         radius: operand.radius_mm.and_then(PositiveLength::new),
     })
@@ -408,6 +312,7 @@ pub(crate) fn sweeps<'map>(
 ) -> HashMap<String, SweepPath> {
     let mut result = HashMap::new();
     let records = crate::records::HistoryFeatures::new(histories);
+    let lanes = LaneObjects::new(histories, lanes);
     for node in nodes {
         let Role::Sweep { path: has_path, .. } = node.role else {
             continue;
@@ -420,7 +325,7 @@ pub(crate) fn sweeps<'map>(
             Some("moSweep_c" | "moSweepCut_c" | "moSweepRefSurface_c")
         );
         if sweep_class {
-            let forms = source_forms(record, histories, lanes);
+            let forms = source_forms(record, &lanes);
             if forms.short {
                 losses.push(SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
                     "{} names its section or path sketch through a short component source placement.",
@@ -442,11 +347,11 @@ pub(crate) fn sweeps<'map>(
         if !sweep_class {
             continue;
         }
-        let (votes, retained) = votes(record, histories, lanes);
-        let Some((lane, agreed)) = votes.first() else {
+        let (votes, retained) = votes(record, &lanes);
+        let Some((lane, first)) = votes.first() else {
             continue;
         };
-        let Some(operand) = agreed.operand() else {
+        if first.operand().is_none() {
             if retained {
                 losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
                     "{} retains its unreadable sweep path records.",
@@ -454,31 +359,25 @@ pub(crate) fn sweeps<'map>(
                 )));
             }
             continue;
-        };
-        if votes.iter().any(|(_, candidate)| !candidate.agrees(agreed)) {
+        }
+        let Some(operand) = agreed_operand(&votes) else {
             losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
                 "{} retains disagreeing sweep path records.",
                 node.id
             )));
             continue;
-        }
+        };
         let contact_assumed = votes
             .iter()
             .any(|(_, candidate)| candidate.stored_contact());
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
         let native = format!(
-            "sldprt:feature-input:sweep-path:{lane_key}:{}",
+            "sldprt:feature-input:sweep-path:{}:{}",
+            lane.key(),
             operand.offset
         );
-        let selected = operand.source.and_then(|source| {
-            sweep_source_feature(source, record, histories, |feature| {
-                feature.parent == record.parent
-            })
-        });
-        let selected = selected
+        let selected = operand
+            .source
+            .and_then(|source| sweep_source_feature(source, record, histories))
             .and_then(|selected| sole(nodes.iter().filter(|node| node.native_ref == selected.id)));
         let resolved = selected.and_then(|producer| {
             if !matches!(producer.role, Role::Sketch(_) | Role::SpatialSketch(_)) {
@@ -536,7 +435,11 @@ pub(crate) fn sweeps<'map>(
                 }
             });
         }
-        if operand.header_assumed {
+        if votes
+            .iter()
+            .filter_map(|(_, read)| read.operand())
+            .any(|operand| operand.header_assumed)
+        {
             losses.push(SldprtLossCode::FeatureSweepPathHeaderAssumed.note(format!(
                 "{} reads its path component source after a u32 header word.",
                 node.id

@@ -537,7 +537,7 @@ pub(crate) fn project(
                     witnessed,
                     part_version,
                 )?,
-                ir.tolerances.angular.get(),
+                ir.tolerances,
             ),
         ));
     }
@@ -589,7 +589,7 @@ pub(crate) fn project(
             losses,
         ),
         objects,
-        ir.tolerances.angular.get(),
+        ir.tolerances,
     );
     let built = match stated(&timeline.features, rollback.clone()) {
         Ok((built, None)) => Some(built),

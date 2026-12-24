@@ -7,11 +7,10 @@ use super::analytic_segment_intersections;
 use super::angle_strictly_inside_arc;
 use super::arrangement_region_containing_points;
 use super::closed_sketch_profiles;
-use super::point_on_sketch_entity;
+use super::point_on_sketch_curve;
 use super::region_containing_points;
 use super::sketch_arrangement_faces;
 use super::ProfileBoundary;
-use super::ProfileBoundarySegment;
 use super::ProfileGeometryWork;
 use super::MAX_ARRANGEMENT_WALK_WORK;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
@@ -28,6 +27,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -636,11 +636,11 @@ fn coincident_circle_arc_arrangement_resolves_trimmed_faces() {
 
 #[test]
 fn analytic_arrangement_intersections_include_hidden_second_crossing() {
-    let line = ProfileBoundarySegment::Line {
+    let line = PlanarSegment::Line {
         start: Point2::new(-2.0, 0.0),
         end: Point2::new(2.0, 0.0),
     };
-    let circle = ProfileBoundarySegment::Arc {
+    let circle = PlanarSegment::Arc {
         center: Point2::new(0.0, 0.0),
         radius: positive_radius(1.0),
         start_angle: 0.0,
@@ -737,11 +737,11 @@ fn polygon_and_circle_boundaries_resolve_one_atomic_region() {
 #[test]
 fn circular_arc_loop_uses_analytic_containment_and_distance() {
     let segments = vec![
-        ProfileBoundarySegment::Line {
+        PlanarSegment::Line {
             start: Point2::new(0.0, -2.0),
             end: Point2::new(0.0, 2.0),
         },
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center: Point2::new(0.0, 0.0),
             radius: positive_radius(2.0),
             start_angle: std::f64::consts::FRAC_PI_2,
@@ -770,11 +770,11 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
         Point2::new(-2.0, 2.0),
     ]);
     let arc_loop = ProfileBoundary::CircularArcLoop(vec![
-        ProfileBoundarySegment::Line {
+        PlanarSegment::Line {
             start: Point2::new(-1.0, 0.0),
             end: Point2::new(1.0, 0.0),
         },
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center: Point2::new(0.0, 0.0),
             radius: positive_radius(1.0),
             start_angle: 0.0,
@@ -786,11 +786,11 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
     assert!(!arc_loop.strictly_contains(&polygon));
 
     let crossing = ProfileBoundary::CircularArcLoop(vec![
-        ProfileBoundarySegment::Line {
+        PlanarSegment::Line {
             start: Point2::new(-3.0, 0.0),
             end: Point2::new(3.0, 0.0),
         },
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center: Point2::new(0.0, 0.0),
             radius: positive_radius(3.0),
             start_angle: 0.0,
@@ -805,11 +805,11 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
 fn arc_loop_containment_rejects_crossing_and_touching_segments() {
     let d_loop = |center_u: f64, radius: f64| {
         ProfileBoundary::CircularArcLoop(vec![
-            ProfileBoundarySegment::Line {
+            PlanarSegment::Line {
                 start: Point2::new(center_u, -radius),
                 end: Point2::new(center_u, radius),
             },
-            ProfileBoundarySegment::Arc {
+            PlanarSegment::Arc {
                 center: Point2::new(center_u, 0.0),
                 radius: positive_radius(radius),
                 start_angle: std::f64::consts::FRAC_PI_2,
@@ -958,14 +958,14 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         )
         .unwrap(),
     );
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         Point2::new(0.0, 2.0),
-        &arc,
+        &arc.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
-    assert!(!point_on_sketch_entity(
+    assert!(!point_on_sketch_curve(
         Point2::new(-2.0, 0.0),
-        &arc,
+        &arc.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
     let clockwise_arc = entity(
@@ -1000,14 +1000,14 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         )
         .unwrap(),
     )));
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         Point2::new(3.0, 2.0),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
-    assert!(!point_on_sketch_entity(
+    assert!(!point_on_sketch_curve(
         Point2::new(2.0, 4.0),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_LINEAR,
     ));
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs.geometry else {
@@ -1024,11 +1024,49 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         0.375,
     )
     .unwrap();
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         *interior.as_raw(),
-        &nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_DISTANCE,
     ));
+}
+
+#[test]
+fn a_point_past_the_end_of_a_long_line_is_off_it_by_its_distance() {
+    let line = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(100.0, 0.0)).unwrap();
+    let on = |u| point_on_sketch_curve(Point2::new(u, 0.0), &line, EPS_CONTAINMENT_LINEAR);
+    for past in [0.5, 1.5, 50.0].map(|factor| factor * EPS_CONTAINMENT_LINEAR) {
+        let within = past <= EPS_CONTAINMENT_LINEAR;
+        assert_eq!(on(-past), within, "{past}");
+        assert_eq!(on(100.0 + past), within, "{past}");
+    }
+}
+
+#[test]
+fn both_ends_of_an_arc_take_the_same_tolerance() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let radius = 2.0;
+    let at = |angle: f64| Point2::new(radius * angle.cos(), radius * angle.sin());
+    for [start, end] in [[0.0, FRAC_PI_2], [FRAC_PI_2, 0.0], [-FRAC_PI_2, PI]] {
+        let arc = SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(radius).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(start).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(end).unwrap(),
+        )
+        .unwrap();
+        let outward = if end > start { 1.0 } else { -1.0 };
+        for (angle, outward) in [(start, -outward), (end, outward)] {
+            for (factor, within) in [(-50.0, true), (0.5, true), (1.5, false)] {
+                let beyond = outward * factor * EPS_CONTAINMENT_LINEAR / radius;
+                assert_eq!(
+                    point_on_sketch_curve(at(angle + beyond), &arc, EPS_CONTAINMENT_LINEAR),
+                    within,
+                    "[{start}, {end}] at {angle}, {factor}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1273,37 +1311,6 @@ fn an_arc_shorter_than_twice_the_tolerance_has_no_strict_interior() {
 }
 
 #[test]
-fn numerical_audit_line_circle_intersections_are_scale_invariant() {
-    for radius in [1.0e-150, 1.0e-4, 1.0, 1.0e150] {
-        let circle = ProfileBoundarySegment::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: positive_radius(radius),
-            start_angle: 0.0,
-            end_angle: std::f64::consts::TAU,
-        };
-        assert!(super::line_arc_intersection_points(
-            (
-                Point2::new(-radius, 2.0 * radius),
-                Point2::new(radius, 2.0 * radius)
-            ),
-            &circle
-        )
-        .unwrap()
-        .iter()
-        .all(Option::is_none));
-        let tangent = super::line_arc_intersection_points(
-            (Point2::new(-radius, radius), Point2::new(radius, radius)),
-            &circle,
-        )
-        .unwrap();
-        assert_eq!(
-            tangent.into_iter().flatten().collect::<Vec<_>>(),
-            vec![Point2::new(0.0, radius)]
-        );
-    }
-}
-
-#[test]
 fn numerical_followup_profile_speed_bound_retains_common_weights() {
     for weight in [1.0, 1e-200, 1e200] {
         let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -1346,18 +1353,18 @@ fn implicit_profile_unit_weights_match_explicit_units() {
 #[test]
 fn numerical_followup_boolean_line_arc_matches_point_intersections() {
     let radius = 1e-4;
-    let arc = ProfileBoundarySegment::Arc {
+    let arc = PlanarSegment::Arc {
         center: Point2::new(0., 0.),
         radius: positive_radius(radius),
         start_angle: 0.,
         end_angle: std::f64::consts::TAU,
     };
-    let line = ProfileBoundarySegment::Line {
+    let line = PlanarSegment::Line {
         start: Point2::new(-radius, 2. * radius),
         end: Point2::new(radius, 2. * radius),
     };
     assert!(!super::boundary_segments_intersect(&line, &arc));
-    let point = ProfileBoundarySegment::Line {
+    let point = PlanarSegment::Line {
         start: Point2::new(radius, 0.),
         end: Point2::new(radius, 0.),
     };
@@ -1369,20 +1376,17 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
     for r in [1e-200, 1e-100, 1., 1e200] {
         let a = Point2::new(0., 0.);
         let b = Point2::new(r, 0.);
-        assert!(!super::segments_intersect(
+        assert!(!super::chords_meet(
             (a, b),
             (Point2::new(0., 2. * r), Point2::new(r, 2. * r))
         ));
-        assert!(super::segments_intersect(
+        assert!(super::chords_meet(
             (a, Point2::new(r, r)),
             (Point2::new(0., r), b)
         ));
         assert_eq!(super::point_distance(a, b), r);
-        assert_eq!(
-            super::point_segment_distance(Point2::new(0.5 * r, r), (a, b)),
-            r
-        );
-        let arc = |x| ProfileBoundarySegment::Arc {
+        assert_eq!(point_chord_distance(Point2::new(0.5 * r, r), (a, b)), r);
+        let arc = |x| PlanarSegment::Arc {
             center: Point2::new(x, 0.),
             radius: positive_radius(r),
             start_angle: 0.,
@@ -1398,57 +1402,13 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
 }
 
 #[test]
-fn disparate_segment_and_point_scales_preserve_distance() {
-    let segment = (Point2::new(0., 0.), Point2::new(1e-200, 0.));
-    assert_eq!(
-        super::point_segment_distance(Point2::new(0., 1e200), segment),
-        1e200
-    );
-    let arc = ProfileBoundarySegment::Arc {
-        center: Point2::new(0., 0.),
-        radius: positive_radius(1e-6),
-        start_angle: 0.,
-        end_angle: std::f64::consts::TAU,
-    };
-    assert!(super::line_arc_intersection_points(
-        (Point2::new(-1e200, 1.), Point2::new(1e200, 1.)),
-        &arc
-    )
-    .unwrap()
-    .iter()
-    .all(Option::is_none));
-}
-
-const LARGE_LINE_TOLERANCE: f64 = 1e-6;
-#[test]
-fn numerical_0922b_line_arc_crossings() {
-    let arc = ProfileBoundarySegment::Arc {
-        center: Point2::new(0., 0.),
-        radius: positive_radius(0.001),
-        start_angle: 0.,
-        end_angle: std::f64::consts::TAU,
-    };
-    for half in [0.001, 1., 1e4] {
-        let points = super::line_arc_intersection_points(
-            (Point2::new(-half, 0.), Point2::new(half, 0.)),
-            &arc,
-        )
-        .unwrap();
-        println!("Fusion line[-{half},{half}],r=.001 => {points:?}");
-        assert_eq!(
-            points.into_iter().flatten().collect::<Vec<_>>(),
-            vec![Point2::new(-0.001, 0.), Point2::new(0.001, 0.)]
-        );
-    }
-}
-#[test]
 fn numerical_0922b_large_line_crossing() {
     for s in [1., 1e200] {
-        let a = ProfileBoundarySegment::Line {
+        let a = PlanarSegment::Line {
             start: Point2::new(-s, 0.),
             end: Point2::new(s, 0.),
         };
-        let b = ProfileBoundarySegment::Line {
+        let b = PlanarSegment::Line {
             start: Point2::new(0., -s),
             end: Point2::new(0., s),
         };
@@ -1460,34 +1420,6 @@ fn numerical_0922b_large_line_crossing() {
         );
     }
 }
-#[test]
-fn numerical_0922b_large_line_split() {
-    for scale in [1., 1e200] {
-        let line = SketchGeometry::line(Point2::new(0., 0.), Point2::new(scale, 0.)).unwrap();
-        let r = super::arrangement_split_parameters(
-            &line,
-            [0., 1.],
-            &[Point2::new(0.5 * scale, 0.)],
-            LARGE_LINE_TOLERANCE,
-        )
-        .unwrap()
-        .unwrap();
-        println!("Fusion split scale{scale:e}: {r:?}");
-        assert_eq!(r, vec![0., 0.5, 1.]);
-    }
-}
-#[test]
-fn numerical_0922b_wide_segment_incidence() {
-    for scale in [1., 1e308] {
-        let r = super::point_segment_distance(
-            Point2::new(0., 0.),
-            (Point2::new(-scale, 0.), Point2::new(scale, 0.)),
-        );
-        println!("Fusion segment[-{scale:e},{scale:e}],origin distance{r:e}");
-        assert_eq!(r, 0.);
-    }
-}
-
 mod arrangement_routes;
 mod branched_profiles;
 mod certified_boundaries;
@@ -1738,10 +1670,10 @@ fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
         )
     };
     let positive = curve(1.0e12);
-    let bounds = super::Bounds::entity(&positive, tolerance).unwrap();
+    let bounds = super::Bounds::curve(&positive.geometry, tolerance).unwrap();
     assert!(!bounds.excludes(Point2::new(1.0 + tolerance - 1.0e-12, 0.0)));
     assert!(bounds.excludes(Point2::new(1.0 + tolerance + 1.0e-12, 0.0)));
-    assert!(super::Bounds::entity(&curve(-1.0), tolerance).is_none());
+    assert!(super::Bounds::curve(&curve(-1.0).geometry, tolerance).is_none());
 }
 
 #[test]

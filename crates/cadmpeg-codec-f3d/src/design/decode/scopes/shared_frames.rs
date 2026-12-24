@@ -2,8 +2,8 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
-use crate::bytes::f64s_at;
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::matrix_rows_at;
 use crate::bytes::take_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
@@ -35,12 +35,7 @@ pub(in crate::design::decode) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    let values = f64s_at::<16>(bytes, at)?;
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    transform.try_into().ok()
+    matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

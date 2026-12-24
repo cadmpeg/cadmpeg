@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::edit::state_view::StateBodies;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
@@ -70,7 +70,7 @@ pub(in crate::design_v11) fn settle(
     let mut stated = Vec::new();
     for (index, boolean) in settled {
         let feature = &mut features[index];
-        let Some(output) = output(&mut feature.definition.operation) else {
+        let Some(output) = feature.definition.operation.solid_output_mut() else {
             continue;
         };
         output.boolean = Some(boolean);
@@ -166,16 +166,6 @@ fn feature_of(position: &Position) -> Option<&FeatureId> {
         Position::After(Member::Feature(feature)) => Some(feature),
         _ => None,
     }
-}
-
-fn output(operation: &mut FeatureOperation) -> Option<&mut SolidOutput> {
-    Some(match operation {
-        FeatureOperation::Extrude(op) => &mut op.output,
-        FeatureOperation::Revolve(op) => &mut op.output,
-        FeatureOperation::Sweep(op) => &mut op.output,
-        FeatureOperation::Loft(op) => &mut op.output,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]

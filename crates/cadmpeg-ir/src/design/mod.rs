@@ -38,6 +38,7 @@ pub mod scope;
 pub mod selection;
 pub mod spreadsheet;
 pub mod units;
+pub mod walk;
 
 #[cfg(test)]
 mod tests;
