@@ -11,7 +11,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::design::selection::{Anchor, NativeOwner, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, NativeOwner, PickContext, PickTarget, Picked, Picks, Selection,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
@@ -24,6 +26,7 @@ use super::{assert_no_design_findings, no_ids, part_with_history, timeline_featu
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace, PlaneFaceIdentity};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::datums::frame;
 
 /// The object of a plane through (0, 0, `z`) mm with normal 2·+Z and u axis
@@ -48,6 +51,8 @@ struct Part {
     ir: CadIr,
     native: SldprtNative,
     datums: Datums,
+    /// What the archive walk read, where the test gives the lanes to the reader.
+    walked: Option<ExactProfiles>,
 }
 
 impl Part {
@@ -91,13 +96,21 @@ impl Part {
     }
 
     fn read<'a>(&'a self, datums: &'a Datums) -> super::super::read::Read<'a> {
+        let lanes = match &self.walked {
+            Some(_) => self.native.feature_input_lanes.as_slice(),
+            None => &[],
+        };
+        let mut objects = super::objects(&self.native.feature_histories, lanes);
+        if let Some(walked) = &self.walked {
+            objects.witnessed.exact_profiles = walked;
+        }
         super::super::read::Read::new(
             &self.native.feature_histories,
-            &[],
+            lanes,
             datums,
             &self.datums,
             Hops::default(),
-            super::objects(&self.native.feature_histories, &[]),
+            objects,
             self.ir.tolerances,
         )
     }
@@ -114,7 +127,9 @@ impl Part {
             .iter()
             .map(|(key, datums)| (configuration_id(key), self.read(datums)))
             .collect::<Vec<_>>();
-        let Self { ir, native, datums } = self;
+        let Self {
+            ir, native, datums, ..
+        } = self;
         let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
         let entries = super::super::parameters::Entries::new(
             &native.feature_histories,
@@ -247,6 +262,7 @@ fn part() -> Part {
         ir,
         native,
         datums: Datums::default(),
+        walked: None,
     };
     let plane1 = part.record("Plane1");
     part.store("Plane1", plane_at(5.0));
@@ -884,6 +900,83 @@ fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick()
     let feature = timeline_feature(&timeline, "Plane2");
     let operand = super::dressup::unread(feature, &typed);
     assert!(operand.contains("the reference of an offset plane"));
+}
+
+/// A plane that is offset from a face of another document of the assembly picks
+/// that face in the context of the assembly.
+#[test]
+fn an_offset_plane_from_a_face_of_another_document_picks_it_in_context() {
+    use crate::carchive::reader::{
+        ComponentPath, WalkedContext, WalkedFaceHop, WalkedFaceReference,
+    };
+
+    let mut part = part();
+    part.store(
+        "Plane2",
+        face_offset(PlaneFaceIdentity::Components(vec![5])),
+    );
+    let lane = &part.native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Plane2");
+    let start = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let context = |at, own, instance: &str| WalkedContext {
+        at,
+        own,
+        path: std::sync::Arc::new(ComponentPath {
+            assembly: "C:\\work\\Rig.SLDASM".to_owned(),
+            instances: vec![instance.to_owned()],
+            configuration: None,
+        }),
+    };
+    let face = WalkedFaceReference {
+        start,
+        end: start + 1,
+        marker: start,
+        hops: vec![WalkedFaceHop {
+            class: "moEndFaceSurfIdRep_c".to_owned(),
+            fid: 9,
+            ts: 3,
+            own: vec![0; 8],
+            wraps: None,
+        }],
+    };
+    let mut walked = ExactProfiles::default();
+    let (planes, tags) = (
+        std::collections::HashMap::new(),
+        std::collections::HashMap::new(),
+    );
+    walked.insert_face_details(&lane.id, vec![face], planes, tags);
+    let places = vec![
+        context(start, false, "Frame-1"),
+        context(start, true, "Plate-1"),
+    ];
+    walked.insert_contexts(&lane.id, places);
+    part.walked = Some(walked);
+    let (timeline, _, typed) = part.typed();
+    let Some(InputReference::Picks(reference)) = &input(&timeline, "Plane2").reference else {
+        panic!("a picked reference")
+    };
+    let Picks::Named(picks) = &reference.picks else {
+        panic!("a named face")
+    };
+    assert!(matches!(
+        picks.as_slice(),
+        [Picked {
+            target: PickTarget::Native { within: None },
+            context: Some(PickContext::InContext {
+                own: Some(_),
+                target: Some(_),
+                ..
+            }),
+            ..
+        }]
+    ));
+    let noted = |code: SldprtLossCode| typed.operations.iter().any(|note| note.code == code.kind());
+    assert!(noted(SldprtLossCode::DesignInContextCopyUnread));
+    assert!(!noted(SldprtLossCode::DesignOperandNative));
+    assert!(typed
+        .operations
+        .iter()
+        .all(|note| !note.message.contains("the reference of an offset plane")));
 }
 
 #[test]
