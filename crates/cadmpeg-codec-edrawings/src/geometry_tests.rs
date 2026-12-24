@@ -94,7 +94,11 @@ fn a_cube_part_decodes_to_a_solid_with_six_faces() {
     assert!(result.report().geometry_transferred());
     assert_eq!(
         codes(&result),
-        [EdrawingsLossCode::GeometryReconstructedFromMesh.kind()]
+        [
+            EdrawingsLossCode::GeometryReconstructedFromMesh.kind(),
+            EdrawingsLossCode::CamerasDropped.kind(),
+            EdrawingsLossCode::TextNotTransferred.kind(),
+        ]
     );
     assert_eq!(ir.geometry.bodies.len(), 1);
     let body = ir.geometry.bodies.first().unwrap();
@@ -163,7 +167,11 @@ fn an_assembly_decodes_to_definitions_occurrences_and_bodies() {
     assert!(result.report().geometry_transferred());
     assert_eq!(
         codes(&result),
-        [EdrawingsLossCode::GeometryReconstructedFromMesh.kind()]
+        [
+            EdrawingsLossCode::GeometryReconstructedFromMesh.kind(),
+            EdrawingsLossCode::CamerasDropped.kind(),
+            EdrawingsLossCode::TextNotTransferred.kind(),
+        ]
     );
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert!(ir.geometry.bodies.iter().all(|b| b.kind == BodyKind::Solid));
@@ -327,7 +335,9 @@ fn an_open_body_becomes_a_sheet_with_a_loss() {
         codes(&result),
         [
             EdrawingsLossCode::GeometryReconstructedFromMesh.kind(),
-            EdrawingsLossCode::GeometryOpenBody.kind()
+            EdrawingsLossCode::GeometryOpenBody.kind(),
+            EdrawingsLossCode::CamerasDropped.kind(),
+            EdrawingsLossCode::TextNotTransferred.kind(),
         ]
     );
     assert_valid(result.ir());
@@ -700,6 +710,8 @@ fn a_solidworks_assembly_decodes_under_its_own_dialect() {
             EdrawingsLossCode::AppearanceOverrideDropped.kind(),
             EdrawingsLossCode::StructureDisplayStatesDropped.kind(),
             EdrawingsLossCode::StructureVisibilityInferred.kind(),
+            EdrawingsLossCode::CamerasDropped.kind(),
+            EdrawingsLossCode::TextNotTransferred.kind(),
         ]
     );
     let messages: Vec<&str> = result
@@ -1105,10 +1117,9 @@ fn dropped_closed_components_are_counted_apart_from_triangles() {
 #[test]
 fn geometry_and_image_side_objects_are_charged_as_annotation() {
     let result = decode(&part_package(&annotation_stream()));
-    let note = note_of(&result, EdrawingsLossCode::AnnotationNotTransferred);
-    assert_eq!(note.severity, Severity::Warning);
-    // The stream holds two geometry side objects and no image object.
-    assert!(note.message.starts_with("2 "), "{}", note.message);
+    // The hole marker in annotation_stream claims both of its side geometry objects as PMI.
+    assert!(!codes(&result).contains(&EdrawingsLossCode::AnnotationNotTransferred.kind()));
+    assert_eq!(result.ir().model.pmi.len(), 2);
     assert!(!codes(&decode(&part_package(&cube_part().stream())))
         .contains(&EdrawingsLossCode::AnnotationNotTransferred.kind()));
 
