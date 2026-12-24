@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The parameters of the `AttachmentOffset` components of a sketch or a datum
+//! The parameters of the `AttachmentOffset` components of an attached object
 //! that an expression binds.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -9,12 +9,12 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::stored::{StoredParameter, StoredValue};
-use super::{design_identity_text, feature_id, is_datum, is_sketch, property};
+use super::{design_identity_text, feature_id, is_design_object, property};
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// One parameter for each component of the `AttachmentOffset` of a sketch or a
-/// datum that its `ExpressionEngine` binds, named by the component's path below
-/// the object (`AttachmentOffset.Base.x`), owned by the object's feature, and
+/// One parameter for each component of a design object's `AttachmentOffset`
+/// that its `ExpressionEngine` binds, named by the component's path below the
+/// object (`AttachmentOffset.Base.x`), owned by the object's feature, and
 /// holding the expression and the stored value: `Base.x`, `.y`, and `.z`
 /// as lengths, and `Rotation.Yaw`, `.Pitch`, `.Roll`, and `.Angle` as
 /// angles. `FreeCAD` evaluates a yaw, pitch, roll, or angle expression in
@@ -38,7 +38,7 @@ pub(super) fn append(
     }
     for object in objects
         .iter()
-        .filter(|object| is_sketch(&object.type_name) || is_datum(&object.type_name))
+        .filter(|object| is_design_object(&object.type_name))
     {
         let owned = properties_by_owner
             .get(object.id().as_str())

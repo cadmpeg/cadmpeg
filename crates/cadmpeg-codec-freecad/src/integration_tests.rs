@@ -9,6 +9,7 @@ mod authored_gui;
 mod authored_history;
 mod authored_operations;
 mod body_ownership;
+mod bound_steps;
 mod brep_counts;
 mod component_copies;
 mod design_v11;

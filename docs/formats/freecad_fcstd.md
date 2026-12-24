@@ -669,14 +669,19 @@ a value is not tested, and neither is a yaw, pitch, or roll of an `AttachmentOff
 file stores the rotation as an axis and an angle.
 
 A parameter holds a binding when the binding's path names a scalar property of a design feature, a
-`Placement.Base` component, an `AttachmentOffset` component of a sketch or a datum, an
-`App::PropertyBool` of a design object, a dimensional sketch constraint, or a length or angle
-property of a joint. CADIR decision: each other binding, such as the placement of an `App::Part` or
-a component of a vector property, stays in the native record, and its object emits
-`parameter.binding-unheld` with each such path and expression. Joint entries and a sketch's
-`AttachmentOffset` entries have their own loss codes. A CAM object that the process records read
-does not emit this loss: a process field or a process parameter holds each of its bindings, or
-`process.operand-not-transferred` names the binding. A job or step that they do not read emits it.
+`Placement.Base` or `AttachmentOffset` component, an `App::PropertyBool` of a design object, a
+dimensional sketch constraint, or a length or angle property of a joint. The `AttachmentOffset`
+components of any attached design object, such as
+a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
+`.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
+only where the stored axis is X, Y, or Z and no expression binds another rotation component. A
+component with no binding has no parameter, and its step holds the stored number. CADIR decision:
+each other binding, such as the placement of an `App::Part` or a component of a vector property,
+stays in the native record, and its object emits `parameter.binding-unheld` with each such path and
+expression. Joint entries and a sketch's `AttachmentOffset` entries have their own loss codes. A CAM
+object that the process records read does not emit this loss: a process field or a process parameter
+holds each of its bindings, or `process.operand-not-transferred` names the binding. A job or step
+that they do not read emits it.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -2603,6 +2608,16 @@ An absent `Mode` means index `0`. `LeftHanded`, `Reversed`, and `AllowMultiFace`
 and their hidden `Outside` property has no operation effect. A present selector with another
 runtime type, without exactly one direct value, or with an unsupported value leaves the helix
 attributable and native. An absent or unresolved profile also leaves it native.
+
+Each value that the law of a helix states is a parameter: `Pitch` and `Height` of a Part helix,
+`Growth` and `Rotations` of a Part spiral, and those that `Mode` selects of `Pitch`, `Height`,
+`Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
+helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
+of a Part helix or spiral and the cone angle are parameters in each case.
+
+CADIR decision: a binding of `LeftHanded` stays in the native record and emits
+`parameter.binding-unheld`. The hand of a CADIR helix names only a text parameter, and `LeftHanded`
+is a Boolean. The helix states the stored hand.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,

@@ -5217,7 +5217,6 @@ license = "CC0-1.0"
 sha256 = "3611da0c6b59d0195d1a0a8acba167c7b7e02974bd0babab4025944dcf33a9b5"
 notes = "CC0 recipe S12a, SheetMetal add-on. flattened 2 mm sheet with a cutout, folded 90 degrees along a sketched line, bend radius 1 mm."
 
-
 [[file]]
 filename = "f3d/component_reedit_after_later_component.f3d"
 format = "f3d"
