@@ -61,6 +61,8 @@ mod loss;
 #[doc(hidden)]
 pub mod lowering;
 mod native;
+#[doc(hidden)]
+pub mod parameter_table;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,

@@ -110,30 +110,32 @@ fn history<'a>(
         return Err(CodecError::malformed("duplicate container or feature id"));
     }
     for parameter in &ir.design.parameters {
-        omitted_fields(
-            losses,
-            parameter.id.as_str(),
-            &[
-                (
-                    parameter.name.is_some(),
-                    "parameter name replaced by a cell alias",
-                ),
-                (parameter.owner.is_some(), "parameter owner"),
-                (parameter.position.is_some(), "display position"),
-                (parameter.comment.is_some(), "comment"),
-                (parameter.decimals.is_some(), "decimal places"),
-                (
-                    parameter.value.is_some() && !parameters.holds_stored_value(&parameter.id),
-                    "cached value",
-                ),
-                (parameter.unit.is_some(), "separate unit declaration"),
-                (
-                    local_settings(&parameter.source_settings).next().is_some(),
-                    "source settings",
-                ),
-                (parameter.native_ref.is_some(), "native reference"),
-            ],
-        );
+        if parameters.holds(&parameter.id) {
+            omitted_fields(
+                losses,
+                parameter.id.as_str(),
+                &[
+                    (
+                        parameter.name.is_some(),
+                        "parameter name replaced by a cell alias",
+                    ),
+                    (parameter.owner.is_some(), "parameter owner"),
+                    (parameter.position.is_some(), "display position"),
+                    (parameter.comment.is_some(), "comment"),
+                    (parameter.decimals.is_some(), "decimal places"),
+                    (
+                        parameter.value.is_some() && !parameters.holds_stored_value(&parameter.id),
+                        "cached value",
+                    ),
+                    (parameter.unit.is_some(), "separate unit declaration"),
+                    (
+                        local_settings(&parameter.source_settings).next().is_some(),
+                        "source settings",
+                    ),
+                    (parameter.native_ref.is_some(), "native reference"),
+                ],
+            );
+        }
         match &parameter.owner {
             None => (),
             Some(ParameterOwner::Feature(id)) if features.contains_key(id) => (),
@@ -470,7 +472,7 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
     {
         return Err(unsupported("body without a resolved history result"));
     }
-    if steps.is_empty() && design.parameters.is_empty() {
+    if steps.is_empty() && parameters.is_empty() {
         return Err(unsupported("empty construction history"));
     }
     dropped(

@@ -2961,8 +2961,8 @@ objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
 and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
 non-literal parameter references. Admission requires one resolved product definition
 and one ordered scope with no occurrences, assemblies, configurations, suppression,
-rollback, unstated history, or unproduced bodies; typed numeric parameters without
-tolerances, display overrides, or driven definitions; XY-plane sketches with one simple closed loop of
+rollback, unstated history, or unproduced bodies; parameters without
+tolerances or display overrides; XY-plane sketches with one simple closed loop of
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
@@ -2986,8 +2986,14 @@ comparisons, conditions, and every CADIR function except `sign` have a FreeCAD f
 becomes `log`, `if` becomes `?:`, and `and`, `or`, and `not` become nested conditionals.
 A parameter whose expression has no FreeCAD form, such as a source expression that is not
 translated, becomes a cell with its stored value, and `export:parameter.flattened` names the
-parameter and the reason. With no stored value, the design history is outside the admission
-limits.
+parameter and the reason. A driven parameter becomes a cell with its stored value, and the sketch
+dimension that states it becomes a reference constraint (`IsDriving="0"`) without an expression.
+Of a cycle of references, the parameter that closes it becomes a cell with its stored value, and
+`export:dependency.cycle-broken` names it. A parameter with neither a FreeCAD form nor a stored
+value, one whose expression has no value of its quantity, and one that is no numeric quantity have
+no cell, and `export:parameter.flattened` names them. A formula that reads such a parameter becomes
+the stored value of its own parameter. A dimension that takes its value from a parameter without a
+cell puts the design history outside the admission limits.
 
 Topology synthesis applies when the input has no design history, or a history that the
 parametric path does not admit. Each supported body

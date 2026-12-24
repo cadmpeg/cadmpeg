@@ -16,7 +16,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::{graph, CodecError};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
 use cadmpeg_ir::codec::write::{
     dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
     record_residual_unavailable, value_unwritable,
@@ -201,7 +202,7 @@ struct PlannedParameter {
     evaluated: f64,
     comment: Option<String>,
     /// The parameters its definition names.
-    references: Vec<ParameterId>,
+    references: BTreeSet<ParameterId>,
     /// Whether the written expression names a parameter.
     names_parameter: bool,
 }
@@ -398,6 +399,26 @@ pub(in crate::writer::generate) fn plan(
     plan
 }
 
+/// What the record of a user parameter states.
+struct Stated<'a> {
+    name: &'a str,
+    form: Form,
+    expression: String,
+    unit: Option<UnitSymbol>,
+    /// The value in canonical units.
+    canonical: f64,
+}
+
+/// Why a user parameter does not state the expression of its parameter.
+enum Unstated {
+    /// The expression has no established Fusion form, or no value.
+    NoForm,
+    /// The expression names a parameter that is no user parameter.
+    ReadsUnwritten,
+    /// The value of the expression is no finite number.
+    Unbounded,
+}
+
 /// The plan for the parameters of the scope of `definition` that `held` does
 /// not hold.
 fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) -> ParameterPlan {
@@ -452,17 +473,74 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
             }
         })
         .collect();
-    let (order, forced) = dependency_order(&candidates);
-    let mut written_names: HashMap<&ParameterId, &str> = held
-        .names
+    let expressions = candidates
         .iter()
-        .map(|(id, name)| (id, name.as_str()))
-        .collect();
-    let mut written_values: HashMap<&ParameterId, Value> = held
-        .values
-        .iter()
-        .map(|(id, value)| (id, value.clone()))
-        .collect();
+        .map(|(parameter, _)| (&parameter.id, parameter.definition.expression()))
+        .collect::<Vec<_>>();
+    let table = parameter_table(
+        &expressions,
+        |index, table| {
+            let (parameter, form) = candidates[index];
+            let stated = |id: &ParameterId| table.held(id);
+            let name_of = |id: &ParameterId| {
+                held.names
+                    .get(id)
+                    .map(String::as_str)
+                    .or_else(|| Some(stated(id)?.name))
+            };
+            let Some(expression) = printed_expression(&parameter.definition, &name_of) else {
+                let reads = reference_ids(&parameter.definition);
+                return Err(if reads.into_iter().all(|id| name_of(id).is_some()) {
+                    Unstated::NoForm
+                } else {
+                    Unstated::ReadsUnwritten
+                });
+            };
+            let value_of = |id: &ParameterId| {
+                held.values.get(id).cloned().or_else(|| {
+                    let stated = stated(id)?;
+                    Some(Value::Number {
+                        value: FiniteReal::new(stated.canonical)?,
+                        quantity: stated.form.quantity(),
+                    })
+                })
+            };
+            let canonical = cached(parameter)
+                .or_else(|| match parameter.definition.expression()? {
+                    Expression::Neutral(neutral) => expression::evaluate(&neutral.0, &value_of),
+                    Expression::Source { .. } => None,
+                })
+                .ok_or(Unstated::NoForm)?;
+            if !canonical.is_finite() {
+                return Err(Unstated::Unbounded);
+            }
+            Ok(Stated {
+                name: names.of(index),
+                form,
+                expression,
+                unit: form.unit(parameter.unit.as_ref()),
+                canonical,
+            })
+        },
+        |index, _| {
+            let (parameter, form) = candidates[index];
+            let canonical = cached(parameter)?;
+            let (unit, expression) = [form.unit(parameter.unit.as_ref()), form.canonical_unit()]
+                .into_iter()
+                .find_map(|unit| Some((unit, expression::quantity_literal(canonical, unit)?)))?;
+            Some(Stated {
+                name: names.of(index),
+                form,
+                expression,
+                unit,
+                canonical,
+            })
+        },
+    );
+    let broken = table
+        .cycle_breaks()
+        .map(|index| candidates[index].0.id.to_string())
+        .collect::<Vec<_>>();
     let mut written = Vec::new();
     let mut flattened = Vec::new();
     let mut unwritten = Vec::new();
@@ -474,67 +552,39 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     let mut unbound = Vec::new();
     let mut displayed = Vec::new();
     let mut integers = Vec::new();
-    let mut broken = Vec::new();
     let mut fits = Vec::new();
-    for index in order {
-        let (parameter, form) = candidates[index];
-        let mut unit = form.unit(parameter.unit.as_ref());
-        let name_of = |id: &ParameterId| written_names.get(id).copied();
-        let printed = if forced.contains(&index) {
-            broken.push(parameter.id.to_string());
-            None
-        } else {
-            printed_expression(&parameter.definition, &name_of)
-        };
-        let dependent = printed.is_none()
-            && !forced.contains(&index)
-            && references(&parameter.definition)
-                .into_iter()
-                .filter_map(expression::referenced)
-                .any(|id| !written_names.contains_key(id));
-        let canonical = cached(parameter).or_else(|| match (&printed, &parameter.definition) {
-            (Some(_), ParameterDefinition::Expression(Expression::Neutral(neutral))) => {
-                expression::evaluate(&neutral.0, &|id| written_values.get(id).cloned())
+    for (index, reason) in table.omitted {
+        match reason {
+            NoExpression::NoForm(Unstated::NoForm) | NoExpression::ClosesCycle => &mut unwritten,
+            NoExpression::NoForm(Unstated::ReadsUnwritten) | NoExpression::ReadsOmitted(_) => {
+                &mut unwritten_dependents
             }
-            _ => None,
-        });
-        let Some(canonical) = canonical else {
-            if dependent {
-                unwritten_dependents.push(parameter.id.to_string());
-            } else {
-                unwritten.push(parameter.id.to_string());
-            }
-            continue;
-        };
-        if !canonical.is_finite() {
-            unbounded.push(parameter.id.to_string());
-            continue;
+            NoExpression::NoForm(Unstated::Unbounded) => &mut unbounded,
         }
-        let printed_expression = printed.is_some();
-        let text = match printed {
-            Some(text) => text,
-            None => {
-                let text = if let Some(text) = expression::quantity_literal(canonical, unit) {
-                    text
-                } else {
-                    let Some(text) = expression::quantity_literal(canonical, form.canonical_unit())
-                    else {
-                        unwritten.push(parameter.id.to_string());
-                        continue;
-                    };
-                    unit = form.canonical_unit();
-                    restated.push(parameter.id.to_string());
-                    text
-                };
-                if dependent {
-                    flattened_dependents.push(parameter.id.to_string());
-                } else {
-                    flattened.push(parameter.id.to_string());
+        .push(candidates[index].0.id.to_string());
+    }
+    for row in table.rows {
+        let (parameter, form) = candidates[row.index];
+        let Stated {
+            name,
+            expression: text,
+            unit,
+            canonical,
+            ..
+        } = row.content;
+        let printed = row.instead.is_none();
+        if let Some(reason) = row.instead {
+            match reason {
+                NoExpression::NoForm(Unstated::ReadsUnwritten) | NoExpression::ReadsOmitted(_) => {
+                    &mut flattened_dependents
                 }
-                text
+                NoExpression::NoForm(_) | NoExpression::ClosesCycle => &mut flattened,
             }
-        };
-        let name = names.of(index);
+            .push(parameter.id.to_string());
+            if unit != form.unit(parameter.unit.as_ref()) {
+                restated.push(parameter.id.to_string());
+            }
+        }
         let unheld = Unheld::of(parameter, name);
         renamed.extend(unheld.renamed);
         unbound.extend(unheld.unbound);
@@ -545,21 +595,10 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         if matches!(parameter.tolerance, Some(Tolerance::Fit { .. })) {
             fits.push(parameter.id.to_string());
         }
-        let references = references(&parameter.definition)
+        let references = reference_ids(&parameter.definition)
             .into_iter()
-            .filter_map(expression::referenced)
             .cloned()
-            .collect::<Vec<_>>();
-        written_names.insert(&parameter.id, name);
-        if let Some(value) = FiniteReal::new(canonical) {
-            written_values.insert(
-                &parameter.id,
-                Value::Number {
-                    value,
-                    quantity: form.quantity(),
-                },
-            );
-        }
+            .collect::<BTreeSet<_>>();
         written.push(PlannedParameter {
             source: parameter.id.clone(),
             name: name.to_owned(),
@@ -570,7 +609,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
                 .comment
                 .clone()
                 .filter(|comment| !comment.is_empty()),
-            names_parameter: printed_expression && !references.is_empty(),
+            names_parameter: printed && !references.is_empty(),
             references,
         });
     }
@@ -1442,27 +1481,18 @@ pub(in crate::writer) fn printed_expression<'a>(
     definition: &ParameterDefinition,
     name: &impl Fn(&ParameterId) -> Option<&'a str>,
 ) -> Option<String> {
-    let ParameterDefinition::Expression(expression) = definition else {
-        return None;
-    };
-    formula::print(expression, name, expression::literal)
+    formula::print(definition.expression()?, name, expression::literal)
 }
 
+/// The parameters of this document that a definition names.
 pub(in crate::writer) fn reference_ids(definition: &ParameterDefinition) -> BTreeSet<&ParameterId> {
-    references(definition)
+    definition
+        .expression()
+        .map(Expression::references)
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(expression::referenced)
+        .filter_map(ParameterRef::local)
         .collect()
-}
-
-/// The parameters a definition references.
-fn references(definition: &ParameterDefinition) -> Vec<&ParameterRef> {
-    match definition {
-        ParameterDefinition::Expression(expression) => expression.references(),
-        ParameterDefinition::Driven
-        | ParameterDefinition::Assigned(_)
-        | ParameterDefinition::Unset => Vec::new(),
-    }
 }
 
 /// Orders `candidates` by owner, stated position, and id.
@@ -1484,34 +1514,6 @@ fn owner_key(parameter: &DesignParameter) -> Option<&str> {
         ParameterOwner::Container(id) => id.as_str(),
         ParameterOwner::Attribute(id) => id.as_str(),
     })
-}
-
-/// The candidates in the topological order of their references, ties by arena
-/// order. A candidate that closes a cycle is written as its cached value (the
-/// indices in the second set). A candidate that only depends on a cycle is not.
-fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTreeSet<usize>) {
-    let index = candidates
-        .iter()
-        .enumerate()
-        .map(|(position, (parameter, _))| (&parameter.id, position))
-        .collect::<HashMap<_, _>>();
-    let needed = |position: usize| {
-        reference_ids(&candidates[position].0.definition)
-            .into_iter()
-            .filter_map(|id| index.get(id).copied())
-            .filter(|needed| *needed != position)
-            .collect::<Vec<_>>()
-    };
-    let forced = graph::closing_edges(candidates.len(), needed, |position| position)
-        .into_iter()
-        .map(|(position, _)| position)
-        .collect::<BTreeSet<_>>();
-    let written = |position: usize| match forced.contains(&position) {
-        true => Vec::new(),
-        false => needed(position),
-    };
-    let order = graph::dependency_order(candidates.len(), written, |position| position);
-    (order, forced)
 }
 
 /// Legal and unique Fusion names of the candidates, in arena order.

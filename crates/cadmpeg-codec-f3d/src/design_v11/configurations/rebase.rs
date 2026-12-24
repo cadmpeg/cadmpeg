@@ -124,10 +124,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
             let inherited = resolved(&chain).parameters;
             let mut values = Values::new(&inherited, &scoped);
             for taken in taken.iter().filter(|taken| stated.contains_key(taken.id)) {
-                let previous = match &scoped[taken.id].definition {
-                    ParameterDefinition::Expression(own) => Some(own),
-                    _ => None,
-                };
+                let previous = scoped[taken.id].definition.expression();
                 let restated = match inherited.get(taken.id) {
                     Some(link) if link.expression.is_some() => {
                         if link.expression.as_ref() == previous {

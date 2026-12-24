@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{parameter_flattened, parameter_renamed};
+use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
+use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
@@ -19,7 +20,7 @@ use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 
-use super::expr::{self, Names};
+use super::expr::{self, Names, Rendered};
 
 /// The frame `SolidCraft` builds for an emitted plane: origin, in-plane x, normal.
 ///
@@ -264,7 +265,9 @@ fn identifier(name: &str) -> String {
     result
 }
 
-fn parameter_names(parameters: &[&DesignParameter], names: &mut Names) -> Names {
+/// The written name of each parameter, and the name its source gives it.
+fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
+    let mut names = Names::new();
     let mut original_names = Names::new();
     let mut used = BTreeSet::new();
     for parameter in parameters {
@@ -283,13 +286,7 @@ fn parameter_names(parameters: &[&DesignParameter], names: &mut Names) -> Names 
         }
         names.insert(parameter.id.clone(), name);
     }
-    original_names
-}
-
-enum Binding {
-    Formula { text: String, measured: bool },
-    Cached(String),
-    Unavailable,
+    (names, original_names)
 }
 
 fn cached_literal(
@@ -328,86 +325,74 @@ pub(super) fn lower_parameters(
         );
         false
     });
-    let original_names = parameter_names(&parameters, &mut lineage.parameters);
-    let mut dependents = BTreeMap::<ParameterId, Vec<usize>>::new();
-    let mut pending = Vec::new();
-    let mut bindings = Vec::new();
-    for (index, parameter) in parameters.iter().enumerate() {
-        let expression = match configured.get(&parameter.id) {
-            Some(state) => state.expression.as_ref(),
-            None => match &parameter.definition {
-                ParameterDefinition::Expression(expression) => Some(expression),
-                _ => None,
-            },
-        };
-        let result = expression
-            .ok_or_else(|| "no expression".to_owned())
-            .and_then(|expression| {
-                expr::translate(expression, &lineage.parameters, &original_names, base)
-            });
-        match result {
-            Ok(rendered) => {
-                for id in rendered.reads {
-                    dependents.entry(id).or_default().push(index);
-                }
-                bindings.push(Binding::Formula {
-                    text: rendered.text,
-                    measured: rendered.flattened_measure,
-                });
-            }
-            Err(reason) => {
-                pending.push((index, reason));
-                bindings.push(Binding::Unavailable);
-            }
+    let (names, original_names) = parameter_names(&parameters);
+    let expressions = parameters
+        .iter()
+        .map(|parameter| {
+            let expression = match configured.get(&parameter.id) {
+                Some(state) => state.expression.as_ref(),
+                None => parameter.definition.expression(),
+            };
+            (&parameter.id, expression)
+        })
+        .collect::<Vec<_>>();
+    let mut table = parameter_table(
+        &expressions,
+        |index, _| {
+            let expression = expressions[index].1.ok_or("no expression")?;
+            expr::translate(expression, &names, &original_names, base)
+        },
+        |index, _| {
+            let parameter = parameters[index];
+            let text = cached_literal(parameter, configured.get(&parameter.id))?;
+            Some(Rendered {
+                text,
+                flattened_measure: false,
+            })
+        },
+    );
+    losses.extend(dependency_cycle_broken(
+        "SolidCraft",
+        "does not write the expressions of these parameters, each of which closes a cycle of \
+         parameter references",
+        table
+            .cycle_breaks()
+            .map(|index| parameters[index].id.to_string()),
+    ));
+    let entry = |index: usize, reason: &NoExpression<String>| {
+        let id = &parameters[index].id;
+        match reason {
+            NoExpression::NoForm(reason) => format!("{id} ({reason})"),
+            NoExpression::ReadsOmitted(read) => format!("{id} (reads omitted parameter {read})"),
+            NoExpression::ClosesCycle => format!("{id} (closes a cycle of references)"),
         }
-    }
-
-    // Stop at the nearest usable cache. Only an omitted parameter invalidates
-    // the expressions that read it, including forward references.
-    let mut flattened = Vec::new();
-    let mut omitted = Vec::new();
-    while let Some((index, reason)) = pending.pop() {
-        let parameter = parameters[index];
-        let entry = format!("{} ({reason})", parameter.id);
-        if let Some(literal) = cached_literal(parameter, configured.get(&parameter.id)) {
-            flattened.push(entry);
-            bindings[index] = Binding::Cached(literal);
-        } else {
-            omitted.push(entry);
-            lineage.parameters.remove(&parameter.id);
-            for reader in dependents.remove(&parameter.id).unwrap_or_default() {
-                if matches!(bindings[reader], Binding::Formula { .. }) {
-                    bindings[reader] = Binding::Unavailable;
-                    pending.push((reader, format!("reads omitted parameter {}", parameter.id)));
-                }
-            }
-        }
-    }
+    };
     losses.extend(parameter_flattened(
         "SolidCraft",
         "writes cached values for parameters",
-        flattened,
+        table.rows.iter().filter_map(|row| match &row.instead {
+            None | Some(NoExpression::ClosesCycle) => None,
+            Some(reason) => Some(entry(row.index, reason)),
+        }),
     ));
     losses.extend(parameter_flattened(
         "SolidCraft",
         "omits parameters without a writable expression or usable cache",
-        omitted,
+        table
+            .omitted
+            .iter()
+            .map(|(index, reason)| entry(*index, reason)),
     ));
+    table.rows.sort_unstable_by_key(|row| row.index);
     let mut measures = Vec::new();
     let mut renamed = Vec::new();
     let mut lowered = Vec::new();
-    for (parameter, binding) in parameters.iter().zip(bindings) {
-        let expression = match binding {
-            Binding::Formula { text, measured } => {
-                if measured {
-                    measures.push(parameter.id.to_string());
-                }
-                text
-            }
-            Binding::Cached(text) => text,
-            Binding::Unavailable => continue,
-        };
-        let name = lineage.parameters[&parameter.id].clone();
+    for row in table.rows {
+        let parameter = parameters[row.index];
+        if row.content.flattened_measure {
+            measures.push(parameter.id.to_string());
+        }
+        let name = names[&parameter.id].clone();
         let original = original_names.get(&parameter.id).map(String::as_str);
         if original != Some(name.as_str()) {
             renamed.push(format!(
@@ -416,9 +401,12 @@ pub(super) fn lower_parameters(
                 original.unwrap_or("<unnamed>")
             ));
         }
+        lineage
+            .parameters
+            .insert(parameter.id.clone(), name.clone());
         lowered.push(LoweredParameter {
             name,
-            expression,
+            expression: row.content.text,
             unit: super::parameter_unit(parameter).map(UnitSymbol::name),
         });
     }
@@ -870,6 +858,31 @@ mod tests {
                 && !note.message.contains(ir.design.parameters[0].id.as_str())
         }));
         assert!(super::super::expression_text(&ir, &ir.design.parameters[1]).is_err());
+    }
+
+    #[test]
+    fn one_parameter_of_a_cycle_is_written_by_its_cached_value() {
+        let mut ir = ir();
+        let mut second = ir.design.parameters[0].clone();
+        second.id = "test:lower:parameter#second".try_into().unwrap();
+        second.name = NonBlankString::new("depth");
+        let twice = |id: &ParameterId| {
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                parse("2 * $0", &[reference(id)], &[]).unwrap(),
+            )))
+        };
+        second.definition = twice(&ir.design.parameters[0].id);
+        ir.design.parameters[0].definition = twice(&second.id);
+        ir.design.parameters[0].value = Some(number(6.0));
+        ir.design.parameters.push(second);
+        let lowered = lower(&ir).unwrap();
+        assert_eq!(lowered.parameters[0].expression, "6 mm");
+        assert_eq!(lowered.parameters[1].expression, "2 * w");
+        assert!(lowered.lineage.losses.borrow().iter().any(|note| {
+            note.code.to_string() == "export/dependency.cycle-broken"
+                && note.message.contains(ir.design.parameters[0].id.as_str())
+                && !note.message.contains(ir.design.parameters[1].id.as_str())
+        }));
     }
 
     #[test]
