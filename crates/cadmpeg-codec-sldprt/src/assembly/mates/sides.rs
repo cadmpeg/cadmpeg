@@ -11,18 +11,14 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
+use crate::carchive::declaration::{declaration_at, declarations};
 use crate::layout::mate_side_mark as side_mark;
 
 use super::{is_class_reference, markers, string_at, Head, NEW_CLASS};
 use super::{is_instance_text, name_tail, operand_head};
 
-/// The shortest class name a side tag holds.
-const MIN_CLASS_NAME: usize = 4;
-/// The longest class name a side tag holds.
-// resource-cap: MAX_SIDE_CLASS_NAME = 1
-const MAX_SIDE_CLASS_NAME: usize = 63;
 /// The prefixes of the class names that a list declares.
-const CLASS_PREFIXES: [&[u8]; 4] = [b"mo", b"dm", b"gc", b"sg"];
+const CLASS_PREFIXES: [&str; 4] = ["mo", "dm", "gc", "sg"];
 /// The index offset from the class-map count of a list header to the
 /// first wrapper class.
 const FIRST_WRAPPER_OFFSET: u32 = 3;
@@ -89,7 +85,7 @@ impl SideReader {
         Some(Self {
             marker,
             base,
-            declarations: declarations(bytes),
+            declarations: declared_classes(bytes),
             wrappers: Vec::new(),
         })
     }
@@ -208,40 +204,23 @@ impl SideReader {
 /// The length of the class tag at `offset`.
 fn tag_length(bytes: &[u8], offset: usize) -> Option<usize> {
     if bytes.get(offset..offset + NEW_CLASS.len())? == NEW_CLASS {
-        Some(6 + usize::from(View::u16_le_at(bytes, offset + 4)?))
+        Some(declaration_at(bytes, offset)?.body() - offset)
     } else {
         Some(2)
     }
 }
 
 /// Each class declaration of a list by the offset where its tag ends.
-fn declarations(bytes: &[u8]) -> BTreeMap<usize, (usize, String)> {
-    let mut found = BTreeMap::new();
-    let Some(last) = bytes.len().checked_sub(NEW_CLASS.len() + 4) else {
-        return found;
-    };
-    for window in 0..last {
-        if bytes[window..window + NEW_CLASS.len()] != NEW_CLASS {
-            continue;
-        }
-        let Some(length) = View::u16_le_at(bytes, window + 4).map(usize::from) else {
-            continue;
-        };
-        if !(MIN_CLASS_NAME..=MAX_SIDE_CLASS_NAME).contains(&length) {
-            continue;
-        }
-        let Some(name) = bytes.get(window + 6..window + 6 + length) else {
-            continue;
-        };
-        if CLASS_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
-            && name
+fn declared_classes(bytes: &[u8]) -> BTreeMap<usize, (usize, String)> {
+    declarations(bytes)
+        .filter(|declaration| {
+            CLASS_PREFIXES
                 .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-        {
-            if let Ok(name) = std::str::from_utf8(name) {
-                found.insert(window + 6 + length, (window, name.to_owned()));
-            }
-        }
-    }
-    found
+                .any(|prefix| declaration.name.starts_with(prefix))
+        })
+        .map(|declaration| {
+            let name = declaration.name.to_owned();
+            (declaration.body(), (declaration.offset, name))
+        })
+        .collect()
 }

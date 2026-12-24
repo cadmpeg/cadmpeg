@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
 use crate::design::sketch_project::SPATIAL_PROFILE_SEARCH_WORK;
-use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry};
+use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchProfile};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Angle, Length};
 
 const EPS_PROFILE_CLOSE: f64 = 1.0e-6;
 
@@ -69,4 +69,81 @@ fn spatial_profile_search_skips_the_sketch_when_its_cap_runs_out() {
     .unwrap();
     assert_eq!(profiles, None);
     assert!(budget.exhausted());
+}
+
+/// The profiles of `curves`, which are named in order.
+fn profiles_of(curves: &[SpatialSketchGeometry]) -> Vec<SpatialSketchProfile> {
+    let sketch = SpatialSketchId::mint("synthetic:test:spatial-profile#sketch").unwrap();
+    let entities = curves
+        .iter()
+        .enumerate()
+        .map(|(index, geometry)| {
+            let id = format!("synthetic:test:spatial-profile#curve-{index}");
+            SpatialSketchEntity::new(
+                SpatialSketchEntityId::mint(id).unwrap(),
+                sketch.clone(),
+                geometry.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    crate::test_support::with_decode_context(|decode_ctx| {
+        closed_spatial_sketch_profiles(
+            decode_ctx,
+            &entities.iter().collect::<Vec<_>>(),
+            EPS_PROFILE_CLOSE,
+            &WorkBudget::new(SPATIAL_PROFILE_SEARCH_WORK),
+        )
+    })
+    .unwrap()
+    .expect("the search stays within its cap")
+}
+
+#[test]
+fn an_arc_and_its_chord_are_a_spatial_profile_and_two_lines_are_none() {
+    let (left, right) = (Point3::new(-1.0, 0.0, 3.0), Point3::new(1.0, 0.0, 3.0));
+    let chord = SpatialSketchGeometry::line(left, right).unwrap();
+    let arc = SpatialSketchGeometry::arc(
+        Point3::new(0.0, 0.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(1.0).unwrap(),
+        [0.0, std::f64::consts::PI].map(|angle| Angle::new(angle).unwrap()),
+    )
+    .unwrap();
+    let half_disc = profiles_of(&[chord.clone(), arc]);
+    let [profile] = half_disc.as_slice() else {
+        panic!("one profile: {half_disc:?}");
+    };
+    assert_eq!(
+        profile
+            .boundary
+            .iter()
+            .map(|usage| usage.reversed)
+            .collect::<Vec<_>>(),
+        [false, false]
+    );
+    let normal = profile.normal.as_raw();
+    assert!((normal.z - 1.0).abs() < 1.0e-12, "{normal:?}");
+    assert!(profiles_of(&[chord.clone(), chord]).is_empty());
+}
+
+#[test]
+fn a_line_that_hangs_on_a_spatial_loop_does_not_take_its_profile() {
+    let points = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+        Point3::new(5.0, 5.0, 5.0),
+    ];
+    let line =
+        |from: usize, to: usize| SpatialSketchGeometry::line(points[from], points[to]).unwrap();
+    for hanging in [line(3, 0), line(1, 3)] {
+        for last in [false, true] {
+            let mut curves = vec![line(0, 1), line(1, 2), line(2, 0)];
+            curves.insert(if last { 3 } else { 0 }, hanging.clone());
+            let profiles = profiles_of(&curves);
+            assert_eq!(profiles.len(), 1);
+            assert_eq!(profiles[0].boundary.len(), 3);
+        }
+    }
 }

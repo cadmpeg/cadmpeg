@@ -15,6 +15,7 @@ use crate::FastMap;
 use std::sync::Arc;
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
 
 use crate::canonical::curve::{CurveChart, CurveShape};
@@ -27,7 +28,7 @@ use crate::orientation::declared_normal;
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
 use crate::report::{DeclaredRole, ListedOrder, NormalReading, UvSource};
-use crate::traversal::{traverse, TraversalError};
+use crate::traversal::traverse;
 use pcurve::UseFrame;
 use piece::{CoedgeUse, Piece};
 
@@ -229,15 +230,15 @@ impl<'ir> FaceFrame<'_, 'ir> {
             Ok(traversal) => traversal,
             Err(error) => {
                 let (reason, message) = match error {
-                    TraversalError::Failed => (
+                    LoopOrderError::Failed => (
                         UnavailableReason::BoundaryRingChainFailed,
                         "the ring's coedges form no closed traversal by vertex identity",
                     ),
-                    TraversalError::Ambiguous => (
+                    LoopOrderError::Ambiguous => (
                         UnavailableReason::BoundaryRingChainAmbiguous,
                         "the ring's coedges form several closed traversals",
                     ),
-                    TraversalError::Exhausted => (
+                    LoopOrderError::Exhausted => (
                         UnavailableReason::EvaluationWorkExhausted,
                         "the ring traversal search ran out of steps",
                     ),

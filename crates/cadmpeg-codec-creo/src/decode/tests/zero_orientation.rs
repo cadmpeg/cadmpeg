@@ -163,15 +163,11 @@ fn profile_chain_follows_trim_vertex_incidence() {
         saved_section: None,
         offset: 1,
     };
-    let profiles = crate::decode::with_service_context(|ctx| {
-        resolved_profile_chains(
-            ctx,
-            &definition,
-            &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-            &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
-        )
-    })
-    .expect("compute the resolved profile chains");
+    let profiles = resolved_profile_chains(
+        &definition,
+        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
+        &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
+    );
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].len(), 4);
     assert_eq!(
@@ -192,16 +188,12 @@ fn profile_chain_follows_trim_vertex_incidence() {
             decoded_entry_count: Some(3),
             offset: 5,
         });
-    assert!(
-        crate::decode::with_service_context(|ctx| resolved_profile_chains(
-            ctx,
-            &incomplete,
-            &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-            &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
-        ))
-        .expect("compute the resolved profile chains")
-        .is_empty()
-    );
+    assert!(resolved_profile_chains(
+        &incomplete,
+        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
+        &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
+    )
+    .is_empty());
     assert_eq!(
         trim_segment_id(
             &incomplete,
@@ -210,16 +202,12 @@ fn profile_chain_follows_trim_vertex_incidence() {
         None
     );
 
-    assert!(
-        crate::decode::with_service_context(|ctx| resolved_profile_chains(
-            ctx,
-            &definition,
-            &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-            &BTreeSet::from([10_u32, 11_u32, 12_u32]),
-        ))
-        .expect("compute the resolved profile chains")
-        .is_empty()
-    );
+    assert!(resolved_profile_chains(
+        &definition,
+        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
+        &BTreeSet::from([10_u32, 11_u32, 12_u32]),
+    )
+    .is_empty());
 
     let mut incomplete_trim_graph = definition.clone();
     incomplete_trim_graph.segments = Some(crate::feature::definitions::FeatureSegmentTable {
@@ -254,15 +242,11 @@ fn profile_chain_follows_trim_vertex_incidence() {
         .expect("trim table")
         .rows
         .retain(|row| row.external_id != 13);
-    let profiles = crate::decode::with_service_context(|ctx| {
-        resolved_profile_chains(
-            ctx,
-            &incomplete_trim_graph,
-            &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-            &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
-        )
-    })
-    .expect("compute the resolved profile chains");
+    let profiles = resolved_profile_chains(
+        &incomplete_trim_graph,
+        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
+        &BTreeSet::from([10_u32, 11_u32, 12_u32, 13_u32]),
+    );
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].len(), 3);
 
@@ -311,15 +295,11 @@ fn profile_chain_follows_trim_vertex_incidence() {
         .collect(),
         offset: 4,
     });
-    let arc_profile = crate::decode::with_service_context(|ctx| {
-        resolved_profile_chains(
-            ctx,
-            &arcs,
-            &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-            &BTreeSet::from([10, 11]),
-        )
-    })
-    .expect("compute the resolved profile chains");
+    let arc_profile = resolved_profile_chains(
+        &arcs,
+        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
+        &BTreeSet::from([10, 11]),
+    );
     assert_eq!(arc_profile.len(), 1);
     assert!(arc_profile[0].iter().all(|entity| entity.reversed));
 
@@ -357,15 +337,11 @@ fn profile_chain_follows_trim_vertex_incidence() {
         .collect(),
         offset: 4,
     });
-    let segment_profile = crate::decode::with_service_context(|ctx| {
-        resolved_profile_chains(
-            ctx,
-            &segment_graph,
-            &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
-            &BTreeSet::from([10, 11, 12, 13, 20]),
-        )
-    })
-    .expect("compute the resolved profile chains");
+    let segment_profile = resolved_profile_chains(
+        &segment_graph,
+        &SketchId::mint("creo:model:sketch#40".to_string()).expect("valid test fixture"),
+        &BTreeSet::from([10, 11, 12, 13, 20]),
+    );
     assert_eq!(segment_profile.len(), 1);
     assert_eq!(segment_profile[0].len(), 4);
     assert!(!segment_profile[0][0].reversed);
