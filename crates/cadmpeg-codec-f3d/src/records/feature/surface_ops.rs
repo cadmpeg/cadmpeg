@@ -478,6 +478,13 @@ impl From<DesignSurfaceTrimOperation> for DesignSurfaceTrimOperationWire {
     }
 }
 
+#[cfg(test)]
+impl DesignSurfaceTrimOperation {
+    pub(crate) fn cell_entries(&self) -> &[DesignSurfaceTrimCellEntry] {
+        self.cell_entries.as_slice()
+    }
+}
+
 /// Ruled type of a `SurfaceRuled` operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
