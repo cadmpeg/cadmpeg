@@ -488,6 +488,46 @@ fn a_controller_binds_the_cells_that_drive_it() {
     }
 }
 
+/// The losses that name a binding no parameter holds.
+fn unheld(decoded: &DecodeResult) -> Vec<String> {
+    let code = FreecadLossCode::ParameterBindingUnheld.note("").code;
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_binding_that_a_process_record_holds_is_not_charged_as_unheld() {
+    for (version, bytes) in CAM.into_iter().chain(STOCK).chain(LOOSE) {
+        let decoded = decode(bytes, DecodeDepth::Design);
+        assert_eq!(unheld(&decoded), Vec::<String>::new(), "{version}");
+    }
+}
+
+#[test]
+fn a_binding_of_a_job_that_is_not_read_is_charged_as_unheld() {
+    let job = format!(
+        "{}{}",
+        proxy("Path.Main.Job", "ObjectJob"),
+        r#"<Property name="GeometryTolerance" type="App::PropertyLength"><Float value="1"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="GeometryTolerance" expression="1 mm"/></ExpressionEngine></Property>"#
+    );
+    let decoded = decode(
+        &document(&[("Path::FeaturePython", "Job", &job)]),
+        DecodeDepth::Design,
+    );
+    assert!(decoded.ir().process.setups.is_empty());
+    let charged = unheld(&decoded);
+    assert!(
+        matches!(charged.as_slice(), [message] if message.contains("Job")
+            && message.contains("GeometryTolerance = 1 mm")),
+        "{charged:?}"
+    );
+}
+
 #[test]
 fn a_controller_whose_bit_was_removed_is_a_preset_with_no_tool() {
     for read in loose() {
