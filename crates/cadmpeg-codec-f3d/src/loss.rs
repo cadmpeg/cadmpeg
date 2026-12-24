@@ -164,6 +164,9 @@ pub(crate) enum F3dLossCode {
     /// A cylinder primitive has no unique checked solved placement.
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
+    /// A CylinderPrimitive scope whose runs of created, consumed, and target
+    /// bodies do not read.
+    CylinderBodiesUnparsed,
     SpherePrefixFramingAssumed,
     SpherePlacementFlagsAssumed,
     SphereLocalMatrixFramingAssumed,
@@ -1870,6 +1873,7 @@ impl F3dLossCode {
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
+            Self::CylinderBodiesUnparsed => "feature.cylinder-bodies-unparsed",
             Self::SpherePrefixFramingAssumed => "feature.sphere-prefix-framing-assumed",
             Self::SpherePlacementFlagsAssumed => "feature.sphere-placement-flags-assumed",
             Self::SphereLocalMatrixFramingAssumed => "feature.sphere-local-matrix-framing-assumed",
@@ -3066,6 +3070,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
+            | Self::CylinderBodiesUnparsed
             | Self::SpherePrefixFramingAssumed
             | Self::SpherePlacementFlagsAssumed
             | Self::SphereLocalMatrixFramingAssumed
@@ -3985,6 +3990,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
+            | Self::CylinderBodiesUnparsed
             | Self::SpherePrefixFramingAssumed
             | Self::SpherePlacementFlagsAssumed
             | Self::SphereLocalMatrixFramingAssumed
@@ -4682,6 +4688,7 @@ mod tests {
                 "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
+                "feature.cylinder-bodies-unparsed",
                 "feature.sphere-prefix-framing-assumed",
                 "feature.sphere-placement-flags-assumed",
                 "feature.sphere-local-matrix-framing-assumed",
