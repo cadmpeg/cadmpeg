@@ -9,7 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell};
+use cadmpeg_ir::topology::{
+    radial_rings, Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell,
+};
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -446,7 +448,7 @@ pub(super) fn emit_faces(
         ir.geometry.shells.push(Shell::new(shell_id, region_id));
     }
 
-    let mut coedges_by_edge = HashMap::<u32, Vec<usize>>::new();
+    let first_coedge = ir.geometry.coedges.len();
     for (face_index, face) in graph.faces.iter().enumerate() {
         let face_id = crate::resource::compose_u32_id(
             &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
@@ -519,9 +521,6 @@ pub(super) fn emit_faces(
                 for field in ["owner_loop", "edge", "radial_next", "sense", "pcurves"] {
                     annotations.derived(&id, field)?;
                 }
-                let arena_index = ir.geometry.coedges.len();
-
-                coedges_by_edge.entry(edge).or_default().push(arena_index);
                 let coedge_record_id = id.clone();
                 let owner_loop_id = loop_id.clone();
                 let edge_ref_id = edge_id_map[&edge].clone();
@@ -562,13 +561,7 @@ pub(super) fn emit_faces(
             }
         }
     }
-    for occurrences in coedges_by_edge.values() {
-        for (position, &arena_index) in occurrences.iter().enumerate() {
-            let radial = occurrences[(position + 1) % occurrences.len()];
-            let next = ir.geometry.coedges[radial].id.clone();
-            ir.geometry.coedges[arena_index].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(true)
 }
 

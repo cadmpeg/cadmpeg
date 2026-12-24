@@ -87,10 +87,15 @@ pub(crate) enum FreecadLossCode {
     FeatureArrayCopiesUnstated,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// A sheet metal object cannot be stated in the design layer.
+    FeatureSheetMetalNotTransferred,
     /// The design has no state that identifies a feature's stored output bodies.
     FeatureOutputNotStated,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
+    /// A wall of the `SheetMetal` add-on whose shape is absent or does not
+    /// follow from its properties, or whose options have no neutral form.
+    FeatureSheetMetalWallNotTransferred,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -269,8 +274,10 @@ impl FreecadLossCode {
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureSheetMetalNotTransferred => "feature.sheet-metal-not-transferred",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
+            Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -336,6 +343,7 @@ impl FreecadLossCode {
             | Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
+            | Self::FeatureSheetMetalWallNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::SketchNativeGeometry
@@ -343,6 +351,7 @@ impl FreecadLossCode {
             | Self::SketchNativeConstraint
             | Self::SketchConstraintBindingConflict
             | Self::PcurveLocationAmbiguous
+            | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterHistoryOmitted
@@ -444,6 +453,7 @@ impl FreecadLossCode {
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
+            | Self::FeatureSheetMetalWallNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
@@ -455,6 +465,7 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureSheetMetalNotTransferred
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
@@ -578,8 +589,10 @@ mod tests {
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
                 "feature.native-value-omitted",
+                "feature.sheet-metal-not-transferred",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
+                "feature.sheet-metal-wall-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",

@@ -32,8 +32,8 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PcurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    radial_rings, AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -703,7 +703,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
     }
 
     // Loops and their coedges.
-    let mut radial: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (loop_, record) in brep.loops.iter().enumerate() {
         let Some(face) = loop_face[loop_] else {
             continue;
@@ -760,7 +759,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                     scale,
                 )?);
             }
-            radial.entry(use_.edge).or_default().push(out.coedges.len());
             out.coedges.push(Coedge {
                 id: coedge_id.clone(),
                 owner_loop: loop_id.clone(),
@@ -821,14 +819,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             boundary: LoopBoundary::Ring(ring),
         });
     }
-    for members in radial.values() {
-        for (position, member) in members.iter().enumerate() {
-            let next = out.coedges[members[(position + 1) % members.len()]]
-                .id
-                .clone();
-            out.coedges[*member].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut out.coedges);
 
     // Faces, shells, regions.
     let written_loops: BTreeSet<LoopId> = out.loops.iter().map(|loop_| loop_.id.clone()).collect();

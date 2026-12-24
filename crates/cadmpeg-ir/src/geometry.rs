@@ -29,6 +29,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod blends;
+pub mod carrier_use;
 pub mod curve_offsets;
 pub mod deformable_surfaces;
 pub mod helix;
@@ -1336,6 +1337,8 @@ cadmpeg_core::named_optional_field!(deserialize_record_bounds, RecordBounds, "re
 mod identity_rewrite;
 
 mod serialization;
+
+mod reversal;
 
 mod support_reversal;
 
