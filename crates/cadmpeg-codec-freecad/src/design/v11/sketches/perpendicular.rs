@@ -35,7 +35,7 @@ pub(super) fn at_ends(view: &View<'_>, stored: &StoredConstraint) -> Option<AtEn
         (false, true) => view.is_arc(&a),
         (false, false) => false,
     };
-    admitted.then(|| AtEnds {
+    admitted.then_some(AtEnds {
         curves: SketchRelation::Perpendicular {
             a: Operand::Entity(a),
             b: Operand::Entity(b),

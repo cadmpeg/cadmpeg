@@ -140,57 +140,33 @@ fn named_constraint_recipe_bindings() {
 
 #[test]
 fn named_constraint_path_grammar_and_ambiguity() {
-    for (names, paths, bound, loss) in [
-        (
-            [" Name=\"width\"", ""],
-            vec![".Constraints.width"],
-            true,
-            None,
-        ),
-        ([" Name=\"width\"", ""], vec!["Constraints[1]"], true, None),
-        (["", " Name=\"\""], vec![".Constraints."], false, None),
-        ([" Name=\"\"", ""], vec![".Constraints."], false, None),
+    for (names, paths, bound) in [
+        ([" Name=\"width\"", ""], vec![".Constraints.width"], true),
+        ([" Name=\"width\"", ""], vec!["Constraints[1]"], true),
+        (["", " Name=\"\""], vec![".Constraints."], false),
+        ([" Name=\"\"", ""], vec![".Constraints."], false),
         (
             [" Name=\"width\"", " Name=\"width\""],
             vec!["Constraints[1]"],
             true,
-            None,
         ),
-        (
-            [" Name=\"width\"", ""],
-            vec!["Constraints.width"],
-            false,
-            None,
-        ),
-        (
-            [" Name=\"width\"", ""],
-            vec!["..Constraints.width"],
-            false,
-            None,
-        ),
-        (
-            [" Name=\"width\"", ""],
-            vec![".Constraints[1]"],
-            false,
-            None,
-        ),
+        ([" Name=\"width\"", ""], vec!["Constraints.width"], false),
+        ([" Name=\"width\"", ""], vec!["..Constraints.width"], false),
+        ([" Name=\"width\"", ""], vec![".Constraints[1]"], false),
         (
             [" Name=\"width\"", ""],
             vec!["Sketch.Constraints.width"],
             false,
-            None,
         ),
         (
             [" Name=\"width\"", " Name=\"width\""],
             vec![".Constraints.width"],
             false,
-            None,
         ),
         (
             [" Name=\"width\"", ""],
             vec!["Constraints[1]", ".Constraints.width"],
             true,
-            None,
         ),
     ] {
         let expressions = paths.iter().fold(String::new(), |mut out, path| {
@@ -243,13 +219,6 @@ fn named_constraint_path_grammar_and_ambiguity() {
             usize::from(bound),
             "{paths:?}"
         );
-        if let Some(loss) = loss {
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|note| note.code == loss.note("").code));
-        }
         let unheld = crate::loss::FreecadLossCode::ParameterBindingUnheld
             .note("")
             .code;
