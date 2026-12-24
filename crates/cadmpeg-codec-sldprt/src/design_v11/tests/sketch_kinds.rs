@@ -10,6 +10,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
+use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -491,6 +492,86 @@ fn a_reference_dimension_of_a_parameter_the_tree_omits_binds_a_driven_parameter(
         "{:?}",
         diameter.relation
     );
+}
+
+#[test]
+fn a_reference_dimension_on_several_circles_states_no_equality() {
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    use crate::design_read::sketches::{
+        SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    const REFERENCE: &str = "sldprt:model:parameter#reference";
+    const DIAMETER: &str = "sldprt:model:sketch-constraint#test:4";
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    let other = Geometry::Circle {
+        center: cadmpeg_ir::math::Point2::new(10.0, 15.0),
+        radius: cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
+    };
+    read.sketch_entities.push(SketchEntity::new(
+        entity_id("other"),
+        cadmpeg_ir::design::ids::SketchId::mint(SKETCH).unwrap(),
+        SketchGeometry::try_from(other).unwrap(),
+    ));
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint(REFERENCE).unwrap();
+    let mut reference = read.parameters[0].clone();
+    reference.id = parameter.clone();
+    reference.name = "RD1".into();
+    reference.owner = None;
+    reference.value = Some(crate::design_read::parameters::ParameterValue::Length(
+        cadmpeg_ir::scalar::Length::new(10.0).unwrap(),
+    ));
+    read.parameters.push(reference);
+    let constraint = read
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| constraint.id.as_str() == DIAMETER)
+        .unwrap();
+    constraint.driving = Some(false);
+    constraint.definition = Kind::RepeatedDiameter {
+        entities: vec![entity_id("hole"), entity_id("other")],
+        parameter: parameter.clone(),
+    }
+    .try_into()
+    .unwrap();
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let stated = ir
+        .design
+        .sketch_constraints
+        .iter()
+        .filter(|constraint| constraint.id.as_str().starts_with(DIAMETER))
+        .collect::<Vec<_>>();
+    let [diameter] = stated.as_slice() else {
+        panic!("one relation: {stated:#?}");
+    };
+    let SketchRelation::Native {
+        operands, values, ..
+    } = &diameter.relation
+    else {
+        panic!("a native relation: {diameter:#?}");
+    };
+    assert_eq!(
+        *operands,
+        ["hole", "other"].map(|key| Operand::Entity(entity_id(key)))
+    );
+    assert_eq!(
+        *values,
+        [ScalarDimension::Length(Dimension::Parameter(
+            parameter.clone()
+        ))]
+    );
+    let held = ir
+        .design
+        .parameters
+        .iter()
+        .find(|held| held.id == parameter)
+        .unwrap();
+    assert_eq!(held.definition, ParameterDefinition::Driven);
 }
 
 /// A reference-dimension parameter that no sketch dimension binds is a

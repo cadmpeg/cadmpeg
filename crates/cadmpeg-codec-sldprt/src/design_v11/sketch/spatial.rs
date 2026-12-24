@@ -187,7 +187,7 @@ pub(super) fn restate(
             ),
         };
         let statement = stated
-            .typed(&mut places, value.as_ref())
+            .typed(&mut places, value.as_ref(), false)
             .unwrap_or_else(|| {
                 restated.native_relations.push(id.clone());
                 let values = value.into_iter().collect();

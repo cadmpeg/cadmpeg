@@ -764,7 +764,7 @@ fn relation(
         .places()
         .into_iter()
         .any(|(curve, point)| point.is_some_and(|point| points.at(curve, point).is_none()));
-    let statement = match stated.typed(points, values.first()) {
+    let statement = match stated.typed(points, values.first(), false) {
         Some(statement) => statement,
         None => {
             let kind = NonBlankString::new(creo_kind(name))

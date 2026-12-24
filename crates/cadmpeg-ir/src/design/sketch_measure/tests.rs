@@ -211,6 +211,52 @@ fn mirror_images_lie_across_a_line_or_a_point() {
 }
 
 #[test]
+fn a_short_line_does_not_miss_what_lies_far_beyond_its_ends() {
+    let rounded = |[u, v]: [f64; 2]| [u, v].map(|value| (value * 256.0).round() / 256.0);
+    let at = |along: f64, across: f64| {
+        let (sin, cos) = 0.3_f64.sin_cos();
+        rounded([along * cos - across * sin, along * sin + across * cos])
+    };
+    let tolerances = Tolerances::new(1.0 / 128.0, 1.0e-9).expect("tolerances");
+    let short = segment(at(0.0, 0.0), at(1.0, 0.0));
+    let far = segment(at(300.0, 0.0), at(340.0, 0.0));
+    for [first, second] in [[short, far], [far, short]] {
+        assert!(holds(first.collinear(second, &tolerances)));
+    }
+    let point = |along, across| Shape::point(at(along, across));
+    assert!(holds(point(300.0, 0.0).meets(short, &tolerances)));
+    assert!(!holds(point(1.0, 0.1).meets(short, &tolerances)));
+    let mirrored = |first: Shape, second| holds(first.mirrors(second, short, &tolerances));
+    assert!(mirrored(point(0.5, 300.0), point(0.5, -300.0)));
+    assert!(mirrored(point(300.0, 5.0), point(300.0, -5.0)));
+    assert!(!mirrored(point(0.5, 1.0), point(0.5, -1.2)));
+    assert!(!mirrored(point(0.5, 1.0), point(0.7, -1.0)));
+    let touched = |[u, v]: [f64; 2], radii: [f64; 2]| {
+        let ellipse = Shape::ellipse([u, v], [1.0, 0.0], radii);
+        holds(short.tangent(ellipse, &tolerances))
+    };
+    let (sin, cos) = 0.3_f64.sin_cos();
+    let support = (100.0 * sin).hypot(50.0 * cos);
+    assert!(touched(at(200.0, support), [100.0, 50.0]));
+    assert!(touched(at(200.0, 50.0), [50.0, 50.0]));
+    assert!(!touched(at(0.5, 1.2), [1.0, 1.0]));
+}
+
+#[test]
+fn a_point_far_along_a_line_does_not_miss_it_where_the_direction_is_rounded() {
+    let long = 1.0 + 1.0e-6;
+    let line = unbounded([0.0, 0.0], [0.6 * long, 0.8 * long]);
+    let tolerances = tolerances();
+    let point = |along: f64, across: f64| {
+        Shape::point([0.6 * along - 0.8 * across, 0.8 * along + 0.6 * across])
+    };
+    assert!(holds(point(4096.0, 0.0).meets(line, &tolerances)));
+    let mirrored = |first: Shape, second| holds(first.mirrors(second, line, &tolerances));
+    assert!(mirrored(point(4096.0, 2.0), point(4096.0, -2.0)));
+    assert!(!mirrored(point(4096.0, 2.0), point(4097.0, -2.0)));
+}
+
+#[test]
 fn equal_shapes_are_of_one_class_and_size() {
     let line = segment([0.0, 0.0], [3.0, 4.0]);
     let circle = Shape::circle([0.0, 0.0], 5.0, None);
@@ -283,7 +329,7 @@ fn an_angle_agrees_with_each_sector_of_two_lines() {
 }
 
 #[test]
-fn a_radial_value_holds_on_each_curve_and_a_length_on_each_line() {
+fn a_radial_value_holds_on_each_curve_and_a_length_on_its_line() {
     let circles = |second| {
         let circles = [
             Shape::circle([0.0, 0.0], 2.0, None),
@@ -298,14 +344,9 @@ fn a_radial_value_holds_on_each_curve_and_a_length_on_each_line() {
     };
     assert!(holds(circles(2.0)));
     assert_eq!(circles(3.0).map(Residual::off), Some(2.0));
-    let lines = [
-        segment([0.0, 0.0], [3.0, 4.0]),
-        segment([0.0, 0.0], [5.0, 0.0]),
-    ];
     let length = |value| {
-        measured(lines, Some(value), |[(a, _), (b, _)]| {
-            StatedRelation::Length(vec![a, b])
-        })
+        let line = [segment([0.0, 0.0], [3.0, 4.0])];
+        measured(line, Some(value), |[(of, _)]| StatedRelation::Length(of))
     };
     assert!(holds(length(5.0)));
     assert!(!holds(length(10.0)));

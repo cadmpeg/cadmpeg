@@ -75,7 +75,7 @@ fn a_group_of_points_forms_a_chain() {
     let [a, b, c] = ["a", "b", "c"].map(entity);
     let stated = StatedRelation::Coincident(vec![(&a, None), (&b, None), (&a, None), (&c, None)]);
     assert_eq!(
-        relations(stated.typed(&mut sketch, None)),
+        relations(stated.typed(&mut sketch, None, false)),
         [
             (String::new(), on("a", "b")),
             ("/coincident/1".to_owned(), on("b", "c")),
@@ -92,7 +92,7 @@ fn a_point_of_a_group_lies_on_each_curve() {
     let [line, point, circle] = ["line", "point", "circle"].map(entity);
     let stated = StatedRelation::Coincident(vec![(&line, None), (&point, None), (&circle, None)]);
     assert_eq!(
-        relations(stated.typed(&mut sketch, None)),
+        relations(stated.typed(&mut sketch, None, false)),
         [
             (String::new(), on("point", "line")),
             ("/coincident/1".to_owned(), on("point", "circle")),
@@ -110,7 +110,7 @@ fn a_group_without_a_known_point_has_no_typed_relation() {
     let [line, unread, point, circle] = ["line", "unread", "point", "circle"].map(entity);
     let mut typed = |members: [&SketchEntityId; 3]| {
         let stated = StatedRelation::<Planar>::Coincident(members.map(|id| (id, None)).to_vec());
-        stated.typed(&mut sketch, None)
+        stated.typed(&mut sketch, None, false)
     };
     assert_eq!(typed([&line, &unread, &point]), None);
     assert_eq!(typed([&line, &circle, &unread]), None);
@@ -129,7 +129,7 @@ fn one_radius_of_several_circles_is_a_dimension_and_an_equality() {
         of: vec![&a, &b],
         measure: RadialMeasure::Diameter,
     };
-    let found = relations(stated.typed(&mut sketch, Some(&length_value(4.0))));
+    let found = relations(stated.typed(&mut sketch, Some(&length_value(4.0)), false));
     let [(_, dimension), (tail, equal)] = found.as_slice() else {
         panic!("two relations, not {found:?}");
     };
@@ -148,8 +148,29 @@ fn one_radius_of_several_circles_is_a_dimension_and_an_equality() {
         of: vec![&a, &line],
         measure: RadialMeasure::Diameter,
     };
-    assert_eq!(mixed.typed(&mut sketch, Some(&length_value(4.0))), None);
-    assert_eq!(stated.typed(&mut sketch, None), None);
+    assert_eq!(
+        mixed.typed(&mut sketch, Some(&length_value(4.0)), false),
+        None
+    );
+    assert_eq!(stated.typed(&mut sketch, None, false), None);
+}
+
+#[test]
+fn a_driven_radius_is_typed_on_one_circle_only() {
+    let mut sketch = Sketch::default()
+        .with("a", Some(EntityClass::Circle), &[])
+        .with("b", Some(EntityClass::Circle), &[]);
+    let [a, b] = ["a", "b"].map(entity);
+    let value = length_value(4.0);
+    let mut typed = |of| {
+        let stated = StatedRelation::Radial {
+            of,
+            measure: RadialMeasure::Radius,
+        };
+        stated.typed(&mut sketch, Some(&value), true)
+    };
+    assert_eq!(relations(typed(vec![&a])).len(), 1);
+    assert_eq!(typed(vec![&a, &b]), None);
 }
 
 #[test]
@@ -162,7 +183,7 @@ fn coradial_circles_have_one_center_and_one_radius() {
     let stated = StatedRelation::<Planar>::Coradial([(&a, None), (&b, None)]);
     let (first, second) = (Operand::Entity(a.clone()), Operand::Entity(b.clone()));
     assert_eq!(
-        relations(stated.typed(&mut sketch, None)),
+        relations(stated.typed(&mut sketch, None, false)),
         [
             (
                 String::new(),
@@ -180,7 +201,7 @@ fn coradial_circles_have_one_center_and_one_radius() {
         ]
     );
     let mixed = StatedRelation::<Planar>::Coradial([(&a, None), (&line, None)]);
-    assert_eq!(mixed.typed(&mut sketch, None), None);
+    assert_eq!(mixed.typed(&mut sketch, None, false), None);
 }
 
 #[test]
@@ -195,7 +216,7 @@ fn a_distance_along_an_axis_goes_in_the_direction_of_the_axis() {
             along,
             doubled: false,
         };
-        let found = relations(stated.typed(&mut sketch, Some(&length_value(4.0))));
+        let found = relations(stated.typed(&mut sketch, Some(&length_value(4.0)), false));
         match &found[0].1 {
             SketchRelation::Distance {
                 a: Operand::Entity(a),
@@ -220,11 +241,11 @@ fn a_relation_on_an_operand_of_another_class_has_no_typed_form() {
         );
     let [line, circle] = ["line", "circle"].map(entity);
     let concentric = StatedRelation::Concentric([(&circle, None), (&line, None)]);
-    assert_eq!(concentric.typed(&mut sketch, None), None);
+    assert_eq!(concentric.typed(&mut sketch, None, false), None);
     let horizontal = StatedRelation::Horizontal((&circle, None), None);
-    assert_eq!(horizontal.typed(&mut sketch, None), None);
+    assert_eq!(horizontal.typed(&mut sketch, None, false), None);
     let tangent = StatedRelation::Tangent([(&line, Some(CurvePoint::Start)), (&circle, None)]);
-    assert_eq!(tangent.typed(&mut sketch, None), None);
+    assert_eq!(tangent.typed(&mut sketch, None, false), None);
 }
 
 #[test]

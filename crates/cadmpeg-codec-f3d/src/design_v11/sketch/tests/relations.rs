@@ -357,7 +357,57 @@ fn a_repeated_diameter_measures_its_first_circle_and_equals_its_circles() {
 }
 
 #[test]
-fn an_angle_to_an_axis_measures_from_the_axis_and_a_repeated_length_equals_its_lines() {
+fn a_reference_dimension_on_several_circles_states_no_equality() {
+    let mut model = model();
+    model.entities.push(drawn(
+        "twin",
+        SketchGeometry::circle(Point2::new(45.0, 10.0), Length::new(5.0).unwrap()),
+    ));
+    model.constraints = vec![SketchConstraint {
+        driving: Some(false),
+        ..related(
+            "repeated",
+            SketchConstraintDefinition::RepeatedRadius {
+                entities: vec![eid("circle"), eid("twin")],
+                parameter: bind("gap"),
+            },
+        )
+    }];
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = Sketches::default();
+    let mut losses = Vec::new();
+    project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let [repeated] = out.constraints.as_slice() else {
+        panic!("one relation: {:#?}", out.constraints);
+    };
+    assert_eq!(
+        repeated.relation,
+        SketchRelation::Native {
+            kind: cadmpeg_core::nonblank_literal!("f3d:repeated_radius"),
+            operands: vec![Operand::Entity(eid("circle")), Operand::Entity(eid("twin"))],
+            values: vec![ScalarDimension::Length(Dimension::Parameter(bind("gap")))],
+        }
+    );
+    let [minted] = out.parameters.as_slice() else {
+        panic!("one minted parameter: {:#?}", out.parameters);
+    };
+    assert_eq!(minted.id, bind("gap"));
+    assert_eq!(minted.definition, ParameterDefinition::Driven);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("repeated")
+    ));
+}
+
+#[test]
+fn an_angle_to_an_axis_measures_from_the_axis_and_a_repeated_length_stays_native() {
     let mut model = model();
     model.entities.push(drawn("twin", line_to(30.0)));
     model.constraints = vec![
@@ -411,15 +461,10 @@ fn an_angle_to_an_axis_measures_from_the_axis_and_a_repeated_length_equals_its_l
             ),
             (
                 constraint("repeated").as_str(),
-                &SketchRelation::Length {
-                    of: vec![eid("line")],
-                    value: Dimension::Parameter(bind("width")),
-                }
-            ),
-            (
-                format!("{}/equal", constraint("repeated")).as_str(),
-                &SketchRelation::Equal {
-                    members: vec![line("line"), line("twin")],
+                &SketchRelation::Native {
+                    kind: cadmpeg_core::nonblank_literal!("f3d:repeated_length"),
+                    operands: vec![line("line"), line("twin")],
+                    values: vec![ScalarDimension::Length(Dimension::Parameter(bind("width")))],
                 }
             ),
         ]

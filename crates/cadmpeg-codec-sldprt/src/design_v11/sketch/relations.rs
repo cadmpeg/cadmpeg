@@ -101,7 +101,9 @@ impl Relations<'_> {
     ) -> (Statement<Planar>, Option<Binding>, bool) {
         let kind = constraint.definition.kind();
         let (value, binding, unbound) = self.value(constraint, stated.quantity(), minted);
-        let statement = stated.typed(self, value.as_ref()).unwrap_or_else(|| {
+        let driven = constraint.driving == Some(false);
+        let typed = stated.typed(self, value.as_ref(), driven);
+        let statement = typed.unwrap_or_else(|| {
             let stored = match kind {
                 Kind::Native { operands, .. } => {
                     native_operands(operands, self.at, |operand| self.record(operand))
@@ -276,7 +278,7 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
         }
     };
     for (name, value) in native_properties {
-        state(name, Some(NativeOption::stored_text(value)));
+        state(name, Some(NativeOption::text(value)));
     }
     state("native_flags", native_flags.map(NativeOption::unsigned));
     options.extend(operand_options(operands));

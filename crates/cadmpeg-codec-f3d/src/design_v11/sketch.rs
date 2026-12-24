@@ -1106,8 +1106,8 @@ fn relation(
         _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
     let mut bound = parameter.is_none();
+    let reference = constraint.driving == Some(false);
     let value = parameter.zip(quantity).and_then(|(parameter, quantity)| {
-        let reference = constraint.driving == Some(false);
         bound = scope.parameters.iter().any(|candidate| {
             &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
         }) || out.parameters.iter().any(|minted| &minted.id == parameter)
@@ -1122,7 +1122,7 @@ fn relation(
         }
     });
     let statement = stated
-        .typed(points, value.as_ref())
+        .typed(points, value.as_ref(), reference)
         .or_else(|| relations::compound(kind, value.as_ref(), points))
         .unwrap_or_else(|| {
             let stored = relations::stored(kind, points, at);
