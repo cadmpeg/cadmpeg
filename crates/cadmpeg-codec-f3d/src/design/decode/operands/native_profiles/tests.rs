@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    charge_native_profiles, members, unstated_sweep_profile_losses, MemberRecords, Members,
-    SketchOperands,
+    charge_native_profiles, charge_unheld_profiles, members, unstated_sweep_profile_losses,
+    MemberRecords, Members, SketchOperands,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
@@ -26,6 +26,7 @@ use crate::test_support::history::{
     bounded_face_member, four_face_bounded_operand, operand_group_wire,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::report::loss::LossNote;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -423,4 +424,104 @@ fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
         let cause = format!("its members [100] {cause}.");
         assert!(losses[0].message.ends_with(&cause), "{}", losses[0].message);
     }
+}
+
+#[test]
+fn a_profile_of_faces_of_the_current_model_alone_has_a_reason() {
+    let groups = [group(&[110])];
+    let scope = scope();
+    let face = cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#7").unwrap();
+    let extrusion = new_body(
+        &scope,
+        ProfileRef::Planar(PlanarProfileRef::Faces(vec![face])),
+    );
+    let mut losses = Vec::new();
+    charge_native_profiles(
+        std::slice::from_ref(&extrusion),
+        &records(&groups, &[face_without_history()], &[]),
+        &mut losses,
+    );
+    let [loss] = losses.as_slice() else {
+        panic!("one note: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureProfileRegionUnresolved.kind()
+    );
+    assert!(loss.message.starts_with(&feature()), "{}", loss.message);
+    assert!(
+        loss.message.contains("faces of the current model"),
+        "{}",
+        loss.message
+    );
+}
+
+fn face_without_history() -> DesignFaceOperand {
+    face(110, 0, &[], true)
+}
+
+/// The Extrude `number` with the profile picks `picks`.
+fn extrude(number: u32, picks: &serde_json::Value) -> Feature {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("f3d:model:feature#{number}"),
+        "definition": {"operation": {"kind": "extrude", "value": {
+            "profile": {"at": {"kind": "input"}, "picks": picks},
+            "output": {"body": {"kind": "solid"}},
+            "native_options": {},
+            "source_settings": {}
+        }}}
+    }))
+    .unwrap()
+}
+
+/// The pick of the operand `record`, with the face that it resolves to.
+fn pick(record: u32, face: Option<&str>) -> serde_json::Value {
+    let mut pick = cadmpeg_core::json!({
+        "target": {"kind": "native", "value": {}},
+        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [record]}}
+    });
+    if let Some(face) = face {
+        pick["resolved"] = cadmpeg_core::json!([{"kind": "face", "value": face}]);
+    }
+    pick
+}
+
+#[test]
+fn a_face_profile_that_no_state_holds_has_one_reason() {
+    let named =
+        |picks: &[serde_json::Value]| cadmpeg_core::json!({"kind": "named", "value": picks});
+    let held = "f3d:brep:entity#7";
+    let features = [
+        extrude(1, &named(&[pick(110, Some(held)), pick(111, None)])),
+        extrude(2, &named(&[pick(110, Some(held))])),
+        extrude(3, &named(&[pick(110, None)])),
+        extrude(4, &named(&[pick(110, None)])),
+        extrude(5, &cadmpeg_core::json!({"kind": "unread"})),
+        extrude(33, &named(&[pick(112, None)])),
+    ];
+    let region = "Feature f3d:model:feature#3 keeps its profile as a native pick: a reason.";
+    let unstored = "feature f3d:model:feature#4: 1 picks resolve to entities of a state.";
+    let mut losses = vec![
+        F3dLossCode::FeatureProfileRegionUnresolved.note(region.to_owned()),
+        F3dLossCode::FeaturePickStateUnstored.note(unstored.to_owned()),
+        // This loss of the operand names no cause.
+        F3dLossCode::FeatureDesignOperandNative
+            .note(format!("feature {}: native.", features[0].id)),
+    ];
+    charge_unheld_profiles(&features, &mut losses);
+    let added = losses[3..]
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    let [first, last] = added.as_slice() else {
+        panic!("two notes: {added:?}")
+    };
+    assert!(first.starts_with("Feature f3d:model:feature#1 keeps"));
+    assert!(first.contains("[111]"), "{first}");
+    assert!(last.starts_with("Feature f3d:model:feature#33 keeps"));
+
+    // A second call adds nothing.
+    let count = losses.len();
+    charge_unheld_profiles(&features, &mut losses);
+    assert_eq!(losses.len(), count);
 }

@@ -26,6 +26,9 @@ use crate::records::topology::face::DesignFaceOperand;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::report::loss::LossNote;
 
 /// The losses that give the reason of a native profile.
@@ -86,8 +89,11 @@ pub(crate) fn charge_native_profiles(
         .filter(|loss| REASONS.iter().any(|code| loss.code == code.kind()))
         .collect::<Vec<_>>();
     for extrusion in extrusions {
-        let ProfileRef::Planar(PlanarProfileRef::Native(native)) = &extrusion.profile else {
-            continue;
+        let native = match &extrusion.profile {
+            ProfileRef::Planar(PlanarProfileRef::Native(native)) => Some(native),
+            // The design layer states no face of the current model.
+            ProfileRef::Planar(PlanarProfileRef::Faces(_)) => None,
+            _ => continue,
         };
         let Some(stream) = native_stream(&extrusion.scope.id) else {
             continue;
@@ -95,7 +101,8 @@ pub(crate) fn charge_native_profiles(
         let owner = format!("Feature {}", extrusion.feature);
         // The group of a surface Extrude has another role.
         let groups = records.groups_of(extrusion.scope, stream, |group| {
-            group.extrude_role() == Some(DesignExtrudeOperandRole::Profile) || group.id == *native
+            group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
+                || native == Some(&group.id)
         });
         let mut stated = false;
         for loss in &mut reasons {
@@ -114,7 +121,9 @@ pub(crate) fn charge_native_profiles(
         if stated {
             continue;
         }
-        let reason = if let Some(operand) = extrusion.scope.extrude_profile() {
+        let reason = if native.is_none() {
+            "the recipes of its members name faces of the current model and no face of the state before the feature".to_owned()
+        } else if let Some(operand) = extrusion.scope.extrude_profile() {
             records.unplaced_sketch(stream, operand).unwrap_or_else(|| {
                 format!(
                     "the selection of its operand in the Sketch {} gives no profile",
@@ -255,6 +264,70 @@ impl SketchOperands<'_, '_> {
             ));
         }
         Ok(causes)
+    }
+}
+
+/// Give each Extrude of `features` with a profile pick that names no entity
+/// `feature.profile-region-unresolved`, unless a loss of `losses` gives the
+/// reason. The records bind the faces of such a profile, and the stored states
+/// do not hold them. The picks are resolved in all states before this.
+pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<LossNote>) {
+    let mut unheld = Vec::new();
+    for feature in features {
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            continue;
+        };
+        let picks = native_picks(&extrude.profile);
+        let stated = || {
+            losses.iter().any(|loss| {
+                (loss.code == F3dLossCode::FeaturePickStateUnstored.kind()
+                    || REASONS.iter().any(|code| loss.code == code.kind()))
+                    && names(&loss.message, feature.id.as_str())
+            })
+        };
+        if picks.is_empty() || stated() {
+            continue;
+        }
+        let records = picks
+            .into_iter()
+            .filter_map(|pick| match &pick.native.as_ref()?.value {
+                NativeNameValue::Integers(records) => Some(records),
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>();
+        let members = if records.is_empty() {
+            "its members".to_owned()
+        } else {
+            format!("its members {records:?}")
+        };
+        unheld.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "Feature {} keeps its profile as a native pick: the stored states before the feature do not hold one entity for each face that {members} select.",
+            feature.id
+        )));
+    }
+    losses.extend(unheld);
+}
+
+/// The picks of `profile` that name no entity and no owner.
+fn native_picks(profile: &OrderedSelection) -> Vec<&Picked> {
+    let native = |pick: &&Picked| {
+        pick.target == (PickTarget::Native { within: None })
+            && pick.context.is_none()
+            && pick.resolved.as_ref().is_none_or(Vec::is_empty)
+    };
+    match &profile.picks {
+        Picks::Unread => Vec::new(),
+        Picks::Named(picks)
+        | Picks::Rule {
+            resolved: Some(picks),
+            ..
+        } => picks.as_slice().iter().filter(native).collect(),
+        Picks::Rule { terms, .. } => terms
+            .iter()
+            .flat_map(|term| term.seeds.as_slice())
+            .filter(native)
+            .collect(),
     }
 }
 

@@ -5181,6 +5181,8 @@ An `Extrude` whose profile is a native pick outside a `Sketch` records the same 
 - The recipes of members of its profile group store names, and no preceding face with such a name is found.
 - The recipes of members of its profile group name preceding faces and select no one face.
 - The members of its profile group select faces that form no one profile.
+- The recipes of members of its profile group name faces of the current model, and no face of the preceding state.
+- The stored states before the `Extrude` do not hold one entity for each face that the members of its profile group select.
 - The members of its profile group select `Sketch` curves or other entities that form no profile.
 - The members of its profile group select edges by a recipe, or whole bodies.
 - No profile is read from the selection of a member of its profile group.
@@ -5188,7 +5190,7 @@ An `Extrude` whose profile is a native pick outside a `Sketch` records the same 
 - The selection of its operand in a placed `Sketch` gives no profile.
 - The `Sketch` of its operand has no placement.
 
-The other losses of such a profile are `feature.extrude-profile-sketch-absent`, `feature.extrude-profile-group-native`, `feature.extrude-profile-face-set-disputed`, `feature.extrude-profile-face-search-capped`, `feature.extrude-profile-face-curved`, and `feature.extrude-sketch-text-skipped`. Each names the feature.
+The other losses of such a profile are `feature.extrude-profile-sketch-absent`, `feature.extrude-profile-group-native`, `feature.extrude-profile-face-set-disputed`, `feature.extrude-profile-face-search-capped`, `feature.extrude-profile-face-curved`, `feature.extrude-sketch-text-skipped`, and `feature.pick-state-unstored`. Each names the feature.
 
 A `Sweep` with one profile group records `feature.profile-region-unresolved` for each of these causes in a member of the group:
 
