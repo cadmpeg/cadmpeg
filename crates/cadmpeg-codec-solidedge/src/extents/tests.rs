@@ -724,6 +724,51 @@ fn empty_combined_profile_side_keeps_the_stored_depth() {
         Slot::Dim(0.007),
     ));
     assert!(codes(&open).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let unclamped_spline = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Spline(
+                    &[[0.0, 0.0], [0.01, 0.01], [0.02, 0.01], [0.03, 0.0]],
+                    &[(3, 0.0), (2, 1.0), (2, 2.0)],
+                )],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&unclamped_spline).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let empty_profile = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (xy(), vec![]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&empty_profile).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let assumed_empty = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Circle([0.0, 0.0, 0.004]), Member2d::AssumedEmpty],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&assumed_empty).contains(&"feature.profile-side-assumed".to_owned()));
 }
 
 #[test]

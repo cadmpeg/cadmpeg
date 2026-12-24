@@ -877,66 +877,74 @@ fn partitions_that_are_not_primary_are_charged() {
     assert!(role_notes[0].contains("reference body"));
     assert!(role_notes[0].contains("section-view sketch wire body"));
 
-    let profile_doc = |list_class: u16, member_class: u16| {
-        use crate::test_support::{
-            cluster_and_map, cluster_table, document, navigator_body, profile_group, type_table,
-            Member2d, Object, ProfileFrame, SKETCH_CLASSES,
+    let profile_doc =
+        |list_class: u16, member_class: u16, members: &[crate::test_support::Member2d]| {
+            use crate::test_support::{
+                cluster_and_map, cluster_table, document, navigator_body, profile_group,
+                type_table, Object, ProfileFrame, SKETCH_CLASSES,
+            };
+            let frame = ProfileFrame {
+                origin: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                x_axis: [1.0, 0.0, 0.0],
+            };
+            let mut objects = profile_group(100, &frame, 1, 200, members);
+            objects
+                .iter_mut()
+                .find(|object| object.id == 102)
+                .unwrap()
+                .form = list_class;
+            objects
+                .iter_mut()
+                .find(|object| object.id == 200)
+                .unwrap()
+                .form = member_class;
+            objects.push(Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            });
+            objects.push(Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[101]),
+            });
+            objects.sort_by_key(|object| object.id);
+            let (cluster, map) = cluster_and_map(&objects);
+            document(&[
+                ("PSMcluster0", cluster),
+                ("PSMspacemap/0x00000000", map),
+                ("PSMclustertable", cluster_table(&[0])),
+                ("PSMtypetable", type_table(&SKETCH_CLASSES, &[])),
+                partition("PARASOLID/STREAM0.P_B"),
+                partition("PARASOLID/SKETCH.P_B"),
+                partition("PARASOLID/DESIGNREGIONS.P_B"),
+            ])
         };
-        let frame = ProfileFrame {
-            origin: [0.0, 0.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-            x_axis: [1.0, 0.0, 0.0],
-        };
-        let mut objects = profile_group(
-            100,
-            &frame,
-            1,
-            200,
-            &[Member2d::Line([0.0, 0.0, 0.01, 0.0])],
-        );
-        objects
-            .iter_mut()
-            .find(|object| object.id == 102)
-            .unwrap()
-            .form = list_class;
-        objects
-            .iter_mut()
-            .find(|object| object.id == 200)
-            .unwrap()
-            .form = member_class;
-        objects.push(Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        });
-        objects.push(Object {
-            id: 5000,
-            form: 4,
-            flags: 0,
-            body: navigator_body([1, 2, 3], &[101]),
-        });
-        objects.sort_by_key(|object| object.id);
-        let (cluster, map) = cluster_and_map(&objects);
-        document(&[
-            ("PSMcluster0", cluster),
-            ("PSMspacemap/0x00000000", map),
-            ("PSMclustertable", cluster_table(&[0])),
-            ("PSMtypetable", type_table(&SKETCH_CLASSES, &[])),
-            partition("PARASOLID/STREAM0.P_B"),
-            partition("PARASOLID/SKETCH.P_B"),
-            partition("PARASOLID/DESIGNREGIONS.P_B"),
-        ])
-    };
-    let covered = decode(profile_doc(7, 8));
+    let line = crate::test_support::Member2d::Line([0.0, 0.0, 0.01, 0.0]);
+    let covered = decode(profile_doc(7, 8, &[line]));
     assert_eq!(covered.ir().design.sketches.len(), 1);
     assert!(messages(&covered, code).is_empty());
 
-    let incomplete = decode(profile_doc(8, 8));
+    let incomplete = decode(profile_doc(8, 8, &[line]));
     assert!(incomplete.ir().design.sketches.is_empty());
     let incomplete_notes = messages(&incomplete, code);
     assert_eq!(incomplete_notes.len(), 1);
     assert!(incomplete_notes[0].contains("PARASOLID/SKETCH.P_B"));
     assert!(incomplete_notes[0].contains("PARASOLID/DESIGNREGIONS.P_B"));
     assert!(incomplete_notes[0].contains("planar region cache"));
+
+    let with_assumed_empty = decode(profile_doc(
+        7,
+        8,
+        &[line, crate::test_support::Member2d::AssumedEmpty],
+    ));
+    assert_eq!(with_assumed_empty.ir().design.sketches.len(), 1);
+    assert!(!messages(&with_assumed_empty, "sketch.empty-member-assumed").is_empty());
+    let empty_notes = messages(&with_assumed_empty, code);
+    assert_eq!(empty_notes.len(), 1);
+    assert!(empty_notes[0].contains("PARASOLID/SKETCH.P_B"));
+    assert!(empty_notes[0].contains("PARASOLID/DESIGNREGIONS.P_B"));
 }

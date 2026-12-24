@@ -1211,16 +1211,12 @@ pub(crate) fn project(
                 } else {
                     open_side::read(ir, cluster, types, &object, end, &profiles, &run)
                 };
-                let all_closed = combined.is_some()
-                    || (profiles.len() == sketches.len()
-                        && !profile_side_unread
-                        && matches!(&side, Ok((options, _)) if options.is_empty())
-                        && profiles.iter().all(|profile| {
-                            matches!(
-                                crate::sketches::profile_side_curves(cluster, types, *profile),
-                                Ok((_, false))
-                            )
-                        }));
+                let all_closed = profiles.len() == sketches.len()
+                    && !profile_side_unread
+                    && matches!(&side, Ok((options, _)) if options.is_empty())
+                    && profiles.iter().all(|profile| {
+                        crate::sketches::profile_is_closed_complete(cluster, types, *profile)
+                    });
                 if let FeatureOperation::Extrude(extrude) = &mut operation {
                     let target = &mut extrude.native_options;
                     open_side::state(side, object.id, !cut, target, losses);

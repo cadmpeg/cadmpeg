@@ -738,6 +738,31 @@ pub(crate) fn profile_side_curves(
     Ok((profile.curves, profile.unread > 0))
 }
 
+/// Whether profile `id` reads with no unread or assumed-empty members, holds
+/// at least one non-point curve, and has known endpoints on every curve.
+pub(crate) fn profile_is_closed_complete(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+) -> bool {
+    let Ok(profile) = read_profile(cluster, types, id) else {
+        return false;
+    };
+    if profile.unread > 0 || profile.assumed_empty > 0 {
+        return false;
+    }
+    let mut has_curve = false;
+    for (_, curve) in &profile.curves {
+        if !matches!(curve, PlanarCurve::Point(_)) {
+            has_curve = true;
+        }
+        if current_members::curve_ends(curve).is_err() {
+            return false;
+        }
+    }
+    has_curve
+}
+
 /// The member identifiers of a profile-2d object.
 fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
     let bytes = list.bytes;

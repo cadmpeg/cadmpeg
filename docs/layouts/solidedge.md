@@ -233,9 +233,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 12 | 1 | `kind` | `u8` | little | spec | \| 12 \| `u8` profile kind: `0` standalone sketch, `1` open or reference profile, `2` closed feature profile \| · value `0` |
+| 12 | 1 | `kind` | `u8` | little | spec | \| 12 \| `u8` profile kind: `0` sketch profile (standalone, profile-set, or shared by a feature), `1` open or reference profile, `2` closed feature profile \| · value `0` |
 | 13 | 1 | `kind_marker` | `u8` | little | spec | \| 13 \| `u8` `1` \| · value `1` |
-| 14 | 2 | `curve_count` | `u16` | little | spec | \| 14 \| `u16` stored curve count (`0` on empty or unattached profiles) \| |
+| 14 | 2 | `curve_count` | `u16` | little | spec | \| 14 \| `u16` stored curve count (`0` on empty, unattached, or `CLSID_JProfileSet` profiles) \| |
 | 26 | 24 | `origin` | `f64[3]` | little | spec | \| 26 \| three `f64`: origin in model space \| |
 | 50 | 24 | `normal` | `f64[3]` | little | spec | \| 50 \| three `f64`: vector `A`, the plane normal \| |
 | 74 | 24 | `x_axis` | `f64[3]` | little | spec | \| 74 \| three `f64`: vector `B`, the local x axis \| |

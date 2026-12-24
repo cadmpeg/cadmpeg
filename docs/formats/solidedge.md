@@ -608,9 +608,9 @@ A `CLSID_JProfile` object stores the sketch frame:
 
 | Offset | Field |
 | ---: | --- |
-| 12 | `u8` profile kind: `0` standalone sketch, `1` open or reference profile, `2` closed feature profile |
+| 12 | `u8` profile kind: `0` sketch profile (standalone, profile-set, or shared by a feature), `1` open or reference profile, `2` closed feature profile |
 | 13 | `u8` `1` |
-| 14 | `u16` stored curve count (`0` on empty or unattached profiles) |
+| 14 | `u16` stored curve count (`0` on empty, unattached, or `CLSID_JProfileSet` profiles) |
 | 26 | three `f64`: origin in model space |
 | 50 | three `f64`: vector `A`, the plane normal |
 | 74 | three `f64`: vector `B`, the local x axis |
@@ -1227,9 +1227,11 @@ or `2` gets `feature.open-profile-side-unread`, with the reason. A closed
 profile states no open-profile side and gets no loss for that side.
 
 For a feature with several profiles, a null profile-side reference applies no
-profile side when all profiles read completely and form closed loops; no loss
-is charged. When any profile is open or incomplete, a null profile-side
-reference is read as no profile-side selection with
+profile side when all profiles read completely without assumed-empty members,
+hold at least one non-point curve, have known curve endpoints, and form closed
+loops; no loss is charged. When any profile is open, empty, incomplete, has an
+assumed-empty member, or contains a curve without known endpoints, a null
+profile-side reference is read as no profile-side selection with
 `feature.profile-side-assumed`. A nonzero reference must name a readable
 `Double Value Object`. If it does not read, the decoder keeps the profiles and
 extent, marks the feature members unstated and charges `feature.extent-unread`.
@@ -2705,17 +2707,21 @@ Other `.P_B` and `.X_B` streams of the storage are kernel streams of another
 role:
 
 - `SKETCH.P_B` is a wire or general-body cache of the document's sketch curves
-  with no faces or surfaces. When the document emits at least one sketch and
-  charges neither `sketch.unread` nor `feature.unlisted`, the decoder omits
-  `SKETCH.P_B` from `partition.other-unread`. Otherwise it reports
-  `SKETCH.P_B` as an unread sketch-curve cache.
+  with no faces or surfaces. The decoder does not parse this partition to
+  compare curves at each decode; it uses the sketch-completeness losses as the
+  coverage test. When the document emits at least one sketch and charges none
+  of `sketch.unread`, `sketch.empty-member-assumed`, or `feature.unlisted`, the
+  decoder omits `SKETCH.P_B` from `partition.other-unread`. Otherwise it
+  reports `SKETCH.P_B` as an unread sketch-curve cache.
 - `DESIGNREGIONS.P_B` carries `Type96` sheet bodies marked with
   `SolidEdge/NONLOCATABLEENTITY_ATTR` that cache planar regions derived from
-  sketches and primary body faces. When the document emits at least one sketch
-  and charges none of `sketch.unread`, `feature.pattern-unread`,
-  `feature.unlisted`, or `feature.extent-unread`, the decoder omits
-  `DESIGNREGIONS.P_B` from `partition.other-unread`. Otherwise it reports
-  `DESIGNREGIONS.P_B` as an unread planar region cache.
+  sketches and primary body faces. The decoder uses the same loss-based test
+  rather than parsing this partition at each decode. When the document emits at
+  least one sketch and charges none of `sketch.unread`,
+  `sketch.empty-member-assumed`, `feature.pattern-unread`, `feature.unlisted`,
+  or `feature.extent-unread`, the decoder omits `DESIGNREGIONS.P_B` from
+  `partition.other-unread`. Otherwise it reports `DESIGNREGIONS.P_B` as an
+  unread planar region cache.
 - `STREAM<n>S<m>.P_B` holds a `Type93` simplified body state,
   `STREAM<n>FLAT<m>.P_B` holds a `Type87` flat-pattern body state,
   `REFERENCE.P_B` holds a `Type96` reference body, and `SVSKETCH.P_B` holds a

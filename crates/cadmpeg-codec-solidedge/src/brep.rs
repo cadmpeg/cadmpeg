@@ -829,8 +829,8 @@ pub(crate) fn project(
         if name.is_some() {
             losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
                 "the PartsLiteData body name of the body of node {} is read as the body name; \
-                 CLSID_JMPartOwner stores no name for this body, and whether the PartsLiteData \
-                 body name differs from a renamed display name is unconfirmed",
+                 whether the PartsLiteData body name differs from a renamed display name is \
+                 unconfirmed",
                 body.index()
             )));
         }

@@ -449,7 +449,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Does a null profile-side slot on an open or incomplete multi-profile run select no profile side?
 
-**Known.** The side and extent operands remain present when the profile-side slot is null. When every profile of a multi-profile run reads completely and forms closed loops, the profile side does not affect the feature geometry (§6.2), and the decoder omits `feature.profile-side-assumed`. For an open or incomplete multi-profile run with a null profile-side slot, the decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+**Known.** The side and extent operands remain present when the profile-side slot is null. When every profile of a multi-profile run reads completely without assumed-empty members, holds at least one non-point curve, has known curve endpoints, and forms closed loops, the profile side does not affect the feature geometry (§6.2), and the decoder omits `feature.profile-side-assumed`. For an open, empty, or incomplete multi-profile run, or one with an assumed-empty member or a curve without known endpoints, a null profile-side slot is assumed to select no profile side and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
 
 **Need.** Save a base protrusion with two open profiles and a null profile-side slot, and one copy with only the profile-side selection changed. Compare the profile-side reference and exported geometry.
 
