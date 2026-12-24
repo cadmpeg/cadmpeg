@@ -6043,6 +6043,20 @@ pub(crate) mod shifted_extrude_offset_profile_extent_lane {
     pub(crate) const SECOND_SIDE_EXTENT: usize = 130;
 }
 
+/// Byte offsets for the `shifted_extrude_five_slot_extent_lane` record.
+///
+/// Spec §3.1. Record length 144 B.
+///
+/// ```text
+/// Offsets are relative to the shifted Extrude primary indexed header. The lane follows seven nullable reference slots of which five are present, and ends before the remaining scope envelope.
+/// ```
+pub(crate) mod shifted_extrude_five_slot_extent_lane {
+    /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const FIRST_SIDE_EXTENT: usize = 126;
+    /// Offset of `second_side_extent` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SECOND_SIDE_EXTENT: usize = 140;
+}
+
 /// Byte offsets for the `shifted_extrude_offset_283_two_sided_tail` record.
 ///
 /// Spec §3.1. Record length 204 B.

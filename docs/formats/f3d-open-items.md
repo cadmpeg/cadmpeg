@@ -640,7 +640,9 @@ stores no measurement word? Which reading applies when the indexed parameter
 and the fixed lane store the same distance?
 
 **Known.** `f3d.md` §3.1 "In the current reference-aware layout, a one-sided
-direction" gives the measurement word of the current reference-aware layout.
+direction" gives the measurement word of the current reference-aware layout, and
+"A symmetric distance form of the shifted and compact legacy Extrude layouts"
+gives that of the legacy layouts.
 A symmetric `Extrude` without indexed parameters can store lane zero as `1.2`
 cm while its operation history holds planes `12` mm on each side of its Sketch
 plane, for example at `x = 138.5` mm and `x = 162.5` mm for a Sketch in the
@@ -4161,6 +4163,18 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
 
+### DR-4683. Target option and second extent word of a legacy Extrude
+
+**Question.** What does a nonzero target option of a through-next or through-all side encode in the shifted and compact legacy `Extrude` layouts? What does a nonzero word 13 bytes after the first-side extent of a one-sided form encode, and a word greater than `1` there in a symmetric distance form?
+
+**Known.** `f3d.md` §3.1 "A symmetric distance form of the shifted and compact legacy Extrude layouts" gives the places of both fields and their stated values. In the current reference-aware layout the word 13 bytes after the first-side extent is the second-side extent, and a one-sided form stores `0` in it.
+
+**Need.** One-sided legacy `Extrude` scopes that store a nonzero value in each field, with their evaluated extents.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the travel direction and the first-side extent, and keeps the value of the field in the native scope record and as a native option of the feature, with `feature.extrude-side-control-assumed`. It charges a target option other than `0` and `1` of a distance side in the same way where the distance tail does not read. Where the second-side extent lane is at offset 130 or 140, a word greater than `255` at offset 129 or 139 leaves the prologue unread, with `feature.extrude-prologue-unparsed`.
+
 ### DR-4208A. Shape target at scope-reference ordinal 4
 
 **Question.** Does an `Extrude` to a body store a scope-reference ordinal before its first-side value `2`, and can that ordinal be `4`?
@@ -5076,7 +5090,7 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 **Question.** What does a nonzero opaque distance word encode? What does a nonzero word at the end of the distance tail of a typed one-sided or two-sided distance form encode? Does a thin-wall block with thin flag `1` keep its place behind the word in a scope with eleven-byte references?
 
-**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. The word occurs in one-sided distance forms, and in typed symmetric distance forms whose tail holds a measurement. A typed two-sided distance form with face-extend option `2` stores `2` in this field and `2` in the place of its measurement word. The same form with face-extend option `0` stores `0` in both. A typed one-sided distance form stores `0` or `2` in the place of its measurement word, also with target option `0`. In every typed form, the word is nonzero only when the word that ends the distance tail is nonzero. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
+**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. The reading of the legacy shifted layouts takes the word with every start. The word occurs in one-sided distance forms, and in symmetric distance forms whose tail holds a measurement. A typed two-sided distance form with face-extend option `2` stores `2` in this field and `2` in the place of its measurement word. The same form with face-extend option `0` stores `0` in both. A typed one-sided distance form stores `0` or `2` in the place of its measurement word, also with target option `0`. In every typed form, the word is nonzero only when the word that ends the distance tail is nonzero. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
 
 **Need.** Paired saves that vary this word and identify the Extrude setting or record that supplies it. A typed two-sided save for each face-extend option. A thin Extrude with this word in a scope with eleven-byte references.
 

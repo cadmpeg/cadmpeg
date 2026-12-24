@@ -76,6 +76,23 @@ pub(super) fn reference_slots_end(
     Some(cursor)
 }
 
+/// Walk the seven nullable reference slots at `at`, each of which is absent or
+/// names one of `members`. Returns the offset that follows the last slot.
+pub(super) fn member_slots_end(bytes: &[u8], at: usize, members: &[u32]) -> Option<usize> {
+    let mut cursor = at;
+    for _ in 0..7 {
+        if flag_byte_at(bytes, cursor)? {
+            if !members.contains(&marked_record_reference(bytes, cursor)?) {
+                return None;
+            }
+            cursor = cursor.checked_add(11)?;
+        } else {
+            cursor = cursor.checked_add(1)?;
+        }
+    }
+    Some(cursor)
+}
+
 /// The operation fields of one prologue. Each field has a fixed distance from
 /// the operation word.
 #[derive(Clone, Copy)]
@@ -150,6 +167,7 @@ impl Fields {
             side_extent_discriminator_offsets: side_extent_discriminator_offsets
                 .map(u64_from_index),
             extent: Some(extent),
+            distance_tail: None,
             direction_face_extend_offsets: self.direction_face_extend_offsets(),
             direction_reversed: self.direction_reversed,
             direction_reversed_offset: self.offset(operation_fields::DIRECTION_REVERSED),

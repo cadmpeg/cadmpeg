@@ -89,7 +89,7 @@ fn stated((first, second_prefix, second): Fields) -> DesignExtrudeSideControls {
         first,
         second_prefix,
         second,
-        shape_target: None,
+        ..DesignExtrudeSideControls::default()
     }
 }
 
