@@ -11,11 +11,12 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::names::{NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::{
     OrderedSelection, PickContext, PickTarget, Picked, Picks, StepRef,
 };
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
 use super::assembly::{
     assembled_extent, assert_extent, assert_valid, count_loss, decode_with, named,
@@ -594,5 +595,103 @@ fn every_specimen_mate_states_the_fields_of_its_class() {
             0,
             "{name}"
         );
+    }
+}
+
+/// The feature that a face pick names is a feature of the part that the
+/// occurrence of the pick places, under the identity that the merge gave it.
+#[test]
+fn a_face_pick_names_a_feature_of_the_part_that_its_occurrence_places() {
+    for (bytes, name, faces) in [
+        (M01A, "M01a", 2),
+        (M02B, "M02b", 4),
+        (M03A, "M03a", 2),
+        (M03B, "M03b", 2),
+        (M04A, "M04a", 2),
+        (M04B, "M04b", 2),
+        (M05A, "M05a", 2),
+    ] {
+        let result = decode_with(bytes, &Files::corpus());
+        let ir = result.ir();
+        let mut found = 0;
+        for connector in joints(&result).iter().flat_map(|joint| &joint.connectors) {
+            let picked = pick(connector);
+            let PickTarget::Entity(TopoName::Generated { feature, .. }) = &picked.target else {
+                panic!("{name}: a generated face, found {:?}", picked.target);
+            };
+            assert!(
+                ir.design.features.iter().any(|row| row.id == *feature),
+                "{name}: {} is no feature of the design",
+                feature.as_str()
+            );
+            let Some(PickContext::Occurrence(path)) = &picked.context else {
+                panic!("{name}: a pick in an occurrence");
+            };
+            let StepRef::Occurrence(id) = &path.0[0].occurrence else {
+                panic!("{name}: an occurrence of the document");
+            };
+            let placed = ir
+                .model
+                .occurrences
+                .iter()
+                .find(|occurrence| occurrence.id == *id)
+                .expect("the occurrence of the pick");
+            let (_, key) = placed.prototype.as_str().split_once('#').unwrap();
+            assert!(
+                feature.as_str().starts_with(&format!("alibre:{key}@")),
+                "{name}: {} is no feature of {key}",
+                feature.as_str()
+            );
+            found += 1;
+        }
+        assert_eq!(found, faces, "{name}");
+    }
+}
+
+/// The axes of `M02a` have one sense and those of `M02b` opposite senses, in
+/// parts that no placement turns, and both mates state the same logicals. So
+/// no logical of a concentric mate states the sense of its axes.
+#[test]
+fn the_logicals_of_a_concentric_mate_do_not_state_the_sense_of_its_axes() {
+    let datums = decode_with(M02A, &Files::corpus());
+    let faces = decode_with(M02B, &Files::corpus());
+    let [axes] = joints(&datums)[..] else {
+        panic!("one joint");
+    };
+    let senses = axes
+        .connectors
+        .iter()
+        .map(|connector| match connector {
+            JointConnector::Axis(axis) => axis.resolved.as_ref().unwrap().direction.as_raw().z,
+            other => panic!("an axis connector, found {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(senses, [1.0, 1.0]);
+    // The pin and the hole are the only cylinders of the two parts.
+    let mut senses = faces
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .filter_map(|surface| match surface.geometry.solved() {
+            Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+                Some(cylinder.frame().axis().as_raw().z)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    senses.sort_by(f64::total_cmp);
+    assert_eq!(senses, [-1.0, 1.0]);
+    for result in [&datums, &faces] {
+        for occurrence in &result.ir().model.occurrences {
+            let rows = occurrence.transform.unwrap().affine_rows();
+            assert_eq!(rows[2][..3], [0.0, 0.0, 1.0]);
+        }
+        let concentric = joints(result)
+            .into_iter()
+            .find(|joint| joint.kind == JointKind::Concentric)
+            .expect("a concentric joint");
+        assert_eq!(retained_logicals(concentric), "TTTFT");
+        assert_eq!(concentric.alignment, None);
     }
 }

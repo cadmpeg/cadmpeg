@@ -54,7 +54,7 @@ use crate::autograph::FaceRecord;
 use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
-use crate::merge::merge_component;
+use crate::merge::{merge_component, scoped_datums};
 use crate::part21;
 
 /// Deepest nesting of subassemblies that one expansion reads. A subassembly
@@ -755,7 +755,10 @@ fn component(
                 }
             }
             build.nested.insert(merged.definition.clone(), nested);
-            build.datums.insert(merged.definition.clone(), datums);
+            build.datums.insert(
+                merged.definition.clone(),
+                scoped_datums(ctx, &scope, datums)?,
+            );
             build.split.insert(merged.definition.clone(), split);
             merged.definition
         }
