@@ -23,7 +23,7 @@ use crate::records::feature::joint_motion::{
     DesignJointActivation, DesignJointFreedomWord, DesignJointInstance, DesignJointLimitLanes,
     DesignJointMotion, DesignJointRest,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::identity::Located;
 use cadmpeg_core::container::ContainerRole;
@@ -145,8 +145,6 @@ pub(crate) struct SkippedMotion {
 struct AsBuiltJoints<'a> {
     types: HashMap<u64, (&'a str, u32)>,
     joints: HashSet<u32>,
-    /// The record indices of the stream's `AsBuilt` scopes.
-    scopes: HashSet<u32>,
     /// The scope of each joint record that an `Assemble` scope states at
     /// another index than the one before it.
     separate: HashMap<u32, u32>,
@@ -191,14 +189,6 @@ pub(crate) fn decode_joint_motions(
         let as_built = AsBuiltJoints {
             types: super::meta::stream_types_by_entity(types, &entry.name),
             joints,
-            scopes: scopes
-                .iter()
-                .filter(|scope| {
-                    crate::ids::native_stream(&scope.id) == Some(stream.as_str())
-                        && scope.kind() == DesignFeatureKind::AsBuilt
-                })
-                .map(|scope| scope.record_index)
-                .collect(),
             separate: scopes
                 .iter()
                 .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
@@ -429,8 +419,7 @@ fn decode_stream(
         if searched && entries.is_empty() {
             continue;
         }
-        let as_built_joint = as_built_motion_joint(bytes, &motion, &entries, as_built);
-        let joint = as_built_joint.or_else(|| {
+        let joint = as_built_motion_joint(bytes, &motion, &entries, as_built).or_else(|| {
             match source {
                 EntrySource::Grammar { joint, .. } => joint,
                 EntrySource::Search => {
@@ -439,10 +428,11 @@ fn decode_stream(
             }
             .filter(|joint| !as_built.joints.contains(joint))
         });
-        // The state of the record belongs to the joint of an `Assemble` scope.
+        // The state of the record belongs to the joint of an `Assemble` or
+        // `As-built` scope.
         let activation = match source {
-            EntrySource::Grammar { activation, .. } if as_built_joint.is_none() => activation,
-            _ => None,
+            EntrySource::Grammar { activation, .. } => activation,
+            EntrySource::Search => None,
         }
         .filter(|_| {
             joint
@@ -450,9 +440,7 @@ fn decode_stream(
                     let separate = as_built.separate.get(&joint).copied();
                     separate.or_else(|| joint.checked_add(1))
                 })
-                .is_some_and(|scope| {
-                    assemble_scopes.get(&scope) == Some(&true) && !as_built.scopes.contains(&scope)
-                })
+                .is_some_and(|scope| assemble_scopes.get(&scope) == Some(&true))
         });
         let Some(joint_index) = joint else {
             // A partner record repeats the entries and names a scope.

@@ -1162,14 +1162,12 @@ pub(crate) fn project_assembly_joints_with_paths(
                 let members =
                     rigid_group_member_joints(scope, stream, &occurrences, scopes, inserts, paths);
                 let activation = assemble_joint_activation(scope, motion);
-                if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
-                    || compact_placement_as_built_scope(scope)
+                // A feature that its scope or its configuration states as
+                // suppressed is not assumed active.
+                if activation.is_none()
+                    && scope.stated_suppression().or(scope.configured_suppression) != Some(true)
                 {
-                    // A feature that its scope or its configuration states as
-                    // suppressed is not assumed active.
-                    if scope.stated_suppression().or(scope.configured_suppression) != Some(true) {
-                        assumed_active += usize::from(activation.is_none()) + members.joints.len();
-                    }
+                    assumed_active += 1 + members.joints.len();
                 }
                 if activation.is_some_and(|activation| {
                     activation.suppressed.value
@@ -1329,14 +1327,15 @@ fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)
         .flatten()
 }
 
-/// The activation bytes of the motion record of an `Assemble` scope's joint.
+/// The activation bytes of the motion record of the joint, or of the rigid
+/// group, of an `Assemble` or `As-built` scope.
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
     motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
 ) -> Option<crate::records::feature::joint_motion::DesignJointActivation> {
-    motion
-        .and_then(|motion| motion.activation)
-        .filter(|_| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble)
+    motion.and_then(|motion| motion.activation).filter(|_| {
+        super::design_feature_family(&scope.kind()) == Some(super::DesignFeatureFamily::Assemble)
+    })
 }
 
 /// The decoded motion of an `Assemble` scope's joint: the one motion of
@@ -2984,13 +2983,15 @@ mod tests {
         assert_eq!(super::rigid_as_built_kind(&assemble, Some(6)), None);
         let projection = super::project_assembly_joints(&null_group, &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
-        let [loss] = projection.losses.as_slice() else {
-            panic!("one member loss")
+        let [loss, activation] = projection.losses.as_slice() else {
+            panic!("one member loss and one activation loss")
         };
         assert_eq!(
             loss.code,
             crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()
         );
+        let unstated = crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind();
+        assert_eq!(activation.code, unstated);
         assert_eq!(loss.message, "2 rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair.");
         let occurrences = instances(&table.references[..1]);
         let bindings = super::super::components::paths::LocalOccurrencePaths::new(
@@ -3029,7 +3030,7 @@ mod tests {
         let projection =
             super::project_assembly_joints_with_paths(&null_group, &[], &inserts, &[], &bindings);
         assert_eq!(projection.joints.len(), 3);
-        assert!(projection.losses.is_empty());
+        assert!(matches!(projection.losses.as_slice(), [loss] if loss.code == unstated));
         for (ordinal, joint) in projection.joints.iter().enumerate() {
             assert_eq!(
                 joint.sense,
@@ -3084,7 +3085,7 @@ mod tests {
         ).unwrap();
         let projection = super::project_assembly_joints(&null_group, &[local], &inserts, &[]);
         assert_eq!(projection.joints.len(), 3);
-        assert!(projection.losses.is_empty());
+        assert!(matches!(projection.losses.as_slice(), [loss] if loss.code == unstated));
 
         // The class tag alone admits no external path and no untyped arity.
         assert!(path(11, false).is_err());

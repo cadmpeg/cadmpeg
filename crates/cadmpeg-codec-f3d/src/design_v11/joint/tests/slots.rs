@@ -377,6 +377,70 @@ fn a_locked_joint_and_a_joint_without_its_light_bulb_state_it_and_charge_it() {
     }
 }
 
+#[test]
+fn an_as_built_joint_and_a_rigid_group_state_the_state_of_their_motion_record() {
+    let flag = |value| Located { value, offset: 0 };
+    for (group, locked, light_bulb) in [
+        (false, None, true),
+        (false, Some(true), true),
+        (false, None, false),
+        (true, None, true),
+        (true, None, false),
+    ] {
+        let unlimited = locked.map(|_| lanes((0, 0), 0.0, 0.0, None));
+        let codes: &[u32] = if locked.is_some() { &[2] } else { &[] };
+        let mut motion = motion(SCOPE, codes, unlimited);
+        motion.activation = Some(DesignJointActivation {
+            locked: locked.map(flag),
+            suppressed: flag(false),
+            light_bulb: flag(light_bulb),
+        });
+        let pair = joint(
+            "state",
+            SCOPE,
+            fixed(),
+            [connector(on("a"), STORED), connector(on("b"), STORED)],
+        );
+        let mut features = [unresolved("state", &pair)];
+        let losses = restate(
+            &mut features,
+            &[pair],
+            &[(
+                SCOPE,
+                Source {
+                    as_built: !group,
+                    group,
+                    motion: Some(&motion),
+                    ..Source::default()
+                },
+            )],
+        );
+        let options = if group {
+            &rigid_group(&features[0]).native_options
+        } else {
+            &the_joint(&features[0]).native_options
+        };
+        let option = |name| options.get(&codec_name(name).unwrap());
+        let literal = |value| NativeOption::Bool(Dimension::Literal(value));
+        assert_eq!(
+            option("joint_locked"),
+            locked.map(literal).as_ref(),
+            "{group}"
+        );
+        assert_eq!(
+            option("joint_light_bulb"),
+            (!light_bulb).then(|| literal(false)).as_ref(),
+            "{group}"
+        );
+        let charged = if locked.is_some() || !light_bulb {
+            vec![F3dLossCode::AssemblyJointStateNative.kind()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(crate::test_support::loss_codes(&losses), charged);
+    }
+}
+
 /// The maximum in the entry of the rotation and that of its lane differ; the
 /// range is that of the lane.
 #[test]

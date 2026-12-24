@@ -818,7 +818,7 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
 }
 
 /// The state of a registered motion record goes to the joint of an `Assemble`
-/// scope. A rigid joint has a state and no freedom.
+/// or `As-built` scope. A rigid joint has a state and no freedom.
 #[test]
 fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     let mut bytes = Vec::new();
@@ -838,25 +838,20 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     bytes.extend_from_slice(&[0; 58]);
     header(&mut bytes, *b"350", 21);
 
-    let as_built = AsBuiltJoints {
+    let mut as_built = AsBuiltJoints {
         types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
         ..AsBuiltJoints::default()
     };
     let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
-    let read = |scopes: HashMap<u32, bool>| {
-        let [motion]: [_; 1] = super::decode_stream(
-            &bytes,
-            "Design/BulkStream.dat",
-            &records,
-            &scopes,
-            &as_built,
-        )
-        .motions
-        .try_into()
-        .unwrap();
+    let read = |as_built: &AsBuiltJoints<'_>, scopes: HashMap<u32, bool>| {
+        let [motion]: [_; 1] =
+            super::decode_stream(&bytes, "Design/BulkStream.dat", &records, &scopes, as_built)
+                .motions
+                .try_into()
+                .unwrap();
         motion
     };
-    let motion = read(HashMap::from([(11, true)]));
+    let motion = read(&as_built, HashMap::from([(11, true)]));
     assert_eq!(motion.joint_record_index, 10);
     assert!(motion.freedoms.is_empty());
     assert!(motion.limits.is_none());
@@ -870,7 +865,12 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
         (state.light_bulb.value, state.light_bulb.offset),
         (false, state_at + 5)
     );
-    assert!(read(HashMap::from([(11, false)])).activation.is_none());
+    assert!(read(&as_built, HashMap::from([(11, false)]))
+        .activation
+        .is_none());
+    // The joint of a compact `As-built` scope.
+    as_built.joints.insert(10);
+    assert_eq!(read(&as_built, HashMap::from([(11, true)])), motion);
 }
 
 /// A locked entry is read only in a registered motion record.

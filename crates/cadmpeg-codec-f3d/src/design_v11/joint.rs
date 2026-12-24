@@ -78,10 +78,10 @@ pub(super) struct Source<'a> {
 }
 
 impl Source<'_> {
-    /// Whether the joint is locked, and whether its light bulb is off.
+    /// Whether the joint is locked, and whether the light bulb of the joint or
+    /// of the rigid group is off.
     fn locked_and_unlit(&self) -> (bool, bool) {
         self.motion
-            .filter(|_| !self.as_built && !self.group)
             .and_then(|motion| motion.activation)
             .map_or((false, false), |state| {
                 (
@@ -89,6 +89,17 @@ impl Source<'_> {
                     !state.light_bulb.value,
                 )
             })
+    }
+}
+
+/// State a lock, and a light bulb that is off, as native options.
+fn insert_state(source: &Source<'_>, native_options: &mut NativeOptions) {
+    let (locked, unlit) = source.locked_and_unlit();
+    if locked {
+        insert_bool(native_options, "joint_locked", true);
+    }
+    if unlit {
+        insert_bool(native_options, "joint_light_bulb", false);
     }
 }
 
@@ -542,9 +553,7 @@ pub(super) fn project(
         if source.motion.is_some_and(is_driven) {
             driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
-        if matches!(operation, FeatureOperation::Joint(_))
-            && source.locked_and_unlit() != (false, false)
-        {
+        if source.locked_and_unlit() != (false, false) {
             native_states.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if rigid && source.ambiguous {
@@ -651,9 +660,9 @@ pub(super) fn project(
     }
 }
 
-/// Give each `Assemble` feature of `stored` the suppression its joint's
-/// motion record stores, where its scope tail or the active configuration
-/// states none.
+/// Give each `Assemble` or `As-built` feature of `stored` the suppression its
+/// joint's motion record stores, where its scope tail or the active
+/// configuration states none.
 pub(super) fn motion_suppression(
     stored: &mut [crate::design::features::Feature<'_>],
     motions: &[crate::records::feature::joint_motion::DesignJointMotion],
@@ -954,13 +963,7 @@ impl<'a> Site<'_, 'a> {
         if source.as_built {
             insert_text(&mut native_options, "joint_mode", "As-built".to_owned());
         }
-        let (locked, unlit) = source.locked_and_unlit();
-        if locked {
-            insert_bool(&mut native_options, "joint_locked", true);
-        }
-        if unlit {
-            insert_bool(&mut native_options, "joint_light_bulb", false);
-        }
+        insert_state(&source, &mut native_options);
         let connector = |index: usize| {
             let connector = &joint.connectors[index];
             let frame = match unturn {
@@ -1113,7 +1116,9 @@ impl<'a> Site<'_, 'a> {
         let connectors = self.placed(joint);
         let mut members = BTreeSet::new();
         let mut native_options = NativeOptions::new();
-        let additional = self.inputs.source(joint).additional_members;
+        let source = self.inputs.source(joint);
+        insert_state(&source, &mut native_options);
+        let additional = source.additional_members;
         let mut seen = BTreeSet::new();
         for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
             let ordinal = if index < 2 || additional.is_empty() {
