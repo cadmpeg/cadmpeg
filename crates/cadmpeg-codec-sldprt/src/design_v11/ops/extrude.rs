@@ -1152,6 +1152,13 @@ impl Reader<'_> {
                 return Some(Limit::ToPlane(coincident(reference)));
             }
             Termination::Body { list, .. } => {
+                if *condition == FaceCondition::ToFace {
+                    // The end spec keeps a depth that the end does not use.
+                    let depth = DEPTHS[side].into_iter().find_map(|name| {
+                        self.kept(name, &LENGTH, Length::new, NativeOption::Length)
+                    });
+                    native_options.extend(depth);
+                }
                 let body = self.entity(&WalkedEntity::Body(Some(list.clone())));
                 match named(std::iter::once(body)) {
                     Some(picks) => self.selection(picks),

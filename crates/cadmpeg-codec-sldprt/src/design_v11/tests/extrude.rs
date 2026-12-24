@@ -273,6 +273,24 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
     }
 }
 
+/// The end spec of an end at a body can hold a depth dimension, which the end
+/// does not use: a native option keeps it.
+#[test]
+fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
+    let body = Termination::Body {
+        condition: FaceCondition::ToFace,
+        list: vec![74, 8, 7, 0, 1],
+    };
+    let boss = ended(&[("D1", "10")], Some(body));
+    let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
+        panic!("the extrude ends at geometry");
+    };
+    let depth = Dimension::Parameter(boss.dimensions["D1"].clone());
+    let options = boss.extrude.native_options.values().collect::<Vec<_>>();
+    assert_eq!(options, [&NativeOption::Length(depth)]);
+    assert!(!boss.unread("a dimension that no operand holds"));
+}
+
 #[test]
 fn an_extrude_picks_the_sketch_beside_it() {
     let boss = ended(&[("D1", "10")], None);
