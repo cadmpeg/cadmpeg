@@ -2923,6 +2923,13 @@ fn extend_related_design_records(
     swept.vertex_operands?;
     design.design_edge_treatment_vertex_operands = vertex_operands;
     let face_history_losses = swept.face_losses?;
+    crate::history::datum_faces::bind_datum_face_history(
+        &mut face_operands,
+        &design.design_parameter_scopes,
+        timelines,
+        &prereqs.construction_recipes,
+        &design.asm_histories,
+    )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses.losses);
