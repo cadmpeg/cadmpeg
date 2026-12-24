@@ -234,7 +234,7 @@ const AUTHORED: [u32; 2] = [SOURCE_RECORD, EXTRUDE_RECORD];
 
 #[test]
 fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
-    for ends in [(7.0, 0.0), (9.0, 2.0), (5.0, -2.0)] {
+    for ends in [(7.0, 0.0), (9.0, -2.0), (5.0, 2.0)] {
         let mut operand = operand();
         let faces = run(&mut operand, ends, AUTHORED);
         let [(scope, face)] = faces.as_slice() else {
@@ -247,6 +247,18 @@ fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
         assert_eq!(face.target.keys[0].as_str(), TARGET);
         assert!(!face.by_own_name);
         assert_eq!(operand.resolved_active_face, None);
+    }
+}
+
+/// The outward normal of the face is -Z, and its plane lies at 7.
+#[test]
+fn a_cap_at_the_offset_against_the_outward_normal_does_not_confirm_the_face() {
+    for ends in [(9.0, 2.0), (5.0, -2.0)] {
+        let faces = run(&mut operand(), ends, AUTHORED);
+        let [(_, face)] = faces.as_slice() else {
+            panic!("one limit face: {faces:?}");
+        };
+        assert_eq!((face.face.slot, face.by_own_name), (100, true), "{ends:?}");
     }
 }
 
