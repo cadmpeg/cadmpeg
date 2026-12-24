@@ -14,9 +14,40 @@ use crate::test_support::test_archive::archive;
 
 const POINT_TOLERANCE: f64 = 1.0e-12;
 
+/// What a helper is aligned to.
+#[derive(Clone, Copy)]
+enum Aligned {
+    Pole,
+    Knot,
+}
+
 /// A sketch with the spline of `poles` and `knots`, each knot a value and a
 /// multiplicity, and a point aligned to each of the knots `aligned`.
 fn spline(periodic: bool, poles: &[[f64; 2]], knots: &[(f64, usize)], aligned: &[usize]) -> CadIr {
+    aligned_spline(periodic, poles, knots, Aligned::Knot, aligned)
+}
+
+/// The same with a helper aligned to each of the poles or knots `aligned`: a
+/// circle for a pole, and a point for a knot.
+fn aligned_spline(
+    periodic: bool,
+    poles: &[[f64; 2]],
+    knots: &[(f64, usize)],
+    to: Aligned,
+    aligned: &[usize],
+) -> CadIr {
+    let (helper, kind, position) = match to {
+        Aligned::Pole => (
+            r#"<Geometry type="Part::GeomCircle"><Circle CenterX="0" CenterY="0" Radius="1"/><Construction value="1"/></Geometry>"#,
+            9,
+            3,
+        ),
+        Aligned::Knot => (
+            r#"<Geometry type="Part::GeomPoint"><GeomPoint X="0" Y="0" Z="0"/><Construction value="1"/></Geometry>"#,
+            10,
+            1,
+        ),
+    };
     let mut lanes = String::new();
     for [x, y] in poles {
         write!(lanes, r#"<Pole X="{x}" Y="{y}" Z="0" Weight="1"/>"#).unwrap();
@@ -26,13 +57,11 @@ fn spline(periodic: bool, poles: &[[f64; 2]], knots: &[(f64, usize)], aligned: &
     }
     let mut points = String::new();
     let mut constraints = String::new();
-    for (entity, knot) in aligned.iter().enumerate() {
-        points.push_str(
-            r#"<Geometry type="Part::GeomPoint"><GeomPoint X="0" Y="0" Z="0"/><Construction value="1"/></Geometry>"#,
-        );
+    for (entity, index) in aligned.iter().enumerate() {
+        points.push_str(helper);
         write!(
             constraints,
-            r#"<Constrain Name="" Type="15" InternalAlignmentType="10" InternalAlignmentIndex="{knot}" First="{}" FirstPos="1" Second="0" SecondPos="0"/>"#,
+            r#"<Constrain Name="" Type="15" InternalAlignmentType="{kind}" InternalAlignmentIndex="{index}" First="{}" FirstPos="{position}" Second="0" SecondPos="0"/>"#,
             entity + 1
         )
         .unwrap();
@@ -133,6 +162,38 @@ fn a_knot_alignment_past_the_stored_knots_stays_native() {
         );
         assert!(knot_values(&ir).is_empty());
         assert_eq!(native_alignments(&ir), 1);
+    }
+}
+
+/// The pole indices that the helpers of `ir` name, in the order of their
+/// entities.
+fn pole_indices(ir: &CadIr) -> Vec<u32> {
+    ir.design
+        .sketch_entities
+        .iter()
+        .flat_map(|entity| &entity.roles)
+        .filter_map(|role| match role.role {
+            DefiningRole::Pole(index) => Some(index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The neutral curve of a periodic spline repeats its first poles at the end.
+/// No helper names those.
+#[test]
+fn a_pole_alignment_past_the_stored_poles_stays_native() {
+    let poles = [[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]];
+    let single: &[(f64, usize)] = &[(0.0, 1), (1.0, 1), (2.0, 1), (3.0, 1), (4.0, 1)];
+    let double: &[(f64, usize)] = &[(0.0, 2), (1.0, 1), (2.0, 1), (3.0, 2)];
+    let open: &[(f64, usize)] = &[(0.0, 3), (1.0, 1), (2.0, 3)];
+    for (periodic, knots) in [(false, open), (true, single), (true, double)] {
+        let stored = aligned_spline(periodic, &poles, knots, Aligned::Pole, &[0, 3]);
+        assert_eq!(pole_indices(&stored), [0, 3], "{knots:?}");
+        assert_eq!(native_alignments(&stored), 0, "{knots:?}");
+        let past = aligned_spline(periodic, &poles, knots, Aligned::Pole, &[4]);
+        assert!(pole_indices(&past).is_empty(), "{knots:?}");
+        assert_eq!(native_alignments(&past), 1, "{knots:?}");
     }
 }
 

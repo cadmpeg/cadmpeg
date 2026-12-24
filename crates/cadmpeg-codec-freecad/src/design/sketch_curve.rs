@@ -302,14 +302,24 @@ impl ReadGeometry {
     }
 
     /// The index `stored` of a pole, where the element is no spline or a
-    /// spline with such a pole.
+    /// spline that stores such a pole.
+    ///
+    /// The neutral curve repeats the first poles of a periodic spline at its
+    /// end, as many as it has knots before the start of its domain. Those are
+    /// no stored poles.
     pub(super) fn pole_index(&self, stored: u32) -> Option<u32> {
-        match self {
-            Self::Curve(SketchCurve::Nurbs { curve }) => usize::try_from(stored)
-                .is_ok_and(|index| index < curve.pole_rows().count())
-                .then_some(stored),
-            _ => Some(stored),
-        }
+        let Self::Curve(SketchCurve::Nurbs { curve }) = self else {
+            return Some(stored);
+        };
+        let repeated = if curve.periodic() {
+            let knots = curve.knots().as_slice();
+            let start = *knots.get(usize::try_from(curve.degree()).ok()?)?;
+            knots.iter().take_while(|knot| **knot < start).count()
+        } else {
+            0
+        };
+        let poles = curve.pole_rows().count().checked_sub(repeated)?;
+        (usize::try_from(stored).ok()? < poles).then_some(stored)
     }
 
     /// A center locus the neutral symmetry constraint accepts.
