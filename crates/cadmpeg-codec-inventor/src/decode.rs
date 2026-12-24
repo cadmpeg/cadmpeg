@@ -32,6 +32,7 @@ use crate::container::InventorContainer;
 use crate::database::{RevisionPayload, VersionTuple};
 use crate::dialect::{dialect_loss, kernel_dialect_loss, DialectRecovery};
 use crate::external_reference::UfrxState;
+use crate::feature::history_states::{History, Read};
 use crate::feature::node::Nodes;
 use crate::feature::operation::Operation;
 use crate::kernel::ActiveCarrierState;
@@ -97,7 +98,9 @@ fn decode_container<'a>(
     sketch_inventory
         .issues
         .extend(std::mem::take(&mut spatial_inventory.issues));
-    let mut feature_inventory = crate::feature::inventory(ctx, &container.rse)?;
+    let history_framing = std::cell::OnceCell::new();
+    let history = History::new(&container.rse.active_carrier, &history_framing);
+    let mut feature_inventory = crate::feature::inventory(ctx, &container.rse, &history)?;
     // A record of a segment major version with class-offset words that does
     // not parse keeps its stored bytes as a loss, not as a record issue.
     let unparsed_derived_records = [
@@ -906,27 +909,20 @@ fn decode_container<'a>(
             approximated_procedural_curve_edges: _,
         },
     ) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
-    let history_framing = match &container.rse.active_carrier {
-        ActiveCarrierState::Selected(carrier) if delivered >= DecodeDepth::Design => {
-            crate::feature::history_states::frame_carrier(ctx, carrier)?
-        }
-        _ => crate::feature::history_states::Framing::Absent,
+    let absent = Read::Absent;
+    let history_read = if delivered >= DecodeDepth::Design {
+        history.read(ctx, kernel_active)?
+    } else {
+        &absent
     };
-    let history_read = match &container.rse.active_carrier {
-        ActiveCarrierState::Selected(carrier) => {
-            crate::feature::history_states::read(ctx, carrier, &history_framing, kernel_active)?
+    let state_views = match (&container.rse.active_carrier, history_read) {
+        (ActiveCarrierState::Selected(carrier), Read::Closed(closed)) => {
+            Some(crate::feature::history_views::StateViews::new(
+                carrier,
+                closed,
+                crate::feature::history_views::MAX_STATE_VIEW_WORK,
+            ))
         }
-        _ => crate::feature::history_states::Read::Absent,
-    };
-    let state_views = match (&container.rse.active_carrier, &history_read) {
-        (
-            ActiveCarrierState::Selected(carrier),
-            crate::feature::history_states::Read::Closed(closed),
-        ) => Some(crate::feature::history_views::StateViews::new(
-            carrier,
-            closed,
-            crate::feature::history_views::MAX_STATE_VIEW_WORK,
-        )),
         _ => None,
     };
     let result_states: Option<&dyn crate::feature::history_views::ResultStates> = match &state_views
@@ -1173,7 +1169,7 @@ fn decode_container<'a>(
                 let history = crate::feature::history_states::project(
                     ctx,
                     carrier,
-                    &history_read,
+                    history_read,
                     &crate::feature::history_states::Inputs {
                         results: &results,
                         features: &feature_inventory.features,

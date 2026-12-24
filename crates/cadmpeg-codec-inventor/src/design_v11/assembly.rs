@@ -319,14 +319,9 @@ pub(crate) fn scope_for(
         .cloned()
         .collect::<BTreeSet<BodyId>>();
     Ok(Some(DesignScope {
-        definition: root.id.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
         unproduced,
-        unstated: None,
+        ..DesignScope::new(root.id.clone())
     }))
 }
 

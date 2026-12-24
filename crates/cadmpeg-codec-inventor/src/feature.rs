@@ -784,6 +784,7 @@ pub(crate) struct PmDcFeatureTerminatorPayload {
 pub(crate) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
+    history: &history_states::History<'_>,
 ) -> Result<FeatureInventory, CodecError> {
     let mut inventory = FeatureInventory {
         edge_inputs: edge_selection::inventory(ctx, document)?,
@@ -1211,8 +1212,8 @@ pub(crate) fn inventory(
         &mut inventory.issues,
     )?;
     mirror::admit_operands(ctx, document, &mut inventory)?;
-    sheet_metal::contour::read_attachments(ctx, document, &mut inventory)?;
-    sheet_metal::plate_inputs::read(ctx, document, &mut inventory)?;
+    sheet_metal::contour::read_attachments(ctx, document, history, &mut inventory)?;
+    sheet_metal::plate_inputs::read(ctx, document, history, &mut inventory)?;
     Ok(inventory)
 }
 

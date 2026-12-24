@@ -253,7 +253,7 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
         &mut crate::container::streams::Streams::default(),
     )
     .expect("RSe inventory");
-    let inventory = crate::feature::inventory(&ctx, &document).expect("feature inventory");
+    let inventory = crate::test_support::features(&ctx, &document).expect("feature inventory");
     let design_inventory = crate::design::inventory(&ctx, &document).expect("design inventory");
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
@@ -335,7 +335,7 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         &mut crate::container::streams::Streams::default(),
     )
     .expect("RSe inventory");
-    let features = crate::feature::inventory(&ctx, &document).expect("feature inventory");
+    let features = crate::test_support::features(&ctx, &document).expect("feature inventory");
     let ir = decode(&design, &base);
     let design = crate::design::inventory(&ctx, &document).expect("design inventory");
     let keys = ir

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_asm::history::{
-    historical_record_archive, materialize_record_table, walk_entity_versions,
-};
+use cadmpeg_asm::history::materialize_record_table;
 use cadmpeg_core::decode::{unique_index, work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
 use super::{attachment_edges, AttachmentEdges};
 use crate::feature::sheet_metal::flange::FlangeKind;
 use crate::feature::FeatureInventory;
-use crate::feature::{edge_selection::historical, history_states};
+use crate::feature::{
+    edge_selection::historical,
+    history_states::{Cut, History, Read, StateRef, Walked},
+};
 use crate::kernel::ActiveCarrierState;
 use crate::pmdc::PmDcReference;
 use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
@@ -21,6 +22,7 @@ const MAX_ATTACHMENT_WORK: usize = 1 << 21;
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
+    history: &History<'_>,
     inventory: &FeatureInventory,
 ) -> Result<HashMap<(String, u32), AttachmentEdges>, CodecError> {
     let mut resolved = HashMap::new();
@@ -47,41 +49,17 @@ pub(super) fn read(
     let ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
         return Ok(resolved);
     };
-    if carrier.family != crate::kernel::KernelFamily::Asm
-        || !historical::supported_schema(carrier.schema)
-    {
+    if !historical::supported_schema(carrier.schema) {
         return Ok(resolved);
     }
-    let Ok(header) = carrier.header.as_ref() else {
-        return Ok(resolved);
-    };
     let selectors = selectors_by_token(ctx, document)?;
     if selectors.len() != 1 {
         return Ok(resolved);
     }
-    let bytes = carrier.bytes.window();
-    let history_states::Framing::Framed(framed) =
-        history_states::frame_chain(ctx, bytes, header.width)?
-    else {
+    let Read::Closed(closed) = history.read(ctx, None)? else {
         return Ok(resolved);
     };
-    let history_states::Prepared::Ready(chain) =
-        history_states::prepare(ctx, &framed, bytes, header.width, None)?
-    else {
-        return Ok(resolved);
-    };
-    let history_states::Reading::Read(index) =
-        history_states::index_chain(&chain, carrier.schema, history_states::MAX_STATE_SCAN_WORK)
-    else {
-        return Ok(resolved);
-    };
-    let history_states::Chain {
-        views,
-        frames,
-        archived_ids,
-        active_count,
-    } = *chain;
-    let Some(archive) = historical_record_archive(&views, frames) else {
+    let Some(archive) = closed.archive() else {
         return Ok(resolved);
     };
     let properties = unique_index(inventory.properties.iter().map(|property| {
@@ -94,46 +72,31 @@ pub(super) fn read(
         )
     }));
     let work = WorkBudget::new(MAX_ATTACHMENT_WORK);
-    let mut failure = None;
-    let mut visited = 0;
-    let mut bounded = false;
     let mut signatures = HashMap::new();
     let mut ambiguous = HashSet::new();
-    let closed = walk_entity_versions(&views, active_count, &archived_ids, |slot, versions| {
-        let ordinal = views
-            .len()
-            .checked_sub(visited + 1)
-            .and_then(|ordinal| u32::try_from(ordinal).ok());
-        visited += 1;
-        let Some(ordinal) = ordinal else {
-            return;
-        };
-        if failure.is_some() || bounded {
-            return;
-        }
+    let walked = closed.walk_back_to(0, |state| {
         if !work.charge_by(work_units(plates.len())) {
-            bounded = true;
-            return;
+            return Err(Cut::Bounded);
         }
         let candidates = plates
             .iter()
             .filter(|plate| {
                 candidate(
-                    index.first.get(&plate.header.source_index).copied(),
-                    ordinal,
+                    closed.index.first.get(&plate.header.source_index).copied(),
+                    state.ordinal,
                 )
             })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
-            return;
+            return Ok(());
         }
+        let versions = state.versions;
         if !work.charge_by(work_units(versions.len())) {
-            bounded = true;
-            return;
+            return Err(Cut::Bounded);
         }
         let Some(table) = materialize_record_table(versions, |revision| archive.get(&revision))
         else {
-            return;
+            return Ok(());
         };
         for plate in candidates {
             let token = plate.identity.segment_token.as_str();
@@ -142,10 +105,7 @@ pub(super) fn read(
             };
             let selected = match historical::selected(ctx, &table, selectors, carrier.schema) {
                 Ok(selected) => selected,
-                Err(error @ CodecError::ResourceLimit(_)) => {
-                    failure = Some(error);
-                    return;
-                }
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
                 Err(_) => continue,
             };
             let Some(mut attachment) = attachment_edges(
@@ -192,17 +152,15 @@ pub(super) fn read(
             for edge in &mut attachment.edges {
                 edge.revision = versions.get(&edge.entity_index).copied();
             }
-            attachment.state = Some(history_states::StateRef {
-                ordinal,
-                state_id: views[slot].state_id,
+            attachment.state = Some(StateRef {
+                ordinal: state.ordinal,
+                state_id: state.view.state_id,
             });
             resolved.insert(key, attachment);
         }
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if bounded || !closed {
+        Ok(())
+    })?;
+    if walked == Walked::Bounded {
         resolved.clear();
     }
     Ok(resolved)
