@@ -508,10 +508,7 @@ fn numerical_followup_ruled_rails_align_across_overflowing_knot_domains() {
             false,
         )
         .unwrap();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let pairs = super::super::aligned_homogeneous_spans(&first, &second, &ctx)
-            .unwrap()
-            .unwrap();
+        let pairs = super::super::aligned_homogeneous_spans(&first, &second).unwrap();
         assert_eq!(pairs.len(), 2);
         for (index, (a, b)) in pairs.into_iter().enumerate() {
             assert_eq!(a.controls.len(), 2);

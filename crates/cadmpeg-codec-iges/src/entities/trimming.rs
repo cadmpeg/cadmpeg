@@ -1426,14 +1426,9 @@ fn pcurve_within_declared_bounds(
     bounds: Option<[Option<f64>; 4]>,
     periodic: [bool; 2],
 ) -> bool {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("test setup");
     let bounds = bounds
         .map(|bounds| bounds.map(|bound| bound.map(|value| DeclaredInterval::around(value, 0.0))));
-    pcurve_declared_interval_bounds(geometry, range, bounds, periodic, &ctx).expect("test setup")
-        == PcurveBounds::Within
+    pcurve_declared_interval_bounds(geometry, range, bounds, periodic) == PcurveBounds::Within
 }
 
 /// Whether a boundary pcurve stays inside the declared support intervals.
@@ -1473,21 +1468,20 @@ fn pcurve_declared_interval_bounds(
     range: [f64; 2],
     bounds: Option<[Option<DeclaredInterval>; 4]>,
     periodic: [bool; 2],
-    ctx: &DecodeContext<'_>,
-) -> Result<PcurveBounds, CodecError> {
+) -> PcurveBounds {
     #[cfg(test)]
     SUPPORT_BOUNDS_CHECKS.with(|checks| checks.set(checks.get() + 1));
     let Some(bounds) = bounds else {
-        return Ok(PcurveBounds::Within);
+        return PcurveBounds::Within;
     };
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
-        return Ok(PcurveBounds::Outside);
+        return PcurveBounds::Outside;
     };
     let Some(degree) = usize::try_from(nurbs.degree()).ok() else {
-        return Ok(PcurveBounds::Outside);
+        return PcurveBounds::Outside;
     };
     if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
-        return Ok(PcurveBounds::Outside);
+        return PcurveBounds::Outside;
     }
     let knots = nurbs.knots();
     let span_count = knots
@@ -1495,13 +1489,13 @@ fn pcurve_declared_interval_bounds(
         .zip(knots.get(nurbs.pole_rows().count()))
         .map_or(1, |(start, end)| bezier_span_count(knots, [*start, *end]));
     if bezier_blends(span_count, degree).is_none_or(|blends| blends > MAX_BEZIER_BLENDS) {
-        return Ok(PcurveBounds::Unchecked);
+        return PcurveBounds::Unchecked;
     }
-    Ok(if pcurve_within_intervals(nurbs, range, bounds, periodic) {
+    if pcurve_within_intervals(nurbs, range, bounds, periodic) {
         PcurveBounds::Within
     } else {
         PcurveBounds::Outside
-    })
+    }
 }
 
 /// The Bézier span between each two knots of `nurbs` inside `range`, in
@@ -2638,8 +2632,7 @@ fn stage_trimmed_entry<'entry>(
                             *range,
                             support_parameter_intervals,
                             periodic_parameters,
-                            ctx,
-                        )?;
+                        );
                         let polygon_within = bounds != PcurveBounds::Within
                             && source_curve_control_polygon_within_bounds(
                                 carrier_index,

@@ -2760,9 +2760,9 @@ mod tests {
         (bytes, records)
     }
 
-    fn row(count: u32) -> Vec<Point3> {
+    fn row(count: u32) -> Vec<super::Point3> {
         (0..count)
-            .map(|pole| Point3::new(f64::from(pole), 0.0, 0.0))
+            .map(|pole| super::Point3::new(f64::from(pole), 0.0, 0.0))
             .collect()
     }
 
@@ -2771,7 +2771,7 @@ mod tests {
         let (bytes, records) = spline_record(1);
         let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Eight);
         let patch = |degree, knots: Vec<f64>, poles, weights| {
-            let curve = NurbsCurve::from_lanes(degree, knots, row(poles), weights, false)
+            let curve = super::NurbsCurve::from_lanes(degree, knots, row(poles), weights, false)
                 .expect("degree, knots and control points agree");
             let edit = super::NurbsCurveEdit {
                 curve: &curve,
@@ -2816,7 +2816,7 @@ mod tests {
         let (bytes, records) = spline_record(2);
         let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Eight);
         let patch = |u: (u32, Vec<f64>, u32), v: (u32, Vec<f64>, u32), weights| {
-            let surface = NurbsSurface::from_lanes(
+            let surface = super::NurbsSurface::from_lanes(
                 NurbsSurfaceAxis::new(u.0, u.1, false),
                 NurbsSurfaceAxis::new(v.0, v.1, false),
                 NurbsSurfaceLanes::new((0..u.2).map(|_| row(v.2)).collect(), weights),

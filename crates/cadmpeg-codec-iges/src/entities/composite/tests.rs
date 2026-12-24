@@ -7,8 +7,8 @@ use crate::test_support::test_neutral_topology::{
     add_curve, add_edge, add_point, add_vertex, x_axis_line,
 };
 use crate::test_support::{
-    assert_lossless, code_count, code_has_text, decode, mentions, nurbs_curve_at, reports_text,
-    GLOBAL_V4_0, GLOBAL_V5_0,
+    assert_lossless, code_count, code_has_text, decode, mentions, reports_text, GLOBAL_V4_0,
+    GLOBAL_V5_0,
 };
 
 use cadmpeg_core::decode::DecodeArena;

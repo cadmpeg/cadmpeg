@@ -843,7 +843,6 @@ fn legacy_curve_segments(
 }
 
 fn legacy_curve(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
@@ -2161,7 +2160,6 @@ fn append_legacy_brep(
 }
 
 fn legacy_trim(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
@@ -2184,10 +2182,10 @@ fn legacy_trim(
     let tolerance_3d = reader.f64().map_err(|error| malformed(&error))? * scale.value();
     let tolerance_2d = reader.f64().map_err(|error| malformed(&error))?;
     let pcurve_wrapper = nested_chunk(data, &mut reader, TCODE_LEGACY_CRV)?;
-    let pcurve = legacy_curve(ctx, data, pcurve_wrapper.body(), MillimeterScale::IDENTITY)?;
+    let pcurve = legacy_curve(data, pcurve_wrapper.body(), MillimeterScale::IDENTITY)?;
     let curve = if has_edge {
         let curve_wrapper = nested_chunk(data, &mut reader, TCODE_LEGACY_CRV)?;
-        Some(legacy_curve(ctx, data, curve_wrapper.body(), scale)?)
+        Some(legacy_curve(data, curve_wrapper.body(), scale)?)
     } else {
         None
     };
@@ -2202,7 +2200,6 @@ fn legacy_trim(
 }
 
 fn legacy_loop(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
@@ -2234,13 +2231,12 @@ fn legacy_loop(
     let mut trims = Vec::new();
     for _ in 0..count {
         let trim = nested_chunk(data, &mut reader, TCODE_LEGACY_TRM)?;
-        trims.push(legacy_trim(ctx, data, trim.body(), scale)?);
+        trims.push(legacy_trim(data, trim.body(), scale)?);
     }
     Ok(LegacyLoop { role, trims })
 }
 
 fn legacy_face(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
@@ -2290,7 +2286,7 @@ fn legacy_face(
     let mut loops = Vec::new();
     for _ in 0..boundary_count {
         let loop_chunk = nested_chunk(data, &mut reader, TCODE_LEGACY_BND)?;
-        loops.push(legacy_loop(ctx, data, loop_chunk.body(), scale)?);
+        loops.push(legacy_loop(data, loop_chunk.body(), scale)?);
     }
     Ok(LegacyFace {
         reversed,
@@ -2301,13 +2297,12 @@ fn legacy_face(
 }
 
 fn legacy_brep(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     chunk: &crate::chunks::Chunk,
     scale: MillimeterScale,
 ) -> Result<LegacyBrep, CodecError> {
     if chunk.typecode == TCODE_LEGACY_FAC {
-        let face = legacy_face(ctx, data, chunk.body().clone(), scale)?;
+        let face = legacy_face(data, chunk.body().clone(), scale)?;
         return Ok(LegacyBrep {
             shell_glue: Vec::new(),
             faces: vec![face],
@@ -2344,7 +2339,7 @@ fn legacy_brep(
     let mut faces = Vec::new();
     for _ in 0..face_count {
         let face = nested_chunk(data, &mut reader, TCODE_LEGACY_FAC)?;
-        faces.push(legacy_face(ctx, data, face.body(), scale)?);
+        faces.push(legacy_face(data, face.body(), scale)?);
     }
     Ok(LegacyBrep { shell_glue, faces })
 }
@@ -2843,7 +2838,7 @@ pub(crate) fn decode_v1(
                 }
             }
         } else if matches!(chunk.typecode, TCODE_LEGACY_FAC | TCODE_LEGACY_SHL) && !chunk.short() {
-            match legacy_brep(ctx, data, &chunk, scale).and_then(|brep| {
+            match legacy_brep(data, &chunk, scale).and_then(|brep| {
                 append_legacy_brep(
                     ctx,
                     &mut ir,

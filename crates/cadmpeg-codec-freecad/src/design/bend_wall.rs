@@ -19,7 +19,7 @@ use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection};
 use super::operation::ReadOperation;
 use super::v11::sketches::StoredSketch;
-use super::{placed, property, ObjectRecord, PropertyRecord};
+use super::{property, ObjectRecord, PropertyRecord};
 use crate::topology_transfer::TopologyOccurrence;
 
 /// The scalar properties that a wall states as dimensions.
