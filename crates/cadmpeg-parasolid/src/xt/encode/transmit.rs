@@ -25,10 +25,13 @@ use crate::records::node_type as kind;
 use crate::xt::carrier::geometry_work::{
     model_geometry_work_limit, GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK,
 };
+use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
@@ -1055,7 +1058,7 @@ impl FinInterval {
 /// The pcurves of a model and the intervals of their FIN uses.
 pub(super) struct FinIntervals<'a> {
     pcurves: BTreeMap<&'a PcurveId, &'a Pcurve>,
-    extent_model: pcurve_extent::ExtentModel<'a>,
+    uses: UseIntervals<'a, 'static, 'static>,
 }
 
 impl<'a> FinIntervals<'a> {
@@ -1067,7 +1070,9 @@ impl<'a> FinIntervals<'a> {
                 .iter()
                 .map(|pcurve| (&pcurve.id, pcurve))
                 .collect(),
-            extent_model: pcurve_extent::ExtentModel::new(ir),
+            // The reader attaches a pcurve whose ends evaluate to the vertices
+            // within the resolution of the modeller.
+            uses: UseIntervals::new(ir, EvaluationAdmission::Standard, LINEAR_RESOLUTION_MM),
         }
     }
 
@@ -1097,7 +1102,7 @@ impl<'a> FinIntervals<'a> {
             return Ok(FinInterval::Domain);
         }
         Ok(self
-            .extent_model
+            .uses
             .use_interval(coedge, pcurve)?
             .map_or(FinInterval::Unreached, FinInterval::Derived))
     }
@@ -1121,13 +1126,11 @@ impl<'a> FinIntervals<'a> {
         }
         let [first, second] = interval;
         let [low, high] = [first.min(second), first.max(second)];
-        Ok(
-            match self.extent_model.use_sense(coedge, pcurve, [low, high])? {
-                Some(Sense::Forward) => [low, high],
-                Some(Sense::Reversed) => [high, low],
-                None => interval,
-            },
-        )
+        Ok(match self.uses.use_sense(coedge, pcurve, [low, high])? {
+            Some(Sense::Forward) => [low, high],
+            Some(Sense::Reversed) => [high, low],
+            None => interval,
+        })
     }
 }
 
@@ -3270,7 +3273,6 @@ mod assembly;
 mod declaration;
 pub(super) mod intersection;
 mod mesh;
-mod pcurve_extent;
 mod polyline;
 
 #[cfg(test)]

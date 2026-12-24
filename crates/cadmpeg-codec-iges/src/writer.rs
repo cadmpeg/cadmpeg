@@ -724,23 +724,32 @@ fn synthesize(
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
-    let covered = covered_uses::covered_pcurve_uses(resolved.as_ref());
+    let brep = has_brep_topology(resolved.as_ref());
+    let (bounded, unbounded_losses) =
+        unbounded_uses::bound_or_omit_uses(ctx, resolved.as_ref(), brep)?;
+    let covered = covered_uses::covered_pcurve_uses(bounded.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
-    let brep = has_brep_topology(covered.as_ref());
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
     let signed = signed_supports(covered.as_ref());
     let admitted =
         |surface: &str| !brep || dissimilar.contains(surface) || signed.contains(surface);
     let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
+    let without_pcurve = stated
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.pcurves.is_empty())
+        .map(|coedge| &coedge.id)
+        .collect::<BTreeSet<_>>();
+    let unbounded_losses = unbounded_losses
+        .into_iter()
+        .filter(|(coedge, _)| without_pcurve.contains(coedge))
+        .map(|(_, loss)| loss)
+        .collect::<Vec<_>>();
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
-    let (bounded, unbounded_losses) = if brep {
-        unbounded_uses::bound_or_omit_uses(restated.as_ref())
-    } else {
-        (Cow::Borrowed(restated.as_ref()), Vec::new())
-    };
-    let (placed, placement_losses) = placement::placed_bodies(ctx, bounded.as_ref())?;
+    let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
     let forward = exact::forward_normals(placed.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())

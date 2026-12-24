@@ -12,7 +12,9 @@ use cadmpeg_ir::eval::nurbs_domain_knots;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
@@ -27,7 +29,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Coedge, Edge, Sense};
+use cadmpeg_ir::topology::{Coedge, Edge};
 
 use super::exact::{self, ParameterMap};
 use super::trims::{pcurve_knots, refine_closest, span_samples};
@@ -531,14 +533,6 @@ const BREAK_SLACK: f64 = 1e-9;
 /// a surface parameter, relative to its period, at which they meet.
 const LOOP_JOIN: f64 = 1.0e-6;
 
-/// The largest ratio of the nearer to the farther distance at which a trim
-/// direction is decided.
-const DIRECTION_MARGIN: f64 = 0.5;
-
-/// The fraction of a domain from its start at which a trim on a closed edge
-/// is compared with the edge curve.
-const CLOSED_EDGE_PROBE: f64 = 0.125;
-
 fn within_break_slack(laid: f64, stored: f64) -> bool {
     (laid - stored).abs() <= BREAK_SLACK * laid.abs().max(stored.abs()).max(1.0)
 }
@@ -644,6 +638,51 @@ pub(super) fn use_interval(
     }
 }
 
+/// States in `directed`, a copy of `ir`, the range of each pcurve use that
+/// states none, in the direction of its coedge: the trims of a loop run from end
+/// to start. The one use of a coedge whose curve does not reach the ends of the
+/// edge runs over [`use_interval`]. A use of an undecided direction keeps no
+/// range.
+fn direct_uses(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    directed: &mut CadIr,
+) -> Result<(), ResourceLimit> {
+    let geometry = &ir.geometry;
+    let resolution = super::stated_write_tolerance(None, ir);
+    let uses = UseIntervals::new(ir, EvaluationAdmission::Write(ctx), resolution);
+    let pcurves = geometry
+        .pcurves
+        .iter()
+        .map(|pcurve| (&pcurve.id, pcurve))
+        .collect::<HashMap<_, _>>();
+    let ranges = geometry
+        .edges
+        .iter()
+        .filter_map(|edge| Some((&edge.id, edge.param_range()?.get())))
+        .collect::<HashMap<_, _>>();
+    for (source, coedge) in geometry.coedges.iter().zip(&mut directed.geometry.coedges) {
+        let single = source.pcurves.len() == 1;
+        for use_ in &mut coedge.pcurves {
+            let Some(pcurve) = pcurves
+                .get(&use_.pcurve)
+                .filter(|_| use_.parameter_range.is_none())
+            else {
+                continue;
+            };
+            let mut range = uses.directed_range(source, pcurve)?;
+            if single && range.is_none() {
+                let edge_range = ranges.get(&source.edge).copied();
+                if let Ok(interval) = use_interval(use_, pcurve, edge_range) {
+                    range = uses.directed(source, pcurve, interval)?;
+                }
+            }
+            use_.parameter_range = range;
+        }
+    }
+    Ok(())
+}
+
 /// The knot domain of a NURBS pcurve.
 fn pcurve_knot_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
@@ -677,7 +716,7 @@ fn written_as_is(
         return false;
     }
     match &pcurve.geometry {
-        PcurveGeometry::Line(_) => true,
+        PcurveGeometry::Line(_) => stated.or(edge_range) == Some(interval),
         PcurveGeometry::Nurbs { nurbs } => {
             !nurbs.periodic()
                 && usize::try_from(nurbs.degree()).is_ok_and(|degree| {
@@ -915,65 +954,6 @@ fn coedge_pcurve(
     }))
 }
 
-/// The records of a scope that decide which way a trim runs.
-struct TrimRecords<'a, 'b> {
-    pcurves: &'a HashMap<&'b str, &'b Pcurve>,
-    vertices: &'a HashMap<&'b str, (Point3, Option<f64>)>,
-    curves: &'a HashMap<&'b str, &'b Curve>,
-}
-
-/// `pcurve` on `surface`, turned to run the way of `coedge` along `edge`. The
-/// trims of a loop run from end to start, and a use without an interval does
-/// not tell its way. A trim on a plane that runs the other way becomes the
-/// projection of its edge.
-fn along_coedge(
-    ctx: &DecodeContext<'_>,
-    surface: &SurfaceGeometry,
-    records: &TrimRecords<'_, '_>,
-    coedge: &Coedge,
-    edge: &Edge,
-    mut pcurve: CoedgePcurve,
-) -> Result<Option<CoedgePcurve>, ResourceLimit> {
-    if pcurve.directed {
-        return Ok(Some(pcurve));
-    }
-    let spline = match &pcurve.form {
-        PcurveForm::Stated(spline) => Some(spline.clone()),
-        PcurveForm::Patch(_) => None,
-        PcurveForm::AsIs => coedge
-            .pcurves
-            .iter()
-            .find(|use_| use_.pcurve.as_str() == pcurve.id)
-            .zip(records.pcurves.get(pcurve.id.as_str()))
-            .and_then(|(use_, record)| {
-                let edge_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
-                let interval = use_interval(use_, record, edge_range).ok()?;
-                exact::pcurve_spline(&record.geometry, interval).ok()
-            }),
-    };
-    let Some(spline) = spline else {
-        return Ok(Some(pcurve));
-    };
-    let image = |uv: [f64; 2]| surface_image(ctx, surface, uv);
-    let against = match edge.ends.as_ref() {
-        Some(ends) if ends.start != ends.end => {
-            runs_against_vertices(&spline, coedge.sense, ends, records.vertices, &image)?
-        }
-        _ => runs_against_closed_edge(ctx, &spline, coedge.sense, edge, records.curves, &image)?,
-    };
-    pcurve.directed = against.is_some();
-    if against == Some(true) {
-        if matches!(
-            (&pcurve.form, solved_surface(surface)),
-            (PcurveForm::AsIs, Some(SolvedSurfaceGeometry::Plane(_)))
-        ) {
-            return Ok(None);
-        }
-        pcurve.form = PcurveForm::Stated(spline.reversed());
-    }
-    Ok(Some(pcurve))
-}
-
 /// The joint tolerance of two parameter values in a direction of period
 /// `period`, or of no period.
 fn loop_join_tolerance(period: Option<f64>) -> f64 {
@@ -1035,22 +1015,6 @@ fn close_loop_by_periods(
         }
     }
     loop_meets(&splines, periods).then_some(splines)
-}
-
-/// The point of `surface` at the parameters `[u, v]`, `None` where it has
-/// none.
-fn surface_image(
-    ctx: &DecodeContext<'_>,
-    surface: &SurfaceGeometry,
-    [u, v]: [f64; 2],
-) -> Result<Option<Point3>, ResourceLimit> {
-    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-        surface,
-        u,
-        v,
-    ))
-    .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
 /// The bounds of the control points of `splines` in each surface parameter.
@@ -1122,100 +1086,6 @@ fn spans_fit<'a>(
             })
         })
     })
-}
-
-/// Whether `spline` runs from the coedge's end vertex to its start vertex
-/// through its surface: the sum of its ends' images' distances to those
-/// vertices is less than half the sum the other way round. `None` where
-/// neither sum is less than half the other, or where an image or a vertex has
-/// no point.
-fn runs_against_vertices(
-    spline: &HomogeneousSpline,
-    sense: Sense,
-    ends: &cadmpeg_ir::topology::EdgeEnds,
-    vertices: &HashMap<&str, (Point3, Option<f64>)>,
-    image: &impl Fn([f64; 2]) -> Result<Option<Point3>, ResourceLimit>,
-) -> Result<Option<bool>, ResourceLimit> {
-    let (first, last) = ends.along(sense);
-    let (Some((first, _)), Some((last, _))) =
-        (vertices.get(first.as_str()), vertices.get(last.as_str()))
-    else {
-        return Ok(None);
-    };
-    let [start, end] = spline_ends(spline);
-    let (Some(start), Some(end)) = (image(start)?, image(end)?) else {
-        return Ok(None);
-    };
-    let forward = start.distance(*first) + end.distance(*last);
-    let backward = end.distance(*first) + start.distance(*last);
-    Ok(decidedly_nearer(backward, forward))
-}
-
-/// `Some(true)` where `near` is less than half `far`, `Some(false)` where
-/// `far` is less than half `near`, and `None` where neither is.
-fn decidedly_nearer(near: f64, far: f64) -> Option<bool> {
-    if near < far * DIRECTION_MARGIN {
-        Some(true)
-    } else if far < near * DIRECTION_MARGIN {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// Whether `spline`, on the closed `edge` whose one vertex both ends lie at,
-/// runs against the coedge: the image of its point an eighth of its domain
-/// from its start lies at less than half the distance from the edge curve an
-/// eighth of the edge's range from the end that the coedge leaves the other
-/// way as from the point an eighth from the other end. `None` where neither
-/// distance is less than half the other, or where a point has no value.
-fn runs_against_closed_edge(
-    ctx: &DecodeContext<'_>,
-    spline: &HomogeneousSpline,
-    sense: Sense,
-    edge: &Edge,
-    curves: &HashMap<&str, &Curve>,
-    image: &impl Fn([f64; 2]) -> Result<Option<Point3>, ResourceLimit>,
-) -> Result<Option<bool>, ResourceLimit> {
-    use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    let (Some(curve), Some(range)) = (
-        edge.curve().and_then(|id| curves.get(id.as_str())),
-        edge.param_range(),
-    ) else {
-        return Ok(None);
-    };
-    let [lo, hi] = range.get();
-    let Ok(geometry) = exact::pcurve_geometry(spline.clone()) else {
-        return Ok(None);
-    };
-    let [from, to] = spline.domain();
-    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        EvaluationAdmission::Write(ctx),
-        &geometry,
-        from + (to - from) * CLOSED_EDGE_PROBE,
-    ))?
-    else {
-        return Ok(None);
-    };
-    let Some(inner) = image([uv.get().u, uv.get().v])? else {
-        return Ok(None);
-    };
-    let along = |parameter: f64| {
-        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-            EvaluationAdmission::Write(ctx),
-            &curve.geometry,
-            parameter,
-        ))
-        .map(|point| point.map(|point| point.get().distance(inner)))
-    };
-    let (Some(with), Some(against)) = (
-        along(lo + (hi - lo) * CLOSED_EDGE_PROBE)?,
-        along(hi - (hi - lo) * CLOSED_EDGE_PROBE)?,
-    ) else {
-        return Ok(None);
-    };
-    Ok(decidedly_nearer(with, against)
-        .map(|runs_with_edge| runs_with_edge != (sense == Sense::Forward)))
 }
 
 /// What one face becomes.
@@ -1943,6 +1813,7 @@ pub(super) fn convert_scope(
     refused: &BTreeMap<String, String>,
 ) -> Result<ConvertedScope, ResourceLimit> {
     let mut unshared = ir.clone();
+    direct_uses(ctx, ir, &mut unshared)?;
     let unjoined = unjoin_unpaired_uses(&mut unshared);
     let origins = unshare_carriers(&mut unshared);
     let split = split_gapped_edges(ctx, compounds, &mut unshared)?;
@@ -2034,14 +1905,7 @@ pub(super) fn convert_scope(
     }
     let mut dropped = Vec::new();
     let mut plans = BTreeMap::<&str, FacePlan>::new();
-    let vertex_points = cadmpeg_ir::codec::write::edge_ranges::vertex_positions(geometry);
-    let mut limit = None;
     let mut assumed_bands = Vec::new();
-    let records = TrimRecords {
-        pcurves: &pcurves,
-        vertices: &vertex_points,
-        curves: &curves,
-    };
     for face in &geometry.faces {
         let plan = (|| -> Result<FacePlan, String> {
             if let Some(reason) = refused.get(face.id.as_str()) {
@@ -2113,16 +1977,6 @@ pub(super) fn convert_scope(
                         directed: true,
                     }),
                     None => coedge_pcurve(coedge, origin, edge_range, &pcurves, rule)?,
-                };
-                let pcurve = match (pcurve, edge) {
-                    (Some(pcurve), Some(edge)) => {
-                        along_coedge(ctx, &surface.geometry, &records, coedge, edge, pcurve)
-                            .map_err(|refusal| {
-                                limit = Some(refusal);
-                                String::new()
-                            })?
-                    }
-                    (pcurve, _) => pcurve,
                 };
                 if singular && pcurve.is_none() {
                     return Err(format!(
@@ -2247,9 +2101,6 @@ pub(super) fn convert_scope(
                 pcurves: face_pcurves,
             })
         })();
-        if let Some(refusal) = limit.take() {
-            return Err(refusal);
-        }
         match plan {
             Ok(plan) => {
                 plans.insert(face.id.as_str(), plan);
