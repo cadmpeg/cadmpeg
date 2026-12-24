@@ -1370,6 +1370,7 @@ fn a_mirror_plane_that_is_no_origin_of_its_own_component_is_an_assumption() {
             ),
             construction_plane_scope: None,
             assumed_plane_scope: None,
+            combine: None,
         });
         let mut document = Document::new([scope])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
