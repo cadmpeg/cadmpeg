@@ -4789,21 +4789,26 @@ impl FeatureWalker<'_, '_> {
                         self.identity_creators
                             .get(&(self.stream.to_owned(), record))
                     })
-                    .filter(|creator| self.states.precedes(creator, self.feature));
+                    .filter(|creator| self.states.precedes(&creator.feature, self.feature));
                 if let Some(creator) = creator {
                     pick.target = PickTarget::Entity(TopoName::Generated {
                         kind: NameKind::Body,
-                        feature: creator.clone(),
+                        feature: creator.feature.clone(),
                         role: None,
                         generator: None,
                         index: None,
                     });
                     pick.resolution = None;
-                    self.assumed_identity.set(true);
+                    let exactness = if creator.confirmed {
+                        Exactness::Derived
+                    } else {
+                        self.assumed_identity.set(true);
+                        Exactness::Inferred
+                    };
                     new_marks.push(Mark {
                         feature: self.feature.clone(),
                         field: format!("{path_prefix}.{index}.target"),
-                        exactness: Exactness::Inferred,
+                        exactness,
                     });
                     any = true;
                     continue;

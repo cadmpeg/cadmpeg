@@ -248,7 +248,7 @@ fn singleton_lanes() -> Vec<BTreeSet<i64>> {
 /// `ordinals` in their stored order, without the vertex shape gates.
 fn corner_walk_without_gates(index: &FaceRecipeIndex, vertex: i64, ordinals: &[i32]) -> bool {
     let corners = &index.corners[&vertex];
-    let mut incidence = std::collections::HashMap::<_, Vec<_>>::new();
+    let mut incidence = super::FastMap::<_, Vec<_>>::default();
     for (position, corner) in corners.iter().enumerate() {
         for &edge in &corner.edges {
             incidence.entry(edge).or_default().push(position);

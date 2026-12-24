@@ -16,7 +16,7 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
-use super::{EntityPool, LiveState};
+use super::{entity_matches_slot, EntityPool, LiveState};
 
 pub(super) type Bodies = BTreeMap<(String, u32), Option<StoredBody>>;
 
@@ -122,7 +122,16 @@ pub(super) fn collect(
     bodies
 }
 
-pub(super) type Creators = BTreeMap<(String, u32), FeatureId>;
+pub(super) type Creators = BTreeMap<(String, u32), Creator>;
+
+/// The feature that makes the body of a body operand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Creator {
+    pub(super) feature: FeatureId,
+    /// Whether the one body that the feature inserts is the body of the
+    /// body-map pair, and not only a body of the same history.
+    pub(super) confirmed: bool,
+}
 
 pub(super) fn creators(
     records: &Records,
@@ -210,9 +219,28 @@ pub(super) fn creators(
         {
             continue;
         }
-        if history.states[index].inserted.len() == 1 {
-            result.insert(key, crate::record_ids::neutral_feature_id(creator));
-        }
+        let [inserted] = history.states[index].inserted.as_slice() else {
+            continue;
+        };
+        let source = historical_brep_source(&history.id);
+        let confirmed = matches!(body, StoredBody::Held(body)
+        if entity_matches_slot(
+            body.as_str(),
+            crate::ids::document_prefix(&history.id),
+            source,
+            *inserted,
+        )) && records.design_body_bindings.iter().any(|pair| {
+            pair.entity_suffix == u64::from(node.body_entity_suffix)
+                && native_stream(pair.id()) == Some(stream)
+                && pair.blob_name().strip_prefix("BREP.") == source
+        });
+        result.insert(
+            key,
+            Creator {
+                feature: crate::record_ids::neutral_feature_id(creator),
+                confirmed,
+            },
+        );
     }
     result
 }

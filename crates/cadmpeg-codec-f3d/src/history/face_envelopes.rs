@@ -3,13 +3,28 @@
 
 use crate::history_records::AsmHistoricalEnvelope;
 use cadmpeg_asm::brep::AsmBrep;
-use cadmpeg_core::collections::unique_values;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
+use std::hash::Hash;
+
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
+fn index<'a, K: Eq + Hash + 'a, V: 'a>(
+    rows: impl Iterator<Item = (&'a K, &'a V)>,
+) -> FastMap<&'a K, Option<&'a V>> {
+    let mut result = FastMap::default();
+    for (key, value) in rows {
+        result
+            .entry(key)
+            .and_modify(|row| *row = None)
+            .or_insert(Some(value));
+    }
+    result
+}
 
 fn coordinates(point: Point3) -> [f64; 3] {
     [point.x, point.y, point.z]
@@ -106,8 +121,8 @@ fn conic_points(
 
 fn edge_envelope(
     edge: &cadmpeg_ir::topology::Edge,
-    curves: &HashMap<&cadmpeg_ir::ids::CurveId, Option<&cadmpeg_ir::geometry::Curve>>,
-    nurbs_bounds: &mut HashMap<cadmpeg_ir::ids::CurveId, Option<AsmHistoricalEnvelope>>,
+    curves: &FastMap<&cadmpeg_ir::ids::CurveId, Option<&cadmpeg_ir::geometry::Curve>>,
+    nurbs_bounds: &mut FastMap<cadmpeg_ir::ids::CurveId, Option<AsmHistoricalEnvelope>>,
     endpoints: Option<[Point3; 2]>,
 ) -> Option<AsmHistoricalEnvelope> {
     let entity = super::body_closures::stable_ref(edge.id.as_str())?;
@@ -242,10 +257,10 @@ fn cone_envelope(
 }
 
 pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHistoricalEnvelope>) {
-    let curves = unique_values(brep.curves.iter().map(|curve| (&curve.id, curve)));
-    let mut nurbs_bounds = HashMap::new();
-    let vertices = unique_values(brep.vertices.iter().map(|row| (&row.id, row)));
-    let points = unique_values(brep.points.iter().map(|row| (&row.id, row)));
+    let curves = index(brep.curves.iter().map(|curve| (&curve.id, curve)));
+    let mut nurbs_bounds = FastMap::default();
+    let vertices = index(brep.vertices.iter().map(|row| (&row.id, row)));
+    let points = index(brep.points.iter().map(|row| (&row.id, row)));
     let mut edges: Vec<_> = brep
         .edges
         .iter()
@@ -262,10 +277,10 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
         })
         .collect();
     edges.sort_by_key(|bounds| bounds.entity);
-    let edge_bounds: HashMap<_, _> = edges.iter().map(|row| (row.entity, row)).collect();
-    let coedges = unique_values(brep.coedges.iter().map(|row| (&row.id, row)));
-    let loops = unique_values(brep.loops.iter().map(|row| (&row.id, row)));
-    let surfaces = unique_values(brep.surfaces.iter().map(|row| (&row.id, row)));
+    let edge_bounds: FastMap<_, _> = edges.iter().map(|row| (row.entity, row)).collect();
+    let coedges = index(brep.coedges.iter().map(|row| (&row.id, row)));
+    let loops = index(brep.loops.iter().map(|row| (&row.id, row)));
+    let surfaces = index(brep.surfaces.iter().map(|row| (&row.id, row)));
     let mut faces: Vec<_> = brep
         .faces
         .iter()
