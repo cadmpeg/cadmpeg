@@ -7,11 +7,13 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
+use crate::loss::UsdLossCode;
 use crate::test_support::{decode, has, losses, round_trip};
 
 /// Distance in millimetres within which a point read back equals the written
@@ -77,6 +79,22 @@ pub(super) fn read_back(ir: &CadIr) -> Vec<Point3> {
 
 pub(super) fn near(point: Point3, [x, y, z]: [f64; 3]) -> bool {
     point.distance(Point3::new(x, y, z)) < READ_BACK
+}
+
+/// Whether the write of `ir` reports `code`.
+fn reports(ir: &CadIr, code: UsdLossCode) -> bool {
+    has(&losses(ir), &code.kind().to_string())
+}
+
+/// The corners, first and last alike, of a square with sides of 4.
+const SQUARE: [[f64; 2]; 5] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]];
+
+/// The spline that runs along [`SQUARE`] with one parameter unit for a side.
+fn square(knots: [f64; 7], periodic: bool) -> SolvedCurveGeometry {
+    let corners = SQUARE.map(|[x, y]| Point3::new(x, y, 0.0)).to_vec();
+    SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(1, knots.to_vec(), corners, None, periodic).expect("spline"),
+    )
 }
 
 fn unit_circle() -> SolvedCurveGeometry {
@@ -171,34 +189,60 @@ fn lift() -> Transform {
 
 #[test]
 fn a_periodic_spline_edge_across_the_seam_is_written_whole() {
-    let corners = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]];
-    let square = || {
-        SolvedCurveGeometry::Nurbs(
-            NurbsCurve::from_lanes(
-                1,
-                vec![-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
-                corners.map(|[x, y]| Point3::new(x, y, 0.0)).to_vec(),
-                None,
-                true,
-            )
-            .expect("spline"),
-        )
-    };
+    let periodic = square([-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0], true);
     let placed = SolvedCurveGeometry::Transformed(
-        PlacedCurve::try_new(Box::new(square()), lift()).expect("placement"),
+        PlacedCurve::try_new(Box::new(periodic.clone()), lift()).expect("placement"),
     );
-    for (geometry, z) in [(square(), 0.0), (placed, 5.0)] {
+    for (geometry, z) in [(periodic, 0.0), (placed, 5.0)] {
         // The edge runs from the last side of the square to the first.
         let ir = wire_edge(
             geometry,
             &[Point3::new(0.0, 2.0, z), Point3::new(2.0, 0.0, z)],
         );
         let points = read_back(&ir);
-        for (at, [x, y]) in corners.into_iter().enumerate() {
+        for (at, [x, y]) in SQUARE.into_iter().enumerate() {
             assert!(near(points[2 * at], [x, y, z]), "{points:?}");
         }
-        assert!(has(&losses(&ir), "export.curve-range-not-written"));
+        assert!(reports(&ir, UsdLossCode::ExportCurveRangeNotWritten));
     }
+}
+
+/// The edge runs from the last side of the square to the first. The spline
+/// does not repeat, so the edge takes the three corners between them and not
+/// the one where the spline closes.
+#[test]
+fn an_edge_against_a_closed_spline_that_does_not_repeat_reports_its_arc() {
+    let ir = wire_edge(
+        square([0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0], false),
+        &[Point3::new(0.0, 2.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+    );
+    let points = read_back(&ir);
+    assert!(near(points[0], [2.0, 0.0, 0.0]), "{points:?}");
+    assert!(near(points[4], [4.0, 4.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [0.0, 2.0, 0.0]), "{points:?}");
+    assert!(reports(&ir, UsdLossCode::ExportEdgeRangeAssumed));
+}
+
+/// The tolerance of one vertex admits both ends of the edge. The other vertex
+/// lies off the line by more than its own.
+#[test]
+fn a_vertex_off_its_line_within_the_tolerance_of_the_edge_is_widened() {
+    let line =
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line");
+    let mut ir = wire_edge(
+        SolvedCurveGeometry::Line(line),
+        &[Point3::new(1.0, 0.0, 0.0), Point3::new(3.0, 0.1, 0.0)],
+    );
+    let start = ir.geometry.edges[0].start().cloned().expect("a start");
+    for vertex in &mut ir.geometry.vertices {
+        vertex.tolerance = (vertex.id == start)
+            .then(|| PositiveLength::new(0.5))
+            .flatten();
+    }
+    let points = read_back(&ir);
+    assert!(near(points[0], [1.0, 0.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [3.0, 0.0, 0.0]), "{points:?}");
+    assert!(reports(&ir, UsdLossCode::ExportVertexToleranceWidened));
 }
 
 #[test]
