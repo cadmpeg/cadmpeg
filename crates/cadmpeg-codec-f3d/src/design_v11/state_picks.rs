@@ -12,11 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;

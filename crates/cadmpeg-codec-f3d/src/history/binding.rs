@@ -4,7 +4,7 @@
 use super::topology_rows::{historical_topology, historical_topology_with_tags};
 use crate::clock::Instant;
 use crate::history_records::archive::HistoricalRecordArchive;
-use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::CachedRecordArchive;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
@@ -14,6 +14,7 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::index::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;

@@ -20,6 +20,7 @@ use super::treatment_candidates::{
 };
 use super::treatment_index::TreatmentCache;
 use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
@@ -27,9 +28,6 @@ use crate::records::topology::historical_context::DesignEdgeRecipeReferenceConte
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
@@ -66,7 +64,7 @@ pub(super) struct EdgeOperandBatch {
 }
 
 pub(super) struct EdgeOperandPlan<'a> {
-    recipe_record_indices: crate::history_records::fast_map::FastMap<&'a str, i32>,
+    recipe_record_indices: FastMap<&'a str, i32>,
     pub(super) independent: bool,
     first_error: Option<(usize, cadmpeg_core::CodecError)>,
     inferred: Vec<(usize, EdgeReading, String, i64, i64)>,
@@ -88,7 +86,7 @@ where
     if projection_was_finalized(histories) {
         return Ok(None);
     }
-    let mut recipe_record_indices = crate::history_records::fast_map::FastMap::default();
+    let mut recipe_record_indices = FastMap::default();
     for recipe in recipes {
         if let Some(index) = recipe.record_index {
             recipe_record_indices.insert(recipe.id.as_str(), index.value);
@@ -96,7 +94,7 @@ where
     }
     let lookup = StateLookup::new(histories);
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut state_keys = crate::history_records::fast_map::FastSet::default();
+    let mut state_keys = FastSet::default();
     let independent = histories
         .iter()
         .flat_map(AsmHistory::states)
@@ -271,10 +269,7 @@ impl EdgeOperandPlan<'_> {
         (history_index, previous_index): (usize, usize),
         topology: &AsmHistoricalTopology,
         group: Vec<EdgeOperandJob<'_>>,
-        stepped_by_state: &mut crate::history_records::fast_map::FastMap<
-            usize,
-            Option<Box<AsmHistoricalTopology>>,
-        >,
+        stepped_by_state: &mut FastMap<usize, Option<Box<AsmHistoricalTopology>>>,
         batch: &mut EdgeOperandBatch,
     ) {
         let Some(history) = histories.get(history_index) else {
@@ -435,7 +430,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
         jobs,
         independent,
         |histories, history_index, previous_index, topology, group, batch| {
-            let mut stepped_by_state = crate::history_records::fast_map::FastMap::default();
+            let mut stepped_by_state = FastMap::default();
             plan.visit(
                 histories,
                 (history_index, previous_index),
@@ -533,7 +528,7 @@ pub(super) struct EdgeOperandCaches<'a> {
 pub(super) fn bind_historical_edge_operand<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'a>,
-    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
+    recipe_record_indices: &FastMap<&str, i32>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
@@ -1680,7 +1675,7 @@ fn named_wire_edge(
 
 fn bind_cross_history_pattern_direction_edges(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
-    scope_index: &crate::history_records::fast_map::FastMap<
+    scope_index: &FastMap<
         (Option<&str>, u32),
         Option<&crate::records::feature::scope::DesignParameterScope>,
     >,

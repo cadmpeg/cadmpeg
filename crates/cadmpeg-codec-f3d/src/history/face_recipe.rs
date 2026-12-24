@@ -2,6 +2,8 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
+use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
@@ -10,10 +12,7 @@ use crate::records::topology::face::{
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
-use std::collections::{BTreeSet, HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use std::collections::BTreeSet;
 
 mod mixed_nodes;
 pub(super) mod own_name;
@@ -221,16 +220,7 @@ impl FaceRecipeIndex {
                 }
             }
         }
-        let mut coedge_rows = FastMap::with_capacity_and_hasher(
-            topology.coedge_topology.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        for row in &topology.coedge_topology {
-            coedge_rows
-                .entry(row.coedge)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(row));
-        }
+        let coedge_rows = KeyedRows::indexed(&topology.coedge_topology);
         let loops_of = members_by_owner(&topology.face_loops);
         let coedges_of = members_by_owner(&topology.loop_coedges);
         for &face in &topology.faces {
@@ -249,7 +239,7 @@ impl FaceRecipeIndex {
                 }
                 let mut edges = Vec::new();
                 for &coedge in coedges {
-                    let Some(Some(row)) = coedge_rows.get(&coedge) else {
+                    let Some(row) = coedge_rows.sole(coedge) else {
                         return false;
                     };
                     if row.owner_loop != loop_ {

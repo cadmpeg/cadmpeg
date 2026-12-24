@@ -23,7 +23,7 @@ use crate::design::geometry::{
     ProfileGeometryWork,
 };
 use crate::history_records::face_points::FacePoints;
-use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::states::histories_of_scope;
 use crate::ids::native_stream;
@@ -47,6 +47,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, ProfileLoop,

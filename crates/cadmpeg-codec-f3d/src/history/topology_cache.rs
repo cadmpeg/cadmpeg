@@ -5,12 +5,9 @@ use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
 use super::topology_rows::unique_rows;
 use crate::history_records::face_points::FaceBoundaries;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::AsmHistoricalTopology;
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
