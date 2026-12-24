@@ -348,28 +348,24 @@ pub(super) fn exactness(
 /// The root definition of the document: the one the placement attachment
 /// states for an assembly, else a part definition stored in the root file
 /// that owns every current body. The flag is true where this states it.
-pub(super) fn root_definition(ir: &mut CadIr) -> Result<(ProductDefinitionId, bool), CodecError> {
-    if let Some(root) = ir
+pub(super) fn root_definition(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+) -> Result<(ProductDefinitionId, bool), CodecError> {
+    let minted = !ir
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.is_root())
-    {
-        return Ok((root.id.clone(), false));
-    }
+        .any(ProductDefinition::is_root);
     let id = ProductDefinitionId::mint(PART_ROOT).map_err(CodecError::malformed)?;
-    let mut root = ProductDefinition::root(id.clone(), ExternalDocument::default());
-    root.kind = Some(ProductDefinitionKind::Part);
-    root.bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    root.bodies.sort();
-    ir.model.product_definitions.push(root);
+    let root = ir.root_definition(ctx, id, ExternalDocument::default())?;
+    if minted {
+        root.kind = Some(ProductDefinitionKind::Part);
+        root.bodies.sort();
+    }
+    let id = root.id.clone();
     ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok((id, true))
+    Ok((id, minted))
 }
 
 /// One ordered timeline of the history in construction order. The decoder

@@ -134,16 +134,7 @@ impl<'a> Places<'a> {
             at = self.parents.get(at)?;
             chain.push(at.clone());
         }
-        Some(OccurrencePath(
-            chain
-                .into_iter()
-                .rev()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence),
-                    configuration: None,
-                })
-                .collect(),
-        ))
+        Some(chain.into_iter().rev().collect())
     }
 
     /// The path from `owner` to the one occurrence of `home`; `None` where
@@ -1460,7 +1451,7 @@ fn axis_limits(
 ) -> Option<AxisLimits> {
     match axis {
         FreeAxis::Rotation(axis) => {
-            let limits = bounds.and_then(|(min, max)| axis_bounds(min, max, Angle::new));
+            let limits = bounds.and_then(|bounds| axis_bounds(bounds, Angle::new));
             let rest = rest.and_then(Angle::new).map(Dimension::Literal);
             (limits.is_some() || rest.is_some()).then_some(AxisLimits::Rotation {
                 axis,
@@ -1469,7 +1460,7 @@ fn axis_limits(
             })
         }
         FreeAxis::Translation(axis) => {
-            let limits = bounds.and_then(|(min, max)| axis_bounds(min, max, Length::new));
+            let limits = bounds.and_then(|bounds| axis_bounds(bounds, Length::new));
             let rest = rest.and_then(Length::new).map(Dimension::Literal);
             (limits.is_some() || rest.is_some()).then_some(AxisLimits::Translation {
                 axis,
@@ -1481,10 +1472,12 @@ fn axis_limits(
     }
 }
 
-fn axis_bounds<Q>(min: f64, max: f64, value: impl Fn(f64) -> Option<Q>) -> Option<Bounds<Q>> {
-    let min = value(min).map(Dimension::Literal);
-    let max = value(max).map(Dimension::Literal);
-    (min.is_some() || max.is_some()).then_some(Bounds { min, max })
+/// The range between two ordered values.
+fn axis_bounds<Q: PartialOrd>(
+    (min, max): (f64, f64),
+    value: impl Fn(f64) -> Option<Q>,
+) -> Option<Bounds<Q>> {
+    Bounds::literal(value(min), value(max)).ok().flatten()
 }
 
 /// The affine rows of a frame, row by row, as text.

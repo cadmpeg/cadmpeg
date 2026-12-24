@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence grounding from the assembly state reader.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
@@ -293,41 +293,24 @@ pub(crate) fn scope_for(
             (
                 id.clone(),
                 OccurrenceDesign {
-                    configuration: None,
-                    arrangements: Vec::new(),
                     grounded: grounded.contains(id).then_some(true),
-                    flexible: None,
-                    parameters: BTreeMap::new(),
+                    ..OccurrenceDesign::default()
                 },
             )
         })
         .collect();
-    let spanned = ir.spanned_definitions(&root.id);
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|entry| entry.bodies.iter()),
-            )
-        })
-        .cloned()
-        .collect::<BTreeSet<BodyId>>();
-    Ok(Some(DesignScope {
+    let mut scope = DesignScope {
         definition: root.id.clone(),
         roots: Vec::new(),
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences,
         current: Vec::new(),
-        unproduced,
+        unproduced: BTreeSet::new(),
         unstated: None,
-    }))
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    Ok(Some(scope))
 }
 
 #[cfg(test)]
@@ -884,17 +867,13 @@ mod tests {
 
     #[test]
     fn instance_bodies_of_the_root_definition_are_unproduced() {
-        use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
         use cadmpeg_ir::products::InstanceBodies;
         let (mut ir, id) = document();
         let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
         ir.model.product_definitions[0]
             .instance_bodies
             .push(InstanceBodies {
-                occurrence: OccurrencePath(vec![PathStep {
-                    occurrence: StepRef::Occurrence(id.clone()),
-                    configuration: None,
-                }]),
+                occurrence: std::iter::once(id.clone()).collect(),
                 bodies: vec![body("changed")],
             });
         let arena = DecodeArena::new();

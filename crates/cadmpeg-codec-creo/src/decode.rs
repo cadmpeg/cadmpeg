@@ -10,7 +10,10 @@
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::container;
@@ -100,14 +103,9 @@ pub(crate) fn decode(
         ctx.container_only(),
     )?;
     body.losses.extend(transfer_losses);
-    if let Some(definition) = ir.state_root_definition(
-        ctx,
-        crate::identity::compose_checked::<cadmpeg_ir::ids::ProductDefinitionId>(
-            &crate::identity::MODEL_PRODUCT_DEFINITION,
-            "root",
-        )?,
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )? {
+    if let Some(definition) =
+        ir.state_root_definition(ctx, root_definition_id()?, ExternalDocument::default())?
+    {
         definition.units = scan
             .framing
             .principal_unit
@@ -165,6 +163,19 @@ pub(crate) fn decode(
         body,
         source_fidelity,
     })
+}
+
+fn root_definition_id() -> Result<ProductDefinitionId, CodecError> {
+    crate::identity::compose_checked(&crate::identity::MODEL_PRODUCT_DEFINITION, "root")
+}
+
+/// The definition at the top of the model. The archive header states it when it
+/// names the model; it is minted here for a header that names none.
+fn root_definition<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir mut CadIr,
+) -> Result<&'ir mut ProductDefinition, CodecError> {
+    ir.root_definition(ctx, root_definition_id()?, ExternalDocument::default())
 }
 
 /// Gives up the section whose compressed payload `expansion` reports as

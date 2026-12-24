@@ -27,8 +27,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef, Witness,
+    Anchor, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -360,17 +359,9 @@ impl Operand<'_> {
     /// text, with its cached geometry in the coordinates of its definition
     /// as the witness, through the occurrence path of its component.
     fn pick(&self) -> Option<Picked> {
-        let context = self.path.map(|path| {
-            PickContext::Occurrence(OccurrencePath(
-                path.steps
-                    .iter()
-                    .map(|step| PathStep {
-                        occurrence: StepRef::Occurrence(step.clone()),
-                        configuration: None,
-                    })
-                    .collect(),
-            ))
-        });
+        let context = self
+            .path
+            .map(|path| PickContext::Occurrence(path.steps.iter().cloned().collect()));
         let witness = Witness {
             point: self.local_point(),
             direction: self.local_direction(),
@@ -546,17 +537,7 @@ fn named_component(record: &MateRecord, index: usize, tree: &Tree) -> JointConne
         .occurrence
         .as_ref()
         .and_then(|occurrence| tree.root_occurrence(occurrence))
-        .map(|path| {
-            PickContext::Occurrence(OccurrencePath(
-                path.steps
-                    .iter()
-                    .map(|step| PathStep {
-                        occurrence: StepRef::Occurrence(step.clone()),
-                        configuration: None,
-                    })
-                    .collect(),
-            ))
-        });
+        .map(|path| PickContext::Occurrence(path.steps.iter().cloned().collect()));
     match native_name(component.instance.clone()) {
         Some(native) => JointConnector::Entity(named(vec![Picked {
             target: PickTarget::Native { within: None },
@@ -1129,25 +1110,19 @@ fn face<'a>(record: &'a MateRecord, side: &'a MateSide) -> Option<(&'a Occurrenc
 fn face_connector(face: (&OccurrenceId, &str)) -> Option<JointConnector> {
     let (occurrence, surface) = face;
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence.clone()),
-            configuration: None,
-        }]))),
+        context: Some(PickContext::Occurrence(
+            std::iter::once(occurrence.clone()).collect(),
+        )),
         native: Some(NativeName::text(
             cadmpeg_ir::codec_id!("sldprt"),
             NonBlankString::new(surface)?,
         )),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
-    Some(JointConnector::Entity(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    }))
+    Some(JointConnector::Entity(Selection::one(
+        Anchor::Current,
+        pick,
+    )))
 }
 
 #[cfg(test)]

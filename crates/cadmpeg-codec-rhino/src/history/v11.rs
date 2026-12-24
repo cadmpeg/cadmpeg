@@ -217,9 +217,7 @@ pub(crate) fn project(
         unproduced: BTreeSet::default(),
         unstated: None,
     };
-    let spanned = ir.spanned_definitions(&scope.definition);
-    scope.unproduced =
-        ir.unproduced_bodies(&scope, |definition| spanned.contains(definition.as_str()));
+    scope.unproduced = ir.unproduced_bodies(&scope);
     Ok(Design {
         features,
         containers,

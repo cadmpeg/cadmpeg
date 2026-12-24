@@ -2963,10 +2963,7 @@ fn state_root<'i>(
 ) -> Result<Option<&'i mut cadmpeg_ir::products::ProductDefinition>, CodecError> {
     ir.state_root_definition(
         ctx,
-        cadmpeg_ir::ids::ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
-            cadmpeg_ir::identity_key!("root"),
-        ),
+        crate::design_v11::root_definition_id(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )
 }
