@@ -322,9 +322,8 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         Record::Shell {
             refinement_index: None,
             shell,
-            ..
         } => {
-            assert!(matches!(shell.points, Points::Quantized { .. }));
+            assert!(matches!(shell.points, Points::Quantized));
         }
         other => panic!("{other:?}"),
     }
@@ -342,7 +341,7 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
     match walker.next().unwrap() {
         Record::Shell { shell, .. } => {
             assert_eq!(shell.vertex_count, 1);
-            assert!(matches!(shell.faces, Faces::Connectivity { .. }));
+            assert!(matches!(shell.faces, Faces::Connectivity));
         }
         other => panic!("{other:?}"),
     }
@@ -451,15 +450,15 @@ fn rendering_options_three_words_and_misc_opcodes_walk() {
         walker.next().unwrap(),
         Record::RenderingOptions(_)
     ));
-    assert!(matches!(walker.next().unwrap(), Record::MarkerSize { .. }));
-    assert!(matches!(walker.next().unwrap(), Record::MarkerSymbol(_)));
+    assert!(matches!(walker.next().unwrap(), Record::MarkerSize));
+    assert!(matches!(walker.next().unwrap(), Record::MarkerSymbol));
     assert!(matches!(walker.next().unwrap(), Record::LinePattern(_)));
-    assert!(matches!(walker.next().unwrap(), Record::UserIndex { .. }));
+    assert!(matches!(walker.next().unwrap(), Record::UserIndex));
     assert!(matches!(
         walker.next().unwrap(),
         Record::UserIndexData { .. }
     ));
-    assert!(matches!(walker.next().unwrap(), Record::Grid { .. }));
+    assert!(matches!(walker.next().unwrap(), Record::Grid));
     assert!(matches!(
         walker.next().unwrap(),
         Record::Text {
@@ -472,17 +471,11 @@ fn rendering_options_three_words_and_misc_opcodes_walk() {
         walker.next().unwrap(),
         Record::EllipticalArc { .. }
     ));
-    assert!(matches!(
-        walker.next().unwrap(),
-        Record::DistantLight { .. }
-    ));
+    assert!(matches!(walker.next().unwrap(), Record::DistantLight));
     assert!(matches!(walker.next().unwrap(), Record::NurbsCurve { .. }));
-    assert!(matches!(
-        walker.next().unwrap(),
-        Record::Selectability { .. }
-    ));
-    assert!(matches!(walker.next().unwrap(), Record::Callback(_)));
-    assert!(matches!(walker.next().unwrap(), Record::Handedness(_)));
+    assert!(matches!(walker.next().unwrap(), Record::Selectability));
+    assert!(matches!(walker.next().unwrap(), Record::Callback));
+    assert!(matches!(walker.next().unwrap(), Record::Handedness));
     assert!(matches!(walker.next().unwrap(), Record::End));
 }
 

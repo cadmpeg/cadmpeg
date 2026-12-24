@@ -70,14 +70,7 @@ fn points_decode_raw_and_reject_quantized_or_truncated() {
     );
     assert_eq!(decode_points(3, Points::Raw(&raw)), Err(ShellError::Points));
     assert_eq!(
-        decode_points(
-            1,
-            Points::Quantized {
-                bits: 8,
-                bounds: [0.0; 6],
-                codes: &[],
-            }
-        ),
+        decode_points(1, Points::Quantized),
         Err(ShellError::QuantizedPoints)
     );
     assert!(ShellError::QuantizedPoints.text().contains("quantized"));
@@ -141,7 +134,7 @@ fn faces_decode_8_16_and_32_bit_strips_and_empty_lists() {
 #[test]
 fn faces_reject_connectivity_bad_width_alignment_bounds_and_limit() {
     assert_eq!(
-        decode_faces(3, Faces::Connectivity { stream: &[] }, 10),
+        decode_faces(3, Faces::Connectivity, 10),
         Err(ShellError::ConnectivityStream)
     );
     assert!(ShellError::ConnectivityStream

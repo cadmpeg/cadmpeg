@@ -278,7 +278,7 @@ impl Projector<'_, '_> {
         // Count global and segment cameras and metadata text slots everywhere in the tree.
         for record in &segment.records {
             match record.kind {
-                RecordKind::ViewCamera(_) => self.counters.cameras += 1,
+                RecordKind::ViewCamera => self.counters.cameras += 1,
                 RecordKind::Slot {
                     id,
                     kind: SlotKind::Text,
