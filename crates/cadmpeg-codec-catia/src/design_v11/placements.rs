@@ -526,6 +526,8 @@ impl<'r, 'a> Placements<'r, 'a> {
             let [constant] = self.scalars(definition.record, "Length")?;
             frame.origin + normal.as_raw().scale(constant / length.get())
         };
+        // The definition has no horizontal direction, and a stored plane has one.
+        definition.assumed = true;
         Some(plane(origin, normal))
     }
 
@@ -547,7 +549,8 @@ impl<'r, 'a> Placements<'r, 'a> {
             origin: origin - normal.scale((origin - support.origin).dot(normal)),
             axes: [
                 h,
-                UnitVector3::normalized(normal.cross(*h.as_raw()))?,
+                second_axis(definition.record)
+                    .or_else(|| UnitVector3::normalized(normal.cross(*h.as_raw())))?,
                 support.normal,
             ],
         })
@@ -650,11 +653,21 @@ pub(super) fn settled_definition<'a>(
                 || classes::PRINCIPAL_PLANES.contains(&class)
                 || FACES.contains(&class)
         }),
-        "GSMLinePtPt" => true,
-        "GSMPointCoord" => ["RefAxis", "RefPoint"]
-            .iter()
-            .all(|name| definition.fields().entity(name).is_none()),
+        "GSMLinePtPt" | "GSMPlaneOffsetPt" | "GSMPointCenter" | "GSMPointCoord" => true,
+        "GSMPlaneEquation" => definition.fields().entity("RefPoint").is_some(),
+        "GSMPointOnPlane" => {
+            second_axis(definition).is_some() && definition.fields().entity("RefPoint").is_none()
+        }
         _ => false,
+    }
+}
+
+/// The direction in the plane that the second coordinate of a point on it is
+/// along.
+pub(super) fn second_axis(definition: &NamedRecord<'_>) -> Option<UnitVector3> {
+    match definition.properties().reals("Position")?.as_slice() {
+        &[x, y, z] => UnitVector3::normalized(Vector3::new(x, y, z)),
+        _ => None,
     }
 }
 
