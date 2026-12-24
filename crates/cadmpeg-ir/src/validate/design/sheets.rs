@@ -57,7 +57,7 @@ pub(super) struct Entering {
 
 /// What an operation does to the sheet-metal bodies of a state.
 enum Effect<'a> {
-    /// It changes no body.
+    /// It makes, removes, and reshapes no sheet-metal body.
     Keeps,
     /// It can reshape, copy, or split a body and makes no sheet-metal body.
     Reshapes,
@@ -252,7 +252,8 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
         | FeatureOperation::SpatialSketch(_)
         | FeatureOperation::Spreadsheet(_)
         | FeatureOperation::Datum(_)
-        | FeatureOperation::Curve(_) => Effect::Keeps,
+        | FeatureOperation::Curve(_)
+        | FeatureOperation::ReverseBodies(_) => Effect::Keeps,
         FeatureOperation::DeleteBodies(delete) => Effect::Deletes(delete),
         FeatureOperation::Extrude(_)
         | FeatureOperation::Revolve(_)

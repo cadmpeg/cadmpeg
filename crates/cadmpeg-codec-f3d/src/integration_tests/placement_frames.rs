@@ -3,8 +3,11 @@
 //! System.
 
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::selection::Picks;
 
 use super::decode;
 use crate::loss::F3dLossCode;
@@ -154,6 +157,58 @@ fn an_unflipped_joint_origin_states_its_solved_frame() {
         [1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0],
     );
+}
+
+/// The numbers of the records that the frame datum of the design takes as its
+/// inputs.
+fn input_records(placement: Placement) -> Vec<Vec<i64>> {
+    let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
+    let mut frames = result.ir().design.features.iter().filter_map(|feature| {
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            return None;
+        };
+        match &datum.element {
+            DatumElement::Frame(frame) => Some(frame.inputs.as_slice()),
+            _ => None,
+        }
+    });
+    let inputs = frames.next().expect("a frame datum");
+    inputs
+        .iter()
+        .map(|input| {
+            let Some(InputReference::Picks(selection)) = &input.reference else {
+                panic!("a selection")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("a named pick")
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("one pick")
+            };
+            match pick.native.as_ref().map(|name| &name.value) {
+                Some(NativeNameValue::Integers(record)) => record.clone(),
+                name => panic!("a record number, found {name:?}"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_frame_states_each_input_record_of_its_carrier() {
+    for (owner, inputs) in [
+        (Owner::JointOrigin, 1),
+        (Owner::JointOrigin, 3),
+        (Owner::CoordinateSystem, 2),
+    ] {
+        let placement = Placement {
+            owner,
+            inputs,
+            flip: 0,
+            matrix: AXES,
+        };
+        let expected = (0..inputs).map(|_| vec![2402]).collect::<Vec<_>>();
+        assert_eq!(input_records(placement), expected);
+    }
 }
 
 #[test]

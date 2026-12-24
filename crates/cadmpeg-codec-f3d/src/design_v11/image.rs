@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Canvases and decals in the v11 design layer (§6.4).
 
+use std::collections::HashMap;
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::assets::AssetContent;
@@ -12,13 +14,66 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{Source, MM_PER_CM};
+use crate::design::features::{composed_name_loss, stored_name};
+use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::decal::DesignDecalPlacement;
+use crate::records::canvas::DesignCanvasImage;
+use crate::records::decal::{DesignDecalImage, DesignDecalPlacement};
+use crate::records::feature::scope::DesignFeatureKind;
+
+/// Give the canvases and decals of `features` the names that their image
+/// records store, and charge each of them that keeps a composed name.
+pub(super) fn names(
+    features: &mut [crate::design::features::Feature<'_>],
+    canvases: &[DesignCanvasImage],
+    decals: &[DesignDecalImage],
+    losses: &mut Vec<LossNote>,
+) {
+    let mut stored = HashMap::<(&str, u32), Option<&str>>::new();
+    let mut state = |id, record: u32, name| {
+        if let Some(stream) = native_stream(id) {
+            stored
+                .entry((stream, record))
+                .and_modify(|known| *known = known.filter(|known| Some(*known) == name))
+                .or_insert(name);
+        }
+    };
+    for image in canvases {
+        state(&image.id, image.scope_record_index, Some(image.label()));
+    }
+    for image in decals {
+        state(
+            &image.id,
+            image.scope_record_index(),
+            image
+                .placement
+                .as_ref()
+                .map(|placement| placement.image_name.as_str()),
+        );
+    }
+    for feature in features {
+        let scope = feature.scope;
+        if !matches!(
+            scope.kind(),
+            DesignFeatureKind::Canvas | DesignFeatureKind::Decal
+        ) || stored_name(scope).is_some()
+        {
+            continue;
+        }
+        let name = native_stream(&scope.id)
+            .and_then(|stream| *stored.get(&(stream, scope.record_index))?);
+        match name {
+            Some(name) => name.clone_into(&mut feature.name),
+            None => losses.push(composed_name_loss(scope, &feature.name)),
+        }
+    }
+}
 
 /// A canvas states its image, its frame and its opacity as options.
 pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
