@@ -29,6 +29,7 @@ fn sheet(named: &[i64]) -> AsmHistoricalTopology {
         selector: 1,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![50],
         ordinal: 0,
     };
@@ -323,6 +324,7 @@ fn the_edges_that_the_clauses_name_at_the_ends_select_the_edge() {
                     selector: 1,
                     token: token.into(),
                     token_integer: 0,
+                    discriminator: 0,
                     design_references: vec![50],
                     ordinal: 0,
                 });
@@ -385,6 +387,7 @@ fn an_edge_of_a_face_that_the_recipe_does_not_count_is_not_selected() {
                 selector: 1,
                 token: token.into(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![50],
                 ordinal: 0,
             });
@@ -392,4 +395,41 @@ fn an_edge_of_a_face_that_the_recipe_does_not_count_is_not_selected() {
     let references: [Names<'_>; 3] = [&[("edge", &[50])], &[("first", &[50])], &[("third", &[50])]];
     let selected = selected_in(DesignFeatureKind::Loft, &FREE_EDGE, &references, before);
     assert_eq!(selected, (None, Vec::new()));
+}
+
+#[test]
+fn a_proof_from_the_plain_faces_precedes_an_assumed_name() {
+    // The first side names the second reference by its one-based number.
+    const PROGRAM: [i32; 19] = [
+        0, -1, 1, 1, -1, 2, -1, 1, 2, -1, 0, 0, -1, 1, 2, -1, 0, 0, -1,
+    ];
+    let mut before = sheet_with_second_names(60);
+    for row in &mut before.loop_coedges {
+        row.member_refs.truncate(1);
+    }
+    for row in &mut before.coedge_topology {
+        row.next = row.coedge;
+        row.previous = row.coedge;
+    }
+    // Both faces carry the reference of the recipe. The attribute of the first
+    // one holds a discriminator, so that only the name of the face adds it.
+    for (face, discriminator, ordinal) in [(FACES[0], 5, 1), (FACES[1], 0, 0)] {
+        before
+            .persistent_subentity_tags
+            .push(AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Face,
+                entity_ref: face,
+                selector: 1,
+                token: "recipe".into(),
+                token_integer: 0,
+                discriminator,
+                design_references: vec![23],
+                ordinal,
+            });
+    }
+    before
+        .persistent_subentity_tags
+        .sort_by_key(|tag| tag.entity_ref);
+    let selected = selected_in(DesignFeatureKind::Loft, &PROGRAM, &TWO_NAMES, before);
+    assert_eq!(selected, (Some(FREE[1]), Vec::new()));
 }

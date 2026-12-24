@@ -356,6 +356,7 @@ fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![331],
             ordinal: 0,
         },
@@ -367,6 +368,7 @@ fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![999],
             ordinal: 0,
         },
@@ -378,6 +380,7 @@ fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
             selector: 2,
             token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![331],
             ordinal: 0,
         },
@@ -389,6 +392,7 @@ fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![331],
             ordinal: 0,
         },
@@ -400,6 +404,7 @@ fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
             selector: 2,
             token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![331],
             ordinal: 0,
         },
@@ -435,6 +440,7 @@ fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![331],
             ordinal: 0,
         },
@@ -446,6 +452,7 @@ fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![331],
             ordinal: 0,
         },
@@ -1104,6 +1111,7 @@ fn recipe_references_preserve_signed_design_keys_and_refuse_truncation() {
         selector: 2,
         token: cadmpeg_core::text::NonBlankString::new("37").unwrap(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![-73],
         ordinal: 0,
     };
@@ -1145,6 +1153,7 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
             selector: 2,
             token: cadmpeg_core::text::NonBlankString::new("37").unwrap(),
             token_integer,
+            discriminator: 0,
             design_references: vec![-73],
             ordinal: 0,
         };
@@ -1163,6 +1172,50 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
         assert!(reference.candidate_faces.is_empty());
         super::bind_recipe_reference_candidates(reference, &[tag], None);
         assert_eq!(reference.candidate_faces, [face]);
+    }
+}
+
+#[test]
+fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
+    // The outer face and the bend face of a flange carry one token and the
+    // same Design references.
+    let words = [0_u32, 67_109_376];
+    let mut prefix = vec![0; 10];
+    for word in [1_u32, 3, 2] {
+        prefix.extend_from_slice(&word.to_le_bytes());
+    }
+    for discriminator in words {
+        for word in [1_u32, 1] {
+            prefix.extend_from_slice(&word.to_le_bytes());
+        }
+        prefix.extend_from_slice(b"2");
+        for word in [0, 2, 307, 309, discriminator] {
+            prefix.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    prefix.extend_from_slice(&[0; 4]);
+    let mut references = super::decode_recipe_references(&prefix, 0);
+    let read = references.iter().map(|reference| reference.discriminator);
+    assert_eq!(read.collect::<Vec<_>>(), [0, 0, 67_109_376, 67_109_376]);
+    assert_eq!(
+        crate::records::topology::face::prefix_operand_ordinals(&references),
+        Some(vec![0, 0, 1, 1])
+    );
+    let faces =
+        ["test:model:face#outer", "test:model:face#bend"].map(|id| FaceId::mint(id).unwrap());
+    let tags = [0, 1].map(|at: usize| PersistentSubentityTag {
+        id: format!("tag-{at}"),
+        target: AttributeTarget::Face(faces[at].clone()),
+        selector: 1,
+        token: cadmpeg_core::text::NonBlankString::new("2").unwrap(),
+        token_integer: 0,
+        discriminator: words[at],
+        design_references: vec![307, 309],
+        ordinal: 0,
+    });
+    for (at, reference) in references.iter_mut().enumerate() {
+        super::bind_recipe_reference_candidates(reference, &tags, None);
+        assert_eq!(reference.candidate_faces, [faces[at / 2].clone()]);
     }
 }
 
@@ -1245,4 +1298,49 @@ fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
     let mut multi_extra_two_zeros = multi.clone();
     multi_extra_two_zeros.extend_from_slice(&[0, 0]);
     assert!(!super::recipe_reference_suffix(&multi_extra_two_zeros));
+}
+
+#[test]
+fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
+    use super::RecipeTags;
+    use crate::records::dimensions::DesignRecipeReference;
+
+    let tag = |attribute: u32, ordinal: u32, face: &str, discriminator| PersistentSubentityTag {
+        id: format!("f3d:design:persistent-subentity-tag#{attribute}:{ordinal}"),
+        target: AttributeTarget::Face(FaceId::mint(face).expect("identity grammar")),
+        selector: 1,
+        token: cadmpeg_core::text::NonBlankString::new("2").unwrap(),
+        token_integer: 0,
+        discriminator,
+        design_references: vec![40],
+        ordinal,
+    };
+    let mut name: DesignRecipeReference = json::from_value(cadmpeg_core::json!({
+        "selector": 1, "selector_offset": 0, "token": "2", "token_offset": 8,
+        "discriminator": 0x0400_0200, "design_reference": 40,
+        "design_reference_offset": 13,
+    }))
+    .unwrap();
+    // The attribute 2 holds a zero and a nonzero group.
+    let tags = [
+        tag(1, 0, "f3d:brep:entity#10", 0),
+        tag(2, 0, "f3d:brep:entity#20", 0),
+        tag(2, 1, "f3d:brep:entity#20", 0x0400_0200),
+        tag(3, 0, "f3d:brep:entity#30", 0x0400_0100),
+    ];
+    let owner = "f3d:design:edge-operand#1";
+    let all = RecipeTags::new(&tags);
+    all.bind(&mut name, owner);
+    let names = [name];
+    let faces = |tags: &RecipeTags<'_>, names: &[DesignRecipeReference]| {
+        tags.recipe_faces(40, names, owner)
+            .iter()
+            .map(|face| face.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names[0].candidate_faces.len(), 1);
+    assert_eq!(faces(&all, &names), ["f3d:brep:entity#10"]);
+    let other = RecipeTags::new(&tags[1..]);
+    assert_eq!(faces(&other, &names), ["f3d:brep:entity#20"]);
+    assert!(faces(&other, &[]).is_empty());
 }

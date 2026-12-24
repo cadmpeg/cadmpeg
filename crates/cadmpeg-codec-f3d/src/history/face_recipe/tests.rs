@@ -248,7 +248,7 @@ fn singleton_lanes() -> Vec<BTreeSet<i64>> {
 /// `ordinals` in their stored order, without the vertex shape gates.
 fn corner_walk_without_gates(index: &FaceRecipeIndex, vertex: i64, ordinals: &[i32]) -> bool {
     let corners = &index.corners[&vertex];
-    let mut incidence = std::collections::HashMap::<_, Vec<_>>::new();
+    let mut incidence = super::FastMap::<_, Vec<_>>::default();
     for (position, corner) in corners.iter().enumerate() {
         for &edge in &corner.edges {
             incidence.entry(edge).or_default().push(position);
@@ -1166,6 +1166,7 @@ fn edge_ref(ordinal: u64, edge: i64) -> crate::records::dimensions::DesignRecipe
         selector_offset: ordinal,
         token: format!("edge{ordinal}"),
         token_integer: 0,
+        discriminator: 0,
         token_offset: ordinal,
         design_reference: i64::try_from(ordinal).unwrap(),
         design_reference_offset: ordinal,
@@ -1288,6 +1289,7 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
                 selector_offset: ordinal,
                 token: format!("face{ordinal}"),
                 token_integer: 0,
+                discriminator: 0,
                 token_offset: ordinal,
                 design_reference: i64::try_from(ordinal).unwrap(),
                 design_reference_offset: ordinal,

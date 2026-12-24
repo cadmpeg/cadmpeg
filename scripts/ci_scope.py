@@ -22,7 +22,7 @@ import tomllib
 # These tools are covered by the complete Python suite and static CI checks.
 # New tools remain unclassified until their build inputs have been reviewed.
 PYTHON_ONLY = {
-    'check-codec-facade.py', 'check-corpus-budget.py', 'check-deny-census.py',
+    'check-build-reuse.py', 'check-codec-facade.py', 'check-corpus-budget.py', 'check-deny-census.py',
     'check-dialect-support.py', 'check-dialects.py', 'check-doc-anchors.py',
     'check-fmt.py', 'check-fuzz-seeds.py', 'check-resource-caps.py',
     'check-source-policy.py', 'check-rust-policy.py', 'cut_release.py',
@@ -52,6 +52,9 @@ LAYOUT_TEST_INPUTS = ('crates/cadmpeg-layout-tables/',)
 
 # Files outside every package whose only Rust readers are found by `readers`.
 EMBEDDED_ONLY = {'docs/dialect-id-conformance.toml'}
+
+# `golden_unknown_key_sweep` in cadmpeg-test-support walks these by directory.
+GOLDEN_DOCUMENT = re.compile(r'crates/[^/]+/tests/golden/.*\.json')
 
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*(concat!\(\s*env!\("CARGO_MANIFEST_DIR"\)\s*,\s*)?"([^"]*)"')
 # Tests join these to `CARGO_MANIFEST_DIR` and read the result at run time.
@@ -298,6 +301,8 @@ def select(root: Path, paths: list[str], *, full: bool = False,
         changed and not full and not fuzz
         and all(name.startswith('cadmpeg-codec-') for name in changed)
         and all(name.startswith('cadmpeg-codec-') for name in affected & fuzz_inputs)) else []
+    if any(GOLDEN_DOCUMENT.fullmatch(path) for path in paths):
+        affected |= {'cadmpeg-test-support'} & names
     return {
         'packages': sorted(affected),
         'rust': full or bool(affected),

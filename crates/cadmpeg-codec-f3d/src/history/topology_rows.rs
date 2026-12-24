@@ -12,6 +12,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use std::collections::{BTreeMap, HashMap};
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
 /// Smallest radial slope of a cone row, and the largest departure of its
 /// cross-section ratio from one.
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
@@ -226,7 +228,7 @@ pub(super) fn historical_topology(
             })
         })
         .collect::<Vec<_>>();
-    let mut blend_radii = HashMap::new();
+    let mut blend_radii = FastMap::default();
     for (owner, procedural) in &brep.procedural_surfaces {
         let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Blend(
             definition_payload,
@@ -354,7 +356,7 @@ pub(super) fn historical_topology(
         .collect::<Vec<_>>();
     surface_axes.sort_by_key(|a| a.surface);
 
-    let mut regions_by_body = HashMap::<&str, Vec<&str>>::new();
+    let mut regions_by_body = FastMap::<&str, Vec<&str>>::default();
     for region in &brep.regions {
         regions_by_body
             .entry(region.body.as_str())
@@ -374,7 +376,7 @@ pub(super) fn historical_topology(
             );
         }
     }
-    let mut faces_by_shell = HashMap::<&str, Vec<&str>>::new();
+    let mut faces_by_shell = FastMap::<&str, Vec<&str>>::default();
     for face in &brep.faces {
         faces_by_shell
             .entry(face.shell.as_str())
@@ -391,7 +393,7 @@ pub(super) fn historical_topology(
             );
         }
     }
-    let mut ring_neighbors = HashMap::new();
+    let mut ring_neighbors = FastMap::default();
     for loop_ in &brep.loops {
         let ring = loop_.coedges();
         for (ordinal, coedge) in ring.iter().enumerate() {
@@ -671,6 +673,7 @@ pub(crate) fn historical_topology_with_tags(
                 selector: tag.selector,
                 token,
                 token_integer: tag.token_integer,
+                discriminator: tag.discriminator,
                 design_references,
                 ordinal: tag.ordinal,
             },

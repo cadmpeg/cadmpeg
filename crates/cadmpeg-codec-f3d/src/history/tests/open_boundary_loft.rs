@@ -27,6 +27,7 @@ fn recipe_ref(
         selector_offset: 0,
         token: token.to_owned(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: selector,
         design_reference_offset: 0,

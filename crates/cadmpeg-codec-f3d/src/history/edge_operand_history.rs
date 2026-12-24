@@ -12,7 +12,7 @@ use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
 use super::projection_was_finalized;
-use super::recipe_index::RecipeTopologyCache;
+use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
 use super::treatment_candidates::{
     terminal_edge_recipe_faces, terminal_edge_recipe_reference_faces, treatment_radius_candidates,
@@ -22,6 +22,9 @@ use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashMap, HashSet};
+
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
@@ -459,7 +462,7 @@ pub(super) fn terminal_topologies(
 /// The one state of `history` that no bound transition names as its
 /// predecessor.
 pub(super) fn terminal_state(history: &AsmHistory) -> Option<&AsmDeltaState> {
-    let preceding: HashSet<i64> = history
+    let preceding: FastSet<i64> = history
         .states()
         .iter()
         .filter_map(|state| {
@@ -494,7 +497,7 @@ struct TransitionEdgeSets {
     deleted_edges: Vec<i64>,
     transition_deleted: Vec<i64>,
     updated_edges: Vec<i64>,
-    changed_edges: HashSet<i64>,
+    changed_edges: FastSet<i64>,
 }
 
 /// Indexes over the topologies of one previous state and its results.
@@ -503,13 +506,63 @@ pub(super) struct EdgeOperandCaches<'a> {
     pub(super) treatment: TreatmentCache<'a>,
     pub(super) topology_queries: TopologyQueryCache<'a>,
     pub(super) recipe_topologies: RecipeTopologyCache<'a>,
-    transition_edge_sets: HashMap<*const AsmDeltaState, Option<TransitionEdgeSets>>,
+    transition_edge_sets: FastMap<*const AsmDeltaState, Option<TransitionEdgeSets>>,
 }
 
+/// Bind the names and the candidate faces of `operand` and read its edge. The
+/// faces that only a name adds to the join by Design reference count where
+/// they settle the edge of the operand, and are left out where they do not.
 pub(super) fn bind_historical_edge_operand<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'a>,
     recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
+    caches: &mut EdgeOperandCaches<'a>,
+    face_boundaries: &mut FaceBoundaryArena,
+) -> Result<EdgeReading, cadmpeg_core::CodecError> {
+    let topology = transition.topology;
+    for reference in &mut operand.recipe_references {
+        bind_historical_recipe_reference_candidates(
+            reference,
+            topology,
+            &mut caches.recipe_topologies,
+        )?;
+    }
+    if let Some(recipe_record_index) = recipe_record_indices.get(operand.recipe_id.as_str()) {
+        let mut faces = |join| {
+            historical_recipe_faces(
+                i64::from(*recipe_record_index),
+                topology,
+                &mut caches.recipe_topologies,
+                join,
+            )
+        };
+        let plain = faces(ReferenceJoin::Plain)?;
+        let named = faces(ReferenceJoin::Named(&operand.recipe_references))?;
+        if named != plain {
+            let mut attempt = operand.clone();
+            attempt.candidate_faces = named;
+            let mut boundaries = FaceBoundaryArena::default();
+            let reading =
+                bind_edge_operand_transition(&mut attempt, transition, caches, &mut boundaries)?;
+            // An assumed name leaves the edge to a proof from the plain faces.
+            if reading != EdgeReading::FirstNamed
+                && crate::design::edge_resolve::resolved_edge_operand(&attempt).is_some()
+            {
+                *operand = attempt;
+                face_boundaries.absorb(boundaries);
+                return Ok(reading);
+            }
+        }
+        operand.candidate_faces = plain;
+    }
+    bind_edge_operand_transition(operand, transition, caches, face_boundaries)
+}
+
+/// Read the edge of `operand`, whose names and candidate faces are bound, from
+/// its transition.
+fn bind_edge_operand_transition<'a>(
+    operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
+    transition: &EdgeOperandTransition<'a>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
@@ -525,16 +578,9 @@ pub(super) fn bind_historical_edge_operand<'a>(
     let EdgeOperandCaches {
         treatment: treatment_cache,
         topology_queries,
-        recipe_topologies,
         transition_edge_sets,
+        ..
     } = caches;
-    for reference in &mut operand.recipe_references {
-        bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
-    }
-    if let Some(recipe_record_index) = recipe_record_indices.get(operand.recipe_id.as_str()) {
-        operand.candidate_faces =
-            historical_recipe_faces(i64::from(*recipe_record_index), topology, recipe_topologies)?;
-    }
     let Some(sets) = transition_edge_sets
         .entry(std::ptr::from_ref(state))
         .or_insert_with(|| {
@@ -569,8 +615,10 @@ pub(super) fn bind_historical_edge_operand<'a>(
                 .collect::<Vec<_>>();
             let mut transition_deleted = deleted_edges.clone();
             transition_deleted.sort_unstable();
-            let mut changed_edges =
-                HashSet::with_capacity(deleted_edges.len() + updated_edges.len());
+            let mut changed_edges = FastSet::with_capacity_and_hasher(
+                deleted_edges.len() + updated_edges.len(),
+                cadmpeg_ir::index::FastBuildHasher::default(),
+            );
             for edge in deleted_edges.iter().chain(&updated_edges) {
                 changed_edges.insert(*edge);
             }
@@ -1643,7 +1691,7 @@ fn bind_cross_history_pattern_direction_edges(
                 !index
                     .matching_tags(
                         &reference.token,
-                        reference.token_integer,
+                        (reference.token_integer, reference.discriminator),
                         reference.design_reference,
                     )
                     .is_empty()
@@ -1727,6 +1775,7 @@ mod tests {
             selector_offset: 0,
             token: String::new(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: 0,
             design_reference: 0,
             design_reference_offset: 0,

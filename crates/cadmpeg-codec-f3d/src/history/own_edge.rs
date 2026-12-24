@@ -158,10 +158,11 @@ pub(super) fn named_edge(
     for tag in topology.persistent_subentity_tags.iter().filter(|tag| {
         tag.entity_kind == AsmHistoricalEntityKind::Edge && edges.contains(&tag.entity_ref)
     }) {
-        for name in own
-            .chunk_by(same_name)
-            .filter(|name| name[0].token == tag.token && name[0].token_integer == tag.token_integer)
-        {
+        for name in own.chunk_by(same_name).filter(|name| {
+            name[0].token == tag.token
+                && name[0].token_integer == tag.token_integer
+                && name[0].discriminator == tag.discriminator
+        }) {
             let mut listed = name.iter().map(|reference| &reference.design_reference);
             if listed.clone().eq(&tag.design_references) {
                 exact.insert(tag.entity_ref);
