@@ -254,6 +254,17 @@ impl Read<'_> {
         exact.chamfer(&lane.id, &record.name)
     }
 
+    /// The counted lists of references that the object of `record` holds, in
+    /// stream order.
+    pub(in crate::design_v11) fn reference_lists(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::references::ReferenceList] {
+        let exact = self.objects.witnessed.exact_profiles;
+        self.object_span(record)
+            .map_or(&[], |(lane, span)| exact.reference_lists(&lane.id, &span))
+    }
+
     /// The bodies that the object of `record` selects, each by the
     /// `FACE_ID_2001` list of a face of it.
     pub(in crate::design_v11) fn walked_bodies(
