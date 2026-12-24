@@ -1151,7 +1151,9 @@ fn legacy_sections(data: &[u8], rows: Vec<DirectoryRow>) -> Vec<ScannedSection<'
     } in rows
     {
         let section = if legacy::compressed::is_compressed(data, offset) {
-            Section::scan(raw_name, offset, offset.saturating_add(length), None, data)
+            offset
+                .checked_add(length)
+                .and_then(|end| Section::scan(raw_name, offset, end, None, data))
         } else {
             directory_row_section(data, raw_name, 0, offset, length, None)
         };
