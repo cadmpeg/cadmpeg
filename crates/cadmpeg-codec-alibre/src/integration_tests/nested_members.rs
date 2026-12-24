@@ -171,3 +171,24 @@ fn a_member_that_the_file_of_the_subassembly_does_not_hold_is_reported() {
         0
     );
 }
+
+#[test]
+fn a_member_of_a_deeper_subassembly_that_does_not_decode_is_no_mismatch() {
+    // `top_flex` over `asm_nested`. Its second cylinder, which it does not
+    // hide, names the member of `asm_nested` for the cylinder of `asm_two`.
+    // Its other members name members that `asm_nested` does not hold.
+    let nested = swap(ASM_NESTED, &document(ASM_NESTED), &document(SUB3));
+    let top = swap(TOP_FLEX, SECOND_CYLINDER, TWO_LEVELS_DOWN);
+    let absent = |files: Files| {
+        let result = decode_with(&top, &files.replacing("sub3.AD_ASM", nested.clone()));
+        assert_valid(&result, "a member two levels down");
+        messages(&result, AlibreLossCode::AssemblyReferenceMismatch)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let whole = absent(Files::corpus());
+    let unread = absent(Files::corpus().replacing("asm_two.AD_ASM", vec![0; 512]));
+    assert_eq!(whole.len(), 1, "{whole:?}");
+    assert_eq!(unread, whole);
+}

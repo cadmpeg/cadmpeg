@@ -58,7 +58,7 @@ use crate::container::{
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::{merge_component, scoped_datums};
-use crate::nested::{answered, Below, Facts, Members as NamedMembers, Reached};
+use crate::nested::{answered, Answer, Below, Facts, Members as NamedMembers, Reached};
 use crate::operands::{self, Elements};
 use crate::part21;
 use crate::references::{self, extensions, Reference, EXTENSIONS};
@@ -1170,14 +1170,15 @@ fn place(
     // occurrence of that member.
     let (mut unread, mut shown, mut absent) = (0_usize, 0_usize, 0_usize);
     for member in inclusion.members.iter().filter(|member| member.nested()) {
-        let target = known.and_then(|members| answered(members, member));
-        match (hides(configuration, member), target) {
-            (true, Some(target)) => occurrence
+        let answer = known.map(|members| answered(members, member));
+        match (hides(configuration, member), answer) {
+            (true, Some(Answer::Component(target))) => occurrence
                 .overrides
                 .push(nested_visibility(&target.path, false)),
-            (true, None) => unread += 1,
-            (false, Some(target)) => shown += usize::from(target.hidden),
-            (false, None) => absent += usize::from(known.is_some()),
+            (true, _) => unread += 1,
+            (false, Some(Answer::Component(target))) => shown += usize::from(target.hidden),
+            (false, Some(Answer::Absent)) => absent += 1,
+            (false, Some(Answer::Unreached) | None) => {}
         }
     }
     for (count, counts) in [
@@ -1210,9 +1211,9 @@ fn hides(configuration: Option<&assembly::Configuration>, member: &assembly::Mem
         || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
 }
 
-/// The components that the members of the assembly name, for a parent
-/// assembly. A nested member that no component of a decoded subassembly
-/// answers names nothing.
+/// The members of the assembly with the components that they name, for a
+/// parent assembly. A nested member that no component of a decoded subassembly
+/// answers, and a member past the occurrence limit, has no component.
 fn reached(
     build: &Build,
     model: &Assembly,
@@ -1220,7 +1221,12 @@ fn reached(
     prototypes: &[ProductDefinitionId],
 ) -> NamedMembers {
     let configuration = model.active_configuration();
-    let mut members = NamedMembers::new();
+    let mut members = model
+        .inclusions
+        .iter()
+        .flat_map(|inclusion| &inclusion.members)
+        .filter_map(|member| Some((member.guid.as_ref()?.to_ascii_uppercase(), None)))
+        .collect::<NamedMembers>();
     for ((inclusion, occurrence), prototype) in model.inclusions.iter().zip(owned).zip(prototypes) {
         let direct = own(configuration, inclusion, occurrence, prototype);
         let known = build.nested.get(prototype);
@@ -1230,7 +1236,7 @@ fn reached(
             };
             let named = if member.nested() {
                 known
-                    .and_then(|known| answered(known, member))
+                    .and_then(|known| answered(known, member).component())
                     .map(|below| Reached {
                         hidden: below.hidden || direct.hidden || hides(configuration, member),
                         ..below.through(occurrence, direct.placement)
@@ -1238,7 +1244,7 @@ fn reached(
             } else {
                 Some(direct.clone())
             };
-            if let Some(named) = named {
+            if named.is_some() {
                 members.insert(guid.to_ascii_uppercase(), named);
             }
         }
@@ -1372,7 +1378,7 @@ fn operand(
         let Some(below) = build
             .nested
             .get(prototype)
-            .and_then(|known| answered(known, member))
+            .and_then(|known| answered(known, member).component())
         else {
             return Err(format!(
                 "the member #{} names a component of {} that no occurrence of a decoded subassembly answers",
@@ -1821,7 +1827,7 @@ fn configure(
                     if hidden == hides(Some(base), member) {
                         continue;
                     }
-                    match known.and_then(|members| answered(members, member)) {
+                    match known.and_then(|members| answered(members, member).component()) {
                         Some(target) => {
                             nested.push(nested_visibility(&target.path, !hidden));
                         }

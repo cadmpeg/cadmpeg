@@ -73,12 +73,44 @@ impl Reached {
 
 /// The components that the members of an assembly name, by the upper-case GUID
 /// of the member (attribute 5).
-pub(crate) type Members = BTreeMap<String, Reached>;
+///
+/// A member of a further subassembly that did not decode has the entry `None`:
+/// the file holds the member, and the component it names is not known.
+pub(crate) type Members = BTreeMap<String, Option<Reached>>;
 
-/// The component that `member` of a parent assembly names among `members`,
-/// the members of the subassembly it lies below.
-pub(crate) fn answered<'k>(members: &'k Members, member: &Member) -> Option<&'k Reached> {
-    members.get(&member.target.as_ref()?.to_ascii_uppercase())
+/// What the subassembly that a member lies below holds for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Answer<'k> {
+    /// The component that the member names.
+    Component(&'k Reached),
+    /// The file holds the member, but not the component that it names.
+    Unreached,
+    /// The file holds no such member.
+    Absent,
+}
+
+impl<'k> Answer<'k> {
+    /// The component, where the member names one that is known.
+    pub(crate) fn component(self) -> Option<&'k Reached> {
+        match self {
+            Self::Component(reached) => Some(reached),
+            Self::Unreached | Self::Absent => None,
+        }
+    }
+}
+
+/// What `members`, the members of the subassembly that `member` of a parent
+/// assembly lies below, hold for it.
+pub(crate) fn answered<'k>(members: &'k Members, member: &Member) -> Answer<'k> {
+    let held = member
+        .target
+        .as_ref()
+        .and_then(|target| members.get(&target.to_ascii_uppercase()));
+    match held {
+        Some(Some(reached)) => Answer::Component(reached),
+        Some(None) => Answer::Unreached,
+        None => Answer::Absent,
+    }
 }
 
 /// What an assembly gives to a parent assembly that places it.
@@ -97,7 +129,7 @@ impl Below {
         let members = self
             .members
             .into_iter()
-            .filter_map(|(guid, reached)| Some((guid, reached.scoped(key)?)))
+            .map(|(guid, reached)| (guid, reached.and_then(|reached| reached.scoped(key))))
             .collect();
         let mut elements = BTreeMap::new();
         for (definition, stated) in self.elements {
