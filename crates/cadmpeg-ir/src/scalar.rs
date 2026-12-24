@@ -1286,6 +1286,11 @@ impl ExtendedReal {
         (!value.is_nan()).then_some(Self(value))
     }
 
+    /// The value as a finite real, absent for an infinity.
+    pub(crate) fn finite(self) -> Option<FiniteReal> {
+        FiniteReal::new(self.0)
+    }
+
     /// `origin - scale * step`. The product of two finite values is finite
     /// or infinite, and a finite value less it is finite or infinite.
     pub(crate) fn stepped(origin: FiniteReal, scale: FiniteReal, step: FiniteReal) -> Self {

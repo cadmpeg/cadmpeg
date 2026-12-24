@@ -6,11 +6,12 @@ use super::{
     Point2,
 };
 use crate::math::portable::Portable;
-use crate::scalar::FiniteReal;
+use crate::scalar::{Angle, FiniteReal};
 use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 
 pub mod circle;
+pub mod ellipse;
 /// Bounded lines and circular arcs.
 pub mod segment;
 
@@ -43,6 +44,19 @@ pub fn orientation(a: Point2, b: Point2, p: Point2) -> Option<Ordering> {
         Some(value) => value.rescale(value.exponent())?.get().partial_cmp(&0.0),
         None => Some(Ordering::Equal),
     }
+}
+
+/// The range of the arc about `center` that runs counterclockwise from the
+/// direction of `from` to the direction of `to`: the end lies above the start
+/// by at most one turn. Two points in one direction span the full turn.
+/// `None` for a direction that is not finite.
+pub fn ccw_range(center: Point2, from: Point2, to: Point2) -> Option<[Angle; 2]> {
+    let [start, mut end] =
+        [from, to].map(|point| (point.v - center.v).portable_atan2(point.u - center.u));
+    while end <= start {
+        end += std::f64::consts::TAU;
+    }
+    Some([Angle::new(start)?, Angle::new(end)?])
 }
 
 /// Twice the signed area of a finite polygon. Exact products preserve small
@@ -646,6 +660,35 @@ mod tests {
     use super::{circle_intersections, line_circle_intersections, orientation, Point2};
     use crate::scalar::FiniteReal;
     use crate::units::FinitePoint2;
+
+    #[test]
+    fn a_counterclockwise_range_ends_at_most_one_turn_above_its_start() {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let center = Point2::new(1.0, 2.0);
+        let (right, top) = (Point2::new(3.0, 2.0), Point2::new(1.0, 5.0));
+        let (left, below) = (Point2::new(-1.0, 2.0), Point2::new(1.0, 1.0));
+        for (from, to, expected) in [
+            (right, top, [0.0, FRAC_PI_2]),
+            (top, right, [FRAC_PI_2, TAU]),
+            (left, below, [PI, 3.0 * FRAC_PI_2]),
+            (top, top, [FRAC_PI_2, FRAC_PI_2 + TAU]),
+        ] {
+            let range = super::ccw_range(center, from, to).unwrap();
+            assert_eq!(range.map(crate::scalar::Angle::get), expected);
+        }
+    }
+
+    #[test]
+    fn a_direction_on_the_branch_cut_spans_the_full_turn_with_itself() {
+        use std::f64::consts::{PI, TAU};
+        let center = Point2::new(0.0, 0.0);
+        // The angles are pi and -pi, one turn apart.
+        let range = super::ccw_range(center, Point2::new(-1.0, 0.0), Point2::new(-1.0, -0.0));
+        assert_eq!(
+            range.map(|range| range.map(crate::scalar::Angle::get)),
+            Some([PI, PI + TAU])
+        );
+    }
 
     #[test]
     fn numerical_audit_projection_preserves_underflowed_product_ratio() {

@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -1876,7 +1876,7 @@ impl<'a> Read<'a> {
                     return None;
                 };
                 let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
-                FinitePoint3::new(in_frame(frame, pt2.get()))
+                FinitePoint3::new(frame.model_point(pt2.get()))
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
@@ -2505,7 +2505,7 @@ impl<'a> Read<'a> {
             match entity.definition.solved_curve()? {
                 PlanarCurve::Point(_) => {}
                 PlanarCurve::Line { start, end } => {
-                    discs.extend([start, end].map(|end| (in_frame(frame, end.get()), 0.0)));
+                    discs.extend([start, end].map(|end| (frame.model_point(end.get()), 0.0)));
                 }
                 PlanarCurve::Circle { center, radius }
                 | PlanarCurve::Arc { center, radius, .. }
@@ -2513,7 +2513,7 @@ impl<'a> Read<'a> {
                     center,
                     radii: [radius, _],
                     ..
-                } => discs.push((in_frame(frame, center.get()), radius.get())),
+                } => discs.push((frame.model_point(center.get()), radius.get())),
                 _ => return None,
             }
         }
@@ -2646,17 +2646,6 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
-}
-
-/// The model-space place of `point` of the plane of `frame`.
-fn in_frame(frame: &FrameValue, point: Point2) -> Point3 {
-    let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
-    let origin = frame.origin.get();
-    Point3::new(
-        origin.x + point.u * x.x + point.v * y.x,
-        origin.y + point.u * x.y + point.v * y.y,
-        origin.z + point.u * x.z + point.v * y.z,
-    )
 }
 
 /// The lowercased component UUID of `scope`'s owning component, if it names one.

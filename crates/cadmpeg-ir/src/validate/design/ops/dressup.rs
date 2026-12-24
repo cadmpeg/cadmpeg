@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use super::super::frames;
 use super::super::records::DesignRecords;
-use crate::design::construction::{kinds, Construction, FrameValue, InputReference, Relation};
+use crate::design::construction::{kinds, Construction, InputReference, Relation};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::names::{GenerationRole, HoleFaceRole, TopoName};
@@ -26,10 +26,9 @@ use crate::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };
 use crate::math::point_grid::PointGrid;
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::report::check::Finding;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint2;
 
 pub(super) fn check_fillet(site: Site<'_, '_>, fillet: &Fillet, findings: &mut Vec<Finding>) {
     if fillet.sets.is_empty() {
@@ -729,13 +728,6 @@ fn check_hole_points_placed_agreement(
     }
 }
 
-fn sketch_point_to_3d(frame: &FrameValue, point: FinitePoint2) -> Point3 {
-    let p = point.get();
-    let d = Vector3::from(frame.x_axis).scale(p.u) + Vector3::from(frame.y_axis).scale(p.v);
-    let o = frame.origin.get();
-    Point3::new(o.x + d.x, o.y + d.y, o.z + d.z)
-}
-
 fn resolve_pick_points(
     index: &DesignRecords<'_>,
     pick: &Picked,
@@ -761,7 +753,7 @@ fn resolve_pick_points(
                         return None;
                     };
                     let frame = plane.resolved.as_ref()?;
-                    let pt3 = frames::point(owner_frame, sketch_point_to_3d(frame, *pt2))?;
+                    let pt3 = frames::point(owner_frame, frame.model_point(pt2.get()))?;
                     Some(vec![pt3])
                 }
                 PlanarCurve::Spatial(SpatialCurve::Point(pt3)) => {
@@ -810,19 +802,13 @@ fn resolve_pick_points(
                 };
                 match curve {
                     PlanarCurve::Point(pt) if want_points => {
-                        out.push(frames::point(owner_frame, sketch_point_to_3d(frame, *pt))?);
+                        out.push(frames::point(owner_frame, frame.model_point(pt.get()))?);
                     }
                     PlanarCurve::Circle { center, .. } if want_circles => {
-                        out.push(frames::point(
-                            owner_frame,
-                            sketch_point_to_3d(frame, *center),
-                        )?);
+                        out.push(frames::point(owner_frame, frame.model_point(center.get()))?);
                     }
                     PlanarCurve::Arc { center, .. } if want_arcs => {
-                        out.push(frames::point(
-                            owner_frame,
-                            sketch_point_to_3d(frame, *center),
-                        )?);
+                        out.push(frames::point(owner_frame, frame.model_point(center.get()))?);
                     }
                     PlanarCurve::Spatial(SpatialCurve::Point(pt3)) if want_points => {
                         out.push(frames::point(owner_frame, pt3.get())?);

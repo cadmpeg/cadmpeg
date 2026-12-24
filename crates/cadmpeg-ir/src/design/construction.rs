@@ -21,7 +21,7 @@ use super::options::NativeOptions;
 use super::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
 use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::math::portable::Portable;
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3};
@@ -761,6 +761,15 @@ impl FrameValue {
             && self.x_axis == UnitVector3::X_AXIS
             && self.y_axis == UnitVector3::Y_AXIS
             && self.z_axis == UnitVector3::Z_AXIS
+    }
+
+    /// The point of the model at the coordinates `point` along the x and the y
+    /// axis of the frame.
+    #[must_use]
+    pub fn model_point(&self, point: Point2) -> Point3 {
+        let offset =
+            Vector3::from(self.x_axis).scale(point.u) + Vector3::from(self.y_axis).scale(point.v);
+        self.origin.get().translated(offset, 1.0)
     }
 
     /// The frame of an affine transform: its translation and its columns, or

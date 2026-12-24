@@ -196,7 +196,7 @@ impl Patcher<'_> {
                     .get(&role.of)
                     .map(|&i| &entities[i])
                     .and_then(|entity| entity.definition.solved_curve()?.role_point(&role.role))
-                    .is_some_and(|at| near(at, position.get()))
+                    .is_some_and(|at| near(at.get(), position.get()))
             })
     }
 

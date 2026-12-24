@@ -20,8 +20,6 @@ use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::StoredOperand;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -45,7 +43,7 @@ pub(crate) struct ReadCurve {
 
 impl ReadCurve {
     pub(crate) fn geometric(planar: PlanarCurve) -> Self {
-        let ends = planar_ends(&planar);
+        let ends = planar.ends().map(|ends| ends.map(|end| [end.u, end.v]));
         Self {
             planar: Some(planar),
             native_kind: None,
@@ -375,59 +373,6 @@ pub(crate) fn frame_from_vectors(
         FiniteVector3::new(normal)?,
         FiniteVector3::new(u_axis)?,
     )
-}
-
-/// The start and end of a line, circular arc, elliptical arc, or clamped open spline.
-pub(crate) fn planar_ends(curve: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
-    match curve {
-        PlanarCurve::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let at = |angle: f64| {
-                let (sin, cos) = angle.portable_sin_cos();
-                [center.u + radius.get() * cos, center.v + radius.get() * sin]
-            };
-            Some([at(start.get()), at(end.get())])
-        }
-        PlanarCurve::Ellipse {
-            center,
-            major,
-            radii,
-            range: Some(bounds),
-        } => {
-            let [major_u, major_v] = major.get();
-            Some(bounds.map(|angle| {
-                let (sin, cos) = angle.get().portable_sin_cos();
-                let along = radii[0].get() * cos;
-                let across = radii[1].get() * sin;
-                [
-                    center.u + along * major_u - across * major_v,
-                    center.v + along * major_v + across * major_u,
-                ]
-            }))
-        }
-        PlanarCurve::Nurbs(curve) if !curve.periodic() => {
-            let knots = curve.knots().as_slice();
-            let degree = usize::try_from(curve.degree()).ok()?;
-            if knots.first() != knots.get(degree)
-                || knots.last() != knots.get(knots.len().checked_sub(degree.checked_add(1)?)?)
-            {
-                return None;
-            }
-            let [start, end] = match curve.pole_rows() {
-                PcurveNurbsPoles::Polynomial { points } => [points.first()?, points.last()?],
-                PcurveNurbsPoles::Rational { points } => {
-                    [&points.first()?.point, &points.last()?.point]
-                }
-            };
-            Some([[start.u, start.v], [end.u, end.v]])
-        }
-        _ => None,
-    }
 }
 
 /// The design constraint read from `pending`, using `entities` for a native

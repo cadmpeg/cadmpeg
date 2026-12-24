@@ -87,9 +87,19 @@ pub(crate) fn patch_line_profile(
             )
         })?;
         let (stream, carrier_attr) = parse_point_ref(geometry_ref)?;
-        if let Some([start_point, end_point]) = geometry.ends() {
-            request(start, start_point)?;
-            request(end, end_point)?;
+        // The edge of a circle and of a full ellipse starts and ends at the
+        // parameter 0.
+        let ends = entity.geometry.planar_curve().and_then(|curve| {
+            curve.ends().or_else(|| {
+                curve
+                    .closes()
+                    .then(|| curve.conic_point(0.0))?
+                    .map(|seam| [seam; 2])
+            })
+        });
+        if let Some([start_point, end_point]) = ends {
+            request(start, start_point.get())?;
+            request(end, end_point.get())?;
         }
         streams.entry(stream).or_default().curves.push(CurvePatch {
             carrier_attr,
@@ -197,16 +207,12 @@ struct StreamPatches {
     curves: Vec<CurvePatch>,
 }
 
+/// The carrier of a sketch curve, without the ends of the part that the sketch
+/// uses.
 enum PatchCurve {
     Circle {
         center: FinitePoint2,
         radius: PositiveLength,
-    },
-    Arc {
-        center: FinitePoint2,
-        radius: PositiveLength,
-        start_angle: Angle,
-        end_angle: Angle,
     },
     Ellipse(PatchEllipse),
     Nurbs(cadmpeg_ir::geometry::pcurve::PcurveNurbs),
@@ -216,7 +222,6 @@ struct PatchEllipse {
     center: FinitePoint2,
     major_angle: Angle,
     radii: OrderedMajorRadius,
-    bounds: Option<[Angle; 2]>,
 }
 
 impl TryFrom<&SketchGeometry> for PatchCurve {
@@ -224,85 +229,28 @@ impl TryFrom<&SketchGeometry> for PatchCurve {
 
     fn try_from(geometry: &SketchGeometry) -> Result<Self, Self::Error> {
         match geometry.definition() {
-            SketchGeometryDefinition::Circle { center, radius } => Ok(Self::Circle {
+            SketchGeometryDefinition::Circle { center, radius }
+            | SketchGeometryDefinition::Arc { center, radius, .. } => Ok(Self::Circle {
                 center: *center,
                 radius: *radius,
-            }),
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => Ok(Self::Arc {
-                center: *center,
-                radius: *radius,
-                start_angle: *start_angle,
-                end_angle: *end_angle,
             }),
             SketchGeometryDefinition::Ellipse {
                 center,
                 major_angle,
                 radii,
-                bounds,
+                ..
             } => Ok(Self::Ellipse(PatchEllipse {
                 center: *center,
                 major_angle: *major_angle,
                 radii: OrderedMajorRadius::new(radii.major(), radii.minor()).ok_or_else(|| {
                     CodecError::malformed("SLDPRT sketch ellipse radii are out of order")
                 })?,
-                bounds: *bounds,
             })),
             SketchGeometryDefinition::Nurbs { curve } => Ok(Self::Nurbs(curve.clone())),
             _ => Err(cadmpeg_core::CodecError::NotImplemented(
                 "SLDPRT sketch write-back does not support this curve family".into(),
             )),
         }
-    }
-}
-
-impl PatchCurve {
-    /// The points where the edge of the curve starts and ends. A periodic
-    /// NURBS curve gives none.
-    fn ends(&self) -> Option<[Point2; 2]> {
-        match self {
-            Self::Circle { center, radius } => {
-                Some([offset_point(center.get(), polar(radius.get(), 0.0)); 2])
-            }
-            Self::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => Some(
-                [start_angle, end_angle]
-                    .map(|angle| offset_point(center.get(), polar(radius.get(), angle.get()))),
-            ),
-            Self::Ellipse(ellipse) => Some(
-                ellipse
-                    .bounds
-                    .map_or([0.0; 2], |bounds| bounds.map(Angle::get))
-                    .map(|parameter| ellipse.point(parameter)),
-            ),
-            Self::Nurbs(curve) => {
-                let poles = curve.control_points();
-                match (curve.periodic(), poles.first(), poles.last()) {
-                    (false, Some(first), Some(last)) => Some([first.get(), last.get()]),
-                    _ => None,
-                }
-            }
-        }
-    }
-}
-
-impl PatchEllipse {
-    fn point(&self, parameter: f64) -> Point2 {
-        let (sin, cos) = self.major_angle.get().sin_cos();
-        let major = self.radii.major().get() * parameter.cos();
-        let minor = self.radii.minor().get() * parameter.sin();
-        offset_point(
-            self.center.get(),
-            Point2::new(cos * major - sin * minor, sin * major + cos * minor),
-        )
     }
 }
 
@@ -347,9 +295,7 @@ fn patch_direct_curve_body(
     request: &CurvePatch,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let (center_2d, radius) = match &request.geometry {
-        PatchCurve::Circle { center, radius } | PatchCurve::Arc { center, radius, .. } => {
-            (*center, *radius)
-        }
+        PatchCurve::Circle { center, radius } => (*center, *radius),
         PatchCurve::Ellipse(ellipse) => return patch_direct_ellipse(body, request, ellipse),
         PatchCurve::Nurbs(curve) => return patch_direct_nurbs(body, request, curve),
     };
@@ -540,7 +486,6 @@ fn patch_direct_ellipse(
         center,
         major_angle,
         radii,
-        ..
     } = *ellipse;
     let center_3d = lift_point(
         center.get(),
@@ -580,12 +525,4 @@ fn patch_direct_ellipse(
         ));
     }
     Ok(())
-}
-
-fn polar(radius: f64, angle: f64) -> Point2 {
-    Point2::new(radius * angle.cos(), radius * angle.sin())
-}
-
-fn offset_point(origin: Point2, delta: Point2) -> Point2 {
-    Point2::new(origin.u + delta.u, origin.v + delta.v)
 }

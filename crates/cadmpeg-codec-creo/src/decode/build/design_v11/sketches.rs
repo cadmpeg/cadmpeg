@@ -36,11 +36,10 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::IdentityNamespace;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::units::FinitePoint2;
 
 use super::names::Names;
 use super::options;
@@ -460,61 +459,11 @@ fn native_form(kind: &str) -> Result<EntityDefinition<Planar>, CodecError> {
     })
 }
 
-/// The curve a section entity states, `None` for a curve the decoder does not
-/// solve.
-fn planar_curve(geometry: &SectionGeometry) -> Option<PlanarCurve> {
-    Some(match geometry {
-        SectionGeometry::Point { position } => PlanarCurve::Point(*position),
-        SectionGeometry::Line { start, end } => PlanarCurve::Line {
-            start: *start,
-            end: *end,
-        },
-        SectionGeometry::ReferenceLine { origin, direction } => {
-            let length = direction.u.portable_hypot(direction.v);
-            PlanarCurve::InfiniteLine {
-                through: *origin,
-                direction: UnitVector2::new([direction.u / length, direction.v / length])?,
-            }
-        }
-        SectionGeometry::Circle { center, radius } => PlanarCurve::Circle {
-            center: *center,
-            radius: *radius,
-        },
-        SectionGeometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => PlanarCurve::Arc {
-            center: *center,
-            radius: *radius,
-            start: *start_angle,
-            end: *end_angle,
-        },
-        SectionGeometry::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => {
-            let (sin, cos) = major_angle.get().portable_sin_cos();
-            PlanarCurve::Ellipse {
-                center: *center,
-                major: UnitVector2::new([cos, sin])?,
-                radii: [radii.major(), radii.minor()],
-                range: *bounds,
-            }
-        }
-        SectionGeometry::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
-        SectionGeometry::Native { .. } => return None,
-    })
-}
-
 fn project_entity(
     section: &Section,
     curve: &SectionCurve,
 ) -> Result<SketchEntity<Planar>, CodecError> {
-    let definition = match (planar_curve(&curve.millimetres), &curve.millimetres) {
+    let definition = match (curve.millimetres.planar(), &curve.millimetres) {
         (Some(curve), _) => EntityDefinition::Free(curve),
         (None, SectionGeometry::Native { native_kind }) => native_form(native_kind.as_str())?,
         (None, _) => native_form("curve")?,
@@ -531,29 +480,6 @@ fn project_entity(
         source_settings: BTreeMap::new(),
         native_ref: record(section, curve.stored.native_ref.as_ref()).and_then(native_record_id),
     })
-}
-
-/// The stored ends of a line or an arc, in the order of its endpoint
-/// records.
-fn ends(geometry: &PlanarCurve) -> Option<[FinitePoint2; 2]> {
-    match geometry {
-        PlanarCurve::Line { start, end } => Some([*start, *end]),
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let at = |angle: Angle| {
-                FinitePoint2::new(Point2 {
-                    u: center.get().u + radius.get() * angle.get().portable_cos(),
-                    v: center.get().v + radius.get() * angle.get().portable_sin(),
-                })
-            };
-            Some([at(*start)?, at(*end)?])
-        }
-        _ => None,
-    }
 }
 
 fn agree(a: FinitePoint2, b: FinitePoint2) -> bool {
@@ -600,7 +526,7 @@ impl Points {
         let mut records = BTreeMap::new();
         for curve in &section.curves {
             let entity = &curve.stored;
-            let geometry = planar_curve(&curve.millimetres);
+            let geometry = curve.millimetres.planar();
             if let (Some(PlanarCurve::Point(position)), [record]) =
                 (&geometry, entity.endpoint_refs.as_slice())
             {
@@ -623,7 +549,7 @@ impl Points {
                 continue;
             };
             let positions = match &geometry {
-                Some(geometry) => match ends(geometry) {
+                Some(geometry) => match geometry.ends() {
                     Some(positions) => Some(positions),
                     None => continue,
                 },
@@ -706,21 +632,16 @@ impl Points {
             CurvePoint::End => 1,
             CurvePoint::Center => {
                 return match geometry {
-                    Some(
-                        PlanarCurve::Circle { center, .. }
-                        | PlanarCurve::Arc { center, .. }
-                        | PlanarCurve::Ellipse { center, .. },
-                    ) => Some(Standing::At(*center)),
-                    None if matches!(unread, Some("circle" | "arc")) => Some(Standing::Unread),
-                    _ => None,
+                    Some(geometry) => geometry.center().map(Standing::At),
+                    None => matches!(unread, Some("circle" | "arc")).then_some(Standing::Unread),
                 }
             }
         };
         match geometry {
-            Some(PlanarCurve::Nurbs(_) | PlanarCurve::Ellipse { range: Some(_), .. }) => {
-                Some(Standing::Unread)
-            }
-            Some(geometry) => ends(geometry).map(|ends| Standing::At(ends[index])),
+            Some(geometry) => match geometry.ends() {
+                Some(ends) => Some(Standing::At(ends[index])),
+                None => matches!(geometry, PlanarCurve::Nurbs(_)).then_some(Standing::Unread),
+            },
             None => {
                 (!matches!(unread, None | Some("circle" | "point"))).then_some(Standing::Unread)
             }

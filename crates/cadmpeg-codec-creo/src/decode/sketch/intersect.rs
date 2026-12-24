@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
 use crate::feature::corner::{corner, Carrier};
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::math::planar::ccw_range;
+use cadmpeg_ir::math::Point2;
 
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,
@@ -435,13 +436,11 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
         {
             return None;
         }
-        let start_angle = second[1].atan2(second[0]);
-        let mut end_angle = first[1].atan2(first[0]);
-        while end_angle <= start_angle {
-            end_angle += std::f64::consts::TAU;
-        }
-        let start_angle = Angle::new(start_angle)?;
-        let end_angle = Angle::new(end_angle)?;
+        let [start_angle, end_angle] = ccw_range(
+            carrier.center.get(),
+            Point2::new(end[0], end[1]),
+            Point2::new(start[0], start[1]),
+        )?;
         return Some(SectionGeometry::Arc {
             center: carrier.center,
             radius: carrier.radius,

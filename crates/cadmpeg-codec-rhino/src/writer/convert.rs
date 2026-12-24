@@ -29,6 +29,10 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use super::exact::{self, ParameterMap};
+use super::trims::{
+    pcurve_knots, refine_closest, span_samples, trim_fault, trim_tolerance, EdgeSamples, Trim,
+    TrimFault,
+};
 use super::EPS_WRITE_DEGENERATE;
 use ring_band::RingBand;
 
@@ -857,7 +861,6 @@ enum PcurveRule {
 /// The pcurve of `coedge` on `face`, `None` where the trim is the projection
 /// of the edge onto the face's plane.
 fn coedge_pcurve(
-    ctx: &DecodeContext<'_>,
     coedge: &Coedge,
     surface: &str,
     edge_range: Option<[f64; 2]>,
@@ -890,7 +893,7 @@ fn coedge_pcurve(
     let mut joined: Option<HomogeneousSpline> = None;
     for (use_, pcurve) in &uses {
         let spline = use_interval(use_, pcurve, edge_range)
-            .and_then(|interval| exact::pcurve_spline(ctx, &pcurve.geometry, interval))
+            .and_then(|interval| exact::pcurve_spline(&pcurve.geometry, interval))
             .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
         joined = Some(match joined {
             None => spline,
@@ -1135,23 +1138,24 @@ fn spans_fit<'a>(
     })
 }
 
-/// Whether each trim of a face, run through `surface`, lies on its edge
-/// curve and meets its coedge's vertices within the tolerance of the trim
-/// check of the written model: the larger of `face_tolerance`, the edge's
-/// tolerance, and the fit tolerance of the coedge's pcurves. A trim that is
-/// not a stated spline, or whose edge has no curve, range, or two vertex
-/// points, does not fit.
+/// Whether each trim of a face, run through `surface`, runs along its edge
+/// curve between its coedge's vertices, by the trim check and with the
+/// tolerance of the trim check of the written model. A trim that is not a
+/// stated spline, or whose edge has no curve, range, or two vertex points,
+/// does not.
+///
+/// The written patch is built to hold the trims, so the check tests no
+/// parameter domain.
 fn trims_fit_edges(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
     face_tolerance: f64,
     trims: &LoopTrims<'_, '_>,
 ) -> Result<bool, ResourceLimit> {
-    use cadmpeg_ir::eval::admission::EvaluationAdmission;
     for (coedge, (_, pcurve)) in trims.coedges.iter().zip(trims.pcurves) {
         let Some(CoedgePcurve {
+            id,
             form: PcurveForm::Stated(spline),
-            ..
         }) = pcurve
         else {
             return Ok(false);
@@ -1173,75 +1177,44 @@ fn trims_fit_edges(
         ) else {
             return Ok(false);
         };
-        let tolerance = face_uses(coedge, trims.surface, trims.records)
-            .iter()
-            .filter_map(|(_, record)| record.fit_tolerance())
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
-            .fold(
-                face_tolerance.max(
-                    edge.tolerance
-                        .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
-                ),
-                f64::max,
-            );
         let along = |parameter: f64| {
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-                EvaluationAdmission::Write(ctx),
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
                 &curve.geometry,
                 parameter,
             ))
             .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
         };
         let knots = match solved_curve(&curve.geometry) {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.knots().to_vec(),
-            _ => Vec::new(),
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.knots().as_slice(),
+            _ => &[],
         };
-        let parameters = super::span_samples(increasing(range.get()), knots);
-        let mut edge_points = Vec::with_capacity(parameters.len());
-        for parameter in &parameters {
-            let Some(point) = along(*parameter)? else {
-                return Ok(false);
-            };
-            edge_points.push(point);
-        }
+        let Some(samples) = EdgeSamples::of(increasing(range.get()), knots, along)? else {
+            return Ok(false);
+        };
         let Ok(geometry) = exact::pcurve_geometry(spline.clone()) else {
             return Ok(false);
         };
-        let samples = super::span_samples(spline.domain(), spline.knots().iter().copied());
-        let last_sample = samples.len() - 1;
-        for (index, parameter) in samples.into_iter().enumerate() {
-            let Some(uv) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                    EvaluationAdmission::Write(ctx),
-                    &geometry,
-                    parameter,
-                ))?
-            else {
-                return Ok(false);
-            };
-            let Some(point) = surface_image(ctx, surface, [uv.get().u, uv.get().v])? else {
-                return Ok(false);
-            };
-            let vertex = match index {
-                0 => Some(first),
-                index if index == last_sample => Some(last),
-                _ => None,
-            };
-            if !vertex.is_none_or(|vertex| vertex.distance(point) <= tolerance) {
-                return Ok(false);
-            }
-            let distances = edge_points
-                .iter()
-                .map(|sample| sample.distance(point))
-                .collect::<Vec<_>>();
-            let closest = super::refine_closest(&parameters, &distances, tolerance, |parameter| {
-                Ok::<_, ResourceLimit>(
-                    along(parameter)?.map_or(f64::INFINITY, |sample| sample.distance(point)),
-                )
-            })?;
-            if !closest.is_some_and(|(_, distance)| distance <= tolerance) {
-                return Ok(false);
-            }
+        let trim = Trim {
+            pcurve: &geometry,
+            interval: spline.domain(),
+            ends: [*first, *last],
+            tolerance: trim_tolerance(
+                face_tolerance,
+                edge.tolerance,
+                trims
+                    .records
+                    .get(id.as_str())
+                    .and_then(|record| record.fit_tolerance()),
+            ),
+        };
+        let fault = trim_fault(ctx, &trim, &samples, along, |uv| {
+            Ok::<_, ResourceLimit>(
+                surface_image(ctx, surface, [uv.u, uv.v])?.ok_or(TrimFault::NoImage),
+            )
+        })?;
+        if fault.is_some() {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -1736,14 +1709,11 @@ fn trim_cuts(
             } else {
                 [interval[1], interval[0]]
             };
-            let knots = match &pcurve.geometry {
-                PcurveGeometry::Nurbs { nurbs } => nurbs.knots().to_vec(),
-                _ => Vec::new(),
-            };
             let mut cut = vec![along[0]];
             for (number, gap) in cuts.gaps.iter().enumerate() {
                 let from = cut[cut.len() - 1];
-                let samples = super::span_samples(increasing([from, along[1]]), knots.clone());
+                let samples =
+                    span_samples(increasing([from, along[1]]), pcurve_knots(&pcurve.geometry));
                 let distance = |parameter: f64| {
                     image_distance(
                         ctx,
@@ -1758,7 +1728,7 @@ fn trim_cuts(
                     .map(|parameter| distance(*parameter))
                     .collect::<Result<Vec<_>, _>>()?;
                 let Some((parameter, distance)) =
-                    super::refine_closest(&samples, &distances, f64::NEG_INFINITY, distance)?
+                    refine_closest(&samples, &distances, f64::NEG_INFINITY, distance)?
                 else {
                     return Ok(None);
                 };
@@ -2232,7 +2202,7 @@ pub(super) fn convert_scope(
                         id: id.as_str().to_owned(),
                         form: PcurveForm::Patch(spline.clone()),
                     }),
-                    None => coedge_pcurve(ctx, coedge, origin, edge_range, &pcurves, rule)?,
+                    None => coedge_pcurve(coedge, origin, edge_range, &pcurves, rule)?,
                 };
                 if singular && pcurve.is_none() {
                     return Err(format!(

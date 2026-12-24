@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+//! The spline of a written parameter curve.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -6,13 +7,14 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
-    CirclePcurve, EllipsePcurve, LinePcurve, PcurveGeometry, PlacedPcurve,
+    CirclePcurve, EllipsePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PlacedPcurve,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::ids::PcurveId;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::transform::Transform2;
 use cadmpeg_ir::units::FiniteVector;
 
-use super::lifted;
+use super::super::spline_pcurve;
 
 /// Bound on the distance between a point of a written arc and the conic it
 /// states, per unit of the conic's size.
@@ -25,8 +27,16 @@ fn range(start: f64, end: f64) -> FiniteVector<2> {
     FiniteVector::new([start, end]).expect("a finite range")
 }
 
-fn same(point: Point2) -> Point2 {
-    point
+/// The written spline of `geometry` over `range`, or `None` when the writer
+/// refuses it.
+fn lifted(name: &str, geometry: &PcurveGeometry, range: FiniteVector<2>) -> Option<NurbsCurve> {
+    let pcurve = Pcurve {
+        id: PcurveId::mint(format!("test:model:pcurve#{name}")).expect("identity grammar"),
+        geometry: geometry.clone(),
+        metadata: PcurveMetadata::general(None, Some(range), None),
+    };
+    let nurbs = spline_pcurve(&pcurve, range).ok()?;
+    nurbs.lift(|point| Point3::new(point.u, point.v, 0.0)).ok()
 }
 
 /// The points of `curve` at `SAMPLES` equal steps over its knot domain,
@@ -86,7 +96,7 @@ fn close(left: Point2, right: Point2, scale: f64) -> bool {
 #[test]
 fn a_circle_arc_is_written_on_its_circle() {
     let circle = circle(1.0, 2.0, 2.0);
-    let curve = lifted("circle", &circle, range(0.0, 3.0 * FRAC_PI_2), &same).expect("lifted");
+    let curve = lifted("circle", &circle, range(0.0, 3.0 * FRAC_PI_2)).expect("lifted");
     let points = samples(&curve);
     for point in &points {
         let radius = (point.u - 1.0).hypot(point.v - 2.0);
@@ -113,7 +123,7 @@ fn an_ellipse_is_written_on_its_ellipse() {
         )
         .expect("an ellipse"),
     );
-    let curve = lifted("ellipse", &ellipse, range(0.0, TAU), &same).expect("lifted");
+    let curve = lifted("ellipse", &ellipse, range(0.0, TAU)).expect("lifted");
     for point in samples(&curve) {
         let along = point.u * 0.6 + point.v * 0.8;
         let across = -point.u * 0.8 + point.v * 0.6;
@@ -132,7 +142,7 @@ fn a_placed_circle_is_written_on_its_image() {
     let placed = PcurveGeometry::Transformed(
         PlacedPcurve::try_new(Box::new(basis), transform).expect("a placed circle"),
     );
-    let curve = lifted("placed", &placed, range(0.0, PI), &same).expect("lifted");
+    let curve = lifted("placed", &placed, range(0.0, PI)).expect("lifted");
     let points = samples(&curve);
     for point in &points {
         let radius = (point.u - 5.0).hypot(point.v);
@@ -152,7 +162,7 @@ fn a_placed_line_is_written_between_the_images_of_its_ends() {
     let placed = PcurveGeometry::Transformed(
         PlacedPcurve::try_new(Box::new(basis), transform).expect("a placed line"),
     );
-    let curve = lifted("placed", &placed, range(0.0, 3.0), &same).expect("lifted");
+    let curve = lifted("placed", &placed, range(0.0, 3.0)).expect("lifted");
     let points = samples(&curve);
     assert_ends(&points, [2.0, 2.0], [8.0, 2.0], 8.0);
 }
@@ -160,12 +170,12 @@ fn a_placed_line_is_written_between_the_images_of_its_ends() {
 #[test]
 fn a_circle_range_longer_than_a_turn_is_refused() {
     let circle = circle(0.0, 0.0, 1.0);
-    assert!(lifted("circle", &circle, range(0.0, TAU + 0.5), &same).is_err());
+    assert!(lifted("circle", &circle, range(0.0, TAU + 0.5)).is_none());
 }
 
 /// A full turn stated with rounding is one turn.
 #[test]
 fn a_turn_stated_with_rounding_is_one_turn() {
     let circle = circle(0.0, 0.0, 1.0);
-    assert!(lifted("circle", &circle, range(0.0, TAU * (1.0 + 1.0e-12)), &same).is_ok());
+    assert!(lifted("circle", &circle, range(0.0, TAU * (1.0 + 1.0e-12))).is_some());
 }
