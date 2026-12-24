@@ -474,6 +474,10 @@ pub(crate) enum F3dLossCode {
     /// An Extrude start or termination face recipe binds several faces, and
     /// the one face whose operands carry every persistent name is selected.
     FeatureExtrudeFaceRecipeEveryNameAssumed,
+    /// An Extrude start or termination face recipe binds the complete boundary
+    /// of one face and names another face as its own, and the bound face is
+    /// selected.
+    FeatureExtrudeFaceRecipeBoundFaceAssumed,
     /// A face recipe binds no complete boundary, or that of a face that its
     /// names or its operation contradict, and the face that carries the
     /// persistent names of its first prefix operand is selected.
@@ -2034,6 +2038,9 @@ impl F3dLossCode {
             Self::FeatureExtrudeFaceRecipeEveryNameAssumed => {
                 "feature.extrude-face-recipe-every-name-assumed"
             }
+            Self::FeatureExtrudeFaceRecipeBoundFaceAssumed => {
+                "feature.extrude-face-recipe-bound-face-assumed"
+            }
             Self::FeatureFaceRecipeOwnNameAssumed => "feature.face-recipe-own-name-assumed",
             Self::FeatureExtrudeTargetCandidateAssumed => {
                 "feature.extrude-target-candidate-assumed"
@@ -2958,6 +2965,7 @@ impl F3dLossCode {
             | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeFaceRecipeBoundFaceAssumed
             | Self::FeatureFaceRecipeOwnNameAssumed
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -3903,6 +3911,7 @@ impl F3dLossCode {
             | Self::FaceRecipeMatchWorkExceeded
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeFaceRecipeBoundFaceAssumed
             | Self::FeatureFaceRecipeOwnNameAssumed
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -4813,6 +4822,7 @@ mod tests {
                 "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
+                "feature.extrude-face-recipe-bound-face-assumed",
                 "feature.face-recipe-own-name-assumed",
                 "feature.extrude-target-candidate-assumed",
                 "feature.extrude-limit-face-unresolved",

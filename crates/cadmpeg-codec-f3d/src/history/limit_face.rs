@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Take the own face of an Extrude limit recipe in place of the face whose
-//! boundary its nodes bind, where the stored states support the own face alone.
+//! boundary its nodes bind, where the stored states support the own face alone,
+//! and charge a bound face that they do not support alone.
 
 use super::body_closures::stable_ref;
 use super::extrude_target::{changed_faces, exact_plane, Inputs};
@@ -11,10 +12,12 @@ use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
+use crate::loss::F3dLossCode;
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashSet;
 
@@ -35,6 +38,33 @@ enum Offset {
     Along(Vector3, f64),
     /// The records do not state the direction.
     Unsettled,
+}
+
+/// A face whose boundary the nodes of a limit recipe bind, and that an operand
+/// keeps although the recipe names another face as its own.
+pub(crate) struct BoundFace {
+    operand: String,
+    bound: i64,
+    own: i64,
+}
+
+impl BoundFace {
+    /// The losses of the faces of `held` that `operands` still select.
+    pub(crate) fn charge(held: &[Self], operands: &[DesignFaceOperand]) -> Vec<LossNote> {
+        held.iter()
+            .filter(|face| {
+                operands.iter().any(|operand| {
+                    operand.id == face.operand && operand.resolved_face_slots == [face.bound]
+                })
+            })
+            .map(|face| {
+                F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed.note(format!(
+                    "Extrude face operand {} selects preceding face {}, whose complete boundary its recipe binds; the first prefix operand of the recipe names face {}, and the stored states do not support face {} alone (DR-335).",
+                    face.operand, face.bound, face.own, face.bound
+                ))
+            })
+            .collect()
+    }
 }
 
 /// A limit of an extrusion.
@@ -88,23 +118,23 @@ impl StateChange<'_> {
     }
 
     /// Whether each reading of the offset of `limit` lets the states support
-    /// `own` as its face and not support `bound`.
-    fn supports_own_alone(&self, limit: &Limit<'_>, bound: i64, own: i64) -> bool {
+    /// `face` as its face and not support `other`.
+    fn supports_alone(&self, limit: &Limit<'_>, face: i64, other: i64) -> bool {
         limit
             .offsets
             .iter()
-            .all(|offset| self.supports_own_at(limit, *offset, bound, own))
+            .all(|offset| self.supports_alone_at(limit, *offset, face, other))
     }
 
-    fn supports_own_at(&self, limit: &Limit<'_>, offset: Offset, bound: i64, own: i64) -> bool {
-        // The caps are planes, so they show nothing about a curved bound face.
-        let (Ok(Some(bound_plane)), Ok(own_plane)) = (
-            self.limit_plane(bound, offset),
-            self.limit_plane(own, offset),
+    fn supports_alone_at(&self, limit: &Limit<'_>, offset: Offset, face: i64, other: i64) -> bool {
+        // The caps are planes, so they show nothing about a curved other face.
+        let (Ok(Some(other_plane)), Ok(plane)) = (
+            self.limit_plane(other, offset),
+            self.limit_plane(face, offset),
         ) else {
             return false;
         };
-        if self.changed.contains(&bound) || self.has_cap(bound_plane) {
+        if self.changed.contains(&other) || self.has_cap(other_plane) {
             return false;
         }
         // Neither the cap at the start of an extrusion nor a side wall supports
@@ -116,20 +146,28 @@ impl StateChange<'_> {
                         && origin.vector_from(start).dot(direction) > self.linear_tolerance
                 })
         };
-        self.changed.contains(&own)
-            || own_plane.is_some_and(|plane| ahead(plane) && self.has_cap(plane))
+        self.changed.contains(&face)
+            || plane.is_some_and(|plane| ahead(plane) && self.has_cap(plane))
     }
 }
 
 /// Select the own face of each limit recipe of `extrusions` whose nodes bind
 /// another face, where the stored states support the own face alone. The
-/// selection is charged with the other own faces.
-pub(crate) fn bind(extrusions: &[Extrusion<'_>], sketches: &[Sketch], input: &mut Inputs<'_>) {
+/// selection is charged with the other own faces. The result holds each bound
+/// face that stays and that the states do not support alone. The caller charges
+/// them after the last rule that can replace them.
+pub(crate) fn bind(
+    extrusions: &[Extrusion<'_>],
+    sketches: &[Sketch],
+    input: &mut Inputs<'_>,
+) -> Vec<BoundFace> {
+    let mut kept = Vec::new();
     for extrusion in extrusions {
         for limit in limits(extrusion, sketches) {
-            bind_limit(extrusion, &limit, input);
+            bind_limit(extrusion, &limit, input, &mut kept);
         }
     }
+    kept
 }
 
 /// The limits of `extrusion` that groups of faces state.
@@ -191,7 +229,12 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
     limits
 }
 
-fn bind_limit(extrusion: &Extrusion<'_>, limit: &Limit<'_>, input: &mut Inputs<'_>) {
+fn bind_limit(
+    extrusion: &Extrusion<'_>,
+    limit: &Limit<'_>,
+    input: &mut Inputs<'_>,
+    kept: &mut Vec<BoundFace>,
+) {
     let mut groups = input.groups.iter().filter(|group| group.id == limit.group);
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return;
@@ -208,37 +251,33 @@ fn bind_limit(extrusion: &Extrusion<'_>, limit: &Limit<'_>, input: &mut Inputs<'
     if !input.operands.iter().any(is_member) {
         return;
     }
-    let Some(state) = super::face_selections::extrude_selection_state(
+    let Some(state) = super::face_selections::scope_selection_state(
         extrusion.scope,
         input.scope_histories,
         input.histories,
+        |_, _| true,
     ) else {
         return;
     };
     let history = &input.histories[state.history];
     let current = &history.states()[state.state];
     let previous = &history.states()[state.previous];
-    let Some((changed, touched)) = face_changes_across_state_chain(
-        history,
-        current,
-        previous.state_id,
-    )
-    .zip(changed_faces(input.histories, history, current, previous)) else {
+    let Some(before) = history.topology(previous) else {
         return;
     };
-    let Some((before, after)) = history.topology(previous).zip(history.topology(current)) else {
-        return;
-    };
-    let states = StateChange {
-        before: &before,
-        changed,
-        caps: touched
-            .into_iter()
-            .filter_map(|face| exact_plane(&after, face)?.point_normal())
-            .collect(),
-        linear_tolerance: input.linear_tolerance,
-        angular_tolerance: input.angular_tolerance,
-    };
+    let states = face_changes_across_state_chain(history, current, previous.state_id)
+        .zip(changed_faces(input.histories, history, current, previous))
+        .zip(history.topology(current))
+        .map(|((changed, touched), after)| StateChange {
+            before: &before,
+            changed,
+            caps: touched
+                .into_iter()
+                .filter_map(|face| exact_plane(&after, face)?.point_normal())
+                .collect(),
+            linear_tolerance: input.linear_tolerance,
+            angular_tolerance: input.angular_tolerance,
+        });
     let mut recipes = None;
     for operand in input
         .operands
@@ -262,7 +301,22 @@ fn bind_limit(extrusion: &Extrusion<'_>, limit: &Limit<'_>, input: &mut Inputs<'
         let Ok(Some(own)) = recipes.resolve_own_name(operand, &before, &work) else {
             continue;
         };
-        if own == bound || !states.supports_own_alone(limit, bound, own) {
+        if own == bound {
+            continue;
+        }
+        let supports_alone = |face, other| {
+            states
+                .as_ref()
+                .is_some_and(|states| states.supports_alone(limit, face, other))
+        };
+        if !supports_alone(own, bound) {
+            if !supports_alone(bound, own) {
+                kept.push(BoundFace {
+                    operand: operand.id.clone(),
+                    bound,
+                    own,
+                });
+            }
             continue;
         }
         operand.resolved_face_slots = vec![own];

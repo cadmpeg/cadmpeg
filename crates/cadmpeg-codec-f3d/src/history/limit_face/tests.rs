@@ -2,7 +2,7 @@
 //! The own face of an Extrude limit recipe whose nodes bind a face of another
 //! body.
 
-use super::bind;
+use super::{bind, BoundFace};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{Sketch, SketchFrame};
@@ -25,11 +25,12 @@ use crate::records::topology::extrude_selection::{
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::history::{
-    face_name_tag, standard_prefix_operand, two_tetrahedra_topology,
+    face_name_tag, linked_state, standard_prefix_operand, two_tetrahedra_topology, State,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossKind;
 use std::collections::HashMap;
 
 /// Two equal bodies of faces 100 to 103 and 104 to 107. A face of the first
@@ -119,7 +120,7 @@ fn limit(
     [own, bound, cap]: [f64; 3],
     updated: &[i64],
     forward: Option<bool>,
-) -> (Vec<i64>, usize) {
+) -> (Vec<i64>, Vec<LossKind>) {
     let (operand, mut topology) = copied_body();
     for (face, z) in [(100, own), (104, bound), (106, cap)] {
         plane(&mut topology, face, z);
@@ -132,21 +133,32 @@ fn limit(
     limit_in(travels, (operand, topology), updated)
 }
 
-/// The face and the number of own-name losses of the limit of an Extrude from a
+/// The face and the codes of the losses of the limit of an Extrude from a
 /// sketch in the plane at 0 along its normal. The Extrude gives the cap 106 and
 /// each face of `updated` another record.
 fn limit_in(
+    travels: (TravelStart, TravelSides),
+    recipe: (DesignFaceOperand, AsmHistoricalTopology),
+    updated: &[i64],
+) -> (Vec<i64>, Vec<LossKind>) {
+    limit_after(travels, recipe, updated, Vec::new())
+}
+
+/// [`limit_in`], where the state before the Extrude follows the states
+/// `earlier`, newest first.
+fn limit_after(
     (start, sides): (TravelStart, TravelSides),
     (operand, topology): (DesignFaceOperand, AsmHistoricalTopology),
     updated: &[i64],
-) -> (Vec<i64>, usize) {
+    earlier: Vec<State>,
+) -> (Vec<i64>, Vec<LossKind>) {
     let usage = if matches!(start, TravelStart::Faces { .. }) {
         DesignExtrudeFaceRole::Start
     } else {
         DesignExtrudeFaceRole::Termination
     };
     let state = |state_id, link| {
-        let mut state = crate::test_support::history::linked_state(state_id, link);
+        let mut state = linked_state(state_id, link);
         state.1 = Some(topology.clone());
         state.2 = updated
             .iter()
@@ -158,13 +170,10 @@ fn limit_in(
             .collect();
         state
     };
-    let history = crate::test_support::history::history(
-        "history".into(),
-        0,
-        None,
-        false,
-        vec![state(2, Some(1)), state(1, None)],
-    );
+    let link = earlier.first().map(|(state, ..)| state.node_index);
+    let mut states = vec![state(2, Some(1)), state(1, link)];
+    states.extend(earlier);
+    let history = crate::test_support::history::history("history".into(), 0, None, false, states);
     let scope = crate::test_support::history::history_scope(
         "f3d:test:scope#10",
         DesignFeatureKind::Extrude,
@@ -208,7 +217,7 @@ fn limit_in(
     travel.start = start;
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
     let mut own_names = Vec::new();
-    bind(
+    let bound_faces = bind(
         &[extrusion(&scope, profile, travel)],
         &[sketch],
         &mut Inputs {
@@ -221,25 +230,35 @@ fn limit_in(
             angular_tolerance: 1.0e-9,
         },
     );
-    let charged = OwnNameFace::charge(&own_names, &operands);
-    let own_name = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind();
-    assert!(charged.iter().all(|loss| loss.code == own_name));
+    let mut charged = OwnNameFace::charge(&own_names, &operands);
+    charged.extend(BoundFace::charge(&bound_faces, &operands));
     let [operand] = operands;
-    (operand.resolved_face_slots, charged.len())
+    // A later rule can select another face.
+    let mut replaced = operand.clone();
+    replaced.resolved_face_slots = vec![107];
+    assert!(BoundFace::charge(&bound_faces, &[replaced]).is_empty());
+    let codes = charged.into_iter().map(|loss| loss.code).collect();
+    (operand.resolved_face_slots, codes)
 }
 
-/// The selected face and the number of losses.
-type Found = ([i64; 1], usize);
+/// The selected face and the code of its loss.
+type Found = ([i64; 1], Option<F3dLossCode>);
 
 /// The heights of the planes, the updated faces and the result of [`limit`].
 type Case<'a> = ([f64; 3], &'a [i64], Found);
 
-const OWN: Found = ([100], 1);
-const BOUND: Found = ([104], 0);
+const OWN: Found = ([100], Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed));
+const BOUND: Found = ([104], None);
+/// The bound face, which the states do not support alone.
+const ASSUMED: Found = (
+    [104],
+    Some(F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed),
+);
 
 #[track_caller]
-fn assert_limit(found: &(Vec<i64>, usize), expected: Found) {
-    assert_eq!((&found.0[..], found.1), (&expected.0[..], expected.1));
+fn assert_limit((faces, codes): &(Vec<i64>, Vec<LossKind>), (face, code): Found) {
+    let code = code.map(F3dLossCode::kind).into_iter().collect::<Vec<_>>();
+    assert_eq!((&faces[..], codes), (&face[..], &code));
 }
 
 #[test]
@@ -254,11 +273,11 @@ fn an_offset_start_compares_the_cap_at_the_offset_on_both_sides() {
         // support for it.
         for cap in [5.0, 5.0 - offset] {
             let other = limit(start(), [5.0, 20.0, cap], &[], Some(true));
-            assert_limit(&other, BOUND);
+            assert_limit(&other, ASSUMED);
         }
         // The outward normal is not known, so the side is not settled.
         let unsettled = limit(start(), [5.0, 20.0, 5.0 + offset], &[], None);
-        assert_limit(&unsettled, BOUND);
+        assert_limit(&unsettled, ASSUMED);
     }
 }
 
@@ -275,32 +294,34 @@ fn an_offset_end_takes_the_own_face_where_both_directions_of_the_offset_do() {
         for cap in caps {
             for forward in [Some(false), None] {
                 let own_cap = limit(one(), [5.0, 20.0, cap], &[], forward);
-                assert_limit(&own_cap, BOUND);
+                assert_limit(&own_cap, ASSUMED);
             }
             // The cap agrees with the bound face in one of the directions.
             let bound_cap = limit(one(), [20.0, 5.0, cap], &[100], Some(false));
-            assert_limit(&bound_cap, BOUND);
+            assert_limit(&bound_cap, ASSUMED);
         }
+        let bound_cap = limit(one(), [20.0, 5.0, caps[0]], &[], Some(true));
+        assert_limit(&bound_cap, BOUND);
         // No direction gives the bound face a cap, and the Extrude changes the
         // own face.
         let updated = limit(one(), [5.0, 20.0, 9.0], &[100], Some(false));
         assert_limit(&updated, OWN);
         let other = limit(one(), [5.0, 20.0, 5.0], &[], Some(true));
-        assert_limit(&other, BOUND);
+        assert_limit(&other, ASSUMED);
         // The records do not settle the direction of an offset on two sides.
         let two = (
             TravelStart::ProfilePlane,
             TravelSides::Two(to_face(offset), distance(1.0)),
         );
         let unsettled = limit(two, [5.0, 20.0, caps[0]], &[100], Some(true));
-        assert_limit(&unsettled, BOUND);
+        assert_limit(&unsettled, ASSUMED);
     }
 }
 
 /// The bound face of the first row has no plane.
 #[test]
 fn a_bound_face_without_a_plane_stays() {
-    for (bound, expected) in [(None, BOUND), (Some(20.0), OWN)] {
+    for (bound, expected) in [(None, ASSUMED), (Some(20.0), OWN)] {
         let (operand, mut topology) = copied_body();
         plane(&mut topology, 100, 5.0);
         if let Some(z) = bound {
@@ -316,8 +337,8 @@ fn a_bound_face_without_a_plane_stays() {
 #[test]
 fn a_cap_in_an_inclined_plane_does_not_support_an_end() {
     for (normal, expected) in [
-        (Vector3::new(0.0, 0.6, 0.8), BOUND),
-        (Vector3::new(0.0, 1.0, 0.0), BOUND),
+        (Vector3::new(0.0, 0.6, 0.8), ASSUMED),
+        (Vector3::new(0.0, 1.0, 0.0), ASSUMED),
         (Vector3::new(0.0, 0.0, 1.0), OWN),
     ] {
         let (operand, mut topology) = copied_body();
@@ -332,22 +353,44 @@ fn a_cap_in_an_inclined_plane_does_not_support_an_end() {
 #[test]
 fn a_cap_at_the_start_does_not_support_an_end() {
     let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
-    assert_limit(&limit(one, [0.0, 20.0, 0.0], &[], None), BOUND);
+    assert_limit(&limit(one, [0.0, 20.0, 0.0], &[], None), ASSUMED);
 }
 
 #[test]
 fn a_limit_without_a_state_that_supports_its_own_face_alone_keeps_the_bound_face() {
     let start = || from_face(0.0);
     let cases: [Case<'_>; 7] = [
-        ([5.0, 20.0, 9.0], &[], BOUND),
-        ([5.0, 5.0, 5.0], &[], BOUND),
+        ([5.0, 20.0, 9.0], &[], ASSUMED),
+        ([5.0, 5.0, 5.0], &[], ASSUMED),
         ([5.0, 20.0, 9.0], &[104], BOUND),
-        ([5.0, 20.0, 9.0], &[100, 104], BOUND),
-        ([5.0, 20.0, 20.0], &[100], BOUND),
+        ([5.0, 20.0, 9.0], &[100, 104], ASSUMED),
+        ([5.0, 20.0, 20.0], &[100], ASSUMED),
         ([5.0, 20.0, 9.0], &[100], OWN),
         ([5.0, 20.0, 5.0], &[], OWN),
     ];
     for (planes, updated, expected) in cases {
         assert_limit(&limit(start(), planes, updated, Some(true)), expected);
+    }
+}
+
+/// A state id that the history holds twice leaves the changes of the Extrude
+/// open. The Extrude updates the own face.
+#[test]
+fn a_bound_face_without_known_state_changes_is_assumed() {
+    for (ids, expected) in [([8, 9], OWN), ([9, 9], ASSUMED)] {
+        let (operand, mut topology) = copied_body();
+        for (face, z) in [(100, 5.0), (104, 20.0), (106, 9.0)] {
+            plane(&mut topology, face, z);
+        }
+        let [mut newer, mut older] = [linked_state(ids[0], Some(51)), linked_state(ids[1], None)];
+        newer.0.node_index = 50;
+        older.0.node_index = 51;
+        let found = limit_after(
+            from_face(0.0),
+            (operand, topology),
+            &[100],
+            vec![newer, older],
+        );
+        assert_limit(&found, expected);
     }
 }

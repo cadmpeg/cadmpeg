@@ -1747,11 +1747,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
+    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
     let (targets, target_losses) =
         crate::history::extrude_target::bind(&extrusions, &sketches.planar, &mut limits)?;
     losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
         &own_names,
+        &design.design_face_operands,
+    ));
+    losses.extend(crate::history::limit_face::BoundFace::charge(
+        &bound_faces,
         &design.design_face_operands,
     ));
     losses.extend(target_losses);
