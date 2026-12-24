@@ -407,6 +407,52 @@ fn a_macro_call_naming_the_trait_leaves_its_impls_unread() {
     );
 }
 
+/// A macro that states a generic impl of a trait it names, for a call whose
+/// bound names `Space`.
+const WALK: &str = r"
+    pub trait Walk { fn walk(&self) {} }
+    macro_rules! walk {
+        ($name:ident where $param:ident: $bound:path) => {
+            impl<$param: $bound> $crate::space::Walk for $name<$param> { HELPER }
+        };
+    }
+    walk!(Entity where S: Space);
+";
+
+#[test]
+fn a_macro_call_naming_the_trait_as_a_bound_states_no_impl_of_it() {
+    let source = SPACE.replace("PLANAR", "u16")
+        + "macro_rules! body { ($param:ident) => { fn walk(&self) { println!() } }; }"
+        + &WALK.replace("HELPER", "body!($param);");
+    let offenders = space("macro-bound", &source).offenders();
+    assert!(offenders.is_empty(), "{offenders:#?}");
+}
+
+#[test]
+fn a_macro_call_whose_expansion_the_caller_can_choose_leaves_the_impls_unread() {
+    let plain = SPACE.replace("PLANAR", "u16");
+    let walk = |helper: &str| WALK.replace("HELPER", helper);
+    for source in [
+        // The helper macro implements the trait its caller names.
+        walk("implement!($bound, $param);")
+            + "macro_rules! implement { ($t:path, $n:ident) => { impl $t for $n {} }; }",
+        // No wire crate defines the helper macro.
+        walk("external::implement!($bound);"),
+        // The caller names the macro that expands.
+        walk("$param!($bound);"),
+        // A derive can implement the trait.
+        walk("") + "macro_rules! walk { ($d:path) => { #[derive($d)] struct Derived; }; }",
+        // The body repeats an impl that the call spells.
+        walk("")
+            + "macro_rules! repeat { ($($t:tt)*) => { $($t)* }; } repeat!(impl Space for u8 {});",
+    ] {
+        assert_one_offender(
+            &space("macro-caller-chooses", &(plain.clone() + &source)),
+            "Space",
+        );
+    }
+}
+
 #[track_caller]
 fn assert_one_offender(fixture: &Fixture, reason: &str) {
     let offenders = fixture.offenders();

@@ -365,29 +365,21 @@ fn axis_frame(
 > {
     use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::units::{reference::ReferenceRule, FinitePoint3, UnitVector3};
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };
     let z = UnitVector3::normalized(Vector3::new(span[0] * sign, span[1] * sign, span[2] * sign))?;
-    let seed = if z.as_raw().x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let x = UnitVector3::normalized(seed - z.as_raw().scale(seed.dot(*z.as_raw())))?;
-    let y = UnitVector3::normalized(z.as_raw().cross(*x.as_raw()))?;
+    let origin = FinitePoint3::new(Point3::new(
+        origin[0] * 10.0,
+        origin[1] * 10.0,
+        origin[2] * 10.0,
+    ))?;
+    let x = ReferenceRule::INVENTOR_COIL.direction(z);
     Some(Construction {
-        resolved: Some(cadmpeg_ir::design::construction::FrameValue {
-            origin: FinitePoint3::new(Point3::new(
-                origin[0] * 10.0,
-                origin[1] * 10.0,
-                origin[2] * 10.0,
-            ))?,
-            x_axis: x,
-            y_axis: y,
-            z_axis: z,
-        }),
+        resolved: Some(cadmpeg_ir::design::construction::FrameValue::from_axes(
+            origin, z, x,
+        )?),
         inputs: Vec::new(),
         after: Vec::new(),
         solution: None,

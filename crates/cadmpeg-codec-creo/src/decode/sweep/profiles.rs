@@ -583,6 +583,16 @@ impl ProfileEntity {
         }))
     }
 
+    /// The entity run from its end to its start.
+    fn turned(self) -> Self {
+        Self {
+            reversed: !self.reversed,
+            start: self.end,
+            end: self.start,
+            geometry: self.geometry,
+        }
+    }
+
     pub(in super::super) fn geometry(&self) -> &ProfileGeometry {
         &self.geometry
     }
@@ -707,6 +717,19 @@ impl ValidatedProfile {
             }
         }
         Ok(extrusion_profile_signed_area(ctx, &entities)?.map(|area| Self { entities, area }))
+    }
+
+    /// The profile run the other way round.
+    fn turned(self) -> Self {
+        Self {
+            entities: self
+                .entities
+                .into_iter()
+                .rev()
+                .map(ProfileEntity::turned)
+                .collect(),
+            area: self.area.negated(),
+        }
     }
 
     pub(in super::super) fn entities(&self) -> &ExtrusionProfile {
@@ -1962,8 +1985,9 @@ fn inner_profiles_nest(
 
 /// Order a profile set as one outer profile followed by its holes, when no
 /// two segments meet away from their shared endpoints, exactly one profile
-/// contains the others, no hole contains another, and every hole winds
-/// against the outer profile.
+/// contains the others, and no hole contains another. A stored profile starts
+/// along its first curve, so its winding tells nothing: a hole that winds as
+/// the outer profile does is turned.
 ///
 /// Validation that stops at a local cap returns `None` and records the cap in
 /// `refusal`.
@@ -2089,14 +2113,21 @@ fn order_validated_profiles(
         };
         validated.push(profile);
     }
-    let mut profiles = validated;
-    let outer_area = profiles[outer].area();
-    if profiles.iter().enumerate().any(|(index, profile)| {
-        index != outer && profile.area().is_sign_positive() == outer_area.is_sign_positive()
-    }) {
+    let winds = |profile: &ValidatedProfile| profile.area().is_sign_positive();
+    validated.swap(0, outer);
+    let mut validated = validated.into_iter();
+    let Some(outer) = validated.next() else {
         return Ok(None);
-    }
-    profiles.swap(0, outer);
+    };
+    let against = !winds(&outer);
+    let holes = validated.map(|hole| {
+        if winds(&hole) == against {
+            hole
+        } else {
+            hole.turned()
+        }
+    });
+    let profiles = std::iter::once(outer).chain(holes).collect();
     Ok(Some(profiles))
 }
 

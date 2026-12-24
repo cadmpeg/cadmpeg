@@ -7,20 +7,20 @@ use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
 use crate::container::ContainerScan;
 use crate::decode::operation::{Profile, RevolutionAxis};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::vecmath::dot;
 use crate::vecmath::normalize;
-use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveAngle;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_DIRECTION_COMPONENT: f64 = 1.0e-12;
-const EPS_AXIS_ALIGNMENT: f64 = 1.0e-10;
+/// The sine of the angle whose cosine is `1 - 1e-10`.
+const AXIS_ALIGNMENT_SINE: f64 = 1.414_213_562_337_74e-5;
 const EPS_AXIS_OFFSET: f64 = 1.0e-9;
 
 pub(in super::super) fn resolved_revolution_axis(
@@ -56,8 +56,8 @@ pub(in super::super) fn resolved_revolution_axis(
             let end = section_point_in_model(transform, *end);
             let direction = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
             Some(RevolutionAxis {
-                origin: cadmpeg_ir::units::FinitePoint3::new(Point3::from(start))?,
-                direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(direction))?,
+                origin: FinitePoint3::new(Point3::from(start))?,
+                direction: NonzeroVector3::new(Vector3::from(direction))?,
             })
         });
     let Some(axis) = candidates.next() else {
@@ -103,27 +103,16 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
             )
         });
         let surface = surfaces.next().filter(|_| surfaces.next().is_none())?;
-        match source_carriers.surface_geometry(surface) {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-                let origin = cylinder_surface.origin().get();
-                axes.push((origin, *cylinder_surface.frame().axis()));
+        let SurfaceGeometry::Solved(surface) = source_carriers.surface_geometry(surface) else {
+            return None;
+        };
+        match surface {
+            SolvedSurfaceGeometry::Plane(plane) => plane_normals.push(*plane.frame().axis()),
+            SolvedSurfaceGeometry::Sphere(sphere) => sphere_centers.push(sphere.center().get()),
+            _ => {
+                let (origin, axis) = surface.revolution_axis()?;
+                axes.push((origin.get(), axis));
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-                let origin = cone_surface.origin().get();
-                axes.push((origin, *cone_surface.frame().axis()));
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-                let center = torus_surface.center().get();
-                axes.push((center, *torus_surface.frame().axis()));
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                plane_normals.push(*plane_surface.frame().axis());
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-                let center = sphere_surface.center().get();
-                sphere_centers.push(center);
-            }
-            _ => return None,
         }
     }
     if !saw_row {
@@ -132,86 +121,45 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
     let [(first_origin, first_direction), rest @ ..] = axes.as_slice() else {
         return None;
     };
-    let mut direction = unit_length(*first_direction);
-    if direction
+    let mut direction = first_direction.to_unit_length();
+    if <[f64; 3]>::from(*direction.as_raw())
         .iter()
         .find(|component| component.abs() > EPS_DIRECTION_COMPONENT)
         .is_some_and(|component| component.is_sign_negative())
     {
-        direction = direction.map(|component| -component);
+        direction = direction.negated();
     }
-    let first_origin = [first_origin.x, first_origin.y, first_origin.z];
-    let axial = dot(first_origin, direction);
-    let origin: [f64; 3] = std::array::from_fn(|axis| first_origin[axis] - axial * direction[axis]);
-    let scale = first_origin
-        .into_iter()
-        .chain(
-            rest.iter()
-                .flat_map(|(origin, _)| [origin.x, origin.y, origin.z]),
-        )
-        .chain(
-            sphere_centers
-                .iter()
-                .flat_map(|center| [center.x, center.y, center.z]),
-        )
+    let origin = Point3::from(<[f64; 3]>::from(
+        direction.perpendicular_part(Vector3::from(<[f64; 3]>::from(*first_origin))),
+    ));
+    let limit = axes
+        .iter()
+        .map(|(origin, _)| origin)
+        .chain(&sphere_centers)
+        .flat_map(|point| <[f64; 3]>::from(*point))
         .map(f64::abs)
-        .fold(1.0, f64::max);
-    for (candidate_origin, candidate_direction) in rest {
-        let candidate_direction = unit_length(*candidate_direction);
-        if !matches!(
-            ((dot(direction, candidate_direction).abs() - 1.0).abs())
-                .partial_cmp(&(EPS_AXIS_ALIGNMENT)),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) {
-            return None;
-        }
-        let displacement = [
-            candidate_origin.x - origin[0],
-            candidate_origin.y - origin[1],
-            candidate_origin.z - origin[2],
-        ];
-        let radial = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(displacement)
-                .cross(cadmpeg_ir::math::Vector3::from(direction)),
-        );
-        if !matches!(
-            (dot(radial, radial).sqrt()).partial_cmp(&(EPS_AXIS_OFFSET * scale)),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) {
-            return None;
-        }
+        .fold(1.0, f64::max)
+        * EPS_AXIS_OFFSET;
+    let on_axis = |(point, along): (Point3, UnitVector3)| {
+        parallel::lines((origin, direction), (point, along), AXIS_ALIGNMENT_SINE)
+            .is_some_and(|(_, distance)| distance <= limit)
+    };
+    let one_axis = rest
+        .iter()
+        .all(|(origin, axis)| on_axis((*origin, axis.to_unit_length())))
+        && sphere_centers
+            .iter()
+            .all(|center| on_axis((*center, direction)))
+        && plane_normals.iter().all(|normal| {
+            parallel::directions(direction, normal.to_unit_length(), AXIS_ALIGNMENT_SINE).is_some()
+        });
+    if !one_axis {
+        return None;
     }
-    for normal in plane_normals {
-        let normal = unit_length(normal);
-        if !matches!(
-            ((dot(direction, normal).abs() - 1.0).abs()).partial_cmp(&(EPS_AXIS_ALIGNMENT)),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) {
-            return None;
-        }
-    }
-    for center in sphere_centers {
-        let displacement = [
-            center.x - origin[0],
-            center.y - origin[1],
-            center.z - origin[2],
-        ];
-        let radial = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(displacement)
-                .cross(cadmpeg_ir::math::Vector3::from(direction)),
-        );
-        if !matches!(
-            (dot(radial, radial).sqrt()).partial_cmp(&(EPS_AXIS_OFFSET * scale)),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) {
-            return None;
-        }
-    }
-    cadmpeg_ir::units::FinitePoint3::new(Point3::from(origin))
-        .zip(cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(
-            direction,
-        )))
-        .map(|(origin, direction)| RevolutionAxis { origin, direction })
+    Some(RevolutionAxis {
+        origin: FinitePoint3::new(origin)?,
+        direction: NonzeroVector3::from(direction),
+    })
 }
 
 #[cfg(test)]

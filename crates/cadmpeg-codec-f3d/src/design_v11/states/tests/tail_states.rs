@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::stored_states::UNNUMBERED_HEAD;
 
 #[test]
 fn the_one_body_removal_that_stores_no_state_id_after_the_last_item_of_a_history_takes_its_head() {
@@ -148,4 +149,112 @@ fn a_history_head_whose_read_fails_stops_the_walk_at_the_last_item() {
         "{:#?}",
         outcome.losses
     );
+}
+
+#[test]
+fn an_unnumbered_head_is_evaluated_as_the_state_after_the_last_item() {
+    let design = design(&["a", "b"], "b", Vec::new());
+    let at = |x| points(vec![point("p", x)]);
+    let outcome = run_unconsumed(
+        &design,
+        vec![bound(0, 3, Some(2)), bound(0, 4, Some(3))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4, UNNUMBERED_HEAD],
+        }],
+        &[Ok(read(
+            UNNUMBERED_HEAD,
+            at(5.0),
+            vec![(want(3, &[]), Ok(records(at(3.0))))],
+        ))],
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [a] = evaluations_after(&outcome, ["a"]);
+    assert_eq!(content(a).1.records.points, [point("p", 3.0)]);
+}
+
+#[test]
+fn an_item_with_no_scope_tail_does_not_take_an_unnumbered_head() {
+    let design = design(&["a", "holes"], "holes", Vec::new());
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), Kind::Tailless],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, UNNUMBERED_HEAD],
+        }],
+    );
+    assert_eq!(entries[1].kind, Kind::Tailless);
+    assert!(inferred.is_empty(), "{inferred:#?}");
+}
+
+#[test]
+fn a_loss_names_an_unnumbered_head_by_its_stored_identity() {
+    let design = design(&["a", "holes"], "holes", Vec::new());
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[2, 3, UNNUMBERED_HEAD],
+    }];
+    let (entries, _) = walk(&design, vec![bound(0, 3, Some(2)), Kind::Tailless], &stored);
+    let losses = tails_assumed(
+        &design.scope.definition,
+        &entries,
+        &histories(&stored),
+        |_| true,
+        |_, _| Ok(false),
+    )
+    .expect("the tails");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateTailAssumed.kind());
+    assert!(
+        loss.message.contains("joins the states 0 of BREP.x"),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
+fn an_item_with_no_scope_tail_takes_the_last_state_before_an_unnumbered_head() {
+    let design = design(&["a", "holes"], "holes", Vec::new());
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), Kind::Tailless],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4, UNNUMBERED_HEAD],
+        }],
+    );
+    assert_eq!(entries[1].kind, bound(0, 4, Some(3)));
+    let [(1, why)] = inferred.as_slice() else {
+        panic!("one placed state: {inferred:#?}");
+    };
+    assert!(
+        why.contains("its state is state 4") && !why.contains("its state is the head"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_item_that_stores_the_identity_of_an_unnumbered_head_has_no_state() {
+    let tail = Tail {
+        state: Some(0),
+        previous: Some(3),
+        flags: None,
+        history: None,
+        linked: &[],
+    };
+    let reason = |states: &'static [i64]| {
+        let stored = [Stored {
+            name: "BREP.x",
+            states,
+        }];
+        let Kind::Unresolved(reason) = bind(&histories(&stored), &tail, 0) else {
+            panic!("a state for the identity 0");
+        };
+        reason
+    };
+    assert!(reason(&[2, 3, UNNUMBERED_HEAD]).contains("the identity of a history head"));
+    assert_eq!(reason(&[2, 3]), "the file stores no state 0");
 }

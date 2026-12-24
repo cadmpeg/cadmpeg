@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand-built documents for examples and tests.
 
-use std::collections::HashMap;
-
 use crate::document::CadIr;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
@@ -200,7 +198,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
     }
 
     // Faces, surfaces, loops, coedges.
-    let mut edge_to_coedges: HashMap<usize, Vec<CoedgeId>> = HashMap::new();
     for (name, normal, origin, ring) in &face_defs {
         let surf_id = cube_id!(SurfaceId, "surface", name.clone());
         ir.geometry.surfaces.push(Surface {
@@ -235,10 +232,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 pcurves: Vec::new(),
                 use_curve: None,
             });
-            edge_to_coedges
-                .entry(*edge_index)
-                .or_default()
-                .push(coedge_ids[i].clone());
         }
 
         ir.geometry.loops.push(Loop {
@@ -261,22 +254,7 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         });
     }
 
-    // Pair coedges: each edge has exactly two, which partner each other.
-    let partner_of: HashMap<String, CoedgeId> = edge_to_coedges
-        .values()
-        .filter(|v| v.len() == 2)
-        .flat_map(|v| {
-            [
-                (v[0].as_str().to_owned(), v[1].clone()),
-                (v[1].as_str().to_owned(), v[0].clone()),
-            ]
-        })
-        .collect();
-    for ce in &mut ir.geometry.coedges {
-        if let Some(p) = partner_of.get(ce.id.as_str()) {
-            ce.radial_next = p.clone();
-        }
-    }
+    crate::topology::radial_rings::link(&mut ir.geometry.coedges);
 
     // Shell, region, body.
     ir.geometry.shells.push(Shell::new(

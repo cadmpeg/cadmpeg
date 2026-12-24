@@ -55,6 +55,23 @@ fn tied_source_loops_with_one_id_per_bounded_face_select_the_sketch() {
 }
 
 #[test]
+fn tied_source_loops_with_an_arc_select_the_sketch() {
+    let bytes = filtered_region_bytes(|value| {
+        tied_strip(value, 4, false, |entities| {
+            // The half circle over the frame top line.
+            entities.push(
+                json!({"btType":"BTMSketchCurveSegment-155","entityId":"cap",
+                "startParam":0.0,"endParam":std::f64::consts::PI,"geometry":{
+                "btType":"BTCurveGeometryCircle-115","radius":0.01,"xCenter":0.01,
+                "yCenter":0.02,"xDir":1.0}}),
+            );
+        });
+    });
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(tied_target(&report, &model), "sketch");
+}
+
+#[test]
 fn tied_source_loops_with_another_id_count_keep_the_extrude_native() {
     for regions in [2, 4] {
         let bytes = filtered_region_bytes(|value| tied_strip(value, regions, false, |_| {}));
@@ -79,7 +96,7 @@ fn tied_source_loops_without_stored_ids_keep_the_extrude_native() {
 }
 
 #[test]
-fn tied_source_loops_with_a_dangling_line_or_a_curve_keep_the_extrude_native() {
+fn tied_source_loops_with_a_dangling_line_keep_the_extrude_native() {
     let dangling = filtered_region_bytes(|value| {
         tied_strip(value, 3, false, |entities| {
             entities.push(
@@ -91,21 +108,25 @@ fn tied_source_loops_with_a_dangling_line_or_a_curve_keep_the_extrude_native() {
     });
     let (_, report) = read(&dangling).unwrap();
     assert!(
-        filtered_refusal(&report, "no other line meets"),
-        "{:?}",
-        report.losses()
-    );
-    let curved = filtered_region_bytes(|value| tied_strip(value, 3, true, |_| {}));
-    let (_, report) = read(&curved).unwrap();
-    assert!(
-        filtered_refusal(&report, "other than a line"),
+        filtered_refusal(&report, "no other curve meets"),
         "{:?}",
         report.losses()
     );
 }
 
 #[test]
-fn tied_source_loops_in_separate_nets_keep_the_extrude_native() {
+fn tied_source_loops_around_another_loop_keep_the_extrude_native() {
+    let bytes = filtered_region_bytes(|value| tied_strip(value, 4, true, |_| {}));
+    let (_, report) = read(&bytes).unwrap();
+    assert!(
+        filtered_refusal(&report, "one loop inside another"),
+        "{:?}",
+        report.losses()
+    );
+}
+
+#[test]
+fn tied_source_loops_in_separate_nets_select_the_sketch() {
     let bytes = filtered_region_bytes(|value| {
         tied_strip(value, 4, false, |entities| {
             for (i, (x, y, dx, dy)) in [
@@ -124,12 +145,8 @@ fn tied_source_loops_in_separate_nets_keep_the_extrude_native() {
             }
         });
     });
-    let (_, report) = read(&bytes).unwrap();
-    assert!(
-        filtered_refusal(&report, "separate nets"),
-        "{:?}",
-        report.losses()
-    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(tied_target(&report, &model), "sketch");
 }
 
 #[test]

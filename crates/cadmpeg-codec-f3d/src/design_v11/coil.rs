@@ -149,11 +149,12 @@ fn placement(
         .or_else(|| stored.transform.as_ref().map(|stored| stored.transform))
         .and_then(|matrix| {
             let frame = Frame::from(matrix);
-            if reversed {
-                frame.turned_about_x().coordinate_system()
+            let advancing = if reversed {
+                frame.turned_about_x()
             } else {
-                frame.coordinate_system()
-            }
+                frame
+            };
+            advancing.coordinate_system(&source.read.tolerances)
         });
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
