@@ -474,23 +474,6 @@ fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
 }
 
 #[test]
-fn a_new_body_with_a_body_group_names_the_group() {
-    let sections = [
-        group(0, 100, &[101], PROFILE),
-        group(2, 110, &[111], PROFILE),
-        group(9, 140, &[141], BODIES),
-    ];
-    let conditions = [Some(ended(0)), Some(ended(0))];
-    let mut document = guided_document(&[109, 99], &[], None, conditions, sections);
-    if let DesignScopePayloadMut::Loft(Some(stored)) =
-        document.records.design_parameter_scopes[0].payload_mut()
-    {
-        stored.operation = DesignExtrudeOperation::NewBody;
-    }
-    assert!(document.stated().lost("the bodies of a new body"));
-}
-
-#[test]
 fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
     use crate::records::feature::path_features::DesignStoredFlag;
     use cadmpeg_ir::design::options::BodyForm;

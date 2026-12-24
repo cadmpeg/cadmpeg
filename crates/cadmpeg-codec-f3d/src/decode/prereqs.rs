@@ -266,7 +266,7 @@ fn decode_history_index(
             });
         }
         scan.with_entry_bytes(&brep.name, |bytes| {
-            Ok(crate::history::HistoryHeaderIndex::read(
+            Ok(crate::history_records::framing::HistoryHeaderIndex::read(
                 bytes,
                 history_ref_width(brep),
                 brep.history_boundary.unwrap_or(0),

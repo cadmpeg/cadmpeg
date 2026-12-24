@@ -12,17 +12,19 @@
 
 #[cfg(test)]
 use crate::history_records::archive::HistoricalRecordArchive;
+use crate::history_records::framing::{
+    delta_state_from_header, delta_state_record_id, HistoryFraming,
+};
 use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistory,
-    AsmHistoryRecord, AsmPreamble,
+    AsmHistoryRecord,
 };
 use cadmpeg_asm::history::{
-    delta_state_offsets, frame_state_records, read_delta_state, snapshot_revision_ids,
-    BulletinBoardItem, DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange,
-    EntityVersionWalker, StateChain, StateRecords,
+    frame_state_records, read_delta_state, snapshot_revision_ids, BulletinBoardItem,
+    DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange, EntityVersionWalker,
+    StateChain, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
-use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -106,7 +108,6 @@ const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9: f64 = 1.0e-9;
 const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8: f64 = 1.0e-8;
 const EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9: f64 = 1.0e-9;
 
-const PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
 /// Relative tolerance for matching independently decoded millimetre point carriers.
 const WORK_POINT_POSITION_TOLERANCE: f64 = 1.0e-9;
 
@@ -483,144 +484,6 @@ fn state_at(
             "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
         )),
     })
-}
-
-/// The header-only index of one ASM history stream: its preamble and the
-/// identity and chain links of each state, without bulletin boards, record
-/// tables or bound transitions.
-#[derive(Debug, Clone)]
-pub(crate) struct HistoryHeaderIndex {
-    history_offset: usize,
-    preamble: Option<AsmPreamble>,
-    states: Vec<DeltaStateHeader>,
-}
-
-impl HistoryHeaderIndex {
-    /// Read the index of the history of `bytes` at or after
-    /// `history_boundary`. The index rejects a stream on the same header and
-    /// bulletin-board conditions as [`decode_with_budget_from`].
-    pub(crate) fn read(bytes: &[u8], width: RefWidth, history_boundary: usize) -> Option<Self> {
-        let framing = HistoryFraming::scan(bytes, history_boundary);
-        let mut states = Vec::new();
-        for &offset in &framing.delta_offsets {
-            let state = read_delta_state(bytes, offset, width, |_| {}).ok()?;
-            states.extend(state.map(|(header, _)| header));
-        }
-        (!states.is_empty()).then(|| Self {
-            history_offset: framing.history_offset(),
-            preamble: framing.preamble(bytes, width),
-            states,
-        })
-    }
-
-    /// The history of the BREP stream `stream` that this index describes.
-    pub(crate) fn history(&self, stream: &str) -> AsmHistory {
-        let history_id = history_record_id(self.history_offset, stream);
-        let states = self
-            .states
-            .iter()
-            .map(|header| {
-                delta_state_from_header(
-                    *header,
-                    delta_state_record_id(header.offset, stream),
-                    &history_id,
-                    Vec::new(),
-                    Vec::new(),
-                )
-            })
-            .collect();
-        AsmHistory::new(
-            history_id,
-            u64_from_index(self.history_offset),
-            self.preamble,
-            false,
-            states,
-        )
-    }
-}
-
-/// Stream-level layout of one ASM history: its preamble and `delta_state` offsets.
-struct HistoryFraming {
-    preamble_offset: Option<usize>,
-    delta_offsets: Vec<usize>,
-}
-
-impl HistoryFraming {
-    /// The layout of the history of `bytes` at or after `history_boundary`.
-    fn scan(bytes: &[u8], history_boundary: usize) -> Self {
-        let start = if history_boundary > 0 {
-            history_boundary - 1
-        } else {
-            0
-        }
-        .min(bytes.len());
-        let tail = &bytes[start..];
-        Self {
-            preamble_offset: cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset),
-            delta_offsets: delta_state_offsets(tail)
-                .into_iter()
-                .map(|offset| start + offset)
-                .collect(),
-        }
-    }
-
-    fn partition_start(&self) -> Option<usize> {
-        self.preamble_offset
-            .or_else(|| self.delta_offsets.first().copied())
-    }
-
-    fn history_offset(&self) -> usize {
-        self.preamble_offset.unwrap_or(0)
-    }
-
-    fn history_id(&self, stream: &str) -> String {
-        history_record_id(self.history_offset(), stream)
-    }
-
-    fn preamble(&self, bytes: &[u8], width: RefWidth) -> Option<AsmPreamble> {
-        let mut position = self.preamble_offset? + PREAMBLE.len();
-        let stream_size = take_tagged_int(bytes, &mut position, 0x04, width)?;
-        let duplicate = take_tagged_int(bytes, &mut position, 0x04, width)?;
-        let zero = take_tagged_int(bytes, &mut position, 0x04, width)?;
-        let history_entry_count = take_tagged_int(bytes, &mut position, 0x04, width)?;
-        (stream_size == duplicate && zero == 0).then_some(AsmPreamble {
-            stream_size,
-            history_entry_count,
-        })
-    }
-}
-
-fn history_record_id(offset: usize, stream: &str) -> String {
-    crate::ids::native_scoped_id(stream, "asm-history", format_args!("{offset:010}"))
-}
-
-fn delta_state_record_id(offset: usize, stream: &str) -> String {
-    crate::ids::native_scoped_id(stream, "asm-delta-state", format_args!("{offset:010}"))
-}
-
-fn delta_state_from_header(
-    header: DeltaStateHeader,
-    id: String,
-    history_id: &str,
-    bulletin_boards: Vec<crate::history_records::AsmBulletinBoard>,
-    records: Vec<crate::history_records::AsmHistoryRecord>,
-) -> AsmDeltaState {
-    AsmDeltaState {
-        id,
-        parent: history_id.to_owned(),
-        byte_offset: u64_from_index(header.offset),
-        state_id: header.state_id,
-        version_flag: header.version_flag,
-        state_flag: header.state_flag,
-        previous_ref: header.previous_ref(),
-        next_ref: header.next_ref(),
-        node_index: header.node_index,
-        partner_ref: (header.partner >= 0).then_some(header.partner),
-        owner_ref: header.owner_ref,
-        bulletin_boards,
-        records,
-        transition: None,
-    }
 }
 
 fn bind_snapshot_revision_ids(states: &mut [AsmDeltaState]) {

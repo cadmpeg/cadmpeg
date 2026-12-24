@@ -374,6 +374,15 @@ fn a_coil_that_cuts_states_its_target_bodies() {
     assert_eq!(targets(&stated).picks, Picks::Unread);
 }
 
+#[test]
+fn a_new_body_with_a_body_group_names_the_group() {
+    let stated = document(stored(), None)
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+        .stated();
+    assert!(stated.marked && stated.lost("the bodies of a new body"));
+    assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
+}
+
 /// The first feature of a design joins its bodies with an empty state.
 #[test]
 fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {

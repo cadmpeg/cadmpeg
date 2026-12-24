@@ -34,7 +34,7 @@ use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
 use cadmpeg_asm::{acis_header, asm_header};
 
 use crate::dialect::F3dDialect;
-use crate::history::HistoryHeaderIndex;
+use crate::history_records::framing::HistoryHeaderIndex;
 use crate::manifest;
 
 // resource-cap: MAX_ARCHIVE_BYTES = N

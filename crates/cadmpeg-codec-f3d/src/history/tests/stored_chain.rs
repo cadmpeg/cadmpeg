@@ -7,7 +7,7 @@ use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 
-use crate::history::PREAMBLE;
+use crate::history_records::framing::PREAMBLE;
 
 /// The `.smbh` history stream of the Fusion archive `archive`.
 fn history_stream(archive: &'static [u8]) -> Vec<u8> {

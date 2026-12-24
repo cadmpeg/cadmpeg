@@ -2,7 +2,10 @@
 //! Read a history into its state headers, ordered changes and revision table.
 //! The writer reads the full child records from the source image on demand.
 
-use super::{delta_state_from_header, delta_state_record_id, state_at, HistoryFraming};
+use super::state_at;
+use crate::history_records::framing::{
+    delta_state_from_header, delta_state_record_id, HistoryFraming,
+};
 use crate::history_records::AsmDeltaState;
 use cadmpeg_asm::history::{
     frame_state_records, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader,

@@ -2175,5 +2175,6 @@ pub(crate) use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, Materia
 pub(crate) mod archive;
 pub(crate) mod chain;
 pub(crate) mod fast_map;
+pub(crate) mod framing;
 pub(crate) mod states;
 pub(crate) mod tail;
