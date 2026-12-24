@@ -520,6 +520,21 @@ pub(crate) fn project_with_states(
         timelines,
         scopes.values().flat_map(|(_, projected)| &projected.items),
     );
+    let stated = parameters::with_sketch_owners(
+        stated,
+        &places,
+        &crate::design::parameters::sketch_owners(
+            &records.design_parameter_owners,
+            &records.design_dimension_annotation_frames,
+        ),
+        &sketch::owners(
+            &records.design_sketch_placements,
+            &stored,
+            scopes
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
+        ),
+    );
     let stated = stated.as_ref();
     let joints = joint_inputs(
         records,

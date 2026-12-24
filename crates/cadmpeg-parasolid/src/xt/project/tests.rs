@@ -1275,6 +1275,31 @@ fn a_periodic_b_curve_ring_range_spans_one_period_from_its_ring_vertex() {
 }
 
 #[test]
+fn a_ring_range_of_a_circle_is_a_full_turn_within_rounding() {
+    use std::f64::consts::{PI, TAU};
+    let circle = SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            6.0,
+        )
+        .expect("circle"),
+    );
+    let once = |range| super::traverses_closed_curve_once(&circle, range).expect("a closed curve");
+    let rounded = [PI - 4.0 * f64::EPSILON, 3.0 * PI - 4.0 * f64::EPSILON];
+    assert_ne!(rounded[1] - rounded[0], TAU);
+    assert!(once([0.0, TAU]));
+    assert!(once(rounded));
+    assert!(once([rounded[1], rounded[0]]));
+    assert!(!once([0.0, 0.0]));
+    assert!(!once([0.0, PI]));
+    assert!(!once([0.0, 2.0 * TAU]));
+    assert!(!once([0.0, TAU - 1.0e-6]));
+    assert!(!once([0.0, TAU + 1.0e-6]));
+}
+
+#[test]
 fn an_unclamped_open_b_curve_has_no_ring_range() {
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
