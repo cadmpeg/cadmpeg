@@ -237,6 +237,10 @@ Built through the Fusion API in Fusion `2704.1.53` for body selections of a remo
 | `Mirror1` across `YZ` origin plane | 2 | `1987.43363` | 16 |
 | `RemoveBody` of original body | 1 | `993.716815` | 8 |
 
+### Mesh Tessellate with quads
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `tessellate_quads.f3d` tessellates one cylinder (`20 mm` diameter, `20 mm` height) with the medium refinement and quads. Fusion read back `300` nodes, `596` triangles, and `260` quads.
+
 ### Shells
 
 Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `Shell` (DR-3805). A `40 × 30 × 20 mm` box (`24000 mm³`, 6 faces) is shelled with a `2 mm` inside wall. Every fixture yields `1 body`.

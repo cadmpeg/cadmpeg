@@ -1838,6 +1838,18 @@ sha256 = "aba3c408e54115eec24411ad1dc1556204f1d73a072a96ffd4c0cee474eac94a"
 notes = "CC0 Fusion API save. One Mesh Tessellate of one 20 mm box, giving one mesh body."
 
 [[file]]
+filename = "f3d/tessellate_quads.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ddf5e431418747c85de93ca4f2652faa73f2f04585497709542330ac6574d10e"
+notes = "CC0 Fusion API save. One Mesh Tessellate with quads of one cylinder of 20 mm diameter and 20 mm height, giving one mesh body of triangles and quads."
+
+[[file]]
 filename = "f3d/tessellate_reduce.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
