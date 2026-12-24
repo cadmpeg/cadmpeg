@@ -787,6 +787,47 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     ));
 }
 
+/// The placement of the plane nests one level deeper than the session allows.
+#[test]
+fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let surface_id = SurfaceId::mint("test:model:surface#placed").expect("identity grammar");
+    let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedSurface::try_new(
+                Box::new(SolvedSurfaceGeometry::Plane(plane)),
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    let line = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .unwrap(),
+    );
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    assert!(matches!(
+        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), &ctx),
+        Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    ));
+}
+
 /// The ends of a pcurve on a closed edge agree with both directions; a point
 /// inside it tells which one a `SENSE=2` collection takes.
 #[test]

@@ -219,7 +219,7 @@ pub(super) fn validate_trim(
         Some(samples) => samples,
         None => {
             let knots = match edge.curve {
-                WritableEdgeCurve::Nurbs(nurbs) => nurbs.knots(),
+                WritableEdgeCurve::Nurbs(nurbs) => nurbs.knots().as_slice(),
                 WritableEdgeCurve::Line(_) => &[],
             };
             let samples = EdgeSamples::of(FiniteReal::raw_array(edge.domain), knots, along)?;

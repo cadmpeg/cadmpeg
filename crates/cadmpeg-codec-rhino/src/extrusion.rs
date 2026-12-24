@@ -303,7 +303,7 @@ pub(crate) fn decode(
     let mut boundaries = Vec::new();
     let mut orientations = Vec::new();
     for source in source_boundaries {
-        let source_nurbs = exact_nurbs(expand.ctx(), &source, version_offset)?;
+        let source_nurbs = exact_nurbs(&source, version_offset)?;
         orientations.push(exact_orientation(
             expand.ctx(),
             &source_nurbs,
@@ -1474,7 +1474,7 @@ pub(crate) mod tests {
         curve: &DecodedCurve,
         offset: usize,
     ) -> Result<i8, crate::curves::GeometryError> {
-        let curve = crate::curves::exact_nurbs(ctx, curve, offset)?;
+        let curve = crate::curves::exact_nurbs(curve, offset)?;
         exact_orientation(ctx, &curve, offset)
     }
 

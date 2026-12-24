@@ -28,7 +28,6 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, LoopId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Vertex};
 
-use super::harmonic_pcurve_axes;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// The model records a use interval reads.
@@ -295,11 +294,11 @@ fn vertex_parameter(
             }
             nearest.map(|(parameter, _)| parameter)
         }
-        harmonic => harmonic_pcurve_axes(harmonic).map(|(center, [cosine, sine])| {
-            let offset = [uv.u - center[0], uv.v - center[1]];
-            let determinant = cosine[0] * sine[1] - sine[0] * cosine[1];
-            let cos = (offset[0] * sine[1] - sine[0] * offset[1]) / determinant;
-            let sin = (cosine[0] * offset[1] - offset[0] * cosine[1]) / determinant;
+        harmonic => harmonic.harmonic_axes().map(|[center, cosine, sine]| {
+            let offset = [uv.u - center.u, uv.v - center.v];
+            let determinant = cosine.u * sine.v - sine.u * cosine.v;
+            let cos = (offset[0] * sine.v - sine.u * offset[1]) / determinant;
+            let sin = (cosine.u * offset[1] - offset[0] * cosine.v) / determinant;
             sin.atan2(cos)
         }),
     };

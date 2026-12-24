@@ -37,6 +37,7 @@ pub mod schema_sweep;
 pub mod solidcraft;
 pub mod solids;
 pub mod spelling;
+pub mod swept;
 pub mod unknown_keys;
 pub mod wire;
 pub mod zip_fixture;

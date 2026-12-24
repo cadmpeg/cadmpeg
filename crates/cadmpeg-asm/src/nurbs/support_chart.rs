@@ -7,6 +7,7 @@
 //! frame the decoder gives the neutral surface and converts a decoded pcurve to
 //! the neutral chart of [`cadmpeg_ir::geometry::SurfaceGeometry`].
 
+use crate::analytic::cone_axis_reversed;
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
@@ -112,18 +113,6 @@ fn sense_sign(reversed: bool) -> f64 {
     } else {
         1.0
     }
-}
-
-/// Whether a native cone decodes as a circular cylinder.
-pub(crate) fn cone_is_circular_cylinder(sine: f64, ratio: f64) -> bool {
-    sine.abs() <= f64::EPSILON && ratio == 1.0
-}
-
-/// Whether the decoded cone axis opposes the native axis. The neutral cone
-/// radius grows along its axis, so a negative native slope `sine / cosine`
-/// reverses it; a cylinder keeps the native axis.
-pub(crate) fn cone_axis_reversed(sine: f64, cosine: f64, ratio: f64) -> bool {
-    !cone_is_circular_cylinder(sine, ratio) && sine * cosine < 0.0
 }
 
 /// The map from frame coordinates to the neutral chart of the decoded

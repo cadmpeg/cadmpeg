@@ -800,6 +800,42 @@ fn reflected_conics_lower_to_exact_rational_splines() {
     ));
 }
 
+/// STEP has no record for `center + a cos t + b sin t` with skew axes.
+#[test]
+fn a_harmonic_pcurve_lowers_to_its_rational_spline() {
+    use cadmpeg_ir::geometry::pcurve::HarmonicPcurve;
+    use std::f64::consts::FRAC_PI_2;
+
+    let harmonic = PcurveGeometry::Harmonic(
+        HarmonicPcurve::try_new(
+            Point2::new(1.0, 2.0),
+            Point2::new(3.0, 1.0),
+            Point2::new(0.5, 2.0),
+        )
+        .unwrap(),
+    );
+    let lowered = super::lower_placed_conic(
+        &harmonic,
+        Some(DirectedParameterRange::new([3.0 * FRAC_PI_2, FRAC_PI_2]).unwrap()),
+    );
+    let PcurveGeometry::Nurbs { nurbs } = lowered.as_ref() else {
+        panic!("a harmonic pcurve lowers to a spline");
+    };
+    assert_eq!(nurbs.pole_rows().count(), 5);
+    for angle in [FRAC_PI_2, 2.0 * FRAC_PI_2, 3.0 * FRAC_PI_2] {
+        let [expected, actual] = [&harmonic, lowered.as_ref()].map(|geometry| {
+            cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                geometry,
+                angle,
+            )
+            .unwrap()
+        });
+        assert!((expected.u - actual.u).abs() < EPS_KNOT);
+        assert!((expected.v - actual.v).abs() < EPS_KNOT);
+    }
+}
+
 #[test]
 fn reflected_ellipse_uses_follow_edge_ranges_and_loop_shifts() {
     use cadmpeg_ir::geometry::pcurve::{EllipsePcurve, PlacedPcurve};

@@ -803,21 +803,21 @@ fn tolerance_forms_scale_internal_centimetres() {
         _ => None,
     };
     let deviation = tolerance(&value(7, 0.01, -0.005, ""), 10.0);
-    assert!(bounds(deviation.tolerance.as_ref())
+    assert!(bounds(deviation.stated.as_ref())
         .is_some_and(|(lower, upper)| close(lower, -0.05) && close(upper, 0.1)));
     let limits = tolerance(&value(3, 0.02, -0.02, ""), 10.0);
-    assert!(bounds(limits.tolerance.as_ref())
+    assert!(bounds(limits.stated.as_ref())
         .is_some_and(|(lower, upper)| close(lower, -0.2) && close(upper, 0.2)));
     let fitted = tolerance(&value(2, 0.0012, 0.0004, "G6"), 10.0);
     assert!(matches!(
-        &fitted.tolerance,
+        &fitted.stated,
         Some(DimensionTolerance::Fit { fit, mate: None, .. }) if fit.zone == FitZone::Hole
     ));
-    assert!(bounds(fitted.tolerance.as_ref())
+    assert!(bounds(fitted.stated.as_ref())
         .is_some_and(|(lower, upper)| close(lower, 0.004) && close(upper, 0.012)));
     let reversed_fit = tolerance(&value(2, 0.0004, 0.0012, "G6"), 10.0);
     assert!(matches!(
-        &reversed_fit.tolerance,
+        &reversed_fit.stated,
         Some(DimensionTolerance::Fit {
             deviations: None,
             ..
@@ -829,7 +829,7 @@ fn tolerance_forms_scale_internal_centimetres() {
     let maximum = tolerance(&value(4, 0.0, 0.0, ""), 10.0);
     assert!(maximum.resolved);
     assert_eq!(
-        maximum.tolerance,
+        maximum.stated,
         Some(DimensionTolerance::SingleLimit(LimitSide::Maximum))
     );
     let unknown = tolerance(&value(5, 0.0, 0.0, ""), 10.0);

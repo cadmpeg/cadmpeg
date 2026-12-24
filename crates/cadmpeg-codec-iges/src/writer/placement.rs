@@ -6,8 +6,8 @@
 
 use super::degrade::{face_users, naming, Unwritten};
 use super::{
-    curve_reference_span, edge_span, flatten_curve, is_decoder_free_geometry_body, lifted_pcurve,
-    rigid_placement, solved_curve, topology_edge_explicit_tolerance, PcurveOrientationContext,
+    curve_reference_span, edge_span, flatten_curve, is_decoder_free_geometry_body, rigid_placement,
+    solved_curve, spline_pcurve, topology_edge_explicit_tolerance, PcurveOrientationContext,
     TopologyIndex, UseDirection,
 };
 use crate::loss::IgesLossCode;
@@ -15,9 +15,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
-    LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
+    LineCurve, ParabolaCurve, SphereSurface, TorusSurface,
 };
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::placement::{composed, placed_plane};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::sampled::GeometryLayoutError;
 use cadmpeg_ir::geometry::{
@@ -34,7 +35,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1877,17 +1878,12 @@ pub(super) fn restated_placed_surface(
     basis: &SolvedSurfaceGeometry,
     transform: Transform,
 ) -> Result<SolvedSurfaceGeometry, &'static str> {
-    let (mut basis, mut composed) = (basis, transform);
-    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
-        composed = composed
-            .compose(*placed.transform())
-            .map_err(|_| "is under a placement that composes to a non-finite transform")?;
-        basis = placed.basis();
-    }
+    let composed = composed(std::iter::once(&transform).chain(basis.placements()))
+        .ok_or("is under a placement that composes to a non-finite transform")?;
     if Linear::of(composed).singular() {
         return Err("is under a singular transform");
     }
-    match placed_solved_surface(basis, composed) {
+    match placed_solved_surface(basis.unplaced(), composed) {
         Ok((solved, map)) if map == UvMap::IDENTITY => Ok(solved),
         _ => Err("is under a placement that changes the parameters of its basis"),
     }
@@ -1921,22 +1917,16 @@ fn placed_solved_surface(
             placed_solved_surface(placed.basis(), composed)
         }
         SolvedSurfaceGeometry::Plane(plane) => {
-            let origin = placed_point(transform, plane.origin())?;
-            let u_image = linear.apply(*plane.frame().reference().as_raw());
-            let v_image = linear.apply(*plane.frame().binormal().as_raw());
-            let u_length = u_image.norm();
-            let reference = u_image.scale(1.0 / u_length);
-            let shear = v_image.dot(reference);
-            let across = v_image - reference.scale(shear);
-            let (axis, reference) = unit_frame(reference.cross(across), reference)?;
-            let plane = PlaneSurface::try_new(origin, axis, reference).map_err(invalid)?;
+            let (plane, map) =
+                placed_plane(transform, plane).ok_or("has no plane as its placed form")?;
+            let [[length, shear, _], [_, height, _]] = map.affine_rows();
             Ok((
                 SolvedSurfaceGeometry::Plane(plane),
                 UvMap {
-                    a: snapped(u_length, 1.0),
+                    a: snapped(length, 1.0),
                     b: snapped(shear, 0.0),
                     c: 0.0,
-                    d: snapped(across.norm(), 1.0),
+                    d: snapped(height, 1.0),
                 },
             ))
         }
@@ -2059,34 +2049,13 @@ fn mapped_pcurve(pcurve: &Pcurve, map: UvMap) -> Result<Pcurve, String> {
     let range = pcurve
         .parameter_range()
         .ok_or("states no parameter range")?;
-    let mut nurbs = lifted_pcurve(pcurve, range).map_err(|error| error.to_string())?;
-    nurbs.try_map_control_points(|_, point| {
-        let point = point.get();
-        let image = map.apply(Point2::new(point.x, point.y));
-        FinitePoint3::new(Point3::new(image.u, image.v, 0.0))
+    let mut nurbs = spline_pcurve(pcurve, range)
+        .map_err(|error| error.to_string())?
+        .into_owned();
+    nurbs.try_map_control_points_in_place(|point| {
+        FinitePoint2::new(map.apply(point.get()))
             .ok_or_else(|| "has a non-finite placed control point".to_owned())
     })?;
-    let points = nurbs
-        .control_points()
-        .into_iter()
-        .map(|point| {
-            let point = point.get();
-            Point2::new(point.x, point.y)
-        })
-        .collect();
-    let weights = nurbs.weights().map(|weights| {
-        weights
-            .into_iter()
-            .map(cadmpeg_ir::scalar::NonZeroReal::get)
-            .collect()
-    });
-    let knots = nurbs
-        .knots()
-        .finite_knots()
-        .map(FiniteReal::get)
-        .collect::<Vec<_>>();
-    let nurbs = PcurveNurbs::from_lanes(nurbs.degree(), knots, points, weights, nurbs.periodic())
-        .map_err(|error| error.to_string())?;
     Ok(Pcurve {
         id: pcurve.id.clone(),
         geometry: PcurveGeometry::Nurbs { nurbs },

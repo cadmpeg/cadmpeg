@@ -67,12 +67,17 @@ impl<'a, T> ArenaMap<'a, T> {
         id: impl Fn(&'a T) -> &'a str,
     ) -> Self {
         let mut map = Self::from_slice(items, &id);
+        map.replace(overrides, id);
+        map
+    }
+
+    /// Replaces the record of each id in `overrides` that the map holds.
+    pub(super) fn replace(&mut self, overrides: &'a [T], id: impl Fn(&'a T) -> &'a str) {
         for item in overrides {
-            if let Some(entry) = map.0.get_mut(id(item)) {
+            if let Some(entry) = self.0.get_mut(id(item)) {
                 entry.1 = item;
             }
         }
-        map
     }
 
     pub(super) fn from_slice_with_extras(
@@ -2224,7 +2229,7 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             (reference, None, false)
         } else if let Some(solved) = solved.filter(|solved| geometry::surface_is_supported(solved))
         {
-            let basis = geometry::emitted_basis(solved);
+            let basis = solved.unplaced();
             // A rational net states an elliptical cone exactly; STEP has no
             // analytic surface for one.
             let mut net = None;

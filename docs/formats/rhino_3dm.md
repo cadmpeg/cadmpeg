@@ -489,7 +489,9 @@ After the class reader consumes its known fields, unread bytes through the
 class-data boundary are skipped. A class UUID selects the class grammar; it
 does not supply a common grammar for classes outside the built-in registry.
 A null wrapper, in an object record as elsewhere, holds only the class UUID
-chunk with the nil UUID, without class-data or class-end chunks.
+chunk with the nil UUID, without class-data or class-end chunks. A wrapper with
+the nil UUID and further chunks has the ordinary wrapper order; its class is
+unknown.
 
 ### 6.5 Object-type filter bitfield
 
@@ -3326,10 +3328,12 @@ polycurve parameter interval. Each segment is endpoint-clamped. Segments of
 lower degree are elevated to the maximum segment degree. At each join, the last
 control point of the accumulated curve and the first control point of the next
 segment move to their midpoint, and a join of two distinct points emits the
-`curve.polycurve-join-gap` warning. The first control point of the next segment
-is then omitted. The appended knots are translated by the difference between the
-accumulated end parameter and the next segment start parameter. The internal
-join has `degree` equal knots. The result has this identity:
+`curve.polycurve-join-gap` warning. Two points are distinct when their distance
+is more than the rounding of the weighted coordinates. The first control point
+of the next segment is then omitted. The appended knots are translated by the
+difference between the accumulated end parameter and the next segment start
+parameter. The internal join has `degree` equal knots. The result has this
+identity:
 
 ```text
 knot count = control-point count + degree + 1
