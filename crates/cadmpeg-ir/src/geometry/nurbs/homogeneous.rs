@@ -282,13 +282,6 @@ impl HomogeneousSpline {
         homogeneous_spans(index_from_u32(self.degree), &self.knots, &self.poles)
     }
 
-    /// Whether `range` is the whole of this spline, clamped at both ends.
-    fn is_clamped_over(&self, range: [f64; 2]) -> bool {
-        !self.periodic
-            && self.domain() == range
-            && [self.knots.first(), self.knots.last()] == [Some(&range[0]), Some(&range[1])]
-    }
-
     /// The clamped part of this spline over `range`, which becomes its domain.
     ///
     /// An end of the range within `slack` of a knot, relative to the largest
@@ -563,6 +556,13 @@ impl HomogeneousSpline {
     }
 }
 
+/// Whether `range` is the whole of a spline that is clamped at both ends.
+fn is_clamped_over(degree: u32, knots: &[f64], [first, last]: [f64; 2]) -> bool {
+    let repeats = index_from_u32(degree) + 1;
+    knots.iter().take(repeats).all(|knot| *knot == first)
+        && knots.iter().rev().take(repeats).all(|knot| *knot == last)
+}
+
 impl NurbsCurve {
     /// The clamped part of this curve over `range`, as
     /// [`HomogeneousSpline::restricted`] cuts it. The whole of a clamped curve
@@ -572,10 +572,10 @@ impl NurbsCurve {
     ///
     /// Refuses a range that has no part of the curve.
     pub fn restricted(&self, range: [f64; 2], slack: f64) -> Result<Self, RestrictionError> {
-        let spline = HomogeneousSpline::from(self);
-        if spline.is_clamped_over(range) {
+        if !self.periodic() && is_clamped_over(self.degree(), self.knots(), range) {
             return Ok(self.clone());
         }
+        let spline = HomogeneousSpline::from(self);
         Ok(spline.restricted(range, slack)?.into_curve()?)
     }
 }
@@ -589,10 +589,10 @@ impl PcurveNurbs {
     ///
     /// Refuses a range that has no part of the pcurve.
     pub fn restricted(&self, range: [f64; 2], slack: f64) -> Result<Self, RestrictionError> {
-        let spline = HomogeneousSpline::from(self);
-        if spline.is_clamped_over(range) {
+        if !self.periodic() && is_clamped_over(self.degree(), self.knots(), range) {
             return Ok(self.clone());
         }
+        let spline = HomogeneousSpline::from(self);
         Ok(spline.restricted(range, slack)?.into_pcurve()?)
     }
 }
