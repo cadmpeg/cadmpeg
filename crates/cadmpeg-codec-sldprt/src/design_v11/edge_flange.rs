@@ -520,6 +520,7 @@ fn build(
             rule: Some(picked.rule.id),
             height_datum: Some(datum),
             position: Some(position),
+            corner: None,
             outline: None,
         },
     })

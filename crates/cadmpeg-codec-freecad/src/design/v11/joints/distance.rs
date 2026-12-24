@@ -70,6 +70,9 @@ pub(super) struct Side {
     /// The face or edge. `None` where the reference names no shape feature,
     /// so that `FreeCAD` reads no surface or curve type.
     pub(super) element: Result<Option<Element>, Unresolved>,
+    /// The joint stores a mapped name of the element that an end face of an
+    /// extrusion has, so the element is a planar face.
+    pub(super) extrusion_end: bool,
 }
 
 /// The joint `FreeCAD` solves, by `getDistanceType` case. `extra` is the sum
@@ -513,9 +516,10 @@ impl<'a> Shapes<'a> {
         }
     }
 
-    /// The element reference `reference` names: the last segment of its first
-    /// sub-name, on the shape `getLinkedObjFromRef` reaches.
-    pub(super) fn side(&self, reference: &LinkTarget) -> Side {
+    /// The element reference `reference`, stored in `property`, names: the
+    /// last segment of its first sub-name, on the shape `getLinkedObjFromRef`
+    /// reaches.
+    pub(super) fn side(&self, reference: &LinkTarget, property: Option<&PropertyRecord>) -> Side {
         let sub = reference.subelements().first().map(String::as_str);
         let element = sub
             .and_then(|sub| sub.rsplit('.').next())
@@ -524,13 +528,21 @@ impl<'a> Shapes<'a> {
             .chars()
             .filter(char::is_ascii_alphabetic)
             .collect::<String>();
+        let extrusion_end = kind == "Face"
+            && property.is_some_and(|property| {
+                mapped_names(property).any(|name| is_extrusion_end(name, element))
+            });
         let element = match kind.as_str() {
             "Face" | "Edge" => self
                 .shape(reference, sub)
                 .and_then(|shape| shape.map(|shape| self.element(shape, element)).transpose()),
             _ => Ok(None),
         };
-        Side { kind, element }
+        Side {
+            kind,
+            element,
+            extrusion_end,
+        }
     }
 
     /// The `Shape` property of the object reference `reference` and its first
@@ -714,6 +726,68 @@ impl<'a> Shapes<'a> {
             }
         }
     }
+}
+
+/// The spellings that reference property `property` stores of its first
+/// sub-name.
+fn mapped_names(property: &PropertyRecord) -> impl Iterator<Item = &str> {
+    property
+        .values()
+        .iter()
+        .find(|value| {
+            value.tag == "Sub" || (value.tag == "XLink" && value.attributes.contains_key("sub"))
+        })
+        .into_iter()
+        .flat_map(|value| {
+            ["shadowed", "shadow", "value", "sub"]
+                .into_iter()
+                .filter_map(move |name| value.attributes.get(name))
+        })
+        .map(String::as_str)
+}
+
+/// Whether sub-name `name` gives face `element` a mapped name that ends in
+/// the operation of an extrusion's end face: the face maker (`FAC`), or the
+/// extrusion of its face (`:G0;XTR`). Only the tags of objects that hold the
+/// same face may follow. Those faces are planes.
+fn is_extrusion_end(name: &str, element: &str) -> bool {
+    let Some(mapped) = name
+        .strip_suffix(element)
+        .and_then(|path| path.strip_suffix('.'))
+        .and_then(|path| path.rsplit('.').next())
+        .and_then(|segment| segment.strip_prefix(';'))
+    else {
+        return false;
+    };
+    let mut fields = mapped.split(';');
+    if fields.next().is_none_or(str::is_empty) {
+        return false;
+    }
+    let made = match fields.next() {
+        Some("FAC") => true,
+        Some(":G0") => fields.next() == Some("XTR"),
+        _ => false,
+    };
+    made && fields.next().is_some_and(is_face_tag) && fields.all(is_face_tag)
+}
+
+/// Whether mapped-name field `field` is the tag of an object that holds a
+/// face: `:H`, a hexadecimal id, an optional `:` and hexadecimal length, and
+/// `,F`.
+fn is_face_tag(field: &str) -> bool {
+    let hexadecimal =
+        |digits: &str| !digits.is_empty() && digits.chars().all(|digit| digit.is_ascii_hexdigit());
+    let Some(tag) = field
+        .strip_prefix(":H")
+        .and_then(|field| field.strip_suffix(",F"))
+    else {
+        return false;
+    };
+    let (id, length) = match tag.split_once(':') {
+        Some((id, length)) => (id, Some(length)),
+        None => (tag, None),
+    };
+    hexadecimal(id.strip_prefix('-').unwrap_or(id)) && length.is_none_or(hexadecimal)
 }
 
 /// The type and radius of solved surface `geometry`.
