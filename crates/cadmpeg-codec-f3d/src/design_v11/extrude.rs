@@ -31,7 +31,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
-use super::read::{sketch_operands, ProfileFrame};
+use super::read::{sketch_operands, ProfileFrame, Read};
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::{
     Held, LimitGroups, Numbers, Sides, Stored, StoredEnd, StoredExtent, StoredSides,
