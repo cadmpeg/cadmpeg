@@ -11,14 +11,18 @@ const FIRST: u32 = 292;
 const SECOND: u32 = 295;
 
 fn owner(record_index: u32) -> DesignParameterOwner {
+    owner_in(STREAM, SCOPE, record_index)
+}
+
+fn owner_in(stream: &str, scope_record_index: u32, record_index: u32) -> DesignParameterOwner {
     let base = u64::from(record_index) * 200;
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{STREAM}:design-parameter-owner#{record_index}"),
+        id: format!("{stream}:design-parameter-owner#{record_index}"),
         byte_offset: base + 100,
         frame_length: 99,
         class_tag: "296".to_owned().try_into().unwrap(),
         record_index,
-        scope_record_index: SCOPE,
+        scope_record_index,
         local_ordinal: 0,
         evaluated_value: 1.0,
         evaluated_value_offset: base + 140,
@@ -132,6 +136,24 @@ fn an_owner_that_the_specification_does_not_name_refuses_it() {
     let (bytes, scope) = stream(1, [Some(FIRST), None, None], &[GROUP], false);
     assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST)]).is_some());
     assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST), owner(SECOND)]).is_none());
+}
+
+#[test]
+fn a_named_record_outside_the_scope_refuses_the_specification() {
+    const OUTSIDE: u32 = 700;
+    let two = |second| stream(2, [Some(FIRST), Some(second), None], &[GROUP], false);
+    let (bytes, scope) = two(SECOND);
+    // A member of the reference table without an owner record.
+    assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST)]).is_some());
+    let foreign = owner_in(STREAM, SCOPE + 1, SECOND);
+    assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST), foreign]).is_none());
+
+    let (bytes, scope) = two(OUTSIDE);
+    assert!(chamfer_specification(&bytes, &scope, &[]).is_none());
+    assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST)]).is_none());
+    let other_stream = owner_in("f3d:Other/BulkStream.dat", SCOPE, OUTSIDE);
+    assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST), other_stream]).is_none());
+    assert!(chamfer_specification(&bytes, &scope, &[owner(FIRST), owner(OUTSIDE)]).is_some());
 }
 
 #[test]

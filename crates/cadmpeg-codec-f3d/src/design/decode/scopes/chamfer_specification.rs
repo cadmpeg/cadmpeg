@@ -78,7 +78,9 @@ pub(super) fn chamfer_specification(
 }
 
 /// Whether the group of `specification` is a member of the reference table of
-/// `scope` and the specification names every parameter owner of the scope.
+/// `scope`, the specification names every parameter owner of the scope, and it
+/// names no other record than these owners and, where no owner has the record
+/// index, members of that table.
 pub(crate) fn fits_scope(
     scope: &DesignParameterScope,
     specification: &DesignChamferSpecification,
@@ -86,16 +88,29 @@ pub(crate) fn fits_scope(
 ) -> bool {
     let stream = native_stream(&scope.id);
     let named = spec_owners(specification.spec);
-    scope
-        .reference_members()
-        .values()
-        .any(|member| *member == specification.group_record_index)
-        && parameter_owners
-            .iter()
-            .filter(|owner| {
-                owner.scope_record_index() == scope.record_index
-                    && native_stream(owner.id()) == stream
-            })
+    let is_member = |record_index: u32| {
+        scope
+            .reference_members()
+            .values()
+            .any(|member| *member == record_index)
+    };
+    let owners = parameter_owners
+        .iter()
+        .filter(|owner| native_stream(owner.id()) == stream);
+    let belongs = |record_index: u32| {
+        owners
+            .clone()
+            .find(|owner| owner.record_index() == record_index)
+            .map_or_else(
+                || is_member(record_index),
+                |owner| owner.scope_record_index() == scope.record_index,
+            )
+    };
+    is_member(specification.group_record_index)
+        && named.into_iter().flatten().all(belongs)
+        && owners
+            .clone()
+            .filter(|owner| owner.scope_record_index() == scope.record_index)
             .all(|owner| named.contains(&Some(owner.record_index())))
 }
 

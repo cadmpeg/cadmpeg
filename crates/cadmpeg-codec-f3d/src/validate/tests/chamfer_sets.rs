@@ -213,7 +213,7 @@ fn a_chamfer_specification_names_the_group_and_the_owners_of_its_scope() {
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    let findings = |group_record_index: u32, distance_owner_record_index: u32| {
+    let findings = |group_record_index: u32, spec: DesignChamferSetSpec| {
         let mut native = super::fillet_group::radius_native(true);
         native.design_parameter_scopes[0] = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -226,9 +226,7 @@ fn a_chamfer_specification_names_the_group_and_the_owners_of_its_scope() {
             panic!("Chamfer fixture");
         };
         slot.specification = Some(DesignChamferSpecification {
-            spec: DesignChamferSetSpec::EqualDistance {
-                distance_owner_record_index,
-            },
+            spec,
             group_record_index,
         });
         crate::test_support::with_decode_context(|service_ctx| {
@@ -239,7 +237,15 @@ fn a_chamfer_specification_names_the_group_and_the_owners_of_its_scope() {
             findings.len()
         })
     };
-    assert_eq!(findings(100, 200), 0);
-    assert_eq!(findings(101, 200), 1);
-    assert_eq!(findings(100, 204), 1);
+    let equal = |distance_owner_record_index| DesignChamferSetSpec::EqualDistance {
+        distance_owner_record_index,
+    };
+    assert_eq!(findings(100, equal(200)), 0);
+    assert_eq!(findings(101, equal(200)), 1);
+    assert_eq!(findings(100, equal(204)), 1);
+    let outside = DesignChamferSetSpec::TwoDistances {
+        first_owner_record_index: 200,
+        second_owner_record_index: 204,
+    };
+    assert_eq!(findings(100, outside), 1);
 }

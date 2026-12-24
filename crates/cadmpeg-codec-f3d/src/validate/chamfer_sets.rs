@@ -27,7 +27,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             push_constant_finding(
                 findings,
                 Check::NativeLinks,
-                "Fusion Design Chamfer specification names a group outside its scope or leaves out a parameter owner",
+                "Fusion Design Chamfer specification names a record outside its scope or leaves out a parameter owner",
                 Some(scope.id.clone()),
             );
         }
