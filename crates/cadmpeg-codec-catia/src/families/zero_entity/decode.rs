@@ -23,7 +23,8 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
 use crate::assemble::{
-    annotate, link_payload_carriers, neutral_model_is_admissible, preserve_raw_payload,
+    annotate, clear_trial_topology, give_up_faces, link_payload_carriers,
+    neutral_model_is_admissible, preserve_raw_payload,
 };
 use crate::container::{self, ContainerScan};
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
@@ -1007,16 +1008,9 @@ pub(in crate::families) fn try_decode_zero_entity(
             _ => {
                 // Only source carriers precede this transfer. Remove its
                 // speculative topology before the wire fallback uses them.
-                candidate_ir.geometry.bodies.clear();
-                candidate_ir.geometry.regions.clear();
-                candidate_ir.geometry.shells.clear();
-                candidate_ir.geometry.faces.clear();
-                candidate_ir.geometry.loops.clear();
-                candidate_ir.geometry.coedges.clear();
-                candidate_ir.geometry.edges.clear();
+                clear_trial_topology(&mut candidate_ir);
                 candidate_ir.geometry.vertices.clear();
                 candidate_ir.geometry.points.clear();
-                candidate_ir.geometry.pcurves.clear();
                 ir = candidate_ir;
                 None
             },
@@ -1075,18 +1069,16 @@ pub(in crate::families) fn try_decode_zero_entity(
             )
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>();
-        let code = topology_loss.kind();
-        losses.extend(face_records.into_iter().map(|ordinal| {
-            cadmpeg_ir::unknown::part::GivenUpRecord::new(
+        losses.extend(give_up_faces(
+            face_records.into_iter().map(|ordinal| {
                 cadmpeg_ir::ids::Identity::compose(
                     &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "topology-face"),
                     ordinal,
-                ),
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!("{code}: the face has no complete allocation graph or face geometry"),
-            )
-            .loss()
-        }));
+                )
+            }),
+            topology_loss,
+            "the face has no complete allocation graph or face geometry",
+        ));
     }
     admitted!(crate::families::zero_entity::records::drop_supports_with_refused_carriers(
         &scan.data,

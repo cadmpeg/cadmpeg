@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::super::geometry::GeometryData;
+use super::super::geometry::{trim_selectors, GeometryData};
 use super::super::{RecordExt, ValueExt};
 use super::angles::AngleUnits;
 use super::frame::{rotate_about, unit, Frame};
@@ -680,23 +680,17 @@ struct Trim {
 }
 
 fn trim(value: Option<&Value>, geometry: &GeometryData, owner: u64) -> Result<Trim, String> {
-    let values = value
-        .and_then(Value::list)
-        .ok_or_else(|| format!("TRIMMED_CURVE #{owner} has no trim list"))?;
-    let mut trim = Trim {
-        point: None,
-        parameter: None,
-    };
-    for value in values {
-        match value {
-            Value::Reference(_) => trim.point = Some(point_of(value.reference(), geometry, owner)?),
-            Value::Typed(name, inner) if name == "PARAMETER_VALUE" => {
-                trim.parameter = inner.number();
-            }
-            _ => {}
-        }
-    }
-    Ok(trim)
+    let value = value.ok_or_else(|| format!("TRIMMED_CURVE #{owner} has no trim list"))?;
+    let (parameter, point) = trim_selectors(value);
+    Ok(Trim {
+        point: point
+            .map(|point| point_of(point.reference(), geometry, owner))
+            .transpose()?,
+        parameter: parameter.and_then(|parameter| match parameter {
+            Value::Typed(_, inner) => inner.number(),
+            number => number.number(),
+        }),
+    })
 }
 
 fn trimmed_curve(

@@ -21,7 +21,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
-    Deviations, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
+    DeviationPair, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
 use cadmpeg_ir::pmi::{
@@ -30,6 +30,8 @@ use cadmpeg_ir::pmi::{
     PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::Unstated;
 
 use crate::design::PmDcParameter;
 use crate::feature::{
@@ -37,7 +39,7 @@ use crate::feature::{
 };
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use names::{
     edge_name, edge_sketch_name, generated_name, BodyNames, EntityKind, NameFamily, EDGE_NAME,
     EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
@@ -356,16 +358,13 @@ pub(crate) fn project(
         if rse_segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = rse_segment.registry.map(|join| join.version_major) else {
+        let Some(version) = rse_segment.version_major() else {
             continue;
         };
         if !version_supported(version) {
             continue;
         }
-        let SegmentBulkState::Framed(bulk) = &rse_segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = rse_segment.record_table() else {
             continue;
         };
         let segment = Segment {
@@ -628,12 +627,15 @@ fn dimension(
     };
     let nominal = PmiValue::new(nominal, quantity);
     let Tolerance {
-        tolerance: mut stated,
+        mut stated,
         resolved,
+        kept,
     } = tolerance(&value, scale);
+    let display_without_tolerance =
+        value.display == 1 && stated.is_none() && (!resolved || kept.is_some());
     let mut definition = PmiDimension::new(kind);
     match value.display {
-        1 if !resolved => {}
+        1 if display_without_tolerance => {}
         1 if stated.is_none() => stated = Some(DimensionTolerance::Basic),
         1 => {
             definition
@@ -646,8 +648,7 @@ fn dimension(
         _ => {}
     }
     definition.nominal = nominal.map(Dimension::Literal);
-    let display_without_tolerance = value.display == 1 && !resolved;
-    let displayed_form = stated.is_some() && value.tolerance != 0;
+    let displayed_form = (stated.is_some() || kept.is_some()) && value.tolerance != 0;
     definition.tolerance = stated;
     if !resolved {
         outcome.tolerance_unresolved += 1;
@@ -671,6 +672,17 @@ fn dimension(
             cadmpeg_ir::codec_name!("inventor:display"),
             NativeOption::Integer(Dimension::Literal(i64::from(value.display))),
         );
+    }
+    if let Some((lower, upper)) = kept {
+        for (name, deviation) in [
+            (cadmpeg_ir::codec_name!("inventor:lower_deviation"), lower),
+            (cadmpeg_ir::codec_name!("inventor:upper_deviation"), upper),
+        ] {
+            annotation.native_options.insert(
+                name,
+                NativeOption::measured(PmiValue::from_parts(deviation, quantity)),
+            );
+        }
     }
     if displayed_form {
         annotation.source_settings.insert(
@@ -885,40 +897,56 @@ fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget
 
 /// The tolerance of a value record.
 struct Tolerance {
-    tolerance: Option<DimensionTolerance>,
+    stated: Option<DimensionTolerance>,
     /// The tolerance form is one of the established codes.
     resolved: bool,
+    /// The stored lower and upper deviations that state no tolerance zone, or
+    /// that a fit stores in the wrong order.
+    kept: Option<(FiniteReal, FiniteReal)>,
 }
 
 /// A value record's tolerance: symmetric, deviation, and limit forms are
 /// displays of one pair of deviations (the form stays `inventor:tol_type`);
 /// form 2 holds a designation beside its stored deviations, and form 4 is a
-/// maximum.
+/// maximum. Two equal deviations are no tolerance.
 fn tolerance(value: &Value, scale: f64) -> Tolerance {
-    let at = |internal: f64| cadmpeg_ir::scalar::FiniteReal::new(internal * scale);
-    let deviations = |lower: f64, upper: f64| {
-        at(lower)
-            .zip(at(upper))
-            .map(|(lower, upper)| Deviations { lower, upper })
-    };
-    let ordered = |lower: f64, upper: f64| {
-        deviations(lower, upper)
-            .filter(|deviations| deviations.lower.get() <= deviations.upper.get())
+    let at = |internal: f64| FiniteReal::new(internal * scale);
+    let stored = |lower: f64, upper: f64| at(lower).zip(at(upper));
+    let mut kept = None;
+    let mut zone = |lower: f64, upper: f64| {
+        let (lower, upper) = stored(lower, upper)?;
+        match DeviationPair::new(lower, upper) {
+            DeviationPair::Ordered(deviations) => {
+                Some(Some(DimensionTolerance::Deviations(deviations)))
+            }
+            DeviationPair::Equal(_) => {
+                kept = Some((lower, upper));
+                Some(None)
+            }
+            DeviationPair::Reversed(_) => None,
+        }
     };
     let tolerance = match value.tolerance {
         0 => Some(None),
-        TOLERANCE_SYMMETRIC => ordered(-value.upper.abs(), value.upper.abs())
-            .map(|deviations| Some(DimensionTolerance::Deviations(deviations))),
-        TOLERANCE_DEVIATION | 3 => ordered(value.lower, value.upper)
-            .map(|deviations| Some(DimensionTolerance::Deviations(deviations))),
-        2 => deviations(value.lower, value.upper)
+        TOLERANCE_SYMMETRIC => zone(-value.upper.abs(), value.upper.abs()),
+        TOLERANCE_DEVIATION | 3 => zone(value.lower, value.upper),
+        2 => stored(value.lower, value.upper)
             .zip(fit(&value.hole_fit, &value.shaft_fit))
-            .map(|(deviations, (fit, mate))| {
-                let stored = deviations.lower.get() != 0.0 || deviations.upper.get() != 0.0;
+            .map(|((lower, upper), (fit, mate))| {
+                let deviations = match DeviationPair::new(lower, upper) {
+                    DeviationPair::Ordered(deviations) => {
+                        Some(FitDeviations::Unchecked(deviations))
+                    }
+                    DeviationPair::Equal(both) if both.get() == 0.0 => None,
+                    DeviationPair::Equal(_) | DeviationPair::Reversed(_) => {
+                        kept = Some((lower, upper));
+                        None
+                    }
+                };
                 Some(DimensionTolerance::Fit {
                     fit,
                     mate,
-                    deviations: stored.then_some(FitDeviations::Unchecked(deviations)),
+                    deviations,
                 })
             }),
         4 => Some(Some(DimensionTolerance::SingleLimit(LimitSide::Maximum))),
@@ -926,7 +954,8 @@ fn tolerance(value: &Value, scale: f64) -> Tolerance {
     };
     Tolerance {
         resolved: tolerance.is_some(),
-        tolerance: tolerance.flatten(),
+        stated: tolerance.flatten(),
+        kept,
     }
 }
 
@@ -1143,12 +1172,10 @@ fn frame(
         return Ok(Vec::new());
     };
     let mut annotations = Vec::new();
-    let datum_system = if row.frame_reference.is_some() {
-        outcome.datum_systems_unresolved += 1;
+    let references: Option<Vec<DatumReference>> = if row.frame_reference.is_some() {
         None
     } else {
-        let references: Option<Vec<DatumReference>> = row
-            .datums
+        row.datums
             .iter()
             .zip(1_u32..)
             .map(|(datum, precedence)| {
@@ -1158,32 +1185,24 @@ fn frame(
                     modifiers: Vec::new(),
                 })
             })
-            .collect();
-        match references {
-            None => {
-                outcome.datum_systems_unresolved += 1;
-                None
-            }
-            Some(references) if references.is_empty() => None,
-            Some(references) => {
-                let id = datum_system_id(segment, owner_ordinal)?;
-                annotations.push(PmiAnnotation {
-                    unstated: None,
-                    id: id.clone(),
-                    name: None,
-                    visible: None,
-                    targets: Vec::new(),
-                    definition: PmiDefinition::DatumSystem { references },
-                    native_ref: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                });
-                Some(id)
-            }
+            .collect()
+    };
+    let unstated = references.is_none().then_some(Unstated::Members);
+    outcome.datum_systems_unresolved += usize::from(unstated.is_some());
+    let datum_system = match references.filter(|datums| !datums.is_empty()) {
+        None => None,
+        Some(references) => {
+            let id = datum_system_id(segment, owner_ordinal)?;
+            annotations.push(PmiAnnotation::new(
+                id.clone(),
+                Vec::new(),
+                PmiDefinition::DatumSystem { references },
+            ));
+            Some(id)
         }
     };
     annotations.push(PmiAnnotation {
-        unstated: None,
+        unstated,
         id: annotation_id(segment, owner_ordinal)?,
         name: name.map(str::to_owned),
         visible: None,

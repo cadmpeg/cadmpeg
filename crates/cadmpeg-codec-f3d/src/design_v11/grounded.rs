@@ -18,11 +18,11 @@ use cadmpeg_ir::CadIr;
 use super::joint::{codec_name, native_name, Places};
 use super::records::Records;
 use super::timeline::{container_id, item_feature_id};
-use crate::design::assembly::operand_keys::OperandKeys;
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::PIN_TYPE_GUID;
+use crate::tree::operand_keys::OperandKeys;
 
 /// The native option of a pin that selects the occurrence it fixes.
 const PINNED_OCCURRENCE: &str = "occurrence";
@@ -182,7 +182,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let places = Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        OperandKeys::new(
+        &OperandKeys::new(
             &records.design_component_occurrences,
             &records.xref_references,
             &records.design_parameter_scopes,

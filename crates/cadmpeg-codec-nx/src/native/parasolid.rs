@@ -2707,17 +2707,53 @@ fn unique_by_identity<T: Copy>(
     values
 }
 
-fn entity_51_use_id(
+/// A type-81 field reference that names a value record of its stream.
+struct Entity51ValueUse<'a, K> {
+    id: String,
+    entity: &'a ParasolidEntity51Record,
+    position: FieldPosition,
+    referenced_xmt: NonNullXmt,
+    kind: K,
+    value_record: &'a str,
+}
+
+/// Join type-81 field references to the value records whose identity is unique
+/// in their stream, in the order of the use ids. A value states its stream
+/// ordinal, its identity, its kind and its record id.
+fn entity_51_value_uses<'a, K: Copy>(
     stem: &'static str,
-    entity: &ParasolidEntity51Record,
-    reference_ordinal: u32,
-) -> String {
-    format!(
-        "nx:s{}:{stem}#{}-{}-{reference_ordinal}",
-        entity.stream_ordinal,
-        u32::from(entity.xmt),
-        entity.inflated_offset
-    )
+    entities: &'a [ParasolidEntity51Record],
+    values: impl Iterator<Item = (u32, NonNullXmt, K, &'a str)>,
+) -> Vec<Entity51ValueUse<'a, K>> {
+    let values = unique_by_identity(values.map(|(stream_ordinal, xmt, kind, id)| {
+        ((stream_ordinal, u32::from(xmt)), (xmt, kind, id))
+    }));
+    let mut uses = Vec::new();
+    for entity in entities {
+        for (position, &referenced_xmt) in entity.trailing_references.fields() {
+            let Some(&Some((referenced_xmt, kind, value_record))) =
+                values.get(&(entity.stream_ordinal, referenced_xmt))
+            else {
+                continue;
+            };
+            uses.push(Entity51ValueUse {
+                id: format!(
+                    "nx:s{}:{stem}#{}-{}-{}",
+                    entity.stream_ordinal,
+                    u32::from(entity.xmt),
+                    entity.inflated_offset,
+                    position.reference_ordinal()
+                ),
+                entity,
+                position,
+                referenced_xmt,
+                kind,
+                value_record,
+            });
+        }
+    }
+    uses.sort_by(|left, right| left.id.cmp(&right.id));
+    uses
 }
 
 /// Join type-81 reference slots to unique same-stream numeric value records.
@@ -2726,53 +2762,36 @@ pub(super) fn parasolid_entity_51_numeric_uses(
     integers: &[ParasolidEntity52IntegerRecord],
     doubles: &[ParasolidEntity53DoubleRecord],
 ) -> Vec<ParasolidEntity51NumericUse> {
-    let values = unique_by_identity(
-        integers
-            .iter()
-            .map(|record| {
-                (
-                    (record.stream_ordinal, u32::from(record.xmt)),
-                    (
-                        ParasolidEntity51NumericKind::UnsignedIntegers,
-                        record.xmt,
-                        &record.id,
-                    ),
-                )
-            })
-            .chain(doubles.iter().map(|record| {
-                (
-                    (record.stream_ordinal, u32::from(record.xmt)),
-                    (
-                        ParasolidEntity51NumericKind::Doubles,
-                        record.xmt,
-                        &record.id,
-                    ),
-                )
-            })),
-    );
-    let mut uses = Vec::new();
-    for entity in entities {
-        for (position, &referenced_xmt) in entity.trailing_references.fields() {
-            let reference_ordinal = position.reference_ordinal();
-            let Some(Some((kind, target_xmt, value_record))) =
-                values.get(&(entity.stream_ordinal, referenced_xmt))
-            else {
-                continue;
-            };
-            uses.push(ParasolidEntity51NumericUse {
-                id: entity_51_use_id("entity-51-numeric-use", entity, reference_ordinal),
-                stream_ordinal: entity.stream_ordinal,
-                entity_51_record: entity.id.clone(),
-                position,
-                referenced_xmt: *target_xmt,
-                kind: *kind,
-                value_record: (*value_record).to_owned(),
-                inflated_offset: entity.inflated_offset,
-            });
-        }
-    }
-    uses.sort_by(|left, right| left.id.cmp(&right.id));
-    uses
+    use ParasolidEntity51NumericKind as Kind;
+    let integers = integers.iter().map(|record| {
+        (
+            record.stream_ordinal,
+            record.xmt,
+            Kind::UnsignedIntegers,
+            record.id.as_str(),
+        )
+    });
+    let doubles = doubles.iter().map(|record| {
+        (
+            record.stream_ordinal,
+            record.xmt,
+            Kind::Doubles,
+            record.id.as_str(),
+        )
+    });
+    entity_51_value_uses("entity-51-numeric-use", entities, integers.chain(doubles))
+        .into_iter()
+        .map(|joined| ParasolidEntity51NumericUse {
+            id: joined.id,
+            stream_ordinal: joined.entity.stream_ordinal,
+            entity_51_record: joined.entity.id.clone(),
+            position: joined.position,
+            referenced_xmt: joined.referenced_xmt,
+            kind: joined.kind,
+            value_record: joined.value_record.to_owned(),
+            inflated_offset: joined.entity.inflated_offset,
+        })
+        .collect()
 }
 
 /// Join type-81 reference slots to unique same-stream type-84 strings.
@@ -2780,33 +2799,21 @@ pub(super) fn parasolid_entity_51_string_uses(
     entities: &[ParasolidEntity51Record],
     strings: &[ParasolidEntity54StringRecord],
 ) -> Vec<ParasolidEntity51StringUse> {
-    let strings_by_identity = unique_by_identity(
-        strings
-            .iter()
-            .map(|string| ((string.stream_ordinal, u32::from(string.xmt)), string)),
-    );
-    let mut uses = Vec::new();
-    for entity in entities {
-        for (position, &referenced_xmt) in entity.trailing_references.fields() {
-            let reference_ordinal = position.reference_ordinal();
-            let Some(Some(string)) =
-                strings_by_identity.get(&(entity.stream_ordinal, referenced_xmt))
-            else {
-                continue;
-            };
-            uses.push(ParasolidEntity51StringUse {
-                id: entity_51_use_id("entity-51-string-use", entity, reference_ordinal),
-                stream_ordinal: entity.stream_ordinal,
-                entity_51_record: entity.id.clone(),
-                position,
-                referenced_xmt: string.xmt,
-                string_record: string.id.clone(),
-                inflated_offset: entity.inflated_offset,
-            });
-        }
-    }
-    uses.sort_by(|left, right| left.id.cmp(&right.id));
-    uses
+    let strings = strings
+        .iter()
+        .map(|record| (record.stream_ordinal, record.xmt, (), record.id.as_str()));
+    entity_51_value_uses("entity-51-string-use", entities, strings)
+        .into_iter()
+        .map(|joined| ParasolidEntity51StringUse {
+            id: joined.id,
+            stream_ordinal: joined.entity.stream_ordinal,
+            entity_51_record: joined.entity.id.clone(),
+            position: joined.position,
+            referenced_xmt: joined.referenced_xmt,
+            string_record: joined.value_record.to_owned(),
+            inflated_offset: joined.entity.inflated_offset,
+        })
+        .collect()
 }
 
 /// Join type-81 reference slots to unique same-stream structured value records.
@@ -2817,71 +2824,56 @@ pub(super) fn parasolid_entity_51_structured_uses(
     tags: &[ParasolidEntity58TagRecord],
     unicode: &[ParasolidEntity62UnicodeRecord],
 ) -> Vec<ParasolidEntity51StructuredUse> {
-    let values = unique_by_identity(
-        vectors
-            .iter()
-            .map(|record| {
-                let kind = match record.kind {
-                    ParasolidVectorValueKind::Points => StructuredValueKind::Points,
-                    ParasolidVectorValueKind::Vectors => StructuredValueKind::Vectors,
-                    ParasolidVectorValueKind::Directions => StructuredValueKind::Directions,
-                };
-                (kind, record.stream_ordinal, record.xmt, record.id.as_str())
-            })
-            .chain(
-                axes.iter()
-                    .map(|record| {
-                        (
-                            StructuredValueKind::Axes,
-                            record.stream_ordinal,
-                            record.xmt,
-                            record.id.as_str(),
-                        )
-                    })
-                    .chain(tags.iter().map(|record| {
-                        (
-                            StructuredValueKind::Tags,
-                            record.stream_ordinal,
-                            record.xmt,
-                            record.id.as_str(),
-                        )
-                    }))
-                    .chain(unicode.iter().map(|record| {
-                        (
-                            StructuredValueKind::Unicode,
-                            record.stream_ordinal,
-                            record.xmt,
-                            record.id.as_str(),
-                        )
-                    })),
-            )
-            .map(|(kind, stream_ordinal, xmt, id)| {
-                ((stream_ordinal, u32::from(xmt)), (kind, xmt, id))
-            }),
-    );
-    let mut uses = Vec::new();
-    for entity in entities {
-        for (position, &referenced_xmt) in entity.trailing_references.fields() {
-            let reference_ordinal = position.reference_ordinal();
-            let Some(Some((kind, target_xmt, value_record))) =
-                values.get(&(entity.stream_ordinal, referenced_xmt))
-            else {
-                continue;
-            };
-            uses.push(ParasolidEntity51StructuredUse {
-                id: entity_51_use_id("entity-51-structured-use", entity, reference_ordinal),
-                stream_ordinal: entity.stream_ordinal,
-                entity_51_record: entity.id.clone(),
-                position,
-                referenced_xmt: *target_xmt,
-                kind: *kind,
-                value_record: (*value_record).to_owned(),
-                inflated_offset: entity.inflated_offset,
-            });
-        }
-    }
-    uses.sort_by(|left, right| left.id.cmp(&right.id));
-    uses
+    use StructuredValueKind as Kind;
+    let vectors = vectors.iter().map(|record| {
+        let kind = match record.kind {
+            ParasolidVectorValueKind::Points => Kind::Points,
+            ParasolidVectorValueKind::Vectors => Kind::Vectors,
+            ParasolidVectorValueKind::Directions => Kind::Directions,
+        };
+        (record.stream_ordinal, record.xmt, kind, record.id.as_str())
+    });
+    let axes = axes.iter().map(|record| {
+        (
+            record.stream_ordinal,
+            record.xmt,
+            Kind::Axes,
+            record.id.as_str(),
+        )
+    });
+    let tags = tags.iter().map(|record| {
+        (
+            record.stream_ordinal,
+            record.xmt,
+            Kind::Tags,
+            record.id.as_str(),
+        )
+    });
+    let unicode = unicode.iter().map(|record| {
+        (
+            record.stream_ordinal,
+            record.xmt,
+            Kind::Unicode,
+            record.id.as_str(),
+        )
+    });
+    entity_51_value_uses(
+        "entity-51-structured-use",
+        entities,
+        vectors.chain(axes).chain(tags).chain(unicode),
+    )
+    .into_iter()
+    .map(|joined| ParasolidEntity51StructuredUse {
+        id: joined.id,
+        stream_ordinal: joined.entity.stream_ordinal,
+        entity_51_record: joined.entity.id.clone(),
+        position: joined.position,
+        referenced_xmt: joined.referenced_xmt,
+        kind: joined.kind,
+        value_record: joined.value_record.to_owned(),
+        inflated_offset: joined.entity.inflated_offset,
+    })
+    .collect()
 }
 
 /// Resolve topology-owned attribute instances through their type-80 definition.

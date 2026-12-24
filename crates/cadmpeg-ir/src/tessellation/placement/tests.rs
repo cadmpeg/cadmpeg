@@ -204,6 +204,22 @@ fn a_normal_takes_the_inverse_transpose_and_unit_length() {
 }
 
 #[test]
+fn a_map_whose_cofactors_overflow_places_a_normal() {
+    for sign in [-1.0, 1.0] {
+        let map = Transform::affine([
+            [sign * 1.0e200, 0.0, 0.0, 0.0],
+            [0.0, 1.0e200, 0.0, 0.0],
+            [0.0, 0.0, 1.0e-200, 0.0],
+        ])
+        .expect("finite");
+        let placed = tessellation(quad())
+            .placed(map)
+            .expect("a finite placement");
+        assert_eq!(placed.vertex_normals()[0].get(), up());
+    }
+}
+
+#[test]
 fn a_zero_normal_stays_zero_and_a_singular_placement_places_no_normal() {
     let zero = Vector3::new(0.0, 0.0, 0.0);
     let mesh = |normal| {

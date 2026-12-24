@@ -15,9 +15,7 @@ use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::ConfigurationId;
 use crate::design::ops::body::TransformStep;
-use crate::design::parameter::{
-    DesignParameter, Deviations, FitDeviations, ParameterDefinition, Tolerance,
-};
+use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
 use crate::design::selection::Anchor;
@@ -970,42 +968,29 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
             ),
         );
     }
-    let deviations = match tolerance {
-        Tolerance::Deviations(deviations) => Some(deviations),
-        Tolerance::Fit {
-            fit,
-            mate,
-            deviations,
-        } => {
-            fits::check_mate_zone(id, fit, mate.as_ref(), findings);
-            if quantity != Some(Quantity::LENGTH) {
-                super::error(
-                    findings,
-                    id,
-                    crate::rule!(
-                        "design.parameter-states-fit-kind-no-length",
-                        "parameter states a fit but its kind is no length"
-                    ),
-                );
-            }
-            deviations.as_ref().map(|deviations| match deviations {
-                FitDeviations::Cell(deviations)
-                | FitDeviations::Own(deviations)
-                | FitDeviations::Unchecked(deviations) => deviations,
-            })
+    if let Tolerance::Fit { fit, mate, .. } = tolerance {
+        fits::check_mate_zone(id, fit, mate.as_ref(), findings);
+        if quantity != Some(Quantity::LENGTH) {
+            super::error(
+                findings,
+                id,
+                crate::rule!(
+                    "design.parameter-states-fit-kind-no-length",
+                    "parameter states a fit but its kind is no length"
+                ),
+            );
         }
-        Tolerance::General | Tolerance::Basic | Tolerance::SingleLimit(_) => None,
-    };
-    if let Some(Deviations { lower, upper }) = deviations {
-        if lower.get() >= upper.get() {
+    }
+    if let Some(deviations) = tolerance.deviations() {
+        if !deviations.is_ordered() {
             super::error(
                 findings,
                 id,
                 crate::rule!(
                     "design.parameter-lower-deviation-not-below-upper",
                     "parameter's lower deviation {} is not below its upper deviation {}",
-                    lower.get(),
-                    upper.get()
+                    deviations.lower.get(),
+                    deviations.upper.get()
                 ),
             );
         }

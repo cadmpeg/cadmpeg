@@ -7,6 +7,7 @@ use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
+use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -157,37 +158,6 @@ impl Clone for DesignSketchPlacement {
     }
 }
 
-pub(crate) fn valid_sketch_transform(transform: &[[f64; 4]; 4]) -> bool {
-    const EPSILON: f64 = 1.0e-10;
-    if !transform.iter().flatten().all(|value| value.is_finite())
-        || transform[3] != [0.0, 0.0, 0.0, 1.0]
-    {
-        return false;
-    }
-    let columns = [
-        [transform[0][0], transform[1][0], transform[2][0]],
-        [transform[0][1], transform[1][1], transform[2][1]],
-        [transform[0][2], transform[1][2], transform[2][2]],
-    ];
-    for (ordinal, column) in columns.iter().enumerate() {
-        let norm = column.iter().map(|value| value * value).sum::<f64>();
-        if (norm - 1.0).abs() > EPSILON {
-            return false;
-        }
-        for other in &columns[..ordinal] {
-            let dot = column
-                .iter()
-                .zip(other)
-                .map(|(left, right)| left * right)
-                .sum::<f64>();
-            if dot.abs() > EPSILON {
-                return false;
-            }
-        }
-    }
-    true
-}
-
 /// A finite affine placement with orthonormal basis columns.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -199,6 +169,12 @@ impl SketchPlacementMatrix {
     /// The row-major matrix coefficients.
     pub(crate) fn rows(self) -> [[f64; 4]; 4] {
         self.0.rows()
+    }
+    /// Whether the basis columns form a right-handed frame.
+    pub(crate) fn is_right_handed(&self) -> bool {
+        Transform::from_matrix(self.rows())
+            .and_then(Transform::orientation)
+            .is_some_and(|sign| sign > 0.0)
     }
     /// The matrix rows in storage order.
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, [f64; 4]> {
@@ -228,11 +204,11 @@ impl From<SketchPlacementMatrix> for [[f64; 4]; 4] {
 impl TryFrom<[[f64; 4]; 4]> for SketchPlacementMatrix {
     type Error = String;
     fn try_from(value: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        if valid_sketch_transform(&value) {
-            Ok(Self(DesignAffineTransform::try_from(value)?))
-        } else {
-            Err("transform must be a finite affine matrix with orthonormal columns".into())
-        }
+        const EPS_ORTHONORMAL: f64 = 1.0e-10;
+        Transform::from_matrix(value)
+            .filter(|transform| transform.rigid_deviation() <= EPS_ORTHONORMAL)
+            .ok_or("transform must be a finite affine matrix with orthonormal columns")?;
+        Ok(Self(DesignAffineTransform::try_from(value)?))
     }
 }
 

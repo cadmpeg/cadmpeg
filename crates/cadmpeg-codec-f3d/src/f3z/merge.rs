@@ -26,6 +26,7 @@ use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
+use crate::tree::{pose_below, InstanceTree};
 use crate::xref::{self, XrefTable};
 use crate::xref_compose::insertion_frame::InsertionFrames;
 use crate::xref_compose::own_path::OwnPlaced;
@@ -538,11 +539,13 @@ impl MergeSession<'_, '_> {
                     occurrence: &occurrence,
                 };
                 let occurrence_start = parent_ir.model.occurrences.len();
+                let inserted_prefix = format!("{occurrence}@");
                 extend_topology_parallel(
                     self.ctx,
                     &mut parent_ir.geometry,
                     component_ir.geometry,
                     &native_text,
+                    Some(("f3d:", inserted_prefix.as_str())),
                     &|id| rescope(id, &occurrence),
                 )?;
                 parent_ir
@@ -867,11 +870,13 @@ impl MergeSession<'_, '_> {
             occurrence: &occurrence,
         };
         let occurrence_start = parent_ir.model.occurrences.len();
+        let inserted_prefix = format!("{occurrence}@");
         extend_topology_parallel(
             self.ctx,
             &mut parent_ir.geometry,
             component_ir.geometry,
             &native_text,
+            Some(("f3d:", inserted_prefix.as_str())),
             &|id| rescope(id, &occurrence),
         )?;
         parent_ir
@@ -1403,7 +1408,7 @@ struct MemberPoseIndex {
         usize,
         cadmpeg_ir::index::FastBuildHasher,
     >,
-    parent_positions: Vec<Option<usize>>,
+    tree: InstanceTree,
     children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     by_native_ref:
         std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
@@ -1452,32 +1457,22 @@ impl MemberPoseIndex {
                     .push(position);
             }
         }
-        let parents = crate::tree::parent_ids_in_members(
+        let tree = InstanceTree::new(
             &ir.model.product_definitions,
             &ir.model.occurrences,
             instance_scopes,
         );
-        let parent_positions = ir
-            .model
-            .occurrences
-            .iter()
-            .map(|o| {
-                parents
-                    .get(&o.id)
-                    .and_then(|occurrence| index.get(occurrence).copied())
-            })
-            .collect::<Vec<_>>();
         let mut children: HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
             HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
-        for (position, parent) in parent_positions.iter().enumerate() {
-            if let Some(parent) = *parent {
+        for position in 0..ir.model.occurrences.len() {
+            if let Some(parent) = tree.parent(position) {
                 children.entry(parent).or_default().push(position);
             }
         }
         Ok(Self {
             records,
             index,
-            parent_positions,
+            tree,
             children,
             by_native_ref,
             own_placed: Vec::new(),
@@ -1598,50 +1593,25 @@ fn place_contained_poses_in_members_cached(
         }
     };
     let records = &pose_index.records;
-    let index = &pose_index.index;
-    let parent_positions = &pose_index.parent_positions;
-    let parent_of = |position: usize| parent_positions.get(position).copied().flatten();
+    let tree = &pose_index.tree;
+    let parent_of = |position: usize| tree.parent(position);
     let boundary_index = boundary
         .map(|id| {
-            index.get(id).copied().ok_or_else(|| {
+            pose_index.index.get(id).copied().ok_or_else(|| {
                 CodecError::malformed("F3Z component-path source occurrence is absent")
             })
         })
         .transpose()?;
-    let in_scope = |mut position: usize| {
-        if let Some(boundary) = boundary_index {
-            for _ in 0..=index.len() {
-                let Some(parent) = parent_of(position) else {
-                    return false;
-                };
-                if parent == boundary {
-                    return true;
-                }
-                position = parent;
-            }
-            false
-        } else {
-            true
-        }
+    let in_scope = |position: usize| {
+        boundary_index.is_none_or(|boundary| tree.owners(position).any(|owner| owner == boundary))
     };
-    let mut source_chain = Vec::new();
-    let mut at = boundary_index;
-    while let Some(position) = at {
-        source_chain.push(position);
-        if source_chain.len() > index.len() {
-            return Err(CodecError::malformed(
-                "F3Z component-path source owner cycle",
-            ));
-        }
-        at = parent_of(position);
-    }
-    let source_world = source_chain
-        .into_iter()
-        .rev()
-        .try_fold(Transform::identity(), |world, position| {
-            world.compose(ir.model.occurrences[position].transform.unwrap_or_default())
-        })
-        .map_err(|_| CodecError::malformed("F3Z component-path source frame overflow"))?;
+    let source_world = match boundary_index {
+        None => Transform::identity(),
+        Some(boundary) => tree
+            .owner_world(&ir.model.occurrences, boundary, None)?
+            .compose(ir.model.occurrences[boundary].transform.unwrap_or_default())
+            .map_err(|_| CodecError::malformed("F3Z component-path source frame overflow"))?,
+    };
     let source_scope = boundary_index.and_then(|boundary| {
         ir.model
             .occurrences
@@ -2067,39 +2037,10 @@ fn place_contained_poses_in_members_cached(
     let count = placed.len() - owned_placed;
     let mut left_identity = 0usize;
     let mut posed = Vec::with_capacity(placed.len());
-    placed.sort_by_key(|(position, _)| {
-        let mut depth = 0;
-        let mut at = parent_of(*position);
-        while let Some(parent) = at {
-            depth += 1;
-            if depth > index.len() {
-                break;
-            }
-            at = parent_of(parent);
-        }
-        depth
-    });
+    placed.sort_by_key(|(position, _)| tree.owners(*position).count());
     for (position, pose) in placed {
-        let mut chain = Vec::new();
-        let mut at = parent_of(position);
-        while let Some(parent) = at {
-            chain.push(parent);
-            if chain.len() > index.len() {
-                return Err(CodecError::malformed("F3Z occurrence owner cycle"));
-            }
-            at = parent_of(parent);
-        }
-        let parent_world = chain
-            .iter()
-            .rev()
-            .try_fold(Transform::identity(), |world, &parent| {
-                world.compose(ir.model.occurrences[parent].transform.unwrap_or_default())
-            })
-            .map_err(|_| CodecError::malformed("F3Z occurrence world transform is not finite"))?;
-        let local = parent_world
-            .try_inverse_affine()
-            .and_then(|inverse| inverse.compose(pose))
-            .map_err(|_| CodecError::malformed("F3Z contained pose is not invertible"))?;
+        let parent_world = tree.owner_world(&ir.model.occurrences, position, None)?;
+        let local = pose_below(parent_world, pose)?;
         if let Some(occurrence) = ir.model.occurrences.get_mut(position) {
             if occurrence.transform.unwrap_or_default().rows() == Transform::identity().rows()
                 && local.rows() != Transform::identity().rows()
@@ -2473,7 +2414,8 @@ pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
 }
 
 /// `text`, a message of the member merged at `occurrence`, with each id it
-/// names rescoped as [`rescope`] rescopes the id.
+/// names rescoped as [`rescope`] rescopes the id. A CAM record keeps the id
+/// that its archive member gave it.
 fn rescope_text(text: &str, occurrence: &str) -> String {
     use crate::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
     let mut out = String::with_capacity(text.len());
@@ -2496,7 +2438,7 @@ fn rescope_text(text: &str, occurrence: &str) -> String {
             .find(|c: char| c == '@' || c == ':' || c.is_whitespace())
             .unwrap_or(rest.len());
         out.push_str(SCHEME_PREFIX);
-        if !rest[head..].starts_with('@') {
+        if !rest[head..].starts_with('@') && !text[at..].starts_with(crate::cam::MEMBER_SCOPE) {
             out.push_str(occurrence);
             out.push('@');
         }
@@ -3610,15 +3552,39 @@ fn rescope_typed_fields(
     Ok(())
 }
 
+fn make_rewrite_map<'a>(
+    use_bijective: bool,
+    bijective_prefix: Option<(&str, &str)>,
+    text: &'a TextReplacements<'a>,
+    map_fn: &'a (dyn Fn(&str) -> Option<String> + Sync),
+) -> IdentityMap<'a> {
+    let base = if use_bijective {
+        bijective_prefix.and_then(|(format_prefix, inserted_prefix)| {
+            IdentityMap::bijective_prefix(format_prefix, inserted_prefix, |id: &str| {
+                Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
+            })
+        })
+    } else {
+        None
+    };
+    base.unwrap_or_else(|| {
+        IdentityMap::new(|id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())))
+    })
+    .with_text_replacements(text)
+}
+
 pub(super) fn extend_topology_parallel(
     ctx: &DecodeContext<'_>,
     target: &mut cadmpeg_ir::document::Topology,
     source: cadmpeg_ir::document::Topology,
     native_text: &TextReplacements<'_>,
+    bijective_prefix: Option<(&str, &str)>,
     map_fn: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<(), CodecError> {
-    let map = || IdentityMap::new(move |id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())));
-    let native_map = || map().with_text_replacements(native_text);
+    let empty_text = TextReplacements::default();
+    let map = || make_rewrite_map(true, bijective_prefix, &empty_text, map_fn);
+    let non_bijective_map = || make_rewrite_map(false, bijective_prefix, &empty_text, map_fn);
+    let native_map = || make_rewrite_map(false, bijective_prefix, native_text, map_fn);
     macro_rules! extend {
         ($map:expr; $($arena:ident),* $(,)?) => {$(
             target
@@ -3626,7 +3592,8 @@ pub(super) fn extend_topology_parallel(
                 .extend(cadmpeg_ir::schema::rewrite::arena(ctx, source.$arena, $map)?);
         )*};
     }
-    extend!(&map; bodies, regions, shells, faces, loops, coedges, edges, vertices, points);
+    extend!(&non_bijective_map; bodies);
+    extend!(&map; regions, shells, faces, loops, coedges, edges, vertices, points);
     extend!(&map; surfaces, curves, pcurves);
     extend!(&native_map; subds, procedural_surfaces, procedural_curves);
     Ok(())

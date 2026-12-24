@@ -10,15 +10,16 @@ use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
-use crate::design_v11::body::tests::{names, reference, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::primitives::{
-    DesignBoxPrimitive, DesignCylinderConstruction, DesignCylinderPrimitive, DesignSpherePrimitive,
-    DesignTorusPrimitive,
+    DesignBoxPrimitive, DesignCylinderBodies, DesignCylinderConstruction, DesignCylinderPrimitive,
+    DesignSpherePrimitive, DesignTorusPrimitive,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::Located;
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// A frame with its z axis along -y and its origin at (10, 20, 30) mm.
 fn matrix() -> SketchPlacementMatrix {
@@ -63,22 +64,32 @@ fn cylinder(
     construction: Option<DesignCylinderConstruction>,
     transform: Option<SketchPlacementMatrix>,
 ) -> Stated {
-    stated(DesignFeatureKind::CylinderPrimitive, |payload| {
-        if let DesignScopePayloadMut::CylinderPrimitive(slot) = payload {
-            *slot = Some(DesignCylinderPrimitive {
-                height: cadmpeg_ir::scalar::NonZeroReal::new(height).unwrap(),
-                height_record_index: 41,
-                height_offset: 0,
-                diameter: cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
-                diameter_record_index: 42,
-                diameter_offset: 0,
-                construction,
-                transform: transform.map(|value| Located { value, offset: 72 }),
-                operation: DesignExtrudeOperation::Cut,
-                operation_offset: 22,
-            });
-        }
-    })
+    cylinder_document(height, construction, transform)
+        .groups([group(0, 100, &[101, 102], DesignOperandRole::BODIES_A)])
+        .stated()
+}
+
+fn cylinder_document(
+    height: f64,
+    construction: Option<DesignCylinderConstruction>,
+    transform: Option<SketchPlacementMatrix>,
+) -> Document {
+    let mut scope = scope(DesignFeatureKind::CylinderPrimitive);
+    if let DesignScopePayloadMut::CylinderPrimitive(slot) = scope.payload_mut() {
+        *slot = Some(DesignCylinderPrimitive {
+            height: cadmpeg_ir::scalar::NonZeroReal::new(height).unwrap(),
+            height_record_index: 41,
+            height_offset: 0,
+            diameter: cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
+            diameter_record_index: 42,
+            diameter_offset: 0,
+            construction,
+            transform: transform.map(|value| Located { value, offset: 72 }),
+            operation: DesignExtrudeOperation::Cut,
+            operation_offset: 22,
+        });
+    }
+    Document::new([scope])
 }
 
 #[test]
@@ -94,6 +105,22 @@ fn a_cylinder_states_its_sizes_and_its_stored_frame() {
         }
     );
     assert_eq!(origin(&stated), Some(Point3::new(10.0, 20.0, 30.0)));
+}
+
+#[test]
+fn a_cylinder_that_cuts_states_its_target_bodies() {
+    let stated = cylinder(2.0, None, Some(matrix()));
+    let Some(Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(targets)),
+    }) = &primitive(&stated).output.boolean
+    else {
+        panic!("expected a cut with targets")
+    };
+    assert_eq!(names(targets), [101, 102]);
+
+    let stated = cylinder_document(2.0, None, Some(matrix())).stated();
+    assert!(stated.lost("the target bodies"));
     assert_eq!(
         primitive(&stated).output.boolean,
         Some(Boolean::Apply {
@@ -121,10 +148,7 @@ fn a_negative_height_turns_the_axis_of_the_frame() {
 fn a_cylinder_without_a_frame_names_its_placement_record_or_loses_it() {
     let construction = DesignCylinderConstruction {
         placement_record_index: 44,
-        reference: Located {
-            value: 45,
-            offset: 0,
-        },
+        bodies: Some(DesignCylinderBodies::default()),
         local_frame: None,
     };
     let stated = cylinder(2.0, Some(construction), None);

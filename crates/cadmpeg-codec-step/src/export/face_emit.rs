@@ -62,12 +62,17 @@ impl<'a, T> ArenaMap<'a, T> {
         id: impl Fn(&'a T) -> &'a str,
     ) -> Self {
         let mut map = Self::from_slice(items, &id);
+        map.replace(overrides, id);
+        map
+    }
+
+    /// Replaces the record of each id in `overrides` that the map holds.
+    pub(super) fn replace(&mut self, overrides: &'a [T], id: impl Fn(&'a T) -> &'a str) {
         for item in overrides {
-            if let Some(entry) = map.0.get_mut(id(item)) {
+            if let Some(entry) = self.0.get_mut(id(item)) {
                 entry.1 = item;
             }
         }
-        map
     }
 
     pub(super) fn from_slice_with_extras(
@@ -778,50 +783,13 @@ impl<'a> ModelTables<'a> {
             let edge = self.edges.get(coedge.edge.as_str()).copied()?;
             let curve = self.curves.get(edge.curve()?.as_str()).copied()?;
             let start = single_vertex(edge)?;
-            if !matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-            ) || vertex.is_some_and(|vertex| vertex != start)
-            {
+            if !is_point(curve) || vertex.is_some_and(|vertex| vertex != start) {
                 return None;
             }
             vertex = Some(start);
             curves.push(curve.id.as_str());
         }
         Some((vertex?, curves))
-    }
-
-    fn is_point_loop(&self, lp: &Loop) -> bool {
-        let mut vertex = None;
-        for coedge_id in lp.coedges() {
-            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
-                return false;
-            };
-            if !coedge.pcurves.is_empty() || coedge.use_curve.is_some() {
-                return false;
-            }
-            let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
-                return false;
-            };
-            let Some(curve_id) = edge.curve() else {
-                return false;
-            };
-            let Some(curve) = self.curves.get(curve_id.as_str()).copied() else {
-                return false;
-            };
-            let Some(start) = single_vertex(edge) else {
-                return false;
-            };
-            if !matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-            ) || vertex.is_some_and(|v| v != start)
-            {
-                return false;
-            }
-            vertex = Some(start);
-        }
-        vertex.is_some()
     }
 
     pub(super) fn seam_rings_parallel(
@@ -841,7 +809,7 @@ impl<'a> ModelTables<'a> {
             }
             if matches!(lp.boundary, LoopBoundary::Ring(_))
                 && self.has_single_vertex_edge(lp)
-                && !self.is_point_loop(lp)
+                && self.point_loop(lp).is_none()
             {
                 candidates.push((lp.id.as_str(), lp));
             }
@@ -962,12 +930,7 @@ impl<'a> ModelTables<'a> {
             let curve = edge
                 .curve()
                 .and_then(|curve_id| self.curves.get(curve_id.as_str()).copied());
-            let degenerate = curve.is_some_and(|curve| {
-                matches!(
-                    curve.geometry.solved(),
-                    Some(SolvedCurveGeometry::Degenerate(_))
-                )
-            });
+            let degenerate = curve.is_some_and(is_point);
             let pole = single_vertex(edge);
             let collapsed = pole.is_some()
                 && (degenerate
@@ -1099,12 +1062,7 @@ impl<'a> ModelTables<'a> {
                             || edge
                                 .curve()
                                 .and_then(|id| self.curves.get(id.as_str()).copied())
-                                .is_some_and(|curve| {
-                                    matches!(
-                                        curve.geometry.solved(),
-                                        Some(SolvedCurveGeometry::Degenerate(_))
-                                    )
-                                }));
+                                .is_some_and(is_point));
                     if !degenerate {
                         uses.add(&edge.id, coedge.sense);
                     }
@@ -1214,6 +1172,14 @@ struct LoopSegment<'b> {
     coedge_id: &'b str,
     start_vertex: &'b str,
     end_vertex: &'b str,
+}
+
+/// Whether `curve` is one point.
+fn is_point(curve: &Curve) -> bool {
+    curve
+        .geometry
+        .solved()
+        .is_some_and(|solved| solved.single_point().is_some())
 }
 
 /// Emit one shell over its face uses. Returns the record and whether it is a
@@ -1612,12 +1578,7 @@ fn ordered_loop_coedges_with<'a, S: EmitStore<'a>>(
                     || edge
                         .curve()
                         .and_then(|curve_id| tables.curves.get(curve_id.as_str()).copied())
-                        .is_some_and(|curve| {
-                            !matches!(
-                                curve.geometry.solved(),
-                                Some(SolvedCurveGeometry::Degenerate(_))
-                            )
-                        })
+                        .is_some_and(|curve| !is_point(curve))
             })
     });
 
@@ -1679,12 +1640,7 @@ fn ordered_loop_coedges_with<'a, S: EmitStore<'a>>(
             );
             continue;
         }
-        if matches!(
-            curve.geometry.solved(),
-            Some(SolvedCurveGeometry::Degenerate(_))
-        ) && single_vertex(edge).is_some()
-            && has_extent
-        {
+        if is_point(curve) && single_vertex(edge).is_some() && has_extent {
             s.record_point_loop_curve(curve.id.as_str());
             continue;
         }
@@ -2184,7 +2140,7 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             (reference, None, false)
         } else if let Some(solved) = solved.filter(|solved| geometry::surface_is_supported(solved))
         {
-            let basis = geometry::emitted_basis(solved);
+            let basis = solved.unplaced();
             // A rational net states an elliptical cone exactly; STEP has no
             // analytic surface for one.
             let mut net = None;

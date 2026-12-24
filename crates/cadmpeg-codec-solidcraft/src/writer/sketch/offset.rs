@@ -2,6 +2,7 @@
 //! Match the signed left offset to the stored result before linking the chain.
 
 use super::{push_named, refuse, scalar, Construct, Driver, EntityIndices};
+use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -355,34 +356,21 @@ pub(super) fn lower_all(
     welds: &mut BTreeMap<usize, usize>,
     constraints: &mut Vec<Value>,
 ) -> Result<Vec<Value>, CodecError> {
-    let mut consumers = vec![Vec::new(); offsets.len()];
-    let mut pending = vec![0_usize; offsets.len()];
-    let mut ready = BTreeSet::new();
-    for (i, offset) in offsets.iter().enumerate() {
-        for [source, _] in &offset.pairs {
-            if let Some(Driver::Offset(parent)) = drivers.get(source) {
-                consumers[*parent].push(i);
-                pending[i] += 1;
-            }
-        }
-        if pending[i] == 0 {
-            ready.insert(i);
-        }
-    }
-    let mut records = Vec::with_capacity(offsets.len());
-    while let Some(i) = ready.pop_first() {
-        records.push(lower(ctx, offsets[i], welds, constraints)?);
-        for &child in &consumers[i] {
-            pending[child] -= 1;
-            if pending[child] == 0 {
-                ready.insert(child);
-            }
-        }
-    }
-    if records.len() != offsets.len() {
+    let sources = |index: usize| {
+        let sources = offsets[index].pairs.iter().map(|[source, _]| source);
+        sources.filter_map(|source| match drivers.get(source) {
+            Some(Driver::Offset(parent)) => Some(*parent),
+            _ => None,
+        })
+    };
+    let order = dependency_order(offsets.len(), sources, |index| index);
+    if order.len() != offsets.len() {
         return Err(refuse("offset dependencies form a cycle"));
     }
-    Ok(records)
+    order
+        .into_iter()
+        .map(|index| lower(ctx, offsets[index], welds, constraints))
+        .collect()
 }
 
 fn lower(

@@ -668,8 +668,20 @@ object named `name`, or else the object whose label is `name` when exactly one o
 
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
-`.Placement.Base.<axis>` binds the matching component of the owning object. A qualified
-object-name reference `object.Placement.Base.<axis>` identifies the named object's component.
+`.Placement.Base.<axis>` binds the matching component of the owning object. A reference
+`object.Placement.Base.<axis>` identifies the component of the object that `object` names, by name
+or by label. A path whose component is a link property goes on at the linked object: where `Next` of
+`Vars` links to `Pad`, `Vars.Next.Length` is `Pad.Length`. A path that ends in `.Value` is the number
+of a quantity in the unit in which FreeCAD stores it: `mm`, `kg`, `deg`, `s`, and their powers.
+
+A property takes a number without a unit in the stored unit of its quantity. An integer property
+takes the result rounded to an integer, and a Boolean property is true where that integer is not 0.
+CADIR decision: the neutral expression states each of these conversions (`$0 * 1[mm]`, `$0 / 1[mm]`,
+`round($0 / 3[mm])`, `round($0) != 0`). A formula whose neutral form does not agree with the kind of
+its parameter or of one of its operands stays the source's text, and so does a formula of an integer
+property whose stored value no double holds. CADIR decision: the reader parses a formula of at most
+1024 tokens and 64 nesting levels. A longer or deeper formula of a property stays the source's text
+without references, and its parameter emits `parameter.dependency-dropped`.
 
 Spreadsheet sheets are equation-tree nodes. Every persisted used cell becomes an ordered design
 parameter whose identity includes its sheet and address. Address and alias remain separate;
@@ -684,8 +696,8 @@ Other content is text, including `3 bolts`, `2*3`, `-5 mm`, and `2 mm^2`.
 A text cell's value is its text. A value cell's value
 is a length in millimetres, an angle in radians, or a dimensionless real; a value of another
 quantity has no legacy value. A formula states its own value where it is a number with an optional
-length unit (`nm`, `um`, `mm`, `cm`, `dm`, `m`, `km`, `in`, `"`, `ft`, `'`, `thou`, `mil`, `yd`) or
-angle unit (`deg`, `°`, `rad`). Other formula content remains an expression without a value.
+sign and an optional unit of length or angle. Other formula content remains an expression without a
+value.
 Content without a leading `=` references nothing.
 Same-sheet aliases and qualified `Sheet.alias` references connect spreadsheet and feature
 parameters without evaluating arbitrary formulas in the decoder. Cell counts are bounded and must
@@ -895,6 +907,72 @@ same applies to a base wall that has a `BaseFeature`, whose profile is not one o
 arcs, or whose first curve is no line; to a fold that is unfolded, is no Body member, or whose sketch does not
 hold exactly one line; to an object with a `Placement` other than the identity; and to a decode that does
 not read the stored body.
+
+### Sheet-metal corner reliefs
+
+An object of the same two runtime types whose `Proxy` has `module` `SheetMetalCornerReliefCmd` and
+`class` `SMCornerRelief` cuts the sheet where two bends meet. It is a `SheetMetal` operation of kind
+`CornerRelief` with one corner. `baseObject` links the sheet and names two `Edge` subelements, the
+lines where one planar face meets the two bends; each is one of the corner's selections.
+
+The centre of the relief is the corner point: in the flat state, where the centre lines of the two
+bend zones cross. A zone is `z = a (r + kfactor t)` long, with `kfactor` of the relief object. The
+property `ReliefSketch` selects the outline, and `Size` is the distance from its centre to its
+farthest point:
+
+| `ReliefSketch` | Outline | Neutral field |
+|---|---|---|
+| `Circle` | a circle of radius `Size` | `Round`, `diameter` `2 Size` |
+| `Square` | a square with half diagonal `Size`, sides parallel to the bend lines | `Square`, `width` `sqrt(2) Size` |
+
+`Size` is a parameter of the feature. The neutral measure is a multiple of it, so it is a literal and
+the native option `fcstd:Size` names the parameter. `kfactor` is the native option `fcstd:kfactor`.
+The K-factor, and an expression that drives `Size`, each charge `feature.operand-not-transferred`.
+
+The decoder states the relief only where the stored shape agrees (Rule H1). Each named edge joins a
+plane and a cylinder tangent to it, and a second cylinder on the axis gives the thickness. The two
+lines have a common end `P`, and each bend leaves the plane opposite to the other line, which holds
+at a convex corner of 90 degrees. The stored reliefs are at two bends of 90 degrees; at other bend
+angles the comparison with the shape tests this rule. With `h = sqrt(Size^2 - (z/2)^2)` for a circle and
+`h = Size / sqrt(2)` for a square, the outline crosses each line at `h - z/2` from `P`. The shape
+has a vertex there, on both faces of the sheet and at the start and the end of the bend. A square has
+one more vertex on each face, at `h - z/2` from `P` along both lines. `P` and the point through the
+sheet from it are no vertices of the shape. Each distance is compared within `1e-6` mm.
+
+Each other corner relief stays native with blocking loss
+`feature.sheet-metal-corner-relief-not-transferred`, which names the object and the reason:
+`ReliefSketch` has another label; `XOffset` or `YOffset` is not zero; the edges are not at such a
+corner of the stored sheet; the outline does not reach the face between the bends; or the shape does
+not agree.
+
+### Sheet-metal flat patterns
+
+An object of the same two runtime types whose `Proxy` has `module` `SheetMetalUnfoldCmd` and `class`
+`SMUnfold` is the flat pattern of a sheet. It is a `SheetMetal` operation of kind `FlatPattern`.
+`baseObject` links the folded feature and names one `Face`, which stays in place and is `fixed`.
+`KFactor` is the native option `fcstd:KFactor` and charges `feature.operand-not-transferred`; so do
+the sketches of the flat pattern where `GenerateSketch` is set.
+
+A Body lists the flat pattern in its `Group` after the feature that it unfolds, and its `Tip` stays
+that feature. The flat pattern is therefore a result beside the folded history. The decoder puts it
+in a root `Timeline` of its own, not in the container of the Body, and `fixed` is anchored after the
+folded feature. Its stored shape is the evaluation of its state and is no part of the current model.
+
+The decoder states the flat pattern only where the stored shape agrees (Rule H1), within `1e-6` mm.
+The fixed face is planar, and each of its vertices that is on no curved face is a vertex of the flat
+shape; the vertices on a bend line go when the flat state joins the planes. Each vertex of the flat
+shape lies in the plane of the fixed face or at one depth from it. At each bend that starts at
+the fixed face, that depth is the thickness, and each vertex of the wall beyond the bend that is on
+no curved face is in the flat shape: a vertex at height `d` above the end of the bend is at
+`a (r + KFactor t) + d` from the start line, with its position along the line kept. A bend further
+from the fixed face is not compared.
+
+Each other flat pattern stays a native member of its Body with blocking loss
+`feature.sheet-metal-flat-pattern-not-transferred`, which names the object and the reason:
+`GenerateBendCuts` is set; `MaterialSheet` is not `_manual`; `KFactorStandard` is not `ansi`; no Body
+holds it, it is the `Tip`, or it unfolds no feature of its Body; another feature of its Body names it
+in `BaseFeature` or `baseObject`, so it is a step of the folded history; a surface other than a plane
+or a cylinder joins the fixed face; or the shape does not agree.
 
 ## 9. Product structure
 
@@ -1385,7 +1463,8 @@ The Python Proxy `class` and `module` attributes, when present, are native optio
 A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls and folds") whose
 properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
 `feature.native-kind-retained`.
-A sheet-metal wall is the exception: §8 gives its neutral operation.
+The sheet-metal wall, corner relief, and flat pattern are the exceptions: §8 gives their neutral
+operations. A flat pattern that the decoder states is not a member of its Body.
 
 A Draft text outline is a `Part::Part2DObjectPython` object whose `Proxy` property is an
 `App::PropertyPythonObject` with `module` `draftobjects.shapestring` and `class` `ShapeString`.
@@ -1435,7 +1514,10 @@ state includes the carrier records its topology references, including carriers s
 another stored shape. The same closure applies to the current state of each
 document Group member. Carrier references are closed before full-snapshot matching (§5.4). The `Tip`'s
 `Shape` repeats the body's own `Shape`; where the body's own `Shape` holds no shape, the `Tip`'s
-holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolution`, `Groove`,
+holds the body's current state. The body's copy can leave out pcurves and store a curve once for
+each edge that the `Tip`'s copy shares it between, so a face or edge of the `Tip`'s shape that
+full-snapshot matching leaves unpaired is the face or edge of the body's shape with the same geometry
+and the same vertex positions, where each shape has only one. The `AddSubShape` of `Pad`, `Pocket`, `Revolution`, `Groove`,
 `Hole`, and every `Additive` and `Subtractive` feature holds the feature's tool body, an
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
@@ -1462,7 +1544,9 @@ against current geometry for `Anchor::Current` selections whose referenced
 sub-elements all exist in the scope's current or unproduced bodies. Reference
 links to `App::Origin` entities, `PartDesign::CoordinateSystem` axes or planes,
 and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
-`Datum` part, and `SketchFrame` picks when dependency order permits. When no
+`Datum` part, and `SketchFrame` picks when dependency order permits. A
+`MirrorPlane` that names a whole sketch, its `N_Axis`, or a whole
+`PartDesign::CoordinateSystem` projects as the XY plane of that frame. When no
 stored state holds a native edge or face pick, the selection keeps its anchor
 and carries fallback `Witness` geometry from the referenced shape payload when
 available. The witness is in the coordinates of that shape: the locations of the
@@ -1572,9 +1656,9 @@ indices for its second direction. Extent divides the total `Length` or `Angle` a
 Spacing uses each explicit per-gap value, then a repeating multi-value `SpacingPattern`, then
 the `Offset` fallback. The suffixed properties provide the same rules for the second linear
 direction. A PolarPattern in Extent mode whose `Angle` is 360 degrees divides the turn into
-`Occurrences` gaps, so no instance repeats the first; it projects as a fit of the count into
-the whole turn, and the native option `fcstd:Angle` holds the angle. Below 360 degrees the angle is the span from the first instance to the last,
-divided into `Occurrences` minus one gaps. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
+`Occurrences` gaps, so no instance repeats the first. Below 360 degrees the angle is the span
+from the first instance to the last, divided into `Occurrences` minus one gaps. Both project as
+a `Span` of `Angle`, whose full turn is periodic. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
 greater than one; a persisted Mode2 has no effect when that occurrence count is one. Linear and
 polar `Occurrences` use an `App::PropertyIntegerConstraint` carrier with direct `Integer` values
 and absent defaults `2` and `3`, respectively. Their `Reversed` carrier is an
@@ -2304,8 +2388,10 @@ FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
-A primitive with `MapMode` can use `Support` in place of `AttachmentSupport`, with the same
-carrier grammar. Simultaneous support names retain the primitive natively in the feature arena and
+FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can use that name in
+place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
+with one `LinkSub` value, which is a list of one link. An object that has both keeps
+`AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
 emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,
@@ -2451,9 +2537,10 @@ property carrier names it. Forward links have the same meaning as backward links
 `Group` or legacy `Model` links carry structural membership. Body child lists are not construction
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
-CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity. The design operation of each is typed,
-and an operand of an object in a dependency cycle names its source with no resolved entity. The
+CADIR decision: each object receives an ordinal after those of the objects that it depends on, and a
+cycle opens at its first object in persisted object order. The design operation of each is typed,
+and an operand of an object in a dependency cycle names its source with no resolved entity. An
+object that depends on a cycle and is in none keeps its operands. The
 exact ObjectDeps, parent-membership, property-link, and expression records remain
 in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a

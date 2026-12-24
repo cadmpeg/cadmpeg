@@ -6,7 +6,6 @@ use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::test_support::sheet_metal_rule::Rule;
 use crate::test_support::{indexed_header, push_reference_u64};
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 const STREAM: &str = "f3d:test/Design1/BulkStream.dat";
 const CONVERSION: u32 = 10;
@@ -72,7 +71,8 @@ fn converted(
     for (index, recipe) in [101, 111, 121].into_iter().zip(recipes) {
         select(&mut bytes, index, selection_version, recipe);
     }
-    let mut types = HashMap::from([(120, (POINT_DATA_TYPE_GUID, 3))]);
+    let mut types =
+        crate::design::decode::meta::StreamTypes::from_iter([(120, (POINT_DATA_TYPE_GUID, 3))]);
     for index in [101, 111, 121] {
         types.insert(index, (SELECTION_TYPE, selection_version));
     }

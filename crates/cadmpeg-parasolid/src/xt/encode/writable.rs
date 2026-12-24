@@ -53,12 +53,12 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
+use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
 use cadmpeg_ir::geometry::{
     blends::BlendRadiusLaw, procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
@@ -155,7 +155,8 @@ pub struct WritableModel<'a> {
     /// The unreferenced carriers with no written family.
     pub omitted: Vec<OmittedCarrier>,
     /// The polar parameter-space curve uses on edges that state a 3D curve
-    /// with no fitted B-spline form.
+    /// with no fitted B-spline form, and the uses of curves that have no image
+    /// on the spline that states their swept surface.
     pub omitted_pcurves: Vec<PcurveUseRecord>,
     /// The polar parameter-space curve uses on edges that state a 3D curve,
     /// stated as a fitted B-spline on the same parameter.
@@ -211,14 +212,17 @@ pub struct WritableModel<'a> {
 /// Returns [`ResourceLimit`] when an edge-interval evaluation refuses to
 /// continue.
 pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
-    let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(Cow::Borrowed(ir));
+    let source = ir;
+    let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, Cow::Borrowed(source))?;
+    let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
     let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);
     reduced.extend(rewrite.reduced);
     let (ir, mut omitted) = without_unwritten_orphans(ir);
     omitted.splice(0..0, derived);
-    let (ir, omitted_pcurves, mut fitted_pcurves) = with_fitted_polar_pcurve_uses(ir)?;
+    let (ir, mut omitted_pcurves, mut fitted_pcurves) = with_fitted_polar_pcurve_uses(ir)?;
+    omitted_pcurves.extend(uses_of(source, &undrawn));
     let (ir, unreached_pcurves) = without_unreached_pcurve_uses(ir)?;
     fitted_pcurves.retain(|fitted| {
         !unreached_pcurves
@@ -246,6 +250,27 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
         opaque,
         vertex_intervals,
     })
+}
+
+/// The uses that the coedges of `ir` make of `pcurves`.
+fn uses_of(ir: &CadIr, pcurves: &[PcurveId]) -> Vec<PcurveUseRecord> {
+    if pcurves.is_empty() {
+        return Vec::new();
+    }
+    let model = &ir.geometry;
+    let named: BTreeSet<_> = pcurves.iter().collect();
+    let records: BTreeMap<_, _> = model
+        .pcurves
+        .iter()
+        .filter(|pcurve| named.contains(&pcurve.id))
+        .map(|pcurve| (&pcurve.id, pcurve))
+        .collect();
+    model
+        .coedges
+        .iter()
+        .flat_map(|coedge| coedge.pcurves.iter().map(move |use_| (coedge, use_)))
+        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .collect()
 }
 
 /// The edges with no interval on a degree-1 polynomial B-curve whose domain
@@ -822,7 +847,7 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         .enumerate()
         .filter_map(|(index, surface)| match &surface.geometry {
             SurfaceGeometry::Solved(solved @ SolvedSurfaceGeometry::Transformed(_)) => {
-                surface_in_model(solved).map(|written| (index, written, None))
+                Some((index, solved.flattened()?.into_owned(), None))
             }
             SurfaceGeometry::Solved(_) => None,
             SurfaceGeometry::Procedural {
@@ -830,7 +855,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 cache: Some(cache),
             } => Some((
                 index,
-                surface_in_model(cache).unwrap_or_else(|| cache.clone()),
+                cache
+                    .flattened()
+                    .unwrap_or(Cow::Borrowed(cache))
+                    .into_owned(),
                 Some(describe::procedural_surface_kind(ir, construction)),
             )),
             SurfaceGeometry::Procedural { cache: None, .. } => None,
@@ -852,9 +880,12 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         .iter()
         .enumerate()
         .filter_map(|(index, curve)| match &curve.geometry {
-            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Transformed(_)) => {
-                curve_in_model(solved).map(|written| Ok((index, written, None, Vec::new())))
-            }
+            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Transformed(_)) => Some(Ok((
+                index,
+                solved.flattened()?.into_owned(),
+                None,
+                Vec::new(),
+            ))),
             CurveGeometry::Solved(_) => None,
             CurveGeometry::Procedural { cache: Some(_), .. }
                 if chart(&chart_index, &curve.geometry, BlendSupports::Refused).is_some() =>
@@ -865,7 +896,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 construction,
                 cache: Some(cache),
             } => {
-                let written = curve_in_model(cache).unwrap_or_else(|| cache.clone());
+                let written = cache
+                    .flattened()
+                    .unwrap_or(Cow::Borrowed(cache))
+                    .into_owned();
                 let dropped = match intervals.dropped(&curve.id, &written) {
                     Ok(dropped) => dropped,
                     Err(limit) => return Some(Err(limit)),
