@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural grammar for legacy ASCII persistence records.
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -30,16 +31,18 @@ where
     record.payload.scalar()
 }
 
+/// Values by parent object and name; `None` marks a name that one parent
+/// repeats.
+pub(crate) type ValueIndex<'a, K> = HashMap<(usize, &'a str), Option<&'a ValueRecord<K>>>;
+
 pub(crate) fn value_index<'a, K: LegacyCode>(
     records: impl IntoIterator<Item = &'a ValueRecord<K>>,
-    index: &mut BTreeMap<(usize, &'a str), Option<&'a ValueRecord<K>>>,
-) {
-    for record in records {
-        if let Some(parent) = record.parent {
-            let key = (parent, record.name.as_str());
-            crate::insert_unique(index, key, record);
-        }
-    }
+) -> ValueIndex<'a, K> {
+    unique_index(
+        records
+            .into_iter()
+            .filter_map(|record| Some(((record.parent?, record.name.as_str()), record))),
+    )
 }
 
 const PRINCIPAL_UNIT_NAME: &str = "principal_sys_units";

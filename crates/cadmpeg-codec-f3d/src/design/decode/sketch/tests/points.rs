@@ -153,6 +153,19 @@ fn point_record_parser_closes_every_versioned_three_coordinate_form() {
 }
 
 #[test]
+fn a_point_reads_its_identity_beside_another_property() {
+    let plain = tagged_point_payload(11, false, 0, 1, false);
+    let extended = crate::test_support::with_another_property(&plain, 21);
+    let [expected, point] = [plain, extended].map(|payload| {
+        decode_sketch_point_record(&payload, 11).expect("synthetic version-11 point")
+    });
+    assert_eq!(point.record_form, expected.record_form);
+    assert_eq!(point.record_form.persistent_id(), Some(500));
+    assert_eq!(point.coordinates, expected.coordinates);
+    assert_eq!(point.paired_reference, expected.paired_reference);
+}
+
+#[test]
 fn version_zero_point_retains_its_one_flag_and_source_local_identity() {
     let mut payload = Vec::new();
     push_header(&mut payload, "257", POINT);

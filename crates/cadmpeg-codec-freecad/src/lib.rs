@@ -1477,47 +1477,25 @@ impl CodecBackend for FcstdCodec {
                 native.set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
                 native.set_arena(ctx, "element_maps", &element_maps)?;
             } else {
-                // Joint dimensions, sketch records and evaluations can name
-                // individual properties even when the writer reads no archive.
+                // A neutral record can name an individual property or entry
+                // even when the writer reads no archive.
                 let design = &ir.design;
                 let stubs = ir.native_unknowns("fcstd")?;
-                let mut referenced = design
-                    .parameters
-                    .iter()
-                    .filter_map(|v| v.native_ref.as_ref())
-                    .chain(
-                        design
-                            .evaluations
-                            .iter()
-                            .filter_map(|v| v.native_ref.as_ref()),
-                    )
-                    .chain(
-                        design
-                            .sketch_entities
-                            .iter()
-                            .filter_map(|v| v.native_ref.as_ref()),
-                    )
-                    .chain(
-                        design
-                            .sketch_constraints
-                            .iter()
-                            .filter_map(|v| v.native_ref.as_ref()),
-                    )
-                    .chain(
-                        design
-                            .spreadsheets
-                            .iter()
-                            .filter_map(|v| v.native_ref.as_ref()),
-                    )
-                    .chain(stubs.iter().flat_map(|stub| &stub.links))
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    .chain(ir.process.toolpaths.iter().filter_map(
-                        |toolpath| match &toolpath.content {
-                            ToolpathContent::Native(record) => Some(record.as_str()),
-                            ToolpathContent::Motions { .. } => None,
-                        },
-                    ))
-                    .collect::<HashSet<_>>();
+                let mut referenced =
+                    cadmpeg_ir::native_refs::targets(&ir.model, design, &ir.process);
+                entry_records.retain(|entry| referenced.contains(entry.id()));
+                referenced.extend(
+                    stubs
+                        .iter()
+                        .flat_map(|stub| &stub.links)
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        .chain(ir.process.toolpaths.iter().filter_map(|toolpath| {
+                            match &toolpath.content {
+                                ToolpathContent::Native(record) => Some(record.as_str()),
+                                ToolpathContent::Motions { .. } => None,
+                            }
+                        })),
+                );
                 // A selection and a source setting hold the identity of their
                 // property as text.
                 let property_ids = graph
@@ -1531,28 +1509,14 @@ impl CodecBackend for FcstdCodec {
                 for entity in &design.sketch_entities {
                     native::collect_named(&entity.source_settings, &property_ids, &mut referenced)?;
                 }
-                if !referenced.is_empty() {
-                    native.set_arena_from(
-                        ctx,
-                        "properties",
-                        graph
-                            .properties
-                            .iter()
-                            .filter(|property| referenced.contains(property.id.as_str())),
-                    )?;
-                }
-                let assets = ir
-                    .model
-                    .assets
+                let mut properties = graph
+                    .properties
                     .iter()
-                    .filter_map(|asset| {
-                        asset
-                            .native_ref
-                            .as_ref()
-                            .map(cadmpeg_ir::ids::Identity::as_str)
-                    })
-                    .collect::<HashSet<_>>();
-                entry_records.retain(|entry| assets.contains(entry.id()));
+                    .filter(|property| referenced.contains(property.id.as_str()))
+                    .peekable();
+                if properties.peek().is_some() {
+                    native.set_arena_from(ctx, "properties", properties)?;
+                }
                 if !entry_records.is_empty() {
                     native.set_arena(ctx, "entries", &entry_records)?;
                 }

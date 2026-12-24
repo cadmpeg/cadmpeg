@@ -8,8 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{frame_payload, parse_face_record, parse_surface, B5Record, B5Surface, ObjectFrame};
+use super::{parse_face_record, parse_surface, B5Record, B5Surface};
 use crate::families::b5::vecmath::components;
+use crate::families::object_frames::ObjectFrame;
 use crate::wire::tokens::{counted_refs, object_ref};
 
 const EPS_SELECTED_PLANE_CHART_PARITY: f64 = 1.0e-9;
@@ -85,7 +86,7 @@ pub(super) fn chart_senses_of_frames<'a>(
     let mut ambiguous = BTreeSet::new();
     for (face, member) in frames
         .filter(|frame| matches!(frame.family, 0xb5 | 0xa8) && frame.class == 0x61)
-        .filter_map(|frame| roster(frame_payload(bytes, frame)?))
+        .filter_map(|frame| roster(frame.payload(bytes)?))
         .flatten()
     {
         let sense = if member == -1 {
@@ -216,7 +217,7 @@ pub(in crate::families) fn from_frames(
         "catia selected shell source records",
     )?;
     for (record, frame) in records.iter_mut().zip(selected_frames()) {
-        let Some(payload) = frame_payload(bytes, frame) else {
+        let Some(payload) = frame.payload(bytes) else {
             return Ok(None);
         };
         let mut retained =

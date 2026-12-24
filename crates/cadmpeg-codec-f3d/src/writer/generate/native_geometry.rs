@@ -114,9 +114,7 @@ pub(crate) fn native_procedural_surface(
     Ok(written)
 }
 
-/// The procedural constructions each carrier of one document owns: those its
-/// geometry names, where no other carrier names the same construction. A
-/// carrier id selects the first carrier with that id.
+/// The procedural constructions that each carrier of one document owns.
 pub(crate) struct ProceduralOwners<'a> {
     surfaces: HashMap<&'a SurfaceId, Vec<&'a ProceduralSurface>>,
     curves: HashMap<&'a CurveId, Vec<&'a ProceduralCurve>>,
@@ -125,26 +123,20 @@ pub(crate) struct ProceduralOwners<'a> {
 impl<'a> ProceduralOwners<'a> {
     pub(crate) fn new(target: &'a CadIr) -> Self {
         let geometry = &target.geometry;
+        let surface_owners = geometry.procedural_surface_owners();
+        let curve_owners = geometry.procedural_curve_owners();
         Self {
-            surfaces: owned_constructions(
-                geometry
-                    .surfaces
-                    .iter()
-                    .map(|surface| (&surface.id, surface.geometry.procedural_construction())),
+            surfaces: rows_by_owner(
                 geometry
                     .procedural_surfaces
                     .iter()
-                    .map(|procedural| (&procedural.id, procedural)),
+                    .map(|row| (surface_owners.get(row.id.as_str()), row)),
             ),
-            curves: owned_constructions(
-                geometry
-                    .curves
-                    .iter()
-                    .map(|curve| (&curve.id, curve.geometry.procedural_construction())),
+            curves: rows_by_owner(
                 geometry
                     .procedural_curves
                     .iter()
-                    .map(|procedural| (&procedural.id, procedural)),
+                    .map(|row| (curve_owners.get(row.id.as_str()), row)),
             ),
         }
     }
@@ -160,41 +152,17 @@ impl<'a> ProceduralOwners<'a> {
     }
 }
 
-/// Each carrier's owned construction rows, from the carriers with the
-/// construction each names and the construction rows with their ids.
-fn owned_constructions<'a, Carrier, Construction, Row>(
-    carriers: impl Iterator<Item = (&'a Carrier, Option<&'a Construction>)> + Clone,
-    rows: impl Iterator<Item = (&'a Construction, &'a Row)>,
-) -> HashMap<&'a Carrier, Vec<&'a Row>>
-where
-    Carrier: Eq + Hash + 'a,
-    Construction: Eq + Hash + 'a,
-    Row: 'a,
-{
-    let mut carrier_counts = HashMap::<&Construction, usize>::new();
-    for construction in carriers
-        .clone()
-        .filter_map(|(_, construction)| construction)
-    {
-        *carrier_counts.entry(construction).or_default() += 1;
+/// The rows that each owner holds, in row order.
+fn rows_by_owner<'a, Owner: Eq + Hash, Row>(
+    rows: impl Iterator<Item = (Option<&'a Owner>, &'a Row)>,
+) -> HashMap<&'a Owner, Vec<&'a Row>> {
+    let mut held = HashMap::<_, Vec<_>>::new();
+    for (owner, row) in rows {
+        if let Some(owner) = owner {
+            held.entry(owner).or_default().push(row);
+        }
     }
-    let mut rows_by_construction = HashMap::<&Construction, Vec<&Row>>::new();
-    for (construction, row) in rows {
-        rows_by_construction
-            .entry(construction)
-            .or_default()
-            .push(row);
-    }
-    let mut owned = HashMap::new();
-    for (carrier, construction) in carriers {
-        owned.entry(carrier).or_insert_with(|| {
-            construction
-                .filter(|construction| carrier_counts.get(construction) == Some(&1))
-                .and_then(|construction| rows_by_construction.remove(construction))
-                .unwrap_or_default()
-        });
-    }
-    owned
+    held
 }
 
 /// Emit the four optional record-level U/V bound fields retained on the

@@ -886,7 +886,7 @@ model-space vertices to identify the map and permitted continuation.
 
 **Question.** What does terminal control 2 select in the padded `0x7e` pcurve form?
 
-**Known.** A compact class-`21` pcurve stores a support reference, form `7e`, a binary64 span length, compact degree 5, a distinct-knot count, the knot lane, degree-5 poles, a trailing-span count, and a compact terminal control. Marker `0c` gives zero leading spans; marker `08` supplies a compact leading-span count. Leading, one active, and trailing spans exhaust the distinct knot intervals. The terminal control is 1 in the ordinary form. The padded form carries control 2 with leading or trailing knot intervals. The stored knots and poles define its curve. The selected reading reports `geometry.pcurve-terminal-reading-inferred`; the control remains native and unassigned.
+**Known.** `catia.md` §6.3 gives the compact class-`21` pcurve. Forms `7a` and `7e` store a terminal control after the count of trailing spans. The control is 1 in the ordinary form. Form `7e` carries control 2 when it has leading or trailing spans. The stored knots and poles define its curve. The selected reading reports `geometry.pcurve-terminal-reading-inferred`; the control remains native and unassigned.
 
 **Need.** Save a quintic pcurve with one active span, vary the leading and trailing continuation spans and endpoint orientation separately, and compare the terminal control, knot lane, poles, and active interval.
 
