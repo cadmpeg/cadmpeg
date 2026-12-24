@@ -28,7 +28,9 @@
       ],
       "configurations": [
         {
-          "active_arrangements": [],
+          "active_arrangements": [
+            "edrawings:model:arrangement#disp0"
+          ],
           "id": "edrawings:model:configuration#config0",
           "materials": [],
           "name": "empty",
@@ -51,9 +53,7 @@
       "publications": [],
       "scopes": [
         {
-          "active_arrangements": [
-            "edrawings:model:arrangement#disp0"
-          ],
+          "active_arrangements": [],
           "active_configuration": "edrawings:model:configuration#config0",
           "current": [],
           "definition": "edrawings:model:definition#2",

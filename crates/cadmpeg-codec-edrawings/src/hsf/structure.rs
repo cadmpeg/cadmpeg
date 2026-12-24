@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::shape::MILLIMETRES_PER_METRE;
@@ -38,6 +39,8 @@ const CONFIG_NAME_SEGMENT: &str = "config name";
 const DISPLAY_STATES_SEGMENT: &str = "displaystates";
 /// Name of the includes segment holding assembly nodes.
 const INCLUDES_SEGMENT: &str = "includes";
+/// Name of a 2D drawing container under a drawing view.
+const MODEL_2D_SEGMENT: &str = "2dmodel";
 /// Name of a 3D model container under a drawing view.
 const MODEL_3D_SEGMENT: &str = "3dmodel";
 /// Name of a virtual model root segment carrying document index metadata.
@@ -46,6 +49,10 @@ const MODEL_ROOT_SEGMENT: &str = "model_root";
 const EXCHANGE_WRITER_PREFIX: &str = "HoopsExchange";
 /// Low 26 visibility bits whose clearing hides a whole segment subtree.
 const HIDE_ALL_MASK: u32 = 0x03ff_ffff;
+/// Identity matrix in stream row-vector layout.
+const IDENTITY_MATRIX: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+/// Element tolerance when treating a matrix as identity.
+const IDENTITY_MATRIX_TOL: f64 = 1e-6;
 
 /// A saved configuration (`configN` child of the root).
 #[derive(Debug, Default)]
@@ -174,6 +181,16 @@ pub(super) struct Structure {
     pub(super) current_state: Option<String>,
     /// Slots of shell placeholders that lie outside every library body.
     pub(super) orphan_slots: Vec<u32>,
+    /// Non-identity modelling matrices not applied because they sit on an
+    /// unsupported segment or repeat within one segment.
+    pub(super) ignored_matrices: usize,
+    /// Segment names holding ignored non-identity modelling matrices.
+    pub(super) ignored_matrix_segments: BTreeSet<String>,
+    /// Canonical library body paths defined more than once and merged.
+    pub(super) duplicate_bodies: Vec<String>,
+    /// Include records ignored because they sit outside node and `part`
+    /// segments.
+    pub(super) ignored_includes: usize,
 }
 
 impl Default for Structure {
@@ -196,8 +213,42 @@ impl Default for Structure {
             states: Vec::new(),
             current_state: None,
             orphan_slots: Vec::new(),
+            ignored_matrices: 0,
+            ignored_matrix_segments: BTreeSet::new(),
+            duplicate_bodies: Vec::new(),
+            ignored_includes: 0,
         }
     }
+}
+
+/// Returns whether every element of `matrix` matches the identity within
+/// [`IDENTITY_MATRIX_TOL`].
+fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
+    matrix
+        .iter()
+        .zip(IDENTITY_MATRIX)
+        .all(|(&got, want)| (f64::from(got) - f64::from(want)).abs() <= IDENTITY_MATRIX_TOL)
+}
+
+/// Composes two row-vector affines so that `p' = (p * inner) * outer`.
+fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
+    let [a0, a1, a2, a3, a4, a5, a6, a7, a8, ax, ay, az] = inner.map(f64::from);
+    let [b0, b1, b2, b3, b4, b5, b6, b7, b8, bx, by, bz] = outer.map(f64::from);
+    let to_f32 = |v: f64| f32_from_f64(v).unwrap_or(f32::NAN);
+    [
+        to_f32(a0 * b0 + a1 * b3 + a2 * b6),
+        to_f32(a0 * b1 + a1 * b4 + a2 * b7),
+        to_f32(a0 * b2 + a1 * b5 + a2 * b8),
+        to_f32(a3 * b0 + a4 * b3 + a5 * b6),
+        to_f32(a3 * b1 + a4 * b4 + a5 * b7),
+        to_f32(a3 * b2 + a4 * b5 + a5 * b8),
+        to_f32(a6 * b0 + a7 * b3 + a8 * b6),
+        to_f32(a6 * b1 + a7 * b4 + a8 * b7),
+        to_f32(a6 * b2 + a7 * b5 + a8 * b8),
+        to_f32(ax * b0 + ay * b3 + az * b6 + bx),
+        to_f32(ax * b1 + ay * b4 + az * b7 + by),
+        to_f32(ax * b2 + ay * b5 + az * b8 + bz),
+    ]
 }
 
 /// Returns whether `name` is `prefix` followed by a canonical non-negative
@@ -384,7 +435,7 @@ impl Structure {
                 ..Self::default()
             },
         };
-        extractor.visit(root, None, None, Role::Other);
+        extractor.visit(root, None, None, Role::Other, false, false);
 
         let model_units = extractor
             .root_model_units
@@ -613,7 +664,10 @@ impl Extractor<'_, '_> {
             let canonical =
                 canonical_include_path(name, &self.path_stack, self.header_include_path.as_deref());
             let index = match self.body_index.get(&canonical).copied() {
-                Some(index) => index,
+                Some(index) => {
+                    self.structure.duplicate_bodies.push(canonical);
+                    index
+                }
                 None => {
                     let index = self.structure.bodies.len();
                     self.body_index.insert(canonical.clone(), index);
@@ -701,6 +755,8 @@ impl Extractor<'_, '_> {
         enclosing_body: Option<usize>,
         enclosing_node: Option<usize>,
         parent_role: Role,
+        drawing_2d: bool,
+        parent_is_model_view: bool,
     ) {
         let Some(segment) = self.tree.segment(seg_id) else {
             return;
@@ -739,8 +795,11 @@ impl Extractor<'_, '_> {
         } else {
             None
         };
-        let pushed_node = matches!(role, Role::Node(_))
-            && !(self.model_views.len() > 1 && self.model_views.contains(&seg_id));
+        let is_model_view = self.model_views.len() > 1 && self.model_views.contains(&seg_id);
+        let is_drawing_3d = parent_is_model_view && segment.name == MODEL_3D_SEGMENT;
+        let is_drawing_2d =
+            drawing_2d || (parent_is_model_view && segment.name == MODEL_2D_SEGMENT);
+        let pushed_node = matches!(role, Role::Node(_)) && !is_model_view;
         if pushed_node {
             self.node_stack.push(segment.name.as_str());
         }
@@ -752,6 +811,7 @@ impl Extractor<'_, '_> {
             Role::Node(index) => Some(index),
             _ => enclosing_node,
         };
+        let mut seen_matrix = false;
         for record in &segment.records {
             if self.user_option(is_root, role, parent_role, node, record.kind) {
                 continue;
@@ -788,8 +848,30 @@ impl Extractor<'_, '_> {
                         if let Some(target) =
                             node.and_then(|index| self.structure.nodes.get_mut(index))
                         {
-                            target.matrix = target.matrix.or(Some(matrix));
+                            if seen_matrix {
+                                if !is_identity_matrix(&matrix) {
+                                    self.structure.ignored_matrices += 1;
+                                    self.structure
+                                        .ignored_matrix_segments
+                                        .insert(segment.name.clone());
+                                }
+                            } else {
+                                seen_matrix = true;
+                                target.matrix = Some(match target.matrix {
+                                    Some(outer) => compose_row(&matrix, &outer),
+                                    None => matrix,
+                                });
+                            }
                         }
+                    } else if !is_drawing_2d
+                        && !is_drawing_3d
+                        && (body.is_some() || node.is_some())
+                        && !is_identity_matrix(&matrix)
+                    {
+                        self.structure.ignored_matrices += 1;
+                        self.structure
+                            .ignored_matrix_segments
+                            .insert(segment.name.clone());
                     }
                 }
                 RecordKind::Include { path, .. } => {
@@ -805,6 +887,8 @@ impl Extractor<'_, '_> {
                             target.is_instance = true;
                             target.body_paths.push(resolved);
                         }
+                    } else {
+                        self.structure.ignored_includes += 1;
                     }
                 }
                 RecordKind::Slot {
@@ -816,7 +900,7 @@ impl Extractor<'_, '_> {
             }
         }
         for &child in &segment.children {
-            self.visit(child, body, node, role);
+            self.visit(child, body, node, role, is_drawing_2d, is_model_view);
         }
         if pushed_node {
             self.node_stack.pop();

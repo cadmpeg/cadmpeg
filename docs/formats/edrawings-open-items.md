@@ -189,3 +189,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `U` carries no code-page marker. Narrow `U` records contain non-ASCII bytes from Western European and East Asian locales; `0x16` carries UTF-16LE. The decoder assumes Latin-1 for narrow `U` and charges `edrawings/property.encoding-assumed` when a byte is `0x80` or above.
 
 **Need.** Save the same part with a non-ASCII material name under two distinct system locales and compare the `U` record bytes and the header metadata for any locale indicator.
+
+### EDR-30. Parent-node modelling matrices
+
+**Question.** When a sub-assembly node carries a modelling matrix `%` and a child `part` segment also carries a matrix `%`, is the child matrix absolute in the assembly or local to the parent?
+
+**Known.** `edrawings.md` §3.8 composes a matrix on a node segment with a matrix on its own `part` child in row-vector order (`p' = (p * M_part) * M_node`) and keeps a matrix on a sub-assembly node as the transform of the sub-assembly occurrence with `edrawings/structure.subassembly-placement-assumed`.
+
+**Need.** Save an assembly whose sub-assembly segment carries a non-identity matrix `%` while its child `assempart/part` segments also carry matrices, and compare the stored `B` bounds and rendered view against both composed and absolute placement.

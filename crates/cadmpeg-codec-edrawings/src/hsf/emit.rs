@@ -493,6 +493,28 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
         )),
         );
     }
+    if structure.ignored_matrices > 0 {
+        let names: Vec<String> = structure.ignored_matrix_segments.iter().cloned().collect();
+        losses.push(EdrawingsLossCode::StructurePlacementIgnored.note(format!(
+            "{} non-identity modelling matrices on unsupported or repeated segments were not \
+             applied: {}",
+            structure.ignored_matrices,
+            lead(&names)
+        )));
+    }
+    if !structure.duplicate_bodies.is_empty() {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{} library body definitions repeated an existing canonical path and were merged: {}",
+            structure.duplicate_bodies.len(),
+            lead(&structure.duplicate_bodies)
+        )));
+    }
+    if structure.ignored_includes > 0 {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{} include records lie outside node and part segments and were not applied",
+            structure.ignored_includes
+        )));
+    }
 }
 
 /// Emits the [`DesignScope`], all [`DesignConfiguration`] records, and (for
@@ -610,6 +632,22 @@ fn emit_design(
         }
     }
 
+    // Attach active display arrangements to the active configuration when one
+    // exists so they are never forced into inactive configurations in the same
+    // scope.
+    let scope_active_arrangements = if let Some(active_id) = active_config_id.as_ref() {
+        if let Some(config) = ir
+            .design
+            .configurations
+            .iter_mut()
+            .find(|c| &c.id == active_id)
+        {
+            config.active_arrangements = active_arrangements;
+        }
+        BTreeSet::new()
+    } else {
+        active_arrangements
+    };
     let spanned = ir.spanned_definitions(root_def_id);
     let unproduced: BTreeSet<BodyId> = ir
         .model
@@ -622,7 +660,7 @@ fn emit_design(
         definition: root_def_id.clone(),
         roots: Vec::new(),
         active_configuration: active_config_id,
-        active_arrangements,
+        active_arrangements: scope_active_arrangements,
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced,
@@ -1150,6 +1188,21 @@ pub(super) fn emit(
         units: unit_system,
         ..ProductDefinition::root(root_id.clone(), ExternalDocument::default())
     });
+    let has_children: HashSet<usize> = structure.nodes.iter().filter_map(|n| n.parent).collect();
+    let instance_parents: Vec<String> = structure
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(index, node)| node.is_instance && has_children.contains(index))
+        .map(|(index, _)| display_name(tree, structure, index))
+        .collect();
+    if !instance_parents.is_empty() {
+        losses.push(EdrawingsLossCode::StructurePlacementIgnored.note(format!(
+            "{} placed instances also hold child nodes; the children keep their own placement: {}",
+            instance_parents.len(),
+            lead(&instance_parents)
+        )));
+    }
     let mut assembly_definition: HashMap<usize, usize> = HashMap::new();
     for (index, node) in structure.nodes.iter().enumerate() {
         if node.is_instance {
@@ -1202,21 +1255,21 @@ pub(super) fn emit(
             invalid_placements.push(display_name(tree, structure, index));
             Transform::identity()
         });
+        let (name, slot) = display_name_with_slot(tree, structure, index);
+        if let Some(slot) = slot {
+            claimed.texts.insert(slot);
+        }
         let occ_id = crate::ids::occurrence(index);
         let mut occurrence = Occurrence::new(
             occ_id.clone(),
             crate::ids::definition(definition),
             Some(transform),
         );
-        let (name, slot) = display_name_with_slot(tree, structure, index);
-        if let Some(slot) = slot {
-            claimed.texts.insert(slot);
-        }
-        occurrence.name = Some(name);
+        occurrence.name = Some(name.clone());
         let (visible, inferred) = visibility(structure, &listed, index);
         occurrence.visible = visible;
         if inferred {
-            inferred_visibility.push(display_name(tree, structure, index));
+            inferred_visibility.push(name);
         }
         emitted_occurrence_list.push(EmittedOccurrence {
             node_index: index,

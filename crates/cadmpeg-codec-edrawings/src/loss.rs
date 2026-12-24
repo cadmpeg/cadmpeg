@@ -124,6 +124,10 @@ pub(crate) enum EdrawingsLossCode {
     MassPropertiesConfigDropped,
     /// Text side objects were not transferred as names or annotations.
     TextNotTransferred,
+    /// A non-identity modelling matrix on an unsupported segment or a repeated
+    /// matrix in one segment was not applied, or a placed instance held child
+    /// nodes that kept their own placement.
+    StructurePlacementIgnored,
 }
 }
 
@@ -174,6 +178,7 @@ impl EdrawingsLossCode {
             Self::AnimationsDropped => "annotation.animations-dropped",
             Self::MassPropertiesConfigDropped => "property.mass-properties-config-dropped",
             Self::TextNotTransferred => "annotation.text-dropped",
+            Self::StructurePlacementIgnored => "structure.placement-ignored",
         }
     }
 
@@ -222,7 +227,8 @@ impl EdrawingsLossCode {
             | Self::ExplodedStatesDropped
             | Self::AnimationsDropped
             | Self::MassPropertiesConfigDropped
-            | Self::TextNotTransferred => Severity::Warning,
+            | Self::TextNotTransferred
+            | Self::StructurePlacementIgnored => Severity::Warning,
         }
     }
 
@@ -249,7 +255,8 @@ impl EdrawingsLossCode {
             | Self::GeometryBodyReversed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::StructurePlacementInvalid
             | Self::StructureSubassemblyPlacementAssumed
-            | Self::StructureOccurrenceDropped => LossTaxonomy::AssemblyPlacementsNotTransferred,
+            | Self::StructureOccurrenceDropped
+            | Self::StructurePlacementIgnored => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::AnnotationNotTransferred
             | Self::DrawingsBitmapMissing
             | Self::SavedViewsDropped
@@ -356,6 +363,7 @@ mod tests {
                 "annotation.animations-dropped",
                 "property.mass-properties-config-dropped",
                 "annotation.text-dropped",
+                "structure.placement-ignored",
             ]
         );
     }
