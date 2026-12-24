@@ -123,6 +123,11 @@ fn simple_recipe_faces(
         &mut withdrawals,
     )
     .unwrap();
+    // A member whose recipe names kept faces only stops the count of its group.
+    assert_eq!(
+        withdrawals.kept_readings.contains(&operand.id),
+        scope.kind() == DesignFeatureKind::DeleteFace && operand.resolved_face_slots.is_empty()
+    );
     let losses = withdrawals.losses.into_iter().map(|loss| loss.code);
     (operand.resolved_face_slots, losses.collect())
 }

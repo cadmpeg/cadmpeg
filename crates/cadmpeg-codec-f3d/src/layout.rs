@@ -5367,26 +5367,12 @@ pub(crate) mod shifted_extrude_prologue {
 pub(crate) mod legacy_class_338_two_sided_distance_extrude_frame {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 495;
-    /// Offset of `prefix_constant` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const PREFIX_CONSTANT: usize = 20;
-    /// Stated value of `prefix_constant` (`u32`). Spec §3.1.
-    pub(crate) const PREFIX_CONSTANT_VALUE: u32 = 0x0000_0001;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 27;
-    /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const DIRECTION: usize = 31;
     /// Stated value of `direction` (`u32`). Spec §3.1.
     pub(crate) const DIRECTION_VALUE: u32 = 0x0000_0002;
-    /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const FACE_EXTEND: usize = 35;
     /// Stated value of `face_extend` (`u32`). Spec §3.1.
     pub(crate) const FACE_EXTEND_VALUE: u32 = 0x0000_0000;
-    /// Offset of `direction_reversed` (`u8`). Spec §3.1.
-    pub(crate) const DIRECTION_REVERSED: usize = 39;
-    /// Offset of `geometry_kind` (`u8`). Spec §3.1.
-    pub(crate) const GEOMETRY_KIND: usize = 40;
-    /// Offset of `start_support` (`u8`). Spec §3.1.
-    pub(crate) const START_SUPPORT: usize = 41;
     /// Offset of `profile_normal` (`f64[3]`, little-endian). Spec §3.1.
     pub(crate) const PROFILE_NORMAL: usize = 45;
     /// Offset of `null_scope_scalar_lane` (`bytes[10]`). Spec §3.1.
@@ -5430,18 +5416,20 @@ pub(crate) mod legacy_class_397_symmetric_extrude_frame {
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 27;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 31;
     /// Stated value of `direction` (`u32`). Spec §3.1.
     pub(crate) const DIRECTION_VALUE: u32 = 0x0000_0003;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 35;
     /// Stated value of `face_extend` (`u32`). Spec §3.1.
     pub(crate) const FACE_EXTEND_VALUE: u32 = 0x0000_0002;
-    /// Offset of `direction_reversed` (`u8`). Spec §3.1.
-    pub(crate) const DIRECTION_REVERSED: usize = 39;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 40;
     /// Offset of `start_support` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const START_SUPPORT: usize = 41;
     /// Offset of `profile_normal` (`f64[3]`, little-endian). Spec §3.1.
     pub(crate) const PROFILE_NORMAL: usize = 45;
@@ -5468,20 +5456,24 @@ pub(crate) mod legacy_class_397_symmetric_extrude_frame {
 /// ```
 pub(crate) mod shifted_reference_aware_extrude_scope_prefix {
     /// Offset of `prefix_constant` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const PREFIX_CONSTANT: usize = 20;
-    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_3: usize = 24;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 27;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 31;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 35;
     /// Offset of `direction_reversed` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION_REVERSED: usize = 39;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 40;
     /// Offset of `start_support` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const START_SUPPORT: usize = 41;
     /// Offset of `zero_run_3_after_start` (`bytes[3]`). Spec §3.1.
     pub(crate) const ZERO_RUN_3_AFTER_START: usize = 42;
@@ -5570,6 +5562,7 @@ pub(crate) mod shifted_reference_aware_extrude_class_323_symmetric_prefix {
     /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SIDE_EXTENT: usize = 116;
     /// Stated value of `first_side_extent` (`u32`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FIRST_SIDE_EXTENT_VALUE: u32 = 0x0000_0004;
     /// Offset of `first_side_padding` (`bytes[9]`). Spec §3.1.
     pub(crate) const FIRST_SIDE_PADDING: usize = 120;
@@ -5623,14 +5616,6 @@ pub(crate) mod compact_shifted_extrude_prologue {
     pub(crate) const OPERATION: usize = 26;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
     pub(crate) const DIRECTION: usize = 30;
-    /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const FACE_EXTEND: usize = 34;
-    /// Offset of `direction_reversed` (`u8`). Spec §3.1.
-    pub(crate) const DIRECTION_REVERSED: usize = 38;
-    /// Offset of `geometry_kind` (`u8`). Spec §3.1.
-    pub(crate) const GEOMETRY_KIND: usize = 39;
-    /// Offset of `start_support` (`u8`). Spec §3.1.
-    pub(crate) const START_SUPPORT: usize = 40;
 }
 
 /// Byte offsets for the `compact_shifted_extrude_extent_and_table_prefix` record.
@@ -5674,20 +5659,24 @@ pub(crate) mod compact_shifted_extrude_mixed_extent_and_table_prefix {
 /// ```
 pub(crate) mod class_296_261_one_sided_to_face_extrude_prefix {
     /// Offset of `prefix_constant` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const PREFIX_CONSTANT: usize = 20;
-    /// Offset of `zero_run_2` (`bytes[2]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_2: usize = 24;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 26;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 30;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 34;
     /// Offset of `direction_reversed` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION_REVERSED: usize = 38;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 39;
     /// Offset of `start_support` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const START_SUPPORT: usize = 40;
     /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SIDE_EXTENT: usize = 105;
@@ -5706,20 +5695,24 @@ pub(crate) mod class_296_261_one_sided_to_face_extrude_prefix {
 /// ```
 pub(crate) mod class_296_261_symmetric_distance_extrude_prefix {
     /// Offset of `prefix_constant` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const PREFIX_CONSTANT: usize = 20;
-    /// Offset of `zero_run_2` (`bytes[2]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_2: usize = 24;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 26;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 30;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 34;
     /// Offset of `direction_reversed` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION_REVERSED: usize = 38;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 39;
     /// Offset of `start_support` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const START_SUPPORT: usize = 40;
     /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SIDE_EXTENT: usize = 128;
@@ -5738,20 +5731,24 @@ pub(crate) mod class_296_261_symmetric_distance_extrude_prefix {
 /// ```
 pub(crate) mod class_296_261_two_sided_to_faces_extrude_prefix {
     /// Offset of `prefix_constant` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const PREFIX_CONSTANT: usize = 20;
-    /// Offset of `zero_run_2` (`bytes[2]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_2: usize = 24;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 26;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 30;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 34;
     /// Offset of `direction_reversed` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION_REVERSED: usize = 38;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 39;
     /// Offset of `start_support` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const START_SUPPORT: usize = 40;
     /// Offset of `zero_run_3_after_start` (`bytes[3]`). Spec §3.1.
     pub(crate) const ZERO_RUN_3_AFTER_START: usize = 41;
@@ -5784,14 +5781,19 @@ pub(crate) mod class_296_261_legacy_extrude_prefix {
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 36;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 40;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 44;
     /// Offset of `direction_reversed` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION_REVERSED: usize = 48;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 49;
     /// Offset of `start_support` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const START_SUPPORT: usize = 50;
     /// Offset of `zero_after_start` (`bytes[3]`). Spec §3.1.
     pub(crate) const ZERO_AFTER_START: usize = 51;
@@ -5853,22 +5855,28 @@ pub(crate) mod legacy_class_415_symmetric_extrude_prefix {
     #[cfg(test)]
     pub(crate) const OPERATION_PREFIX_MARKER_VALUE: u8 = 1;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const OPERATION: usize = 28;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 32;
     /// Stated value of `direction` (`u32`). Spec §3.1.
     #[cfg(test)]
     pub(crate) const DIRECTION_VALUE: u32 = 0x0000_0003;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 36;
     /// Stated value of `face_extend` (`u32`). Spec §3.1.
     #[cfg(test)]
     pub(crate) const FACE_EXTEND_VALUE: u32 = 0x0000_0002;
     /// Offset of `direction_reversed` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION_REVERSED: usize = 40;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 41;
     /// Offset of `start_support` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const START_SUPPORT: usize = 42;
     /// Offset of `profile_normal` (`f64[3]`, little-endian). Spec §3.1.
     #[cfg(test)]
@@ -5911,19 +5919,21 @@ pub(crate) mod legacy_class_415_one_sided_to_face_extrude_prefix {
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 28;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION: usize = 32;
     /// Stated value of `direction` (`u32`). Spec §3.1.
     pub(crate) const DIRECTION_VALUE: u32 = 0x0000_0001;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FACE_EXTEND: usize = 36;
     /// Stated value of `face_extend` (`u32`). Spec §3.1.
     pub(crate) const FACE_EXTEND_VALUE: u32 = 0x0000_0001;
     /// Offset of `direction_reversed` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const DIRECTION_REVERSED: usize = 40;
     /// Offset of `geometry_kind` (`u8`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const GEOMETRY_KIND: usize = 41;
-    /// Offset of `start_support` (`u8`). Spec §3.1.
-    pub(crate) const START_SUPPORT: usize = 42;
     /// Offset of `zero_run_3_after_start` (`bytes[3]`). Spec §3.1.
     pub(crate) const ZERO_RUN_3_AFTER_START: usize = 43;
     /// Offset of `profile_normal` (`f64[3]`, little-endian). Spec §3.1.
@@ -5936,8 +5946,6 @@ pub(crate) mod legacy_class_415_one_sided_to_face_extrude_prefix {
     pub(crate) const FIRST_SIDE_OFFSET_REFERENCE: usize = 111;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 278;
-    /// Stated value of `reference_count` (`u32`). Spec §3.1.
-    pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0009;
 }
 
 /// Byte offsets for the `legacy_class_415_one_sided_distance_extrude_prefix` record.
@@ -5955,12 +5963,9 @@ pub(crate) mod legacy_class_415_one_sided_distance_extrude_prefix {
     /// Stated value of `first_side_extent` (`u32`). Spec §3.1.
     pub(crate) const FIRST_SIDE_EXTENT_VALUE: u32 = 0x0000_0001;
     /// Offset of `second_side_extent` (`u32`, little-endian). Spec §3.1.
-    #[cfg(test)]
     pub(crate) const SECOND_SIDE_EXTENT: usize = 264;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 268;
-    /// Stated value of `reference_count` (`u32`). Spec §3.1.
-    pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0007;
 }
 
 /// Byte offsets for the `shifted_extrude_offset_profile_extent_lane` record.

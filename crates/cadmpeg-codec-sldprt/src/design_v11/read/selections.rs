@@ -2,8 +2,10 @@
 //! The edges and faces a record stores.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use super::Read;
+use crate::carchive::declaration::schema_one_declarations;
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, ContainerScan};
 use crate::loss::SldprtLossCode;
@@ -15,10 +17,10 @@ use crate::resolved_features::component_paths::{
     compact_edge_path_value, compact_edge_selection_set_value, component_path_terminal_feature,
 };
 use crate::resolved_features::hops::selection_hops_with;
-use crate::resolved_features::names::payload_classes;
 use crate::resolved_features::projections::{
     chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
+use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
 use cadmpeg_core::decode::u64_from_index;
@@ -72,8 +74,8 @@ impl Hops {
                         is_configuration(name) && configuration_index(name) == slot
                     })
                 })
-                .flat_map(|section| payload_classes(section.payload()))
-                .map(|(_, name)| name);
+                .flat_map(|section| schema_one_declarations(section.payload()))
+                .map(|declaration| declaration.name);
             let faces = persistent
                 .faces
                 .iter()
@@ -246,9 +248,9 @@ impl Read<'_> {
 
     /// The wall type that the object of the thin feature `record` states.
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
-        let (lane, start, end) = self.object_span(record)?;
+        let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
-        exact.thin_wall(&lane.id, &(start..end))
+        exact.thin_wall(&lane.id, &span)
     }
 
     /// The chamfer `record` that the archive walk read.
@@ -268,9 +270,8 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> &[crate::carchive::references::ReferenceList] {
         let exact = self.objects.witnessed.exact_profiles;
-        self.object_span(record).map_or(&[], |(lane, start, end)| {
-            exact.reference_lists(&lane.id, &(start..end))
-        })
+        self.object_span(record)
+            .map_or(&[], |(lane, span)| exact.reference_lists(&lane.id, &span))
     }
 
     /// The bodies that the object of `record` selects, each by the
@@ -279,9 +280,9 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<Vec<&Vec<u32>>> {
-        let (lane, start, end) = self.object_span(record)?;
+        let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
-        exact.bodies(&lane.id, &(start..end))
+        exact.bodies(&lane.id, &span)
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object
@@ -290,9 +291,9 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<Vec<u32>> {
-        let (lane, start, end) = self.object_span(record)?;
+        let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
-        exact.sole_face(&lane.id, &(start..end))
+        exact.sole_face(&lane.id, &span)
     }
 
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
@@ -484,7 +485,7 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.object_span(position)?;
+        let (lane, span) = self.object_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
         // A stop inside this object has not finished its face references.
         // The walked face below still supplies the start when its hop list
@@ -492,11 +493,13 @@ impl Read<'_> {
         // plane-face marker.
         let stopped_inside = exact
             .walk_stop(&lane.id)
-            .is_some_and(|stop| (start..end).contains(&stop.at));
+            .is_some_and(|stop| span.contains(&stop.at));
 
-        if let Some(plane) =
-            crate::resolved_features::holes::pointed_plane(exact.planes(&lane.id), start, end)
-        {
+        if let Some(plane) = crate::resolved_features::holes::pointed_plane(
+            exact.planes(&lane.id),
+            span.start,
+            span.end,
+        ) {
             let face_refs = exact.face_refs(&lane.id);
             let mut refs = exact
                 .plane_face_refs(&lane.id, plane.start)
@@ -534,7 +537,7 @@ impl Read<'_> {
         let walked_in_range = exact
             .face_refs(&lane.id)
             .iter()
-            .filter(|fr| fr.start >= start && fr.end <= end)
+            .filter(|fr| fr.start >= span.start && fr.end <= span.end)
             .collect::<Vec<_>>();
         if !walked_in_range.is_empty() {
             if let Some(HoleStartCandidate::Face { hops, owner, .. }) =
@@ -547,7 +550,7 @@ impl Read<'_> {
                 });
             }
         }
-        self.plane_face_marker_start(position, lane, start, end)
+        self.plane_face_marker_start(position, lane, span)
     }
 
     /// The plane-face marker, or the datum plane, after a walked face of the
@@ -556,34 +559,22 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.object_span(position)?;
-        self.plane_face_marker_start(position, lane, start, end)
+        let (lane, span) = self.object_span(position)?;
+        self.plane_face_marker_start(position, lane, span)
     }
 
-    fn object_span(
-        &self,
-        position: &records::Feature,
-    ) -> Option<(&FeatureInputLane, usize, usize)> {
-        let lane = self.lane(|lane| {
-            crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names)
-                .of(position)
-                .is_some()
-        })?;
-        let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
-        let name = names.of(position)?;
-        let start = usize::try_from(name.offset).ok()?;
-        let starts =
-            crate::resolved_features::scalars::FeatureObjectStarts::new(self.histories, &names);
-        let end = starts.end(name.offset, lane.native_payload.len());
-        Some((lane, start, end))
+    /// The bytes of the object of `record`, and the lane that holds them.
+    fn object_span(&self, record: &records::Feature) -> Option<(&FeatureInputLane, Range<usize>)> {
+        let lane = self.lane(|lane| FeatureObjectNames::new(&lane.names).of(record).is_some())?;
+        let span = FeatureObjects::new(self.histories, lane).span(record)?;
+        Some((lane, span))
     }
 
     fn plane_face_marker_start(
         &self,
         position: &records::Feature,
         lane: &FeatureInputLane,
-        start: usize,
-        end: usize,
+        span: Range<usize>,
     ) -> Option<HoleStartCandidate> {
         let is_3d_sketch = position.input_class.as_deref() == Some("mo3DProfileFeature_c")
             || position.xml_tag == "3DSketch";
@@ -591,7 +582,8 @@ impl Read<'_> {
             return None;
         }
         let exact = self.objects.witnessed.exact_profiles;
-        let markers = post_stop_plane_face_markers(lane, start, end, exact.known_tags(&lane.id));
+        let known = exact.known_tags(&lane.id);
+        let markers = post_stop_plane_face_markers(lane, span.start, span.end, known);
         if !markers.is_empty() {
             let [marker] = markers.as_slice() else {
                 return None;
@@ -619,7 +611,7 @@ impl Read<'_> {
             crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex::new(
                 &lane.native_payload,
             )
-            .profile_declared_source([start, start, end], plane_frames)
+            .profile_declared_source([span.start, span.start, span.end], plane_frames)
             .and_then(|source| source.feature(plane_frames))
             .and_then(|feature| self.record_of_source(feature))?;
         is_datum_plane_record(datum).then(|| HoleStartCandidate::Datum(datum.id.clone()))
@@ -676,8 +668,7 @@ fn collect_lane_sketch_plane_markers(
     histories: &[records::FeatureHistory],
     known: Option<&HashMap<u16, String>>,
 ) -> Vec<u64> {
-    let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
-    let starts = crate::resolved_features::scalars::FeatureObjectStarts::new(histories, &names);
+    let objects = FeatureObjects::new(histories, lane);
     let mut markers = Vec::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
         if feature.xml_tag != "Sketch" {
@@ -690,14 +681,10 @@ fn collect_lane_sketch_plane_markers(
         {
             continue;
         }
-        let Some(name) = names.of(feature) else {
+        let Some(span) = objects.span(feature) else {
             continue;
         };
-        let Ok(start) = usize::try_from(name.offset) else {
-            continue;
-        };
-        let end = starts.end(name.offset, lane.native_payload.len());
-        for marker in post_stop_plane_face_markers(lane, start, end, known) {
+        for marker in post_stop_plane_face_markers(lane, span.start, span.end, known) {
             if let Ok(offset) = u64::try_from(marker) {
                 markers.push(offset);
             }

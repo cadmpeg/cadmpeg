@@ -20,6 +20,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
     Shell, Vertex,
@@ -1069,7 +1070,7 @@ impl<'a> ModelTables<'a> {
     }
 
     pub(super) fn shell_is_closed(&self, shell: &Shell) -> bool {
-        let mut uses: FastMap<&str, [usize; 2]> = FastMap::default();
+        let mut uses = EdgeBalance::default();
         let Some(shell_faces) = self.children.complete_shell_faces(&shell.id) else {
             return false;
         };
@@ -1102,19 +1103,18 @@ impl<'a> ModelTables<'a> {
                                     )
                                 }));
                     if !degenerate {
-                        let count = uses.entry(edge.id.as_str()).or_default();
-                        count[usize::from(coedge.sense == Sense::Reversed)] += 1;
+                        uses.add(&edge.id, coedge.sense);
                     }
                 }
             }
         }
-        (!uses.is_empty()
-            || (shell_faces.len() == 1
+        uses.closes().unwrap_or_else(|| {
+            shell_faces.len() == 1
                 && self
                     .implicit_outer_bounds
                     .get(shell_faces[0].id.as_str())
-                    .is_some_and(|bound| matches!(bound, OuterBound::Closed(_)))))
-            && uses.values().all(|[forward, reversed]| forward == reversed)
+                    .is_some_and(|bound| matches!(bound, OuterBound::Closed(_)))
+        })
     }
 }
 
