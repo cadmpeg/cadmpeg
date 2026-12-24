@@ -723,6 +723,7 @@ fn bind_one_extrude_profile_selection_indexed(
         properties,
     } = extrusion;
     let assumptions = resolution.profile_work.assumptions();
+    let coincident = resolution.profile_work.coincident_selections();
     let scope = *scope;
     let travel = &*travel;
     let cut = travel.operation == DesignExtrudeOperation::Cut;
@@ -1869,6 +1870,11 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         resolution.profile_work.finish_selection();
         *inferred |= resolution.profile_work.assumptions() != assumptions;
+        losses.extend(
+            resolution
+                .profile_work
+                .coincident_losses(coincident, feature_id),
+        );
     }
     Ok(())
 }
@@ -7111,6 +7117,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     {
                         Some(selected) => Some(selected),
                         None => {
+                            let coincident = profile_work.coincident_selections();
                             let (resolved, assumed) = profile_work.assuming(|| {
                                 let selected = region_members::resolve(
                                     stream,
@@ -7142,6 +7149,15 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                             });
                             let (selected, bridge) = resolved?;
                             losses.extend(bridge);
+                            if let Some(revolution) = revolutions
+                                .iter()
+                                .find(|revolution| revolution.group == group.id)
+                            {
+                                losses.extend(profile_work.coincident_losses(
+                                    coincident,
+                                    &crate::record_ids::neutral_feature_id(revolution.scope),
+                                ));
+                            }
                             if assumed {
                                 inferred.insert(group.id.clone());
                             }
@@ -7327,6 +7343,20 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         resolution.linear_tolerance,
                     )
                     .map(ProfileRef::Planar);
+                }
+                let coincident = profile_work.coincident_selections();
+                profile_work.finish_selection();
+                if let Some(scope) = scopes.iter().find(|scope| {
+                    scope.record_index == group.scope_record_index
+                        && native_stream(&scope.id) == Some(stream)
+                }) {
+                    let feature = crate::record_ids::neutral_feature_id(scope);
+                    for loss in profile_work.coincident_losses(coincident, &feature) {
+                        // Several sections of one Loft give one loss.
+                        if !losses.contains(&loss) {
+                            losses.push(loss);
+                        }
+                    }
                 }
                 match selected {
                     Some(selected) => {
