@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::BodyId;
@@ -94,7 +93,7 @@ impl StatedOutputs {
         scope: &Scope,
         unbound: &BTreeMap<FeatureId, Unbound>,
         inferred: &BTreeSet<FeatureId>,
-    ) -> Result<Self, CodecError> {
+    ) -> Self {
         let mut stated = BTreeMap::new();
         let mut states = None;
         // Each stored state is based on the state after it, so the walk from
@@ -116,7 +115,7 @@ impl StatedOutputs {
             };
             stated.insert(feature.clone(), held);
         }
-        Ok(Self(stated))
+        Self(stated)
     }
 
     pub(crate) fn extend(&mut self, other: Self) {
@@ -149,7 +148,9 @@ impl StatedOutputs {
                 let Some(slots) = slots.and_then(|slots| slots.parse::<usize>().ok()) else {
                     return true;
                 };
-                let remaining = slots.saturating_sub(*held);
+                let Some(remaining) = slots.checked_sub(*held) else {
+                    return true;
+                };
                 *message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
                 remaining > 0
             }

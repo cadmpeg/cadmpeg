@@ -44,8 +44,7 @@ fn noted(
         scope,
         &[(id("base"), unbound)].into(),
         &inferred.iter().map(|key| id(key)).collect(),
-    )
-    .unwrap();
+    );
     let mut losses = losses.to_vec();
     stated.note(&mut losses);
     losses
@@ -195,7 +194,7 @@ fn the_body_map_pairs_give_each_body_of_a_base_feature() {
     };
     assert_eq!(found, bodies(&["a", "b"]));
     assert!(read(paste.clone(), &pairs, &["a", "b"]).is_none());
-    assert!(read(paste.clone(), &pairs[..1], &["a"]).is_none());
+    assert!(read(paste.clone(), &pairs[..1], &[]).is_none());
     paste.history_inferred = true;
     assert!(read(paste, &pairs, &["a"]).is_none());
 }

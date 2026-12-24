@@ -436,7 +436,7 @@ pub(crate) fn commit_projection(
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
             let restated = consumed::restate(ctx, ir, scope, &pairs, losses)?;
-            let stated_outputs = StatedOutputs::read(ctx, ir, scope, &unbound, &inferred)?;
+            let stated_outputs = StatedOutputs::read(ctx, ir, scope, &unbound, &inferred);
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
             Ok(Projection {

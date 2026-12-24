@@ -306,61 +306,7 @@ fn project_blob(
     smbh: &[u8],
     body_states: &[i64],
 ) -> Vec<LossNote> {
-    project_scopes(design, tails, smbh, body_states, Vec::new()).0
-}
-
-/// [`project_blob`] of a document with the parameter scopes `scopes`, with the
-/// features whose bodies its states give.
-fn project_scopes(
-    design: &mut Design,
-    tails: &Tails<'_>,
-    smbh: &[u8],
-    body_states: &[i64],
-    scopes: Vec<crate::records::feature::scope::DesignParameterScope>,
-) -> (Vec<LossNote>, super::StatedOutputs) {
-    let bytes = f3d_with_smbh(smbh);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("the archive opens");
-    let scan = crate::container::scan(&ctx, root).expect("the archive scans");
-    let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
-    let scope_histories = std::collections::HashMap::new();
-    let history_owners = std::collections::HashMap::new();
-    let walk = super::super::Walk {
-        histories: crate::design_v11::states::HistorySource::Member(&scan),
-        scope_histories: &scope_histories,
-        history_owners: &history_owners,
-        fidelity: &fidelity,
-    };
-    let body_states = super::histories(walk.histories)
-        .expect("the archive reads")
-        .unwrap_or_default()
-        .iter()
-        .flat_map(|history| {
-            body_states
-                .iter()
-                .filter_map(move |state| history.states.get(state).cloned())
-        })
-        .collect();
-    let records = super::super::records::Records {
-        body_states,
-        design_parameter_scopes: scopes,
-        ..Default::default()
-    };
-    let mut losses = Vec::new();
-    let projection = project(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut design.ir,
-        (&records, &walk),
-        &design.scope,
-        tails,
-        &mut losses,
-    )
-    .expect("the states project");
-    assert!(projection.carried.is_empty());
-    (losses, projection.stated_outputs)
+    starts::project_scopes(design, tails, smbh, body_states, Vec::new()).0
 }
 
 /// The tails of the items `records` that store no state id.
