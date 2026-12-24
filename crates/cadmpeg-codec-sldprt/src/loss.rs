@@ -122,6 +122,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftImplicitNominalUnresolved,
     /// A SWIFT geometric tolerance has no magnitude of at least 0.
     PmiSwiftToleranceMagnitudeUnread,
+    /// A SWIFT geometric tolerance names a datum that does not transfer.
+    PmiSwiftDatumSystemUnresolved,
     /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
     /// Counted spherical-diameter text selects a second sphere by equal radius.
@@ -1201,6 +1203,7 @@ impl SldprtLossCode {
             Self::PmiSwiftFeatureWalkCapped => "pmi.swift-feature-walk-capped",
             Self::PmiSwiftImplicitNominalUnresolved => "pmi.swift-implicit-nominal-unresolved",
             Self::PmiSwiftToleranceMagnitudeUnread => "pmi.swift-tolerance-magnitude-unread",
+            Self::PmiSwiftDatumSystemUnresolved => "pmi.swift-datum-system-unresolved",
             Self::PmiSwiftPositionTargetUnresolved => "pmi.swift-position-target-unresolved",
             Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed => {
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed"
@@ -1684,6 +1687,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFeatureWalkCapped
             | Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -2248,6 +2252,7 @@ impl SldprtLossCode {
             Self::MaterialMetadataNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -2585,6 +2590,7 @@ mod tests {
                 "pmi.swift-feature-walk-capped",
                 "pmi.swift-implicit-nominal-unresolved",
                 "pmi.swift-tolerance-magnitude-unread",
+                "pmi.swift-datum-system-unresolved",
                 "pmi.swift-position-target-unresolved",
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed",
                 "pmi.swift-spherical-diameter-target-unresolved",

@@ -566,6 +566,23 @@ pub(crate) fn annotations(
             .and_then(|version| version.trim().parse::<u32>().ok()),
         losses,
     )?;
+    let without_datums = projected
+        .iter()
+        .filter(|annotation| {
+            annotation.unstated.is_some()
+                && matches!(
+                    annotation.definition,
+                    PmiDefinition::GeometricTolerance { .. }
+                )
+        })
+        .count();
+    if without_datums > 0 {
+        losses.push(
+            crate::loss::SldprtLossCode::PmiSwiftDatumSystemUnresolved.note(format!(
+                "{without_datums} SWIFT geometric tolerance(s) name a datum that does not transfer; they were transferred without a datum system."
+            )),
+        );
+    }
     if presentation.is_unframed() {
         losses.push(crate::loss::SldprtLossCode::PmiSwiftPresentationUnframed.note(
             "SWIFT geometric-tolerance displays are declared but their display list is not framed",
@@ -1117,20 +1134,6 @@ fn project_with_feature_index_and_displays(
         });
     }
     let mut datum_ids = BTreeMap::new();
-    for (reference, entity) in root
-        .annotations
-        .references
-        .iter()
-        .zip(&root.annotations.entities)
-    {
-        if short_class(&entity.class) != "GdtDatum" || suppressed(entity) {
-            continue;
-        }
-        let Some(id) = pmi_id(&reference.id) else {
-            continue;
-        };
-        datum_ids.insert(reference.id.as_str(), id);
-    }
     let mut projected = Vec::new();
     let mut unsupported = BTreeMap::new();
     let mut unresolved_implicit_nominals = 0usize;
@@ -1152,6 +1155,7 @@ fn project_with_feature_index_and_displays(
         } else if let Some(annotation) =
             project_datum(ctx, reference, entity, feature_index, topology)?
         {
+            datum_ids.insert(reference.id.as_str(), annotation.id.clone());
             projected.push(annotation);
             AnnotationDisposition::Projected
         } else {
@@ -1191,33 +1195,27 @@ fn project_with_feature_index_and_displays(
                 continue;
             };
             unresolved_position_target = unresolved;
-            let datum_system = if tolerance.references.is_empty() {
-                None
-            } else {
-                match datum_systems.entry(datum_system_key(&tolerance.references)) {
+            let unstated = tolerance
+                .references
+                .is_none()
+                .then_some(cadmpeg_ir::topology::Unstated::Members);
+            let datum_system = match tolerance.references.filter(|datums| !datums.is_empty()) {
+                None => None,
+                Some(references) => match datum_systems.entry(datum_system_key(&references)) {
                     Entry::Occupied(existing) => Some(existing.get().clone()),
                     Entry::Vacant(entry) => {
                         let system_id = format!("{}:datum-system", id.as_str());
                         let system_id = PmiId::mint(system_id)
                             .map_err(|_| CodecError::malformed("invalid SWIFT datum-system ID"))?;
                         entry.insert(system_id.clone());
-                        let datum_system = system_id.clone();
-                        projected.push(PmiAnnotation {
-                            unstated: None,
-                            id: system_id,
-                            name: None,
-                            visible: None,
-                            targets: Vec::new(),
-                            definition: PmiDefinition::DatumSystem {
-                                references: tolerance.references,
-                            },
-                            native_ref: None,
-                            native_options: NativeOptions::new(),
-                            source_settings: NativeOptions::new(),
-                        });
-                        Some(datum_system)
+                        projected.push(PmiAnnotation::new(
+                            system_id.clone(),
+                            Vec::new(),
+                            PmiDefinition::DatumSystem { references },
+                        ));
+                        Some(system_id)
                     }
-                }
+                },
             };
             let mut native_options = NativeOptions::new();
             let (defined_unit, defined_area_unit, defined_area_second_unit) =
@@ -1226,7 +1224,7 @@ fn project_with_feature_index_and_displays(
             let modifiers =
                 tolerance_modifiers(entity, maximum_upper.is_some(), &mut native_options);
             projected.push(PmiAnnotation {
-                unstated: None,
+                unstated,
                 id,
                 name: object_name(entity),
                 visible: None,
@@ -1401,7 +1399,8 @@ fn project_datum(
 struct ProjectedTolerance {
     kind: GeometricToleranceKind,
     magnitude: Option<cadmpeg_ir::pmi::PmiMagnitude>,
-    references: Vec<DatumReference>,
+    /// `None` where a datum that the tolerance names does not transfer.
+    references: Option<Vec<DatumReference>>,
 }
 
 /// The tolerance zones a tolerance record states: a `GdtPosition` whose
@@ -1428,13 +1427,10 @@ fn project_tolerance(
         .get("Tolerance")
         .copied()
         .and_then(length_magnitude);
-    let Some(references) = datum_references(entity, datum_ids)? else {
-        return Ok(None);
-    };
     Ok(Some(ProjectedTolerance {
         kind,
         magnitude,
-        references,
+        references: datum_references(entity, datum_ids)?,
     }))
 }
 
@@ -3212,8 +3208,9 @@ const PRIMARY_DATUM_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN;
 const SECONDARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(2);
 const TERTIARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(3);
 
-/// The datum references of `entity`, or `None` where a member of a common datum
-/// is not read.
+/// The datum references of `entity`, or `None` where one of the datums that it
+/// names is not in `datum_ids`, the datums of the part that transfer, or where
+/// two collections have one precedence.
 fn datum_references(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
@@ -3227,30 +3224,24 @@ fn datum_references(
         let precedence = precedence.ok_or_else(|| {
             CodecError::InvalidInput("SWIFT datum precedence must be nonzero".into())
         })?;
-        let Some(collection) = unique_related(entity, name) else {
+        let mut collections = entity.related.iter().filter(|object| object.name == name);
+        let Some(collection) = collections.next() else {
             continue;
         };
-        let applied_count = collection
-            .entity
-            .related
-            .iter()
-            .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
-            .count();
+        if collections.next().is_some() {
+            return Ok(None);
+        }
         for datum in collection
             .entity
             .related
             .iter()
             .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
         {
-            let id = match datum.entity.annotations.references.as_slice() {
-                [reference] => datum_ids.get(reference.id.as_str()),
-                _ => None,
+            let [reference] = datum.entity.annotations.references.as_slice() else {
+                return Ok(None);
             };
-            let Some(id) = id else {
-                if applied_count > 1 {
-                    return Ok(None);
-                }
-                continue;
+            let Some(id) = datum_ids.get(reference.id.as_str()) else {
+                return Ok(None);
             };
             result.push(DatumReference {
                 datum: id.clone(),

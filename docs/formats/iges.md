@@ -952,6 +952,13 @@ connect points, and array instances. Each finding of such a pass is an
 `iges/presentation.display-data-not-projected` note. These codes have no strict
 floor, so a full strict decode admits the finding.
 
+The decoder makes no body from a constructed solid: a primitive (Types 150, 152,
+154, 156, 158, 160, and 168), a swept solid (Types 162 and 164), a Boolean tree
+(Type 180), or a selected component (Type 182). A valid constructed solid stays a
+native record and charges `iges/csg.solid-unsynthesized`, which has no strict
+floor. A solid that a valid Boolean tree or selected component names as its
+operand charges no loss of its own, because the loss of the result states it.
+
 An entity that the projection drops only because an entity it points to has
 no projected record charges no give-up of its own. Examples are an
 offset curve or surface whose base is gone, a ruled or revolved surface whose

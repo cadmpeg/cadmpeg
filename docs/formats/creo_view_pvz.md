@@ -214,6 +214,8 @@ A property is a descriptor-`0x02` element whose payload is two atoms: the proper
 
 Each property set applies to one definition. A cursor starts at definition index −1. A descriptor-`0x80` set advances the cursor by 1. A descriptor-`0x92` set with type `0x01` has a ULEB128 payload `step` and advances the cursor by `step`. The set applies to the definition at the cursor after the advance. The cursor stays less than the number of definitions. A definition without a set in a stream has no properties in that stream.
 
+The decoder states the `Title` property of the general stream as the title of the definition. Every other property is a source attribute of the definition with the stored text. A property of a named stream is named `<stream>/<name>`. Each different value under one name is one attribute.
+
 ### 3.14 XML encoding
 
 A PVS file that begins with `<PV_FILE` is an XML document with root element `PV_FILE`, attribute `type="PVS"`, and a `version` attribute that holds the same four digits as the binary signature. It carries the same model in element form:

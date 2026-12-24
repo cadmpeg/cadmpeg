@@ -1690,8 +1690,13 @@ and annotation rosters reference these part-owned identities. A
 `SubAnnotationN` related objects. Each applied datum references one part-owned
 `GdtDatum` annotation. The relation names `PrimaryDatums`, `SecondaryDatums`,
 and `TertiaryDatums` set datum precedence 1, 2, and 3. The applied datums of one
-collection are one common datum. CADIR decision: a tolerance does not transfer
-where a member of a common datum references no datum of the part.
+collection are one common datum. The datum references of a tolerance do not
+read when an applied datum references no datum of the part, when it references a
+datum that does not transfer because it is suppressed or names no feature, or
+when two collections have one relation name. Such a tolerance takes the datum
+system of its drawn row when each compartment of the row names a datum that
+transfers. Otherwise it has no datum system and states `unstated: members`, and
+the decoder charges `pmi.swift-datum-system-unresolved`.
 
 A `GdtPattern` owns its ordered members through the `SubFeatures`
 `GdtAppliedFeatureCollection`. Each `SubFeatureN` related object is one
@@ -1945,7 +1950,8 @@ The strings after a row's tolerance literal and before the next row or the
 four-string block are its compartments. A compartment string that equals the
 `DatumIdentifier` of a semantic `GdtDatum` names a datum reference; datum
 references take precedence in row order, and a `<MOD-` token after one
-modifies it.
+modifies it. A row that names a datum that does not transfer leaves its
+tolerance without a datum system and marked, in the same way.
 
 A geometric-tolerance display without a feature path attaches to faces through
 `moFaceRef_c` objects (§2.3). A first hop of class `moSimpleSurfIdRep_c`,

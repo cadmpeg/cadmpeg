@@ -1517,6 +1517,62 @@ fn simple_datum_referenced_tolerance_links_its_datum_system() {
     ));
 }
 
+#[test]
+fn a_tolerance_with_an_unread_datum_has_no_datum_system_and_is_marked() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+    use cadmpeg_ir::topology::Unstated;
+
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=SHAPE_ASPECT('face','',#5,.T.);
+#7=DATUM('',$,#5,.F.,'A');
+#8=DATUM_SYSTEM('system','',#5,.F.,(#20,#21));
+#9=DATUM_SYSTEM('read','',#5,.F.,(#20));
+#11=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(1.5),#1) REPRESENTATION_ITEM(''));
+#12=PERPENDICULARITY_TOLERANCE('unread datum','',#11,#6,(#8));
+#13=PERPENDICULARITY_TOLERANCE('read datum','',#11,#6,(#9));
+#14=POSITION_TOLERANCE('no datum','',#11,#6);
+#20=DATUM_REFERENCE_COMPARTMENT('',$,#5,.F.,#7,$);
+#21=DATUM_REFERENCE_COMPARTMENT('',$,#5,.F.,#6,$);
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let pmi = &result.ir().model.pmi;
+    assert!(!pmi
+        .iter()
+        .any(|annotation| annotation.id.as_str() == "step:presentation:pmi#8"));
+    let marks: Vec<_> = pmi
+        .iter()
+        .filter_map(|annotation| match &annotation.definition {
+            PmiDefinition::GeometricTolerance { datum_system, .. } => Some((
+                annotation.name.as_deref(),
+                datum_system.is_some(),
+                annotation.unstated,
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (Some("unread datum"), false, Some(Unstated::Members)),
+            (Some("read datum"), true, None),
+            (Some("no datum"), false, None),
+        ]
+    );
+    let messages: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::StepLossCode::PmiDatumSystemUnresolved.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    let [message] = messages.as_slice() else {
+        panic!("one tolerance has no datum system: {messages:?}");
+    };
+    assert!(message.contains("#12"), "{message}");
+}
+
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::pmi_limits::LIMIT_DIMENSION;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
