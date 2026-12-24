@@ -585,7 +585,7 @@ Built through the Fusion API in Fusion `2706.1.17`.
 
 | File | Pipe | Volume (mm³) |
 | --- | --- | ---: |
-| `pipe_cut.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, cut | block `11717.2567` |
+| `pipe_intersect.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, intersect | block `282.7433` |
 
 ### Cylinder primitives
 
