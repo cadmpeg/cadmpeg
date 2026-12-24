@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use cadmpeg_registry::{ForcedInput, InputCatalog};
 
 use super::document::CadirDocument;
+use super::field_path::{keys_at, FieldPath, PathCheck, ValueKey};
 use super::item::emit_values;
 use super::load::QueryDecodeArgs;
 use super::output::OutputArgs;
@@ -42,12 +43,15 @@ pub(crate) struct JoinArgs {
     left_arena: String,
     /// Right arena. Same spelling as the left arena.
     right_arena: String,
-    /// Dotted path in each left record. Required; there is no default.
+    /// Dotted path in each left record. Required; there is no default. Equal
+    /// numbers match in any written form, and a text matches no number. A
+    /// path that reaches no value in any record is refused.
     #[arg(long, required = true, value_name = "PATH")]
-    left_key: String,
-    /// Dotted path in each right record. Required; there is no default.
+    left_key: FieldPath,
+    /// Dotted path in each right record, as `--left-key`. Required; there is
+    /// no default.
     #[arg(long, required = true, value_name = "PATH")]
-    right_key: String,
+    right_key: FieldPath,
     /// `matched` (default) is an inner join. `unmatched` is a left
     /// anti-join. `all` keeps every left record with matching rights as an
     /// array.
@@ -129,6 +133,16 @@ fn project(
     };
     let left_dotted = left_arena.target.dotted();
     let right_dotted = right_arena.target.dotted();
+    for (records, key, arena) in [
+        (&left_arena.records, &args.left_key, &left_dotted),
+        (&right_arena.records, &args.right_key, &right_dotted),
+    ] {
+        let mut path = PathCheck::new([key.as_str()]);
+        for record in records {
+            path.observe(record);
+        }
+        path.finish(arena)?;
+    }
     let files = args.right_file.as_ref().map(|right_path| {
         (
             args.file.display().to_string(),
@@ -139,8 +153,8 @@ fn project(
     let spec = JoinSpec {
         left: &left_arena.records,
         right: &right_arena.records,
-        left_key: &args.left_key,
-        right_key: &args.right_key,
+        left_key: args.left_key.as_str(),
+        right_key: args.right_key.as_str(),
         left_arena: &left_dotted,
         right_arena: &right_dotted,
         mode: args.mode,
@@ -158,16 +172,16 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
         return Vec::new();
     }
 
-    let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut index: BTreeMap<ValueKey, Vec<usize>> = BTreeMap::new();
     for (ri, rec) in spec.right.iter().enumerate() {
-        for key in key_values(rec, spec.right_key) {
+        for key in keys_at(rec, spec.right_key) {
             index.entry(key).or_default().push(ri);
         }
     }
 
     let mut rows = Vec::new();
     for left in spec.left {
-        let keys = key_values(left, spec.left_key);
+        let keys = keys_at(left, spec.left_key);
         match spec.mode {
             JoinMode::Unmatched => {
                 if !keys.iter().any(|key| index.contains_key(key)) {
@@ -214,7 +228,7 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
 }
 
 /// One output row. `key` is the key that a matched pair shares.
-fn row(spec: &JoinSpec<'_>, left: &Value, key: Option<&str>, right: Value) -> Value {
+fn row(spec: &JoinSpec<'_>, left: &Value, key: Option<&ValueKey>, right: Value) -> Value {
     #[cfg(test)]
     ROWS_BUILT.with(|count| count.set(count.get() + 1));
     let mut map = Map::new();
@@ -227,7 +241,7 @@ fn row(spec: &JoinSpec<'_>, left: &Value, key: Option<&str>, right: Value) -> Va
         Value::String(spec.right_arena.to_owned()),
     );
     if let Some(key) = key {
-        map.insert("key".to_owned(), Value::String(key.to_owned()));
+        map.insert("key".to_owned(), Value::String(key.text()));
     }
     map.insert("left".to_owned(), left.clone());
     map.insert("right".to_owned(), right);
@@ -242,49 +256,6 @@ fn attach_files(map: &mut Map<String, Value>, spec: &JoinSpec<'_>) {
             "right_file".to_owned(),
             Value::String(right_file.to_owned()),
         );
-    }
-}
-
-/// Canonical compare strings for a key path. Missing, null, and object
-/// values contribute nothing. An array fans out: string elements are keys,
-/// and objects continue the remaining path (`pcurves.pcurve`).
-fn key_values(record: &Value, path: &str) -> BTreeSet<String> {
-    let mut keys = BTreeSet::new();
-    collect_keys(record, path, &mut keys);
-    keys
-}
-
-fn collect_keys(value: &Value, path: &str, keys: &mut BTreeSet<String>) {
-    if let Value::Array(items) = value {
-        for item in items {
-            collect_keys(item, path, keys);
-        }
-        return;
-    }
-    if path.is_empty() {
-        if let Some(key) = canonical_key(value) {
-            keys.insert(key);
-        }
-        return;
-    }
-    let (head, rest) = match path.split_once('.') {
-        Some((head, rest)) => (head, rest),
-        None => (path, ""),
-    };
-    if let Value::Object(map) = value {
-        if let Some(child) = map.get(head) {
-            collect_keys(child, rest, keys);
-        }
-    }
-}
-
-fn canonical_key(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(true) => Some("true".to_owned()),
-        Value::Bool(false) => Some("false".to_owned()),
-        Value::Null | Value::Array(_) | Value::Object(_) => None,
     }
 }
 

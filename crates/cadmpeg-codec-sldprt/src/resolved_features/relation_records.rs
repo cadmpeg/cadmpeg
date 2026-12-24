@@ -1,11 +1,13 @@
 //! Relation instance records and scalar roles.
 
 use super::bindings::history_metadata_ids;
+use super::measure;
 use super::parameter_classes::{
     declaration_end, relation_kind, stated_parameters, token_relation_classes, Statement,
 };
+use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
-use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX, SKETCH_POINT_TOLERANCE};
+use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX};
 use crate::archive::compound_opening;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::feature_input_scalar_class_prefix as class_prefix;
@@ -19,6 +21,7 @@ use crate::records::{
 use crate::writer::native::streams::MILLIMETRES_PER_METRE;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{HashMap, HashSet};
 
@@ -1112,7 +1115,7 @@ impl<'l> LaneForms<'l, '_> {
             let within: &dyn Fn(f64, f64) -> bool = if gates.contains_key(&relation.id) {
                 &within_linear
             } else {
-                &same_relation_dimension
+                &same_dimension_length
             };
             bind_relation_geometry(relation, index, within);
         }
@@ -1703,53 +1706,6 @@ fn dynamic_solver_line<'a>(
     (first.coordinates_m?.get() != second.coordinates_m?.get()).then_some([first, second])
 }
 
-fn line_direction(line: [[f64; 2]; 2]) -> [f64; 2] {
-    [line[1][0] - line[0][0], line[1][1] - line[0][1]]
-}
-
-pub(super) fn line_line_distance(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Option<f64> {
-    let first_direction = line_direction(first);
-    let second_direction = line_direction(second);
-    let unit = |direction: [f64; 2]| {
-        let v = cadmpeg_ir::math::Vector3::new(direction[0], direction[1], 0.0);
-        (v.norm() > SKETCH_POINT_TOLERANCE)
-            .then(|| {
-                cadmpeg_ir::units::FiniteVector3::new(v)
-                    .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
-            })
-            .flatten()
-    };
-    let a = unit(first_direction)?;
-    let b = unit(second_direction)?;
-    if (a.x * b.y - a.y * b.x).abs() > SKETCH_POINT_TOLERANCE {
-        return None;
-    }
-    let distance = ((second[0][0] - first[0][0]) * a.y - (second[0][1] - first[0][1]) * a.x).abs();
-    distance.is_finite().then_some(distance)
-}
-
-pub(super) fn line_line_angle(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Option<f64> {
-    let first = line_direction(first);
-    let second = line_direction(second);
-    let first = cadmpeg_ir::math::Vector3::new(first[0], first[1], 0.0);
-    let second = cadmpeg_ir::math::Vector3::new(second[0], second[1], 0.0);
-    if first.norm() <= SKETCH_POINT_TOLERANCE || second.norm() <= SKETCH_POINT_TOLERANCE {
-        return None;
-    }
-    let first = cadmpeg_ir::units::FiniteVector3::new(first)?.unit_nonzero()?;
-    let second = cadmpeg_ir::units::FiniteVector3::new(second)?.unit_nonzero()?;
-    Some(first.cross(second).norm().atan2(first.dot(second)))
-}
-
-fn dynamic_line_line_angle(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Option<f64> {
-    let angle = line_line_angle(first, second)?;
-    Some(angle.min(std::f64::consts::PI - angle))
-}
-
-fn same_relation_dimension(left: f64, right: f64) -> bool {
-    (left - right).abs() <= SKETCH_POINT_TOLERANCE * left.abs().max(right.abs()).max(1.0)
-}
-
 fn clear_relation_operands(relation: &mut FeatureInputRelationInstance) {
     for operand in &mut relation.operands {
         operand.entity_ref = None;
@@ -1906,21 +1862,17 @@ fn bind_dynamic_point_line_relation(
         clear_relation_operands(relation);
         return;
     };
-    let direction = [second[0] - first[0], second[1] - first[1]];
-    let length = direction[0].hypot(direction[1]);
-    if length <= SKETCH_POINT_TOLERANCE {
+    let point = |[u, v]: [f64; 2]| Point2::new(u, v);
+    let Some(line) = measure::carrier(point(first.get()), point(second.get())) else {
         clear_relation_operands(relation);
         return;
-    }
+    };
     let mut matches = point_candidates
         .iter()
-        .filter_map(|point| {
-            let coordinates = point.coordinates_m?.get();
-            let measured = ((coordinates[0] - first[0]) * direction[1]
-                - (coordinates[1] - first[1]) * direction[0])
-                .abs()
-                / length;
-            same_relation_dimension(measured, target).then(|| point.id())
+        .filter_map(|candidate| {
+            let at = point(candidate.coordinates_m?.get());
+            let measured = line.distance(measure::planar(at));
+            same_dimension_length(measured, target).then(|| candidate.id())
         })
         .collect::<Vec<_>>();
     matches.sort_unstable_by(Ord::cmp);
@@ -1933,76 +1885,18 @@ fn bind_dynamic_point_line_relation(
     }
 }
 
+/// Drops each reference of a line operand that names no curve of the feature.
+/// The solver lines are pairs of points, so that no entity is the line that an
+/// index names.
 fn bind_dynamic_line_relation(
     relation: &mut FeatureInputRelationInstance,
     entities: &[&crate::records::SketchInputEntity],
-    target: f64,
-    angle: bool,
 ) {
-    let Ok([first_operand, second_operand]) =
-        <&mut [FeatureInputOperand; 2]>::try_from(relation.operands.as_mut_slice())
-    else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let first_valid =
-        dynamic_curve_reference_is_valid(entities, first_operand.entity_ref.as_deref());
-    let second_valid =
-        dynamic_curve_reference_is_valid(entities, second_operand.entity_ref.as_deref());
-    if !first_valid {
-        first_operand.entity_ref = None;
-    }
-    if !second_valid {
-        second_operand.entity_ref = None;
-    }
-    if first_valid || second_valid {
-        return;
-    }
-    let (first_index, second_index) = (first_operand.entity_index, second_operand.entity_index);
-    let Some(first_markers) = dynamic_solver_line(entities, first_index) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let Some(second_markers) = dynamic_solver_line(entities, second_index) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    if first_operand.entity_index == second_operand.entity_index {
-        clear_relation_operands(relation);
-        return;
-    }
-    let [Some(first_line_first), Some(first_line_second)] = first_markers.map(|marker| {
-        marker
-            .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-    }) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let [Some(second_line_first), Some(second_line_second)] = second_markers.map(|marker| {
-        marker
-            .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-    }) else {
-        clear_relation_operands(relation);
-        return;
-    };
-    let measured = if angle {
-        dynamic_line_line_angle(
-            [first_line_first, first_line_second],
-            [second_line_first, second_line_second],
-        )
-    } else {
-        line_line_distance(
-            [first_line_first, first_line_second],
-            [second_line_first, second_line_second],
-        )
-    };
-    if measured.is_some_and(|measured| same_relation_dimension(measured, target)) {
-        relation.operands[0].entity_ref = None;
-        relation.operands[1].entity_ref = None;
-    } else {
-        clear_relation_operands(relation);
+    let binary = relation.operands.len() == 2;
+    for operand in &mut relation.operands {
+        if !binary || !dynamic_curve_reference_is_valid(entities, operand.entity_ref.as_deref()) {
+            operand.entity_ref = None;
+        }
     }
 }
 
@@ -2048,11 +1942,8 @@ fn bind_relation_geometry(
         FeatureInputRelationFamily::PointLineDistance => {
             bind_dynamic_point_line_relation(relation, entities, target.get());
         }
-        FeatureInputRelationFamily::LineLineDistance => {
-            bind_dynamic_line_relation(relation, entities, target.get(), false);
-        }
-        FeatureInputRelationFamily::Angle => {
-            bind_dynamic_line_relation(relation, entities, target.get(), true);
+        FeatureInputRelationFamily::LineLineDistance | FeatureInputRelationFamily::Angle => {
+            bind_dynamic_line_relation(relation, entities);
         }
         _ => {}
     }
@@ -2140,18 +2031,6 @@ pub(super) fn legacy_scalar_layout(payload: &[u8], trailer_offset: usize) -> boo
 
 #[cfg(test)]
 mod binary_relation_operand_tests {
-    #[test]
-    fn large_perpendicular_lines_have_no_parallel_distance() {
-        assert_eq!(
-            super::line_line_distance([[0., 0.], [1e200, 0.]], [[0., 1.], [0., 1e200]]),
-            None
-        );
-        assert_eq!(
-            super::line_line_distance([[0., 0.], [1e200, 0.]], [[0., 1.], [1e200, 1.]]),
-            Some(1.)
-        );
-    }
-
     use super::{
         bind_dynamic_line_relation, bind_dynamic_point_line_relation, FeatureInputOperand,
         FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
@@ -2201,7 +2080,7 @@ mod binary_relation_operand_tests {
                 .all(|operand| operand.entity_ref.is_none()));
 
             let mut line = relation(operands);
-            bind_dynamic_line_relation(&mut line, &[], 1.0, false);
+            bind_dynamic_line_relation(&mut line, &[]);
             assert!(line
                 .operands
                 .iter()

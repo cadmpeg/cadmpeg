@@ -818,6 +818,77 @@ fn curved_pcurves_on_a_nurbs_surface_recover_within_the_edge_tolerance() {
 }
 
 #[test]
+fn isoparametric_lines_recover_exact_curves() {
+    use crate::geometry::analytic::{ConeSurface, TorusSurface};
+    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    let (origin, axis, reference) = frame();
+    let cone = ConeSurface::try_new(origin, axis, reference, 1.0, 0.5, 0.3).unwrap();
+    let torus = TorusSurface::try_new(origin, axis, reference, 3.0, 1.0).unwrap();
+    let quadratic = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 2.0, 2.0, 2.0], false);
+    let rows = [[0.0, 0.2, 0.0], [0.3, 1.0, 0.1], [0.0, 0.4, 0.0]]
+        .into_iter()
+        .zip([0.0, 1.0, 2.0])
+        .map(|(heights, x)| {
+            [0.0, 1.0, 2.0]
+                .into_iter()
+                .zip(heights)
+                .map(|(y, z)| Point3::new(x, y, z))
+                .collect()
+        })
+        .collect();
+    let weights = vec![vec![1.0, 0.8, 1.0], vec![0.8, 1.5, 0.8], vec![1.0; 3]];
+    let spline = NurbsSurface::from_lanes(
+        quadratic(),
+        quadratic(),
+        NurbsSurfaceLanes::new(rows, Some(weights)),
+        false,
+    )
+    .unwrap();
+    for surface in [
+        SolvedSurfaceGeometry::Cone(cone),
+        sphere(),
+        SolvedSurfaceGeometry::Torus(torus),
+        SolvedSurfaceGeometry::Nurbs(spline),
+    ] {
+        for direction in [Point2::new(1.0, 0.0), Point2::new(0.0, 1.0)] {
+            let line = PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.4, 0.3), direction).unwrap(),
+            );
+            for range in [[0.1, 1.2], [1.2, 0.1]] {
+                let edge_only = curved_edge(surface.clone(), line.clone(), range, 1.0e-9);
+                let recovered = recover(&edge_only);
+                assert!(recovered.sampled_fits.is_empty());
+                let edge = &recovered.document.geometry.edges[0];
+                let curves = &recovered.document.geometry.curves;
+                let curve = curves
+                    .iter()
+                    .find(|curve| Some(&curve.id) == edge.curve())
+                    .expect("exact carrier");
+                let [start, end] = edge.param_range().unwrap().get();
+                assert!(start < end);
+                for step in 0..=8 {
+                    let fraction = f64::from(step) / 8.0;
+                    let exact = decode::curve_point(
+                        EvaluationAdmission::Standard,
+                        &curve.geometry,
+                        start + fraction * (end - start),
+                    )
+                    .unwrap()
+                    .get();
+                    let parameter = range[0] + fraction * (range[1] - range[0]);
+                    let source = composed_point(&surface, &line, parameter);
+                    assert!(
+                        exact.distance(source) < 1.0e-12,
+                        "{surface:?} {direction:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_curved_pcurve_refuses_at_the_subdivision_cap() {
     let ir = curved_edge(sphere(), parameter_circle(), [0.0, 2.0], 1.0e-13);
     let recovered = recover(&ir);

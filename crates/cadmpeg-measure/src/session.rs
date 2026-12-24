@@ -170,9 +170,10 @@ pub fn findings(
 /// Both orientation findings ([`findings`]) and declared-measure findings
 /// ([`crate::declared_findings`]) in a single measurement pass over `ir`.
 ///
-/// Bodies referenced by `ir.model.declared_measures` are measured once with
-/// full body-row quantities and reused for orientation checks instead of
-/// running two separate passes.
+/// A body that `ir.model.declared_measures` references is measured once, for
+/// the comparison and for the orientation checks. The pass of the other bodies
+/// measures the edges and faces that its own pass did not finish, so that a
+/// declared measure never hides a check.
 pub fn check_findings(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -198,6 +199,7 @@ fn check_findings_inner<'ir>(
     index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
     options: MeasureOptions,
 ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    let resolved = crate::declared::resolve_declared(ir);
     let input = MeasureInput {
         ir,
         fidelity: None,
@@ -207,20 +209,6 @@ fn check_findings_inner<'ir>(
         Some(index) => MeasureSession::with_index(input, options, index),
         None => MeasureSession::new(input, options),
     };
-    if ir.model.declared_measures.is_empty() {
-        return measurer
-            .orientation_findings(ctx)
-            .map_err(CodecError::ResourceLimit);
-    }
-    let resolved = crate::declared::resolve_declared(ir);
-    if resolved.scope.is_empty() {
-        let mut all = measurer
-            .orientation_findings(ctx)
-            .map_err(CodecError::ResourceLimit)?;
-        let empty = std::collections::BTreeMap::new();
-        all.extend(crate::declared::findings_from_rows(ir, resolved, &empty));
-        return Ok(all);
-    }
     let (mut all, body_rows) = measurer
         .combined_findings_and_rows(ctx, &resolved.scope)
         .map_err(CodecError::ResourceLimit)?;

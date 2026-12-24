@@ -420,6 +420,9 @@ pub(crate) enum F3dLossCode {
     /// Joint features whose motion record stores another maximum of a rotation
     /// than the joint record. The feature states the range of the joint record.
     AssemblyJointLimitsAssumed,
+    /// Joint offsets stated for aligned frames, where neither the scope nor the
+    /// placed frames state the sense.
+    AssemblyJointOffsetAssumed,
     /// Joint features with a freedom that is driven to a stored value. The
     /// value is a native option and the expression stays in the native record.
     AssemblyJointDriveNative,
@@ -483,14 +486,17 @@ pub(crate) enum F3dLossCode {
     /// A complete Extrude profile boundary uses references to one earlier feature.
     FeatureFaceRecipePriorFeatureAssumed,
     FeatureFaceRecipeDesignReferenceStaleAssumed,
+    /// An `OffsetFaces` member selects the changed faces of its simple recipe,
+    /// where no single one of them carries every name of the recipe.
+    FeatureOffsetFacesCandidatesAssumed,
     /// A `SurfaceDeleteFace` member selects the face that the first prefix
     /// operand of its recipe names, because no complete boundary binds.
     FeatureSurfaceDeleteFaceFirstOperandAssumed,
     /// No complete transition interval shows that a `SurfaceDeleteFace`
     /// deletes the faces that its member selects.
     FeatureSurfaceDeleteFaceUnconfirmed,
-    /// A `DeleteFace` member selects the one of its candidate faces that the
-    /// operation deletes, and drops the candidates that it keeps.
+    /// A `DeleteFace` member selects the candidate faces that the operation
+    /// deletes, and drops the candidates that it keeps.
     FeatureDeleteFaceKeptCandidateDropped,
     /// No complete transition interval shows that a `DeleteFace` deletes the
     /// faces that its member selects.
@@ -506,6 +512,10 @@ pub(crate) enum F3dLossCode {
     /// An Extrude start or termination face recipe binds several faces, and
     /// the one face whose operands carry every persistent name is selected.
     FeatureExtrudeFaceRecipeEveryNameAssumed,
+    /// An Extrude start or termination face recipe binds the complete boundary
+    /// of one face and names another face as its own, and the bound face is
+    /// selected.
+    FeatureExtrudeFaceRecipeBoundFaceAssumed,
     /// A face recipe binds no complete boundary, or that of a face that its
     /// names or its operation contradict, and the face that carries the
     /// persistent names of its first prefix operand is selected.
@@ -555,6 +565,8 @@ pub(crate) enum F3dLossCode {
     OccurrenceAppearanceNative,
     /// Occurrence appearances reach body instances under an assumed reading.
     OccurrenceAppearanceAssumed,
+    /// The property block of an Extrude scope holds a display colour that the output does not state.
+    ExtrudeScopeColorOmitted,
     /// A visual token or preset that several decoded appearances have selects one of them by its letter case, or because all of them show the same.
     VisualTokenAssumed,
     /// A later body-override appearance naming a different appearance than the body's first override is not bound; the first override is assumed to bind.
@@ -678,7 +690,7 @@ pub(crate) enum F3dLossCode {
     /// inserts.
     FeatureBodyTailSlotAssumed,
     /// Slots of an operand that the input state omits are assumed to belong to
-    /// a body that an earlier item consumed, and the pick leaves them out.
+    /// a consumed body that it omits too, and the pick leaves them out.
     FeatureConsumedBodySlotAssumed,
     /// A stored Design identity selects a body in the input states when the
     /// historical slot is unavailable or its face clauses name another body.
@@ -789,7 +801,7 @@ pub(crate) enum F3dLossCode {
     AlignConstructionUnparsed,
     /// A decoded native feature envelope has no interpreted specialized payload.
     FeatureScopePayloadUninterpreted,
-    /// A Fillet set list contradicts the radius group that the indexed-owner path projects.
+    /// A Fillet set names other parameters than the order of the owners gives its edge group.
     FeatureFilletSetConflict,
     /// A Chamfer set list pairs groups and specifications against owner order.
     FeatureChamferSetConflict,
@@ -1140,6 +1152,9 @@ pub(crate) enum F3dLossCode {
     /// A control field of a side whose value the specification does not settle is
     /// assumed to keep the extent (DR-4208, DR-4683).
     FeatureExtrudeSideControlAssumed,
+    /// The prefix byte `1` before the operation of an Extrude is assumed to
+    /// keep the fields behind it (DR-4586).
+    FeatureExtrudePrefixByteAssumed,
     /// Bytes that spell a shape target and a through-all side are read as the
     /// through-all side (DR-4208A).
     FeatureExtrudeShapeTargetOrdinalAssumed,
@@ -1720,6 +1735,8 @@ pub(crate) enum F3dLossCode {
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// No ASM BREP stream was found or selected as the document geometry stream.
     MissingGeometryStream,
     /// An `XREF` path cycles through a member already on the resolution stack.
@@ -2056,6 +2073,7 @@ impl F3dLossCode {
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyJointLimitsAssumed => "assembly.joint-limits-assumed",
+            Self::AssemblyJointOffsetAssumed => "assembly.joint-offset-assumed",
             Self::AssemblyJointDriveNative => "assembly.joint-drive-native",
             Self::AssemblyJointMotionRecordAssumed => "assembly.joint-motion-record-assumed",
             Self::AssemblyJointMotionRecordUnbound => "assembly.joint-motion-record-unbound",
@@ -2086,6 +2104,7 @@ impl F3dLossCode {
             Self::FeatureFaceRecipeDesignReferenceStaleAssumed => {
                 "feature.face-recipe-design-reference-stale-assumed"
             }
+            Self::FeatureOffsetFacesCandidatesAssumed => "feature.offset-faces-candidates-assumed",
             Self::FeatureSurfaceDeleteFaceFirstOperandAssumed => {
                 "feature.surface-delete-face-first-operand-assumed"
             }
@@ -2106,6 +2125,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeFaceRecipeEveryNameAssumed => {
                 "feature.extrude-face-recipe-every-name-assumed"
+            }
+            Self::FeatureExtrudeFaceRecipeBoundFaceAssumed => {
+                "feature.extrude-face-recipe-bound-face-assumed"
             }
             Self::FeatureFaceRecipeOwnNameAssumed => "feature.face-recipe-own-name-assumed",
             Self::FeatureExtrudeTargetCandidateAssumed => {
@@ -2135,6 +2157,7 @@ impl F3dLossCode {
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
             Self::OccurrenceAppearanceNative => "appearance.occurrence-appearance-native",
             Self::OccurrenceAppearanceAssumed => "appearance.occurrence-appearance-assumed",
+            Self::ExtrudeScopeColorOmitted => "appearance.extrude-scope-color-omitted",
             Self::VisualTokenAssumed => "appearance.visual-token-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
@@ -2493,6 +2516,7 @@ impl F3dLossCode {
                 "feature.extrude-through-all-controls-assumed"
             }
             Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
+            Self::FeatureExtrudePrefixByteAssumed => "feature.extrude-prefix-byte-assumed",
             Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
                 "feature.extrude-shape-target-ordinal-assumed"
             }
@@ -2929,6 +2953,7 @@ impl F3dLossCode {
             Self::GeometryNotTransferred => "geometry.not-transferred",
             Self::TopologyNotTransferred => "topology.not-transferred",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::MissingGeometryStream => "container.missing-geometry-stream",
             Self::XrefCycle => "xref.cycle",
             Self::XrefMemberMissing => "xref.member-missing",
@@ -3043,10 +3068,12 @@ impl F3dLossCode {
             | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeFaceRecipeBoundFaceAssumed
             | Self::FeatureFaceRecipeOwnNameAssumed
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureOffsetFacesCandidatesAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
@@ -3081,6 +3108,7 @@ impl F3dLossCode {
             Self::WriterSourceAssociationOmitted => Severity::Info,
             Self::WriterBodyOmitted => Severity::Error,
             Self::WriterFaceOmitted => Severity::Error,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::WriterGeometryOmitted => Severity::Warning,
             Self::WriterEdgeRangeAssumed => Severity::Warning,
             Self::WriterRollbackAssumed => Severity::Warning,
@@ -3237,6 +3265,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointMotionRecordUnbound
@@ -3421,6 +3450,7 @@ impl F3dLossCode {
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
+            | Self::ExtrudeScopeColorOmitted
             | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
@@ -3516,6 +3546,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudePrefixByteAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -4008,10 +4039,12 @@ impl F3dLossCode {
             | Self::FaceRecipeMatchWorkExceeded
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeFaceRecipeBoundFaceAssumed
             | Self::FeatureFaceRecipeOwnNameAssumed
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureOffsetFacesCandidatesAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
@@ -4249,6 +4282,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudePrefixByteAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -4454,6 +4488,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointMotionRecordUnbound
@@ -4509,6 +4544,7 @@ impl F3dLossCode {
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
+            | Self::ExtrudeScopeColorOmitted
             | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
@@ -4622,7 +4658,9 @@ impl F3dLossCode {
             | Self::BlendSupportPartial => LossTaxonomy::ProceduralReduced,
             Self::MaterialNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::TopologyNotTransferred => LossTaxonomy::TopologyNotTransferred,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::MissingGeometryStream => LossTaxonomy::MissingGeometryStream,
             Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -4664,20 +4702,6 @@ impl F3dLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
-    }
-}
-
-pub(crate) fn give_up_error(
-    cause: cadmpeg_ir::unknown::part::Cause,
-    message: impl std::fmt::Display,
-) -> cadmpeg_core::CodecError {
-    match cause {
-        cadmpeg_ir::unknown::part::Cause::Unreadable => {
-            cadmpeg_core::CodecError::malformed(message)
-        }
-        cadmpeg_ir::unknown::part::Cause::Undecoded => {
-            cadmpeg_core::CodecError::NotImplemented(message.to_string())
-        }
     }
 }
 
@@ -4905,6 +4929,7 @@ mod tests {
                 "assembly.joint-angular-limits-native",
                 "assembly.joint-limits-unread",
                 "assembly.joint-limits-assumed",
+                "assembly.joint-offset-assumed",
                 "assembly.joint-drive-native",
                 "assembly.joint-motion-record-assumed",
                 "assembly.joint-motion-record-unbound",
@@ -4933,6 +4958,7 @@ mod tests {
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
                 "feature.face-recipe-design-reference-stale-assumed",
+                "feature.offset-faces-candidates-assumed",
                 "feature.surface-delete-face-first-operand-assumed",
                 "feature.surface-delete-face-unconfirmed",
                 "feature.delete-face-kept-candidate-dropped",
@@ -4941,6 +4967,7 @@ mod tests {
                 "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
+                "feature.extrude-face-recipe-bound-face-assumed",
                 "feature.face-recipe-own-name-assumed",
                 "feature.extrude-target-candidate-assumed",
                 "feature.extrude-limit-face-unresolved",
@@ -4964,6 +4991,7 @@ mod tests {
                 "appearance.body-override-precedence-assumed",
                 "appearance.occurrence-appearance-native",
                 "appearance.occurrence-appearance-assumed",
+                "appearance.extrude-scope-color-omitted",
                 "appearance.visual-token-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",
@@ -5212,6 +5240,7 @@ mod tests {
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",
+                "feature.extrude-prefix-byte-assumed",
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
@@ -5496,6 +5525,7 @@ mod tests {
                 "geometry.not-transferred",
                 "topology.not-transferred",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "container.missing-geometry-stream",
                 "xref.cycle",
                 "xref.member-missing",

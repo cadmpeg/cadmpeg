@@ -21,6 +21,8 @@ pub(crate) struct ObjectLayer {
     pub(super) value_blocks: Vec<value_block::ValueBlock>,
     /// Catalog candidates that the scan did not read.
     pub(super) bounded_catalogs: usize,
+    /// Object-graph candidates that the scan did not read.
+    pub(super) bounded_graphs: usize,
     /// Object heads whose form is assumed.
     pub(super) assumed_heads: usize,
 }
@@ -78,6 +80,7 @@ impl ObjectLayer {
         let mut value_blocks = value_block::parse(bytes);
         let object_graph::Scan {
             mut graphs,
+            bounded_candidates: bounded_graphs,
             assumed_heads,
         } = object_graph::scan_with_inventory(bytes, &roots, &catalogs, &value_blocks);
         object_graph::filter_nested_inventory(&mut graphs, &mut value_blocks, &mut catalogs);
@@ -90,6 +93,7 @@ impl ObjectLayer {
             entity_records: Vec::new(),
             value_blocks,
             bounded_catalogs: bounded_candidates,
+            bounded_graphs,
             assumed_heads,
         };
         layer.pair(ctx, graphs, entity_runs, place)?;

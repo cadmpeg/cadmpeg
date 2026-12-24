@@ -2,10 +2,11 @@
 use std::fmt::Write as _;
 
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
+use cadmpeg_core::parallelism::serially;
 use cadmpeg_core::CodecError;
 
 use crate::parse::parallel::range_starts;
-use crate::parse::{parse_inner, parse_inner_serial, ParseError};
+use crate::parse::parse_inner;
 use crate::test_support::{with_policy_context, with_service_context};
 
 const HEADER: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;\n";
@@ -62,13 +63,12 @@ fn both(
     source: &str,
     policy: &DecodePolicy,
 ) -> [Result<(crate::parse::Exchange, Vec<crate::parse::ParseDiagnostic>), String>; 2] {
-    let run =
-        |parse: fn(&[u8], &cadmpeg_core::decode::DecodeContext<'_>) -> Result<_, ParseError>| {
-            with_policy_context(source.as_bytes(), policy, |source, ctx| {
-                parse(source, ctx).map_err(|error| error.to_string())
-            })
-        };
-    [run(parse_inner), run(parse_inner_serial)]
+    let run = || {
+        with_policy_context(source.as_bytes(), policy, |source, ctx| {
+            parse_inner(source, ctx).map_err(|error| error.to_string())
+        })
+    };
+    [run(), serially(run)]
 }
 
 #[test]

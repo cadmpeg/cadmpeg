@@ -9,7 +9,8 @@ use crate::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use cadmpeg_core::matching;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
@@ -510,12 +511,7 @@ impl FaceRecipeIndex {
         if closed != (node.sides.len() == 1) {
             return false;
         }
-        let ordinals = |side: usize| {
-            let side = &node.sides[side];
-            std::iter::once(side.header_value)
-                .chain(side.scalars.iter().copied())
-                .collect::<Vec<_>>()
-        };
+        let ordinals = |side: usize| node.sides[side].values().collect::<Vec<_>>();
         if closed {
             return self
                 .closed_edge_fan(edge, vertices[0])
@@ -927,7 +923,7 @@ impl FaceRecipeIndex {
             }
             choices.push(edges);
         }
-        complete_assignment(&choices, work)
+        has_distinct_edges(&choices, work)
     }
 
     fn match_work(&self, edge: i64) -> Option<usize> {
@@ -945,46 +941,14 @@ impl FaceRecipeIndex {
     }
 }
 
-fn complete_assignment(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
-    let mut edge_nodes = FastMap::default();
-    let mut node_edges = FastMap::default();
-    for root in 0..choices.len() {
-        let mut pending = VecDeque::from([root]);
-        let mut parents = FastMap::default();
-        let mut free = None;
-        'search: while let Some(node) = pending.pop_front() {
-            for &edge in &choices[node] {
-                if !work.charge() {
-                    return Err(BudgetExhausted);
-                }
-                if let std::collections::hash_map::Entry::Vacant(entry) = parents.entry(edge) {
-                    entry.insert(node);
-                } else {
-                    continue;
-                }
-                if let Some(&owner) = edge_nodes.get(&edge) {
-                    pending.push_back(owner);
-                } else {
-                    free = Some(edge);
-                    break 'search;
-                }
-            }
-        }
-        let Some(mut edge) = free else {
-            return Ok(false);
-        };
-        loop {
-            let Some(node) = parents.remove(&edge) else {
-                return Ok(false);
-            };
-            edge_nodes.insert(edge, node);
-            let Some(previous) = node_edges.insert(node, edge) else {
-                break;
-            };
-            edge = previous;
-        }
-    }
-    Ok(true)
+/// Whether each node can take an edge of its own out of its choices.
+fn has_distinct_edges(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
+    let edges = matching::complete_within(
+        choices.len(),
+        |node| choices[node].iter().copied(),
+        || work.charge().then_some(()).ok_or(BudgetExhausted),
+    )?;
+    Ok(edges.is_some())
 }
 
 fn corner_walk_matches(

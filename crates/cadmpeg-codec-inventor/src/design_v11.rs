@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 history of an Inventor part.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
-use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus, StateBase};
+use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -181,14 +180,9 @@ fn members_before_rollback<'a>(
     members: &'a [Member],
     rollback: Option<&Rollback>,
 ) -> Result<&'a [Member], CodecError> {
-    let end = match rollback {
-        None | Some(Rollback::End) => members.len(),
-        Some(Rollback::Before(member)) => members
-            .iter()
-            .position(|candidate| candidate == member)
-            .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))?,
-    };
-    Ok(&members[..end])
+    rollback
+        .map_or(Some(members), |rollback| rollback.built(members))
+        .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))
 }
 
 /// Whether a member before the rollback of `timeline` can change a state
@@ -212,43 +206,6 @@ pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool
         }
     }
     Ok(false)
-}
-
-/// Resolve every evaluation once, walking each chain from its base outward.
-///
-/// [`CadIr::resolved_evaluation_state`](cadmpeg_ir::CadIr::resolved_evaluation_state)
-/// builds a session with no retained parent, so each call replays the chain
-/// from the current state. A history of length `n` then applies `O(n²)`
-/// deltas. One session keeps the parent, and resolving a state only after
-/// its base applies that state's own delta.
-pub(crate) fn for_each_resolved_evaluation(
-    ir: &CadIr,
-    limits: &cadmpeg_core::decode::ResourceLimits,
-    mut visit: impl FnMut(usize, Result<ResolvedState, StateResolutionError>),
-) {
-    let mut resolver = ir.evaluation_resolver();
-    let evaluations = &ir.design.evaluations;
-    let mut id_at = HashMap::with_capacity(evaluations.len());
-    for (index, evaluation) in evaluations.iter().enumerate() {
-        id_at.entry(evaluation.id.as_str()).or_insert(index);
-    }
-    let base_of = |index: usize| match &evaluations[index].content.as_ref()?.base {
-        StateBase::Evaluation(base) => id_at.get(base.as_str()).copied(),
-        _ => None,
-    };
-    let mut reached = vec![false; evaluations.len()];
-    let mut chain = Vec::new();
-    for start in 0..evaluations.len() {
-        let mut next = Some(start);
-        while let Some(index) = next.filter(|&index| !reached[index]) {
-            reached[index] = true;
-            chain.push(index);
-            next = base_of(index);
-        }
-        while let Some(index) = chain.pop() {
-            visit(index, resolver.resolve(&evaluations[index].id, limits));
-        }
-    }
 }
 
 /// Checks each part scope's states through the IR's checked state resolver:
@@ -293,24 +250,21 @@ pub(crate) fn validate_states(
             }
         }
     }
-    for_each_resolved_evaluation(ir, limits, |index, result| {
-        let Err(error) = result else {
-            return;
-        };
-        let evaluation = &ir.design.evaluations[index];
-        if ir
-            .design
+    let scoped = |evaluation: &Evaluation| {
+        ir.design
             .scopes
             .iter()
-            .all(|scope| scope.definition != evaluation.scope)
-        {
-            return;
-        }
-        fail(
-            format!("Inventor v11 evaluation does not resolve: {error}"),
-            Some(evaluation.id.as_str().to_owned()),
-        );
-    });
+            .any(|scope| scope.definition == evaluation.scope)
+    };
+    ir.evaluation_resolver()
+        .resolve_each(limits, scoped, |index, result| {
+            if let Err(error) = result {
+                fail(
+                    format!("Inventor v11 evaluation does not resolve: {error}"),
+                    Some(ir.design.evaluations[index].id.as_str().to_owned()),
+                );
+            }
+        });
     findings
 }
 
@@ -335,17 +289,8 @@ fn project_history(
         return Ok(());
     };
     let definition = part.id.clone();
-    let owned_bodies = part.bodies.iter().collect::<BTreeSet<_>>();
     let mut ordered = reads.nodes.nodes.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|node| (node.ordinal, &node.id));
-    let mut owned = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| owned_bodies.contains(&body.id))
-        .map(|body| body.id.clone())
-        .collect::<Vec<_>>();
-    owned.sort();
     let mut roots = Vec::new();
     let mut current = Vec::new();
     for (flat, key) in [(false, "root"), (true, "flat-pattern")] {
@@ -365,15 +310,9 @@ fn project_history(
             .map(|node| Member::Feature(node.id.clone()))
             .collect::<Vec<_>>();
         let before = history.iter().position(|node| node.below_end);
-        let rollback = before.map_or(Rollback::End, |index| {
-            Rollback::Before(members[index].clone())
-        });
+        let built = before.unwrap_or(members.len());
+        let (rollback, at) = Rollback::built_through(&id, &members, Some(built));
         if !flat {
-            let count = before.unwrap_or(members.len());
-            let at = count.checked_sub(1).map_or_else(
-                || Position::Start(id.clone()),
-                |index| Position::After(members[index].clone()),
-            );
             current.push(CurrentState {
                 at,
                 bodies: Vec::new(),
@@ -389,7 +328,7 @@ fn project_history(
             kind: OrderedKind::Timeline,
             members,
             folders: Vec::new(),
-            rollback: Some(rollback),
+            rollback,
             placement: None,
         });
     }
@@ -463,17 +402,13 @@ fn project_history(
     ctx.charge_entities(1, "project Inventor v11 scope")?;
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.containers.sort_by(|a, b| a.id().cmp(b.id()));
-    let unproduced = owned.into_iter().collect();
-    ir.design.scopes.push(DesignScope {
-        definition,
+    let mut scope = DesignScope {
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
         current,
-        unproduced,
-        unstated: None,
-    });
+        ..DesignScope::new(definition)
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.scopes.push(scope);
     Ok(())
 }
 

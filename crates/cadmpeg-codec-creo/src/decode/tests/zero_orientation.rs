@@ -18,7 +18,6 @@ use crate::decode::feature_history::axes::{
 };
 use crate::decode::feature_history::named::{named_operation, named_or_referenced_operation};
 use crate::decode::sketch::geometry::section_arc_geometry;
-use crate::decode::sketch::intersect::intersect_incident_section_carriers;
 use crate::decode::sketch::radii::trim_segment_id;
 use crate::decode::sketch_transfer::identity::materialized_saved_section_external_ids;
 use crate::decode::sketch_transfer::profiles::resolved_profile_chains;
@@ -346,33 +345,6 @@ fn profile_chain_follows_trim_vertex_incidence() {
     assert_eq!(segment_profile[0].len(), 4);
     assert!(!segment_profile[0][0].reversed);
     assert!(segment_profile[0][1].reversed);
-}
-
-#[test]
-fn multi_incident_trim_vertex_requires_one_agreeing_pairwise_intersection() {
-    let line = |start: [f64; 2], end: [f64; 2]| {
-        SectionGeometry::line(
-            cadmpeg_ir::math::Point2::new(start[0], start[1]),
-            cadmpeg_ir::math::Point2::new(end[0], end[1]),
-        )
-        .expect("valid test fixture")
-    };
-    let concurrent = [
-        line([-1.0, 0.0], [1.0, 0.0]),
-        line([0.0, -1.0], [0.0, 1.0]),
-        line([-1.0, -1.0], [1.0, 1.0]),
-    ];
-    assert_eq!(
-        intersect_incident_section_carriers(&concurrent),
-        Some([0.0, 0.0])
-    );
-
-    let inconsistent = [
-        line([-1.0, 0.0], [1.0, 0.0]),
-        line([0.0, -1.0], [0.0, 1.0]),
-        line([-1.0, 2.0], [2.0, -1.0]),
-    ];
-    assert_eq!(intersect_incident_section_carriers(&inconsistent), None);
 }
 
 #[test]

@@ -331,7 +331,7 @@ fn the_patch_writes_a_parameter_reference_and_relocates_the_next_record() {
         zip.raw_copy_file(source.by_index_raw(index).unwrap())
             .unwrap();
     }
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for (name, bytes) in [("MetaStream.dat", meta), ("BulkStream.dat", bulk)] {
         zip.start_file(
             format!("FusionAssetName[Active]/FusionDesignSegmentType3/{name}"),

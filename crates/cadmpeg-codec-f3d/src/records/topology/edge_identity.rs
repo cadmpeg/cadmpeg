@@ -454,6 +454,9 @@ pub(crate) struct DesignEdgeOperand {
     #[cfg(test)]
     clone_probe: EdgeOperandCloneProbe,
     frame: crate::records::frame_chain::RecordFrameChain,
+    /// Distance from the primary record to the recipe record: `3` after a tail
+    /// marker at record `N + 2`, `2` with a separate tail marker.
+    recipe_index_delta: u32,
     /// Globally unique deterministic identifier for this native operand.
     pub(crate) id: String,
     /// Owning parameter-scope record.
@@ -740,16 +743,22 @@ impl DesignEdgeOperand {
             .recipe_record_byte_offset
             .checked_add(11)
             .ok_or("recipe_prefix_offset overflows")?;
+        let Some(recipe_index_delta @ (2 | 3)) =
+            draft.recipe_record_index.checked_sub(draft.record_index)
+        else {
+            return Err("recipe_record_index disagrees with frame layout".into());
+        };
         let frame = crate::records::frame_chain::RecordFrameChain::try_new(
             draft.record_index,
             draft.byte_offset,
-            3,
+            recipe_index_delta,
             0,
         )?;
         let value = Self {
             #[cfg(test)]
             clone_probe: EdgeOperandCloneProbe,
             frame,
+            recipe_index_delta,
             id: draft.id,
             scope_record_index: draft.scope_record_index,
             scope_reference_ordinal: draft.scope_reference_ordinal,
@@ -793,9 +802,6 @@ impl DesignEdgeOperand {
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
         };
-        if value.recipe_record_index() != draft.recipe_record_index {
-            return Err("recipe_record_index disagrees with frame layout".into());
-        }
         if value.recipe_prefix_offset() != draft.recipe_prefix_offset {
             return Err("recipe_prefix_offset disagrees with frame layout".into());
         }
@@ -860,7 +866,7 @@ impl DesignEdgeOperand {
         self.frame.offset(0)
     }
     pub(crate) fn recipe_record_index(&self) -> u32 {
-        self.frame.index(3)
+        self.frame.index(self.recipe_index_delta)
     }
     pub(crate) fn recipe_record_byte_offset(&self) -> u64 {
         self.recipe_record_byte_offset

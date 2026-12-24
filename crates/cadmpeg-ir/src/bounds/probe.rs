@@ -17,6 +17,7 @@
 use std::cell::{Cell, RefCell};
 
 use cadmpeg_core::decode::{DecodeContext, DepthGuard, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use serde::ser::{self, Error as _, Serialize};
 
 use super::{Bound, Level, Measured, Places, FOLLOWED, KEYED, MAX_DOCUMENT_DEPTH};
@@ -71,7 +72,6 @@ pub(crate) fn probe_arena_chunks<T: Serialize + Sync>(
     workers: usize,
     chunk_size: usize,
 ) -> Option<usize> {
-    type ProbeChunkResult = (Vec<(usize, Bound)>, Option<usize>);
     let run = PROBE_RUN.with(Cell::get)?;
     if run.depth_at_arena != 2 || workers <= 1 {
         return None;
@@ -80,53 +80,20 @@ pub(crate) fn probe_arena_chunks<T: Serialize + Sync>(
         Some(limit) => Some(limit.checked_sub(run.local_depth_at_arena)?),
         None => None,
     };
-    let chunks: Vec<(usize, &[T])> = records
-        .chunks(chunk_size)
-        .enumerate()
-        .map(|(idx, chunk)| (idx * chunk_size, chunk))
-        .collect();
-    if chunks.len() < 2 {
+    if records.len() <= chunk_size {
         return None;
     }
-    let next_chunk = std::sync::atomic::AtomicUsize::new(0);
-    let all_done = std::sync::Mutex::new(Vec::new());
+    let chunks: Vec<&[T]> = records.chunks(chunk_size).collect();
     let floats = run.floats;
-    let worker = || {
-        let mut out = Vec::new();
-        loop {
-            let slot = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(&(base_idx, chunk)) = chunks.get(slot) else {
-                break;
-            };
-            let res = probe_chunk(chunk, base_idx, floats, remaining_headroom);
-            out.push((slot, res));
-        }
-        if !out.is_empty() {
-            all_done
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .append(&mut out);
-        }
-    };
-    cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &worker, worker);
-    let mut results: Vec<Option<ProbeChunkResult>> =
-        std::iter::repeat_with(|| None).take(chunks.len()).collect();
-    for (slot, res) in all_done
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-    {
-        results[slot] = Some(res);
-    }
+    let results = Schedule::at_once(workers).map(chunks.len(), |at| {
+        probe_chunk(chunks[at], at * chunk_size, floats, remaining_headroom)
+    });
 
     let mut findings = Vec::new();
     let mut first_error_start = records.len();
-    for (slot, res) in results.into_iter().enumerate() {
-        let Some((chunk_findings, err_offset)) = res else {
-            first_error_start = chunks[slot].0;
-            break;
-        };
+    for (at, (chunk_findings, err_offset)) in results.into_iter().enumerate() {
         if err_offset.is_some() {
-            first_error_start = chunks[slot].0;
+            first_error_start = at * chunk_size;
             break;
         }
         findings.extend(chunk_findings);

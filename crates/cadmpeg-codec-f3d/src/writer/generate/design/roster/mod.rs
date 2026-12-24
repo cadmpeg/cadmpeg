@@ -12,7 +12,7 @@ pub(super) mod extrude;
 mod fixed;
 mod owned;
 pub(super) mod planes;
-mod revolve;
+pub(super) mod revolve;
 mod rows;
 pub(super) mod segment;
 pub(super) mod sketches;
