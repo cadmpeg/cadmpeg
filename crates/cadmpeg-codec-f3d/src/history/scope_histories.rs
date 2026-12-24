@@ -10,8 +10,17 @@ use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// The histories of the states of the scopes.
+pub(crate) struct ScopeHistories {
+    /// The history that each scope reads, by scope id.
+    pub(crate) bound: HashMap<String, String>,
+    /// The scopes whose history an edge recipe selects, or that take it from
+    /// such a scope.
+    pub(crate) inferred: HashSet<String>,
+}
+
 pub(crate) fn bind_scope_histories(
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    scopes: &[DesignParameterScope],
     body_bindings: &[crate::records::bodies::DesignBodyBinding],
     body_recipe_operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
     edge_recipes: super::edge_recipe_scope::Sources<'_>,
@@ -19,6 +28,27 @@ pub(crate) fn bind_scope_histories(
     timelines: &[DesignFeatureTimeline],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> HashMap<String, String> {
+    read_scope_histories(
+        scopes,
+        body_bindings,
+        body_recipe_operands,
+        edge_recipes,
+        histories,
+        timelines,
+        losses,
+    )
+    .bound
+}
+
+pub(crate) fn read_scope_histories(
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    body_bindings: &[crate::records::bodies::DesignBodyBinding],
+    body_recipe_operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
+    edge_recipes: super::edge_recipe_scope::Sources<'_>,
+    histories: &[AsmHistory],
+    timelines: &[DesignFeatureTimeline],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> ScopeHistories {
     let positions = TimelinePositions::new(timelines);
     let lookup = StateLookup::new(histories);
     let mut by_occurrence = FastMap::<_, Vec<_>>::default();
@@ -168,7 +198,10 @@ pub(crate) fn bind_scope_histories(
             break;
         }
     }
-    resolved
+    ScopeHistories {
+        bound: resolved,
+        inferred: inferred_scopes,
+    }
 }
 
 type ScopeCandidates<'a> = (&'a DesignParameterScope, Vec<&'a AsmHistory>);

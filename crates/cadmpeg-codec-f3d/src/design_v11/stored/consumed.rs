@@ -227,23 +227,8 @@ fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
 /// that stores one, holds every one of `bodies`,
 /// and the latest stated state before it holds none.
 fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
-    let held = |state: &HashSet<&str, FastBuildHasher>| {
-        bodies
-            .iter()
-            .filter(|body| state.contains(body.as_str()))
-            .count()
-    };
-    let after = states.after_indices(at);
-    if after.is_empty() {
+    if states.held_after(at, bodies) != bodies.len() {
         return false;
-    }
-    for eval_idx in after {
-        let Some(state) = states.resolve(eval_idx) else {
-            return false;
-        };
-        if held(state) != bodies.len() {
-            return false;
-        }
     }
     for before in (0..at).rev() {
         let earlier = states.after_indices(before);
@@ -254,7 +239,7 @@ fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&B
             let Some(state) = states.resolve(eval_idx) else {
                 return false;
             };
-            if held(state) != 0 {
+            if bodies.iter().any(|body| state.contains(body.as_str())) {
                 return false;
             }
         }
@@ -323,17 +308,35 @@ impl<'a, 'c> ScopeBodies<'a, 'c> {
     }
 
     /// The stored states after the member at `at`.
-    pub(in crate::design_v11) fn after_indices(&self, at: usize) -> Vec<usize> {
+    fn after_indices(&self, at: usize) -> Vec<usize> {
         let Member::Feature(feature) = &self.scope.members[at] else {
             return Vec::new();
         };
         self.evaluations.get(feature).cloned().unwrap_or_default()
     }
 
-    pub(in crate::design_v11) fn resolve(
+    /// The number of `bodies` that every stored state directly after the member
+    /// at `at` holds.
+    pub(in crate::design_v11) fn held_after(
         &mut self,
-        index: usize,
-    ) -> Option<&HashSet<&'a str, FastBuildHasher>> {
+        at: usize,
+        bodies: &BTreeSet<&BodyId>,
+    ) -> usize {
+        let after = self.after_indices(at);
+        if after.is_empty() {
+            return 0;
+        }
+        let mut held = bodies.clone();
+        for evaluation in after {
+            let Some(state) = self.resolve(evaluation) else {
+                return 0;
+            };
+            held.retain(|body| state.contains(body.as_str()));
+        }
+        held.len()
+    }
+
+    fn resolve(&mut self, index: usize) -> Option<&HashSet<&'a str, FastBuildHasher>> {
         self.bodies.at(index, &self.ctx.policy().limits).ok()
     }
 }

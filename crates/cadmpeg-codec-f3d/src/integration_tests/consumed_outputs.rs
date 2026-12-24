@@ -15,6 +15,9 @@ use crate::F3dCodec;
 const JOIN: &[u8] = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
 const REPEATED: &[u8] = include_bytes!("../../../../corpus/f3d/combine_pattern_seed_repeated.f3d");
 
+/// An archive whose linked document holds several BREP blobs.
+const LINKED: &[u8] = include_bytes!("../../../../corpus/f3d/hidden_part_in_linked_design.f3z");
+
 /// The messages of `result` that report an unbound output.
 fn unbound(result: &DecodeResult) -> Vec<&str> {
     let code = F3dLossCode::FeatureOutputBodyUnbound.kind();
@@ -89,4 +92,12 @@ fn an_archive_member_reports_the_outputs_that_its_document_reports_alone() {
         assert_eq!(unbound(&decode(&archive)).len(), alone);
         assert_eq!(unbound(&without_states(&archive)).len(), stateless);
     }
+}
+
+#[test]
+fn a_consumed_body_of_one_of_several_blobs_is_not_reported() {
+    let result = decode(LINKED);
+    assert_eq!(kept(&result), 3);
+    assert_eq!(unbound(&result), [""; 0]);
+    assert_eq!(unbound(&without_states(LINKED)).len(), 3);
 }

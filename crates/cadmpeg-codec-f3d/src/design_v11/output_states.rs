@@ -15,12 +15,15 @@ use cadmpeg_ir::CadIr;
 use super::records::Records;
 use super::states::Scope;
 use super::stored::consumed::{PairBodies, ScopeBodies};
-use crate::design::stored_results::history_bindings;
 use crate::history::feature_outputs::{UNBOUND_BINDING, UNBOUND_SLOTS};
 use crate::loss::F3dLossCode;
 
 #[cfg(test)]
 mod tests;
+
+/// What `feature.output-body-unbound` reports of a feature, after the number
+/// of its slots without a body, where the state after it gives the others.
+const UNSTATED_SLOTS: &str = " affected body slot(s) without a unique active body in its BREP namespace and without a body in the stored state after the feature.";
 
 /// The bodies of a feature that `feature.output-body-unbound` reports.
 pub(super) enum Unbound {
@@ -32,38 +35,39 @@ pub(super) enum Unbound {
 }
 
 /// The bodies of each feature of `scope` that `feature.output-body-unbound`
-/// reports. `pairs` holds the bodies that the body-map pairs select.
+/// can report. `pairs` holds the bodies that the body-map pairs select. A
+/// feature whose history is an inference is left out.
 pub(super) fn unbound(
     records: &Records,
     scope: &Scope,
     pairs: &PairBodies,
 ) -> BTreeMap<FeatureId, Unbound> {
-    let mut outputs = records
-        .design_parameter_scopes
-        .iter()
-        .filter_map(|scope| {
-            let stream = crate::ids::native_stream(&scope.id)?;
-            let unbound = if scope.unbound_outputs.is_empty() {
-                let bodies = history_bindings(scope, &records.design_body_bindings)?
-                    .into_iter()
-                    .map(|binding| {
-                        let pair = (stream.to_owned(), binding.entity_suffix);
-                        pairs.get(&pair).cloned().flatten()
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Unbound::Base(bodies)
-            } else {
-                Unbound::Slots(scope.unbound_outputs.clone())
-            };
-            Some(((stream, u64::from(scope.record_index)), unbound))
-        })
-        .collect::<HashMap<_, _>>();
-    scope
+    let features = scope
         .items
         .iter()
-        .filter_map(|(feature, (stream, record))| {
-            let unbound = outputs.remove(&(stream.as_str(), *record))?;
-            Some((feature.clone(), unbound))
+        .map(|(feature, (stream, record))| ((stream.as_str(), *record), feature))
+        .collect::<HashMap<_, _>>();
+    records
+        .design_parameter_scopes
+        .iter()
+        .filter(|parameters| !parameters.history_inferred)
+        .filter_map(|parameters| {
+            let stream = crate::ids::native_stream(&parameters.id)?;
+            let feature = features.get(&(stream, u64::from(parameters.record_index)))?;
+            let unbound = if parameters.unbound_outputs.is_empty() {
+                let bodies = parameters
+                    .base_feature_construction()?
+                    .body_entity_suffixes()
+                    .map(|suffix| pairs.get(&(stream.to_owned(), suffix))?.clone())
+                    .collect::<Option<Vec<_>>>()?;
+                if bodies.iter().all(|body| scope.bodies.contains(body)) {
+                    return None;
+                }
+                Unbound::Base(bodies)
+            } else {
+                Unbound::Slots(parameters.unbound_outputs.clone())
+            };
+            Some(((*feature).clone(), unbound))
         })
         .collect()
 }
@@ -102,12 +106,13 @@ impl StatedOutputs {
             let Some(unbound) = unbound.get(feature).filter(|_| !inferred.contains(feature)) else {
                 continue;
             };
-            ctx.charge_entities(1, "read F3D feature outputs in stored states")?;
             let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
+            let (Unbound::Slots(bodies) | Unbound::Base(bodies)) = unbound;
+            let held = states.held_after(at, &bodies.iter().collect());
             let held = match unbound {
-                Unbound::Slots(bodies) => Stated::Slots(held(states, at, bodies)),
-                Unbound::Base(bodies) if held(states, at, bodies) == bodies.len() => Stated::Base,
-                Unbound::Base(_) => continue,
+                Unbound::Slots(_) if held > 0 => Stated::Slots(held),
+                Unbound::Base(bodies) if held == bodies.len() => Stated::Base,
+                _ => continue,
             };
             stated.insert(feature.clone(), held);
         }
@@ -145,26 +150,9 @@ impl StatedOutputs {
                     return true;
                 };
                 let remaining = slots.saturating_sub(*held);
-                *message = format!("{head} has {remaining}{UNBOUND_SLOTS}");
+                *message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
                 remaining > 0
             }
         }
     }
-}
-
-/// The number of `bodies` that the state directly after the member at `at`
-/// holds, in each configuration that stores one.
-fn held(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &[BodyId]) -> usize {
-    let mut held = bodies.iter().collect::<BTreeSet<_>>();
-    let after = states.after_indices(at);
-    if after.is_empty() {
-        return 0;
-    }
-    for evaluation in after {
-        let Some(state) = states.resolve(evaluation) else {
-            return 0;
-        };
-        held.retain(|body| state.contains(body.as_str()));
-    }
-    held.len()
 }

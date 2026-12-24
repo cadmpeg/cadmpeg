@@ -104,6 +104,9 @@ impl Serialize for DesignParameterScope {
         emit_some!("datum_inputs", self.datum_inputs);
         emit_some!("output_bodies", self.output_bodies);
         emit_some!("unbound_outputs", self.unbound_outputs);
+        if self.history_inferred {
+            emit!("history_inferred", self.history_inferred);
+        }
         emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("linked_scopes", self.linked_scopes);
         emit_some!("result_sketches", self.result_sketches);

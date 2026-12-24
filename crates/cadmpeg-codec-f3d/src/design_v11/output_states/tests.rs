@@ -4,14 +4,20 @@ use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::design::ids::ConfigurationId;
 
 use super::*;
-use crate::design::feature_project::paste_copy::tests::{component_body, paste_scope};
+use crate::design::feature_project::paste_copy::tests::paste_scope;
 use crate::design_v11::stored::consumed::tests::{base, body, document, id};
-use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace."
+    ))
+}
+
+/// [`slots`] once the state after the feature gives some of its slots.
+fn unstated(feature: &str, count: usize) -> LossNote {
+    F3dLossCode::FeatureOutputBodyUnbound.note(format!(
+        "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace and without a body in the stored state after the feature."
     ))
 }
 
@@ -57,21 +63,20 @@ fn a_slot_whose_body_the_state_after_the_feature_holds_is_not_reported() {
     );
     let feature = id("base");
     let feature = feature.as_str();
-    for (keys, remaining) in [
-        (&["a"][..], 0),
-        (&["a", "b"][..], 0),
-        (&["a", "c"][..], 1),
-        (&["c"][..], 1),
+    for (keys, expected) in [
+        (&["a"][..], None),
+        (&["a", "b"][..], None),
+        (&["a", "c"][..], Some(unstated(feature, 1))),
+        (&["c"][..], Some(slots(feature, 1))),
     ] {
         let unbound = Unbound::Slots(bodies(keys));
         let left = noted(&held, unbound, &[], &[slots(feature, keys.len())]);
-        let expected = (remaining > 0).then(|| slots(feature, remaining));
         assert_eq!(left, Vec::from_iter(expected), "{keys:?}");
     }
     // A slot whose id is not known has no body in the states.
     let unbound = Unbound::Slots(bodies(&["a"]));
     let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
-    assert_eq!(left, [slots(feature, 1)]);
+    assert_eq!(left, [unstated(feature, 1)]);
 }
 
 #[test]
@@ -99,7 +104,7 @@ fn a_body_that_one_configuration_lacks_is_reported() {
         &[],
         &[slots(feature.as_str(), 2)],
     );
-    assert_eq!(left, [slots(feature.as_str(), 1)]);
+    assert_eq!(left, [unstated(feature.as_str(), 1)]);
 }
 
 #[test]
@@ -139,21 +144,22 @@ fn only_the_loss_of_the_feature_is_withdrawn() {
 }
 
 /// What the records of the one parameter scope `parameters` give of its
-/// feature, where the pairs of `pairs` select the bodies.
+/// feature, where the pairs of `pairs` select the bodies and `current` holds
+/// the current bodies.
 fn read(
     parameters: DesignParameterScope,
-    bindings: Vec<DesignBodyBinding>,
     pairs: &[(u64, &str)],
+    current: &[&str],
 ) -> Option<Unbound> {
     let (_, scope) = document(base(&[]), &[]);
     let stream = crate::ids::native_stream(&parameters.id)
         .unwrap()
         .to_owned();
     let item = (stream.clone(), u64::from(parameters.record_index));
-    let scope = Scope::of_items(scope.definition, scope.members, [(id("base"), item)].into());
+    let mut scope = Scope::of_items(scope.definition, scope.members, [(id("base"), item)].into());
+    scope.bodies = bodies(current).into_iter().collect();
     let records = Records {
         design_parameter_scopes: vec![parameters],
-        design_body_bindings: bindings,
         ..Default::default()
     };
     let pairs = pairs
@@ -170,25 +176,26 @@ fn the_records_give_the_unbound_slots_of_a_feature() {
         DesignFeatureKind::Extrude,
         11,
     );
-    assert!(read(extrude.clone(), Vec::new(), &[]).is_none());
+    assert!(read(extrude.clone(), &[], &[]).is_none());
     extrude.unbound_outputs = bodies(&["a"]);
-    let Some(Unbound::Slots(found)) = read(extrude, Vec::new(), &[]) else {
+    let Some(Unbound::Slots(found)) = read(extrude.clone(), &[], &[]) else {
         panic!("expected the slots")
     };
     assert_eq!(found, bodies(&["a"]));
+    extrude.history_inferred = true;
+    assert!(read(extrude, &[], &[]).is_none());
 }
 
 #[test]
 fn the_body_map_pairs_give_each_body_of_a_base_feature() {
-    let paste = paste_scope(&[], &[20, 30]);
-    let mut consumed = component_body(30, "f3d:model:body#2", 3);
-    consumed.body = None;
-    consumed.history_only = true;
-    let bindings = vec![component_body(20, "f3d:model:body#1", 3), consumed];
+    let mut paste = paste_scope(&[], &[20, 30]);
     let pairs = [(20, "a"), (30, "b")];
-    let Some(Unbound::Base(found)) = read(paste.clone(), bindings.clone(), &pairs) else {
+    let Some(Unbound::Base(found)) = read(paste.clone(), &pairs, &["a"]) else {
         panic!("expected the bodies")
     };
     assert_eq!(found, bodies(&["a", "b"]));
-    assert!(read(paste, bindings, &pairs[..1]).is_none());
+    assert!(read(paste.clone(), &pairs, &["a", "b"]).is_none());
+    assert!(read(paste.clone(), &pairs[..1], &["a"]).is_none());
+    paste.history_inferred = true;
+    assert!(read(paste, &pairs, &["a"]).is_none());
 }
