@@ -90,6 +90,8 @@ pub(crate) struct Walk {
     pub(crate) threads: Vec<reader::WalkedThread>,
     /// The name of each flat pattern read and the list of its fixed face.
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    /// The sketch lines that references name and hold.
+    pub(crate) lines: Vec<reader::WalkedLine>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
@@ -105,6 +107,8 @@ pub(crate) struct Walk {
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
+    /// Where the start type of each `moFromEndSpec_c` object read stands, and that type.
+    pub(crate) start_types: Vec<(usize, u32)>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -476,6 +480,7 @@ fn read<'b>(
         contexts: r.contexts,
         threads: r.threads,
         flat_faces: r.flat_faces,
+        lines: r.lines,
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
@@ -483,6 +488,7 @@ fn read<'b>(
         mesh_sources: r.mesh_sources,
         mirrors: r.mirrors,
         starts: r.starts,
+        start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,

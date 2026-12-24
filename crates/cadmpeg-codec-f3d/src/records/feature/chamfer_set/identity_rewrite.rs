@@ -3,10 +3,11 @@
 
 use super::{
     DesignChamferCornerType, DesignChamferScope, DesignChamferSet, DesignChamferSetList,
-    DesignChamferSetSpec,
+    DesignChamferSetSpec, DesignChamferSpecification,
 };
 
-rewrite_native_record!(DesignChamferScope, []; {fixed, sets});
+rewrite_native_record!(DesignChamferScope, []; {fixed, sets, specification});
+rewrite_native_record!(DesignChamferSpecification, []; {spec, group_record_index});
 rewrite_native_record!(DesignChamferSetList, []; {corner_type, flag, entry_keys, sets});
 rewrite_native_scalar!(DesignChamferCornerType);
 rewrite_native_record!(DesignChamferSet, []; {record_index, byte_offset, frame_length, group_record_index, face_group_record_index, spec, auxiliary_record_index, entry_count, tangent_chain, distance_reversed, no_result, rolled_back});
