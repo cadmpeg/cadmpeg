@@ -440,20 +440,23 @@ fn decode_stream(
             }
             .filter(|joint| !as_built.joints.contains(joint))
         });
-        // The state of the record belongs to the joint of an `Assemble` scope.
+        // The state of the record belongs to the joint of an `Assemble` scope or
+        // of a compact `As-built` scope.
         let activation = match source {
-            EntrySource::Grammar { activation, .. } if as_built_joint.is_none() => activation,
-            _ => None,
+            EntrySource::Grammar { activation, .. } => activation,
+            EntrySource::Search => None,
         }
         .filter(|_| {
-            joint
-                .and_then(|joint| {
-                    let separate = as_built.separate.get(&joint).copied();
-                    separate.or_else(|| joint.checked_add(1))
-                })
-                .is_some_and(|scope| {
-                    assemble_scopes.get(&scope) == Some(&true) && !as_built.scopes.contains(&scope)
-                })
+            as_built_joint.is_some()
+                || joint
+                    .and_then(|joint| {
+                        let separate = as_built.separate.get(&joint).copied();
+                        separate.or_else(|| joint.checked_add(1))
+                    })
+                    .is_some_and(|scope| {
+                        assemble_scopes.get(&scope) == Some(&true)
+                            && !as_built.scopes.contains(&scope)
+                    })
         });
         let Some(joint_index) = joint else {
             // A partner record repeats the entries and names a scope.

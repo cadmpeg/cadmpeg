@@ -823,7 +823,8 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
 }
 
 /// The state of a registered motion record goes to the joint of an `Assemble`
-/// scope. A rigid joint has a state and no freedom.
+/// scope or of a compact `As-built` scope. A rigid joint has a state and no
+/// freedom.
 #[test]
 fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     let mut bytes = Vec::new();
@@ -843,28 +844,35 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     bytes.extend_from_slice(&[0; 58]);
     header(&mut bytes, *b"350", 21);
 
-    let as_built = AsBuiltJoints {
-        types: crate::design::decode::meta::StreamTypes::from_iter([
-            (10, (JOINT_TYPE_GUID, 5)),
-            (20, (MOTION_TYPE_GUID, 3)),
-        ]),
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (10, (JOINT_TYPE_GUID, 5)),
+        (20, (MOTION_TYPE_GUID, 3)),
+    ]);
+    let assemble = AsBuiltJoints {
+        types: types.clone(),
+        ..AsBuiltJoints::default()
+    };
+    let as_built = |joints: &[u32]| AsBuiltJoints {
+        types: types.clone(),
+        joints: joints.iter().copied().collect(),
+        scopes: [11].into(),
         ..AsBuiltJoints::default()
     };
     let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
-    let read = |scopes: HashMap<u32, bool>| {
+    let read = |aligned: bool, as_built: &AsBuiltJoints<'_>| {
         let [motion]: [_; 1] = super::decode_stream(
             &bytes,
             "Design/BulkStream.dat",
             &records,
-            &scopes,
-            &as_built,
+            &HashMap::from([(11, aligned)]),
+            as_built,
         )
         .motions
         .try_into()
         .unwrap();
         motion
     };
-    let motion = read(HashMap::from([(11, true)]));
+    let motion = read(true, &assemble);
     assert_eq!(motion.joint_record_index, 10);
     assert!(motion.freedoms.is_empty());
     assert!(motion.limits.is_none());
@@ -878,7 +886,9 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
         (state.light_bulb.value, state.light_bulb.offset),
         (false, state_at + 5)
     );
-    assert!(read(HashMap::from([(11, false)])).activation.is_none());
+    assert_eq!(read(true, &as_built(&[10])).activation, Some(state));
+    assert!(read(true, &as_built(&[])).activation.is_none());
+    assert!(read(false, &assemble).activation.is_none());
 }
 
 /// A locked entry is read only in a registered motion record.

@@ -1334,14 +1334,16 @@ fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)
         .flatten()
 }
 
-/// The activation bytes of the motion record of an `Assemble` scope's joint.
+/// The activation bytes of the motion record of the joint of an `Assemble`
+/// scope or of a compact `As-built` scope.
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
     motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
 ) -> Option<crate::records::feature::joint_motion::DesignJointActivation> {
-    motion
-        .and_then(|motion| motion.activation)
-        .filter(|_| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble)
+    motion.and_then(|motion| motion.activation).filter(|_| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
+            || compact_placement_as_built_scope(scope)
+    })
 }
 
 /// The decoded motion of an `Assemble` scope's joint: the one motion of
