@@ -10,6 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::container::ContainerScan;
+use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
 use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
@@ -23,7 +24,6 @@ use super::scope_tables::{stores_member_byte, Fields, REFERENCE_LEN, SCOPE_MEMBE
 const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
 const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
-const PATH_LOCATOR_TYPE: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 /// The zero bytes between the header of a step and its carrier reference.
 const STEP_ZERO_RUN: usize = 10;
 
@@ -58,7 +58,7 @@ fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> 
     .ok()?;
     let mut rows = Vec::new();
     for _ in 0..count {
-        let locator = fields.reference_to(PATH_LOCATOR_TYPE)?;
+        let locator = fields.reference_to(OPERAND_PATH_LOCATOR_TYPE_GUID)?;
         let matrix = if fields.flag()? {
             None
         } else {
