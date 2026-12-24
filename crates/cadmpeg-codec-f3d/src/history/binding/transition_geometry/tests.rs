@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::history_records::tail::{payload, same_content};
 use crate::history_records::{AsmHistoricalEntityDelta, AsmHistoricalTopology, AsmStateSnapshot};
+use cadmpeg_asm::test_support::sab::framed_history_record;
 
 fn record(attribute: i64, carrier: i64) -> Record {
     Record {
@@ -57,37 +57,6 @@ fn transition_geometry_compares_updated_record_content() {
         ..Default::default()
     };
     assert!(!unchanged(&transition, &older, &newer, &archive));
-}
-
-#[test]
-fn transition_geometry_compares_positions_parameters_and_senses() {
-    for (old, new) in [
-        (
-            Token::Position([0.0, 2.0, 3.0]),
-            Token::Position([1.0, 2.0, 3.0]),
-        ),
-        (Token::Vector2([0.0, 1.0]), Token::Vector2([0.0, 2.0])),
-        (Token::Double(1.0), Token::Double(2.0)),
-        (Token::False, Token::True),
-        (Token::Ref(2), Token::Ref(3)),
-    ] {
-        let mut before = record(20, 30);
-        let mut after = record(21, 30);
-        before.tokens = vec![Token::Ref(20), old].into();
-        after.tokens = vec![Token::Ref(21), new].into();
-        assert!(!same_content(&before, &after));
-    }
-}
-
-#[test]
-fn transition_geometry_requires_matching_record_type_and_prefix() {
-    let before = record(20, 30);
-    let mut after = record(21, 30);
-    after.name = "edge".into();
-    assert!(!same_content(&before, &after));
-    after.name = "face".into();
-    after.tokens = before.tokens[1..].to_vec().into();
-    assert!(!same_content(&before, &after));
 }
 
 fn named(name: &str, tokens: Vec<Token>) -> Record {
@@ -258,65 +227,6 @@ fn transition_geometry_refuses_geometric_change_beside_saved_free_edges() {
     assert!(!free_edge_unchanged(false, false, -1, 30));
 }
 
-/// One SAB name chain: each part before the last a sub-identifier.
-fn name_chain(bytes: &mut Vec<u8>, chain: &[&str]) {
-    for (index, part) in chain.iter().enumerate() {
-        let tag = if index + 1 == chain.len() { 0x0d } else { 0x0e };
-        bytes.extend_from_slice(&[tag, u8::try_from(part.len()).unwrap()]);
-        bytes.extend_from_slice(part.as_bytes());
-    }
-}
-
-/// The framed history record with name `chain` and entity `references`,
-/// wrapped by the `End-of-ASM-History-Section` chain when `wrapped`.
-fn framed_history_record(wrapped: bool, chain: &[&str], references: &[i64]) -> Record {
-    let mut bytes = Vec::new();
-    if wrapped {
-        name_chain(&mut bytes, &["End", "of", "ASM", "History", "Section"]);
-    }
-    name_chain(&mut bytes, chain);
-    for reference in references {
-        bytes.push(0x0c);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-    }
-    bytes.push(0x11);
-    let mut records = crate::test_support::with_decode_context(|ctx| {
-        cadmpeg_asm::sab::frame_history(
-            ctx,
-            &bytes,
-            0,
-            bytes.len(),
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-            None,
-        )
-        .unwrap()
-    });
-    assert_eq!(records.len(), 1);
-    records.remove(0)
-}
-
-#[test]
-fn transition_geometry_reads_the_wrapped_snapshot_record_after_its_name_chain() {
-    let active = framed_history_record(false, &["body"], &[61, -1, 8, -1, -1]);
-    let snapshot = framed_history_record(true, &["body"], &[70, -1, 8, -1, -1]);
-    assert_eq!(snapshot.name, "body");
-    assert!(same_content(&snapshot, &active));
-    assert!(same_content(&active, &snapshot));
-    let moved = framed_history_record(true, &["body"], &[70, -1, 9, -1, -1]);
-    assert!(!same_content(&moved, &active));
-    let surface = framed_history_record(false, &["plane", "surface"], &[61, -1, 8]);
-    let snapshot_surface = framed_history_record(true, &["plane", "surface"], &[70, -1, 8]);
-    assert_eq!(snapshot_surface.name, "plane-surface");
-    assert!(same_content(&snapshot_surface, &surface));
-}
-
-#[test]
-fn transition_geometry_keeps_a_payload_identifier_that_is_not_the_record_name() {
-    let before = named("body", vec![Token::Ident("lump".into()), Token::Ref(3)]);
-    let after = named("body", vec![Token::Ref(3)]);
-    assert!(!same_content(&before, &after));
-}
-
 #[test]
 fn transition_geometry_admits_a_timestamp_change_on_the_wrapped_snapshot_body() {
     let topology = AsmHistoricalTopology {
@@ -373,33 +283,4 @@ fn transition_geometry_admits_a_timestamp_change_on_the_wrapped_snapshot_body() 
         (7, attribute(-1, 6)),
     ]);
     assert!(unchanged(&transition, &older, &newer, &archive));
-}
-
-#[test]
-fn a_wrapped_name_can_contain_hyphens_inside_an_identifier() {
-    let mut wrapped = record(1, 2);
-    wrapped.name = "a-b-c-d".into();
-    wrapped.tokens = vec![
-        Token::SubIdent("a-b".into()),
-        Token::Ident("c-d".into()),
-        Token::Long(7),
-    ]
-    .into();
-    assert_eq!(payload(&wrapped), &[Token::Long(7)]);
-    wrapped.name = "a-bc-d".into();
-    assert_eq!(payload(&wrapped), wrapped.tokens.as_ref());
-}
-
-#[test]
-fn an_archived_body_name_is_framing_in_the_geometry_flag() {
-    let archived = named(
-        "body",
-        vec![Token::Ident("body".into()), Token::Ref(9), Token::Ref(3)],
-    );
-    let live = named("body", vec![Token::Ref(2), Token::Ref(3)]);
-    assert!(same_content(&archived, &live));
-    assert!(same_content(&live, &archived));
-    let changed = named("body", vec![Token::Ref(2), Token::Ref(5)]);
-    assert!(!same_content(&archived, &changed));
-    assert!(!same_content(&changed, &archived));
 }

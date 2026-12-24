@@ -1,35 +1,45 @@
 //! Native feature-object range tests.
 
 use super::{lane_with_position_reference, native_history};
-use crate::resolved_features::holes::feature_object_byte_ranges;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::resolved_features::holes::{hole_data_block, profile_interval, profile_objects};
+use crate::resolved_features::scalars::FeatureObjects;
 
 const EPS_MARKER_FRAME: f64 = 1.0e-8;
+
+fn interval(
+    histories: &[FeatureHistory],
+    lane: &FeatureInputLane,
+    feature: &Feature,
+) -> Option<[usize; 3]> {
+    profile_interval(&profile_objects(histories, lane), feature)
+}
 
 #[test]
 fn feature_object_ranges_preserve_named_object_bounds() {
     let histories = [native_history()];
     let lane = lane_with_position_reference(7);
-    let ranges = feature_object_byte_ranges(&histories, &lane);
     assert_eq!(
-        ranges.get("native-hole"),
-        Some(&(0, 0, lane.native_payload.len()))
+        interval(&histories, &lane, &histories[0].features[0]),
+        Some([0, 0, lane.native_payload.len()])
     );
 }
 
+/// Two features that one object name states both hold its bytes.
 #[test]
-fn feature_object_ranges_preserve_equal_offset_history_order() {
+fn features_at_one_offset_hold_one_object() {
     let mut history = native_history();
     let mut second = history.features[0].clone();
     second.id = "second-hole".into();
     history.features.push(second);
     let lane = lane_with_position_reference(7);
     let histories = [history];
-    let ranges = feature_object_byte_ranges(&histories, &lane);
-    assert_eq!(ranges.get("native-hole"), Some(&(0, 0, 0)));
-    assert_eq!(
-        ranges.get("second-hole"),
-        Some(&(0, 0, lane.native_payload.len()))
-    );
+    for feature in &histories[0].features {
+        assert_eq!(
+            interval(&histories, &lane, feature),
+            Some([0, 0, lane.native_payload.len()])
+        );
+    }
 }
 
 #[test]
@@ -614,12 +624,10 @@ fn picture_object_does_not_end_the_support_interval() {
     name.offset = 1;
     lane.names.push(name);
     let histories = [history];
-    let ranges = feature_object_byte_ranges(&histories, &lane);
     assert_eq!(
-        ranges.get("native-hole"),
-        Some(&(0, 0, lane.native_payload.len()))
+        interval(&histories, &lane, &histories[0].features[0]),
+        Some([0, 0, lane.native_payload.len()])
     );
-    assert!(!ranges.contains_key("picture"));
 }
 
 /// A `moFaceRefPlnData_c` body with flag `1` (`sldprt.md` §2) for the face
@@ -854,39 +862,38 @@ fn profile_face_frame_yields_to_a_plane_record_of_the_profile() {
 
 #[test]
 fn a_hole_data_block_runs_past_other_objects_to_the_next_hole() {
-    use crate::resolved_features::holes::data_block_in;
-    use std::collections::HashMap;
-
     let mut history = native_history();
     let hole = history.features[0].clone();
-    let mut feature = |id: &str, tag: &str, class: Option<&str>| {
+    let mut lane = lane_with_position_reference(7);
+    lane.native_payload = vec![0; 90].into();
+    lane.names[0].offset = 10;
+    let hole_name = lane.names[0].clone();
+    let mut feature = |id: &str, tag: &str, class: Option<&str>, source: u32| {
         let mut feature = hole.clone();
         feature.id = id.into();
+        feature.name = id.into();
+        feature.source_id = crate::records::FeatureSource::from_value(source);
         feature.xml_tag = tag.into();
         feature.kind = "localized".into();
         feature.input_class = class.map(Into::into);
         history.features.push(feature);
+        let mut name = hole_name.clone();
+        name.id = id.into();
+        name.value = id.into();
+        name.object_id = crate::records::ObjectId::from_value(source);
+        name.offset = u64::from(source % 100);
+        lane.names.push(name);
     };
-    feature("legacy-sketch", "Feature", Some("moProfileFeature_c"));
-    feature("legacy-thread", "Feature", Some("moCosmeticThread_c"));
-    feature("legacy-hole", "Feature", Some("moHoleWzd_c"));
-    feature("tagged-hole", "HoleWizard", None);
-    let ranges = HashMap::from([
-        ("native-hole", (0, 10, 20)),
-        ("legacy-sketch", (10, 20, 30)),
-        ("legacy-thread", (20, 30, 40)),
-        ("legacy-hole", (30, 40, 50)),
-        ("tagged-hole", (40, 50, 90)),
-    ]);
+    feature("legacy-sketch", "Feature", Some("moProfileFeature_c"), 120);
+    feature("legacy-thread", "Feature", Some("moCosmeticThread_c"), 130);
+    feature("legacy-hole", "Feature", Some("moHoleWzd_c"), 140);
+    feature("tagged-hole", "HoleWizard", None, 150);
     let histories = [history];
-    let block = |ranges: &HashMap<&str, (usize, usize, usize)>| {
-        data_block_in(ranges, &histories, &hole, 90)
-    };
-    assert_eq!(block(&ranges), Some((10, 40)));
-    let mut tagged = ranges.clone();
-    tagged.remove("legacy-hole");
-    assert_eq!(block(&tagged), Some((10, 50)));
-    let mut alone = tagged.clone();
-    alone.remove("tagged-hole");
-    assert_eq!(block(&alone), Some((10, 90)));
+    let block =
+        |lane: &FeatureInputLane| hole_data_block(&FeatureObjects::new(&histories, lane), &hole);
+    assert_eq!(block(&lane), Some(10..40));
+    lane.names.retain(|name| name.id != "legacy-hole");
+    assert_eq!(block(&lane), Some(10..50));
+    lane.names.retain(|name| name.id != "tagged-hole");
+    assert_eq!(block(&lane), Some(10..90));
 }

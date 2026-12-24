@@ -53,8 +53,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, Point, Region,
-    Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
+    Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -67,8 +67,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::assemble::cgm_source;
 use crate::assemble::{
     annotate, build_geometry_report, circle_parameter_range_from_surface_branch,
-    link_payload_carriers, neutral_model_is_admissible, ordered_range, preserve_raw_payload,
-    rational_pcurve_arc, unwrap_angle, TypedCounts,
+    clear_trial_topology, give_up_faces, link_payload_carriers, neutral_model_is_admissible,
+    ordered_range, preserve_raw_payload, rational_pcurve_arc, unwrap_angle, TypedCounts,
 };
 use crate::container::{self, ContainerScan};
 use crate::coverage::{self};
@@ -3092,14 +3092,7 @@ fn try_decode_standard_population<'a>(
         // constructions, and native edge-support carriers.
         // Restore the source carriers for the analytic fallback by discarding
         // those candidate-owned rows before moving the model back.
-        topology_ir.geometry.bodies.clear();
-        topology_ir.geometry.regions.clear();
-        topology_ir.geometry.shells.clear();
-        topology_ir.geometry.faces.clear();
-        topology_ir.geometry.loops.clear();
-        topology_ir.geometry.coedges.clear();
-        topology_ir.geometry.edges.clear();
-        topology_ir.geometry.pcurves.clear();
+        clear_trial_topology(&mut topology_ir);
         topology_ir.geometry.curves.retain(|curve| {
             !curve.id.as_str().starts_with("catia:standard:curve#")
         });
@@ -3365,15 +3358,11 @@ scan,
         },
 topology_failure.map(StandardTopologyFailure::message));
     if let Some(failure) = topology_failure {
-        let code = CatiaLossCode::TopologyBoundaryGraphNotEmitted.kind();
-        report.losses.extend(given_up_faces.into_iter().map(|face| {
-            cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                face,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!("{code}: {}", failure.message()),
-            )
-            .loss()
-        }));
+        report.losses.extend(give_up_faces(
+            given_up_faces,
+            CatiaLossCode::TopologyBoundaryGraphNotEmitted,
+            failure.message(),
+        ));
     }
     if crate::families::standard::records::roster_uses_ffff_freeform(brep, &records) {
         report.losses.push(CatiaLossCode::GeometryFreeformCoreMidBytesAssumed.note(
@@ -3869,7 +3858,7 @@ fn standard_object_evidence(
         let stored_pcurves = if requested_pcurves.is_empty() {
             Vec::new()
         } else {
-            crate::families::a5a8::records::object_stream_pcurves(stream)
+            crate::families::a5a8::records::object_stream_pcurves(stream, frames.iter().copied())
         };
         for pcurve in stored_pcurves
             .into_iter()
@@ -4930,9 +4919,7 @@ fn attach_standard_topology(
             ir,
             annotations,
             body_kind,
-            &topology
-                .face_components()
-                .map_err(StandardTopologyError::Codec)?,
+            &topology.face_components(),
             admission,
         )
         .map_err(StandardTopologyError::Codec)?
@@ -5648,10 +5635,11 @@ fn emit_standard_topology(
     for surface_id in recharted {
         annotations.derived(&surface_id, "geometry")?;
     }
-    let mut edge_coedges = ctx.alloc_filled(
+    let first_coedge = ir.geometry.coedges.len();
+    let mut used_edges = ctx.alloc_filled(
         ir.geometry.edges.len(),
-        Vec::new(),
-        "catia_standard_edge_coedge_rows",
+        false,
+        "catia_standard_used_edge_rows",
     )?;
     for (face_index, face_topology) in topology.faces().iter().enumerate() {
         let surface = &ir.geometry.surfaces[surface_indices[&bindings[face_index].0]].geometry;
@@ -5662,31 +5650,16 @@ fn emit_standard_topology(
                 format_args!("{face_index}:{loop_index}"),
                 LoopId::mint,
             )?;
-            let mut vertices = Vec::new();
-            for edge_use in boundary.coedges() {
-                let vertex =
-                    standard_id("v", format_args!("{}", edge_use.end_vertex), VertexId::mint)?;
-                vertices.push(vertex);
-            }
-            let vertices: cadmpeg_ir::members::NonEmptyMembers<VertexId> =
-                vertices.try_into().map_err(CodecError::malformed)?;
-            let mut coedges = Vec::new();
-            let mut vertex_uses = Vec::new();
-            for (ordinal, vertex) in vertices.into_iter().enumerate() {
-                let coedge = standard_id(
-                    "coedge",
-                    format_args!("{face_index}:{loop_index}:{ordinal}"),
-                    CoedgeId::mint,
-                )?;
-                let after = coedge.clone();
-                vertex_uses.push(AnchoredVertexUse {
-                    vertex,
-                    after,
-                    pcurves: Vec::new(),
-                });
-                coedges.push(coedge);
-            }
-            let ring = cadmpeg_ir::topology::LoopRing::new(coedges, vertex_uses)
+            let coedges = (0..boundary.coedges().len())
+                .map(|ordinal| {
+                    standard_id(
+                        "coedge",
+                        format_args!("{face_index}:{loop_index}:{ordinal}"),
+                        CoedgeId::mint,
+                    )
+                })
+                .collect::<Result<_, _>>()?;
+            let ring = cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new())
                 .map_err(CodecError::malformed)?;
             let coedge_ids = ring.coedges();
             for (coedge_index, edge_use) in boundary.coedges().iter().enumerate() {
@@ -5819,8 +5792,7 @@ fn emit_standard_topology(
                     Ok((id, range))
                 })
                 .transpose()?;
-                let arena_index = ir.geometry.coedges.len();
-                edge_coedges[edge_use.edge_row].push(arena_index);
+                used_edges[edge_use.edge_row] = true;
                 let id = coedge_ids[coedge_index].clone();
                 annotate(
                     annotations,
@@ -5837,18 +5809,7 @@ fn emit_standard_topology(
                     annotations.derived(&id, "pcurves")?;
                 }
                 let pcurve_use = pcurve_id
-                    .map(|(pcurve, range)| {
-                        edge_use
-                            .reversed
-                            .then_some([range[1], range[0]])
-                            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                            .transpose()
-                            .map(|parameter_range| cadmpeg_ir::topology::PcurveUse {
-                                pcurve,
-                                isoparametric: None,
-                                parameter_range,
-                            })
-                    })
+                    .map(|(pcurve, range)| PcurveUse::over(pcurve, range, edge_use.reversed))
                     .transpose()
                     .map_err(cadmpeg_core::CodecError::malformed)?;
                 let pcurves: Vec<_> = pcurve_use.into_iter().collect();
@@ -5877,9 +5838,6 @@ fn emit_standard_topology(
             )?;
             annotations.derived(&loop_id, "face")?;
             annotations.derived(&loop_id, "boundary.coedges")?;
-            if !ring.vertex_uses().is_empty() {
-                annotations.derived(&loop_id, "boundary.vertex_uses")?;
-            }
             if face_loops.role(&loop_id) != LoopBoundaryRole::Unspecified {
                 annotations.derived(&ir.geometry.faces[face_index].id, "loops")?;
             }
@@ -5893,11 +5851,11 @@ fn emit_standard_topology(
         ir.geometry.faces[face_index].loops = face_loops;
     }
     let mut used_vertices = vec![false; ir.geometry.points.len()];
-    for (row, uses) in edge_coedges.iter().enumerate() {
+    for (row, used) in used_edges.iter().enumerate() {
         for vertex in edge_vertices[row] {
             used_vertices[vertex] = true;
         }
-        if uses.is_empty() {
+        if !used {
             let edge = ir.geometry.edges[row].id.clone();
             if let Some(shell) = shell_of_face(ir, supports[row].faces[0]) {
                 shell.add_wire_edge(edge);
@@ -5917,13 +5875,7 @@ fn emit_standard_topology(
             shell.add_free_vertex(vertex);
         }
     }
-    for uses in edge_coedges {
-        for (position, current) in uses.iter().enumerate() {
-            let next = uses[(position + 1) % uses.len()];
-            let next_id = ir.geometry.coedges[next].id.clone();
-            ir.geometry.coedges[*current].radial_next = next_id;
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(ir
         .geometry
         .edges

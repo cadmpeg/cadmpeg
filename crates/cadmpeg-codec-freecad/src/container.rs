@@ -193,6 +193,9 @@ pub(crate) fn scan<'a>(
     let mut accept = |file: &cadmpeg_container::EntryRecord,
                       expanded: Option<Vec<u8>>|
      -> Result<(), CodecError> {
+        if is_folder(file) {
+            return Ok(());
+        }
         let name = file.name.clone();
         if !crate::native::is_safe_entry_name(&name) {
             return Err(CodecError::malformed(format_args!(
@@ -290,6 +293,16 @@ pub(crate) fn scan<'a>(
         deflated,
         shapes,
     })
+}
+
+/// Whether an archive member is a folder: a safe path with one trailing `/`,
+/// and no content. The scan refuses every other name that ends in `/`.
+fn is_folder(file: &cadmpeg_container::EntryRecord) -> bool {
+    file.uncompressed_size == 0
+        && file
+            .name
+            .strip_suffix('/')
+            .is_some_and(crate::native::is_safe_entry_name)
 }
 
 /// Admit the aggregate extent before any worker can allocate. A session
@@ -462,6 +475,9 @@ pub(crate) fn entry_records<'a>(
     let mut readable = Vec::new();
     let mut stop = None;
     for entry in &scan.entries {
+        if entry.role == ContainerRole::Directory {
+            continue;
+        }
         let Some(bytes) = shapes
             .get(&entry.name)
             .map(Vec::as_slice)

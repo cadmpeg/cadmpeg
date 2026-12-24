@@ -128,7 +128,7 @@ pub(super) fn admit(
     version: u8,
 ) -> Result<BoxMember, CodecError> {
     if version != VERSION {
-        return Err(CodecError::malformed(format_args!(
+        return Err(CodecError::NotImplemented(format!(
             "Inventor PmDc box member has unsupported segment version {version}"
         )));
     }

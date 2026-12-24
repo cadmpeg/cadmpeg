@@ -37,6 +37,7 @@ use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 mod candidate_annotations;
 mod carrier_copy;
 mod given_up;
+mod hidden_layers;
 mod local_limits;
 mod polycurve_continuity;
 

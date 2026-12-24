@@ -6,6 +6,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
+use crate::geometry::carrier_use::{visit_uses, CarrierUse};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -91,22 +92,15 @@ pub(super) fn check_carrier_reachability(
     let mut curves = BorrowedIdentities::new();
     let mut pcurves = BorrowedIdentities::new();
     let mut points = BorrowedIdentities::new();
-    for face in &geometry.faces {
-        surfaces.insert_unique(face.surface.as_str(), ());
-    }
-    for edge in &geometry.edges {
-        if let Some(curve) = edge.curve() {
-            curves.insert_unique(curve.as_str(), ());
-        }
-    }
-    for coedge in &geometry.coedges {
-        if let Some(use_) = &coedge.use_curve {
-            curves.insert_unique(use_.curve.as_str(), ());
-        }
-        for use_ in &coedge.pcurves {
-            pcurves.insert_unique(use_.pcurve.as_str(), ());
-        }
-    }
+    visit_uses(ir, geometry, |use_| {
+        let (reached, id) = match use_ {
+            CarrierUse::Surface(id) => (&mut surfaces, id),
+            CarrierUse::Curve(id) => (&mut curves, id),
+            CarrierUse::Pcurve(id) => (&mut pcurves, id),
+            CarrierUse::Point(id) => (&mut points, id),
+        };
+        reached.insert_unique(id, ());
+    });
     for surface in &geometry.surfaces {
         if surface.source_object.is_some() {
             surfaces.insert_unique(surface.id.as_str(), ());
@@ -115,11 +109,6 @@ pub(super) fn check_carrier_reachability(
     for curve in &geometry.curves {
         if curve.source_object.is_some() {
             curves.insert_unique(curve.id.as_str(), ());
-        }
-    }
-    for loop_ in &geometry.loops {
-        for use_ in loop_.vertex_pcurves() {
-            pcurves.insert_unique(use_.pcurve.as_str(), ());
         }
     }
     for surface in &geometry.procedural_surfaces {
@@ -133,9 +122,6 @@ pub(super) fn check_carrier_reachability(
                     .map(super::super::ids::PcurveId::as_str),
             );
         }
-    }
-    for vertex in &geometry.vertices {
-        points.insert_unique(vertex.point.as_str(), ());
     }
     for point in &geometry.points {
         if point.source_object.is_some() {
@@ -156,41 +142,6 @@ pub(super) fn check_carrier_reachability(
             }
         }
     });
-    for binding in &ir.model.appearance_bindings {
-        match &binding.target.entity {
-            crate::appearance::AppearanceTarget::Surface(id) => {
-                surfaces.insert_unique(id.as_str(), ());
-            }
-            crate::appearance::AppearanceTarget::Curve(id) => {
-                curves.insert_unique(id.as_str(), ());
-            }
-            crate::appearance::AppearanceTarget::Point(id) => {
-                points.insert_unique(id.as_str(), ());
-            }
-            _ => {}
-        }
-    }
-
-    for item in ir
-        .model
-        .presentation_layers
-        .iter()
-        .flat_map(|layer| &layer.items)
-    {
-        match &item.entity {
-            crate::presentation::PresentationItem::Surface { surface } => {
-                surfaces.insert_unique(surface.as_str(), ());
-            }
-            crate::presentation::PresentationItem::Curve { curve } => {
-                curves.insert_unique(curve.as_str(), ());
-            }
-            crate::presentation::PresentationItem::Point { point } => {
-                points.insert_unique(point.as_str(), ());
-            }
-            _ => {}
-        }
-    }
-
     for procedural in &geometry.procedural_surfaces {
         if let Some(surface) = surface_owners.get_unique(procedural.id.as_str()).copied() {
             surfaces.insert_unique(surface.as_str(), ());

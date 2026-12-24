@@ -1431,10 +1431,9 @@ fn value_index_retains_only_uniqueness_for_repeated_fields() {
     let persistence = crate::test_support::legacy_persistence(data);
     let record = &persistence.integer_values.rows[0];
     let parent = record.parent.expect("value belongs to Solid");
-    let mut index = std::collections::BTreeMap::new();
-    super::value_index([record], &mut index);
+    let index = super::value_index([record]);
     assert_eq!(index.get(&(parent, "value")), Some(&Some(record)));
-    super::value_index(std::iter::repeat_n(record, 10_000), &mut index);
+    let index = super::value_index(std::iter::repeat_n(record, 10_000));
     assert_eq!(index.len(), 1);
     assert_eq!(index.get(&(parent, "value")), Some(&None));
 }

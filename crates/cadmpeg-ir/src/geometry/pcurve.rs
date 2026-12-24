@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod construction;
 pub mod evaluator;
+pub mod image;
 mod scaling_admitted;
 
 fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
@@ -1654,6 +1655,18 @@ impl PolarPcurveNurbs {
         &self.knots
     }
 
+    /// Reverse poles and reflect knots within an admitted parameter range.
+    /// The curve stays unchanged when a reflected knot is not finite.
+    pub fn reverse_parameterization_in_range(
+        &mut self,
+        start: FiniteReal,
+        end: FiniteReal,
+    ) -> Option<()> {
+        self.knots.reverse_reflected(start, end)?;
+        self.poles.reverse();
+        Some(())
+    }
+
     /// Build a polar NURBS from a source's pole and weight lanes.
     pub fn from_lanes<
         P: PoleValue<FinitePoint2>,
@@ -1728,6 +1741,43 @@ impl PolarPcurveNurbs {
     /// Whether the NURBS parameterization is periodic.
     pub const fn periodic(&self) -> bool {
         self.periodic
+    }
+
+    /// Whether the control polygon meets the ray of the half turn, where the
+    /// angle can jump by a turn. A polygon that lies on one side and touches
+    /// the ray does not meet it.
+    #[must_use]
+    pub fn meets_half_turn(&self) -> bool {
+        let poles: Vec<_> = self
+            .radial_control_points()
+            .into_iter()
+            .map(FinitePoint2::get)
+            .collect();
+        let below = poles.iter().any(|pole| pole.v < 0.0);
+        let above = poles.iter().any(|pole| pole.v > 0.0);
+        if !(below && above) {
+            return false;
+        }
+        let crosses = |first: Point2, second: Point2| {
+            let (lower, upper) = if first.v < 0.0 && second.v > 0.0 {
+                (first, second)
+            } else if second.v < 0.0 && first.v > 0.0 {
+                (second, first)
+            } else {
+                return false;
+            };
+            let span = upper.v - lower.v;
+            let crossing = (upper.u - lower.u).mul_add(-lower.v / span, lower.u);
+            !span.is_finite() || !crossing.is_finite() || crossing <= 0.0
+        };
+        let wraps = self.periodic
+            && poles
+                .first()
+                .zip(poles.last())
+                .is_some_and(|(first, last)| crosses(*last, *first));
+        wraps
+            || poles.iter().any(|pole| pole.v == 0.0 && pole.u <= 0.0)
+            || poles.windows(2).any(|pair| crosses(pair[0], pair[1]))
     }
 }
 
@@ -1925,6 +1975,30 @@ impl PcurveNurbs {
         )
     }
 
+    /// Project each pole of a model-space curve into a parameter plane,
+    /// keeping its weight.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a projected pole with a non-finite coordinate.
+    pub fn project(
+        curve: &NurbsCurve,
+        mut project: impl FnMut(Point3) -> Point2,
+    ) -> Result<Self, NurbsError> {
+        let points: Vec<Point2> = curve
+            .control_points()
+            .into_iter()
+            .map(|point| project(point.get()))
+            .collect();
+        Self::from_checked_lanes(
+            curve.degree(),
+            curve.knots().clone(),
+            points,
+            curve.weights(),
+            curve.periodic(),
+        )
+    }
+
     /// Curve degree.
     pub fn degree(&self) -> u32 {
         self.inner.degree
@@ -2076,6 +2150,19 @@ impl PcurveNurbs {
         let inner = Arc::make_mut(&mut self.inner);
         inner.knots.reverse_negated();
         inner.poles.reverse();
+    }
+
+    /// Reverse poles and reflect knots within an admitted parameter range.
+    /// The curve stays unchanged when a reflected knot is not finite.
+    pub fn reverse_parameterization_in_range(
+        &mut self,
+        start: FiniteReal,
+        end: FiniteReal,
+    ) -> Option<()> {
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.knots.reverse_reflected(start, end)?;
+        inner.poles.reverse();
+        Some(())
     }
 }
 

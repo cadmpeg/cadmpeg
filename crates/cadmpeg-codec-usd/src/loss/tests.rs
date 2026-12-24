@@ -51,6 +51,7 @@ fn code_strings_are_pinned() {
             "physics.property-not-transferred",
             "export.vertex-precision",
             "export.face-not-written",
+            "export.mesh-coarse",
             "export.curve-not-written",
             "export.channel-not-written",
             "export.display-mesh-not-written",

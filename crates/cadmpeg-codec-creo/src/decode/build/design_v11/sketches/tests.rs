@@ -2,6 +2,8 @@
 use crate::decode::section::relation::{LocusPair, SameCoordinate};
 use crate::decode::section::test_support;
 use crate::decode::section::{SectionEntity, SectionFrame};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
 

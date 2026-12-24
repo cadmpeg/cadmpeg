@@ -13,7 +13,6 @@ use crate::tessellation::scene_classes;
 use crate::tessellation::PersistentJoinVerdict;
 use crate::tessellation::PersistentJoinWithhold;
 use crate::tessellation::ReusedTagVerdict;
-use crate::tessellation::CLASS_MARKER;
 use crate::test_support::cstring;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::tessellation::class_with_sources;
@@ -60,11 +59,7 @@ fn scene_objects_carry_history_source_identity() {
 #[test]
 fn anonymous_scene_object_counts_do_not_create_source_bindings() {
     let mut payload = Vec::new();
-    payload.extend_from_slice(CLASS_MARKER);
-    let class = b"moDirectionLight_c";
-    payload
-        .extend_from_slice(&(u16::try_from(class.len()).expect("length fits u16")).to_le_bytes());
-    payload.extend_from_slice(class);
+    crate::test_support::put_class_declaration(&mut payload, 1, "moDirectionLight_c");
     for name in ["UnNamed", "Another"] {
         payload.extend_from_slice(&1_u32.to_le_bytes());
         payload.extend_from_slice(&[0xff, 0xfe, 0xff, 7]);

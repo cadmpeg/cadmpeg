@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores, as picks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
@@ -87,13 +87,9 @@ impl<'a> Reader<'a> {
 
     /// The one record of the feature with the number `source`, and that feature,
     /// where it precedes this one.
-    fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+    pub(super) fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
         let context = self.context;
-        let records = context.read.histories.iter();
-        let mut matching = records
-            .flat_map(|history| &history.features)
-            .filter(|record| record.source_value() == Some(source));
-        let record = matching.next().filter(|_| matching.next().is_none())?;
+        let record = context.read.record_of_source(source)?;
         let feature = context.features.get(&record.id)?;
         context
             .precedes(feature, &self.feature.id)
@@ -478,19 +474,13 @@ fn through<K: ConstructionKind>(
     role: Option<InputRole>,
     reference: OrderedSelection,
 ) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role,
-            reference: Some(InputReference::Picks(reference)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
+    let input = ConstructionInput {
+        role,
+        reference: Some(InputReference::Picks(reference)),
+        value: None,
+        reversed: None,
+    };
+    Construction::new(vec![input], None)
 }
 
 /// Metres to the millimetres of the model.
@@ -521,11 +511,7 @@ pub(super) fn axis_through(
 
 /// The construction that coincides with `reference`.
 pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
-    let role = InputRole {
-        subject: Subject::Whole,
-        relation: Relation::Coincident,
-    };
-    through(Some(role), reference)
+    Construction::new(vec![ConstructionInput::coincident(reference)], None)
 }
 
 /// The construction from `reference`, whose role the record does not state.

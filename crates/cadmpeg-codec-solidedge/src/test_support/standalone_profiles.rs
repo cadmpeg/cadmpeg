@@ -142,6 +142,7 @@ fn standalone_profile_with_slots(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         (
             "PSMtypetable",
             if doubles.is_empty() {
@@ -192,6 +193,7 @@ pub(crate) fn protrusion_of_profiles(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         ("PSMtypetable", type_table(classes, &[])),
     ])
 }

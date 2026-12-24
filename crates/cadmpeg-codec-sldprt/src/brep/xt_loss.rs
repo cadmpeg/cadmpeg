@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The SLDPRT loss wording of the shared XT driver's facts.
 
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::driver::XtStats;
 use cadmpeg_parasolid::xt::issue::{
-    exhausted_phases, intersection_rejection_message, XtLoss, XtProjectIssue,
+    completion_bound_facts, intersection_rejection_message, XtLoss, XtProjectIssue,
 };
 use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
@@ -44,7 +45,8 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::IntersectionIdentityDuplicated { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::CarrierMeshNotTransferred { .. } => Code::GeometryMeshBodyNotTransferred,
         XtLoss::SurfaceCurveParametersUnconverted { .. }
-        | XtLoss::SurfaceCurveUnserialized { .. } => Code::GeometryPcurveNotTransferred,
+        | XtLoss::SurfaceCurveUnserialized { .. }
+        | XtLoss::FinPcurveRejected { .. } => Code::GeometryPcurveNotTransferred,
         XtLoss::IntersectionLimitAbsent { .. } => Code::GeometryIntersectionTerminatorAbsent,
         XtLoss::IntersectionCacheToleranceUnverified { .. } => {
             Code::GeometryCompletionBudgetExhausted
@@ -53,12 +55,6 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::EdgeIntervalOffChart { .. } => Code::TopologyEdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => Code::TopologyEdgeIntervalDropped,
         XtLoss::FinPcurveIncidenceAssumed { .. } => Code::TopologyFinPcurveIncidenceAssumed,
-        XtLoss::FinPcurveRejected { count, .. } => {
-            return Some(Code::GeometryPcurveNotTransferred.note(format!(
-                "{count} FIN pcurve(s) whose ends miss the vertices of their curved edge are \
-                 not attached to their coedges"
-            )));
-        }
         XtLoss::TopologyShellWithheld { .. } => Code::TopologyOwnershipWithheld,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,
@@ -88,15 +84,18 @@ pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The loss for the bounded geometry phases that stopped at their limits.
-pub(super) fn budget_loss(stats: &XtStats) -> Option<LossNote> {
-    let stopped = exhausted_phases(&stats.completion, stats.adaptive_geometry_exhausted);
-    (!stopped.is_empty()).then(|| {
-        SldprtLossCode::GeometryCompletionBudgetExhausted.note(format!(
-            "{} stopped at the work limit before every carrier completed",
-            stopped.join(", ")
-        ))
-    })
+/// The losses of the bounded geometry phases that stopped at their limits and
+/// of the intersection lanes that geometric completion left incomplete.
+pub(super) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
+    use SldprtLossCode as Code;
+    let facts = completion_bound_facts(ir, stats);
+    let bounded = facts
+        .bounded_message()
+        .map(|message| Code::GeometryCompletionBudgetExhausted.note(message));
+    let unresolved = facts
+        .unresolved_message()
+        .map(|message| Code::GeometryPcurveNotTransferred.note(message));
+    bounded.into_iter().chain(unresolved).collect()
 }
 
 /// The loss for intersection constructions the shared driver refused.

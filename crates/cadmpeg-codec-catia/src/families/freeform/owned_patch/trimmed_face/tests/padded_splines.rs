@@ -32,7 +32,6 @@ fn padded_payload(leading: usize, control: u8) -> Vec<u8> {
 fn padded_terminal_reading_keeps_the_stored_spline_and_active_interval() {
     for leading in [0, 2] {
         let payload = padded_payload(leading, 9);
-        assert!(trim_curves::spline(&payload).is_none());
         let bytes = b2_frame(0x21, 5, &payload);
         let records = consolidated_records(&bytes);
         assert_eq!(records.len(), 1);
@@ -69,16 +68,16 @@ fn padded_terminal_reading_keeps_the_stored_spline_and_active_interval() {
 
 #[test]
 fn padded_terminal_reading_requires_complete_padding_and_controls() {
-    for control in [1, 5, 13, 0xfd] {
-        assert!(trim_curves::padded_spline(&padded_payload(0, control)).is_none());
+    for control in [1, 13, 0xfd] {
+        assert!(ChartSpline::read(&padded_payload(0, control)).is_none());
     }
     let mut bytes = padded_payload(0, 9);
     let tail = bytes.len() - 2;
     bytes[tail] = 13;
-    assert!(trim_curves::padded_spline(&bytes).is_none());
+    assert!(ChartSpline::read(&bytes).is_none());
     let bytes = padded_payload(0, 9);
     for len in [1, 16, bytes.len() - 1] {
-        assert!(trim_curves::padded_spline(&bytes[..len]).is_none());
+        assert!(ChartSpline::read(&bytes[..len]).is_none());
     }
     let mut unpadded = vec![5, 0x7e];
     unpadded.extend(1.0_f64.to_le_bytes());
@@ -91,5 +90,5 @@ fn padded_terminal_reading_requires_complete_padding_and_controls() {
         unpadded.extend(0.0_f64.to_le_bytes());
     }
     unpadded.extend([1, 9]);
-    assert!(trim_curves::padded_spline(&unpadded).is_none());
+    assert!(ChartSpline::read(&unpadded).is_none());
 }

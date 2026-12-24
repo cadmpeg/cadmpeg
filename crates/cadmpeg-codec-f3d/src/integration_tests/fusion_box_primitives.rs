@@ -7,7 +7,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
+use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-6;
@@ -72,6 +72,9 @@ fn a_box_joined_onto_a_face_stands_on_that_face() {
         primitive["output"]["boolean"]["op"]["kind"], "join",
         "{primitive}"
     );
+    let targets = &primitive["output"]["boolean"]["targets"];
+    assert_eq!(targets["kind"], "selected", "{primitive}");
+    assert_eq!(picks(targets).len(), 1, "{primitive}");
     assert_extents(extents, [[0.0, 0.0, 10.0], [10.0, 8.0, 15.0]]);
 }
 
