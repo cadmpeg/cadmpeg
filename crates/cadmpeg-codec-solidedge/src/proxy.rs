@@ -552,6 +552,19 @@ pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
     ends.next().is_none().then_some(end)
 }
 
+/// Whether `bytes` contains at least one occurrence of `name` immediately
+/// after its own `u32` byte count. `name` includes its zero byte.
+pub(crate) fn has_counted_name(bytes: &[u8], name: &[u8]) -> bool {
+    bytes.windows(name.len()).enumerate().any(|(at, value)| {
+        value == name
+            && at
+                .checked_sub(4)
+                .and_then(|start| View::u32_le_at(bytes, start))
+                .and_then(|count| usize::try_from(count).ok())
+                == Some(name.len())
+    })
+}
+
 /// The edges of a curve that feature `owner` made, as a sweep path, and
 /// whether each record reads. A proxy without a readable record is an error.
 pub(crate) fn curve_path(

@@ -829,7 +829,7 @@ pub(crate) fn sketch_document_with_classes(
 
 /// A document with one base-plane triple, the feature object 10 with body
 /// `body`, the objects `extra` and a navigator that lists the feature.
-fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
+pub(crate) fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
     feature_with_streams(body, extra, classes, &[])
 }
 
@@ -971,7 +971,7 @@ fn dim_body(p: usize, target: u32, repeat: u32, value: f64) -> Vec<u8> {
     body
 }
 
-fn slot_object(id: u32, slot: Slot) -> Option<Object> {
+pub(crate) fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     let (form, body) = match slot {
         Slot::KeyPoint(_) | Slot::ExternalKeyPoint(_) => {
             let mut body = vec![0_u8; 360 - 8];

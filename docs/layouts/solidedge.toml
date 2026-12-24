@@ -1676,7 +1676,7 @@ name = "diameter"
 offset = 12
 type = "f64"
 source = "spec"
-anchor = "| 12 | `f64` hole diameter; the tap drill diameter of a tapped hole |"
+anchor = "| 12 | `f64` hole diameter; the tap drill or nominal thread diameter of a tapped hole |"
 
 [[record.field]]
 name = "head_diameter"
@@ -1711,10 +1711,17 @@ type = "f64"
 source = "spec"
 anchor = "| 72 | `f64` hole depth |"
 
-[[record.gap]]
+[[record.field]]
+name = "threaded"
 offset = 80
-size = 12
-note = "§7.2 states no field between the hole depth and the thread depth."
+type = "u32"
+source = "spec"
+anchor = "| 80 | `u32` threaded flag: `1` for a tapped hole, `0` otherwise |"
+
+[[record.gap]]
+offset = 84
+size = 8
+note = "§7.2 states no field between the threaded flag and the thread depth."
 
 [[record.field]]
 name = "thread_depth"
@@ -1729,7 +1736,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
 section = "7.2"
 anchor = "Each `CLSID_JHole2d` member of the profile is one hole position."
-size = 24
+size = 48
 
 [[record.gap]]
 offset = 0
@@ -1749,6 +1756,18 @@ offset = 16
 type = "f64"
 source = "spec"
 anchor = "values at object offsets 8 and 16 are the position x and y in the profile"
+
+[[record.gap]]
+offset = 24
+size = 16
+note = "§7.2 states no field between position y and bore diameter."
+
+[[record.field]]
+name = "bore_diameter"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "When present, the `f64` at object offset 40 is the bore diameter"
 
 [[record]]
 name = "hole_thread"
@@ -1790,7 +1809,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
 section = "6.4"
 anchor = "The axis of a revolved feature is a `CLSID_JMRefAxis` object."
-size = 61
+size = 77
 
 [[record.gap]]
 offset = 0
@@ -1818,6 +1837,18 @@ offset = 37
 type = "f64[3]"
 source = "spec"
 anchor = "axis in model space, and the three `f64` at offset 37 are the unit axis"
+
+[[record.gap]]
+offset = 61
+size = 8
+note = "§6.4 states no field between the direction and the length."
+
+[[record.field]]
+name = "length"
+offset = 69
+type = "f64"
+source = "spec"
+anchor = "When present, the `f64` at offset 69 is the finite axis length in"
 
 [[record]]
 name = "pattern_group"
@@ -8087,6 +8118,147 @@ offset = 68
 type = "u32"
 source = "spec"
 anchor = "60, 64 and 68 are `16`, `0x80000000`"
+
+[[record]]
+name = "dimension_older_450"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 450-byte dimension form"
+size = 202
+
+[[record.gap]]
+offset = 0
+size = 136
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 136
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 450-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 140
+type = "u32"
+source = "spec"
+anchor = "The 450-byte dimension form"
+
+[[record.gap]]
+offset = 144
+size = 46
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 190
+type = "u32"
+source = "spec"
+anchor = "The 450-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 194
+type = "f64"
+source = "spec"
+anchor = "The 450-byte dimension form"
+
+[[record]]
+name = "dimension_older_410"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 410-byte dimension form"
+size = 182
+
+[[record.gap]]
+offset = 0
+size = 116
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 116
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 410-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 120
+type = "u32"
+source = "spec"
+anchor = "The 410-byte dimension form"
+
+[[record.gap]]
+offset = 124
+size = 46
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 170
+type = "u32"
+source = "spec"
+anchor = "The 410-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 174
+type = "f64"
+source = "spec"
+anchor = "The 410-byte dimension form"
+
+[[record]]
+name = "dimension_older_358"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 358-byte dimension form"
+size = 170
+
+[[record.gap]]
+offset = 0
+size = 104
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 104
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 358-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 108
+type = "u32"
+source = "spec"
+anchor = "The 358-byte dimension form"
+
+[[record.gap]]
+offset = 112
+size = 46
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 158
+type = "u32"
+source = "spec"
+anchor = "The 358-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 162
+type = "f64"
+source = "spec"
+anchor = "The 358-byte dimension form"
 
 [[record]]
 name = "dimension_legacy_325"

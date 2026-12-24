@@ -29,20 +29,39 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::{
-    axis_at, double_slot, is, measure_slot, named, optional_double_slot, output, profile_of,
-    profile_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
+    axis_at, axis_length_at, double_slot, is, measure_slot, named, optional_double_slot, output,
+    profile_of, profile_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
 };
 use crate::features::{feature_id, part_functions, Listed};
-use crate::layout::helix_options;
+use crate::layout::{helix_options, sweep_list_header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::sketches::{HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION};
+use cadmpeg_core::decode::View;
 
 fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {
     pitch * ratio / (1.0 - ratio * turns / 2.0)
 }
 
-/// The function of a helical protrusion.
-const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
+/// Byte offset relative to the end of the function name for the thin-wall
+/// list header (`0x8000_0010, 5, 0x8000_0000`) (§6.5).
+const THIN_WALL_HEADER: usize = 624;
+
+/// Whether the feature stores the 5-entry thin-wall list at `THIN_WALL_HEADER`.
+fn has_thin_wall_list(object: &Object<'_>, end: usize) -> bool {
+    let Some(header) = end.checked_add(THIN_WALL_HEADER) else {
+        return false;
+    };
+    View::u32_le_at(object.bytes, header) == Some(sweep_list_header::OPENING_VALUE)
+        && header
+            .checked_add(sweep_list_header::COUNT)
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+            == Some(5)
+        && header
+            .checked_add(sweep_list_header::CLOSING)
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+            == Some(sweep_list_header::CLOSING_VALUE)
+}
 
 /// The stored options that set the pitch law and the taper (§6.5).
 const LAW_SLOTS: [(usize, &str); 5] = [
@@ -151,6 +170,8 @@ fn helix(
     object: &Object<'_>,
     end: usize,
     profile: &Profile,
+    cut: bool,
+    thin_wall_present: bool,
 ) -> Result<(FeatureOperation, TaperSide), String> {
     let kind = double_slot(
         cluster,
@@ -189,9 +210,9 @@ fn helix(
     } else {
         return Err(format!("the hand value {hand} is not 1 or 2"));
     };
-    let height = double_slot(cluster, types, object, end, helix_options::HEIGHT, "height")?;
-    let pitch = double_slot(cluster, types, object, end, helix_options::PITCH, "pitch")?;
-    let turns = double_slot(
+    let mut height = double_slot(cluster, types, object, end, helix_options::HEIGHT, "height")?;
+    let mut pitch = double_slot(cluster, types, object, end, helix_options::PITCH, "pitch")?;
+    let mut turns = double_slot(
         cluster,
         types,
         object,
@@ -199,6 +220,17 @@ fn helix(
         helix_options::TURNS,
         "revolutions",
     )?;
+    if height == 0.0 {
+        if let Some(axis_length) = axis_length_at(cluster, types, object, end, helix_options::AXIS)
+        {
+            height = axis_length;
+            if turns == 0.0 && pitch > 0.0 {
+                turns = height / pitch;
+            } else if pitch == 0.0 && turns > 0.0 {
+                pitch = height / turns;
+            }
+        }
+    }
     if !(height > 0.0 && pitch > 0.0 && turns > 0.0) {
         return Err("the height, pitch or revolutions is not positive".to_owned());
     }
@@ -245,16 +277,19 @@ fn helix(
             );
         }
     }
-    for (after, name) in THIN_WALL_SLOTS {
-        if let Ok(value) = measure_slot(cluster, types, object, end, after, name) {
-            let value = if after == helix_options::THIN_WALL_THICKNESS {
-                Length::new(value * MM_PER_M)
-                    .map(|value| NativeOption::Length(Dimension::Literal(value)))
-            } else {
-                FiniteReal::new(value).map(|value| NativeOption::Real(Dimension::Literal(value)))
-            };
-            if let Some(value) = value {
-                insert(&mut native_options, name, value);
+    if thin_wall_present {
+        for (after, name) in THIN_WALL_SLOTS {
+            if let Ok(value) = measure_slot(cluster, types, object, end, after, name) {
+                let value = if after == helix_options::THIN_WALL_THICKNESS {
+                    Length::new(value * MM_PER_M)
+                        .map(|value| NativeOption::Length(Dimension::Literal(value)))
+                } else {
+                    FiniteReal::new(value)
+                        .map(|value| NativeOption::Real(Dimension::Literal(value)))
+                };
+                if let Some(value) = value {
+                    insert(&mut native_options, name, value);
+                }
             }
         }
     }
@@ -336,7 +371,7 @@ fn helix(
             },
             hand: Some(Dimension::Literal(hand)),
         },
-        output: output(false),
+        output: output(cut),
         native_options,
         source_settings: BTreeMap::new(),
     }));
@@ -439,11 +474,21 @@ pub(crate) fn project(
         .map(|(i, row)| (row.id.clone(), i))
         .collect::<std::collections::BTreeMap<_, _>>();
     for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
-        function == HELIX_FUNCTION
+        matches!(function, HELIX_FUNCTION | HELIX_CUTOUT_FUNCTION)
     }) {
         let id = feature_id(object_id);
+        let cut = function == HELIX_CUTOUT_FUNCTION;
+        let thin_wall_present = has_thin_wall_list(&object, end);
         let mut members_unread = false;
-        for (after, name) in THIN_WALL_SLOTS.into_iter().chain([OPTION_SELECTOR]) {
+        let checked_slots: Vec<(usize, &str)> = if thin_wall_present {
+            THIN_WALL_SLOTS
+                .into_iter()
+                .chain([OPTION_SELECTOR])
+                .collect()
+        } else {
+            vec![OPTION_SELECTOR]
+        };
+        for (after, name) in checked_slots {
             if !slot(&object, end, after).is_ok_and(|id| id != 0) {
                 continue;
             }
@@ -466,11 +511,24 @@ pub(crate) fn project(
             .find(|sketch| sketch.owner == id)
             .map(|sketch| sketch.id.clone());
         let read = match sketch.and_then(|sketch| profile_of(ir, &sketch)) {
-            Some(profile) => helix(cluster, types, &object, end, &profile),
+            Some(profile) => helix(
+                cluster,
+                types,
+                &object,
+                end,
+                &profile,
+                cut,
+                thin_wall_present,
+            ),
             None => Err("the profile is not a stated sketch".to_owned()),
         };
         match read {
             Ok((operation, taper_side)) => {
+                if cut {
+                    losses.push(SolidEdgeLossCode::FeatureHelixCutoutAssumed.note(format!(
+                        "feature object {object_id:#x}: the helical cutout uses the slots and axis-length height fallback of a helical protrusion with a cut boolean; unstated cutout options could differ"
+                    )));
+                }
                 match taper_side {
                     TaperSide::Absent | TaperSide::Kept => {}
                     TaperSide::Assumed => {
@@ -486,9 +544,10 @@ pub(crate) fn project(
                         )));
                     }
                 }
-                if THIN_WALL_SLOTS
-                    .into_iter()
-                    .any(|(after, _)| slot(&object, end, after).is_ok_and(|id| id != 0))
+                if thin_wall_present
+                    && THIN_WALL_SLOTS
+                        .into_iter()
+                        .any(|(after, _)| slot(&object, end, after).is_ok_and(|id| id != 0))
                 {
                     losses.push(SolidEdgeLossCode::FeatureHelixThinWallNative.note(
                         "Helix thin-wall enabled, end caps, remove-inside, thickness and side remain native; the helical sweep has no thin-wall fields.",

@@ -719,22 +719,23 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `hole_type` | `u32` | little | spec | \| 8 \| `u32` hole type: `0` simple, `1` countersink, `2` counterbore, `3` tapped \| |
-| 12 | 8 | `diameter` | `f64` | little | spec | \| 12 \| `f64` hole diameter; the tap drill diameter of a tapped hole \| |
+| 12 | 8 | `diameter` | `f64` | little | spec | \| 12 \| `f64` hole diameter; the tap drill or nominal thread diameter of a tapped hole \| |
 | 20 | 8 | `head_diameter` | `f64` | little | spec | \| 20 \| `f64` counterbore or countersink diameter \| |
 | 28 | 8 | `head_depth` | `f64` | little | spec | \| 28 \| `f64` counterbore depth \| |
 | 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
 | 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth \| |
+| 80 | 4 | `threaded` | `u32` | little | spec | \| 80 \| `u32` threaded flag: `1` for a tapped hole, `0` otherwise \| |
 | 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth, in millimetres \| |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the hole type.
 - `44..72` (28 B): §7.2 states no field between the countersink angle and the hole depth.
-- `80..92` (12 B): §7.2 states no field between the hole depth and the thread depth.
+- `84..92` (8 B): §7.2 states no field between the threaded flag and the thread depth.
 
 ## `hole_2d`
 
-Spec §7.2 · layout: byte offsets · size: 24 B
+Spec §7.2 · layout: byte offsets · size: 48 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
@@ -743,10 +744,12 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 8 | `x` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
 | 16 | 8 | `y` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
+| 40 | 8 | `bore_diameter` | `f64` | little | spec | When present, the `f64` at object offset 40 is the bore diameter |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the position x.
+- `24..40` (16 B): §7.2 states no field between position y and bore diameter.
 
 ## `hole_thread`
 
@@ -767,7 +770,7 @@ Unstated regions:
 
 ## `ref_axis`
 
-Spec §6.4 · layout: byte offsets · size: 61 B
+Spec §6.4 · layout: byte offsets · size: 77 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/extents.rs`
@@ -777,10 +780,12 @@ Parsed by:
 | 12 | 1 | `marker` | `u8` | little | spec | object offset 12 is `3`. · value `3` |
 | 13 | 24 | `point` | `f64[3]` | little | spec | The three `f64` at offset 13 are a point on the |
 | 37 | 24 | `direction` | `f64[3]` | little | spec | axis in model space, and the three `f64` at offset 37 are the unit axis |
+| 69 | 8 | `length` | `f64` | little | spec | When present, the `f64` at offset 69 is the finite axis length in |
 
 Unstated regions:
 
 - `0..12` (12 B): §6.4 states no field before the axis marker.
+- `61..69` (8 B): §6.4 states no field between the direction and the length.
 
 ## `pattern_group`
 
@@ -3402,6 +3407,63 @@ Parsed by:
 Unstated regions:
 
 - `0..60` (60 B): Offsets start after the zero byte of the function name.
+
+## `dimension_older_450`
+
+Spec §7.1 · layout: byte offsets · size: 202 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 136 | 4 | `marker` | `u32` | little | spec | The 450-byte dimension form · value `1` |
+| 140 | 4 | `target` | `u32` | little | spec | The 450-byte dimension form |
+| 190 | 4 | `target_repeat` | `u32` | little | spec | The 450-byte dimension form |
+| 194 | 8 | `value` | `f64` | little | spec | The 450-byte dimension form |
+
+Unstated regions:
+
+- `0..136` (136 B): Fields before the marker are not read.
+- `144..190` (46 B): Fields between the target references are not read.
+
+## `dimension_older_410`
+
+Spec §7.1 · layout: byte offsets · size: 182 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 116 | 4 | `marker` | `u32` | little | spec | The 410-byte dimension form · value `1` |
+| 120 | 4 | `target` | `u32` | little | spec | The 410-byte dimension form |
+| 170 | 4 | `target_repeat` | `u32` | little | spec | The 410-byte dimension form |
+| 174 | 8 | `value` | `f64` | little | spec | The 410-byte dimension form |
+
+Unstated regions:
+
+- `0..116` (116 B): Fields before the marker are not read.
+- `124..170` (46 B): Fields between the target references are not read.
+
+## `dimension_older_358`
+
+Spec §7.1 · layout: byte offsets · size: 170 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 104 | 4 | `marker` | `u32` | little | spec | The 358-byte dimension form · value `1` |
+| 108 | 4 | `target` | `u32` | little | spec | The 358-byte dimension form |
+| 158 | 4 | `target_repeat` | `u32` | little | spec | The 358-byte dimension form |
+| 162 | 8 | `value` | `f64` | little | spec | The 358-byte dimension form |
+
+Unstated regions:
+
+- `0..104` (104 B): Fields before the marker are not read.
+- `112..158` (46 B): Fields between the target references are not read.
 
 ## `dimension_legacy_325`
 

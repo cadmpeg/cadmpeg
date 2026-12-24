@@ -1750,3 +1750,64 @@ fn a_sheet_metal_cutout_reads_as_a_cutout_by_assumption() {
         assert!(design_errors(&sheet).is_empty());
     }
 }
+
+#[test]
+fn embassy_limiting_vertex_reads_key_point_and_refuses_other_class() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, Object,
+        EXTENT_CLASSES, EXTENT_SET,
+    };
+    let build = |vertex_class: &str, with_guid: bool| {
+        let mut classes = EXTENT_CLASSES.to_vec();
+        let vertex_form = u16::try_from(classes.len()).unwrap();
+        classes.push(vertex_class);
+        let mut body = part_body_with_profile("JMProtrusionFunction", 72, EXTENT_SET + 1);
+        let end = body.len() - 72 - 4;
+        body.resize(end + 200, 0);
+        let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &square());
+        for (idx, (after, val)) in [(100, 72.0), (128, 2.0)].into_iter().enumerate() {
+            let id = 400 + u32::try_from(idx).unwrap();
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, Slot::Double(val)).unwrap());
+        }
+        let mut kp = vec![0_u8; 360 - 8];
+        kp[200 - 8..204 - 8].copy_from_slice(&411_u32.to_le_bytes());
+        body[end + 184..end + 188].copy_from_slice(&410_u32.to_le_bytes());
+        extra.push(Object {
+            id: 410,
+            form: 17,
+            flags: 0,
+            body: kp,
+        });
+        let mut vtx = vec![0_u8; 80];
+        if with_guid {
+            vtx[16..32].copy_from_slice(&[
+                0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a, 0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b,
+                0x41, 0x02,
+            ]);
+            vtx[32..40].copy_from_slice(&0.0_f64.to_le_bytes());
+            vtx[40..48].copy_from_slice(&0.0_f64.to_le_bytes());
+            vtx[48..56].copy_from_slice(&0.015_f64.to_le_bytes());
+        }
+        extra.push(Object {
+            id: 411,
+            form: vertex_form,
+            flags: 0,
+            body: vtx,
+        });
+        decode(feature_with_groups(body, extra, &classes))
+    };
+    let ok = build("CLSID_JMembassy", true);
+    assert!(matches!(
+        extrude_of(&ok).span,
+        Some(cadmpeg_ir::design::ops::shared::Span::Between { ref end, .. })
+            if matches!(end.as_ref(), cadmpeg_ir::design::ops::shared::Limit::ToPoint(_))
+    ));
+    assert!(codes(&ok).contains(&"feature.key-point-pick-assumed".to_owned()));
+    let refused = build("CLSID_JMPart", true);
+    assert!(matches!(
+        &refused.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+}

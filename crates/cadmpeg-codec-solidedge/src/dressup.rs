@@ -108,11 +108,23 @@ const HOLE_SIMPLE: u32 = 0;
 const HOLE_COUNTERSINK: u32 = 1;
 const HOLE_COUNTERBORE: u32 = 2;
 const HOLE_TAPPED: u32 = 3;
+/// Millimetres per inch for inch-unit thread tables (§7.2).
+const MM_PER_IN: f64 = 25.4;
+/// Counted update function names preceding the inline thread block (§7.2).
+const HOLE_UPDATE_NAMES: [&[u8]; 2] = [
+    b"JMHoleDataToHole2dUpdateFunc\0",
+    b"JMDimToHoleDataUpdateFunc\0",
+];
+/// Gap between the update slots and the three thread diameters (§7.2).
+const THREAD_DIAMETERS_GAP: usize = 4;
 
 /// The set kinds of a round (§7.3).
 const SET_CONSTANT_RADIUS: f64 = 1.0;
 const SET_VARIABLE_RADIUS: f64 = 2.0;
 
+/// The distance in metres within which two `CLSID_JHole2d` bore diameters
+/// agree.
+const EPS_SAME_BORE_M: f64 = 1e-9;
 /// The distance in millimetres within which a vertex coincides with an edge
 /// end.
 const EPS_SAME_VERTEX_MM: f64 = 1e-3;
@@ -245,6 +257,125 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
         length: depth.map(ThreadLength::Blind),
         modeled: None,
     })
+}
+
+/// The end offset of the last counted hole-update function name in `bytes`.
+fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
+    let mut last: Option<usize> = None;
+    for name in HOLE_UPDATE_NAMES {
+        for (at, window) in bytes.windows(name.len()).enumerate() {
+            if window != name {
+                continue;
+            }
+            let count = at
+                .checked_sub(4)
+                .and_then(|start| View::u32_le_at(bytes, start))
+                .and_then(|count| usize::try_from(count).ok());
+            if count == Some(name.len()) {
+                let end = at.checked_add(name.len())?;
+                last = Some(last.map_or(end, |prev| prev.max(end)));
+            }
+        }
+    }
+    last
+}
+
+/// The thread block stored after the update slots of a threaded
+/// `CLSID_JMHolePropData` object whose offset-80 flag is `1` (§7.2).
+fn threaded_hole_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
+    let bytes = prop.bytes;
+    let last_end = last_update_name_end(bytes)?;
+    let count = usize::try_from(View::u32_le_at(bytes, last_end)?).ok()?;
+    let mut at = last_end.checked_add(4)?;
+    for _ in 0..count {
+        at = crate::thread::skip_slot(bytes, at)?;
+    }
+    at = at.checked_add(THREAD_DIAMETERS_GAP)?;
+    let major = View::f64_le_at(bytes, at)?;
+    let internal_minor = View::f64_le_at(bytes, at.checked_add(8)?)?;
+    let minor = View::f64_le_at(bytes, at.checked_add(16)?)?;
+    if !(major.is_finite()
+        && internal_minor.is_finite()
+        && minor.is_finite()
+        && minor > 0.0
+        && internal_minor > 0.0
+        && major > internal_minor)
+    {
+        return None;
+    }
+    let (designation, after_designation) =
+        crate::thread::read_utf16_counted(bytes, at.checked_add(24)?)?;
+    if designation.is_empty() {
+        return None;
+    }
+    let standard = crate::thread::parse_standard_after_designation(bytes, after_designation);
+    let scale = if standard.as_deref().is_some_and(|s| s.contains("Inch")) {
+        MM_PER_IN
+    } else {
+        1.0
+    };
+    let designation = NonBlankString::new(designation)?;
+    let standard = match standard.and_then(NonBlankString::new) {
+        Some(std_name) => StandardSize {
+            standard: std_name,
+            kind: None,
+            size: Some(Dimension::Literal(designation)),
+            class: None,
+        },
+        None => StandardSize {
+            standard: designation,
+            kind: None,
+            size: None,
+            class: None,
+        },
+    };
+    let major_mm = PositiveLength::new(major * scale).map(Dimension::Literal)?;
+    let minor_mm = PositiveLength::new(internal_minor * scale).map(Dimension::Literal)?;
+    let depth = View::f64_le_at(bytes, hole_prop_data::THREAD_DEPTH)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .and_then(|value| PositiveLength::new(value * scale))
+        .map(Dimension::Literal);
+    Some(ThreadSpec {
+        standard: Some(standard),
+        major_diameter: Some(major_mm),
+        minor_diameter: Some(minor_mm),
+        pitch_diameter: None,
+        pitch: None,
+        hand: None,
+        length: depth.map(ThreadLength::Blind),
+        modeled: None,
+    })
+}
+
+/// The common positive finite bore diameter at offset 40 of every
+/// `CLSID_JHole2d` member in the hole's profile, in metres (§7.2).
+fn profile_bore_diameter(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Option<f64> {
+    let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT).ok()?;
+    let members = profile_members(cluster, types, profile)?;
+    let mut found: Option<f64> = None;
+    for id in members {
+        let Some(member) = cluster.object(id) else {
+            continue;
+        };
+        if types.class_name(member.form, member.flags) != Some(HOLE_2D_CLASS) {
+            continue;
+        }
+        let bore = View::f64_le_at(member.bytes, hole_2d::BORE_DIAMETER)
+            .filter(|value| value.is_finite() && *value > 0.0)?;
+        if let Some(prev) = found {
+            if (bore - prev).abs() > EPS_SAME_BORE_M {
+                return None;
+            }
+        } else {
+            found = Some(bore);
+        }
+    }
+    found
 }
 
 /// `base + step * count`, checked.
@@ -468,7 +599,9 @@ fn hole(
     )?;
     let code = View::u32_le_at(prop.bytes, hole_prop_data::HOLE_TYPE)
         .ok_or_else(|| "the hole properties object is too short".to_owned())?;
-    let diameter = real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")?;
+    let prop_diameter = real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")?;
+    let diameter = profile_bore_diameter(cluster, types, object, end).unwrap_or(prop_diameter);
+    let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
     let head_diameter = real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter")?;
     let head_depth = match optional_dimension_slot(
         cluster,
@@ -527,6 +660,13 @@ fn hole(
         }
         other => return Err(format!("the hole type {other} is not 0, 1, 2 or 3")),
     };
+    if code != HOLE_TAPPED && threaded {
+        thread = threaded_hole_spec(&prop);
+        thread_unread = thread.is_none();
+        thread_depth_assumed = thread
+            .as_ref()
+            .is_some_and(|thread| thread.length.is_some());
+    }
     let kind = double_slot(
         cluster,
         types,

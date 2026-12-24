@@ -47,6 +47,7 @@ mod settings;
 mod sheet_metal;
 mod sketches;
 mod sp_curve;
+mod spatial_sketch;
 mod stored_body;
 mod sweeps;
 mod thread;

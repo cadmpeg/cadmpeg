@@ -1109,3 +1109,65 @@ fn a_curve_of_one_stated_sketch_keeps_its_object_identifier() {
         assert!(messages(&result, SHARED_LINK).is_empty());
     }
 }
+
+#[test]
+fn legacy_named_profile_reads_members_at_extended_offset_without_plane_ref() {
+    use crate::test_support::{feature_with_groups, part_body_with_profile, Object};
+    let make = |with_name: bool| {
+        let mut prof = vec![0_u8; 312 - 8];
+        // Frame: origin (0,0,0), normal (0,0,1), x_axis (1,0,0).
+        prof[50 - 8 + 16..50 - 8 + 24].copy_from_slice(&1.0_f64.to_le_bytes());
+        prof[74 - 8..74 - 8 + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+        if with_name {
+            prof[126 - 8..130 - 8].copy_from_slice(&18_u32.to_le_bytes());
+            prof[130 - 8..148 - 8].copy_from_slice(&[
+                b'P', 0, b'r', 0, b'o', 0, b'f', 0, b'i', 0, b'l', 0, b'e', 0, b'2', 0, b'd', 0,
+            ]);
+        }
+        prof[148 - 8..152 - 8].copy_from_slice(&102_u32.to_le_bytes());
+        // Write ASCII bytes at offset 300 to confirm they are not read as a plane ref.
+        prof[300 - 8..308 - 8].copy_from_slice(b"computeE");
+        let mut p2d = Vec::new();
+        p2d.extend_from_slice(&1_u32.to_le_bytes());
+        p2d.extend_from_slice(&103_u32.to_le_bytes());
+        let mut line = vec![0_u8; 40];
+        line[2..10].copy_from_slice(&0.0_f64.to_le_bytes());
+        line[10..18].copy_from_slice(&0.0_f64.to_le_bytes());
+        line[18..26].copy_from_slice(&0.02_f64.to_le_bytes());
+        line[26..34].copy_from_slice(&0.0_f64.to_le_bytes());
+        let extra = vec![
+            Object {
+                id: 101,
+                form: 6,
+                flags: 0,
+                body: prof,
+            },
+            Object {
+                id: 102,
+                form: 7,
+                flags: 0,
+                body: p2d,
+            },
+            Object {
+                id: 103,
+                form: 8,
+                flags: 0,
+                body: line,
+            },
+        ];
+        decode(feature_with_groups(
+            part_body_with_profile("JMProtrusionFunction", 72, 101),
+            extra,
+            &SKETCH_CLASSES,
+        ))
+    };
+    let ok = make(true);
+    assert_eq!(ok.ir().design.sketches.len(), 1);
+    assert!(ok.ir().design.sketches[0].native_options.is_empty());
+    assert!(messages(&ok, "sketch.unread").is_empty());
+    assert!(!messages(&ok, "feature.legacy-operands-assumed").is_empty());
+
+    let refused = make(false);
+    assert!(refused.ir().design.sketches.is_empty());
+    assert!(!messages(&refused, "sketch.unread").is_empty());
+}
