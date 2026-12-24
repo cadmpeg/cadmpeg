@@ -340,10 +340,10 @@ impl OccurrenceBuilder {
     fn place(
         &mut self,
         occurrence_id: u32,
-        placement: Option<&Option<&AssemblyPlacementRecord>>,
+        placements: &HashMap<u32, Option<&AssemblyPlacementRecord>>,
         suppressed: bool,
     ) -> Result<Placed, CodecError> {
-        let cause = match placement {
+        let cause = match placements.get(&occurrence_id) {
             Some(Some(placement)) => match placement.transform.placement() {
                 Some(transform) => return Ok(Placed::At(transform)),
                 None => DropCause::InvalidTransform,
@@ -496,12 +496,11 @@ pub(crate) fn project_occurrences(
         let grounded_state = state_records
             .iter()
             .any(|record| record.flags & GROUNDED_FLAGS_BIT != 0);
-        let transform =
-            match projection.place(occurrence_id, placements.get(&occurrence_id), suppressed)? {
-                Placed::At(transform) => Some(transform),
-                Placed::Absent => None,
-                Placed::GivenUp => continue,
-            };
+        let transform = match projection.place(occurrence_id, &placements, suppressed)? {
+            Placed::At(transform) => Some(transform),
+            Placed::Absent => None,
+            Placed::GivenUp => continue,
+        };
 
         let mut occurrence = projection.occurrence(
             ctx,
@@ -597,8 +596,8 @@ pub(crate) fn project_component_instances(
         if !projection.claim(occurrence_id)? {
             continue;
         }
-        let placement = placements.get(&occurrence_id);
-        let flags = placement
+        let flags = placements
+            .get(&occurrence_id)
             .copied()
             .flatten()
             .and_then(AssemblyPlacementRecord::component_digest)
@@ -609,7 +608,7 @@ pub(crate) fn project_component_instances(
         if suppressed {
             suppressed_flagged += 1;
         }
-        let transform = match projection.place(occurrence_id, placement, suppressed)? {
+        let transform = match projection.place(occurrence_id, &placements, suppressed)? {
             Placed::At(transform) => Some(transform),
             Placed::Absent => None,
             Placed::GivenUp => continue,
