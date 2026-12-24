@@ -496,7 +496,7 @@ struct Admitted {
     /// Whether the node framing reaches the terminator.
     terminated: bool,
     resolutions: std::collections::BTreeMap<BodyId, Option<f64>>,
-    names: face_names::PartitionNames,
+    names: face_names::BodyNames,
 }
 
 /// The kernel declarations of the read partitions, and the partitions that

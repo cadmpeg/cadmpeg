@@ -342,6 +342,14 @@ fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() 
     let emb_entry = &emb_ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
     assert!(emb_entry.native.is_some());
     assert!(emb_entry.name.is_none());
+
+    let mut emb_losses = Vec::new();
+    project(&emb_names, &mut emb_ir, &mut emb_losses);
+    assert_eq!(emb_losses.len(), 1);
+    assert_eq!(
+        emb_losses[0].code,
+        SolidEdgeLossCode::FaceProducerUnlinked.note("").code
+    );
 }
 
 #[test]
@@ -370,15 +378,22 @@ fn bounded_edge_picks_handle_two_one_zero_and_later_faces() {
     let g0 = "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed";
     let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
     let mut names = BodyNames::default();
-    for (stream, face_idx, cid) in [(0_u32, 1_u32, 101_u32), (1_u32, 2_u32, 102_u32)] {
+    for (stream, face_idx, cid) in [
+        (0_u32, 1_u32, 101_u32),
+        (1_u32, 2_u32, 102_u32),
+        (2_u32, 3_u32, 101_u32),
+        (3_u32, 4_u32, 102_u32),
+    ] {
         let raw = partition_with_face_attrs(g0, None, (0, face_idx), &[cid]);
         let records = PrimaryRecords::read(&raw).unwrap().unwrap();
         names.extend(read_partition(&records, stream, true));
     }
     let f1 = brep::face_id(0, 4);
     let f2 = brep::face_id(1, 4);
+    let f3 = brep::face_id(2, 4);
+    let f4 = brep::face_id(3, 4);
     let mut ir = CadIr::empty();
-    for (id, shell) in [(f1, 3), (f2, 3)] {
+    for (id, shell) in [(f1, 3), (f2, 3), (f3, 3), (f4, 3)] {
         ir.geometry.faces.push(Face {
             id,
             shell: brep::shell_id(0, shell),
@@ -404,6 +419,10 @@ fn bounded_edge_picks_handle_two_one_zero_and_later_faces() {
         fillet_with_pick(
             203,
             native_bytes_pick(edge_moniker_bytes(guid, (0, 88), (0, 99))),
+        ),
+        fillet_with_pick(
+            204,
+            native_bytes_pick(edge_moniker_bytes(guid, (0, 1), (0, 3))),
         ),
         feature(300, FeatureOperation::unresolved(OperationFamily::Extrude)),
     ];
@@ -462,26 +481,22 @@ fn bounded_edge_picks_handle_two_one_zero_and_later_faces() {
     assert_eq!(
         pick_of(201).target,
         PickTarget::Entity(TopoName::Bounded {
-            faces: BTreeSet::from([n1.clone(), n2]),
+            faces: BTreeSet::from([n1, n2]),
             ends: BTreeSet::new(),
             index: None,
         })
     );
     assert!(pick_of(201).resolved.is_none());
     assert!(pick_of(201).native.is_some());
-    assert_eq!(
-        pick_of(202).target,
-        PickTarget::Entity(TopoName::Bounded {
-            faces: BTreeSet::from([n1]),
-            ends: BTreeSet::new(),
-            index: None,
-        })
-    );
+    assert!(matches!(pick_of(202).target, PickTarget::Native { .. }));
+    assert!(pick_of(202).native.is_some());
     assert!(matches!(pick_of(203).target, PickTarget::Native { .. }));
-    assert_eq!(losses.len(), 1);
+    assert!(matches!(pick_of(204).target, PickTarget::Native { .. }));
+    assert!(pick_of(204).native.is_some());
+    let codes: Vec<_> = losses.iter().map(|loss| loss.code.local_code()).collect();
     assert_eq!(
-        losses[0].code,
-        SolidEdgeLossCode::FeaturePickFaceMissing.note("").code
+        codes,
+        vec!["feature.pick-face-missing", "feature.pick-name-ambiguous"]
     );
 }
 

@@ -800,6 +800,19 @@ fn moniker_header_walks_three_list_compound_and_other_records_strictly() {
     e46.extend(1_u32.to_le_bytes());
     e46.extend(pair_list_bytes(&[(0, 3)]));
     e46.extend(pair_list_bytes(&[(0, 4)]));
+    let mut e46_k12 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    e46_k12.extend(1_u32.to_le_bytes());
+    e46_k12.extend(2_u32.to_le_bytes());
+    e46_k12.extend(pair_list_bytes(&[(0, 3)]));
+    e46_k12.extend(pair_list_bytes(&[(0, 4)]));
+    e46_k12.extend(pair_list_bytes(&[(0, 5)]));
+    let mut e46_k22 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    e46_k22.extend(2_u32.to_le_bytes());
+    e46_k22.extend(2_u32.to_le_bytes());
+    e46_k22.extend(pair_list_bytes(&[(0, 3)]));
+    e46_k22.extend(pair_list_bytes(&[(0, 4)]));
+    e46_k22.extend(pair_list_bytes(&[(0, 5)]));
+    e46_k22.extend(pair_list_bytes(&[(0, 6)]));
     let mut other_49 = vec![0x04, 0x93, 0x49, 0x02];
     other_49.extend(0x13f_u32.to_le_bytes());
     other_49.extend(1_u32.to_le_bytes());
@@ -811,7 +824,7 @@ fn moniker_header_walks_three_list_compound_and_other_records_strictly() {
     other_41[2] = 0x41;
     other_41[3] = 0x06;
     let geom = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
-    for rec in [e43, e46, other_49, other_41] {
+    for rec in [e43, e46, e46_k12, e46_k22, other_49, other_41] {
         let bytes = framed_edge_proxy(false, &rec, 1, &geom);
         let first_class_at = super::geometry_at(&bytes).unwrap() - super::GEOMETRY_CLASS_BYTES;
         assert!(super::monikers::edge_monikers(&bytes, first_class_at, 1).is_none());

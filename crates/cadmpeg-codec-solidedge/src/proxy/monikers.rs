@@ -273,9 +273,12 @@ fn walk_node<'a>(
                 }
                 (0x02, 0x46) => {
                     let after_head = skip_pair_lists(bytes, after_guids, limit, guid_count, 2)?;
-                    let extra = usize::try_from(View::u32_le_at(bytes, after_head)?).ok()?;
+                    let first_extra = usize::try_from(View::u32_le_at(bytes, after_head)?).ok()?;
+                    let second_extra =
+                        usize::try_from(View::u32_le_at(bytes, after_head.checked_add(WORD)?)?)
+                            .ok()?;
                     let lists_start = after_head.checked_add(2 * WORD)?;
-                    let extra_lists = extra.checked_add(1)?;
+                    let extra_lists = first_extra.checked_add(second_extra)?;
                     let end = skip_pair_lists(bytes, lists_start, limit, guid_count, extra_lists)?;
                     leaves.push(Leaf::Edge46);
                     return Some(end);
@@ -359,21 +362,24 @@ pub(crate) fn face_monikers(
     (out.len() == stated && !out.is_empty()).then_some(out)
 }
 
-/// Parse one preserved `0x02 93 42 02` edge moniker slice.
-pub(crate) fn parse_edge_moniker(raw: &[u8]) -> Option<ParsedEdgeMoniker> {
-    if raw.get(..4) != Some(&[0x02, TAG_MONIKER, 0x42, MONIKER_VERSION])
+/// Validate a `0x42` moniker record prefix and read its GUID array.
+fn parse_42_head(raw: &[u8], kind: u8) -> Option<(Vec<[u8; GUID_BYTES]>, usize)> {
+    if raw.len() < MONIKER_PREFIX_BYTES
+        || raw.get(..4) != Some(&[kind, TAG_MONIKER, 0x42, MONIKER_VERSION])
         || raw.get(8..12) != Some(&MONIKER_SENTINEL)
         || raw.get(12) != Some(&MONIKER_GUID_FLAG)
     {
         return None;
     }
-    let (guids, after_guids) = read_guids(raw, MONIKER_GUID_COUNT_OFFSET, raw.len())?;
+    read_guids(raw, MONIKER_GUID_COUNT_OFFSET, raw.len())
+}
+
+/// Parse one preserved `0x02 93 42 02` edge moniker slice.
+pub(crate) fn parse_edge_moniker(raw: &[u8]) -> Option<ParsedEdgeMoniker> {
+    let (guids, after_guids) = parse_42_head(raw, 0x02)?;
     let (side0, after_first) = read_pair_list(raw, after_guids, raw.len(), guids.len(), true)?;
     let (side1, end) = read_pair_list(raw, after_first, raw.len(), guids.len(), true)?;
-    if end != raw.len() || raw.len() < MONIKER_PREFIX_BYTES {
-        return None;
-    }
-    Some(ParsedEdgeMoniker {
+    (end == raw.len()).then_some(ParsedEdgeMoniker {
         guids,
         sides: [side0, side1],
     })
@@ -381,18 +387,9 @@ pub(crate) fn parse_edge_moniker(raw: &[u8]) -> Option<ParsedEdgeMoniker> {
 
 /// Parse one preserved `0x01 93 42 02` face moniker slice.
 pub(crate) fn parse_face_moniker(raw: &[u8]) -> Option<ParsedFaceMoniker> {
-    if raw.get(..4) != Some(&[0x01, TAG_MONIKER, 0x42, MONIKER_VERSION])
-        || raw.get(8..12) != Some(&MONIKER_SENTINEL)
-        || raw.get(12) != Some(&MONIKER_GUID_FLAG)
-    {
-        return None;
-    }
-    let (guids, after_guids) = read_guids(raw, MONIKER_GUID_COUNT_OFFSET, raw.len())?;
+    let (guids, after_guids) = parse_42_head(raw, 0x01)?;
     let (pairs, end) = read_pair_list(raw, after_guids, raw.len(), guids.len(), true)?;
-    if end != raw.len() || raw.len() < MONIKER_PREFIX_BYTES {
-        return None;
-    }
-    Some(ParsedFaceMoniker { guids, pairs })
+    (end == raw.len()).then_some(ParsedFaceMoniker { guids, pairs })
 }
 
 /// Parse an ASCII GUID from `MONIKER/GUID_TABLE_ATTRIB` (with optional braces

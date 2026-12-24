@@ -1684,7 +1684,7 @@ The `0x93` tree holds these node forms:
 | `0E 93 20 00` | `u32` `1`, `u32` name length, name bytes, `u8` `0`, 16-byte GUID, `u32` `1`, two flag bytes, and a child node |
 | `02 93 42 02` | edge moniker: `u32`, `0xFFFFFFFF`, `0x02`, nonzero `u32` GUID count `g`, `g` 16-byte mixed-endian binary GUIDs (`u32` little-endian, `u16` little-endian, `u16` little-endian, eight bytes in stored order), and two nonzero `(u32 guid_index, u32 face_index)` pair lists with `guid_index < g` |
 | `02 93 43 02` | three-list edge moniker: the same header and GUID array followed by three pair lists |
-| `02 93 46 02` | compound edge moniker: the same header and GUID array, two pair lists, `u32` `k`, `u32` flag, and `k + 1` pair lists |
+| `02 93 46 02` | compound edge moniker: the same header and GUID array, two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists |
 | `01 93 42 02` | face moniker: the same header and GUID array followed by one nonzero pair list |
 | `01 93 46 02` | compound face moniker: the same header and GUID array, one pair list, `u32` `k`, and `k` pair lists |
 | `04 93 49 02` / `04 93 41 06` | other moniker: two `u32` words, `0x02`, nonzero `u32` `g`, `g` 16-byte GUIDs, and one pair list |
@@ -1696,12 +1696,17 @@ attributes on surviving faces. When the header frames sequentially to the
 30-byte footer, every leaf record is `0x02 93 42 02`, the leaf count equals
 both the geometry record count and the stored count, and the footer count
 matches that count, the decoder keeps each record's bytes in the pick's
-native name. When a round or chamfer edge pick resolves both adjacent faces
-through `SolidEdge/MNKR_ATTR_CID` to features strictly before the selecting
-feature, the pick uses `TopoName::Bounded` over those face names; when only
-one face survives, it states the surviving face name and charges
-`feature.pick-face-missing`; when neither survives, it stays native and
-charges `feature.pick-face-missing`. Similarly, face selections and extent
+native name. When a round or chamfer edge pick resolves both adjacent faces through
+`SolidEdge/MNKR_ATTR_CID` to distinct structured face names from features
+strictly before the selecting feature, the pick uses `TopoName::Bounded` over
+those two face names and keeps its native moniker bytes; when either face
+name lacks uniqueness (more than one matching face or more than one surviving
+edge between the pair), the decoder also charges
+`feature.pick-name-ambiguous`. When both sides resolve to the same
+undifferentiated feature name, the pick stays native with its moniker bytes
+and charges `feature.pick-name-ambiguous`. When only one side or neither side
+survives, the pick stays native with its moniker bytes and charges
+`feature.pick-face-missing`. Similarly, face selections and extent
 end-face picks preserve `0x01 93 42 02` bytes when the header frames cleanly
 and resolve surviving earlier faces to their structured names. Moniker records
 with another tag (`0x43`, `0x46`, or `0x04`) or a mismatched count leave the
@@ -2895,11 +2900,14 @@ persistent topology names and producing features:
   GUID table, a single-element `INT_VALUES` entity index, and a null third
   field. A merged face can carry several attributes.
 - `SolidEdge/MNKR_ATTR_CID` on a `FACE` stores a single-element `INT_VALUES`
-  PSM object identifier of the producing feature. A merged face carries one
-  attribute per contributing feature.
+  PSM object identifier of a producing feature, a `CLSID_JMPart` member of a
+  `CLSID_JMGroup`, or a `CLSID_JFaceSet` object owned by `CLSID_JFaceSetOwner`.
+  A merged face carries one attribute per contributing identifier.
 - `SDL/TYSA_BLEND_ID` on a `PLANE`, `CONE`, or `B_SURFACE` surface node stores
-  a `CHAR_VALUES` marker (`BAOAAB`) and a `REAL_VALUES` array of chamfer
-  setback distances in metres. It does not store a feature object identifier.
+  a six-character `CHAR_VALUES` marker (such as `BAOAAB`, `BAAAAB`, `EAAAAB`,
+  `BAMAAB`, `EAOAAB`, `GAOAAB`, `HAOAAB`, `IAAAAB`, or `IAOAIB`) and a
+  `REAL_VALUES` array of blend or chamfer parameters. It does not store a
+  feature object identifier.
 
 The decoder records resolved `guid:index` native names in `Design.names` for
 surviving faces, edges, and vertices. For non-embedded documents, when every
@@ -2908,7 +2916,8 @@ ordered timeline before the rollback position, the decoder emits
 `TopoName::Blend` (with empty `between`) for fillet and chamfer features,
 `TopoName::Generated` (with `NameKind::Face` and no role) for other features,
 and `TopoName::Merged` (with no merger feature) when the face carries more
-than one distinct producer.
+than one distinct producer. Surviving faces that carry no resolved producer
+charge one `face.producer-unlinked` summary note per document.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
