@@ -1022,7 +1022,9 @@ pub(crate) enum SldprtLossCode {
     /// every point of that sketch supplies the start.
     DesignHoleStartPointFace,
     /// Hole positions at which the stored solid shows no face of the hole.
-    /// Every point of the position sketch stays a position.
+    /// Where the faces of the hole pass through each point that no curve of
+    /// the position sketch uses, and through no other point, those points are
+    /// the positions. Otherwise every point of the sketch stays a position.
     DesignHolePositionsWitnessed,
     /// Holes whose position sketch holds a point record of selector 0 and
     /// point type 0 that the design leaves out, read as no position of the

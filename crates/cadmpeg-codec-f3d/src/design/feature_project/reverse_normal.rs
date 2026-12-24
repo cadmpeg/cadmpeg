@@ -65,8 +65,8 @@ fn record_types(
     members
         .into_iter()
         .map(|member| {
-            let whole_body = types.get(&u64::from(member)).map(|(guid, version)| {
-                guid.eq_ignore_ascii_case(BODY_GUID) && *version == WHOLE_BODY_VERSION
+            let whole_body = types.get(u64::from(member)).map(|(guid, version)| {
+                guid.eq_ignore_ascii_case(BODY_GUID) && version == WHOLE_BODY_VERSION
             });
             (member, whole_body)
         })

@@ -19,8 +19,8 @@ const COMMON: i64 = 31;
 /// The sheet with a name on each face, and the name `edge` on each of `named`.
 fn sheet(named: &[i64]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
-        faces: FACES.to_vec(),
-        edges: vec![FREE[0], COMMON, FREE[1]],
+        faces: FACES.to_vec().into(),
+        edges: vec![FREE[0], COMMON, FREE[1]].into(),
         ..AsmHistoricalTopology::default()
     };
     let tag = |entity_kind, entity_ref, token: &str| AsmHistoricalPersistentSubentityTag {

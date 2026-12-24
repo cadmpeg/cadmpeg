@@ -46,9 +46,9 @@ fn topology(edges: [i64; 4]) -> AsmHistoricalTopology {
     }
     stored.sort_unstable();
     AsmHistoricalTopology {
-        faces: vec![FACE],
-        loops: vec![11],
-        edges: stored,
+        faces: vec![FACE].into(),
+        loops: vec![11].into(),
+        edges: stored.into(),
         coedges: (0..4).map(coedge).collect(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: FACE,

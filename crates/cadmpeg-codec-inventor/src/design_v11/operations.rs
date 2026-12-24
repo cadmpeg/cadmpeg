@@ -426,6 +426,7 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
                 planes.push(plane);
             }
         }
+        FeatureOperation::Draft(draft) => planes.extend(&mut draft.neutral),
         _ => {}
     }
     let mut withheld = false;
@@ -575,6 +576,15 @@ fn bind_operands(
                 }
                 (Some(Thickness::Symmetric(value)), Some(id)) => *value = Dimension::Parameter(id),
                 _ => {}
+            }
+        }
+        (Operation::Draft { .. }, FeatureOperation::Draft(draft)) => {
+            use cadmpeg_ir::design::ops::dressup::DraftAngle;
+            if let ([set], Some(id)) = (
+                draft.sets.as_mut_slice(),
+                binding(crate::feature::face_draft::ANGLE_SLOT),
+            ) {
+                set.angle = Some(DraftAngle::One(Dimension::Parameter(id)));
             }
         }
         (Operation::OffsetFaces { .. }, FeatureOperation::Offset(offset)) => {

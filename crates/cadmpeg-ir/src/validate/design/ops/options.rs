@@ -441,7 +441,7 @@ fn check_between<Q>(
     }
 }
 
-/// `ToGeometry` targets faces, surfaces, or bodies, and `far` only bodies;
+/// `ToGeometry` targets faces, surfaces, or bodies;
 /// `LimitOffset::Angle` occurs only in an angular limit and `Translated`
 /// only in a length limit.
 pub(super) fn check_limit<Q>(
@@ -451,13 +451,7 @@ pub(super) fn check_limit<Q>(
     angular: bool,
     findings: &mut Vec<Finding>,
 ) {
-    let Limit::ToGeometry {
-        target,
-        offset,
-        far,
-        ..
-    } = limit
-    else {
+    let Limit::ToGeometry { target, offset, .. } = limit else {
         return;
     };
     let allowed = |class: Class| {
@@ -475,16 +469,6 @@ pub(super) fn check_limit<Q>(
             crate::rule!(
                 "design.togeometry-target-picks-picks-faces-surfaces",
                 "{field} ToGeometry.target picks {class}; it picks faces, surfaces, or bodies"
-            ),
-        );
-    }
-    if far.is_some() && picks::refused(target, picks::is_body).is_some() {
-        error(
-            findings,
-            site.entity,
-            crate::rule!(
-                "design.togeometry-far-occurs-only-where-target",
-                "{field} ToGeometry.far occurs only where target picks bodies"
             ),
         );
     }

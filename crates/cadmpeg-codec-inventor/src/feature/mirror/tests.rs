@@ -44,7 +44,7 @@ fn mirrors_keep_ordered_feature_seeds_and_reflect_about_the_offset_plane() {
         assert_eq!(plane.normal.as_raw(), &Vector3::new(1.0, 0.0, 0.0));
         assert_eq!(plane.record, fixture.planes[0].id());
         assert_eq!(
-            resolved.bodies,
+            resolved.result.expect("result").bodies,
             vec![NonBlankString::new(fixture.properties[3].id()).expect("body id")]
         );
     }
@@ -66,7 +66,66 @@ fn body_mirrors_select_the_listed_body_wrappers_under_the_input_collection() {
         BodyDecision::Local { native, names } if *native == fixture.properties[2].id()
             && *names == vec![fixture.properties[3].id()]))
     );
-    assert_eq!(resolved.result_native, fixture.properties[2].id());
+    assert_eq!(
+        resolved.result.expect("result").native,
+        fixture.properties[2].id()
+    );
+}
+
+/// Labels that name the seeds at ordinals 2 and 4 with `classes`.
+fn seed_labels(classes: [ClassId; 2]) -> Vec<PmDcFeatureLabel> {
+    [2, 4]
+        .into_iter()
+        .zip(classes)
+        .map(|(ordinal, class)| crate::feature::tests::test_label(ordinal, 0, class, &[]))
+        .collect()
+}
+
+#[test]
+fn a_mirror_of_fillets_without_a_result_slot_keeps_its_seeds_and_names_no_body() {
+    let mut fixture = Fixture::new(false);
+    fixture.generated_labels = seed_labels([crate::feature::FILLET_CLASS_ID; 2]);
+    let source = pattern(19, false, &[5, 3], &[(9, 0)]);
+    let resolved = fixture
+        .index()
+        .resolve(&source, &fixture.label, seed)
+        .expect("fillet mirror");
+    assert!(resolved.result.is_none());
+    let Operation::Pattern {
+        seeds,
+        law: PatternLaw::Mirror(plane),
+    } = resolved.operation
+    else {
+        panic!("reflection")
+    };
+    assert!(
+        matches!(&seeds[..], [Seed::Feature(first), Seed::Feature(second)]
+        if *first == seed(4).expect("seed") && *second == seed(2).expect("seed"))
+    );
+    assert_eq!(plane.origin.get(), Point3::new(20.0, 0.0, 0.0));
+}
+
+#[test]
+fn a_mirror_without_a_result_slot_refuses_a_seed_that_is_no_fillet() {
+    use crate::feature::{EXTRUSION_CLASS_ID, FILLET_CLASS_ID};
+    let source = pattern(19, false, &[5, 3], &[(9, 0)]);
+    let mut fixture = Fixture::new(false);
+    for labels in [
+        Vec::new(),
+        seed_labels([FILLET_CLASS_ID, EXTRUSION_CLASS_ID]),
+        seed_labels([EXTRUSION_CLASS_ID, FILLET_CLASS_ID]),
+    ] {
+        fixture.generated_labels = labels;
+        assert!(fixture
+            .index()
+            .resolve(&source, &fixture.label, seed)
+            .is_none());
+    }
+    fixture.generated_labels = seed_labels([FILLET_CLASS_ID; 2]);
+    assert!(fixture
+        .index()
+        .resolve(&pattern(19, false, &[], &[(9, 0)]), &fixture.label, seed)
+        .is_none());
 }
 
 #[test]
