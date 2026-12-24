@@ -746,6 +746,9 @@ const EXTRUSION_CLASSES: &[&str] = &[
     "moCutThin_c",
 ];
 
+/// The classes of a sketch, planar or spatial.
+const SKETCH_CLASSES: &[&str] = &["moProfileFeature_c", "mo3DProfileFeature_c"];
+
 /// The classes that streams other than the feature-input index give history records, by source
 /// object identifier.
 #[derive(Debug, Clone, Default)]
@@ -787,9 +790,9 @@ impl DesignClasses {
         drop_shared(histories);
     }
 
-    /// Give each extrusion the class that the archive walk gives its object, where that is another
-    /// extrusion class than the bound one. A scan reads a class token without the class map, so it
-    /// can take the token of one of these classes for another.
+    /// Give each extrusion and each sketch the class that the archive walk gives its object, where
+    /// that is another class of an extrusion or of a sketch than the bound one. A scan reads a class
+    /// token without the class map, so it can take the token of one of these classes for another.
     fn correct(&self, histories: &mut [FeatureHistory]) {
         let features = histories.iter_mut();
         for feature in features.flat_map(|history| &mut history.features) {
@@ -797,10 +800,10 @@ impl DesignClasses {
                 .source_value()
                 .and_then(|source| self.walked.get(&source));
             if let (Some(bound), Some(walked)) = (feature.input_class.as_deref(), walked) {
-                if [bound, walked]
+                let other = [EXTRUSION_CLASSES, SKETCH_CLASSES]
                     .iter()
-                    .all(|class| EXTRUSION_CLASSES.contains(class))
-                {
+                    .any(|classes| classes.contains(&bound) && classes.contains(&walked.as_str()));
+                if other {
                     feature.input_class = Some(walked.clone());
                 }
             }
