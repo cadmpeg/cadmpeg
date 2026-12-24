@@ -1158,6 +1158,26 @@ Parsed by:
 | 25 | 1 | `prologue_flag` | `u8` | little | spec | An optional prologue flag byte stores `0` or `1` |
 | 26 | 4 | `result_operation` | `u32` | little | spec | stores `1` for join, `2` for cut, `3` for intersect, or `4` for a new body |
 
+## `mirror_settings_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 44 B
+
+Offsets are relative to the record's indexed header. Further fields follow the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | it stores ten zero bytes at offset 11 |
+| 21 | 1 | `combine` | `u8` | little | spec | the Combine flag at offset 21 |
+| 22 | 11 | `stitch_tolerance_reference` | `bytes[11]` | little | spec | a marked reference to the stitch-tolerance owner at offset 22 |
+| 33 | 11 | `plane_group_reference` | `bytes[11]` | little | spec | a marked reference to the mirror-plane group at offset 33 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+
 ## `design_mirror_scope_class441_count_owner`
 
 Spec §3.1 · layout: byte offsets · size: 99 B
@@ -11403,16 +11423,16 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first_side_extent` | `u32` | little | spec | The current face-target payload starts at the first-side extent |
 | 4 | 11 | `first_side_offset_reference` | `bytes[11]` | little | spec | first-side offset reference at payload offset 4 |
+| 15 | 4 | `first_side_target_word` | `u32` | little | spec | offset 15 stores it for the first side |
 | 19 | 4 | `target_option` | `u32` | little | spec | target option at offset 19 is one |
 | 23 | 4 | `second_side_extent` | `u32` | little | spec | offset 23 stores the second-side extent |
 | 28 | 11 | `second_side_offset_reference` | `bytes[11]` | little | spec | offset 28 stores the second-side offset reference |
+| 39 | 4 | `second_side_target_word` | `u32` | little | spec | offset 39 stores it for a second-side extent `2` |
 | 43 | 11 | `second_side_taper_reference` | `bytes[11]` | little | spec | offset 43 stores the second-side taper reference |
 
 Unstated regions:
 
-- `15..19` (4 B): Target padding.
 - `27..28` (1 B): Target separator.
-- `39..43` (4 B): Target padding.
 
 ## `emboss_single_control_head`
 
@@ -12832,6 +12852,9 @@ Unstated regions:
 ## `assembly_wide_null_identity_87`
 
 Spec §Assembly operands · layout: byte offsets · size: 87 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -17282,6 +17305,23 @@ Parsed by:
 | 34 | 1 | `post_taper_separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
 | 35 | 4 | `measurement` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
 
+## `geometric_relationship_scope_prologue`
+
+Spec §Assembly operands · layout: byte offsets · size: 29 B
+
+`N` eleven-byte relation references follow, then the u32 operand count, two locator references, and the constraint-set reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/item_name.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `relation_count` | `u32` | little | spec | a u32 count of `N` at offset 25 |
+
+Unstated regions:
+
+- `0..25` (25 B): Scope header and prefix.
+
 ## `geometric_relationship_linear_relation`
 
 Spec §Assembly operands · layout: byte offsets · size: 170 B
@@ -17630,7 +17670,7 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 172 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_context.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

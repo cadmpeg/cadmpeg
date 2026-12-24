@@ -3118,7 +3118,7 @@ fn standalone(
         ctx,
         token,
         &mut decoded.ir,
-        &decoded.joints,
+        &mut decoded.joints,
         operations,
         &mut decoded.body.losses,
     )?;
