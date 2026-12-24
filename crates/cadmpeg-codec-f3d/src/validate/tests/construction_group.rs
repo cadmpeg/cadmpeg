@@ -43,6 +43,7 @@ fn draft_edge_groups_require_an_explicit_parting_tool_or_fixed_edge_reference() 
                 flags: Some(DesignDraftFlags {
                     parting: Some(DesignDraftParting {
                         form: 3,
+                        moving_direction: None,
                         mode: 1,
                         prefix_scalars: [cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap(); 2],
                         boundary_flag: false,
@@ -421,10 +422,7 @@ fn rib_group_findings(case: RibGroup) -> usize {
             );
             draft.layout_fixture_frame();
             let rib = case.payload.then(|| DesignRibOperation {
-                first_curve: Located {
-                    value: 99,
-                    offset: 0,
-                },
+                curves: Vec::new(),
                 profile_groups: vec![at(case.profile_group)],
                 flipped: Located {
                     value: false,
@@ -434,6 +432,10 @@ fn rib_group_findings(case: RibGroup) -> usize {
                     value: true,
                     offset: 0,
                 },
+                wall_controls: [Located {
+                    value: false,
+                    offset: 0,
+                }; 3],
                 extended: None,
                 depth_owner: None,
                 draft_owner: at(121),

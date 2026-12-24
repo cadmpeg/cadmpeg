@@ -80,9 +80,9 @@ mod body {
         AdjustAgainst, BodyMate, Combine, DeleteBodies, DeleteFaces, Extract, Flex, FlexKind,
         Graft, Heal, InstanceChange, InstanceOverride, Kept, MoveFaces, NewComponent, Pattern,
         PatternInstances, PatternMember, PatternMethod, PatternSeeds, PieceForm, ReplaceFaces,
-        Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, Template, TemplateInput,
-        TemplateInstance, TemplateParameter, ToolExtension, TransformBodies, TransformMode,
-        TransformStep, Transformation,
+        Retention, ReverseBodies, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, Template,
+        TemplateInput, TemplateInstance, TemplateParameter, ToolExtension, TransformBodies,
+        TransformMode, TransformStep, Transformation,
     };
     use cadmpeg_ir::design::ops::shared::{
         ChainLayout, ChainLink, ChainLinks, CircularLayout, CompositeStage, DimensionRun,
@@ -153,6 +153,7 @@ mod body {
         generates::<Kept<Vec<Option<Dimension<bool>>>>>(&mut generator);
         generates::<PieceForm>(&mut generator);
         generates::<DeleteBodies>(&mut generator);
+        generates::<ReverseBodies>(&mut generator);
         generates::<Retention>(&mut generator);
         generates::<Extract>(&mut generator);
         generates::<TransformBodies>(&mut generator);

@@ -23,6 +23,7 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
                     selector: 1,
                     token: "tag".into(),
                     token_integer: 0,
+                    discriminator: 0,
                     design_references: identities.to_vec(),
                     ordinal: 0,
                 }]
@@ -139,6 +140,7 @@ fn the_history_of_the_identities_of_a_scope_is_its_bound_history() {
         &[],
         Default::default(),
         &histories,
+        &[],
         &mut Vec::new(),
     );
     assert_eq!(bindings[&scopes[0].id], histories[1].id);

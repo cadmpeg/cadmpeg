@@ -118,7 +118,7 @@ impl Companions for Files {
                 id: (*name).to_owned(),
                 bytes: bytes.to_vec(),
             })
-            .ok_or_else(|| format!("{path}: not found"))
+            .ok_or_else(|| "not found".to_owned())
     }
 }
 
@@ -159,7 +159,7 @@ impl Companions for Endless {
                 id: "cylinder".to_owned(),
                 bytes: ASM_CYLINDER.to_vec(),
             }),
-            _ => Err(format!("{path}: not found")),
+            _ => Err("not found".to_owned()),
         }
     }
 }
@@ -652,7 +652,7 @@ fn an_assembly_that_places_itself_is_cut_at_the_cycle() {
                     id: "cylinder".to_owned(),
                     bytes: ASM_CYLINDER.to_vec(),
                 }),
-                _ => Err(format!("{path}: not found")),
+                _ => Err("not found".to_owned()),
             }
         }
     }

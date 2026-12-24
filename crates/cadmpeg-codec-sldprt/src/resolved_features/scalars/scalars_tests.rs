@@ -4,7 +4,7 @@ use super::super::names::object_names;
 use super::super::{COMPACT_SCALAR_HEADER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
 use super::named_scalars;
 use crate::records::operand_tag::NativeOperandTag;
-use crate::records::FeatureInputOperandKind;
+use crate::records::{FeatureInputLane, FeatureInputOperandKind};
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::name_record;
@@ -527,7 +527,7 @@ fn indexed_feature_names_preserve_precedence_and_ambiguity() {
 
 #[test]
 fn indexed_feature_objects_match_the_linear_scans() {
-    use super::{feature_object_name, FeatureObjectNames, FeatureObjectStarts};
+    use super::{feature_object_name, FeatureObjects};
     use crate::records::{
         Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
     };
@@ -577,28 +577,86 @@ fn indexed_feature_objects_match_the_linear_scans() {
     let second = features.split_off(150);
     let histories = [history("first", features), history("second", second)];
 
-    let names = FeatureObjectNames::new(&lane.names);
-    let starts = FeatureObjectStarts::new(&histories, &names);
+    let objects = FeatureObjects::new(&histories, &lane);
     let mut found = 0;
+    let mut shared = 0;
     for feature in histories.iter().flat_map(|history| &history.features) {
-        let linear = feature_object_name(feature, &lane).map(|name| name.id.as_str());
-        assert_eq!(names.of(feature).map(|name| name.id.as_str()), linear);
-        found += usize::from(linear.is_some());
-    }
-    assert!(found > 0 && found < 300);
-    let probes = (0..200).map(|_| u64::from(next(2_100))).collect::<Vec<_>>();
-    for start in lane.names.iter().map(|name| name.offset).chain(probes) {
-        let linear = histories
+        let linear = feature_object_name(feature, &lane);
+        assert_eq!(objects.names().of(feature), linear);
+        let Some(name) = linear else {
+            assert_eq!(objects.span(feature), None);
+            continue;
+        };
+        found += 1;
+        let starts = histories
             .iter()
             .flat_map(|history| &history.features)
             .filter_map(|feature| feature_object_name(feature, &lane))
-            .filter(|candidate| candidate.offset > start)
-            .map(|candidate| candidate.offset)
+            .map(|name| usize::try_from(name.offset).unwrap())
+            .collect::<Vec<_>>();
+        let start = usize::try_from(name.offset).unwrap();
+        shared += usize::from(starts.iter().filter(|other| **other == start).count() > 1);
+        let end = starts
+            .iter()
+            .copied()
+            .filter(|other| *other > start)
             .min()
-            .and_then(|offset| usize::try_from(offset).ok())
             .unwrap_or(PAYLOAD_LEN);
-        assert_eq!(starts.end(start, PAYLOAD_LEN), linear);
+        assert_eq!(objects.span(feature), Some(start..end));
+        assert_eq!(
+            objects.before(start).len(),
+            starts.iter().filter(|other| **other < start).count()
+        );
+        assert_eq!(
+            objects.after(start).len(),
+            starts.iter().filter(|other| **other > start).count()
+        );
     }
+    assert!(found > 0 && found < 300 && shared > 0);
+    let mut owned = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter_map(|feature| Some((objects.interval(feature)?, feature.id.as_str())))
+        .filter(|((start, end), _)| *end != Some(*start))
+        .collect::<Vec<_>>();
+    owned.sort_unstable();
+    let intervals = objects
+        .intervals()
+        .map(|(start, end, feature)| ((start, end), feature.id.as_str()));
+    assert!(owned.into_iter().eq(intervals));
+}
+
+/// An object ends at the next object of the set that `ends` it, and a feature
+/// outside the set ends no object.
+#[test]
+fn an_object_ends_at_the_next_one_that_counts() {
+    use super::FeatureObjects;
+    use crate::records::FeatureHistory;
+
+    let names = [("a", 10), ("b", 20), ("c", 30)]
+        .into_iter()
+        .map(|(value, offset)| input_name(value, "lane", offset, value))
+        .collect();
+    let lane = FeatureInputLane {
+        names,
+        ..feature_lane("lane", vec![0; 40])
+    };
+    let feature = |name: &str| crate::records::Feature {
+        name: name.into(),
+        ..bare_feature(name)
+    };
+    let histories: [FeatureHistory; 1] = [history(vec![feature("a"), feature("b"), feature("c")])];
+    let [a, b, c] = histories[0].features.as_slice() else {
+        panic!("the history holds three features");
+    };
+    let all = FeatureObjects::new(&histories, &lane);
+    assert_eq!(all.span(a), Some(10..20));
+    assert_eq!(all.span_until(a, |next| next.name == "c"), Some(10..30));
+    assert_eq!(all.span_until(b, |next| next.name == "a"), Some(20..40));
+    assert_eq!(all.span(c), Some(30..40));
+    let some = FeatureObjects::among([a, c], &lane);
+    assert_eq!(some.span(a), Some(10..30));
+    assert_eq!(some.span(b), Some(20..30));
 }
 
 #[test]

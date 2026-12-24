@@ -46,8 +46,8 @@ fn assert_to_plane(
         cadmpeg_ir::math::Vector3::new(point.x, point.y, point.z),
         origin
     ));
-    assert!(close(plane.normal.get(), normal));
-    assert!(close(plane.u_axis.get(), u_axis));
+    assert!(close(*plane.normal.as_raw(), normal));
+    assert!(close(*plane.u_axis.as_raw(), u_axis));
     assert_eq!(id.as_str(), native);
 }
 
@@ -83,6 +83,14 @@ fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
     let mut plane = work_plane(ordinal);
     let s = std::f64::consts::FRAC_1_SQRT_2;
     plane.edit(|payload| payload.v_axis = reals([0.0, s, s]));
+    plane
+}
+
+/// [`work_plane`] at `origin`, in centimetres, whose v axis is `v_axis`. The
+/// stored axes need not be orthonormal.
+fn work_plane_with_v_axis(ordinal: u32, origin: [f64; 3], v_axis: [f64; 3]) -> PmDcWorkPlane {
+    let mut plane = work_plane_at(ordinal, origin);
+    plane.edit(|payload| payload.v_axis = reals(v_axis));
     plane
 }
 
@@ -543,6 +551,8 @@ fn build_extent_extrusion(
         work_plane_at(42, [1.0, -2.0, -0.5]),
         work_plane_at(43, [1.0, -2.0, 0.0]),
         work_plane_tilted(44),
+        work_plane_with_v_axis(45, [1.0, -2.0, -0.5], [0.6, 0.8, 0.0]),
+        work_plane_with_v_axis(46, [1.0, -2.0, -0.5], [0.0, 1.0, 1.0]),
     ];
     let spline = closed_spline
         .then(|| closed_spline_profile(&raw_sketch, &transform, &directions, &mut neutral_sketch));
@@ -879,7 +889,7 @@ fn extrusion_extent_branches_project_exactly() {
     let native = &target.native;
     assert_eq!(native.as_str(), work_plane(41).id());
     assert_eq!(plane.origin.get(), Point3::new(10.0, -20.0, 5.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 0.0, 1.0));
     assert!(matches!(
         extent,
         Extent::One(Side {
@@ -1713,8 +1723,8 @@ fn work_point_extent_ends_at_a_resolved_plane() {
     let plane = &target.plane;
     assert_eq!(actual.as_str(), native);
     assert_eq!(plane.origin.get(), Point3::new(0.0, 0.0, 25.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(plane.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(*plane.u_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
     assert!(matches!(
         extrude_definition(&feature).1,
         ExtrudeOrigin::ProfilePlane

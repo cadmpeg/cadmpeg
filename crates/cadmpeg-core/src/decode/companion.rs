@@ -13,7 +13,8 @@ use super::view::{u64_from_index, View};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Companion {
     /// The identity of the file: equal for every path that names it, and
-    /// the anchor of the paths that it names in turn.
+    /// the anchor of the paths that it names in turn. It can hold a path of
+    /// the local machine, so no message states it.
     pub id: String,
     /// The content of the file.
     pub bytes: Vec<u8>,
@@ -24,7 +25,8 @@ pub trait Companions: Debug {
     /// Opens the file that `path` names, read relative to the file that
     /// `anchor` identifies, or to the decoded input when `anchor` is
     /// `None`. A file longer than `max_bytes` is refused. The error is the
-    /// reason that the file is not available.
+    /// reason that the file is not available, and names no file: the caller
+    /// names the file as the document does.
     fn open(&self, anchor: Option<&str>, path: &str, max_bytes: u64) -> Result<Companion, String>;
 
     /// The identity of the file that `path` names, read relative to

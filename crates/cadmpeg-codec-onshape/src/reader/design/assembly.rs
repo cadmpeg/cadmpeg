@@ -32,7 +32,6 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::OnshapeLossCode;
@@ -67,8 +66,11 @@ pub(in crate::reader) fn project(
     for stated in mates {
         let connector = |index: usize| -> Result<JointConnector, CodecError> {
             let frame = &stated.mate.frames[index];
-            let resolved = Some(frame_value(frame)?)
-                .filter(|resolved| resolved.is_orthonormal(&ir.tolerances));
+            let resolved = Some(
+                FrameValue::from_transform(frame)
+                    .ok_or_else(|| CodecError::malformed("the mate frame axis is degenerate"))?,
+            )
+            .filter(|resolved| resolved.is_orthonormal(&ir.tolerances));
             frame_connector(frame, resolved, &stated.connectors[index])
         };
         let connectors = [connector(0)?, connector(1)?];
@@ -250,26 +252,4 @@ fn frame_connector(
         resolved,
         resolved_in: BTreeMap::new(),
     }))
-}
-
-/// The frame of a rigid transform: its translation and its rotated axes.
-fn frame_value(frame: &Transform) -> Result<FrameValue, CodecError> {
-    let rows = frame.affine_rows();
-    let axis = |column: usize| {
-        UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-            rows[0][column],
-            rows[1][column],
-            rows[2][column],
-        ))
-        .ok_or_else(|| CodecError::malformed("the mate frame axis is degenerate"))
-    };
-    Ok(FrameValue {
-        origin: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-            "x": rows[0][3], "y": rows[1][3], "z": rows[2][3]
-        }))
-        .map_err(|_| CodecError::malformed("the mate frame origin is not finite"))?,
-        x_axis: axis(0)?,
-        y_axis: axis(1)?,
-        z_axis: axis(2)?,
-    })
 }

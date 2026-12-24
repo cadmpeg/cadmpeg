@@ -25,6 +25,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
@@ -1168,128 +1169,108 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
     entities: &[E],
     reject_branching_components: bool,
 ) -> Vec<Vec<SketchEntityUse>> {
-    let mut profiles = Vec::new();
-    let mut curves = Vec::new();
-    for (index, item) in entities.iter().enumerate() {
-        let entity = item.borrow();
-        if !entity.construction
-            && matches!(
-                *entity.geometry.definition(),
+    let drawn = entities
+        .iter()
+        .map(|entity| -> &SketchEntity { entity.borrow() })
+        .filter(|entity| !entity.construction)
+        .collect::<Vec<_>>();
+    let is_line = |entity: &SketchEntity| {
+        matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Line { .. }
+        )
+    };
+    let mut profiles = drawn
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry.definition(),
                 SketchGeometryDefinition::Circle { .. }
             )
-        {
-            profiles.push(vec![SketchEntityUse {
+        })
+        .map(|entity| {
+            vec![SketchEntityUse {
                 entity: entity.id().clone(),
                 reversed: false,
-            }]);
-        }
-        if !entity.construction
-            && entity.endpoint_refs.len() == 2
-            && matches!(
-                *entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Arc { .. }
-            )
-        {
-            curves.push(index);
-        }
-    }
-    let mut incidence = HashMap::<&str, Vec<usize>>::new();
-    for index in &curves {
-        let entity = entities[*index].borrow();
-        for endpoint in &entity.endpoint_refs {
-            let adjacent = incidence.entry(endpoint.as_str()).or_default();
-            adjacent.push(*index);
+            }]
+        })
+        .collect::<Vec<_>>();
+    let mut curves = Vec::new();
+    let mut ends = Vec::new();
+    for entity in drawn {
+        let joins = is_line(entity)
+            || matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Arc { .. }
+            );
+        if let ([start, end], true) = (entity.endpoint_refs.as_slice(), joins) {
+            curves.push(entity);
+            ends.push([start.as_str(), end.as_str()]);
         }
     }
-    let mut unused = HashSet::new();
-    for index in &curves {
-        unused.insert(*index);
-    }
-    while let Some(&first) = unused.iter().min() {
-        let mut component = HashSet::new();
-        component.insert(first);
-        let mut frontier = Vec::new();
-        frontier.push(first);
-        while let Some(curve) = frontier.pop() {
-            for endpoint in &entities[curve].borrow().endpoint_refs {
-                for adjacent in incidence.get(endpoint.as_str()).into_iter().flatten() {
-                    if !component.contains(adjacent) {
-                        component.insert(*adjacent);
-                        frontier.push(*adjacent);
-                    }
-                }
+    let mut loops = Vec::new();
+    for chain in chains(&ends) {
+        match chain {
+            Chain::Closed(links) => loops.push(links),
+            Chain::Branched(part) if !reject_branching_components => {
+                loops.extend(first_free_loops(&ends, part));
             }
+            Chain::Branched(_) | Chain::Open(_) => {}
         }
-        if reject_branching_components
-            && component.iter().any(|curve| {
-                entities[*curve]
-                    .borrow()
-                    .endpoint_refs
-                    .iter()
-                    .any(|endpoint| {
-                        incidence
-                            .get(endpoint.as_str())
-                            .is_none_or(|curves| curves.len() != 2)
-                    })
+    }
+    loops.retain(|links| links.len() > 1 && bounds_area(links, |curve| is_line(curves[curve])));
+    loops.sort_by_key(|links| links[0].curve);
+    for links in loops {
+        let mut profile = links
+            .into_iter()
+            .map(|link| SketchEntityUse {
+                entity: curves[link.curve].id().clone(),
+                reversed: link.reversed,
             })
-        {
-            unused.retain(|curve| !component.contains(curve));
-            continue;
-        }
-        let start = entities[first].borrow().endpoint_refs[0].as_str();
-        let mut current = start;
-        let mut curve = first;
-        let mut profile = Vec::new();
-        loop {
-            if !unused.remove(&curve) {
-                profile.clear();
-                break;
-            }
-            let [curve_start, curve_end] = entities[curve].borrow().endpoint_refs.as_slice() else {
-                profile.clear();
-                break;
-            };
-            let (reversed, next) = if curve_start == current {
-                (false, curve_end.as_str())
-            } else if curve_end == current {
-                (true, curve_start.as_str())
-            } else {
-                profile.clear();
-                break;
-            };
-            let id = entities[curve].borrow().id().clone();
-            profile.push(SketchEntityUse {
-                entity: id,
-                reversed,
-            });
-            current = next;
-            if current == start {
-                break;
-            }
-            let Some(candidates) = incidence.get(current) else {
-                profile.clear();
-                break;
-            };
-            if reject_branching_components && candidates.len() != 2 {
-                profile.clear();
-                break;
-            }
-            let Some(next_curve) = candidates
-                .iter()
-                .copied()
-                .find(|index| unused.contains(index))
-            else {
-                profile.clear();
-                break;
-            };
-            curve = next_curve;
-        }
-        if profile.len() >= 2 {
-            orient_profile_arcs_by_geometry(&mut profile, entities);
-            profiles.push(profile);
-        }
+            .collect::<Vec<_>>();
+        orient_profile_arcs_by_geometry(&mut profile, entities);
+        profiles.push(profile);
     }
     profiles
+}
+
+/// The loops of a part in which construction geometry shares the markers of
+/// the profile. Each walk starts with the first curve that is left and takes
+/// the first that is left at each marker; one that does not close uses its
+/// curves up.
+fn first_free_loops(ends: &[[&str; 2]], part: Vec<usize>) -> Vec<Vec<Link>> {
+    let mut left = part.into_iter().collect::<BTreeSet<_>>();
+    let mut beside = HashMap::<&str, Vec<usize>>::new();
+    for curve in &left {
+        for end in ends[*curve] {
+            beside.entry(end).or_default().push(*curve);
+        }
+    }
+    let mut loops = Vec::new();
+    while let Some(first) = left.pop_first() {
+        let [start, mut at] = ends[first];
+        let mut links = vec![Link {
+            curve: first,
+            reversed: false,
+        }];
+        while at != start {
+            let Some(curve) = beside[at]
+                .iter()
+                .copied()
+                .find(|curve| left.contains(curve))
+            else {
+                break;
+            };
+            left.remove(&curve);
+            let reversed = ends[curve][0] != at;
+            at = ends[curve][usize::from(!reversed)];
+            links.push(Link { curve, reversed });
+        }
+        if at == start {
+            loops.push(links);
+        }
+    }
+    loops
 }
 
 /// Largest gap, in millimetres, at which two profile curve ends form one junction.
@@ -2230,7 +2211,6 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
 }
 
 fn ordered_compact_line_profile(
-    ctx: &DecodeContext<'_>,
     lines: &[(
         SketchEntityId,
         &SketchInputEntity,
@@ -2238,52 +2218,28 @@ fn ordered_compact_line_profile(
         Point2,
         Point2,
     )],
-) -> Result<Option<Vec<SketchEntityUse>>, CodecError> {
-    if lines.len() < 3 {
-        return Ok(None);
-    }
-    let mut used = ctx.alloc_filled(lines.len(), false, "SLDPRT compact line profile usage")?;
-    let mut profile = Vec::new();
-    let Some(first) = lines.first() else {
-        return Ok(None);
+) -> Option<Vec<SketchEntityUse>> {
+    // Adding zero gives both zeros one form.
+    let ends = lines
+        .iter()
+        .map(|line| [line.3, line.4].map(|at| [at.u, at.v].map(|x| (x + 0.0).to_bits())))
+        .collect::<Vec<_>>();
+    let chains = chains(&ends);
+    let [Chain::Closed(links)] = chains.as_slice() else {
+        return None;
     };
-    used[0] = true;
-    profile.push(SketchEntityUse {
-        entity: first.0.clone(),
-        reversed: false,
-    });
-    let origin = first.3;
-    let mut current = first.4;
-    while profile.len() < lines.len() {
-        let mut candidates = lines.iter().enumerate().filter_map(|(index, line)| {
-            if used[index] {
-                None
-            } else if line.3 == current {
-                Some((index, false, line.4))
-            } else if line.4 == current {
-                Some((index, true, line.3))
-            } else {
-                None
-            }
-        });
-        let Some(candidate) = candidates.next() else {
-            return Ok(None);
-        };
-        if candidates.next().is_some() {
-            return Ok(None);
-        }
-        used[candidate.0] = true;
-        profile.push(SketchEntityUse {
-            entity: lines[candidate.0].0.clone(),
-            reversed: candidate.1,
-        });
-        current = candidate.2;
-    }
-    Ok((current == origin).then_some(profile))
+    (links.len() > 2).then(|| {
+        links
+            .iter()
+            .map(|link| SketchEntityUse {
+                entity: lines[link.curve].0.clone(),
+                reversed: link.reversed,
+            })
+            .collect()
+    })
 }
 
 pub(super) fn complete_ordered_compact_line_profile(
-    ctx: &DecodeContext<'_>,
     lines: &[(
         SketchEntityId,
         &SketchInputEntity,
@@ -2292,11 +2248,11 @@ pub(super) fn complete_ordered_compact_line_profile(
         Point2,
     )],
     marker_count: usize,
-) -> Result<Option<Vec<SketchEntityUse>>, CodecError> {
+) -> Option<Vec<SketchEntityUse>> {
     if lines.len() != marker_count {
-        return Ok(None);
+        return None;
     }
-    ordered_compact_line_profile(ctx, lines)
+    ordered_compact_line_profile(lines)
 }
 
 pub(super) fn compact_line_region_addresses(

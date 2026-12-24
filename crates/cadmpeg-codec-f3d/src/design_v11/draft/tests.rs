@@ -10,7 +10,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, SlopeAngle};
 
 use crate::design_v11::body::tests::{
-    entity, group, names, picks, reference, scope, Document, Stated,
+    entity, group, names, noted_with, picks, reference, scope, Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{
@@ -192,6 +192,7 @@ fn the_controls_of_a_parting_draft_are_native_options() {
         two_sided: None,
         parting: Some(DesignDraftParting {
             form: 3,
+            moving_direction: Some(1),
             mode: 2,
             prefix_scalars: [0.5, 1.5].map(crate::test_support::real),
             boundary_flag: true,
@@ -217,11 +218,90 @@ fn the_controls_of_a_parting_draft_are_native_options() {
         Some(&NativeOption::Integer(Dimension::Literal(2)))
     );
     assert_eq!(
+        option(cadmpeg_ir::codec_name!("f3d:draft_moving_direction")),
+        Some(&NativeOption::Integer(Dimension::Literal(1)))
+    );
+    assert_eq!(angle(&stated), slope(0.1).map(DraftAngle::One).as_ref());
+    assert_eq!(
         option(cadmpeg_ir::codec_name!("f3d:draft_opposite_angle")),
         Angle::new(0.2)
             .map(|angle| NativeOption::Angle(Dimension::Literal(angle)))
             .as_ref()
     );
+}
+
+/// Both anchor groups of a fixed parting line have the role of an anchor. The
+/// angles of its two sides are typed, and a flipped pull exchanges them.
+#[test]
+fn a_fixed_parting_line_states_the_angles_of_its_sides() {
+    let located = |value| Located { value, offset: 0 };
+    for (mode, flipped, expected) in [
+        (1, false, DraftAngle::One(slope(0.1).unwrap())),
+        (
+            2,
+            false,
+            DraftAngle::Two {
+                first: slope(0.1),
+                second: slope(0.2),
+            },
+        ),
+        (
+            2,
+            true,
+            DraftAngle::Two {
+                first: slope(-0.2),
+                second: slope(-0.1),
+            },
+        ),
+        (3, false, DraftAngle::Symmetric(slope(0.1).unwrap())),
+    ] {
+        let stated = document(Some(stored(Some(DesignDraftFlags {
+            flipped,
+            tangent_chain: false,
+            two_sided: None,
+            parting: Some(DesignDraftParting {
+                form: 2,
+                moving_direction: None,
+                mode,
+                prefix_scalars: [1.5, 0.5].map(crate::test_support::real),
+                boundary_flag: false,
+                fixed_edges: None,
+                pull: located(100),
+                tool: located(130),
+                faces: located(110),
+            }),
+        }))))
+        .groups([group(5, 130, &[131], ANCHOR)])
+        .stated();
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::DraftPartingControlsPartial,
+                "with the flipped pull as those of a neutral plane"
+            ),
+            flipped
+        );
+        assert!(stated.noted(F3dLossCode::DraftPartingControlsPartial));
+        assert!(stated.complete());
+        assert_eq!(angle(&stated), Some(&expected), "mode {mode}");
+        let draft = draft(&stated);
+        assert_eq!(names(draft.parting.as_ref().unwrap()), [131]);
+        assert_eq!(
+            draft
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("f3d:draft_mode")),
+            mode == 1
+        );
+        assert_eq!(
+            draft
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:draft_opposite_angle")),
+            (mode != 2)
+                .then(|| NativeOption::Angle(Dimension::Literal(Angle::new(0.2).unwrap())))
+                .as_ref(),
+            "mode {mode}"
+        );
+    }
 }
 
 #[test]
