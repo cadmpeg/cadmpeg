@@ -57,7 +57,7 @@ pub(super) fn color(bytes: &[u8], start: usize) -> Option<[f32; 4]> {
     if !states_color(bytes) {
         return None;
     }
-    let channel = |index| View::f32_le_at(bytes, block::COLOR + 4 * index);
+    let channel = |index: usize| View::f32_le_at(bytes, block::COLOR + 4 * index);
     Some([channel(0)?, channel(1)?, channel(2)?, channel(3)?])
 }
 
