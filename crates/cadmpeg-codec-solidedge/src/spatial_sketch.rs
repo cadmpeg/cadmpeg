@@ -20,12 +20,12 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Unstated};
 use cadmpeg_ir::units::FinitePoint3;
 
-use crate::extents::{has_slot_header, named, slot, MM_PER_M};
+use crate::extents::{has_slot_header, named, slot, vec3_at, MM_PER_M};
 use crate::features::{construction_function, feature_id, Kind, Listed};
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
 use crate::loss::SolidEdgeLossCode;
@@ -61,19 +61,12 @@ fn spatial_entity_id(object: u32) -> SpatialSketchEntityId {
     )
 }
 
-fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
-    let x = View::f64_le_at(bytes, at)?;
-    let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
-    let z = View::f64_le_at(bytes, at.checked_add(16)?)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
-}
-
 fn read_line(object: &Object<'_>) -> Option<SpatialCurve> {
     if object.bytes.get(jline::KIND) != Some(&jline::KIND_VALUE) {
         return None;
     }
-    let start = vector(object.bytes, jline::START)?;
-    let dir = vector(object.bytes, jline::DIRECTION)?;
+    let start = vec3_at(object.bytes, jline::START)?;
+    let dir = vec3_at(object.bytes, jline::DIRECTION)?;
     if (dir.norm() - 1.0).abs() > EPS_DIR_UNIT {
         return None;
     }
@@ -252,7 +245,7 @@ fn read_curve_by_table(
     )?;
     let mut raw_points = Vec::with_capacity(count);
     for index in 0..count {
-        let Some(pt) = vector(set_obj.bytes, POINT_SET_POINTS + index * 24) else {
+        let Some(pt) = vec3_at(set_obj.bytes, POINT_SET_POINTS + index * 24) else {
             return Ok(Err("a point in the table is not finite".to_owned()));
         };
         raw_points.push(Point3::new(
@@ -335,6 +328,13 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<BTreeMap<_, _>>();
     for entry in listed {
         let Kind::Construction(Some(function)) = &entry.kind else {
             continue;
@@ -357,20 +357,31 @@ pub(crate) fn project(
                         let sketch_id = sketch.id.clone();
                         ir.design.spatial_sketches.push(sketch);
                         ir.design.spatial_sketch_entities.extend(entities);
-                        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                        if let Some(feature) = feature_indices
+                            .get(&id)
+                            .and_then(|&i| ir.design.features.get_mut(i))
+                        {
                             feature.definition.operation =
                                 FeatureOperation::SpatialSketch(sketch_id);
                             if unread > 0 {
                                 feature.unstated = Some(Unstated::Members);
                             }
                         }
+                        let detail = if unread > 0 {
+                            format!("{unread} other member(s) such as point collections and constraints are unstated and could affect downstream geometry")
+                        } else {
+                            "other member kinds such as point collections and constraints are not read".to_owned()
+                        };
                         losses.push(SolidEdgeLossCode::FeatureSpatialSketchAssumed.note(format!(
-                            "feature object {:#x}: the 3D sketch states its line members only; {unread} other member(s) such as point collections and constraints are unstated and could affect downstream geometry",
+                            "feature object {:#x}: the 3D sketch states its line members only; {detail}",
                             entry.object
                         )));
                     }
                     Err(reason) => {
-                        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                        if let Some(feature) = feature_indices
+                            .get(&id)
+                            .and_then(|&i| ir.design.features.get_mut(i))
+                        {
                             feature.unstated = Some(Unstated::Members);
                         }
                         losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -383,7 +394,10 @@ pub(crate) fn project(
             CURVE_BY_TABLE_FUNCTION => {
                 match read_curve_by_table(ctx, cluster, types, &object, end)? {
                     Ok(operation) => {
-                        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                        if let Some(feature) = feature_indices
+                            .get(&id)
+                            .and_then(|&i| ir.design.features.get_mut(i))
+                        {
                             feature.definition.operation = operation;
                         }
                         losses.push(SolidEdgeLossCode::FeatureCurveByTableAssumed.note(format!(
@@ -392,7 +406,10 @@ pub(crate) fn project(
                         )));
                     }
                     Err(reason) => {
-                        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                        if let Some(feature) = feature_indices
+                            .get(&id)
+                            .and_then(|&i| ir.design.features.get_mut(i))
+                        {
                             feature.unstated = Some(Unstated::Members);
                         }
                         losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(

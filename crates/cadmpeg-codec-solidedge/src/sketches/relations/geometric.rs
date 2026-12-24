@@ -7,14 +7,14 @@ use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
-    Contact, Operand, PlanarCurve, SketchOffset, SketchRelation,
+    Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::scalar::Length;
 
 use super::super::current_members::curve_ends;
 use super::{
-    aligned_to_x, constraint_id, constraint_id_indexed, make_constraint, MemberOutcome, PointKind,
-    RelationCtx,
+    aligned_to_x, constraint_id, constraint_id_indexed, make_constraint, point_position,
+    MemberOutcome, PointKind, RelationCtx,
 };
 use crate::layout::{
     fillet_cns_2d, fix_2d, offset_cns_2d, orientation_2d, pair_relation_2d, symmetric_2d,
@@ -258,38 +258,6 @@ fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) 
     (2.0 * fx - point.0, 2.0 * fy - point.1)
 }
 
-fn curve_midpoint(curve: &PlanarCurve) -> Option<(f64, f64)> {
-    match curve {
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let c = center.get();
-            let mid = 0.5 * (start.get() + end.get());
-            Some((
-                c.u + radius.get() * mid.cos(),
-                c.v + radius.get() * mid.sin(),
-            ))
-        }
-        PlanarCurve::Ellipse {
-            center,
-            major,
-            radii: [first, second],
-            range: Some([start, end]),
-        } => {
-            let c = center.get();
-            let [x, y] = major.get();
-            let mid = 0.5 * (start.get() + end.get());
-            let along = first.get() * mid.cos();
-            let across = second.get() * mid.sin();
-            Some((c.u + along * x - across * y, c.v + along * y + across * x))
-        }
-        _ => None,
-    }
-}
-
 fn symmetric_curves(
     axis: &PlanarCurve,
     a: &PlanarCurve,
@@ -316,7 +284,10 @@ fn symmetric_curves(
         if !((close(r0, b0) && close(r1, b1)) || (close(r0, b1) && close(r1, b0))) {
             return false;
         }
-        match (curve_midpoint(a), curve_midpoint(b)) {
+        match (
+            point_position(a, PointKind::Midpoint),
+            point_position(b, PointKind::Midpoint),
+        ) {
             (Some(ma), Some(mb)) => close(reflect_across_line(ma, origin, unit), mb),
             _ => false,
         }
@@ -574,38 +545,26 @@ fn project_fillet(
         ));
     }
     let (id_a, id_arc, id_b) = (id_a.clone(), id_arc.clone(), id_b.clone());
-    let contact_a = match shared_end_pair(ca, carc) {
-        Some((k1, k2)) => {
-            match (
-                rctx.keypoints.plan_canonical(rctx.sketch, first, k1),
-                rctx.keypoints.plan_canonical(rctx.sketch, arc, k2),
-            ) {
-                (Some(p1), Some(p2)) => {
-                    let e1 = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
-                    let e2 = rctx.keypoints.realize(rctx.ctx, p2, rctx.out)?;
-                    Some(Contact::Ends([e1, e2]))
-                }
-                _ => None,
-            }
-        }
-        None => None,
+    let mut end_contact = |first_id: u32,
+                           first_curve: &PlanarCurve,
+                           second_id: u32,
+                           second_curve: &PlanarCurve|
+     -> Result<Option<Contact<Planar>>, CodecError> {
+        let Some((k1, k2)) = shared_end_pair(first_curve, second_curve) else {
+            return Ok(None);
+        };
+        let (Some(p1), Some(p2)) = (
+            rctx.keypoints.plan_canonical(rctx.sketch, first_id, k1),
+            rctx.keypoints.plan_canonical(rctx.sketch, second_id, k2),
+        ) else {
+            return Ok(None);
+        };
+        let e1 = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
+        let e2 = rctx.keypoints.realize(rctx.ctx, p2, rctx.out)?;
+        Ok(Some(Contact::Ends([e1, e2])))
     };
-    let contact_b = match shared_end_pair(carc, cb) {
-        Some((k1, k2)) => {
-            match (
-                rctx.keypoints.plan_canonical(rctx.sketch, arc, k1),
-                rctx.keypoints.plan_canonical(rctx.sketch, second, k2),
-            ) {
-                (Some(p1), Some(p2)) => {
-                    let e1 = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
-                    let e2 = rctx.keypoints.realize(rctx.ctx, p2, rctx.out)?;
-                    Some(Contact::Ends([e1, e2]))
-                }
-                _ => None,
-            }
-        }
-        None => None,
-    };
+    let contact_a = end_contact(first, ca, arc, carc)?;
+    let contact_b = end_contact(arc, carc, second, cb)?;
     for (id1, id2, contact, idx) in [
         (id_a, id_arc.clone(), contact_a, 0_u32),
         (id_arc, id_b, contact_b, 1_u32),

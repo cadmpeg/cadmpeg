@@ -78,9 +78,10 @@ pub(crate) fn project(
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
-        let profile = match end
+        let profile_id = end
             .checked_add(contour_slots::PROFILE)
-            .and_then(|at| View::u32_le_at(object.bytes, at))
+            .and_then(|at| View::u32_le_at(object.bytes, at));
+        let profile = match profile_id
             .ok_or_else(|| "the profile is not a stated sketch".to_owned())
             .and_then(|profile| {
                 crate::sketches::profiles_selection(
@@ -259,29 +260,27 @@ pub(crate) fn project(
                 rule
             }
         };
-        let wall_side = thickness_side
-            .filter(|_| typed)
-            .zip(
-                end.checked_add(contour_slots::PROFILE)
-                    .and_then(|at| View::u32_le_at(object.bytes, at)),
-            )
-            .and_then(|(code, profile)| {
-                match side::thickness_side(ir, cluster, types, profile, code == LEFT_OF_WALK) {
-                    Ok((side, start)) => {
-                        assumed.push(SolidEdgeLossCode::SheetMetalContourThicknessAssumed.note(
-                            format!(
-                                "the thickness side of the contour flange of feature object \
+        let wall_side =
+            thickness_side
+                .filter(|_| typed)
+                .zip(profile_id)
+                .and_then(|(code, profile)| {
+                    match side::thickness_side(ir, cluster, types, profile, code == LEFT_OF_WALK) {
+                        Ok((side, start)) => {
+                            assumed.push(
+                                SolidEdgeLossCode::SheetMetalContourThicknessAssumed.note(format!(
+                                    "the thickness side of the contour flange of feature object \
                                  {entry:#x} is assumed: {start}"
-                            ),
-                        ));
-                        Some(side)
+                                )),
+                            );
+                            Some(side)
+                        }
+                        Err(reason) => {
+                            unread(losses, entry, &format!("the thickness side: {reason}"));
+                            None
+                        }
                     }
-                    Err(reason) => {
-                        unread(losses, entry, &format!("the thickness side: {reason}"));
-                        None
-                    }
-                }
-            });
+                });
         let incomplete = losses.len() != loss_start;
         losses.extend(assumed);
         if incomplete {

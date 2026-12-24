@@ -2,6 +2,8 @@
 //! Pattern profiles with an inline member list
 //! (`docs/formats/solidedge.md` §5.4).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::construction::FrameValue;
 
@@ -78,27 +80,46 @@ pub(super) fn names_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
     })
 }
 
-/// The profiles whose current member list (§5.1) contains an identifier of
-/// `members`.
-pub(super) fn source_profiles(
+/// Index mapping each curve member identifier to the profiles whose current
+/// member list (§5.1) contains it.
+pub(super) fn build_source_index(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    members: &[u32],
-) -> Vec<u32> {
-    cluster
-        .objects()
-        .filter(|object| types.class_name(object.form, object.flags) == Some(PROFILE_CLASS))
-        .filter(|object| {
-            profile_list(cluster, types, object)
-                .ok()
-                .and_then(|(list, _)| {
-                    let first = member_ids(&list)?;
-                    current_members::read_tables(&list, first)
-                })
-                .is_some_and(|tables| members.iter().any(|id| tables.members.contains(id)))
-        })
-        .map(|object| object.id)
+) -> BTreeMap<u32, Vec<u32>> {
+    let mut index = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for object in cluster.objects() {
+        if types.class_name(object.form, object.flags) != Some(PROFILE_CLASS) {
+            continue;
+        }
+        let Some(tables) = profile_list(cluster, types, &object)
+            .ok()
+            .and_then(|(list, _, _)| {
+                let first = member_ids(&list)?;
+                current_members::read_tables(&list, first)
+            })
+        else {
+            continue;
+        };
+        for member in tables.members {
+            index.entry(member).or_default().insert(object.id);
+        }
+    }
+    index
+        .into_iter()
+        .map(|(member, profiles)| (member, profiles.into_iter().collect()))
         .collect()
+}
+
+/// The profiles whose current member list (§5.1) contains an identifier of
+/// `members`.
+pub(super) fn source_profiles(index: &BTreeMap<u32, Vec<u32>>, members: &[u32]) -> Vec<u32> {
+    let mut found = BTreeSet::new();
+    for member in members {
+        if let Some(profiles) = index.get(member) {
+            found.extend(profiles.iter().copied());
+        }
+    }
+    found.into_iter().collect()
 }
 
 #[cfg(test)]

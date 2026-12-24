@@ -1873,3 +1873,55 @@ fn embassy_limiting_vertex_reads_key_point_and_refuses_other_class() {
     ));
     assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
 }
+
+#[test]
+fn extrude_draft_treatment_reports_unread_draft_angle() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, EXTENT_CLASSES,
+        EXTENT_SET,
+    };
+    let build = |with_draft: bool| {
+        let mut body = part_body_with_profile("JMProtrusionFunction", 72, EXTENT_SET + 1);
+        let end = body.len() - 72 - 4;
+        body.resize(end + 500, 0);
+        let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &square());
+        for (id, after, slot) in [
+            (400_u32, 100_usize, Slot::Double(13.0)),
+            (401, 128, Slot::Double(2.0)),
+            (402, 184, Slot::Dim(0.01)),
+        ] {
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, slot).unwrap());
+        }
+        if with_draft {
+            body[end + 448..end + 452].copy_from_slice(&3_u32.to_le_bytes());
+            body[end + 452..end + 456].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+            body[end + 456..end + 460].copy_from_slice(&410_u32.to_le_bytes());
+            body[end + 476..end + 480].copy_from_slice(&411_u32.to_le_bytes());
+            extra.push(slot_object(410, Slot::Double(173.0)).unwrap());
+            extra.push(slot_object(411, Slot::Dim(15.0_f64.to_radians())).unwrap());
+        }
+        decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+    };
+
+    let drafted = build(true);
+    assert!(extrude_of(&drafted).draft.is_none());
+    assert_eq!(
+        drafted.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &drafted.report().losses,
+        "feature.extent-unread",
+    );
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("draft angle"), "{}", notes[0]);
+
+    let plain = build(false);
+    assert!(plain.ir().design.features[0].unstated.is_none());
+    assert!(cadmpeg_test_support::losses::charged_local(
+        &plain.report().losses,
+        "feature.extent-unread"
+    )
+    .is_empty());
+}
