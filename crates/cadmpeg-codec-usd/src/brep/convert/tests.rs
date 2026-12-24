@@ -4,7 +4,7 @@ mod seam_turns;
 mod seamless_bands;
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project,
+    elliptic_arc, evaluate, hyperbolic_arc, inverse, nurbs_only, on_pole_circle, project,
     projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
     ParamMap, VertexGrid,
 };
@@ -12,6 +12,7 @@ use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
     NurbsCurveRecord, NurbsSurfaceRecord, OrientedEdgeRecord, ShellRecord, SurfaceKind,
 };
+use cadmpeg_ir::math::portable::Portable;
 
 /// Distance within which an exact rational form reproduces its analytic
 /// point.
@@ -93,6 +94,37 @@ fn a_point_projects_to_its_surface_parameters() {
     let reached = surface_point(&surface, found).expect("point");
     for axis in 0..3 {
         assert!((reached[axis] - point[axis]).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn record_parameters_give_back_the_point_for_either_sign_of_a_radius() {
+    let half_angle = std::f64::consts::FRAC_PI_4;
+    let target = [0.7, 0.4];
+    for (kind, params, uv) in [
+        (SurfaceKind::Cone, vec![1.0, half_angle], target),
+        (SurfaceKind::Cone, vec![1.0, half_angle], [0.7, -3.0]),
+        (SurfaceKind::Cylinder, vec![-2.0], target),
+        (SurfaceKind::Sphere, vec![-2.0], target),
+        (SurfaceKind::Torus, vec![5.0, -2.0], target),
+    ] {
+        let surface = about_z(kind, params.clone());
+        let [u, v] = uv;
+        let (sin_u, cos_u) = u.portable_sin_cos();
+        let (radius, height) = match kind {
+            SurfaceKind::Cone => (params[0] + v * params[1].portable_tan(), v),
+            SurfaceKind::Cylinder => (params[0], v),
+            SurfaceKind::Sphere => (params[0] * v.portable_cos(), params[0] * v.portable_sin()),
+            _ => (
+                params[0] + params[1] * v.portable_cos(),
+                params[1] * v.portable_sin(),
+            ),
+        };
+        let point = [radius * cos_u, radius * sin_u, height];
+        let found = inverse(&surface, point, uv).expect("a point off the axis");
+        for axis in 0..2 {
+            assert!((found[axis] - uv[axis]).abs() < 1e-12, "{kind:?} {found:?}");
+        }
     }
 }
 

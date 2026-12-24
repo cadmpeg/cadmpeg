@@ -5,6 +5,7 @@ use crate::feature::loft_sweep::tests::edited;
 use crate::feature::tests::{
     raw_parameter, reference, reference_list, test_feature, test_property,
 };
+use crate::feature::PmDcFeatureEnumFamily;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::property_by_reference;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
@@ -293,7 +294,7 @@ fn positional_vectors_require_exact_slots_distinct_sections_and_one_result() {
         });
         assert_eq!(f.admitted(), Err(NativeReason::SectionList));
     }
-    for members in [&[][..], &[100, 101]] {
+    for members in [&[][..], &[0], &[100, 101]] {
         let mut f = Fixture::new();
         f.properties[5] = edited(&f.properties[5], |p| {
             p.kind = PmDcFeaturePropertyKind::References {

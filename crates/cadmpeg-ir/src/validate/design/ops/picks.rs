@@ -107,7 +107,9 @@ pub(in crate::validate) fn class(pick: &Picked) -> Class {
 }
 
 /// The members of a `Named` selection.
-pub(super) fn named<O: MemberOrder>(selection: &Selection<O>) -> Option<&[Picked]> {
+pub(in crate::validate::design) fn named<O: MemberOrder>(
+    selection: &Selection<O>,
+) -> Option<&[Picked]> {
     match &selection.picks {
         Picks::Named(members) => Some(members.as_slice()),
         Picks::Unread | Picks::Rule { .. } => None,

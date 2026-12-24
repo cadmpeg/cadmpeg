@@ -78,6 +78,8 @@ mod fast_nurbs;
 mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
+/// Cubic B-spline approximation of planar offsets.
+pub mod offset_nurbs;
 mod pole_hull_bounds;
 mod polyline;
 pub(crate) mod projected_curve;
@@ -241,7 +243,13 @@ pub fn analytic_surface_parameters_solved(
             let axis = sphere_surface.frame().axis().as_raw();
             let ref_direction = sphere_surface.frame().reference().as_raw();
             let (x, y, z) = components(center, *axis, *ref_direction);
-            let (x, y, z) = (x?, y?, z?);
+            let (mut x, mut y, mut z) = (x?, y?, z?);
+            // A negative radius has at `(u, v)` the point opposite to the one
+            // that the positive radius has there.
+            if sphere_surface.radius().get() < 0.0 {
+                let opposite = |value: FiniteReal| FiniteReal::new(0.0 - value.get());
+                (x, y, z) = (opposite(x)?, opposite(y)?, opposite(z)?);
+            }
             Some(FinitePoint2::from_coordinates(
                 FiniteReal::atan2(y, x),
                 ExtendedReal::atan2(finite(z), ExtendedReal::hypot(x, y)),
@@ -4110,7 +4118,15 @@ fn model_curve_differential_by_id_inner(
                 ProceduralCurveDefinition::Helix(helix) => {
                     return helix_differential(helix, parameter);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_differential(
+                            admission, index, offset, parameter,
+                        );
+                    }
+                }
             }
         }
         if let Some(cache) = curve.geometry.solved_cache() {
@@ -4190,7 +4206,13 @@ fn model_curve_differential_point_by_id_inner(
                     return helix_differential(helix, parameter)
                         .map(|differential| differential.point);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_point(admission, index, offset, parameter);
+                    }
+                }
             }
         }
         let solved = curve.geometry.solved().ok_or(EvaluationFailure::NoValue)?;
@@ -4867,8 +4889,14 @@ fn model_curve_point_by_id_inner(
         {
             projected_curve::projection_point(admission, index, payload, parameter)
         }
-        ProceduralCurveDefinition::Offset(payload) if curve.geometry.solved_cache().is_none() => {
-            projected_curve::offset_point(admission, index, payload, parameter)
+        definition @ (ProceduralCurveDefinition::Offset(_)
+        | ProceduralCurveDefinition::SpatialOffset(_))
+            if curve.geometry.solved_cache().is_none() =>
+        {
+            let offset = definition
+                .plane_offset()
+                .ok_or(EvaluationFailure::NoValue)?;
+            projected_curve::offset_point(admission, index, offset, parameter)
         }
         ProceduralCurveDefinition::Replica { source, transform } => placed_point(
             *transform,

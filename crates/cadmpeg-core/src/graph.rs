@@ -55,8 +55,7 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
     mut targets: impl FnMut(usize) -> T,
 ) -> Cycles<usize> {
     // Order numbers start at 1; 0 marks a node that the walk did not reach.
-    let mut order = Vec::new();
-    order.resize(count, 0_usize);
+    let mut order: Vec<usize> = std::iter::repeat_n(0, count).collect();
     let mut to_cycle = Vec::new();
     let mut reached = 0;
     let mut incomplete = Vec::new();
@@ -149,7 +148,7 @@ pub fn keyed_cycles<K: Copy + Ord, T: IntoIterator<Item = K>>(
         .into_iter()
         .map(|(key, targets)| (key, Some(targets)))
         .collect::<Vec<_>>();
-    rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+    rows.sort_by_key(|(key, _)| *key);
     rows.dedup_by(|(later, _), (first, _)| later == first);
     let (keys, mut targets): (Vec<K>, Vec<Option<T>>) = rows.into_iter().unzip();
     let found = cycles(keys.len(), |node| {

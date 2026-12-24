@@ -4,6 +4,7 @@
 mod features;
 mod parameters;
 mod plan;
+mod records;
 mod sketch;
 
 use cadmpeg_core::text::NonBlankString;

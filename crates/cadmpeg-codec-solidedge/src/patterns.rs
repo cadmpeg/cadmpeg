@@ -13,7 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
+use cadmpeg_ir::design::construction::{
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
@@ -219,15 +221,13 @@ fn count(value: u32, what: &str) -> Result<Dimension<u32>, String> {
 }
 
 fn run<Q>(count: Dimension<u32>, pitch: Dimension<Q>) -> PatternRun<Q> {
-    PatternRun {
-        spacing: Spacing::Pitch {
+    PatternRun::new(
+        Spacing::Pitch {
             count: Some(count),
             pitch: Some(pitch),
         },
-        sides: Some(RunSides::One),
-        seed: None,
-        increments: Vec::new(),
-    }
+        Some(RunSides::One),
+    )
 }
 
 fn linear_run(
@@ -525,6 +525,37 @@ fn mirror_seeds(
     Ok((ids, plane_at))
 }
 
+/// The layout of the mirror `group` about the reference plane `plane`. A plane
+/// that the navigator lists before the group is the datum that the mirror
+/// follows.
+fn mirror_layout(
+    listed: &[Listed],
+    group: &Object<'_>,
+    plane: &Object<'_>,
+) -> Result<PatternLayout, String> {
+    let mut stated = crate::reference_planes::plane(plane)?;
+    if listed
+        .iter()
+        .take_while(|entry| entry.object != group.id)
+        .any(|entry| entry.object == plane.id)
+    {
+        let datum = PickTarget::Datum {
+            feature: feature_id(plane.id),
+            part: None,
+        };
+        stated
+            .inputs
+            .push(ConstructionInput::coincident(input_selection(
+                std::iter::once(datum),
+                "the mirror plane selection is invalid",
+            )?));
+    }
+    Ok(PatternLayout::Mirror(MirrorLayout {
+        plane: stated,
+        stitch_tolerance: None,
+    }))
+}
+
 /// The mirror of a group (§8.2).
 fn read_mirror(
     cluster: &Cluster<'_>,
@@ -540,10 +571,7 @@ fn read_mirror(
         "mirror plane",
         PLANE_CLASS,
     )?;
-    let layout = PatternLayout::Mirror(MirrorLayout {
-        plane: crate::reference_planes::plane(&plane)?,
-        stitch_tolerance: None,
-    });
+    let layout = mirror_layout(listed, group, &plane)?;
     Ok(pattern(seeds(&ids)?, layout))
 }
 
@@ -567,13 +595,8 @@ fn read_own_mirror(
         }
     }
     let plane = named_of_class(cluster, types, mirror.plane, "mirror plane", PLANE_CLASS)?;
-    Ok(pattern(
-        seeds(&ids)?,
-        PatternLayout::Mirror(MirrorLayout {
-            plane: crate::reference_planes::plane(&plane)?,
-            stitch_tolerance: None,
-        }),
-    ))
+    let layout = mirror_layout(listed, group, &plane)?;
+    Ok(pattern(seeds(&ids)?, layout))
 }
 
 /// The fast-pattern or fast-mirror part of a group and the end of its name.
@@ -620,13 +643,8 @@ fn read_fast_mirror(
             "the plane slot at name end + 68 names class {class}"
         ));
     }
-    Ok(pattern(
-        seeds(&[seed])?,
-        PatternLayout::Mirror(MirrorLayout {
-            plane: crate::reference_planes::plane(&plane)?,
-            stitch_tolerance: None,
-        }),
-    ))
+    let layout = mirror_layout(listed, group, &plane)?;
+    Ok(pattern(seeds(&[seed])?, layout))
 }
 
 /// State the operation of each pattern and mirror group that reads. A group

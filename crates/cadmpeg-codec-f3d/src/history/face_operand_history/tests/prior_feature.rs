@@ -3,7 +3,9 @@ use super::super::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
 };
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistory};
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
+};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -50,6 +52,7 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
                     selector: 1,
                     token: format!("face{face}"),
                     token_integer: 0,
+                    discriminator: 0,
                     design_references: vec![-5],
                     ordinal: 0,
                 });
@@ -151,14 +154,9 @@ pub(super) fn deletion_case(
     transition_case(kind, &group, deleted, (complete, linked), edit)
 }
 
-/// [`deletion_case`] for an operand of `group`.
-pub(super) fn transition_case(
-    kind: DesignFeatureKind,
-    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
-    deleted: i64,
-    (complete, linked): (bool, bool),
-    edit: impl FnOnce(&mut DesignFaceOperand),
-) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+/// The tetrahedron with one named tag for each face, and the same topology
+/// without face `deleted`.
+pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut previous = tetrahedron_topology();
     for face in 0..4 {
         previous
@@ -169,6 +167,7 @@ pub(super) fn transition_case(
                 selector: 1,
                 token: format!("face{face}"),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![face],
                 ordinal: 0,
             });
@@ -185,6 +184,18 @@ pub(super) fn transition_case(
     result
         .persistent_subentity_tags
         .retain(|tag| tag.entity_ref != deleted);
+    (previous, result)
+}
+
+/// [`deletion_case`] for an operand of `group`.
+pub(super) fn transition_case(
+    kind: DesignFeatureKind,
+    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    deleted: i64,
+    (complete, linked): (bool, bool),
+    edit: impl FnOnce(&mut DesignFaceOperand),
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let (previous, result) = deletion_topologies(deleted);
     let mut operand = four_face_bounded_operand();
     if !complete {
         operand.recipe_nodes.pop();
@@ -312,7 +323,7 @@ fn a_delete_face_drops_the_face_of_its_complete_boundary_that_the_operation_keep
 
 /// The prefix bytes of a grouped reference frame of four groups, each with one
 /// operand that names `reference`.
-fn grouped_prefix(reference: u32) -> Vec<u8> {
+pub(super) fn grouped_prefix(reference: u32) -> Vec<u8> {
     let mut prefix = vec![0; 10];
     for value in [1u32, 4] {
         prefix.extend_from_slice(&value.to_le_bytes());
@@ -393,6 +404,7 @@ fn stale_positive_references_require_one_complete_token_boundary() {
                 selector: 1,
                 token: reference.token.clone(),
                 token_integer: reference.token_integer,
+                discriminator: 0,
                 design_references: vec![1000],
                 ordinal: 0,
             });

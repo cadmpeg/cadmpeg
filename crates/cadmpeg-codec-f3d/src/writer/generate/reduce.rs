@@ -344,6 +344,22 @@ impl Failure {
     }
 }
 
+/// What the writer does with the stored shapes of the sketches it writes.
+#[derive(Clone)]
+enum SketchShapes<'a> {
+    /// No shape is omitted yet.
+    Undecided,
+    /// The shapes are omitted, because the design holds their curves in the
+    /// items of the sketches with the native records `sketches`.
+    Omitted {
+        /// The reduction before the omission.
+        before: Box<Reduction<'a>>,
+        sketches: BTreeSet<String>,
+    },
+    /// The shapes are written as bodies.
+    Written,
+}
+
 /// The document the generator writes, and the losses taken to reach it.
 #[derive(Clone)]
 pub(super) struct Reduction<'a> {
@@ -375,6 +391,7 @@ pub(super) struct Reduction<'a> {
     /// The reduction before the first held state, which the writer takes
     /// again where it no longer writes the held items.
     unheld: Option<Box<Reduction<'a>>>,
+    sketch_shapes: SketchShapes<'a>,
     /// The native parameter records removed for the neutral Design stream to
     /// regenerate, each with the neutral parameter it projects to.
     regenerated_parameters: Vec<(String, Option<ParameterId>)>,
@@ -404,6 +421,7 @@ impl<'a> Reduction<'a> {
             opened: BTreeMap::new(),
             assumed_arcs: Vec::new(),
             unheld: None,
+            sketch_shapes: SketchShapes::Undecided,
             regenerated_parameters: Vec::new(),
         }
     }
@@ -571,7 +589,7 @@ impl<'a> Reduction<'a> {
         self.allocate_appearance_guids();
         self.drop_unwritable_appearances();
         self.separate_shared_appearance_guids();
-        Ok(())
+        self.restore_sketch_shapes()
     }
 
     /// Take the next fallback for `failure`. Returns the failure's error when
@@ -1032,12 +1050,17 @@ impl<'a> Reduction<'a> {
 
     /// Omit each stored shape of a sketch that the design writes, beside
     /// another body: Fusion shows the curves of the `Sketch` item, and a body
-    /// that no timeline item makes freezes the timeline.
+    /// that no timeline item makes freezes the timeline. The omission is made
+    /// before the carriers lose their source objects, and
+    /// [`Self::restore_sketch_shapes`] takes it back.
     fn omit_stored_sketch_shapes(&mut self) -> Result<(), CodecError> {
-        if !self.writes_neutral_design() {
+        if !matches!(self.sketch_shapes, SketchShapes::Undecided) || !self.writes_neutral_design() {
             return Ok(());
         }
-        let shapes = stored_sketch_shapes(&self.ir);
+        let (shapes, sketches): (Vec<_>, BTreeSet<_>) =
+            stored_sketch_shapes(&self.ir, &self.fallback)
+                .into_iter()
+                .unzip();
         let bodies = self
             .ir
             .geometry
@@ -1048,6 +1071,10 @@ impl<'a> Reduction<'a> {
         if shapes.is_empty() || shapes.len() == bodies.len() {
             return Ok(());
         }
+        self.sketch_shapes = SketchShapes::Omitted {
+            before: Box::new(self.clone()),
+            sketches,
+        };
         let kept = bodies
             .iter()
             .filter(|body| !shapes.contains(body))
@@ -1058,6 +1085,34 @@ impl<'a> Reduction<'a> {
             &shapes,
             "it is the stored shape of a sketch, and the Sketch item holds its curves",
         )
+    }
+
+    /// Take again the reduction before the stored shapes of the sketches were
+    /// omitted, and write the shapes, where the design no longer writes each
+    /// of the sketches: a fallback dropped the design or a sketch, or no other
+    /// body is left. The failures met since then are met again.
+    fn restore_sketch_shapes(&mut self) -> Result<(), CodecError> {
+        let SketchShapes::Omitted { sketches, .. } = &self.sketch_shapes else {
+            return Ok(());
+        };
+        if self.writes_neutral_design() {
+            let written = super::design::written_sketch_records(&self.ir, &self.fallback);
+            if sketches
+                .iter()
+                .all(|sketch| written.contains(sketch.as_str()))
+            {
+                return Ok(());
+            }
+        }
+        if let SketchShapes::Omitted { before, .. } =
+            std::mem::replace(&mut self.sketch_shapes, SketchShapes::Written)
+        {
+            *self = Self {
+                sketch_shapes: SketchShapes::Written,
+                ..*before
+            };
+        }
+        self.prepare()
     }
 
     /// A loop that is one vertex at a surface singularity has no ASM record:
@@ -2291,8 +2346,9 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
 }
 
 /// The wire bodies that no feature of the root scope produces and whose
-/// every curve the source reads from one written sketch.
-fn stored_sketch_shapes(ir: &CadIr) -> Vec<String> {
+/// every curve the source reads from one sketch that the writer writes with
+/// `fallback`, each with the native record of that sketch.
+fn stored_sketch_shapes(ir: &CadIr, fallback: &super::design::Fallback) -> Vec<(String, String)> {
     let Some(scope) = super::design::root_scope(ir) else {
         return Vec::new();
     };
@@ -2306,7 +2362,7 @@ fn stored_sketch_shapes(ir: &CadIr) -> Vec<String> {
     if wires.is_empty() {
         return Vec::new();
     }
-    let sketches = super::design::written_sketch_records(ir);
+    let sketches = super::design::written_sketch_records(ir, fallback);
     let sources = geometry
         .curves
         .iter()
@@ -2338,16 +2394,12 @@ fn stored_sketch_shapes(ir: &CadIr) -> Vec<String> {
     }
     wires
         .into_iter()
-        .filter(|body| {
-            read.get(body)
-                .and_then(|sources| {
-                    let mut sources = sources.iter();
-                    let source = (*sources.next()?)?;
-                    sources.next().is_none().then_some(source)
-                })
-                .is_some_and(|source| sketches.contains(source))
+        .filter_map(|body| {
+            let mut sources = read.get(body)?.iter();
+            let source = (*sources.next()?)?;
+            (sources.next().is_none() && sketches.contains(source))
+                .then(|| (body.to_string(), source.to_owned()))
         })
-        .map(ToString::to_string)
         .collect()
 }
 
