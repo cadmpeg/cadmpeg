@@ -620,6 +620,12 @@ fn a_prefix_flag_can_stand_before_an_operation_at_24() {
             Some(DesignExtrudeExtent::OneSidedDistance)
         );
         assert_eq!(prologue.operation_offset(), 24);
+        let losses = super::super::decoded_prologue_losses(&bytes, 0, "scope", prologue);
+        let expected = [crate::loss::F3dLossCode::FeatureExtrudePrefixByteAssumed.kind()];
+        assert!(losses
+            .iter()
+            .map(|loss| &loss.code)
+            .eq(expected.iter().take(usize::from(flag))));
     }
     let mut bytes = one_sided(24, 1);
     bytes[23] = 2;

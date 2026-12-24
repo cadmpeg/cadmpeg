@@ -4080,6 +4080,18 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
 
+### DR-4586. Prefix byte before the operation of an Extrude
+
+**Question.** What does the second prefix byte of an `Extrude` scope of type version `8` encode? Does the value `1` change the meaning of the operation fields that follow it?
+
+**Known.** `f3d.md` §3.1 "An `Extrude` scope of type version `5` through `8` stores" gives the two prefix bytes of type version `8`. The second one is `0` or `1` and stands immediately before the operation. With an absent property block and an absent construction-group reference it is at scope offset 23 and the operation is at offset 24. With an eleven-byte construction-group reference behind an empty property block it is at offset 37, where `f3d.md` §3.1 calls it a marker byte, and the operation is at offset 38. The operation, direction, face-extend, start, and extent fields have the same places and value ranges behind both values.
+
+**Need.** Two saves of one `Extrude` that differ in this byte, with the Extrude setting that differs between them.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the fields behind the byte `1` with the meaning that they have behind the byte `0`. It charges `feature.extrude-prefix-byte-assumed` for an operation at offset 24, and keeps the marker byte at offset 37 in the native scope record.
+
 ### DR-4683. Target option and second extent word of a legacy Extrude
 
 **Question.** What does a nonzero target option of a through-next or through-all side encode in the shifted and compact legacy `Extrude` layouts? What does a nonzero word 13 bytes after the first-side extent of a one-sided form encode, and a word greater than `1` there in a symmetric distance form?

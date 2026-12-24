@@ -286,6 +286,32 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     })
 }
 
+/// Charge what a decoded prologue leaves out or assumes: the display colour of
+/// its property block, and the prefix byte `1` before an operation at offset 24.
+pub(super) fn decoded_prologue_losses(
+    bytes: &[u8],
+    start: usize,
+    scope: &str,
+    prologue: DesignExtrudePrologue,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let color = specified_color::color(bytes, start).map(|[red, green, blue, alpha]| {
+        crate::loss::F3dLossCode::ExtrudeScopeColorOmitted.note(format!(
+            "Extrude scope {scope} holds the display colour ({red}, {green}, {blue}, {alpha}), which the output does not state."
+        ))
+    });
+    let operation = start.checked_add(offset_24_extrude_prologue::OPERATION);
+    let flag = start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG);
+    let prefix = (matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+        && operation.map(u64_from_index) == Some(prologue.operation_offset())
+        && flag.and_then(|at| flag_byte_at(bytes, at)) == Some(true))
+    .then(|| {
+        crate::loss::F3dLossCode::FeatureExtrudePrefixByteAssumed.note(format!(
+            "Extrude scope {scope} stores the prefix byte 1 before its operation; the fields behind it are assumed to have the meaning that they have behind the byte 0 (DR-4586)."
+        ))
+    });
+    color.into_iter().chain(prefix).collect()
+}
+
 pub(super) fn extrude_prologue_loss(
     bytes: &[u8],
     start: usize,

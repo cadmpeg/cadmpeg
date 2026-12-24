@@ -49,6 +49,18 @@ pub(super) fn operation_offset(bytes: &[u8], start: usize, typed: bool) -> Optio
     })
 }
 
+/// The red, green, blue, and alpha components of the display colour that the
+/// property block of the scope at `start` holds.
+pub(super) fn color(bytes: &[u8], start: usize) -> Option<[f32; 4]> {
+    let at = start.checked_add(head::MARKER)?;
+    let bytes = bytes.get(at..at.checked_add(block::LEN)?)?;
+    if !states_color(bytes) {
+        return None;
+    }
+    let channel = |index| View::f32_le_at(bytes, block::COLOR + 4 * index);
+    Some([channel(0)?, channel(1)?, channel(2)?, channel(3)?])
+}
+
 /// Whether `bytes` is a property block with one `SpecifiedColor` property.
 fn states_color(bytes: &[u8]) -> bool {
     let word = |at, value| View::u32_le_at(bytes, at) == Some(value);

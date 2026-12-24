@@ -3,7 +3,8 @@
 use super::*;
 use crate::bytes::lp_utf16_bytes;
 use crate::design::decode::scopes::extrude::{
-    exact_extrude_prologue, exact_typed_extrude_prologue, extrude_prologue_loss,
+    decoded_prologue_losses, exact_extrude_prologue, exact_typed_extrude_prologue,
+    extrude_prologue_loss,
 };
 use crate::layout::current_extrude_operation_fields as fields;
 use crate::records::feature::extrude::{
@@ -79,6 +80,24 @@ fn the_operation_fields_follow_the_colour_block() {
     assert!(typed(&frame(2)).is_none());
     for prefix in [0, 4] {
         assert!(plain(&frame(prefix)).is_none());
+    }
+}
+
+#[test]
+fn a_decoded_prologue_reports_the_colour_of_its_block() {
+    for (prologue, prefix) in [
+        (plain(&frame(1)), 1),
+        (plain(&frame(2)), 2),
+        (plain(&frame(3)), 3),
+        (typed(&frame(1)), 1),
+    ] {
+        let losses = decoded_prologue_losses(&frame(prefix), 0, "scope", prologue.unwrap());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::F3dLossCode::ExtrudeScopeColorOmitted.kind()
+        );
+        assert!(losses[0].message.contains("(0.25, 0.5, 0.75, 1)"));
     }
 }
 
