@@ -39593,9 +39593,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:2:construction"
             }
           },
           "id": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:2",
@@ -39608,9 +39608,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:2:basis:construction"
             }
           },
           "id": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:2:basis",

@@ -1161,9 +1161,9 @@
       "surfaces": [
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#Body:Shape:PartShape.brp:1:construction"
             }
           },
           "id": "fcstd:model:surface#Body:Shape:PartShape.brp:1",
