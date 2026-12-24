@@ -455,10 +455,7 @@ fn one_decided_ring_decides_the_band() {
     let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
     let ir = with_ring_lines(
         ir,
-        [
-            Point2::new(-PI / 4.0, 0.0),
-            Point2::new(0.0, FRAC_PI_2 - TAU),
-        ],
+        [Point2::new(0.0, 0.0), Point2::new(0.0, FRAC_PI_2 - TAU)],
         [Some([0.0, TAU]), None],
     );
     let ir = with_ring_halves(ir, "high");
