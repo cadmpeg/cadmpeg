@@ -272,7 +272,14 @@ mod tests {
         let mut design = Design::default();
         design.features.push(feature);
         let mut losses = Vec::new();
-        report(&records, &stored, &design, &BTreeSet::new(), &mut losses);
+        report(
+            &records,
+            &stored,
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
         for code in [
             F3dLossCode::FeatureDefinitionIncomplete,
             F3dLossCode::FeatureScopeUnprojected,
@@ -287,6 +294,7 @@ mod tests {
             &stored[..1],
             &design,
             &BTreeSet::from([stored[0].id.clone()]),
+            [None; 2],
             &mut losses,
         );
         assert!(losses
@@ -298,6 +306,7 @@ mod tests {
             &stored[..1],
             &design,
             &BTreeSet::new(),
+            [None; 2],
             &mut losses,
         );
         assert!(losses.is_empty());
@@ -350,7 +359,14 @@ mod tests {
             ..Default::default()
         };
         let mut losses = Vec::new();
-        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
+        report(
+            &records,
+            &[],
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
         for code in [
             F3dLossCode::ParameterUnprojected,
             F3dLossCode::ParameterExpressionUnbound,
@@ -361,7 +377,14 @@ mod tests {
         half.dependencies.push(width.id.clone());
         design.parameters = project(width, half);
         losses.clear();
-        report(&records, &[], &design, &BTreeSet::new(), &mut losses);
+        report(
+            &records,
+            &[],
+            &design,
+            &BTreeSet::new(),
+            [None; 2],
+            &mut losses,
+        );
         assert!(!losses
             .iter()
             .any(|note| note.code == F3dLossCode::ParameterExpressionUnbound.kind()));
