@@ -262,7 +262,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
     use crate::records::feature::patterns::{
         DesignCircularPatternAxis, DesignCircularPatternConstruction,
     };
-    use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
+    use cadmpeg_ir::scalar::{FiniteReal, NonZeroAngle};
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -276,7 +276,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         count: std::num::NonZeroU32::new(3).unwrap(),
         count_record_index: 11,
         count_offset: 0,
-        angle: PositiveAngle::new(std::f64::consts::TAU).unwrap(),
+        angle: NonZeroAngle::new(std::f64::consts::TAU).unwrap(),
         angle_record_index: 12,
         angle_offset: 0,
         axis: DesignCircularPatternAxis::Inline {
@@ -284,6 +284,8 @@ fn circular_pattern_count_keeps_its_integer_kind() {
             origin_offset: 0,
             direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
             direction_offset: 0,
+            entity_kind: None,
+            record_length: None,
         },
         axis_record_index: 13,
         selection_record_index: 14,

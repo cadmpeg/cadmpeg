@@ -724,6 +724,14 @@ pub(crate) enum MeshSource {
     Feature(u32),
 }
 
+/// The plane of a body mirror (`moMirrorSolid_c`) that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedMirror {
+    pub(crate) name: String,
+    /// The face or the reference plane that the mirror names.
+    pub(crate) plane: WalkedEntity,
+}
+
 /// What a `Chamfer_c` that the walk read selects.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedChamfer {
@@ -889,6 +897,8 @@ pub(crate) struct Reader<'b> {
     /// The numbers of the macro features read that take a mesh, each with the number of the feature
     /// that it takes the mesh from, and of those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
+    /// The body mirrors whose plane names one entity, in stream order.
+    pub(crate) mirrors: Vec<WalkedMirror>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -1090,6 +1100,7 @@ pub(crate) struct Snapshot {
     thin_walls: usize,
     chamfers: usize,
     mesh_sources: usize,
+    mirrors: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1164,6 +1175,7 @@ impl<'b> Reader<'b> {
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
+            mirrors: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1287,6 +1299,7 @@ impl<'b> Reader<'b> {
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
+            mirrors: self.mirrors.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1350,6 +1363,7 @@ impl<'b> Reader<'b> {
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
+        self.mirrors.truncate(snapshot.mirrors);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
