@@ -331,6 +331,15 @@ mod tests {
         (ir, id)
     }
 
+    /// Adds a solid with no shell to the model and gives its id.
+    fn solid(ir: &mut CadIr, key: &str) -> BodyId {
+        let id = BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        ir.geometry.bodies.push(
+            json::from_value(cadmpeg_core::json!({"id": id, "kind": "solid"})).expect("solid"),
+        );
+        id
+    }
+
     fn grounded(id: &OccurrenceId) -> BTreeSet<OccurrenceId> {
         BTreeSet::from([id.clone()])
     }
@@ -833,19 +842,20 @@ mod tests {
     #[test]
     fn bodies_of_spanned_embedded_definitions_are_unproduced() {
         let (mut ir, id) = document();
-        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        let embedded_body = solid(&mut ir, "embedded");
         let mut embedded = ir.model.product_definitions[0].clone();
         embedded.id =
             ProductDefinitionId::mint("inventor:product:definition#embedded").expect("id");
         embedded.storage = Storage::Embedded;
         embedded.occurrences = Vec::new();
-        embedded.bodies = vec![body("embedded")];
+        embedded.bodies = vec![embedded_body.clone()];
         let mut external = embedded.clone();
         external.id =
             ProductDefinitionId::mint("inventor:product:definition#external").expect("id");
         external.storage = ir.model.product_definitions[0].storage.clone();
-        external.bodies = vec![body("external")];
-        ir.model.product_definitions[0].bodies = vec![body("root")];
+        external.bodies = vec![solid(&mut ir, "external")];
+        let root_body = solid(&mut ir, "root");
+        ir.model.product_definitions[0].bodies = vec![root_body.clone()];
         let occurrence =
             cadmpeg_ir::products::Occurrence::new(id.clone(), embedded.id.clone(), None);
         ir.model.occurrences.push(occurrence);
@@ -863,7 +873,7 @@ mod tests {
         .expect("projection");
         assert_eq!(
             ir.design.scopes[0].unproduced,
-            BTreeSet::from([body("embedded"), body("root")])
+            BTreeSet::from([embedded_body, root_body])
         );
     }
 
@@ -871,12 +881,12 @@ mod tests {
     fn instance_bodies_of_the_root_definition_are_unproduced() {
         use cadmpeg_ir::products::InstanceBodies;
         let (mut ir, id) = document();
-        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        let changed = solid(&mut ir, "changed");
         ir.model.product_definitions[0]
             .instance_bodies
             .push(InstanceBodies {
                 occurrence: std::iter::once(id.clone()).collect(),
-                bodies: vec![body("changed")],
+                bodies: vec![changed.clone()],
             });
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -888,22 +898,19 @@ mod tests {
             &grounded(&id),
         )
         .expect("projection");
-        assert_eq!(
-            ir.design.scopes[0].unproduced,
-            BTreeSet::from([body("changed")])
-        );
+        assert_eq!(ir.design.scopes[0].unproduced, BTreeSet::from([changed]));
     }
 
     #[test]
     fn a_spanned_body_dropped_from_unproduced_fails_native_validation() {
         let (mut ir, id) = document();
-        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        let embedded_body = solid(&mut ir, "embedded");
         let mut embedded = ir.model.product_definitions[0].clone();
         embedded.id =
             ProductDefinitionId::mint("inventor:product:definition#embedded").expect("id");
         embedded.storage = Storage::Embedded;
         embedded.occurrences = Vec::new();
-        embedded.bodies = vec![body("embedded")];
+        embedded.bodies = vec![embedded_body.clone()];
         let grounded = grounded(&id);
         ir.model
             .occurrences
@@ -913,12 +920,6 @@ mod tests {
                 None,
             ));
         ir.model.product_definitions.push(embedded);
-        ir.geometry.bodies.push(
-            json::from_value(
-                cadmpeg_core::json!({"id": "inventor:brep:body#embedded", "kind": "solid"}),
-            )
-            .expect("body"),
-        );
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -943,7 +944,7 @@ mod tests {
         };
         assert_eq!(design_errors(&ir), Vec::<String>::new());
         assert!(crate::validate::assembly_scope_findings(&ir, &grounded).is_empty());
-        ir.design.scopes[0].unproduced.remove(&body("embedded"));
+        ir.design.scopes[0].unproduced.remove(&embedded_body);
         let errors = design_errors(&ir);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(
