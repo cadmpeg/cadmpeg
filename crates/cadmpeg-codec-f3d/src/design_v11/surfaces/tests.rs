@@ -781,6 +781,17 @@ fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     assert_splits_by_the_origin_xz_plane(document);
 }
 
+/// The index and the count of each fragment that `removed` picks.
+fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
+    picks(removed)
+        .iter()
+        .map(|pick| match &pick.domain {
+            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
+            _ => panic!("expected a fragment"),
+        })
+        .collect()
+}
+
 #[test]
 fn a_trim_removes_the_numbered_pieces_of_its_target() {
     let stated = trimmed(Some(cells(&[(1, Some(4)), (3, Some(4))])));
@@ -804,14 +815,33 @@ fn a_trim_removes_the_numbered_pieces_of_its_target() {
     };
     assert_eq!(names(targets), [101]);
     assert_eq!(names(tools), [111]);
-    let removed = picks(remove)
-        .iter()
-        .map(|pick| match &pick.domain {
-            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
-            _ => panic!("expected a fragment"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(removed, [(0, 4), (2, 4)]);
+    assert_eq!(fragments(remove), [(0, 4), (2, 4)]);
+}
+
+/// A trim of two faces, of two pieces and of three pieces.
+#[test]
+fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
+    let mut table = cells(&[(2, Some(2)), (1, Some(3)), (3, Some(3))]);
+    for piece in &mut table.removed_pieces[1..] {
+        piece.token = "7".into();
+        piece.partition.as_mut().unwrap().face_slot = 76;
+    }
+    let stated = trimmed(Some(table));
+    assert!(stated.complete());
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        kept: Some(Kept::Pieces {
+            remove: Some(remove),
+            ..
+        }),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected removed pieces")
+    };
+    assert_eq!(fragments(remove), [(1, 2), (0, 3), (2, 3)]);
 }
 
 #[test]

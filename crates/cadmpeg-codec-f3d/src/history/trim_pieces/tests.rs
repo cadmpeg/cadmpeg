@@ -65,6 +65,29 @@ fn removed_and_remaining_numbers_give_the_piece_count() {
     );
 }
 
+/// The names of a second face, `7`, do not count for the face `6`.
+#[test]
+fn each_divided_face_has_its_own_piece_count() {
+    let both = |six: &[(i64, u32)], seven: &[(i64, u32)]| {
+        let (mut both, mut other) = (state(six), state(seven));
+        both.faces.append(&mut other.faces);
+        for mut tag in other.persistent_subentity_tags {
+            tag.token = "7".into();
+            both.persistent_subentity_tags.push(tag);
+        }
+        both
+    };
+    let before = both(&[(75, 0)], &[(76, 0)]);
+    let after = both(&[(12, 2)], &[(13, 2)]);
+    let removed = [piece(1, "6"), piece(1, "7"), piece(3, "7")];
+    let read = removed
+        .iter()
+        .map(|piece| partition(piece, &removed, &before, &after))
+        .map(|found| found.map(|found| (found.face_slot, found.piece_count)))
+        .collect::<Vec<_>>();
+    assert_eq!(read, [Some((75, 2)), Some((76, 3)), Some((76, 3))]);
+}
+
 #[test]
 fn the_pieces_of_an_earlier_piece_have_the_numbers_from_one() {
     assert_eq!(read(&[2], &[(42, 1)], &[(6, 1)]), Some((42, 2)));
