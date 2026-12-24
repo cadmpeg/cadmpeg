@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of one historical topology family by key.
 
-use super::{AsmHistoricalRelation, AsmHistoricalRow};
+use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec};
 
 /// The first row rank and the occupied keys in a block of 64 consecutive slots.
 struct RankBlock {
     first: usize,
     keys: u64,
 }
+
+/// Several rows where at most one may occur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Several;
 
 /// The rows of one family by key.
 pub(crate) struct KeyedRows<'a, T> {
@@ -18,8 +22,8 @@ pub(crate) struct KeyedRows<'a, T> {
 }
 
 impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
-    pub(crate) fn new(rows: &'a [T]) -> Self {
-        let order = (!rows.is_sorted_by_key(T::key)).then(|| {
+    pub(crate) fn new(rows: &'a SharedVec<T>) -> Self {
+        let order = (!rows.in_key_order()).then(|| {
             let mut order = (0..rows.len()).collect::<Vec<_>>();
             order.sort_by_key(|&row| rows[row].key());
             order
@@ -33,7 +37,7 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
 
     /// Index dense families for closure walks. Allocate at most one
     /// block per two rows, including gaps between occupied blocks.
-    pub(crate) fn indexed(rows: &'a [T]) -> Self {
+    pub(crate) fn indexed(rows: &'a SharedVec<T>) -> Self {
         let mut keyed = Self::new(rows);
         if rows.len() < 64 || keyed.order.is_some() {
             return keyed;
@@ -118,28 +122,39 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         self.rank(key).map(|rank| self.at(rank))
     }
 
+    /// The rows with `key`, in the order of the table.
+    pub(crate) fn each(&self, key: i64) -> impl Iterator<Item = &'a T> + '_ {
+        let start = match &self.order {
+            Some(order) => order.partition_point(|&row| self.rows[row].key() < key),
+            None => self.rows.partition_point(|row| row.key() < key),
+        };
+        (start..self.len())
+            .map(|rank| self.at(rank))
+            .take_while(move |row| row.key() == key)
+    }
+
     /// The first row with `key`.
     pub(crate) fn first(&self, key: i64) -> Option<&'a T> {
-        let row = match &self.order {
-            Some(order) => {
-                let rank = order.partition_point(|&row| self.rows[row].key() < key);
-                &self.rows[*order.get(rank)?]
-            }
-            None => {
-                let rank = self.rows.partition_point(|row| row.key() < key);
-                self.rows.get(rank)?
-            }
+        self.each(key).next()
+    }
+
+    /// The row with `key`, where at most one row has it.
+    pub(crate) fn at_most_one(&self, key: i64) -> Result<Option<&'a T>, Several> {
+        let Some(rank) = self.rank(key) else {
+            return Ok(None);
         };
-        (row.key() == key).then_some(row)
+        let repeated = rank
+            .checked_sub(1)
+            .is_some_and(|before| self.at(before).key() == key);
+        if repeated {
+            return Err(Several);
+        }
+        Ok(Some(self.at(rank)))
     }
 
     /// The row with `key`, where only one row has it.
     pub(crate) fn sole(&self, key: i64) -> Option<&'a T> {
-        let rank = self.rank(key)?;
-        let repeated = rank
-            .checked_sub(1)
-            .is_some_and(|before| self.at(before).key() == key);
-        (!repeated).then(|| self.at(rank))
+        self.at_most_one(key).ok().flatten()
     }
 }
 
@@ -152,8 +167,8 @@ impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
 
 #[cfg(test)]
 mod tests {
-    use super::KeyedRows;
-    use crate::history_records::AsmHistoricalCarrierBinding;
+    use super::{KeyedRows, Several};
+    use crate::history_records::{AsmHistoricalCarrierBinding, SharedVec};
 
     fn binding(entity: i64) -> AsmHistoricalCarrierBinding {
         AsmHistoricalCarrierBinding {
@@ -168,7 +183,7 @@ mod tests {
             let rows = (0..=255)
                 .filter(|offset| !(64..128).contains(offset) && offset % 5 != 2)
                 .map(|offset| binding(first + offset))
-                .collect::<Vec<_>>();
+                .collect::<SharedVec<_>>();
             let indexed = KeyedRows::indexed(&rows);
             assert_eq!(indexed.blocks.len(), 4);
             for key in (first..=first + 255).chain([i64::MIN, i64::MAX]) {
@@ -182,7 +197,7 @@ mod tests {
 
     #[test]
     fn related_ranks_resolve_the_last_matching_row_even_when_keys_differ() {
-        let mut rows = (0..128).map(binding).collect::<Vec<_>>();
+        let mut rows = (0..128).map(binding).collect::<SharedVec<_>>();
         rows.insert(
             64,
             AsmHistoricalCarrierBinding {
@@ -206,8 +221,40 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_key_has_a_first_row_and_no_sole_row_in_any_table_order() {
+        let row = |entity, carrier| AsmHistoricalCarrierBinding { entity, carrier };
+        let ordered = SharedVec::from(vec![row(10, 100), row(11, 101), row(11, 102)]);
+        let unordered = SharedVec::from(vec![row(11, 101), row(11, 102), row(10, 100)]);
+        assert!(ordered.in_key_order());
+        assert!(!unordered.in_key_order());
+        for table in [&ordered, &unordered] {
+            let rows = KeyedRows::new(table);
+            assert_eq!(rows.at_most_one(10), Ok(Some(&row(10, 100))));
+            assert_eq!(rows.at_most_one(11), Err(Several));
+            assert_eq!(rows.at_most_one(12), Ok(None));
+            assert_eq!(rows.sole(11), None);
+            assert_eq!(rows.first(11), Some(&row(11, 101)));
+            assert_eq!(rows.get(11), Some(&row(11, 102)));
+            assert_eq!(
+                rows.each(11).map(|row| row.carrier).collect::<Vec<_>>(),
+                [101, 102]
+            );
+            assert_eq!(rows.each(12).count(), 0);
+        }
+    }
+
+    #[test]
+    fn a_table_that_changes_forgets_its_key_order() {
+        let mut rows = SharedVec::from(vec![binding(1), binding(2)]);
+        assert!(rows.in_key_order());
+        rows.reverse();
+        assert_eq!(KeyedRows::new(&rows).first(1), Some(&binding(1)));
+        assert!(!rows.in_key_order());
+    }
+
+    #[test]
     fn sparse_keys_stay_searchable_without_a_slot_index() {
-        let mut rows = (0..128).map(binding).collect::<Vec<_>>();
+        let mut rows = (0..128).map(binding).collect::<SharedVec<_>>();
         rows[0].entity = i64::MIN;
         rows[127].entity = i64::MAX;
         let indexed = KeyedRows::indexed(&rows);

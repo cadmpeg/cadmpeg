@@ -16,6 +16,7 @@ use super::evaluation::CurrentState;
 use super::ids::{ArrangementId, ContainerId};
 use super::refs::ConfigurationRef;
 use crate::design::ids::{ConfigurationId, ParameterId};
+use crate::document::Design;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.
@@ -59,6 +60,39 @@ pub struct DesignScope {
         deserialize_with = "deserialize_unstated"
     )]
     pub unstated: Option<crate::topology::Unstated>,
+}
+
+impl DesignScope {
+    /// The scope of `definition` with no design.
+    #[must_use]
+    pub fn new(definition: ProductDefinitionId) -> Self {
+        Self {
+            definition,
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        }
+    }
+}
+
+impl Design {
+    /// The scope of `definition`. A design without one takes an empty scope
+    /// after its others.
+    pub fn scope_entry(&mut self, definition: &ProductDefinitionId) -> &mut DesignScope {
+        let held = self
+            .scopes
+            .iter()
+            .position(|scope| &scope.definition == definition);
+        let at = held.unwrap_or_else(|| {
+            self.scopes.push(DesignScope::new(definition.clone()));
+            self.scopes.len() - 1
+        });
+        &mut self.scopes[at]
+    }
 }
 
 /// The base design state of one occurrence.

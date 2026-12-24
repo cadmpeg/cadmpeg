@@ -34,7 +34,6 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
     StepRef, Witness,
@@ -1407,25 +1406,7 @@ pub(super) fn project(
                         rollback: None,
                         placement: None,
                     });
-                if let Some(scope) = ir
-                    .design
-                    .scopes
-                    .iter_mut()
-                    .find(|scope| scope.definition == *root)
-                {
-                    scope.roots.push(container);
-                } else {
-                    ir.design.scopes.push(DesignScope {
-                        definition: root.clone(),
-                        roots: vec![container],
-                        unstated: None,
-                        active_configuration: None,
-                        active_arrangements: BTreeSet::new(),
-                        occurrences: BTreeMap::new(),
-                        current: Vec::new(),
-                        unproduced: BTreeSet::new(),
-                    });
-                }
+                ir.design.scope_entry(root).roots.push(container);
             }
             Err(reason) => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
                 "assembly relation container identity is invalid: {reason}"

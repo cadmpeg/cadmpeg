@@ -18,7 +18,7 @@ use cadmpeg_ir::CadIr;
 use super::columns::Columns;
 use super::{Destinations, Written};
 use crate::design::configurations::{root_document, CellValue, Configuration};
-use crate::design_v11::configurations::agree;
+use crate::design_v11::configurations::{agree, chain};
 use crate::design_v11::parameters::formula::Vocabulary;
 use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
@@ -547,17 +547,10 @@ impl<'a> Destination<'a> {
             if (active.get(&actual.scope) == Some(&&actual.id)) != expected.active {
                 missing.push(format!("{path}: expected active state {}", expected.active));
             }
-            let mut ancestor = Some(*authored_row);
-            let mut seen = BTreeSet::new();
-            let mut description = false;
-            while let Some(row) =
-                ancestor.filter(|row| row.scope == authored_row.scope && seen.insert(&row.id))
-            {
-                if let Some(fields) = row.overrides.definitions.get(&authored_row.scope) {
-                    description |= fields.description.is_some();
-                }
-                ancestor = row.parent.as_ref().and_then(|id| authored.get(id).copied());
-            }
+            let description = chain(authored_row, &authored)
+                .iter()
+                .filter_map(|level| level.overrides.definitions.get(&authored_row.scope))
+                .any(|fields| fields.description.is_some());
             if !expected.active {
                 let mut vocabulary = Vocabulary::default();
                 for parameter in target

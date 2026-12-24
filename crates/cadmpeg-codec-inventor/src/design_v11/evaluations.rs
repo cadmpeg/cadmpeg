@@ -17,7 +17,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
-    Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -259,7 +259,7 @@ pub(crate) fn project(
     }
     charge(&unplaced, losses);
     let mut records = &current_records;
-    let mut base = StateBase::Current(at.clone());
+    let mut bases = BaseChain::new(StateBase::Current(at.clone()), 0, &ctx.policy().limits);
     let mut evaluations = Vec::with_capacity(planned.len());
     let mut minted = BTreeMap::<u32, usize>::new();
     for Planned {
@@ -270,7 +270,6 @@ pub(crate) fn project(
         bodies,
     } in planned.into_values().rev()
     {
-        let delta = StateDelta::between_topologies(&state.geometry, records);
         ctx.charge_entities(1, "state an Inventor history state")?;
         let repeat = minted.entry(ordinal).or_default();
         let id = match *repeat {
@@ -279,6 +278,8 @@ pub(crate) fn project(
         };
         *repeat += 1;
         let id = EvaluationId::mint(id).map_err(CodecError::malformed)?;
+        let base = bases.link(id.clone())?;
+        let delta = StateDelta::between_topologies(&state.geometry, records);
         let native_ref = native
             .entry(ordinal)
             .or_insert_with(|| HistoryState::new(ordinal, identifier))
@@ -289,7 +290,7 @@ pub(crate) fn project(
             charge_unnamed(body, named, true, losses);
         }
         evaluations.push(Evaluation {
-            id: id.clone(),
+            id,
             scope: scope.clone(),
             configuration: None,
             of: Evaluated::State(position),
@@ -297,7 +298,6 @@ pub(crate) fn project(
             content: Some(StateContent { base, delta }),
             native_ref: native_record_id(native_ref),
         });
-        base = StateBase::Evaluation(id);
         records = &state.geometry;
     }
     if let Some(record) = active.and_then(|active| native.get(&active.ordinal)) {

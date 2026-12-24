@@ -27,11 +27,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceDimension, ResourceLimit};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
-    Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
@@ -113,7 +113,8 @@ pub(super) fn configuration_states(
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {
             Some(bodies) if bodies.iter().all(|body| !current.contains(body)) => {
-                admit_state(ctx, 0)?;
+                let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
+                    .link(evaluation_id(&configuration.id))?;
                 if index.is_none() {
                     index = Some(Reach::new(ctx, &ir.geometry)?);
                 }
@@ -128,7 +129,7 @@ pub(super) fn configuration_states(
                         .or_insert_with(|| configuration.id.clone());
                 });
                 Some(StateContent {
-                    base: StateBase::Empty,
+                    base,
                     delta: StateDelta {
                         records: topology,
                         names: table
@@ -261,22 +262,6 @@ pub(crate) fn unstated_records(
     Ok(records)
 }
 
-fn admit_state(ctx: &DecodeContext<'_>, base_depth: u64) -> Result<(), CodecError> {
-    let limit = ctx.policy().limits.max_state_chain_depth;
-    if base_depth < limit {
-        return Ok(());
-    }
-    Err(ResourceLimit::budget_exceeded(
-        ResourceDimension::RecursionDepth,
-        limit,
-        base_depth,
-        1,
-        "SolidWorks evaluation-chain depth",
-    )
-    .with_scope(LimitScope::Session)
-    .into())
-}
-
 /// The note of the bodies, of the current state `current` and of the states
 /// of `evaluations`, whose last modifying feature in `modifiers` no name of
 /// their faces states.
@@ -362,23 +347,19 @@ fn end_of_tree<'a>(
     scope: &Scope<'a>,
     configuration: &ConfigurationId,
 ) -> Result<(Position, HashSet<&'a FeatureId>), CodecError> {
-    let mut last = None;
-    for (index, feature) in scope.features.iter().enumerate() {
-        if !resolved_stateless(scope.resolver, feature, Some(configuration))? {
-            last = Some(index);
-        }
-    }
+    let features = scope.features.iter().map(|feature| &feature.id);
+    let last = scope
+        .resolver
+        .last_state_change(features.clone(), Some(configuration))
+        .map_err(|error| CodecError::malformed(error.to_string()))?;
     let Some(last) = last else {
         return Ok((Position::Start(scope.timeline.clone()), HashSet::new()));
     };
-    let depended = scope.features[..=last]
-        .iter()
-        .map(|feature| &feature.id)
+    let depended = features
+        .take_while(|feature| *feature != last)
+        .chain([last])
         .collect();
-    Ok((
-        Position::After(Member::Feature(scope.features[last].id.clone())),
-        depended,
-    ))
+    Ok((Position::After(Member::Feature(last.clone())), depended))
 }
 
 fn resolved_stateless(

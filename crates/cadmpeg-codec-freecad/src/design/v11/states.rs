@@ -36,7 +36,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::edit::{EditError, ExtentIndex};
-use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -356,6 +356,7 @@ pub(crate) fn state(
                     continue;
                 }
                 let mut current = Base::current(
+                    ctx,
                     extent_index(&extents, &ir.geometry)?,
                     current_state.at.clone(),
                     &current_state.bodies,
@@ -444,6 +445,7 @@ pub(crate) fn state(
                     return Ok(None);
                 };
                 Ok(Some(Base::current(
+                    ctx,
                     extent_index(&extents, &ir.geometry)?,
                     current.at.clone(),
                     &current.bodies,
@@ -486,13 +488,20 @@ pub(crate) fn state(
                     continue;
                 }
                 ctx.charge_entities(1, "state a FreeCAD Body state")?;
-                let (reference, resolved) = base.take().map_or_else(
-                    || (StateBase::Empty, Resolved::default()),
-                    |base| (base.reference, base.resolved),
+                let id = evaluation_id(key)?;
+                let (mut chain, resolved) = base.take().map_or_else(
+                    || {
+                        let limits = &ctx.policy().limits;
+                        (
+                            BaseChain::new(StateBase::Empty, 0, limits),
+                            Resolved::default(),
+                        )
+                    },
+                    |base| (base.chain, base.resolved),
                 );
+                let reference = chain.link(id.clone())?;
                 let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
-                let id = evaluation_id(key)?;
                 let state_names = element_names_for_state(
                     payload.payload.property.as_str(),
                     &maps_by_property,
@@ -500,7 +509,7 @@ pub(crate) fn state(
                     &snapshot.id_map,
                     &snapshot.resolved.records,
                 )?;
-                let delta_names = diff_names(&base_names, &state_names);
+                let delta_names = StateDelta::entries_between(&state_names, &base_names);
                 selections.push((feature.clone(), snapshot.selection_ids));
                 let state = StateRef {
                     configuration: None,
@@ -515,7 +524,7 @@ pub(crate) fn state(
                 );
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
-                    id: id.clone(),
+                    id,
                     scope: design.scope.clone(),
                     configuration: None,
                     of,
@@ -532,7 +541,7 @@ pub(crate) fn state(
                     native_ref: native_record_id(payload.payload.property.clone()),
                 });
                 base = Some(Base {
-                    reference: StateBase::Evaluation(id),
+                    chain,
                     resolved: snapshot.resolved,
                 });
                 base_names = state_names;
@@ -845,24 +854,6 @@ fn element_names_for_state(
     Ok(entries)
 }
 
-fn diff_names(
-    base: &BTreeMap<EntityRef, NameEntry>,
-    current: &BTreeMap<EntityRef, NameEntry>,
-) -> BTreeMap<EntityRef, Option<NameEntry>> {
-    let mut delta = BTreeMap::new();
-    for (entity, entry) in current {
-        if base.get(entity) != Some(entry) {
-            delta.insert(entity.clone(), Some(entry.clone()));
-        }
-    }
-    for entity in base.keys() {
-        if !current.contains_key(entity) {
-            delta.insert(entity.clone(), None);
-        }
-    }
-    delta
-}
-
 fn mint_entity(indexed_name: &str, id: &str) -> Result<EntityRef, CodecError> {
     match indexed_name {
         "Face" => Ok(EntityRef::Face(
@@ -1150,7 +1141,7 @@ struct Resolved {
 
 /// A stored state a later state is based on.
 struct Base {
-    reference: StateBase,
+    chain: BaseChain,
     resolved: Resolved,
 }
 
@@ -1158,6 +1149,7 @@ impl Base {
     /// The extent of the current state at `at`: its bodies and the records
     /// that `extents`, the index of the current geometry, reaches from them.
     fn current(
+        ctx: &DecodeContext<'_>,
         extents: &ExtentIndex<'_>,
         at: Position,
         bodies: &[BodyId],
@@ -1165,7 +1157,7 @@ impl Base {
         let mut records = extents.records(bodies).map_err(CodecError::malformed)?;
         records.finalize();
         Ok(Self {
-            reference: StateBase::Current(at),
+            chain: BaseChain::new(StateBase::Current(at), 0, &ctx.policy().limits),
             resolved: Resolved {
                 keys: BaseKeyCache::default(),
                 records,
@@ -2261,21 +2253,7 @@ fn restate_references(
     let before = ir.model.appearance_bindings.len();
     let mut restated = Vec::with_capacity(before);
     for mut binding in std::mem::take(&mut ir.model.appearance_bindings) {
-        let target = match &binding.target.entity {
-            AppearanceTarget::Body(id) => Some(id.as_str()),
-            AppearanceTarget::Face(id) => Some(id.as_str()),
-            AppearanceTarget::Edge(id) => Some(id.as_str()),
-            AppearanceTarget::Vertex(id) => Some(id.as_str()),
-            AppearanceTarget::Surface(id) => Some(id.as_str()),
-            AppearanceTarget::Curve(id) => Some(id.as_str()),
-            AppearanceTarget::Point(id) => Some(id.as_str()),
-            AppearanceTarget::Tessellation(id)
-            | AppearanceTarget::TriangleGroup {
-                tessellation: id, ..
-            } => Some(id.as_str()),
-            _ => None,
-        };
-        let Some(entity) = target.filter(|id| away(id)) else {
+        let Some(entity) = binding.target.entity.record_id().filter(|id| away(id)) else {
             restated.push(binding);
             continue;
         };

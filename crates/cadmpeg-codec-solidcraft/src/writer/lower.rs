@@ -8,14 +8,16 @@ use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
 use cadmpeg_ir::design::edit::{cache_value, ConfiguredFeature, ConfiguredParameter};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{Evaluated, Position};
+use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
@@ -234,6 +236,9 @@ pub(super) struct LoweredFeature {
     pub id: u64,
     pub suppressed: bool,
     pub rolled_back: bool,
+    /// Whether a container around the feature has a placement, so that the
+    /// feature's coordinates are not those of the timeline.
+    pub in_placed_container: bool,
 }
 
 pub(super) struct LoweredDesign {
@@ -424,115 +429,92 @@ pub(super) fn lower_parameters(
     lowered
 }
 
-fn walk(
-    ir: &CadIr,
-    states: &BTreeMap<FeatureId, ConfiguredFeature>,
-    id: &ContainerId,
-    rolled: bool,
-    seen: &mut BTreeSet<ContainerId>,
-    out: &mut Vec<(FeatureId, bool)>,
-) -> Result<(), CodecError> {
-    if !seen.insert(id.clone()) {
-        return Err(refuse("a container is repeated or cyclic"));
-    }
-    let container = ir
-        .design
-        .containers
-        .iter()
-        .find(|c| c.id() == id)
-        .ok_or_else(|| refuse("a container is missing"))?;
-    if let Container::Unordered { members, .. } = container {
-        for member in members {
-            let Member::Feature(id) = member else {
-                return Err(refuse(
-                    "an unordered container has no SolidCraft timeline order",
-                ));
-            };
-            let feature = ir
-                .design
-                .features
-                .iter()
-                .find(|feature| &feature.id == id)
-                .ok_or_else(|| refuse("a feature is missing"))?;
-            let definition = states
-                .get(id)
-                .and_then(|state| state.definition.as_ref())
-                .unwrap_or(&feature.definition);
-            if !matches!(
-                definition.operation,
-                FeatureOperation::Sketch(_)
-                    | FeatureOperation::Datum(_)
-                    | FeatureOperation::Spreadsheet(_)
-                    | FeatureOperation::Joint(_)
-            ) {
-                return Err(refuse(
-                    "an unordered container has no SolidCraft timeline order",
-                ));
-            }
-            out.push((id.clone(), rolled));
-        }
-        return Ok(());
-    }
-    let Container::Ordered {
-        members, rollback, ..
-    } = container
-    else {
-        return Err(refuse(
-            "an unordered container has no SolidCraft timeline order",
-        ));
-    };
-    let mut past = rolled;
-    for member in members {
-        if matches!(rollback, Some(Rollback::Before(at)) if at == member) {
-            past = true;
-        }
-        match member {
-            Member::Feature(id) => out.push((id.clone(), past)),
-            Member::Container(id) => walk(ir, states, id, past, seen, out)?,
-        }
-    }
-    Ok(())
+/// A feature at its place in the one `SolidCraft` timeline.
+struct Placed<'a> {
+    feature: &'a Feature,
+    rolled_back: bool,
+    in_placed_container: bool,
 }
 
-fn scope_has_features(ir: &CadIr, scope: &cadmpeg_ir::design::scope::DesignScope) -> bool {
-    let mut pending = scope.roots.clone();
-    let mut seen = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let Some(container) = ir.design.containers.iter().find(|c| c.id() == &id) else {
-            continue;
-        };
-        match container {
-            Container::Ordered { members, .. } => {
-                for member in members {
-                    match member {
-                        Member::Feature(_) => return true,
-                        Member::Container(id) => pending.push(id.clone()),
-                    }
-                }
-            }
-            Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-                for member in members {
-                    match member {
-                        Member::Feature(_) => return true,
-                        Member::Container(id) => pending.push(id.clone()),
-                    }
-                }
-            }
-        }
+/// The features of the timeline of `scope`, with the definitions of `states`.
+/// An unordered container gives an order only to features whose order changes
+/// nothing.
+fn placed_features<'a>(
+    ir: &'a CadIr,
+    timelines: &Timelines<'a>,
+    states: &BTreeMap<FeatureId, ConfiguredFeature>,
+    scope: &'a DesignScope,
+) -> Result<Vec<Placed<'a>>, CodecError> {
+    let unordered = || refuse("an unordered container has no SolidCraft timeline order");
+    let features = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<BTreeMap<_, _>>();
+    let timeline = timelines.of(scope);
+    if let Some(problem) = timeline.problems.first() {
+        return Err(refuse(problem.to_string()));
     }
-    false
+    let is_group = |at: usize| {
+        matches!(
+            timeline.containers[at].container,
+            Container::Unordered { .. }
+        )
+    };
+    if timeline.containers.iter().any(|held| {
+        matches!(held.container, Container::Unstated { .. })
+            || held.parent.is_some_and(|(at, _)| is_group(at))
+    }) {
+        return Err(unordered());
+    }
+    timeline
+        .features
+        .iter()
+        .map(|placed| {
+            let feature = *features
+                .get(placed.feature)
+                .ok_or_else(|| refuse("a feature is missing"))?;
+            let definition = states
+                .get(&feature.id)
+                .and_then(|state| state.definition.as_ref())
+                .unwrap_or(&feature.definition);
+            if is_group(placed.container)
+                && !matches!(
+                    definition.operation,
+                    FeatureOperation::Sketch(_)
+                        | FeatureOperation::Datum(_)
+                        | FeatureOperation::Spreadsheet(_)
+                        | FeatureOperation::Joint(_)
+                )
+            {
+                return Err(unordered());
+            }
+            Ok(Placed {
+                feature,
+                rolled_back: placed.rolled_back,
+                in_placed_container: timeline.around(placed).any(|(container, _)| {
+                    matches!(
+                        container,
+                        Container::Ordered {
+                            placement: Some(_),
+                            ..
+                        }
+                    )
+                }),
+            })
+        })
+        .collect()
 }
 
 pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
     let scope = ir.root_scope();
+    let timelines = Timelines::new(&ir.design);
     for other in &ir.design.scopes {
         if scope.is_some_and(|scope| scope.definition == other.definition) {
             continue;
         }
-        if scope_has_features(ir, other)
+        if !timelines.of(other).features.is_empty()
             || ir
                 .design
                 .parameters
@@ -563,26 +545,23 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
     let base =
         scope.is_none_or(|s| s.active_configuration.is_none() && s.active_arrangements.is_empty());
     let lowered_parameters = lower_parameters(parameters, &configured, base, &mut lineage);
-    let mut order = Vec::new();
-    let mut seen = BTreeSet::new();
-    if let Some(scope) = scope {
-        for root in &scope.roots {
-            walk(ir, &states, root, false, &mut seen, &mut order)?;
-        }
-    } else {
-        for feature in &ir.design.features {
-            order.push((feature.id.clone(), false));
-        }
-    }
-    let mut features = Vec::new();
-    for (id, rolled_back) in order {
-        let mut feature = ir
+    let order = match scope {
+        Some(scope) => placed_features(ir, &timelines, &states, scope)?,
+        None => ir
             .design
             .features
             .iter()
-            .find(|f| f.id == id)
-            .cloned()
-            .ok_or_else(|| refuse("a feature is missing"))?;
+            .map(|feature| Placed {
+                feature,
+                rolled_back: false,
+                in_placed_container: false,
+            })
+            .collect(),
+    };
+    let mut features = Vec::new();
+    for placed in order {
+        let mut feature = placed.feature.clone();
+        let id = feature.id.clone();
         let suppressed = if scope.is_some() {
             let state = states
                 .get(&id)
@@ -629,7 +608,8 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
             feature,
             id: target,
             suppressed,
-            rolled_back,
+            rolled_back: placed.rolled_back,
+            in_placed_container: placed.in_placed_container,
         });
     }
     Ok(LoweredDesign {
@@ -666,13 +646,14 @@ mod tests {
     use cadmpeg_ir::design::configuration::{
         Arrangement, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     };
-    use cadmpeg_ir::design::container::UnorderedKind;
+    use cadmpeg_ir::design::container::{Rollback, UnorderedKind};
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{
         parse, Expression, ExpressionDialect, ExpressionToken, Measure, MeasureKind, MeasureTarget,
         Neutral, Node,
     };
-    use cadmpeg_ir::design::ids::ArrangementId;
+    use cadmpeg_ir::design::ids::{ArrangementId, ContainerId};
+    use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::units::{Quantity, Unit};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;

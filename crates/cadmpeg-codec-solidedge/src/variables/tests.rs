@@ -241,6 +241,7 @@ fn run_cluster_project(
         ));
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    crate::decode::complete_scopes(&mut ir);
     ctx.finish_session().unwrap();
     (ir, losses)
 }
@@ -795,6 +796,7 @@ fn authoring_units_control_neutral_literals_while_unit_is_omitted() {
     ir.model.product_definitions.push(root);
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    crate::decode::complete_scopes(&mut ir);
     ctx.finish_session().unwrap();
 
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
@@ -915,14 +917,9 @@ fn run_link_scenario(
             placement: None,
         });
     ir.design.scopes.push(DesignScope {
-        definition: def.clone(),
         roots: vec![container_id],
-        active_configuration: None,
-        active_arrangements: std::collections::BTreeSet::new(),
-        occurrences: std::collections::BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: std::collections::BTreeSet::new(),
         unstated: Some(Unstated::Members),
+        ..DesignScope::new(def.clone())
     });
     ir.design.features = features;
     let mut losses = Vec::new();

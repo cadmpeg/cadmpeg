@@ -298,7 +298,7 @@ pub(super) fn plan<'a>(
     let stateful = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !target.is_stateless(feature, None).unwrap_or(false))
+        .filter(|(_, feature)| !super::is_stateless(target, scope, feature))
         .map(|(position, feature)| (position, *feature))
         .collect::<Vec<_>>();
     let Some(feature) = stateful

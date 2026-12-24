@@ -22,6 +22,8 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::math::planar::ccw_range;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
@@ -1120,12 +1122,10 @@ fn oriented_arc_midpoint(
     {
         return None;
     }
-    let start = second_offset[1].atan2(second_offset[0]);
-    let mut end = first_offset[1].atan2(first_offset[0]);
-    while end <= start {
-        end += std::f64::consts::TAU;
-    }
-    let angle = f64::midpoint(start, end);
+    let [center_at, first, second] =
+        [center, first, second].map(|point| Point2::new(point[0], point[1]));
+    let [start, end] = ccw_range(center_at, second, first)?;
+    let angle = f64::midpoint(start.get(), end.get());
     FiniteVector::new([
         center[0] + radius * angle.cos(),
         center[1] + radius * angle.sin(),

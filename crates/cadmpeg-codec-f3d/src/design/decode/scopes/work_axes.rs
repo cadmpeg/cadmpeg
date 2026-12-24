@@ -542,7 +542,7 @@ fn point_data(
 
 #[derive(Clone, Copy)]
 pub(super) struct WorkAxisRegistrations<'a> {
-    pub(super) entities: &'a HashMap<u64, (&'a str, u32)>,
+    pub(super) entities: &'a crate::design::decode::meta::StreamTypes<'a>,
     pub(super) classes: &'a HashMap<u32, (&'a str, u32)>,
 }
 

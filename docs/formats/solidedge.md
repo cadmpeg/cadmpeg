@@ -687,7 +687,10 @@ position. The features up to and including that feature are built. The
 listed features after it are rolled back. When the identifier is the last
 listed feature, no feature is rolled back. The navigator order gives this
 position even when the referenced object is unreadable: decoded features
-after that entry are rolled back. The `CLSID_JMPartOwner` object
+after that entry are rolled back. When the identifier names no entry of the
+navigator, the decoder charges `feature.rollback-unread` and states no
+rollback: the stored bodies are the state after the timeline, at a rollback
+that is not stated (cadir-v11.md §5.3). The `CLSID_JMPartOwner` object
 stores the same position: after the ASCII text
 `JMTransmigrateAssocFunction` and its zero byte, the `u32` values at offsets
 60, 64 and 68 are `16`, `0x80000000` and the identifier of the last built

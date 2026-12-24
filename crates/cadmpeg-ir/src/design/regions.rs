@@ -20,7 +20,8 @@ use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::period::whole_periods;
 use crate::math::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
+    circle_intersections, circle_touch, ellipse, line_circle_intersections, line_circle_touch,
+    line_crossing,
 };
 use crate::math::portable::Portable;
 use crate::math::Point2;
@@ -386,7 +387,7 @@ impl Curve {
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => delta * radius,
             Self::EllipticalArc { radii, .. } | Self::Ellipse { radii, .. } => {
                 if delta < PI {
-                    delta * ellipse_speed(*radii, 0.5 * (first + second))
+                    delta * ellipse::speed(*radii, 0.5 * (first + second))
                 } else {
                     delta * radii[0].min(radii[1])
                 }
@@ -491,7 +492,7 @@ impl Curve {
                 start,
                 sweep,
             } => {
-                let angle = ellipse_parameter(point, center, major, radii, near)?;
+                let angle = ellipse::parameter(point, center, major, radii, near.cut)?;
                 let offset = (angle - start).rem_euclid(TAU);
                 if offset <= sweep {
                     return Some(start + offset);
@@ -513,7 +514,7 @@ impl Curve {
                 major,
                 radii,
             } => {
-                let angle = ellipse_parameter(point, center, major, radii, near)?;
+                let angle = ellipse::parameter(point, center, major, radii, near.cut)?;
                 Some(
                     if angle > PI && distance(point, self.point_at(0.0)) <= near.end {
                         0.0
@@ -738,12 +739,6 @@ impl Curve {
     }
 }
 
-/// Millimetres along an ellipse for one radian of its parameter.
-fn ellipse_speed([a, b]: [f64; 2], parameter: f64) -> f64 {
-    let (sin, cos) = parameter.portable_sin_cos();
-    (a * sin).portable_hypot(b * cos)
-}
-
 fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter: f64) -> Point2 {
     let (sin, cos) = parameter.portable_sin_cos();
     let along = a * cos;
@@ -752,53 +747,6 @@ fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter
         along.mul_add(ux, (-across).mul_add(uy, center.u)),
         along.mul_add(uy, across.mul_add(ux, center.v)),
     )
-}
-
-fn ellipse_parameter(
-    point: Point2,
-    center: Point2,
-    [ux, uy]: [f64; 2],
-    [major_r, minor_r]: [f64; 2],
-    near: Nearness,
-) -> Option<f64> {
-    let du = point.u - center.u;
-    let dv = point.v - center.v;
-    let local_x = du * ux + dv * uy;
-    let local_y = -du * uy + dv * ux;
-    let mut angle = if local_x == 0.0 && local_y == 0.0 {
-        0.0
-    } else {
-        (local_y / minor_r).portable_atan2(local_x / major_r)
-    };
-    let dist2 = |theta: f64| {
-        let (sin, cos) = theta.portable_sin_cos();
-        let ex = major_r * cos - local_x;
-        let ey = minor_r * sin - local_y;
-        ex * ex + ey * ey
-    };
-    let mut best_d2 = dist2(angle);
-    for _ in 0..4 {
-        let (sin, cos) = angle.portable_sin_cos();
-        let rx = major_r * cos - local_x;
-        let ry = minor_r * sin - local_y;
-        let tx = -major_r * sin;
-        let ty = minor_r * cos;
-        let grad = rx * tx + ry * ty;
-        let hess = tx * tx + ty * ty - rx * (major_r * cos) - ry * (minor_r * sin);
-        let denom = if hess > 0.0 { hess } else { tx * tx + ty * ty };
-        if denom <= 0.0 {
-            break;
-        }
-        let next = angle - grad / denom;
-        let next_d2 = dist2(next);
-        if next_d2 <= best_d2 {
-            angle = next;
-            best_d2 = next_d2;
-        } else {
-            break;
-        }
-    }
-    (best_d2.sqrt() <= near.cut).then(|| angle.rem_euclid(TAU))
 }
 
 fn polar(center: Point2, radius: f64, angle: f64) -> Point2 {
@@ -1502,8 +1450,8 @@ fn cover_closed(
     let span_ok = match curve {
         Curve::Circle { radius, .. } => (covered_span - span).abs() * radius <= near.end,
         Curve::Ellipse { radii, .. } => {
-            let tol = (near.end / ellipse_speed(*radii, low)
-                + near.end / ellipse_speed(*radii, high))
+            let tol = (near.end / ellipse::speed(*radii, low)
+                + near.end / ellipse::speed(*radii, high))
             .min(PI);
             (covered_span - span).abs() <= tol
         }

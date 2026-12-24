@@ -119,7 +119,7 @@ pub(super) struct FaceRecipeIndex {
     edge_faces: FastMap<i64, Vec<i64>>,
     endpoints: FastMap<i64, Option<[i64; 2]>>,
     corners: FastMap<i64, Vec<Corner>>,
-    vertex_edges: FastMap<i64, BTreeSet<i64>>,
+    vertex_edges: FastMap<i64, Vec<i64>>,
 }
 
 fn members_by_owner<'a>(
@@ -156,15 +156,21 @@ fn loop_corner_vertices(
     let mut vertices = Vec::with_capacity(count);
     for (ordinal, ends_here) in ends.iter().enumerate() {
         let next = ends[(ordinal + 1) % count];
-        let shared = ends_here
-            .iter()
-            .copied()
-            .filter(|vertex| next.contains(vertex))
-            .collect::<BTreeSet<_>>();
-        vertices.push(match (shared.len(), count) {
+        let mut shared = [0_i64; 2];
+        let mut shared_len = 0_usize;
+        for &vertex in ends_here {
+            if next.contains(&vertex) && !shared[..shared_len].contains(&vertex) {
+                shared[shared_len] = vertex;
+                shared_len += 1;
+            }
+        }
+        if shared_len == 2 && shared[0] > shared[1] {
+            shared.swap(0, 1);
+        }
+        vertices.push(match (shared_len, count) {
             (0, _) => return None,
-            (2, 2) if ordinal == 1 => return Some(vec![shared.into_iter().collect(), Vec::new()]),
-            (1, _) => shared.into_iter().collect(),
+            (2, 2) if ordinal == 1 => return Some(vec![shared[..2].to_vec(), Vec::new()]),
+            (1, _) => vec![shared[0]],
             _ => Vec::new(),
         });
     }
@@ -186,17 +192,38 @@ fn loop_corner_vertices(
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);
-        let mut boundaries = FastMap::default();
-        let mut face_loops = FastMap::default();
-        let mut edge_faces = FastMap::<_, Vec<_>>::default();
-        let mut corners = FastMap::<_, Vec<_>>::default();
-        let mut vertex_edges = FastMap::<_, BTreeSet<_>>::default();
+        let mut boundaries = FastMap::with_capacity_and_hasher(
+            topology.faces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut face_loops = FastMap::with_capacity_and_hasher(
+            topology.faces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut edge_faces = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
+            topology.edges.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut corners = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
+            topology.vertices.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut vertex_edges = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
+            topology.vertices.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for row in &topology.edge_vertices {
             for vertex in [row.start_vertex, row.end_vertex] {
-                vertex_edges.entry(vertex).or_default().insert(row.edge);
+                let edges = vertex_edges.entry(vertex).or_default();
+                if !edges.contains(&row.edge) {
+                    edges.push(row.edge);
+                }
             }
         }
-        let mut coedge_rows = FastMap::default();
+        let mut coedge_rows = FastMap::with_capacity_and_hasher(
+            topology.coedge_topology.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for row in &topology.coedge_topology {
             coedge_rows
                 .entry(row.coedge)

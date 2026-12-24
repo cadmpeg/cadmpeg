@@ -152,19 +152,13 @@ fn state(
         return Ok(());
     }
     let mut scope = DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
         active_arrangements: history
             .arrangements
             .iter()
             .filter(|arrangement| arrangement.active_use.is_some())
             .map(|arrangement| arrangement.id.clone())
             .collect(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(definition.clone())
     };
     if features.is_empty() {
         scope.unproduced = bodies.into_iter().collect();

@@ -4694,14 +4694,12 @@ pub(super) fn exact_coincident_loci(
             SketchGeometry::Curve(PlanarCurve::Point(position)) => {
                 loci.push((SketchLocus::Entity(entity.id().clone()), position.get()));
             }
-            SketchGeometry::Curve(
-                PlanarCurve::Circle { center, .. }
-                | PlanarCurve::Arc { center, .. }
-                | PlanarCurve::Ellipse { center, .. },
-            ) => {
-                loci.push((SketchLocus::Center(entity.id().clone()), center.get()));
-            }
-            SketchGeometry::Curve(_) | SketchGeometry::Text(_) => {}
+            SketchGeometry::Curve(curve) => loci.extend(
+                curve
+                    .center()
+                    .map(|center| (SketchLocus::Center(entity.id().clone()), center.get())),
+            ),
+            SketchGeometry::Text(_) => {}
         }
         Ok::<_, CodecError>(loci)
     };
@@ -4772,21 +4770,12 @@ fn midpoint_constraint(
         (SketchGeometry::Curve(PlanarCurve::Point(position)), _) => (*second, *first, position),
         _ => return None,
     };
-    let midpoint = match &curve.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
+    let midpoint = match curve.geometry.curve()? {
+        PlanarCurve::Line { start, end } => {
             Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v))
         }
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) if carrier == MidpointCarrier::LineOrArc => {
-            let angle = start_angle.get().midpoint(end_angle.get());
-            Point2::new(
-                center.u + radius.get() * angle.cos(),
-                center.v + radius.get() * angle.sin(),
-            )
+        arc @ PlanarCurve::Arc { start, end, .. } if carrier == MidpointCarrier::LineOrArc => {
+            arc.conic_point(start.get().midpoint(end.get()))?.get()
         }
         _ => return None,
     };
@@ -5523,7 +5512,11 @@ fn point_on_curve_carrier(
 fn coordinate_resolution(point: Point2, geometry: &SketchGeometry) -> f64 {
     let radius = match geometry {
         SketchGeometry::Curve(
-            PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
+            PlanarCurve::Circle { radius, .. }
+            | PlanarCurve::Arc { radius, .. }
+            | PlanarCurve::Ellipse {
+                radii: [radius, _], ..
+            },
         ) => radius.get(),
         _ => 0.0,
     };
@@ -5562,62 +5555,19 @@ fn exact_line_arc_tangency(
         let tolerance = linear_tolerance.max(EPS_CIRCULAR_TANGENCY * (1.0 + radius.get().abs()));
         return distance.is_finite() && (distance - radius.get()).abs() <= tolerance;
     }
-    let (line_start, line_end, arc_entity, center, radius, arc_start, arc_end) =
-        match (&first.geometry, &second.geometry) {
-            (
-                SketchGeometry::Curve(PlanarCurve::Line {
-                    start: line_start,
-                    end: line_end,
-                }),
-                SketchGeometry::Curve(PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start: start_angle,
-                    end: end_angle,
-                }),
-            ) => (
-                *line_start,
-                *line_end,
-                *second,
-                *center,
-                radius.get(),
-                Point2::new(
-                    center.u + radius.get() * start_angle.get().cos(),
-                    center.v + radius.get() * start_angle.get().sin(),
-                ),
-                Point2::new(
-                    center.u + radius.get() * end_angle.get().cos(),
-                    center.v + radius.get() * end_angle.get().sin(),
-                ),
-            ),
-            (
-                SketchGeometry::Curve(PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start: start_angle,
-                    end: end_angle,
-                }),
-                SketchGeometry::Curve(PlanarCurve::Line {
-                    start: line_start,
-                    end: line_end,
-                }),
-            ) => (
-                *line_start,
-                *line_end,
-                *first,
-                *center,
-                radius.get(),
-                Point2::new(
-                    center.u + radius.get() * start_angle.get().cos(),
-                    center.v + radius.get() * start_angle.get().sin(),
-                ),
-                Point2::new(
-                    center.u + radius.get() * end_angle.get().cos(),
-                    center.v + radius.get() * end_angle.get().sin(),
-                ),
-            ),
-            _ => return false,
-        };
+    let (line, arc_entity) = match (first.geometry.curve(), second.geometry.curve()) {
+        (Some(line @ PlanarCurve::Line { .. }), Some(PlanarCurve::Arc { .. })) => (line, *second),
+        (Some(PlanarCurve::Arc { .. }), Some(line @ PlanarCurve::Line { .. })) => (line, *first),
+        _ => return false,
+    };
+    let Some(arc @ PlanarCurve::Arc { center, radius, .. }) = arc_entity.geometry.curve() else {
+        return false;
+    };
+    let (Some([line_start, line_end]), Some([arc_start, arc_end])) = (line.ends(), arc.ends())
+    else {
+        return false;
+    };
+    let radius = radius.get();
     let line_direction = Point2::new(line_end.u - line_start.u, line_end.v - line_start.v);
     let line_length = line_direction.u.hypot(line_direction.v);
     if line_length <= EPS_DIMENSIONS_EXACT_LINE_ARC_TANGENCY_E12 {
@@ -6754,18 +6704,22 @@ fn reflected_geometry_matches_at_tolerance(
                     .is_some_and(|reflected| sketch_points_close(reflected, second_center.get()))
         }
         (
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: first_center,
-                radius: first_radius,
-                start: first_start,
-                end: first_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Arc {
-                center: second_center,
-                radius: second_radius,
-                start: second_start,
-                end: second_end,
-            }),
+            SketchGeometry::Curve(
+                first @ PlanarCurve::Arc {
+                    center: first_center,
+                    radius: first_radius,
+                    start: first_start,
+                    end: first_end,
+                },
+            ),
+            SketchGeometry::Curve(
+                second @ PlanarCurve::Arc {
+                    center: second_center,
+                    radius: second_radius,
+                    start: second_start,
+                    end: second_end,
+                },
+            ),
         ) => {
             let radius_scale = 1.0 + first_radius.get().abs().max(second_radius.get().abs());
             let first_sweep = (first_end.get() - first_start.get()).abs();
@@ -6780,29 +6734,17 @@ fn reflected_geometry_matches_at_tolerance(
             {
                 return false;
             }
-            let arc_point = |center: Point2, radius: f64, angle: f64| {
-                Point2::new(
-                    center.u + radius * angle.cos(),
-                    center.v + radius * angle.sin(),
-                )
-            };
-            let Some(reflected_start) = reflect_point(
-                arc_point(first_center.get(), first_radius.get(), first_start.get()),
-                *axis_start,
-                *axis_end,
-            ) else {
+            let (Some(first_ends), Some([second_start, second_end])) =
+                (first.ends(), second.ends())
+            else {
                 return false;
             };
-            let Some(reflected_end) = reflect_point(
-                arc_point(first_center.get(), first_radius.get(), first_end.get()),
-                *axis_start,
-                *axis_end,
-            ) else {
+            let [Some(reflected_start), Some(reflected_end)] =
+                first_ends.map(|end| reflect_point(end.get(), *axis_start, *axis_end))
+            else {
                 return false;
             };
-            let second_start =
-                arc_point(second_center.get(), second_radius.get(), second_start.get());
-            let second_end = arc_point(second_center.get(), second_radius.get(), second_end.get());
+            let [second_start, second_end] = [second_start.get(), second_end.get()];
             sketch_points_close(reflected_start, second_start)
                 && sketch_points_close(reflected_end, second_end)
                 || sketch_points_close(reflected_start, second_end)

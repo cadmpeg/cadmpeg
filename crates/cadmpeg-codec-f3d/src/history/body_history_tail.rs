@@ -10,7 +10,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::body_closures::BodyClosures;
+use super::body_closures::{BodyClosures, WalkedClosures};
 use crate::history_records::chain::{gallop_partition_point, SlidingTopologies};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::PlacedState;
@@ -458,6 +458,7 @@ fn precompute_touch_cache<'h>(
                 let local = WorkBudget::drawing_from(pool, limit);
                 let mut revisions: Option<Revisions<'h>> = None;
                 let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
+                let mut closures = WalkedClosures::default();
                 let mut entries: Vec<(usize, bool, CachedStateTouch)> = Vec::new();
                 for &(pos, state_index, before_index) in chunks[chunk_idx] {
                     let before = &state_slice[before_index];
@@ -492,6 +493,7 @@ fn precompute_touch_cache<'h>(
                                     ok = false;
                                     break;
                                 }
+                                closures.pass(Some(step_prev), step_curr, step_tr, &topo);
                             }
                             if ok {
                                 Some(topo)
@@ -501,9 +503,27 @@ fn precompute_touch_cache<'h>(
                         }
                         _ => history.topology(before).map(|arc| (*arc).clone()),
                     };
-                    let Some(left_topo) = left_opt else {
+                    let Some(mut left_topo) = left_opt else {
                         continue;
                     };
+                    let [lost, gained] = [true, false].map(|deleted| {
+                        super::body_closures::changed_topology_family_refs(
+                            &transition.topology,
+                            deleted,
+                        )
+                    });
+                    if lost.is_empty() && gained.is_empty() {
+                        entries.push((state_index, false, CachedStateTouch::NoChange));
+                        entries.push((state_index, true, CachedStateTouch::NoChange));
+                        if transition
+                            .apply_topology_without_envelopes(&mut left_topo)
+                            .is_ok()
+                        {
+                            closures.pass(Some(before_index), state_index, transition, &left_topo);
+                            prev_topo = Some((pos, left_topo));
+                        }
+                        continue;
+                    }
                     let mut right_topo = left_topo.clone();
                     if transition
                         .apply_topology_without_envelopes(&mut right_topo)
@@ -511,23 +531,27 @@ fn precompute_touch_cache<'h>(
                     {
                         continue;
                     }
-                    for deleted in [false, true] {
-                        let changed = super::body_closures::changed_topology_family_refs(
-                            &transition.topology,
-                            deleted,
-                        );
-                        let computed = if changed.is_empty() {
+                    // The closures only move forward, so the state that loses
+                    // entities comes before the state that gains them.
+                    for (deleted, index, topology, changed) in [
+                        (true, before_index, &left_topo, &lost),
+                        (false, state_index, &right_topo, &gained),
+                    ] {
+                        if !deleted {
+                            closures.pass(Some(before_index), state_index, transition, topology);
+                        }
+                        let touch = if changed.is_empty() {
                             CachedStateTouch::NoChange
                         } else {
-                            let target = if deleted { &left_topo } else { &right_topo };
-                            let Some(slots) = topology_slots(target) else {
+                            let Some(slots) = topology_slots(topology) else {
                                 local.exhaust();
                                 return None;
                             };
                             if !local.charge_by(work_units(slots)) {
                                 return None;
                             }
-                            let bodies = super::body_closures::bodies_touching(target, &[&changed])
+                            let bodies = closures
+                                .bodies_touching(index, topology, &[changed])
                                 .and_then(|touched| touched.into_iter().next())
                                 .map(|bodies| {
                                     changed_bodies_with_topos(
@@ -544,7 +568,7 @@ fn precompute_touch_cache<'h>(
                             }
                             CachedStateTouch::Touched(bodies)
                         };
-                        entries.push((state_index, deleted, computed));
+                        entries.push((state_index, deleted, touch));
                     }
                     prev_topo = Some((pos, right_topo));
                 }

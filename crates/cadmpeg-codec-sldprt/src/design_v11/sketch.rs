@@ -84,13 +84,13 @@ mod relations;
 pub(super) mod spatial;
 mod text;
 
-use curves::{ends, frame, planar_curve};
+use curves::{ends, frame};
 use helpers::point_of;
 pub(super) use helpers::{
     drawn_points, leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers,
     LeftOut, Repeated,
 };
-use points::Points;
+use points::curve_points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
@@ -623,7 +623,7 @@ fn placed_block<'a>(
         {
             return None;
         }
-        copies.push((position, of.clone(), planar_curve(&copy.geometry)?));
+        copies.push((position, of.clone(), copy.geometry.planar_curve()?));
     }
     let mut points = Vec::new();
     for copy in copied {
@@ -922,7 +922,7 @@ fn restate(
     let mut outside_profile = Vec::new();
     let forms = entities
         .iter()
-        .map(|entity| planar_curve(&entity.geometry))
+        .map(|entity| entity.geometry.planar_curve())
         .collect::<Vec<_>>();
     let mut readings = Vec::with_capacity(entities.len());
     for index in 0..entities.len() {
@@ -952,8 +952,8 @@ fn restate(
         .map(|constraint| constraint.definition.kind().stated())
         .collect::<Vec<_>>();
     let named = stated.iter().flat_map(|(_, stated)| stated.places());
-    let points = Points::new(context.ctx, &stored, named, context.linear)?;
-    out.ambiguous.extend(points.ambiguous());
+    let (points, ambiguous) = curve_points(context.ctx, &stored, named, context.linear)?;
+    out.ambiguous.extend(ambiguous);
     for ((entity, form), reading) in entities
         .iter()
         .zip(forms.iter().cloned())
@@ -1011,7 +1011,7 @@ fn restate(
         Some(SketchEntity {
             id: point.id().clone(),
             sketch: record.id.clone(),
-            definition: EntityDefinition::Free(planar_curve(&point.geometry)?),
+            definition: EntityDefinition::Free(point.geometry.planar_curve()?),
             roles: points.roles(point.id()),
             construction: None,
             centerline: None,
@@ -1846,7 +1846,7 @@ pub(crate) fn solid_extrude_leaves_unprofiled_helpers(
         constraints,
     );
     let ir = |entity: &sketches::SketchEntity| {
-        let definition = match planar_curve(&entity.geometry) {
+        let definition = match entity.geometry.planar_curve() {
             Some(form) => EntityDefinition::Free(form),
             None => EntityDefinition::Defined {
                 form: Box::new(EntityForm::Native(native_name(entity_kind(
@@ -2046,7 +2046,7 @@ mod tests {
             let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
                 id: source.id().clone(),
                 sketch: definition.clone(),
-                definition: EntityDefinition::Free(super::planar_curve(&source.geometry).unwrap()),
+                definition: EntityDefinition::Free(source.geometry.planar_curve().unwrap()),
                 roles: Vec::new(),
                 construction: None,
                 centerline: None,
@@ -2134,8 +2134,7 @@ mod tests {
                 let mut stated = out.entities[index].clone();
                 stated.id = entity.id().clone();
                 stated.sketch = host.clone();
-                stated.definition =
-                    EntityDefinition::Free(super::planar_curve(&entity.geometry).unwrap());
+                stated.definition = EntityDefinition::Free(entity.geometry.planar_curve().unwrap());
                 out.entities.push(stated);
                 read_entities.push(entity);
             }
