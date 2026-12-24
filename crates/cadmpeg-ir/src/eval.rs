@@ -60,6 +60,9 @@ pub mod blend_rails;
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
 
+/// The point and the tangent that describe an edge.
+pub mod edge_sample;
+
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
 

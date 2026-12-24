@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored carriers in model coordinates. A shape of a `.brp` entry that has a
-//! location holds its surface and curves unplaced, under that location.
+//! location holds its surfaces unplaced, under that location.
 
 use std::borrow::Cow;
 
-use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
-use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::geometry::placement::surface_in_model;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 
 /// The geometry of `surface` with its placements applied. `None` where it has
 /// no solved geometry, or none in model coordinates.
 pub(super) fn surface(surface: &Surface) -> Option<Cow<'_, SolvedSurfaceGeometry>> {
     match surface.geometry.solved()? {
         placed @ SolvedSurfaceGeometry::Transformed(_) => surface_in_model(placed).map(Cow::Owned),
-        geometry => Some(Cow::Borrowed(geometry)),
-    }
-}
-
-/// The geometry of `curve` with its placements applied. `None` where it has no
-/// solved geometry, or none in model coordinates.
-pub(super) fn curve(curve: &Curve) -> Option<Cow<'_, SolvedCurveGeometry>> {
-    match curve.geometry.solved()? {
-        placed @ SolvedCurveGeometry::Transformed(_) => curve_in_model(placed).map(Cow::Owned),
         geometry => Some(Cow::Borrowed(geometry)),
     }
 }
