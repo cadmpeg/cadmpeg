@@ -268,6 +268,12 @@ fn an_end_that_is_not_across_the_path_proves_nothing() {
 }
 
 #[test]
+fn a_body_with_fewer_faces_than_the_sweep_proves_nothing() {
+    let surfaces = tube();
+    assert!(refusal(sketch(START, square()), BENT.to_vec(), &surfaces).contains("fewer faces than"));
+}
+
+#[test]
 fn a_part_of_the_path_proves_nothing() {
     let mut surfaces = tube();
     surfaces[4] = plane([40.0, 25.0, 0.0], Y);

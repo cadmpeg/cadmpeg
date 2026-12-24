@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis}
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{prove, End, LoftShape};
+use super::{distance_between, prove, End, LoftShape};
 use crate::history::{Curve, Frame, Primitive, Sketch, Support, Vec2};
 use crate::stored_body::{StoredFace, Unproven};
 
@@ -154,12 +154,16 @@ fn every(row: Row) -> impl Fn(usize, Point3, Point3) -> [Point3; 4] {
     move |_, low, high| row(low, high)
 }
 
+/// The end is normal, with a derivative between these multiples of the height.
 fn assert_normal(end: End, expected: [f64; 2]) {
     let End::Normal { least, greatest } = end else {
         panic!("{end:?}");
     };
-    assert!((least - expected[0]).abs() <= AGREE, "{least}");
-    assert!((greatest - expected[1]).abs() <= AGREE, "{greatest}");
+    assert!((least - expected[0] * HEIGHT).abs() <= AGREE, "{least}");
+    assert!(
+        (greatest - expected[1] * HEIGHT).abs() <= AGREE,
+        "{greatest}"
+    );
 }
 
 #[test]
@@ -169,6 +173,35 @@ fn straight_rows_in_different_directions_have_no_end_condition() {
     assert_eq!(shape.ends, [End::Free, End::Free]);
     assert_eq!(shape.joints.len(), 4);
     assert_eq!(shape.inside, 0);
+    assert_eq!(shape.shifted, 0);
+    assert!(!shape.is_unmatched());
+    assert!((shape.distance.unwrap() - HEIGHT).abs() <= AGREE);
+    assert!((shape.outlines[0] - 8.0 * LOW).abs() <= AGREE);
+    assert!((shape.outlines[1] - 8.0 * HIGH).abs() <= AGREE);
+}
+
+#[test]
+fn a_normal_end_is_told_by_the_height_and_by_the_size_of_its_section() {
+    let shape = compare(&closed(sides(ring(HIGH), every(normal))), HIGH).unwrap();
+    let text = shape.describe();
+    for part in [
+        "a derivative of 20.0000 to 20.0000 mm",
+        "1.0000 to 1.0000 times the distance between the planes",
+        "0.2500 to 0.2500 times the length of the curves of the section",
+        "0.5000 to 0.5000 times the length of the curves of the section",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+}
+
+#[test]
+fn sections_that_are_not_parallel_have_no_distance() {
+    let low = square(LOW, 0.0);
+    let mut tilted = square(HIGH, HEIGHT);
+    tilted.frame.x = [0.8, 0.0, 0.6];
+    tilted.frame.z = [-0.6, 0.0, 0.8];
+    assert_eq!(distance_between([&low, &tilted], RESOLUTION), None);
+    assert_eq!(distance_between([&low, &low], RESOLUTION), None);
 }
 
 #[test]
@@ -216,12 +249,51 @@ fn one_row_off_the_normal_proves_no_condition_at_its_section() {
 }
 
 #[test]
+fn rows_in_one_slanted_direction_prove_no_condition() {
+    let slanted = |_: usize, low: Point3, high: Point3| {
+        let mut row = normal(low, high);
+        row[1] = low.translated(Vector3::new(1.0, 0.0, 3.0), 1.0);
+        row
+    };
+    let shape = compare(&closed(sides(ring(HIGH), slanted)), HIGH).unwrap();
+    assert_eq!(shape.ends[0], End::Slanted);
+    assert_normal(shape.ends[1], [1.0, 1.0]);
+}
+
+#[test]
+fn rows_that_leave_a_section_to_both_sides_prove_no_condition() {
+    let folded = |at: usize, low: Point3, high: Point3| {
+        let mut row = normal(low, high);
+        if at == 3 {
+            row[1] = low.translated(Vector3::new(0.0, 0.0, HEIGHT), -1.0 / 3.0);
+        }
+        row
+    };
+    let shape = compare(&closed(sides(ring(HIGH), folded)), HIGH).unwrap();
+    assert_eq!(shape.ends[0], End::Other);
+}
+
+#[test]
+fn joints_that_go_to_a_farther_corner_are_counted() {
+    let mut turned = ring(HIGH);
+    turned.rotate_left(2);
+    let shape = compare(&closed(sides(turned, every(straight))), HIGH).unwrap();
+    assert!(shape.straight);
+    assert_eq!(shape.inside, 0);
+    assert_eq!(shape.shifted, 4);
+    assert!(shape.is_unmatched());
+    assert!(shape.describe().contains("nearest curve end"));
+}
+
+#[test]
 fn joints_inside_the_curves_of_a_section_are_counted() {
     let mut turned = ring(HIGH);
     turned.rotate_left(1);
     let shape = compare(&closed(sides(turned, every(straight))), HIGH).unwrap();
     assert!(shape.straight);
     assert_eq!(shape.inside, 4);
+    assert_eq!(shape.shifted, 0);
+    assert!(shape.is_unmatched());
 }
 
 #[test]

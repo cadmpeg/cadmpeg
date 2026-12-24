@@ -16,7 +16,7 @@ use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::history::{Curve, Frame, History, Operation, Sketch, SpatialCurve, Vec2};
-use crate::stored_body::{height, placed, plane_distance, StoredFace, Unproven};
+use crate::stored_body::{height, placed, plane_distance, turn_of, StoredFace, Unproven};
 
 /// The equal parts of a profile curve, and of a piece of the path, whose ends
 /// are compared with a face. A grid of these points lies on one plane,
@@ -143,6 +143,18 @@ pub(crate) fn prove(
         return Err(Unproven::Reason("the profile is no planar sketch"));
     };
     let pieces = pieces(history, path)?;
+    // One face holds one profile curve on one piece at most, so this bounds
+    // the work by the number of faces.
+    let curves = profile
+        .primitives
+        .iter()
+        .filter(|primitive| !matches!(primitive.curve, Curve::Point(_)))
+        .count();
+    if curves.saturating_mul(pieces.len()) > faces.len() {
+        return Err(Unproven::Reason(
+            "the body stores fewer faces than the profile gives along the path",
+        ));
+    }
     let mut last = Unproven::Reason("no free end of the path lies on the plane of the profile");
     for pieces in chains(&pieces, &profile.frame, resolution) {
         match along(faces, profile, &pieces, resolution) {
@@ -192,13 +204,6 @@ fn pieces(history: &History, path: &[usize]) -> Result<Vec<Piece>, Unproven> {
         }
     }
     Ok(pieces)
-}
-
-/// The turn of an arc, counterclockwise about its centre from `start` to
-/// `end`.
-fn turn_of(center: Vec2, start: Vec2, end: Vec2) -> f64 {
-    let angle = |at: Vec2| (at[1] - center[1]).portable_atan2(at[0] - center[0]);
-    (angle(end) - angle(start)).rem_euclid(TAU)
 }
 
 fn arc(frame: &Frame, center: Vec2, start: Vec2, end: Vec2) -> Result<Piece, Unproven> {

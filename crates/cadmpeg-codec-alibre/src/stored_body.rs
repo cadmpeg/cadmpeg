@@ -6,12 +6,14 @@
 //! feature can have changed them.
 
 use std::collections::BTreeMap;
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::history::{Frame, History, Operation, Vec2};
@@ -106,6 +108,13 @@ pub(crate) fn faces_of<'a>(
 /// The point `[u, v]` of a sketch with `frame`, in the frame of the part.
 pub(crate) fn placed(frame: &Frame, [u, v]: Vec2) -> Point3 {
     Point3::from(frame.origin) + Vector3::from(frame.x).scale(u) + Vector3::from(frame.y).scale(v)
+}
+
+/// The turn of an arc, counterclockwise about its centre from `start` to
+/// `end`.
+pub(crate) fn turn_of(center: Vec2, start: Vec2, end: Vec2) -> f64 {
+    let angle = |at: Vec2| (at[1] - center[1]).portable_atan2(at[0] - center[0]);
+    (angle(end) - angle(start)).rem_euclid(TAU)
 }
 
 /// The signed distance of `point` from the plane of a sketch with `frame`.
