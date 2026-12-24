@@ -211,3 +211,76 @@ fn curve_by_table_reads_closed_and_open_splines_and_refuses_bad_table() {
         ));
     }
 }
+
+#[test]
+fn curve_by_table_and_sketch_3d_charge_entity_budget() {
+    use std::io::Cursor;
+
+    use cadmpeg_core::decode::ResourceDimension;
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let mut body = construction_body(b"JMCurveByTableFeatureAssocFunc\0");
+    body.resize(body.len() + 60, 0);
+    body.extend_from_slice(&0x10_u32.to_le_bytes());
+    body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    body.extend_from_slice(&200_u32.to_le_bytes());
+    let mut ps = vec![0_u8; 408 - 8];
+    let count = 250_u32;
+    ps.extend_from_slice(&count.to_le_bytes());
+    for i in 0..count {
+        for v in [f64::from(i) * 0.001, 0.0, 0.0] {
+            ps.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let curve_bytes = feature_with_groups(
+        body,
+        vec![Object {
+            id: 200,
+            form: 7,
+            flags: 0,
+            body: ps,
+        }],
+        &CLASSES,
+    );
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = 200;
+    let err = crate::SolidEdgeCodec
+        .decode(&mut Cursor::new(curve_bytes), &options)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.dimension == ResourceDimension::Entities
+    ));
+
+    let mut sk_body = construction_body(b"JMSketch3DFeatureRecompute\0");
+    sk_body.resize(sk_body.len() + 88, 0);
+    sk_body.extend_from_slice(&0x10_u32.to_le_bytes());
+    sk_body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    sk_body.extend_from_slice(&200_u32.to_le_bytes());
+    let mut sk = vec![0_u8; 16 - 4];
+    sk.extend_from_slice(&count.to_le_bytes());
+    sk.resize(sk.len() + usize::try_from(count).unwrap().div_ceil(8), 0);
+    for i in 0..count {
+        sk.extend_from_slice(&(1000 + i).to_le_bytes());
+    }
+    let sk_bytes = feature_with_groups(
+        sk_body,
+        vec![Object {
+            id: 200,
+            form: 5,
+            flags: 0,
+            body: sk,
+        }],
+        &CLASSES,
+    );
+    let err = crate::SolidEdgeCodec
+        .decode(&mut Cursor::new(sk_bytes), &options)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.dimension == ResourceDimension::Entities
+    ));
+}

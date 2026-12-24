@@ -56,6 +56,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParametersUnread,
     ParameterValueUnread,
     ParameterExpressionUnread,
+    ParameterLinkMismatch,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -84,7 +85,6 @@ pub(crate) enum SolidEdgeLossCode {
     SketchStandaloneAssumed,
     SketchRelationsUnread,
     SketchRelationDisagrees,
-    SketchEmptyMemberAssumed,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchEllipticalArcAssumed,
@@ -392,6 +392,9 @@ impl SolidEdgeLossCode {
                 "parameters.expression-unread",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::ParameterLinkMismatch => {
+                ("parameters.link-mismatch", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -786,10 +789,6 @@ impl SolidEdgeLossCode {
                 "sketch.elliptical-arc-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
-            Self::SketchEmptyMemberAssumed => (
-                "sketch.empty-member-assumed",
-                LossTaxonomy::DecodeDiagnostic,
-            ),
             Self::SketchPatternProfileAssumed => (
                 "sketch.pattern-profile-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -1032,6 +1031,7 @@ mod tests {
             SolidEdgeLossCode::ParametersUnread,
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
+            SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
@@ -1116,6 +1116,13 @@ mod tests {
                 .code
                 .local_code(),
             "parameters.expression-unread"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::ParameterLinkMismatch
+                .note("")
+                .code
+                .local_code(),
+            "parameters.link-mismatch"
         );
         assert_eq!(
             SolidEdgeLossCode::SketchRelationDisagrees

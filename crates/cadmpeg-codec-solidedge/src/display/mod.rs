@@ -179,8 +179,9 @@ pub(crate) fn attach(
                 state.summary.bound_bodies += 1;
                 state.summary.bindings_emitted += 1;
                 losses.push(SolidEdgeLossCode::DisplayBodyStyleAssumed.note(format!(
-                    "body {} carries no explicit owner style; bound the {label} style from \
-                     DefaultStyles",
+                    "body {} stores no explicit owner style (style word 0 or no parsed owner body \
+                     record); bound the {label} style from DefaultStyles, which may differ if an \
+                     appearance override lives in an unread record",
                     body_id.as_str()
                 )));
             }

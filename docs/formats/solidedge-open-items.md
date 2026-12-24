@@ -353,7 +353,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
 
-**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. It assumes that a profile completely inside another profile bounds holes in it and that chains can close across profiles, and states these profiles as one sketch (§5.3). CADIR v11 states all other profiles as distinct sketch picks in one extrusion operation. The decoder does not decide the nesting of a profile with a spline, of profiles that cross or touch, of a profile that is partly inside another, or of profiles on different planes. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
+**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The feature prefix, 20-byte profile entry metadata, and trailing words carry no combination selector field. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. It assumes that a profile completely inside another profile bounds holes in it and that chains can close across profiles, and states these profiles as one sketch (§5.3). CADIR v11 states all other profiles as distinct sketch picks in one extrusion operation. Nested closed circular and rectangular profiles produce holes matching the solid volumes and face counts. The decoder does not decide the nesting of a profile with a spline, of profiles that cross or touch, of a profile that is partly inside another, or of profiles on different planes. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Save two nested profiles, two profiles whose chains close only together, and two profiles that cross. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
 
@@ -377,7 +377,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which absent profile member identifiers state an empty entry, what do the spline fields outside the poles and knots state, and does the start angle of an elliptical arc follow the rule of its end angle?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`. The second member table (§5.1) names a curve at some of these entries. The curve replaces an entry that names no profile item, with `sketch.current-member-assumed`; at an entry `0xFFFFFFFF` it does so only when it closes the profile. At an entry `0xFFFFFFFD` it is not a boundary curve and is not stated. The state that the two identifiers record, and the role that they give to the curve of the second table, are not proven.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object` and `CLSID_JEllipArc2d`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. Section 5.1 states the second member table (the current member list) and the trailing third list of detached dimensions. Bytes 34 through 50 of 55-byte `CLSID_JCircle2d` records are not read. Role word `0x80000016` marks construction geometry and `0x80000018` marks a construction centerline. Role words `0x00000000` to `0x00000004` and `0x8000003C`, and `CLSID_JPoint2d` flag `0x80000019` versus `0x80000001`, remain unverified. When a line paired with first-table sentinel `0xFFFFFFFE` or `0xFFFFFFFF` lacks role word `0x80000016` or `0x80000018`, its construction or boundary role is inferred from endpoint connectivity with `sketch.current-member-assumed`. An absent serial of the second or third table in the free list is read as a deleted member with `sketch.deleted-member-assumed`.
 
 **Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save a sketch with a line that joins both ends of an elliptical arc, and a copy with the arc in the opposite direction. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
 
@@ -447,11 +447,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-3811. Empty profile-side selection with several profiles
 
-**Question.** Does a null profile-side slot always mean no profile-side selection?
+**Question.** Does a null profile-side slot on an open or incomplete multi-profile run select no profile side?
 
-**Known.** The side and extent operands remain present when the profile-side slot is null. For a closed profile, the profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+**Known.** The side and extent operands remain present when the profile-side slot is null. When every profile of a multi-profile run reads completely without assumed-empty members, holds at least one non-point curve, has known curve endpoints, and forms closed loops, the profile side does not affect the feature geometry (§6.2), and the decoder omits `feature.profile-side-assumed`. For an open, empty, or incomplete multi-profile run, or one with an assumed-empty member or a curve without known endpoints, a null profile-side slot is assumed to select no profile side and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
 
-**Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.
+**Need.** Save a base protrusion with two open profiles and a null profile-side slot, and one copy with only the profile-side selection changed. Compare the profile-side reference and exported geometry.
 
 ### DR-4065. Unsupported recursive `BLEND_SURF` and `BLEND_BOUND` carriers
 
@@ -583,10 +583,13 @@ and `STREAM<n>.X_B` exist for the same index `<n>`?
 `PARASOLID/STREAM<n>S<m>.P_B` (with a paired `.D_B`) carrying a body whose
 `MONIKER/BODY_ID_ATTRIB` role string ends with `Type93`, or
 `PARASOLID/STREAM<n>FLAT<m>.P_B` (with a paired `.D_B`) carrying a body whose
-role string ends with `Type87`. Both streams stay unread under
-`partition.other-unread`. When both `STREAM<n>.P_B` and `STREAM<n>.X_B` exist
-for the same index `<n>`, the decoder admits `STREAM<n>.P_B` and reports
-`STREAM<n>.X_B` with `partition.other-unread`.
+role string ends with `Type87`. `PARASOLID/REFERENCE.P_B` (`Type96`) and
+`PARASOLID/SVSKETCH.P_B` (wire body) also remain unread under
+`partition.other-unread`. `PARASOLID/SKETCH.P_B` and
+`PARASOLID/DESIGNREGIONS.P_B` are handled as caches under §10. When both
+`STREAM<n>.P_B` and `STREAM<n>.X_B` exist for the same index `<n>`, the decoder
+admits `STREAM<n>.P_B` and reports `STREAM<n>.X_B` with
+`partition.other-unread`.
 
 **Need.** Save a part with a simplified body state and a sheet-metal part with
 a flattened state, each with one geometry edit between saves, and export both
@@ -650,63 +653,92 @@ word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9
 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
 the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
 ports (`%>i`) carries no neutral translation and emits
-`parameters.expression-unread`. Finite-depth `tag == 2, (2, 3)` parameters
-bind to `Extrude::span` on `JMProtrusionFunction` and `JMCutoutFunction`;
-`JMExtrudedSurfaceAssocFunc` stores its depth parameter identifier at offset
-`156` after the function name. Revolve angles, fillet radii, chamfer
-distances, hole dimensions, thin-wall thicknesses, and scale-body factors keep
-literal values on their feature operations while emitting their named
-parameters with feature ownership.
+`parameters.expression-unread`. Section 17.1 lists the feature input slots
+that link emitted parameters to typed feature fields. Two-sided asymmetric
+cutout second-direction depth (`tag == 2, (2, 342)`), disabled thin-wall
+thickness options on solid protrusions and revolutions (`tag == 3, z = 6`),
+part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
+distances (`ReferencePlaneObject`), and contour-flange neutral factor,
+deduction, allowance, and start/end angles remain unlinked.
 
 **Need.** Save a part in an early release with one named variable and one
 driven formula. Save a part with a radial/diameter dimension and change only
 driving vs driven state and diameter vs radius display. Save a part with a
-constant `1E`-prefixed relation, a revolve angle, a fillet radius, and a
-chamfer distance bound to named variables, and compare the `Name Manager
-object`, `CLSID_JDim` header and tail bytes, and relation texts.
+constant `1E`-prefixed relation, a revolve angle, a scale-body factor, and a
+two-sided asymmetric finite cutout bound to named variables, and compare the
+`Name Manager object`, `CLSID_JDim` header and tail bytes, and relation texts.
 
 ### DR-4523. Sketch constraint selector bits and unread profile member classes
 
 **Question.** Which points do keypoint selector bits `0x8`, `0x40`, `0x80` and
 `0x200` select, what do non-zero reference entities and rotated reference
-directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, and how are
-`CLSID_JSymmetric2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
-`CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured?
+directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how are proxy operands
+in sketch relations represented, and how are `CLSID_JEllipse2d`,
+`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`,
+`CLSID_JPatternCns2d`, and the shorter forms of older named constraints
+structured?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
 `CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
-`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes). Selector
-bit `0x200` occurs on `CLSID_JBspCurve2d` paired with an index word at offset
-30. Selector bit `0x40` occurs with `CLSID_JMTopologyProxy`, and `0x80` occurs
-with circular arcs and circles. Selector bit `0x8` occurs on circular entities
-and holes in alignment records. `CLSID_JSymmetric2d` (26 bytes) stores an axis
-identifier at offset 8 and two operand identifiers at offsets 12 and 16.
-`CLSID_JChamferCns2d` (54 bytes) stores three curve identifiers at offsets 8,
-12 and 16 and two `f64` distances at offsets 32 and 40.
+`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes) and
+`CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
+centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
+states the older named constraint classes at the current record lengths; their
+shorter forms (`KeyPoint Constraint` 30 bytes, `OnElement Constraint` 26 bytes,
+`Horizontal Constraint` and `Vertical Constraint` 18 bytes) lack the extended
+selector or direction fields and stay unread. Selector bit `0x200` occurs on
+`CLSID_JBspCurve2d` paired with an index word at offset 30. Selector bit `0x40`
+occurs with `CLSID_JMTopologyProxy` and `CLSID_JPoint2d`, and `0x80` occurs
+with circular arcs and circles. Selector bit `0x8` occurs on circular entities,
+ellipses and holes in alignment records. `CLSID_JEllipse2d` stores 55 bytes
+with centre, axis vector and ratio at offsets 10 through 42 and direction at
+offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
+evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
+relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
+`0x04 93 48 00` (reference planes in symmetry axes) and `0x0e 93 20 00`
+headers; `CLSID_JOffsetCns2d` pairs proxy sources with projected or offset
+sketch curves. The neutral IR `Operand::Model` carries no endpoint or keypoint
+selector, and edge monikers carry no structured `TopoName`, so proxy operands
+in sketch relations stay unread. In multi-profile extrusion and cutout
+features whose sibling profiles share one plane frame, `CLSID_JKeyPoint2d` and
+related constraints stored in one profile's `CLSID_JProfile2d` can name curves
+owned by sibling profiles; because each profile is projected independently
+before profiles are combined, those constraints stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
+and 40.
 
-**Need.** Save a base sketch with one spline, one circle, one arc, two lines
-and a mirror axis. Save one variant per change: attach a line end to a spline
-interior point; attach a line end to a circle quadrant point; rotate the
-sketch coordinate system and place a horizontal constraint; place a symmetric
-constraint about a sketch line; place a chamfer constraint between two lines.
-Compare the changed selector words, reference direction vectors and operand
-identifiers.
+**Need.** Save a base sketch with one spline, one circle, one arc, one full
+ellipse, two lines and a mirror axis. Save one variant per change: attach a
+line end to a spline interior point; attach a line end to a circle quadrant
+point; rotate the sketch coordinate system and place a horizontal constraint;
+place a symmetric constraint about a model edge and about a reference plane;
+place a chamfer constraint between two lines. Compare the changed selector
+words, reference direction vectors, proxy headers and operand identifiers.
+Extend the neutral IR if projected model-edge keypoints must be stated.
 
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
 
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
-dimension of kind `3`, what does dimension kind `9` measure, and what do linear
-orientation bits `0x05` equal to `0x05` in byte 11 mean?
+dimension of kind `3`, what does dimension kind `9` measure, what do linear
+orientation bits `0x05` equal to `0x05` in byte 11 mean, and how should hole
+diameters and concentric radial differences be represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
 radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
-Kind `4` on `CLSID_JHole2d` and kind `9` stay unread. Driving and driven state
-stay open in DR-1099. A named `Name Manager object` entry links to a profile
-`CLSID_JDim` by its object identifier, and the decoder binds matching sketch
-dimension constraints to those parameters.
+Kind `4` on `CLSID_JHole2d` (99 bytes) stores the hole radius at offset 66 of
+the hole object and twice that radius in the trailing value block, but the
+neutral IR `SketchRelation::Radial` refuses a `Point` entity, so it stays
+unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
+`0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
+IR representation and stays unread. Kind `9` stores half the trailing value
+(consistent with a doubled distance across a revolution axis) but lacks
+sufficient designs to settle. Driving and driven state stay open in DR-1099. A
+named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
+identifier, and the decoder binds matching sketch dimension constraints to
+those parameters.
 
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
 one variant for each angular sector placement (minor, supplementary and reflex)
@@ -746,7 +778,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save paired documents toggling suppression on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.
 
-### DR-9880. Lofted cutout options and proxy section references
+### DR-4531. Lofted cutout options and proxy section references
 
 **Question.** Which cutout-specific options does `JMLoftedCutoutFunction` store beyond the protrusion layout of §5.3, and how does a loft section `CLSID_JMTopologyProxy` reference the feature that created its edges?
 
@@ -754,7 +786,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save paired parts with lofted protrusions and cutouts toggling guide curves, tangency, open/closed extents, and section order, plus a loft built from edges of an earlier feature after modifying that parent feature.
 
-### DR-9881. Helical cutout options and axis-length fallback
+### DR-4532. Helical cutout options and axis-length fallback
 
 **Question.** Which cutout-specific options does `JMHelixCutoutFunction` store beyond `JMHelixProtrusionFunction` (§6.5), and which parameter combinations store zero in the height slot while writing the span to `CLSID_JMRefAxis` offset 69?
 
@@ -762,23 +794,23 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save paired parts with helical cutouts varying start end, hand, pitch, turns, taper, and thin-wall controls, plus helical protrusions defined by pitch and axis length or turns and axis length.
 
-### DR-9882. Sheet-metal tab attachment and side codes
+### DR-4533. Sheet-metal tab attachment and side codes
 
 **Question.** Which additional slots does `JMTabFunction` store for attachment edges, side codes, and multi-profile tabs?
 
-**Known.** `JMTabFunction` uses a counted profile list header at name end + 60, a side `Double Value Object` at `100 + 20 * (n - 1)`, and a thickness `Double Value Object` at `128 + 20 * (n - 1)` (swapped relative to `JMBaseTabFunction`). The decoder states `SheetMetalKind::Wall` and charges `sheet-metal.tab-assumed`.
+**Known.** `JMTabFunction` uses a counted profile list header at name end + 60, a side `Double Value Object` at `100 + 20 * (n - 1)`, and a thickness `Double Value Object` at `128 + 20 * (n - 1)` (swapped relative to `JMBaseTabFunction`). Both stored side values `1` and `2` occur on walls whose material lies against the profile normal, so the side mapping is not settled. The decoder states `SheetMetalKind::Wall` with `side` unstated, retains the raw side scalar as native option `solidedge:tab_side_code`, and charges `sheet-metal.tab-assumed`.
 
 **Need.** Save a sheet-metal part with separate tabs flipping normal side, changing thickness, and using multiple profiles in one tab. Compare the slots after the profile list.
 
-### DR-9883. Inserted bend zone, fixed side, line face, and option codes
+### DR-4534. Inserted bend zone, fixed side, line face, and option codes
 
-**Question.** What do the `Double Value Object` codes at name end + 124, + 152, and + 180 of `JMInsertBendFunction` encode, and which fields store fixed side, bend zone, and bend line face?
+**Question.** What do the `Double Value Object` codes at name end + 124, + 152, + 180, and + 284 of `JMInsertBendFunction` encode, and which fields store fixed side, bend zone, and bend line face?
 
-**Known.** `JMInsertBendFunction` stores a single-slot profile with one `CLSID_JLine2d` at +68, thickness at +96, inside radius at +208, deflection angle (`CLSID_JDim`) at +236, and neutral factor at +264. The decoder states `SheetMetalKind::Bend` with `RadiusSide::Inside`, retains the remaining scalars as native options, and charges `sheet-metal.insert-bend-assumed`.
+**Known.** `JMInsertBendFunction` stores a single-slot profile with one `CLSID_JLine2d` at +68, thickness at +96, inside radius at +208, deflection angle (`CLSID_JDim`) at +236, neutral factor at +264, and an unread scalar at +284. The decoder states `SheetMetalKind::Bend` with `RadiusSide::Inside`, retains the remaining read scalars as native options, and charges `sheet-metal.insert-bend-assumed`.
 
-**Need.** Save paired sheet-metal parts with inserted bends toggling bend side, fixed side, material inside/outside, bend angle, bend radius, and neutral factor. Compare the scalar slots at +124, +152, +180, and +264.
+**Need.** Save paired sheet-metal parts with inserted bends toggling bend side, fixed side, material inside/outside, bend angle, bend radius, and neutral factor. Compare the scalar slots at +124, +152, +180, +264, and +284.
 
-### DR-9884. 3D sketch member types and constraints
+### DR-4535. 3D sketch member types and constraints
 
 **Question.** What are the layouts of `CLSID_JPointCollection`, `CLSID_JMSketch3DConstraint`, and non-line curve members inside `CLSID_JMSketch3D`?
 
@@ -786,7 +818,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save paired 3D sketches adding one arc, spline, point collection, and constraint at a time, and inspect the member records and bitmap bits.
 
-### DR-9885. Curve-by-table point set parameterization and coordinate frame
+### DR-4536. Curve-by-table point set parameterization and coordinate frame
 
 **Question.** How does `JMCurveByTableFeatureAssocFunc` encode curve parameterization, end conditions, closure rules, and the transform from its `CLSID_JMCoordinateSystem` slot?
 
@@ -794,10 +826,10 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save paired table-driven curves changing open vs closed state, periodic end conditions, and a rotated or translated coordinate system. Compare `CLSID_JPointSet` offsets 0 to 407 and the trailing 84 bytes after the point list.
 
-### DR-9886. Threaded hole unit indicator and thread depth convention
+### DR-4537. Threaded hole unit indicator and thread depth convention
 
 **Question.** Which field in `CLSID_JMHolePropData` specifies the length unit of the inline thread diameters and offset-92 thread depth when the threaded flag at offset 80 is `1` and hole type is not `3`?
 
-**Known.** Section 7.2 states the offset-80 threaded flag (`1` for tapped holes, `0` otherwise), the `CLSID_JHole2d` offset-40 bore diameter matching the solid cylinder, and the inline thread triple (`major`, `internal_minor`, `minor`), designation, and standard after the last update function's slot list. Metric standard strings store millimetres and inch standard strings store inches. The decoder scales by `25.4` when the standard string contains `Inch` and keeps `1.0` otherwise, and states offset 92 with the same scale as a blind length with `feature.thread-depth-assumed`.
+**Known.** Section 7.2 states that `CLSID_JMHolePropData` offsets `12`, `20`, `28`, and `72` stay in metres even in inch documents, whereas the offset-92 thread depth and inline thread triple (`major`, `internal_minor`, `minor`) follow the thread table unit (`DIN Metric` in millimetres, `ANSI Inch` in inches). The offset-88 mode word differs (`0` vs `1`) across saved parts and does not reliably separate unit conventions on its own. The decoder scales by `25.4` when the standard string contains `Inch` and keeps `1.0` otherwise, and states offset 92 with the same scale as a blind length with `feature.thread-depth-assumed`.
 
-**Need.** Save paired metric and inch parts with tapped holes in both solid and sheet-metal documents, varying thread size, standard, blind vs full thread depth, and cosmetic thread display. Compare offset 80, offset 92, and the inline thread block.
+**Need.** Save paired metric and inch parts with tapped holes in both solid and sheet-metal documents, varying thread size, standard, blind vs full thread depth, and cosmetic thread display. Compare offset 80, offset 88, offset 92, and the inline thread block.

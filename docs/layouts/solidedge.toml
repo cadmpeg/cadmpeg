@@ -520,8 +520,36 @@ size = 304
 
 [[record.gap]]
 offset = 0
-size = 26
-note = "§5.1 states no field before the origin."
+size = 12
+note = "§5.1 states no field before the profile kind byte."
+
+[[record.field]]
+name = "kind"
+offset = 12
+type = "u8"
+value = 0
+source = "spec"
+anchor = "| 12 | `u8` profile kind: `0` sketch profile (standalone, profile-set, or shared by a feature), `1` open or reference profile, `2` closed feature profile |"
+
+[[record.field]]
+name = "kind_marker"
+offset = 13
+type = "u8"
+value = 1
+source = "spec"
+anchor = "| 13 | `u8` `1` |"
+
+[[record.field]]
+name = "curve_count"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "| 14 | `u16` stored curve count (`0` on empty, unattached, or `CLSID_JProfileSet` profiles) |"
+
+[[record.gap]]
+offset = 16
+size = 10
+note = "§5.1 states no field between the stored curve count and the origin."
 
 [[record.field]]
 name = "origin"
@@ -720,7 +748,7 @@ note = "Offsets are relative to the end of the first member table."
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/current_members.rs"
 section = "5.1"
-anchor = "The second member table starts at the end of the first one:"
+anchor = "A second member table follows the first member table"
 size = 25
 
 [[record.field]]
@@ -754,12 +782,35 @@ source = "spec"
 anchor = "| 21 | `c` `u32` member identifiers |"
 
 [[record]]
+name = "profile_2d_trailing_relations"
+note = "Offsets are relative to the end of the second member table."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/current_members.rs"
+section = "5.1"
+anchor = "a third counted list immediately after the second table:"
+size = 8
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| 0 | `u32` entry count `d` |"
+
+[[record.field]]
+name = "first_member"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `d` `u32` detached dimension identifiers |"
+
+[[record]]
 name = "line_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JLine2d` is a line segment."
-size = 42
+size = 46
 
 [[record.gap]]
 offset = 0
@@ -794,13 +845,20 @@ type = "f64"
 source = "spec"
 anchor = "object offsets 10, 18, 26 and 34 are x0, y0, x1 and y1 in the profile"
 
+[[record.field]]
+name = "flags"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "at offset 42 stores its curve role flags"
+
 [[record]]
 name = "circle_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JCircle2d` is a full circle."
-size = 34
+size = 55
 
 [[record.gap]]
 offset = 0
@@ -828,13 +886,25 @@ type = "f64"
 source = "spec"
 anchor = "`f64` at offset 26 is the radius."
 
+[[record.gap]]
+offset = 34
+size = 17
+note = "§5.2 states no field between the radius and the role flags."
+
+[[record.field]]
+name = "flags"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "at offset 51 stores its curve role flags"
+
 [[record]]
 name = "arc_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JArc2d` is a circular arc."
-size = 51
+size = 55
 
 [[record.gap]]
 offset = 0
@@ -883,12 +953,53 @@ type = "f64"
 source = "spec"
 anchor = "offsets 35 and 43 are the start and end angles, measured from the local x"
 
+[[record.field]]
+name = "flags"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "at offset 51 stores its curve role flags"
+
+[[record]]
+name = "point_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.2"
+anchor = "A member of class `CLSID_JPoint2d` is a sketch point"
+size = 30
+
+[[record.gap]]
+offset = 0
+size = 10
+note = "The object frame and header bytes before x."
+
+[[record.field]]
+name = "x"
+offset = 10
+type = "f64"
+source = "spec"
+anchor = "| 10 | `f64` x |"
+
+[[record.field]]
+name = "y"
+offset = 18
+type = "f64"
+source = "spec"
+anchor = "| 18 | `f64` y |"
+
+[[record.field]]
+name = "flags"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "| 26 | `u32` flags |"
+
 [[record]]
 name = "elliptical_arc_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
-anchor = "A member of class `Elliptical Arc Object` is an arc of an ellipse"
+anchor = "A member of class `Elliptical Arc Object` or `CLSID_JEllipArc2d` is an arc of an ellipse"
 size = 67
 
 [[record.gap]]
@@ -1265,6 +1376,52 @@ offset = 12
 type = "bytes[18]"
 source = "spec"
 anchor = "| 12 | 18-byte whole-entity selector |"
+
+[[record]]
+name = "symmetric_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "A `CLSID_JSymmetric2d` object has 26 bytes"
+size = 26
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "axis"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the symmetry axis |"
+
+[[record.field]]
+name = "first"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the first operand |"
+
+[[record.field]]
+name = "second"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` identifier of the second operand |"
+
+[[record.gap]]
+offset = 20
+size = 2
+note = "Zero bytes before the operand selector."
+
+[[record.field]]
+name = "selector"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "| 22 | `u32` operand selector"
 
 [[record]]
 name = "fillet_cns_2d"
@@ -1676,21 +1833,21 @@ name = "diameter"
 offset = 12
 type = "f64"
 source = "spec"
-anchor = "| 12 | `f64` hole diameter; the tap drill or nominal thread diameter of a tapped hole |"
+anchor = "| 12 | `f64` hole diameter in metres, even in inch documents; the tap drill or nominal thread diameter of a tapped hole |"
 
 [[record.field]]
 name = "head_diameter"
 offset = 20
 type = "f64"
 source = "spec"
-anchor = "| 20 | `f64` counterbore or countersink diameter |"
+anchor = "| 20 | `f64` counterbore or countersink diameter in metres, even in inch documents |"
 
 [[record.field]]
 name = "head_depth"
 offset = 28
 type = "f64"
 source = "spec"
-anchor = "| 28 | `f64` counterbore depth |"
+anchor = "| 28 | `f64` counterbore depth in metres, even in inch documents |"
 
 [[record.field]]
 name = "sink_angle"
@@ -1709,7 +1866,7 @@ name = "depth"
 offset = 72
 type = "f64"
 source = "spec"
-anchor = "| 72 | `f64` hole depth |"
+anchor = "| 72 | `f64` hole depth in metres, even in inch documents |"
 
 [[record.field]]
 name = "threaded"
@@ -1728,7 +1885,7 @@ name = "thread_depth"
 offset = 92
 type = "f64"
 source = "spec"
-anchor = "| 92 | `f64` thread depth, in millimetres |"
+anchor = "| 92 | `f64` thread depth: in millimetres for hole type `3`, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes |"
 
 [[record]]
 name = "hole_2d"
@@ -7412,10 +7569,10 @@ anchor = "| 212 | the sweep angle of a revolved feature |"
 [[record]]
 name = "hole_slots"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+parsed_by = ["crates/cadmpeg-codec-solidedge/src/dressup.rs", "crates/cadmpeg-codec-solidedge/src/variables/links.rs"]
 section = "7.2"
 anchor = "| 96 | the `CLSID_JMHolePropData` object |"
-size = 268
+size = 520
 note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
@@ -7452,7 +7609,7 @@ name = "counterbore_depth"
 offset = 124
 type = "u32"
 source = "spec"
-anchor = "| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |"
+anchor = "| 124 | the counterbore depth, a `CLSID_JDim` or `Double Value Object`, or `0` |"
 
 [[record.gap]]
 offset = 128
@@ -7500,7 +7657,88 @@ name = "depth"
 offset = 264
 type = "u32"
 source = "spec"
-anchor = "| 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |"
+anchor = "| 264 | the depth of a finite hole, a `CLSID_JDim` or `Double Value Object`, or `0` |"
+
+[[record.gap]]
+offset = 268
+size = 192
+note = "Other feature fields."
+
+[[record.field]]
+name = "thread_depth"
+offset = 460
+type = "u32"
+source = "spec"
+anchor = "| 460 | the thread depth, a `Double Value Object`, or `0` |"
+
+[[record.gap]]
+offset = 464
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "diameter"
+offset = 488
+type = "u32"
+source = "spec"
+anchor = "| 488 | the hole diameter, a `Double Value Object`, or `0` |"
+
+[[record.gap]]
+offset = 492
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "head_diameter"
+offset = 516
+type = "u32"
+source = "spec"
+anchor = "| 516 | the counterbore or countersink diameter, a `Double Value Object`, or `0` |"
+
+[[record]]
+name = "round_slots"
+kind = "byte"
+parsed_by = ["crates/cadmpeg-codec-solidedge/src/dressup.rs", "crates/cadmpeg-codec-solidedge/src/variables/links.rs"]
+section = "7.3"
+anchor = "| 72 + 20·k | the `CLSID_JMTopologyProxy` that selects the edges of set `k` |"
+size = 100
+note = "Base offsets relative to the end of the function name; set stride is 20 bytes (`kind` shifts by `20 * n` and `radius` shifts by `40 * n`)."
+
+[[record.gap]]
+offset = 0
+size = 72
+note = "Other feature fields."
+
+[[record.field]]
+name = "proxy"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "| 72 + 20·k | the `CLSID_JMTopologyProxy` that selects the edges of set `k` |"
+
+[[record.gap]]
+offset = 76
+size = 8
+note = "Other feature fields."
+
+[[record.field]]
+name = "kind"
+offset = 84
+type = "u32"
+source = "spec"
+anchor = "| 84 + 20·n + 20·k | the kind of set `k`, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 88
+size = 8
+note = "Other feature fields."
+
+[[record.field]]
+name = "radius"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 + 40·n + 20·k | the radius of set `k`, a `CLSID_JDim` |"
 
 [[record]]
 name = "chamfer_slots"
@@ -9698,3 +9936,289 @@ name = "modes"
 type = "u32"
 source = "spec"
 anchor = "| 200, 228, 256, 340, 368, 396 | single | `Double Value Object` mode codes |"
+
+[[record]]
+name = "insert_bend_slots"
+kind = "byte"
+parsed_by = ["crates/cadmpeg-codec-solidedge/src/sheet_metal.rs", "crates/cadmpeg-codec-solidedge/src/variables/links.rs"]
+section = "15.2"
+anchor = "A `CLSID_JMPart` feature with function `JMInsertBendFunction` stores a"
+size = 288
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 96
+note = "Profile slot and preceding fields."
+
+[[record.field]]
+name = "thickness"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "thickness\nat + 96"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Unstated fields."
+
+[[record.field]]
+name = "code_1"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "option codes at + 124, + 152, and + 180"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Unstated fields."
+
+[[record.field]]
+name = "code_2"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "option codes at + 124, + 152, and + 180"
+
+[[record.gap]]
+offset = 156
+size = 24
+note = "Unstated fields."
+
+[[record.field]]
+name = "code_3"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "option codes at + 124, + 152, and + 180"
+
+[[record.gap]]
+offset = 184
+size = 24
+note = "Unstated fields."
+
+[[record.field]]
+name = "radius"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "inside radius at + 208"
+
+[[record.gap]]
+offset = 212
+size = 24
+note = "Unstated fields."
+
+[[record.field]]
+name = "angle"
+offset = 236
+type = "u32"
+source = "spec"
+anchor = "deflection angle (`CLSID_JDim`) at + 236"
+
+[[record.gap]]
+offset = 240
+size = 24
+note = "Unstated fields."
+
+[[record.field]]
+name = "neutral_factor"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "neutral factor at + 264"
+
+[[record.gap]]
+offset = 268
+size = 16
+note = "Unstated fields."
+
+[[record.field]]
+name = "extra_scalar"
+offset = 284
+type = "u32"
+source = "spec"
+anchor = "unread scalar at + 284"
+
+[[record]]
+name = "sketch_3d_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs"
+section = "12.1"
+anchor = "`JMSketch3DFeatureRecompute` stores a single-slot header at name end + 88"
+size = 100
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 88
+note = "Unstated fields."
+
+[[record.field]]
+name = "header"
+offset = 88
+type = "u32"
+source = "spec"
+anchor = "single-slot header at name end + 88"
+
+[[record.gap]]
+offset = 92
+size = 4
+note = "Slot mark word."
+
+[[record.field]]
+name = "sketch"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "`CLSID_JMSketch3D` identifier at + 96"
+
+[[record]]
+name = "sketch_3d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs"
+section = "12.1"
+anchor = "The `CLSID_JMSketch3D` object holds the"
+size = 24
+note = "A variable-length bitmap and member identifier list follow at offset 24."
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Object frame and unstated fields."
+
+[[record.field]]
+name = "count"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "member count `n` (`u32`) at offset 20"
+
+[[record]]
+name = "jline"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs"
+section = "12.1"
+anchor = "A `CLSID_JLine` member"
+size = 73
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object frame."
+
+[[record.field]]
+name = "kind"
+offset = 8
+type = "u8"
+value = 3
+source = "spec"
+anchor = "kind byte `3` at offset 8"
+
+[[record.field]]
+name = "start"
+offset = 9
+type = "f64[3]"
+source = "spec"
+anchor = "start point (`f64[3]`, metres) at 9"
+
+[[record.field]]
+name = "direction"
+offset = 33
+type = "f64[3]"
+source = "spec"
+anchor = "unit\ndirection (`f64[3]`) at 33"
+
+[[record.field]]
+name = "t0"
+offset = 57
+type = "f64"
+source = "spec"
+anchor = "start parameter (`f64`, metres) at 57"
+
+[[record.field]]
+name = "length"
+offset = 65
+type = "f64"
+source = "spec"
+anchor = "positive\nlength (`f64`, metres) at 65"
+
+[[record]]
+name = "curve_by_table_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs"
+section = "12.1"
+anchor = "`JMCurveByTableFeatureAssocFunc` stores a single-slot `CLSID_JPointSet`"
+size = 100
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Unstated fields."
+
+[[record.field]]
+name = "point_set_header"
+offset = 60
+type = "u32"
+source = "spec"
+anchor = "single-slot `CLSID_JPointSet`"
+
+[[record.gap]]
+offset = 64
+size = 4
+note = "Slot mark word."
+
+[[record.field]]
+name = "point_set"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "identifier at name end + 68"
+
+[[record.gap]]
+offset = 72
+size = 16
+note = "Unstated fields."
+
+[[record.field]]
+name = "csys_header"
+offset = 88
+type = "u32"
+source = "spec"
+anchor = "single-slot `CLSID_JMCoordinateSystem`"
+
+[[record.gap]]
+offset = 92
+size = 4
+note = "Slot mark word."
+
+[[record.field]]
+name = "csys"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "identifier at + 96"
+
+[[record]]
+name = "point_set"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs"
+section = "12.1"
+anchor = "The `CLSID_JPointSet` object stores the point count `n`"
+size = 412
+note = "Point coordinates follow from offset 412."
+
+[[record.gap]]
+offset = 0
+size = 408
+note = "Unstated fields."
+
+[[record.field]]
+name = "count"
+offset = 408
+type = "u32"
+source = "spec"
+anchor = "point count `n`\n(`u32`) at offset 408"

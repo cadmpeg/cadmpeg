@@ -1895,7 +1895,7 @@ pub(crate) fn project<'a>(
     crate::thread::project(&cluster, &types, &listed, ir, losses);
     crate::draft_move::project(&cluster, &types, &listed, ir, losses);
     crate::construction_features::project(&cluster, &types, &listed, ir, losses);
-    crate::spatial_sketch::project(&cluster, &types, &listed, ir, losses);
+    crate::spatial_sketch::project(ctx, &cluster, &types, &listed, ir, losses)?;
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::coord_system::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);

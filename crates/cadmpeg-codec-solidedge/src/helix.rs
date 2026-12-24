@@ -480,15 +480,11 @@ pub(crate) fn project(
         let cut = function == HELIX_CUTOUT_FUNCTION;
         let thin_wall_present = has_thin_wall_list(&object, end);
         let mut members_unread = false;
-        let checked_slots: Vec<(usize, &str)> = if thin_wall_present {
-            THIN_WALL_SLOTS
-                .into_iter()
-                .chain([OPTION_SELECTOR])
-                .collect()
-        } else {
-            vec![OPTION_SELECTOR]
-        };
-        for (after, name) in checked_slots {
+        for (after, name) in THIN_WALL_SLOTS
+            .into_iter()
+            .filter(|_| thin_wall_present)
+            .chain([OPTION_SELECTOR])
+        {
             if !slot(&object, end, after).is_ok_and(|id| id != 0) {
                 continue;
             }

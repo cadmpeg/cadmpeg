@@ -636,8 +636,6 @@ pub(crate) enum Member2d {
     Constraint,
     /// The identifier `0xFFFFFFFF`, which names no object.
     None,
-    /// The identifier `0xFFFFFFFD`.
-    AssumedEmpty,
     /// A member whose object the document deleted.
     Deleted,
     /// The identifier of the member at this earlier index, listed again.
@@ -681,10 +679,6 @@ pub(crate) fn profile_group(
             ids.push(u32::MAX);
             continue;
         }
-        if matches!(member, Member2d::AssumedEmpty) {
-            ids.push(0xFFFF_FFFD);
-            continue;
-        }
         if let Member2d::Repeat(earlier) = member {
             ids.push(ids[*earlier]);
             continue;
@@ -699,7 +693,7 @@ pub(crate) fn profile_group(
         };
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) | Member2d::Shared(_) => {
+            Member2d::None | Member2d::Repeat(_) | Member2d::Shared(_) => {
                 panic!("handled above")
             }
             Member2d::Line(values) | Member2d::KeyedLine(_, values) => {
@@ -728,11 +722,13 @@ pub(crate) fn profile_group(
             body,
         });
     }
+    let mut list_body = profile_2d_body(&ids);
+    list_body.extend(second_member_table(&ids, 1));
     objects.push(Object {
         id: set + 2,
         form: 7,
         flags: 0,
-        body: profile_2d_body(&ids),
+        body: list_body,
     });
     objects.extend(stored);
     objects
@@ -1253,11 +1249,13 @@ fn extent_document_in_form(
         if matches!(form.profile, legacy::ProfileForm::Both) {
             put_words(&mut profile.body, 127, &[EXTENT_SET + 2]);
             put_words(&mut profile.body, 148, &[EXTENT_SET + 3]);
+            let mut empty_list = profile_2d_body(&[]);
+            empty_list.extend(second_member_table(&[], 1));
             extra.push(Object {
                 id: EXTENT_SET + 3,
                 form: 7,
                 flags: 0,
-                body: profile_2d_body(&[]),
+                body: empty_list,
             });
         }
     }

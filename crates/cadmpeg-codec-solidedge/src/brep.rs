@@ -828,7 +828,9 @@ pub(crate) fn project(
             .filter(|name| !name.is_empty());
         if name.is_some() {
             losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
-                "the PartsLiteData body name of the body of node {} is read as the body name, not the display name",
+                "the PartsLiteData body name of the body of node {} is read as the body name; \
+                 whether the PartsLiteData body name differs from a renamed display name is \
+                 unconfirmed",
                 body.index()
             )));
         }

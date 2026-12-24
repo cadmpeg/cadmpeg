@@ -404,26 +404,32 @@ fn wall(
     let thickness = double_slot(cluster, types, object, end, thickness_after, "thickness")?;
     let thickness =
         positive(thickness).ok_or_else(|| format!("the thickness {thickness} is not positive"))?;
-    let side = double_slot(cluster, types, object, end, side_after, "side")?;
-    let side = if is(side, SIDE_ALONG) {
-        NormalSide::Along
-    } else if is(side, SIDE_AGAINST) {
-        NormalSide::Against
+    let side_raw = double_slot(cluster, types, object, end, side_after, "side")?;
+    let mut native_options = BTreeMap::new();
+    let side = if is_tab {
+        if let (Some(key), Some(value)) = (option_key("tab_side_code"), FiniteReal::new(side_raw)) {
+            native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+        }
+        None
+    } else if is(side_raw, SIDE_ALONG) {
+        Some(NormalSide::Along)
+    } else if is(side_raw, SIDE_AGAINST) {
+        Some(NormalSide::Against)
     } else {
-        return Err(format!("the side value {side} is not 1 or 2"));
+        return Err(format!("the side value {side_raw} is not 1 or 2"));
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind: SheetMetalKind::Wall {
             profile: profiles_selection(&sketches)?,
             thickness: Some(thickness),
-            side: Some(side),
+            side,
             rule: ir
                 .design
                 .sheet_metal_rules
                 .first()
                 .map(|rule| rule.id.clone()),
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     })))
 }
@@ -473,7 +479,7 @@ pub(crate) fn project_tabs(
                     feature.definition.operation = operation;
                 }
                 losses.push(SolidEdgeLossCode::SheetMetalTabAssumed.note(format!(
-                    "feature object {object_id:#x}: the tab uses the profile, side and thickness slots of one example design with side and thickness swapped relative to a base tab; other side codes or tab attachment options could differ"
+                    "feature object {object_id:#x}: the tab uses the profile and thickness slots swapped relative to a base tab; its side value is kept as native option solidedge:tab_side_code because the side meaning is not settled, and tab attachment options are not read"
                 )));
             }
             Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBaseTabUnread.note(format!(
@@ -506,22 +512,65 @@ fn insert_bend(
     if lines.next().is_some() {
         return Err("the insert-bend profile states more than one line".to_owned());
     }
-    let radius_metres = double_slot(cluster, types, object, end, 208, "bend radius")?;
+    let radius_metres = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        crate::layout::insert_bend_slots::RADIUS,
+        "bend radius",
+    )?;
     let radius = NonNegativeLength::new(radius_metres * MM_PER_M)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the bend radius {radius_metres} is not non-negative"))?;
-    let angle_rad = dimension_slot(cluster, types, object, end, 236, "bend angle")
-        .or_else(|_| measure_slot(cluster, types, object, end, 236, "bend angle"))?;
+    let angle_rad = dimension_slot(
+        cluster,
+        types,
+        object,
+        end,
+        crate::layout::insert_bend_slots::ANGLE,
+        "bend angle",
+    )
+    .or_else(|_| {
+        measure_slot(
+            cluster,
+            types,
+            object,
+            end,
+            crate::layout::insert_bend_slots::ANGLE,
+            "bend angle",
+        )
+    })?;
     let angle = Angle::new(angle_rad)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the bend angle {angle_rad} is not finite"))?;
     let mut native_options = NativeOptions::new();
     for (after, name, is_length) in [
-        (96, "thickness", true),
-        (124, "bend_code_1", false),
-        (152, "bend_code_2", false),
-        (180, "bend_code_3", false),
-        (264, "neutral_factor", false),
+        (
+            crate::layout::insert_bend_slots::THICKNESS,
+            "thickness",
+            true,
+        ),
+        (
+            crate::layout::insert_bend_slots::CODE_1,
+            "bend_code_1",
+            false,
+        ),
+        (
+            crate::layout::insert_bend_slots::CODE_2,
+            "bend_code_2",
+            false,
+        ),
+        (
+            crate::layout::insert_bend_slots::CODE_3,
+            "bend_code_3",
+            false,
+        ),
+        (
+            crate::layout::insert_bend_slots::NEUTRAL_FACTOR,
+            "neutral_factor",
+            false,
+        ),
     ] {
         if let Ok(Some(value)) = optional_double_slot(cluster, types, object, end, after, name) {
             if let Some(key) = option_key(name) {
@@ -588,7 +637,7 @@ pub(crate) fn project_insert_bends(
                     feature.unstated = Some(Unstated::Members);
                 }
                 losses.push(SolidEdgeLossCode::SheetMetalInsertBendAssumed.note(format!(
-                    "feature object {object_id:#x}: the inserted bend uses the slots of one example design; fixed side, bend zone, line face, neutral factor, thickness and option codes stay unstated or native and could differ"
+                    "feature object {object_id:#x}: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ"
                 )));
             }
             Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(

@@ -6,8 +6,7 @@ use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::construction::FrameValue;
 
 use super::{
-    current_members, frame_at, member_ids, profile_list, read_profile, PATTERN_PROFILE_CLASS,
-    PROFILE_CLASS, WORD,
+    current_members, frame_at, member_ids, profile_list, PATTERN_PROFILE_CLASS, PROFILE_CLASS, WORD,
 };
 use crate::layout::pattern_profile;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -79,8 +78,8 @@ pub(super) fn names_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
     })
 }
 
-/// The profiles with an identifier of `members` in their member list, or with a
-/// curve of `members` that they take from the second member table (§5.1).
+/// The profiles whose current member list (§5.1) contains an identifier of
+/// `members`.
 pub(super) fn source_profiles(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -92,27 +91,14 @@ pub(super) fn source_profiles(
         .filter(|object| {
             profile_list(cluster, types, object)
                 .ok()
-                .and_then(|(list, _)| member_ids(&list).map(|listed| (list, listed)))
-                .is_some_and(|(list, listed)| {
-                    members.iter().any(|id| listed.contains(id))
-                        || (current_members::replacements(cluster, types, &list, &listed)
-                            .values()
-                            .any(|id| members.contains(id))
-                            && states_current(cluster, types, object.id, members))
+                .and_then(|(list, _)| {
+                    let first = member_ids(&list)?;
+                    current_members::read_tables(&list, first)
                 })
+                .is_some_and(|tables| members.iter().any(|id| tables.members.contains(id)))
         })
         .map(|object| object.id)
         .collect()
-}
-
-/// Whether profile `id` states a curve of `members` that only its second member
-/// table names.
-fn states_current(cluster: &Cluster<'_>, types: &TypeTable, id: u32, members: &[u32]) -> bool {
-    read_profile(cluster, types, id).is_ok_and(|profile| {
-        members
-            .iter()
-            .any(|member| profile.current.contains(member))
-    })
 }
 
 #[cfg(test)]

@@ -1257,6 +1257,8 @@ fn threaded_hole_doc(
         normal: [0.0, 0.0, 1.0],
         x_axis: [1.0, 0.0, 0.0],
     };
+    let mut p2d = profile_2d_body(&[200]);
+    p2d.extend(crate::test_support::second_member_table(&[200], 1));
     let extra = vec![
         Object {
             id: EXTENT_SET + 1,
@@ -1268,7 +1270,7 @@ fn threaded_hole_doc(
             id: EXTENT_SET + 2,
             form: 7,
             flags: 0,
-            body: profile_2d_body(&[200]),
+            body: p2d,
         },
         Object {
             id: 200,
@@ -1322,6 +1324,10 @@ fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
     let thread_in = h_in.thread.as_ref().expect("inch thread");
     assert!(near(mm(thread_in.major_diameter.as_ref()), 11.1125));
     assert!(near(mm(thread_in.minor_diameter.as_ref()), 9.73836));
+    assert!(matches!(
+        &thread_in.length,
+        Some(ThreadLength::Blind(len)) if near(mm(Some(len)), 254.0)
+    ));
     assert_eq!(
         thread_in.standard.as_ref().map(|s| s.standard.as_str()),
         Some("ANSI Inch")
@@ -1338,4 +1344,28 @@ fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
     );
     assert_eq!(hole(&stale).thread, None);
     assert!(near(mm(bore(hole(&stale)).diameter.as_ref()), 3.6));
+}
+
+#[test]
+fn counterbore_depth_and_hole_depth_accept_double_value_objects() {
+    let mut stored = props(2, 0.006);
+    stored.head_diameter = 0.018;
+    stored.head_depth = 0.001;
+    stored.depth = 0.002;
+    let extra = [
+        (124, Dress::Value(Slot::Double(0.016))),
+        (264, Dress::Value(Slot::Double(0.020))),
+    ];
+    let result = hole_with(stored, 13.0, 1.0, &[[0.0, 0.0]], &extra);
+    let h = hole(&result);
+    assert!(matches!(
+        &bore(h).head,
+        Some(HoleHead::Counterbore { diameter, depth })
+            if near(mm(diameter.as_ref()), 18.0) && near(mm(depth.as_ref()), 16.0)
+    ));
+    assert!(matches!(
+        &h.extent,
+        Some(Limit::Amount(Dimension::Literal(depth))) if near(depth.get(), 20.0)
+    ));
+    assert!(!codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }

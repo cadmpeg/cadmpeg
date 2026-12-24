@@ -499,11 +499,30 @@ fn base_tab_list_and_one_slot_and_tab_swapped_slots_read_as_walls() {
     ));
 
     let tab = tab_document("JMTabFunction", true, 1, 2.0, 0.0019);
+    let FeatureOperation::SheetMetal(tab_sheet) = &tab.ir().design.features[0].definition.operation
+    else {
+        panic!("expected wall");
+    };
     assert!(matches!(
-        &tab.ir().design.features[0].definition.operation,
-        FeatureOperation::SheetMetal(s)
-            if matches!(&s.kind, SheetMetalKind::Wall { side: Some(NormalSide::Along), .. })
+        &tab_sheet.kind,
+        SheetMetalKind::Wall {
+            side: None,
+            thickness: Some(Dimension::Literal(t)),
+            ..
+        } if (t.get() - 1.9).abs() <= EPS_VALUE
     ));
+    let tab_side_opt = tab_sheet
+        .native_options
+        .iter()
+        .find(|(key, _)| key.as_str() == "solidedge:tab_side_code")
+        .unwrap()
+        .1;
+    assert_eq!(
+        tab_side_opt,
+        &NativeOption::Real(Dimension::Literal(
+            cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()
+        ))
+    );
     assert!(codes(&tab).contains(
         &crate::loss::SolidEdgeLossCode::SheetMetalTabAssumed
             .note("")
@@ -512,6 +531,13 @@ fn base_tab_list_and_one_slot_and_tab_swapped_slots_read_as_walls() {
             .to_owned()
     ));
     assert!(errors(&tab).is_empty());
+
+    let empty_tab = tab_document("JMBaseTabFunction", true, 0, 0.002, 2.0);
+    assert!(matches!(
+        &empty_tab.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&empty_tab).contains(&"sheet-metal.base-tab-unread".to_owned()));
 }
 
 fn insert_bend_document(members: &[crate::test_support::Member2d]) -> DecodeResult {

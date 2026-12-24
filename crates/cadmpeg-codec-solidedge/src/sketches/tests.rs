@@ -460,26 +460,17 @@ fn a_truncated_spline_is_unread() {
 }
 
 #[test]
-fn an_assumed_empty_member_is_not_an_unread_curve() {
-    let result = decode(sketch_document(
-        EXTRUDE,
-        72,
-        SET + 1,
-        vec![profile_group(
-            SET,
-            &XY,
-            1,
-            200,
-            &[
-                Member2d::AssumedEmpty,
-                Member2d::Line([0.0, 0.0, 0.01, 0.0]),
-                Member2d::AssumedEmpty,
-            ],
-        )],
-    ));
-    assert!(messages(&result, "sketch.unread").is_empty());
-    assert_eq!(messages(&result, "sketch.empty-member-assumed").len(), 1);
-    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+fn a_single_table_profile_is_unread() {
+    let mut group = profile_group(SET, &XY, 1, 200, &TRIANGLE[..3]);
+    group
+        .iter_mut()
+        .find(|object| object.id == SET + 2)
+        .unwrap()
+        .body = profile_2d_body(&[200, 201, 202]);
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+    assert!(result.ir().design.sketches.is_empty());
+    assert!(curves(&result).is_empty());
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
 }
 
 #[test]
@@ -811,16 +802,61 @@ const CURRENT: &str = "sketch.current-member-assumed";
 const RELATIONS: &str = "sketch.relations-unread";
 
 #[test]
-fn the_second_table_names_the_curve_of_an_entry_without_a_profile_item() {
-    // A deleted object, an identifier of no object, and the profile set.
+fn the_second_table_is_the_current_member_list() {
+    // Two equal tables emit each curve once without any loss.
+    let equal = with_tables(&TRIANGLE, &[200, 201, 202], &[200, 201, 202]);
+    assert_eq!(curves(&equal).len(), 3);
+    assert!(messages(&equal, CURRENT).is_empty());
+
+    // Stale first-table entries (deleted, absent, non-profile) are ignored when
+    // table 2 names the current curves.
     for stale in [203, 999, SET] {
         let result = with_tables(&TRIANGLE, &[200, stale, 202], &[200, 201, 202]);
         assert_eq!(curves(&result).len(), 3);
-        assert_eq!(messages(&result, CURRENT).len(), 1);
+        assert!(messages(&result, CURRENT).is_empty());
         for code in ["sketch.unread", "sketch.deleted-member-assumed"] {
             assert!(messages(&result, code).is_empty());
         }
     }
+}
+
+#[test]
+fn two_different_tables_emit_only_second_table_curves() {
+    let mut members = TRIANGLE;
+    members[3] = Member2d::Line([0.0, 0.0, 0.05, 0.0]);
+    let result = with_tables(&members, &[200, 201, 202], &[203, 201, 202]);
+    let mut keys: Vec<_> = stated(&result).into_iter().map(|(id, _, _)| id).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["201", "202", "203"]);
+    assert!(messages(&result, CURRENT).is_empty());
+    assert!(messages(&result, "sketch.unread").is_empty());
+}
+
+#[test]
+fn member_only_in_table_one_is_omitted_and_table_three_dim_stays_relation() {
+    let mut members = TRIANGLE[..3].to_vec();
+    members.push(Member2d::Constraint);
+    let mut full = profile_group(SET, &XY, 1, 200, &members);
+    let flist = full.iter_mut().find(|object| object.id == SET + 2).unwrap();
+    flist.body = profile_2d_body(&[200, 201, 202, 203]);
+    flist.body.extend(second_member_table(&[200, 201], 1));
+    flist.body.extend_from_slice(&1_u32.to_le_bytes());
+    flist.body.extend_from_slice(&203_u32.to_le_bytes());
+    flist.body.extend_from_slice(&0_u32.to_le_bytes());
+    flist.body.extend_from_slice(&[
+        0x01, 0x00, 0x00, 0x00, 0x40, 0x11, 0x7d, 0xba, 0x44, 0x76, 0x1b, 0x10, 0xac, 0x07, 0x08,
+        0x00, 0x36, 0x01, 0xb1, 0x4e,
+    ]);
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![full]));
+    assert_eq!(curves(&result).len(), 2);
+    assert!(messages(&result, RELATIONS)[0].starts_with("1 profile member(s)"));
+}
+
+#[test]
+fn member_only_in_table_two_is_emitted_even_when_longer_than_table_one() {
+    let result = with_tables(&TRIANGLE, &[200, 201], &[200, 201, 202]);
+    assert_eq!(curves(&result).len(), 3);
+    assert!(messages(&result, CURRENT).is_empty());
 }
 
 #[test]
@@ -837,41 +873,112 @@ fn an_arc_of_the_second_table_is_stated() {
 }
 
 #[test]
-fn a_null_entry_states_only_a_line_that_closes_the_profile() {
+fn a_null_entry_sets_centerline_and_infers_construction_without_role_word() {
     let closing = with_tables(&TRIANGLE, &[200, 201, u32::MAX], &[200, 201, 202]);
-    assert_eq!(curves(&closing).len(), 3);
+    let closing_line = closing
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id.as_str().ends_with("#202"))
+        .unwrap();
+    assert_eq!(closing_line.centerline, Some(true));
+    assert_eq!(closing_line.construction, None);
     assert_eq!(messages(&closing, CURRENT).len(), 1);
-    assert!(messages(&closing, RELATIONS).is_empty());
 
     let mut apart = TRIANGLE;
     apart[2] = Member2d::Line([-0.01, 0.01, -0.01, 0.0]);
     let result = with_tables(&apart, &[200, 201, u32::MAX], &[200, 201, 202]);
-    assert_eq!(curves(&result).len(), 2);
-    assert!(messages(&result, CURRENT).is_empty());
-    assert!(messages(&result, RELATIONS)[0].starts_with("1 profile member(s)"));
+    let open_line = result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id.as_str().ends_with("#202"))
+        .unwrap();
+    assert_eq!(open_line.centerline, Some(true));
+    assert_eq!(open_line.construction, Some(true));
+    assert_eq!(messages(&result, CURRENT).len(), 1);
 }
 
 #[test]
-fn a_null_entry_does_not_state_an_arc() {
+fn curve_role_word_sets_construction_and_centerline_without_loss() {
     let members = [
-        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
-        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
-        Member2d::Arc([0.0, 0.0, 0.01, 0.0, FRAC_PI_2]),
+        TRIANGLE[0],
+        TRIANGLE[1],
+        TRIANGLE[2],
+        Member2d::Circle([0.0, 0.0, 0.005]),
+        Member2d::Arc([0.0, 0.0, 0.005, 0.0, FRAC_PI_2]),
     ];
-    let result = with_tables(&members, &[200, 201, u32::MAX], &[200, 201, 202]);
-    assert_eq!(curves(&result).len(), 2);
-    assert!(messages(&result, CURRENT).is_empty());
-    assert_eq!(messages(&result, RELATIONS).len(), 1);
-}
-
-#[test]
-fn a_null_entry_does_not_close_a_line_with_the_same_line() {
-    for second in [[0.0, 0.0, 0.01, 0.0], [0.01, 0.0, 0.0, 0.0]] {
-        let members = [TRIANGLE[0], Member2d::Line(second)];
-        let result = with_tables(&members, &[200, u32::MAX], &[200, 201]);
-        assert_eq!(curves(&result).len(), 1);
-        assert!(messages(&result, CURRENT).is_empty());
+    let mut group = profile_group(SET, &XY, 1, 200, &members);
+    for (id, flag) in [
+        (201_u32, 0x8000_0016_u32),
+        (202_u32, 0x8000_0018_u32),
+        (204_u32, 0x8000_0016_u32),
+    ] {
+        let obj = group.iter_mut().find(|object| object.id == id).unwrap();
+        obj.body.extend_from_slice(&flag.to_le_bytes());
     }
+    // A 55-byte circle stores its role word at object offset 51 after 17 bytes
+    // following the radius.
+    let circle = group.iter_mut().find(|object| object.id == 203).unwrap();
+    circle.body.resize(51 - 8, 0);
+    circle
+        .body
+        .extend_from_slice(&0x8000_0016_u32.to_le_bytes());
+    let list = group
+        .iter_mut()
+        .find(|object| object.id == SET + 2)
+        .unwrap();
+    list.body = profile_2d_body(&[200, 0xFFFF_FFFD, u32::MAX, 0xFFFF_FFFD, 0xFFFF_FFFD]);
+    list.body
+        .extend(second_member_table(&[200, 201, 202, 203, 204], 1));
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+    let find = |suffix: &str| {
+        result
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id.as_str().ends_with(suffix))
+            .unwrap()
+    };
+    assert_eq!(find("#200").construction, None);
+    assert_eq!(find("#201").construction, Some(true));
+    assert_eq!(find("#201").centerline, None);
+    assert_eq!(find("#202").construction, Some(true));
+    assert_eq!(find("#202").centerline, Some(true));
+    assert_eq!(find("#203").construction, Some(true));
+    assert_eq!(find("#203").centerline, None);
+    assert_eq!(find("#204").construction, Some(true));
+    assert_eq!(find("#204").centerline, None);
+    assert!(messages(&result, CURRENT).is_empty());
+
+    // A construction-flagged line paired with 0xFFFF_FFFF is also a centerline.
+    let mut axis_group = profile_group(SET, &XY, 1, 200, &TRIANGLE[..2]);
+    axis_group
+        .iter_mut()
+        .find(|object| object.id == 201)
+        .unwrap()
+        .body
+        .extend_from_slice(&0x8000_0016_u32.to_le_bytes());
+    let axis_list = axis_group
+        .iter_mut()
+        .find(|object| object.id == SET + 2)
+        .unwrap();
+    axis_list.body = profile_2d_body(&[200, u32::MAX]);
+    axis_list.body.extend(second_member_table(&[200, 201], 1));
+    let axis_result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![axis_group]));
+    let axis = axis_result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id.as_str().ends_with("#201"))
+        .unwrap();
+    assert_eq!(axis.construction, Some(true));
+    assert_eq!(axis.centerline, Some(true));
+    assert!(messages(&axis_result, CURRENT).is_empty());
 }
 
 #[test]
@@ -898,42 +1005,50 @@ fn a_curve_of_the_second_table_that_another_sketch_states_is_a_copy() {
             ("200", "101"),
         ]
     );
-    assert_eq!(messages(&result, CURRENT).len(), 1);
+    assert!(messages(&result, CURRENT).is_empty());
     assert_eq!(messages(&result, SHARED_LINK).len(), 1);
 }
 
 #[test]
-fn an_assumed_empty_entry_does_not_take_the_curve_of_the_second_table() {
+fn a_first_table_source_curve_link_is_reported() {
+    let mut objects = profile_group(SET, &XY, 1, 200, &TRIANGLE[..2]);
+    let mut second = profile_group(1100, &XY, 1, 1200, &TRIANGLE[..2]);
+    let list = second.iter_mut().find(|object| object.id == 1102).unwrap();
+    list.body = profile_2d_body(&[200, 1201]);
+    list.body.extend(second_member_table(&[1200, 1201], 1));
+    objects.extend(second);
+    let result = decode(feature_document(
+        EXTRUDE,
+        &[(72, SET + 1), (92, 1101)],
+        objects,
+    ));
+    let link = messages(&result, SHARED_LINK);
+    assert_eq!(link.len(), 1);
+    assert!(link[0].starts_with("1 source curve object(s)"));
+}
+
+#[test]
+fn an_assumed_empty_first_entry_marks_its_second_table_curve_construction() {
     let result = with_tables(&TRIANGLE, &[200, 201, 0xFFFF_FFFD], &[200, 201, 202]);
-    assert_eq!(curves(&result).len(), 2);
-    assert!(messages(&result, CURRENT).is_empty());
-    assert_eq!(messages(&result, "sketch.empty-member-assumed").len(), 1);
-}
-
-#[test]
-fn a_held_curve_keeps_its_first_identifier() {
-    let mut members = TRIANGLE;
-    members[3] = members[2];
-    let result = with_tables(&members, &[200, 201, 202], &[200, 201, 203]);
     assert_eq!(curves(&result).len(), 3);
+    let line = result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id.as_str().ends_with("#202"))
+        .unwrap();
+    assert_eq!(line.construction, Some(true));
     assert!(messages(&result, CURRENT).is_empty());
 }
 
 #[test]
-fn a_second_table_that_does_not_pair_supplies_no_curve() {
+fn an_invalid_second_table_marker_leaves_the_profile_unread() {
     let first = [200, 202, 203];
-    for (second, marker) in [
-        (&[200, 202, 201][..], 0),
-        (&[200, 202, 201, 201][..], 1),
-        (&[202, 200, 201][..], 1),
-    ] {
-        let result = with_marked_tables(&TRIANGLE, &first, second, marker);
-        assert_eq!(curves(&result).len(), 2);
-        assert!(messages(&result, CURRENT).is_empty());
-        assert_eq!(messages(&result, "sketch.deleted-member-assumed").len(), 1);
-    }
-    let shorter = with_tables(&TRIANGLE, &[200, 203, 202], &[200, 201]);
-    assert_eq!(curves(&shorter).len(), 3);
+    let result = with_marked_tables(&TRIANGLE, &first, &[200, 202, 201], 0);
+    assert!(result.ir().design.sketches.is_empty());
+    assert!(curves(&result).is_empty());
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
 }
 
 /// The profile group whose profile is object 111 and whose own members start at
@@ -1009,7 +1124,7 @@ fn two_profiles_that_share_a_line_both_state_it() {
     assert!(!codes(&result).contains(&"id.repeated".to_owned()));
     let link = messages(&result, SHARED_LINK);
     assert_eq!(link.len(), 1);
-    assert!(link[0].starts_with("1 curve object(s)"));
+    assert!(link[0].starts_with("1 source curve object(s)"));
 }
 
 #[test]
@@ -1060,7 +1175,7 @@ fn a_standalone_sketch_and_the_profile_that_takes_its_arc_both_state_it() {
     assert!(!codes(&result).contains(&"id.repeated".to_owned()));
     let link = messages(&result, SHARED_LINK);
     assert_eq!(link.len(), 1);
-    assert!(link[0].starts_with("1 curve object(s)"));
+    assert!(link[0].starts_with("1 source curve object(s)"));
 }
 
 #[test]
@@ -1127,9 +1242,8 @@ fn legacy_named_profile_reads_members_at_extended_offset_without_plane_ref() {
         prof[148 - 8..152 - 8].copy_from_slice(&102_u32.to_le_bytes());
         // Write ASCII bytes at offset 300 to confirm they are not read as a plane ref.
         prof[300 - 8..308 - 8].copy_from_slice(b"computeE");
-        let mut p2d = Vec::new();
-        p2d.extend_from_slice(&1_u32.to_le_bytes());
-        p2d.extend_from_slice(&103_u32.to_le_bytes());
+        let mut p2d = crate::test_support::profile_2d_body(&[103]);
+        p2d.extend(crate::test_support::second_member_table(&[103], 1));
         let mut line = vec![0_u8; 40];
         line[2..10].copy_from_slice(&0.0_f64.to_le_bytes());
         line[10..18].copy_from_slice(&0.0_f64.to_le_bytes());
