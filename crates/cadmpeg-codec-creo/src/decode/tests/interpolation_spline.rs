@@ -200,7 +200,6 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
             &"spline extrusion cap fixture",
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
-        .expect("compute the extrusion cap pcurve")
         .unwrap();
         let PcurveGeometry::Nurbs { nurbs } = &pcurve else {
             panic!("spline cap pcurve is not NURBS");

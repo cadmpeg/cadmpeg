@@ -19,6 +19,7 @@ use crate::nurbs::two_section_skin::ruled_two_section_skin;
 use crate::sab::Token;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, RollingBallSide, RollingBallSupportCurve};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::revision_forms::{
@@ -1833,39 +1834,10 @@ pub(super) fn ellipse_to_nurbs(
         minor_direction[1] * minor_scale,
         minor_direction[2] * minor_scale,
     ];
-    let at = |mj: f64, mn: f64| {
-        Point3::new(
-            (center[0] + mj * major[0] + mn * minor[0]) * LEN_TO_MM,
-            (center[1] + mj * major[1] + mn * minor[1]) * LEN_TO_MM,
-            (center[2] + mj * major[2] + mn * minor[2]) * LEN_TO_MM,
-        )
-    };
-    // The rational quadratic circle states each pole with its own weight, so
-    // the carrier reads rows and there is no pole lane and weight lane to pair.
-    let corner = cadmpeg_ir::scalar::NonZeroReal::FRAC_1_SQRT_2;
-    let full = cadmpeg_ir::scalar::NonZeroReal::ONE;
-    let pole = |point, weight| cadmpeg_ir::geometry::nurbs::WeightedPole3 { point, weight };
-    NurbsCurve::new(
-        2,
-        vec![
-            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
-        ],
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational {
-            points: vec![
-                pole(at(1.0, 0.0), full),
-                pole(at(1.0, 1.0), corner),
-                pole(at(0.0, 1.0), full),
-                pole(at(-1.0, 1.0), corner),
-                pole(at(-1.0, 0.0), full),
-                pole(at(-1.0, -1.0), corner),
-                pole(at(0.0, -1.0), full),
-                pole(at(1.0, -1.0), corner),
-                pole(at(1.0, 0.0), full),
-            ],
-        },
-        false,
-    )
-    .ok()
+    let [center, major, minor] = [center, major, minor].map(|lane| lane.map(|v| v * LEN_TO_MM));
+    RationalArc::circular([0.0, std::f64::consts::TAU], [0.0, 1.0])?
+        .curve(center.into(), major.into(), minor.into())
+        .ok()
 }
 
 /// The highest stream save format version whose revision-gated loft profile

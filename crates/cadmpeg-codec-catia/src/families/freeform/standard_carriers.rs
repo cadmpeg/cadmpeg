@@ -10,6 +10,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::legacy_cache::{FitTolerance, LegacyCache};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -52,7 +53,7 @@ use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent}
 
 use super::rolling_ball_patch::{fit_edge_with_error_seeded, pcurve_seed_knots};
 use super::weighted_plane::lift_plane_pcurve;
-use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart, RevolutionChart};
+use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 
 mod loop_chart;
 
@@ -656,10 +657,19 @@ impl CarrierTables {
 
 #[derive(Default)]
 pub(super) struct B2RevolutionMap {
-    pub(super) by_pos: HashMap<usize, (NurbsSurface, RevolutionChart)>,
-    /// The offset of the class-`2d` record of each surface, and the chart of
+    pub(super) by_pos: HashMap<usize, (NurbsSurface, RationalArc)>,
+    /// The offset of the class-`2d` record of each surface, and the turn of
     /// the surface.
-    pub(super) by_face_surface: HashMap<SurfaceId, (usize, RevolutionChart)>,
+    pub(super) by_face_surface: HashMap<SurfaceId, (usize, RationalArc)>,
+}
+
+/// The arc of the same revolution over the V range of `surface`.
+fn turn_over(turn: RationalArc, surface: &NurbsSurface) -> Option<RationalArc> {
+    let knots = surface.v_knots().as_slice();
+    let domain = [*knots.first()?, *knots.last()?];
+    let [[first, last], [start, end]] = [turn.range(), turn.domain()];
+    let angles = domain.map(|v| first + (v - start) * ((last - first) / (end - start)));
+    RationalArc::circular(angles, domain)
 }
 
 pub(super) fn resolve_b2_revolutions(
@@ -720,8 +730,8 @@ pub(super) fn resolve_b2_revolutions(
                 .revolution_record(*face_index, carrier)
                 .and_then(|record| {
                     let pos = record.byte_offset();
-                    let (_, chart) = by_pos.get(&pos)?;
-                    Some((pos, chart.over(geometry)?))
+                    let (_, turn) = by_pos.get(&pos)?;
+                    Some((pos, turn_over(*turn, geometry)?))
                 });
             if let Some(revolution) = revolution {
                 by_face_surface.insert(surface.id.clone(), revolution);
@@ -1329,7 +1339,7 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        let Some(solved) = extrude_nurbs_curve(&curve_3d, direction, u_bounds) else {
+        let Ok(solved) = NurbsSurface::extruded(&curve_3d, *direction.as_raw(), u_bounds) else {
             return Ok(None);
         };
         let directrix_tag = self.journal.absolute_address(curve_index);
@@ -1481,7 +1491,7 @@ impl<'a> CarrierResolver<'a> {
         chart: Option<&LoopChart>,
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
-    ) -> Result<Option<(NurbsSurface, RevolutionChart)>, CodecError> {
+    ) -> Result<Option<(NurbsSurface, RationalArc)>, CodecError> {
         let Some(payload) = carrier.payload_bytes(self.data, self.sources) else {
             return Ok(None);
         };
@@ -1597,13 +1607,12 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        Ok(revolve_nurbs_curve_with_chart(
-            &profile,
-            origin,
-            UnitVector3::from(axis),
-            ang_bounds.map(|bound| bound / angular_scale),
-            ang_bounds,
-        ))
+        let turn = RationalArc::circular(ang_bounds.map(|bound| bound / angular_scale), ang_bounds);
+        Ok(turn.and_then(|turn| {
+            let surface =
+                NurbsSurface::revolved(&profile, origin, UnitVector3::from(axis), turn, false);
+            Some((surface.ok()?, turn))
+        }))
     }
 
     #[inline(never)]
@@ -2121,60 +2130,11 @@ fn decode_b2_spatial_circle_arc(
     {
         return None;
     }
-    let segments = if span <= std::f64::consts::FRAC_PI_2 {
-        1usize
-    } else if span <= std::f64::consts::PI {
-        2usize
-    } else if span <= 1.5 * std::f64::consts::PI {
-        3usize
-    } else {
-        4usize
-    };
-    let seg_count_f = match segments {
-        1 => 1.0,
-        2 => 2.0,
-        3 => 3.0,
-        _ => 4.0,
-    };
-    let seg_angle = span / seg_count_f;
-    let half = 0.5 * seg_angle;
-    let cos_half = half.cos();
-    if !cos_half.is_finite() || cos_half <= 0.1 {
-        return None;
-    }
-    let inv_cos = 1.0 / cos_half;
-
-    let seg_param = (t1 - t0) / seg_count_f;
-    let mut knots = Vec::with_capacity(2 * segments + 4);
-    knots.extend_from_slice(&[t0, t0, t0]);
-    for seg in 1..segments {
-        let seg_f = match seg {
-            1 => 1.0,
-            2 => 2.0,
-            _ => 3.0,
-        };
-        let knot = t0 + seg_f * seg_param;
-        knots.push(knot);
-        knots.push(knot);
-    }
-    knots.extend_from_slice(&[t1, t1, t1]);
-
-    let ux = *frame.reference().as_raw();
-    let uy = *frame.binormal().as_raw();
-    let count = 2 * segments + 1;
-    let mut control_points = Vec::with_capacity(count);
-    let mut weights = Vec::with_capacity(count);
-    for col in 0..count {
-        let half_steps = cadmpeg_core::convert::f64_from_index(col)?;
-        let theta = theta0 + half_steps * half;
-        let (s, c) = theta.sin_cos();
-        let radial = ux.scale(c) + uy.scale(s);
-        let is_mid = col % 2 == 1;
-        let scale = if is_mid { radius * inv_cos } else { radius };
-        control_points.push(center.translated(radial, scale));
-        weights.push(if is_mid { cos_half } else { 1.0 });
-    }
-    NurbsCurve::from_lanes(2, knots, control_points, Some(weights), false).ok()
+    let x = frame.reference().as_raw().scale(radius);
+    let y = frame.binormal().as_raw().scale(radius);
+    crate::nurbs::bounded_arc([theta0, theta1], [t0, t1])?
+        .curve(center, x, y)
+        .ok()
 }
 
 /// Evaluate a 1D homogeneous B-spline curve at parameter `param` via de Boor's algorithm.
@@ -2551,170 +2511,6 @@ fn offset_limits(
         (lower < upper).then_some([lower, upper])
     };
     Some([limit(0)?, limit(1)?])
-}
-
-/// Extrude a 3D `NurbsCurve` along a unit direction over `[u_min, u_max]` to
-/// produce an exact tensor-product `NurbsSurface` of degree `(curve.degree(), 1)`.
-pub(in crate::families) fn extrude_nurbs_curve(
-    curve: &NurbsCurve,
-    direction: UnitVector3,
-    [u_lo, u_hi]: [f64; 2],
-) -> Option<NurbsSurface> {
-    if !u_lo.is_finite() || !u_hi.is_finite() || u_lo >= u_hi {
-        return None;
-    }
-    let axis = *direction.as_raw();
-    let rows: Vec<Vec<Point3>> = curve
-        .control_points()
-        .iter()
-        .map(|point| {
-            let p = point.get();
-            vec![p.translated(axis, u_lo), p.translated(axis, u_hi)]
-        })
-        .collect();
-    let grid = if let Some(weights) = curve.weights() {
-        let weighted_rows: Vec<Vec<cadmpeg_ir::geometry::nurbs::WeightedPole3>> = rows
-            .into_iter()
-            .zip(weights.iter().copied())
-            .map(|(row, weight)| {
-                row.into_iter()
-                    .map(|point| cadmpeg_ir::geometry::nurbs::WeightedPole3 { point, weight })
-                    .collect()
-            })
-            .collect();
-        NurbsPoleGrid::Rational {
-            rows: weighted_rows,
-        }
-    } else {
-        NurbsPoleGrid::Polynomial { rows }
-    };
-    NurbsSurface::new(
-        NurbsSurfaceAxis::new(curve.degree(), curve.knots().clone(), false),
-        NurbsSurfaceAxis::new(1, vec![u_lo, u_lo, u_hi, u_hi], false),
-        grid,
-        false,
-    )
-    .ok()
-}
-
-/// Revolve a 3D `NurbsCurve` around `(origin, axis)` over `[a0, a1]` (radians)
-/// to produce an exact rational tensor-product `NurbsSurface` of degree
-/// `(curve.degree(), 2)`.
-#[cfg(test)]
-pub(in crate::families) fn revolve_nurbs_curve(
-    curve: &NurbsCurve,
-    origin: Point3,
-    axis: UnitVector3,
-    angles: [f64; 2],
-    v_bounds: [f64; 2],
-) -> Option<NurbsSurface> {
-    revolve_nurbs_curve_with_chart(curve, origin, axis, angles, v_bounds).map(|(surf, _)| surf)
-}
-
-pub(super) fn revolve_nurbs_curve_with_chart(
-    curve: &NurbsCurve,
-    origin: Point3,
-    axis: UnitVector3,
-    [a0, a1]: [f64; 2],
-    [v0, v1]: [f64; 2],
-) -> Option<(NurbsSurface, RevolutionChart)> {
-    let span = a1 - a0;
-    let v_span = v1 - v0;
-    if !a0.is_finite()
-        || !a1.is_finite()
-        || !span.is_finite()
-        || !v0.is_finite()
-        || !v1.is_finite()
-        || !v_span.is_finite()
-        || v_span <= 0.0
-        || span <= MIN_REVOLUTION_SPAN_RAD
-        || span > std::f64::consts::TAU + REVOLUTION_FULL_TURN_TOLERANCE_RAD
-    {
-        return None;
-    }
-    let segments = if span <= std::f64::consts::FRAC_PI_2 {
-        1usize
-    } else if span <= std::f64::consts::PI {
-        2usize
-    } else if span <= 1.5 * std::f64::consts::PI {
-        3usize
-    } else {
-        4usize
-    };
-    let seg_count_f = match segments {
-        1 => 1.0,
-        2 => 2.0,
-        3 => 3.0,
-        _ => 4.0,
-    };
-    let seg_angle = span / seg_count_f;
-    let seg_v = v_span / seg_count_f;
-    let half = 0.5 * seg_angle;
-    let cos_half = half.cos();
-    if !cos_half.is_finite() || cos_half <= 0.1 {
-        return None;
-    }
-    let inv_cos = 1.0 / cos_half;
-
-    let mut v_knots = Vec::with_capacity(2 * segments + 4);
-    v_knots.extend_from_slice(&[v0, v0, v0]);
-    for seg in 1..segments {
-        let seg_f = match seg {
-            1 => 1.0,
-            2 => 2.0,
-            _ => 3.0,
-        };
-        let knot = v0 + seg_f * seg_v;
-        v_knots.push(knot);
-        v_knots.push(knot);
-    }
-    v_knots.extend_from_slice(&[v1, v1, v1]);
-
-    let axis_vec = *axis.as_raw();
-    let cols = 2 * segments + 1;
-    let mut rows = Vec::with_capacity(curve.control_points().len());
-    for (idx, pole) in curve.control_points().iter().enumerate() {
-        let p = pole.get();
-        let base_w = curve.weights().map_or(1.0, |weights| weights[idx].get());
-        let rel = p.vector_from(origin);
-        let axial = axis_vec.scale(rel.dot(axis_vec));
-        let radial = rel - axial;
-        let perp = axis_vec.cross(radial);
-        let mut row = Vec::with_capacity(cols);
-        for col in 0..cols {
-            let half_steps = cadmpeg_core::convert::f64_from_index(col)?;
-            let theta = a0 + half_steps * half;
-            let (s, c) = theta.sin_cos();
-            let rotated = radial.scale(c) + perp.scale(s);
-            let is_mid = col % 2 == 1;
-            let disp = if is_mid {
-                axial + rotated.scale(inv_cos)
-            } else {
-                axial + rotated
-            };
-            let pt = Point3::new(origin.x + disp.x, origin.y + disp.y, origin.z + disp.z);
-            let w_val = if is_mid { base_w * cos_half } else { base_w };
-            let weight = cadmpeg_ir::scalar::NonZeroReal::new(w_val)?;
-            row.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 { point: pt, weight });
-        }
-        rows.push(row);
-    }
-    let surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(curve.degree(), curve.knots().clone(), false),
-        NurbsSurfaceAxis::new(2, v_knots, false),
-        NurbsPoleGrid::Rational { rows },
-        false,
-    )
-    .ok()?;
-    Some((
-        surface,
-        RevolutionChart {
-            v0,
-            v1,
-            span,
-            segments,
-        },
-    ))
 }
 
 /// Decode a class-`0x21` 2D B-spline pcurve (`A_21` or `B_21`), supporting both

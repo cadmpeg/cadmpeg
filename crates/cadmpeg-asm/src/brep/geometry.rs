@@ -3,23 +3,22 @@
 //! curve orientation, and recognize procedural carriers as analytic geometry.
 
 use super::records::TolerantCoedgeExtension;
+use crate::analytic::{self, direction, frame};
 use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
-use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve,
-    PlaneSurface, SphereSurface, TorusSurface,
+    CircleCurve, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve, TorusSurface,
 };
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -131,18 +130,6 @@ pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
     norm3(*direction) * explicit
 }
 
-/// The unit direction of a stored vector, absent when the vector is not
-/// finite or its length is within `f64::EPSILON` of zero.
-fn direction(v: [f64; 3]) -> Option<UnitVector3> {
-    UnitVector3::normalized(Vector3::from(v))
-}
-
-/// The frame of two stored directions, absent when either direction is
-/// degenerate or the two are not perpendicular.
-fn frame(axis: [f64; 3], reference: [f64; 3]) -> Option<OrthonormalFrame3> {
-    OrthonormalFrame3::from_units(direction(axis)?, direction(reference)?)
-}
-
 /// Whether a record name heads an analytic surface carrier.
 #[cfg(test)]
 pub(super) fn is_analytic_surface(head: &str) -> bool {
@@ -155,10 +142,7 @@ pub(super) fn is_analytic_curve(head: &str) -> bool {
     matches!(head, "straight" | "ellipse" | "degenerate_curve")
 }
 
-/// Decode an analytic surface carrier. Signed sphere radii and torus minor
-/// radii remain in the IR because they are part of the ASM carrier semantics.
-/// A negative torus major radius decodes as its magnitude, the same tube
-/// circle; its pcurves change chart through `SupportChart::torus`.
+/// Decode an analytic surface carrier.
 ///
 /// The second value states that the native normal opposes the normal `Su × Sv`
 /// of the decoded carrier, so the face sense folds that reversal in. `Su × Sv`
@@ -166,93 +150,33 @@ pub(super) fn is_analytic_curve(head: &str) -> bool {
 /// and a negative minor radius points the native normal toward that center.
 /// `Su × Sv` of a negative-radius sphere already points toward its center.
 pub fn decode_surface(rec: &Record) -> Option<(SolvedSurfaceGeometry, bool)> {
-    decode_surface_carrier(rec, &collect_carrier(rec))
-}
-
-fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeometry, bool)> {
-    let origin = c.first_position()?;
-    let vectors = c.vectors();
-    let doubles = c.doubles();
+    let carrier = collect_carrier(rec);
+    let origin = carrier.first_position()?;
+    let vectors = carrier.vectors();
+    let doubles = carrier.doubles();
+    let &[first, second] = vectors else {
+        return None;
+    };
     match rec.head() {
-        "plane" => Some((
-            SolvedSurfaceGeometry::Plane(PlaneSurface::new(
-                FinitePoint3::new(millimetres(origin))?,
-                frame(*vectors.first()?, *vectors.get(1)?)?,
-            )),
-            false,
-        )),
+        "plane" => Some((analytic::plane(origin, first, second)?, false)),
         "cone" => {
             let ratio = *doubles.first().unwrap_or(&1.0);
-            let axis = direction(*vectors.first()?)?;
-            let major = *vectors.get(1)?;
-            // Doubles are (ratio, sine, cosine, u_scale). `ratio` is the
-            // minor/major radius ratio. `sine` selects cylinder vs cone. The
-            // base radius is the major-axis vector's
-            // magnitude; the trailing `u_scale` double is the u-parameter
-            // scale, which usually coincides with the radius but diverges on
-            // offset-derived surfaces. The signed slope `sine / cosine` is the
-            // radius change per unit axis distance, and a negative `cosine`
-            // points the surface normal toward the axis.
             let sine = *doubles.get(1).unwrap_or(&0.0);
             let cosine = *doubles.get(2).unwrap_or(&1.0);
-            let radius = norm3(major) * LEN_TO_MM;
-            (radius > f64::EPSILON).then_some(())?;
-            let ref_direction = direction(major)?;
-            if cone_is_circular_cylinder(sine, ratio) {
-                Some((
-                    SolvedSurfaceGeometry::Cylinder(CylinderSurface::new(
-                        FinitePoint3::new(millimetres(origin))?,
-                        OrthonormalFrame3::from_units(axis, ref_direction)?,
-                        PositiveLength::new(radius)?,
-                    )),
-                    cosine < 0.0,
-                ))
-            } else {
-                // The IR cone's radius grows along `+axis`; a negative native
-                // slope shrinks it, so the axis flips to compensate. The
-                // outward normal is invariant under the flip; the inward
-                // normal of a negative `cosine` folds into the face sense.
-                let axis = if cone_axis_reversed(sine, cosine, ratio) {
-                    axis.reversed()
-                } else {
-                    axis
-                };
-                Some((
-                    SolvedSurfaceGeometry::Cone(ConeSurface::new(
-                        FinitePoint3::new(millimetres(origin))?,
-                        OrthonormalFrame3::from_units(axis, ref_direction)?,
-                        NonNegativeLength::new(radius)?,
-                        PositiveReal::new(ratio)?,
-                        Angle::new(sine.abs().atan2(cosine.abs()))?,
-                    )),
-                    cosine < 0.0,
-                ))
-            }
-        }
-        "sphere" => {
-            let signed = *doubles.first()?;
             Some((
-                SolvedSurfaceGeometry::Sphere(SphereSurface::new(
-                    FinitePoint3::new(millimetres(origin))?,
-                    frame(*vectors.get(1)?, *vectors.first()?)?,
-                    NonZeroLength::new(signed * LEN_TO_MM)?,
-                )),
-                false,
+                analytic::cone(origin, first, second, ratio, [sine, cosine])?,
+                cosine < 0.0,
             ))
         }
+        "sphere" => Some((
+            analytic::sphere(origin, second, first, *doubles.first()?)?,
+            false,
+        )),
         "torus" => {
-            let axis = *vectors.first()?;
-            let ref_direction = *vectors.get(1)?;
-            let major = *doubles.first()?;
-            let minor = *doubles.get(1)?;
+            let [major_radius, minor_radius] = [*doubles.first()?, *doubles.get(1)?];
             Some((
-                SolvedSurfaceGeometry::Torus(TorusSurface::new(
-                    FinitePoint3::new(millimetres(origin))?,
-                    frame(axis, ref_direction)?,
-                    PositiveLength::new(major.abs() * LEN_TO_MM)?,
-                    NonZeroLength::new(minor * LEN_TO_MM)?,
-                )),
-                minor < 0.0,
+                analytic::torus(origin, first, second, major_radius, minor_radius)?,
+                minor_radius < 0.0,
             ))
         }
         _ => None,

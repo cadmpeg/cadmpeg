@@ -166,7 +166,14 @@ fn revolution_boundary_pcurve(
             } else {
                 std::f64::consts::TAU
             };
-            return circular_pcurve(center, radius, start, start + direction, record, refusal);
+            return Ok(circular_pcurve(
+                center,
+                radius,
+                start,
+                start + direction,
+                record,
+                refusal,
+            ));
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
             let origin = cylinder_surface.origin().get();
