@@ -16,7 +16,7 @@ use cadmpeg_ir::codec_id;
 use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::design::parameter::{DeviationPair, Deviations, Tolerance};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId, VertexId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
@@ -1020,6 +1020,28 @@ impl AnnotationProjection {
                 )),
             );
         }
+        let exchanged_deviations = self
+            .annotations
+            .iter()
+            .filter(|annotation| {
+                matches!(
+                    &annotation.definition,
+                    PmiDefinition::Dimension(PmiDimension {
+                        tolerance: Some(Tolerance::Deviations(_)),
+                        ..
+                    })
+                ) && annotation
+                    .native_options
+                    .contains_key("sldprt:lower_deviation")
+            })
+            .count();
+        if exchanged_deviations > 0 {
+            losses.push(
+                crate::loss::SldprtLossCode::PmiSwiftReversedDeviationsAssumed.note(format!(
+                    "{exchanged_deviations} SWIFT dimension(s) store a lower deviation above the upper deviation; they were exchanged."
+                )),
+            );
+        }
         if self.unresolved_position_targets > 0 {
             losses.push(
                 crate::loss::SldprtLossCode::PmiSwiftPositionTargetUnresolved.note(format!(
@@ -1771,20 +1793,18 @@ fn project_dimension(
         None
     };
     let nominal = explicit_nominal.or(implicit_nominal);
-    let deviations = match (
-        deviation(entity, nominal, "LowerLimit", "MinusTolerance"),
-        deviation(entity, nominal, "UpperLimit", "PlusTolerance"),
-    ) {
-        (Some(lower), Some(upper)) => Some(Deviations { lower, upper }),
-        _ => None,
+    let stored_deviations = deviation(entity, nominal, "LowerLimit", "MinusTolerance")
+        .zip(deviation(entity, nominal, "UpperLimit", "PlusTolerance"));
+    let (tolerance, kept_deviations) = match stored_deviations
+        .map(|(lower, upper)| DeviationPair::new(lower, upper))
+    {
+        Some(DeviationPair::Ordered(deviations)) => (Some(Tolerance::Deviations(deviations)), None),
+        Some(DeviationPair::Reversed(deviations)) => {
+            (Some(Tolerance::Deviations(deviations)), stored_deviations)
+        }
+        Some(DeviationPair::Equal(_)) => (None, stored_deviations),
+        None => (None, None),
     };
-    let equal_deviations = deviations
-        .as_ref()
-        .filter(|deviations| deviations.lower.get() == deviations.upper.get())
-        .cloned();
-    let tolerance = deviations
-        .filter(|_| equal_deviations.is_none())
-        .map(Tolerance::Deviations);
     let Some(id) = pmi_id(&reference.id) else {
         return Ok(None);
     };
@@ -1821,7 +1841,7 @@ fn project_dimension(
         PmiDefinition::Dimension(dimension),
     );
     annotation.name = object_name(entity);
-    if let Some(Deviations { lower, upper }) = equal_deviations {
+    if let Some((lower, upper)) = kept_deviations {
         for (key, value) in [
             (cadmpeg_ir::codec_name!("sldprt:lower_deviation"), lower),
             (cadmpeg_ir::codec_name!("sldprt:upper_deviation"), upper),
@@ -3199,7 +3219,7 @@ fn deviation(
             .and_then(FiniteReal::new)
             .filter(|limit| limit.get() != 0.0),
     ) {
-        return FiniteReal::new(limit.get() - nominal.get());
+        return Deviations::of_limit(nominal, limit);
     }
     tolerance
 }

@@ -13,7 +13,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, Tolerance};
+use cadmpeg_ir::design::parameter::{DeviationPair, FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
@@ -575,13 +575,10 @@ pub(super) fn decode(
                 .transpose()?
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
-                let (lower, upper) = if lower.value.get() > upper.value.get() {
-                    (upper, lower)
-                } else {
-                    (lower, upper)
-                };
-                let definition = &mut ir.model.pmi[index.get()].definition;
-                if let Some(why) = deviation_quantity_mismatch(definition, &lower, &upper) {
+                let annotation = &mut ir.model.pmi[index.get()];
+                if let Some(why) =
+                    deviation_quantity_mismatch(&annotation.definition, &lower, &upper)
+                {
                     exchange.lost().give_up_for(
                         id,
                         Cause::Unreadable,
@@ -589,13 +586,7 @@ pub(super) fn decode(
                             "PLUS_MINUS_TOLERANCE #{id}: {why}; the dimension has no tolerance from it"
                         )),
                     );
-                } else if set_dimension_tolerance(
-                    definition,
-                    Tolerance::Deviations(Deviations {
-                        lower: lower.value,
-                        upper: upper.value,
-                    }),
-                ) {
+                } else if state_deviations(annotation, lower, upper) {
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -920,7 +911,7 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
         ) => Tolerance::Fit {
             fit,
             mate,
-            deviations: unchecked_deviations(stored),
+            deviations: Some(FitDeviations::Unchecked(stored)),
         },
         (previous, _) => {
             dimension.tolerance = previous;
@@ -929,6 +920,46 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
     };
     dimension.tolerance = Some(merged);
     true
+}
+
+/// State the deviations of a `PLUS_MINUS_TOLERANCE` on its dimension; `false`
+/// where the dimension already holds a tolerance they cannot join. Two equal
+/// deviations are no tolerance and stay native.
+fn state_deviations(annotation: &mut PmiAnnotation, lower: PmiValue, upper: PmiValue) -> bool {
+    match DeviationPair::new(lower.value, upper.value) {
+        DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations) => {
+            set_dimension_tolerance(
+                &mut annotation.definition,
+                Tolerance::Deviations(deviations),
+            )
+        }
+        DeviationPair::Equal(_) => {
+            let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
+            let PmiDefinition::Dimension(PmiDimension {
+                tolerance:
+                    None
+                    | Some(Tolerance::Fit {
+                        deviations: None, ..
+                    }),
+                ..
+            }) = &annotation.definition
+            else {
+                return false;
+            };
+            if annotation.native_options.contains_key(&lower_name) {
+                return false;
+            }
+            for (name, value) in [
+                (lower_name, lower),
+                (cadmpeg_ir::codec_name!("step:upper_deviation"), upper),
+            ] {
+                annotation
+                    .native_options
+                    .insert(name, NativeOption::measured(value));
+            }
+            true
+        }
+    }
 }
 
 /// Why the deviations `lower` and `upper` cannot tolerance the dimension
@@ -948,13 +979,6 @@ fn deviation_quantity_mismatch(
         .quantity()
         .is_some_and(|quantity| quantity != lower.quantity)
         .then_some("dimension tolerance quantity disagrees with its kind or nominal")
-}
-
-/// The deviations stored beside a designation: STEP names no table the
-/// decoder holds, so they are unchecked, and 0 and 0 state none.
-fn unchecked_deviations(deviations: Deviations) -> Option<FitDeviations> {
-    (deviations.lower.get() != 0.0 || deviations.upper.get() != 0.0)
-        .then_some(FitDeviations::Unchecked(deviations))
 }
 
 /// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
@@ -1015,22 +1039,12 @@ struct AdmittedDimension {
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
-/// The deviation of `limit` from `nominal`: the shortest decimal that gives
-/// `limit`, or their difference.
-fn deviation(nominal: f64, limit: f64) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    let difference = limit - nominal;
-    let shortest = (0..17)
-        .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
-        .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
-    cadmpeg_ir::scalar::FiniteReal::new(shortest.unwrap_or(difference))
-}
-
 /// Admit a dimension of `kind` with its nominal, its limits, and its
 /// dimensional notes, refusing quantities that disagree with the kind.
 ///
 /// Limits about a nominal are its deviations, displayed as limits
-/// (`step:tolerance_display`); limits with no nominal state no deviations and
-/// stay native. [`state_theoretical`] states the `theoretical` note.
+/// (`step:tolerance_display`); limits with no nominal, and equal limits, state
+/// no deviations and stay native. [`state_theoretical`] states the `theoretical` note.
 fn admit_dimension(
     kind: &PmiDimensionKind,
     nominal: Option<PmiValue>,
@@ -1054,12 +1068,10 @@ fn admit_dimension(
         if lower.value.get() > upper.value.get() {
             return Err("dimension lower limit exceeds its upper limit".into());
         }
-        if let Some(deviations) = nominal.and_then(|nominal| {
-            Some(Deviations {
-                lower: deviation(nominal.value.get(), lower.value.get())?,
-                upper: deviation(nominal.value.get(), upper.value.get())?,
-            })
-        }) {
+        let pair = nominal
+            .and_then(|nominal| DeviationPair::of_limits(nominal.value, lower.value, upper.value));
+        if let Some(DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations)) = pair
+        {
             tolerance = Some(Tolerance::Deviations(deviations));
             source_settings.insert(
                 cadmpeg_ir::codec_name!("step:tolerance_display"),

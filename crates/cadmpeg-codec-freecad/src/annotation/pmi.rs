@@ -17,8 +17,8 @@ use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, ScaleFrom};
+use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId};
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
@@ -256,26 +256,18 @@ impl<'a> Frames<'a> {
         }
     }
 
-    /// The scale in force: the record's own, or that of the group that lists
-    /// it, or the page's where the record takes it from there.
+    /// The scale in force for the view `id`.
     fn scale(&self, id: &DrawingId) -> Option<PositiveReal> {
-        let (own, from) = match &self.drawings.get(id)?.definition {
-            DrawingDefinition::View(view) => {
-                let group = self.listed.get(id).and_then(|(lister, _)| {
-                    let lister = self.drawings.get(lister)?;
-                    matches!(lister.definition, DrawingDefinition::ProjectionGroup(_))
-                        .then_some(&lister.id)
-                });
-                let of_group = || self.scale(group?);
-                (view.scale.or_else(of_group), view.scale_from)
-            }
-            DrawingDefinition::ProjectionGroup(group) => (group.scale, group.scale_from),
-            _ => return None,
+        let DrawingDefinition::View(view) = &self.drawings.get(id)?.definition else {
+            return None;
         };
-        own.or_else(|| {
-            from.filter(|from| *from == ScaleFrom::Sheet)?;
-            self.sheet_scales.get(id).copied().flatten()
-        })
+        let group = self.listed.get(id).and_then(|(lister, _)| {
+            match &self.drawings.get(lister)?.definition {
+                DrawingDefinition::ProjectionGroup(group) => Some(group),
+                _ => None,
+            }
+        });
+        view.scale_in_force(group, self.sheet_scales.get(id).copied().flatten())
     }
 
     /// Whether the record that lists `id` does not turn it.
@@ -1011,9 +1003,12 @@ impl Reader<'_, '_> {
         let shown = over.is_some() || under.is_some();
         if basic {
             dimension.tolerance = Some(Tolerance::Basic);
-        } else if !texts && quantity.is_some() && limits.0 > limits.1 {
-            if let Some((lower, upper)) = FiniteReal::new(limits.1).zip(FiniteReal::new(limits.0)) {
-                dimension.tolerance = Some(Tolerance::Deviations(Deviations { lower, upper }));
+        } else if !texts && quantity.is_some() {
+            let pair = FiniteReal::new(limits.1).zip(FiniteReal::new(limits.0));
+            if let Some(DeviationPair::Ordered(deviations)) =
+                pair.map(|(lower, upper)| DeviationPair::new(lower, upper))
+            {
+                dimension.tolerance = Some(Tolerance::Deviations(deviations));
             }
         }
         let stated = matches!(dimension.tolerance, Some(Tolerance::Deviations(_)));

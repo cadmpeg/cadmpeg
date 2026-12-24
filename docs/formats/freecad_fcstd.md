@@ -2300,8 +2300,9 @@ FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
-A primitive with `MapMode` can use `Support` in place of `AttachmentSupport`, with the same
-carrier grammar. Simultaneous support names retain the primitive natively in the feature arena and
+FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can use that name in
+place of `AttachmentSupport`, with the same carrier grammar. An object that has both keeps
+`AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
 emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,

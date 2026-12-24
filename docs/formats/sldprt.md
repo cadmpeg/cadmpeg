@@ -1721,7 +1721,11 @@ value. `ToleranceLowerTier` is the lower segment of a composite surface-profile
 tolerance. A zero `LowerLimit` or `UpperLimit` is an omitted limit sentinel and
 does not replace a zero `MinusTolerance` or `PlusTolerance`. A nonzero limit
 supplies the corresponding deviation relative to the recovered nominal when
-the tolerance field is zero.
+the tolerance field is zero. CADIR decision: that deviation is the shortest
+decimal that gives the limit when it is added to the nominal. Two equal
+deviations state no tolerance and stay native. A lower deviation above the upper
+deviation is read as the upper one, and the stored pair stays native
+(`pmi.swift-reversed-deviations-assumed`).
 
 SWIFT rendered strings use bytes `ff fe ff`, a u8 UTF-16 code-unit count, and
 that many UTF-16LE code units. In a rendered dimension string,

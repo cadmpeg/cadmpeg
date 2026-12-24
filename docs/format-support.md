@@ -836,7 +836,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.body-kind-restated` | Solid downgraded to sheet after losing a face, or mesh body kind changed between solid and sheet. |
 | `xt:writer.body-omitted` | Body with no remaining faces or no regions/meshes omitted. |
 | `xt:writer.open-mesh-assumed` | Open or non-manifold mesh written as a loopless `MESH` face. |
-| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels) omitted. |
+| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels, colors) omitted. |
 | `xt:writer.tessellation-omitted` | Tessellation with no `MESH` representation (such as a B-rep tessellation) omitted. |
 | `xt:writer.names-omitted` | Occurrence, definition, body, and face names omitted. |
 | `xt:writer.prototype-reference-omitted` | External or unresolved prototype written as an `INSTANCE` of a shared empty `ASSEMBLY`. |
