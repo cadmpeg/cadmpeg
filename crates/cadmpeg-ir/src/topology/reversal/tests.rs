@@ -29,14 +29,10 @@ fn pole(name: &str, after: &str, pcurves: Vec<PcurveUse>) -> AnchoredVertexUse {
     }
 }
 
-fn nothing(_: &PcurveUse) -> Result<Option<DirectedParameterRange>, ()> {
-    Ok(None)
-}
-
 #[test]
 fn the_uses_of_a_coedge_change_their_order_and_their_direction() {
     let mut uses = vec![use_of("a", Some([0.0, 1.0])), use_of("b", Some([1.0, 2.0]))];
-    reverse_uses(&mut uses, nothing).expect("each use states an interval");
+    reverse_uses(&mut uses, |_| Ok::<_, ()>(None)).expect("each use states an interval");
     assert_eq!(
         uses,
         [use_of("b", Some([2.0, 1.0])), use_of("a", Some([1.0, 0.0]))]
@@ -50,7 +46,7 @@ fn an_unstated_interval_comes_from_the_caller() {
     reverse_uses(&mut given, |_| Ok::<_, ()>(Some(range([3.0, 4.0])))).expect("an interval");
     assert_eq!(given[0], use_of("b", Some([4.0, 3.0])));
     let mut none = uses.clone();
-    reverse_uses(&mut none, nothing).expect("no interval");
+    reverse_uses(&mut none, |_| Ok::<_, ()>(None)).expect("no interval");
     assert_eq!(none[0], use_of("b", None));
     let mut refused = uses.clone();
     assert_eq!(reverse_uses(&mut refused, |_| Err("none")), Err("none"));
@@ -70,7 +66,9 @@ fn a_pole_stays_between_its_two_coedges() {
     )
     .expect("a ring");
     let mut boundary = LoopBoundary::Ring(ring.clone());
-    boundary.reverse(nothing).expect("the ring turns");
+    boundary
+        .reverse(|_| Ok::<_, ()>(None))
+        .expect("the ring turns");
     let turned = LoopRing::new(
         vec![coedge("c"), coedge("b"), coedge("a")],
         vec![
@@ -82,6 +80,8 @@ fn a_pole_stays_between_its_two_coedges() {
     )
     .expect("a ring");
     assert_eq!(boundary, LoopBoundary::Ring(turned));
-    boundary.reverse(nothing).expect("the ring turns back");
+    boundary
+        .reverse(|_| Ok::<_, ()>(None))
+        .expect("the ring turns back");
     assert_eq!(boundary, LoopBoundary::Ring(ring));
 }

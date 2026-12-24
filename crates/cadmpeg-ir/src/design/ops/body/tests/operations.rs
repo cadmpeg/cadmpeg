@@ -12,10 +12,10 @@ use crate::design::dimension::Dimension;
 use crate::design::names::NameKind;
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, ExternalDocument, Extract, Flex, FlexKind, Graft,
-    Heal, Kept, MoveFaces, NewComponent, PieceForm, ReplaceFaces, Retention, ScaleFactors, Split,
-    SplitMethod, SplitMode, SplitTool, Template, TemplateInput, TemplateInstance,
-    TemplateParameter, ToolExtension, TransformBodies, TransformMode, TransformStep,
-    Transformation,
+    Heal, Kept, MoveFaces, NewComponent, PieceForm, ReplaceFaces, Retention, ReverseBodies,
+    ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, Template, TemplateInput,
+    TemplateInstance, TemplateParameter, ToolExtension, TransformBodies, TransformMode,
+    TransformStep, Transformation,
 };
 use crate::design::ops::shared::tests::fixtures::{
     angle, bound as parameter, id, length, lit as literal, text, unread,
@@ -285,6 +285,21 @@ fn delete_bodies() -> Vec<DeleteBodies> {
         DeleteBodies {
             bodies: unread(),
             retain: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        },
+    ]
+}
+
+fn reverse_bodies() -> Vec<ReverseBodies> {
+    vec![
+        ReverseBodies {
+            bodies: faces(44),
+            native_options: options(),
+            source_settings: settings(),
+        },
+        ReverseBodies {
+            bodies: unread(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
@@ -595,6 +610,7 @@ fn every_template_and_body_operation_type_round_trips() {
     report.check("Kept<Vec<Option<Dimension<bool>>>>", list_kept());
     report.check("PieceForm", piece_forms());
     report.check("DeleteBodies", delete_bodies());
+    report.check("ReverseBodies", reverse_bodies());
     report.check(
         "Retention",
         vec![Retention::DeleteSelected, Retention::KeepSelected],
@@ -630,6 +646,7 @@ fn every_template_and_body_operation_is_a_feature_operation_arm() {
         arm_failures(Family::Combine, combines(), Op::Combine),
         arm_failures(Family::Split, splits(), Op::Split),
         arm_failures(Family::DeleteBodies, delete_bodies(), Op::DeleteBodies),
+        arm_failures(Family::ReverseBodies, reverse_bodies(), Op::ReverseBodies),
         arm_failures(Family::Extract, extracts(), Op::Extract),
         arm_failures(
             Family::TransformBodies,

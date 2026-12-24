@@ -48,7 +48,7 @@ Tests:
 
 Build and run:
 
-- The workspace is large. Type-check with `cargo check -q -p <crate>` (add `--tests` when a test changed); run `--workspace --all-targets` only for a final gate. `cargo test-workspace` builds every crate and test binary, also with a test filter; run it only as a final gate. Put several test filters after the separator: `cargo test -- name_a name_b`.
+- The workspace is large. Type-check with `cargo check -q -p <crate> --tests`; without `--tests`, Cargo builds the dependencies again with other features. Run `--workspace --all-targets` only for a final gate. `python3 scripts/check-build-reuse.py` fails when a per-crate build would not reuse a workspace build, and prints the manifest entry to add. `cargo test-workspace` builds every crate and test binary, also with a test filter; run it only as a final gate. Put several test filters after the separator: `cargo test -- name_a name_b`.
 - Use `-q`. A quiet run that exits 0 is complete.
 - The CLI package is `cadmpeg`. It has no library target: select its tests with `--all-targets`, not `--lib`. Build one codec with `cargo build -p cadmpeg --no-default-features --features <id>`. Codec registration and dialect registries live in `cadmpeg-registry`, not the CLI.
 - Rebuild the binary before a batch run. An unchanged report after a code change means a stale binary.
