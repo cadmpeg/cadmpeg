@@ -34,6 +34,8 @@ impl BodyMapForm {
 pub(crate) struct ExtraRecord {
     pub(crate) type_guid: &'static str,
     pub(crate) version: u32,
+    /// The module of the record type.
+    pub(crate) module: &'static str,
     pub(crate) entity: u32,
     /// The bytes after the indexed header.
     pub(crate) payload: Vec<u8>,
@@ -247,7 +249,7 @@ fn component_design(
             record.type_guid,
             "",
             record.version,
-            "Component",
+            record.module,
             entities.as_slice(),
         ));
     }

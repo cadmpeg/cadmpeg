@@ -183,6 +183,7 @@ pub(crate) fn f3d_with_occurrence_appearances(
         .map(|(entity, record)| ExtraRecord {
             type_guid: TYPE_GUID,
             version: record.version,
+            module: "Component",
             entity,
             payload: record.payload(),
         })

@@ -882,6 +882,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         selector_offset: 61,
         token: "3".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 62,
         design_reference: 303,
         design_reference_offset: 63,
@@ -891,10 +892,21 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     });
-    assert_eq!(
-        through_all(&references, with(vec![named]), &[29], Vec::new(), body()),
-        unexplained
-    );
+    // A name with a nonzero discriminator that joins no face counts as none.
+    let mut discriminated = named.clone();
+    discriminated.recipe_references[0].discriminator = 0x0400_0200;
+    let mut joined = discriminated.clone();
+    joined.recipe_references[0].candidate_faces = face_ids(&[3]);
+    for (operand, expected) in [
+        (named, &unexplained),
+        (discriminated, &through),
+        (joined, &unexplained),
+    ] {
+        assert_eq!(
+            &through_all(&references, with(vec![operand]), &[29], Vec::new(), body()),
+            expected
+        );
+    }
     assert_eq!(
         through_all(
             &references,
