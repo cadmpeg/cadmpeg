@@ -2295,26 +2295,40 @@ impl<'a> Read<'a> {
     }
 
     /// The regions of several sketches that the sketch-profile operands of an
-    /// extrusion select, in stored order. `None` when a profile group lists
-    /// another member.
+    /// extrusion select, and a pick of each other member of its profile
+    /// groups, in member order. A region that two operands select is one pick.
     fn separate_profiles(&self, scope: &'a DesignParameterScope) -> Option<OrderedSelection> {
         let profiles = scope
             .extrude_native_profiles()
             .filter(|profiles| separate_sketch_profiles(profiles))?;
-        let mut members = self
+        let listed = self
             .groups(scope)
             .iter()
             .filter(|group| group.role() == DesignOperandRole::PROFILE)
-            .flat_map(|group| group.members());
-        let operands = |record: u32| profiles.iter().any(|held| held.record_index == record);
-        if !members.all(|member| operands(member.value)) {
-            return None;
-        }
-        let picks = profiles
+            .flat_map(|group| group.members())
+            .map(|member| member.value)
+            .filter(|record| self.group_at(scope, *record).is_none())
+            .collect::<Vec<_>>();
+        let unlisted = profiles
             .iter()
-            .map(|profile| self.sketch_profile_picks(scope, profile))
-            .collect::<Option<Vec<_>>>()?;
-        selections::selection(picks.into_iter().flatten().collect()).ok()
+            .map(|profile| profile.record_index)
+            .filter(|record| !listed.contains(record));
+        let mut picks = Vec::<Picked>::new();
+        for record in listed.iter().copied().chain(unlisted) {
+            let selected = profiles
+                .iter()
+                .find(|profile| profile.record_index == record)
+                .and_then(|profile| self.sketch_profile_picks(scope, profile))
+                .unwrap_or_else(|| vec![self.pick(scope, record)]);
+            for pick in selected {
+                let repeated = matches!(pick.target, PickTarget::SketchRegion { .. })
+                    && picks.iter().any(|held| held.target == pick.target);
+                if !repeated {
+                    picks.push(pick);
+                }
+            }
+        }
+        selections::selection(picks).ok()
     }
 
     /// The group of the edges that a sheet sweeps in place of a profile.

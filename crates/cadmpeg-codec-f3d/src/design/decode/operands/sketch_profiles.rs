@@ -65,15 +65,15 @@ pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]
 }
 
 /// Several Sketch-profile operands of one Extrude select regions of more than
-/// one Sketch when they name different Sketches and each carries a region
-/// selection.
+/// one Sketch when they name different registered Sketches and each carries a
+/// region selection.
 pub(crate) fn separate_sketch_profiles(profiles: &[DesignSketchProfileOperand]) -> bool {
     let Some(first) = profiles.first() else {
         return false;
     };
     profiles
         .iter()
-        .all(|profile| profile.planar_region_selection().is_some())
+        .all(|profile| !profile.sketch_absent && profile.planar_region_selection().is_some())
         && profiles
             .iter()
             .any(|profile| profile.entity_id != first.entity_id)
