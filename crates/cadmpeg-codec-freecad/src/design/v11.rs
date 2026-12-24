@@ -9,11 +9,13 @@
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
 //! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
 //! that `Group`, or a `ComponentPattern` where the numbers of the array give
-//! its copies (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
-//! whose cells are its parameters (§5.12). A document with no design object,
-//! no link, and no parameter has no scope (§5.1).
+//! its copies (§6.7). A sheet-metal wall that stores its unfolded shape is two
+//! members of its Body, the wall and a derived unfold (`unfolds`). Each
+//! `Spreadsheet::Sheet` is a `Spreadsheet` feature whose cells are its
+//! parameters (§5.12). A document with no design object, no link, and no
+//! parameter has no scope (§5.1).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use cadmpeg_core::decode::{DecodeContext, Product};
 use cadmpeg_core::CodecError;
@@ -65,6 +67,7 @@ pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
 mod text_outlines;
+pub(crate) mod unfolds;
 
 /// The link records of a document, its joint records, and the decoded
 /// topology the joints' element names select.
@@ -248,7 +251,7 @@ pub(crate) fn project(
         ir,
         &assembly.nodes.patterns,
         &mut features,
-        &operations::index(&parameters),
+        &operations::index(&parameters, &document.read.parameters),
         losses,
     );
     let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
@@ -372,7 +375,7 @@ pub(crate) fn project(
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
     let operation_context = operations::Context {
-        parameters: &operations::index(&parameters),
+        parameters: &operations::index(&parameters, &document.read.parameters),
         sketches: sketches
             .sketches
             .iter()
@@ -390,6 +393,7 @@ pub(crate) fn project(
         texts: &texts,
         geometry: &ir.geometry,
     };
+    let mut derived = BTreeMap::new();
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
             continue;
@@ -410,6 +414,9 @@ pub(crate) fn project(
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }
         }
+        if let Some(operation) = operations::unfold(read, &operation_context, losses) {
+            derived.insert(feature.id.clone(), unfolds::after(feature, operation)?);
+        }
     }
     native_values::project(
         &mut features,
@@ -420,6 +427,14 @@ pub(crate) fn project(
         &source,
         losses,
     );
+    unfolds::insert(
+        ctx,
+        derived,
+        &mut features,
+        &mut sketches,
+        &mut containers,
+        &mut current,
+    )?;
     ir.design.sketches = sketches.sketches;
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
@@ -815,6 +830,72 @@ fn multi_transform_stages<'a>(
         })
         .flat_map(PropertyRecord::links)
         .filter_map(|link| link.as_ref()?.object())
+        .collect()
+}
+
+/// A stage of a `MultiTransform`, as the owner of its parameters.
+struct Stage<'a> {
+    /// The feature that the parameters are listed under.
+    owner: FeatureId,
+    /// The object's name, which its parameters' names start with.
+    name: &'a str,
+}
+
+/// The stages of the document's `MultiTransform` objects, by the feature
+/// identity of the object. A stage is no feature, so the first of `features`
+/// that lists it, in document order, owns its parameters. A `MultiTransform`
+/// that is a stage itself passes its own stages on to the one that lists it.
+fn stage_owners<'a>(
+    objects: &'a [ObjectRecord],
+    properties: &[PropertyRecord],
+    features: &BTreeSet<&FeatureId>,
+) -> BTreeMap<FeatureId, Stage<'a>> {
+    let mut lists = BTreeMap::<&str, Vec<&str>>::new();
+    for property in properties {
+        if property.name == "Transformations" {
+            lists.entry(property.owner.as_str()).or_default().extend(
+                property
+                    .links()
+                    .iter()
+                    .filter_map(|link| link.as_ref()?.object()),
+            );
+        }
+    }
+    let mut listing = BTreeMap::<&str, Vec<&ObjectRecord>>::new();
+    for transform in objects
+        .iter()
+        .filter(|object| object.type_name.ends_with("MultiTransform"))
+    {
+        for stage in lists.get(transform.id().as_str()).into_iter().flatten() {
+            listing.entry(*stage).or_default().push(transform);
+        }
+    }
+    let owner = |stage: &ObjectRecord| {
+        let mut seen = BTreeSet::from([stage.id().as_str()]);
+        let mut pending = VecDeque::from([stage.id().as_str()]);
+        while let Some(id) = pending.pop_front() {
+            for transform in listing.get(id).into_iter().flatten() {
+                let feature = super::feature_id(transform).ok()?;
+                if features.contains(&feature) {
+                    return Some(feature);
+                }
+                if seen.insert(transform.id().as_str()) {
+                    pending.push_back(transform.id().as_str());
+                }
+            }
+        }
+        None
+    };
+    objects
+        .iter()
+        .filter(|object| listing.contains_key(object.id().as_str()))
+        .filter_map(|object| {
+            let stage = Stage {
+                owner: owner(object)?,
+                name: object.name(),
+            };
+            Some((super::feature_id(object).ok()?, stage))
+        })
         .collect()
 }
 

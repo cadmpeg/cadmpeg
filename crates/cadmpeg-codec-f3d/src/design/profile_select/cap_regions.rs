@@ -742,6 +742,17 @@ struct Sampled<'a> {
     nested: Vec<usize>,
 }
 
+/// The plane parallel to the sketch that holds the far caps of a transition.
+#[derive(Clone, Copy)]
+pub(super) enum CapPlane {
+    /// The plane at this height.
+    At(f64),
+    /// The plane of the inserted faces that lie farthest from the sketch and no
+    /// farther than `reach`. Where every face lies beyond `reach`, the heights
+    /// are not those of the travel, and the plane is that of the farthest.
+    Farthest { reach: Option<f64> },
+}
+
 /// The regions the cap of the step to the first of `state_ids` from the second
 /// proves, when `current` covers other regions or is unknown.
 /// `None` when the cap proves nothing, or proves `current`.
@@ -750,7 +761,7 @@ pub(super) fn cap_profile_selection(
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
-    end: Option<f64>,
+    plane: CapPlane,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     let entities = resolution.entities;
     let tolerance = resolution.linear_tolerance;
@@ -761,7 +772,7 @@ pub(super) fn cap_profile_selection(
     };
     let frame = PlaneFrame::of_sketch(sketch);
     let inserted = &step.transition.topology.faces.inserted;
-    let Some((far, caps)) = far_caps(&frame, &step.after, inserted, end, tolerance) else {
+    let Some((far, caps)) = far_caps(&frame, &step.after, inserted, plane, tolerance) else {
         return Ok(None);
     };
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
@@ -1966,15 +1977,14 @@ impl<'a> HistoricalTopologyIndex<'a> {
     }
 }
 
-/// The inserted planar faces parallel to the frame at the height `end`, or at
-/// the offset farthest from its plane when `end` is `None`, each with every
-/// loop resolved. `None` when an inserted
-/// face has no surface binding or several, or its surface several plane rows.
+/// The inserted planar faces parallel to the frame on `plane`, each with every
+/// loop resolved, and their height. `None` when an inserted face has no surface
+/// binding or several, or its surface several plane rows.
 fn far_caps(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
     inserted: &[i64],
-    end: Option<f64>,
+    plane: CapPlane,
     tolerance: f64,
 ) -> Option<(f64, Vec<Cap>)> {
     let index = HistoricalTopologyIndex::new(topology);
@@ -1989,12 +1999,19 @@ fn far_caps(
         let cap = face_cap_reading(frame, &index, *face, tolerance)?;
         caps.push((height, cap));
     }
-    let far = match end {
-        Some(end) => end,
-        None => caps
-            .iter()
-            .map(|(height, _)| *height)
-            .max_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)))?,
+    let far = match plane {
+        CapPlane::At(height) => height,
+        CapPlane::Farthest { reach } => {
+            let farthest = |reach: f64| {
+                caps.iter()
+                    .map(|(height, _)| *height)
+                    .filter(|height| height.abs() <= reach + tolerance)
+                    .max_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)))
+            };
+            reach
+                .and_then(farthest)
+                .or_else(|| farthest(f64::INFINITY))?
+        }
     };
     let caps: Vec<Cap> = caps
         .into_iter()

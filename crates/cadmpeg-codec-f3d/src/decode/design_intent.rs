@@ -1836,16 +1836,30 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &extrusions,
         )?,
     );
+    let member_records = crate::design::decode::operands::native_profiles::MemberRecords {
+        groups: &design.design_construction_operand_groups,
+        faces: &design.design_face_operands,
+        edges: &design.design_edge_operands,
+        bodies: &design.design_body_recipe_operands,
+        curves: &design.design_profile_curve_selections,
+        entities: &design.design_entity_selection_operands,
+        placements: &design.design_sketch_placements,
+    };
     crate::design::decode::operands::native_profiles::charge_native_profiles(
         &extrusions,
-        &crate::design::decode::operands::native_profiles::MemberRecords {
-            groups: &design.design_construction_operand_groups,
-            faces: &design.design_face_operands,
-            curves: &design.design_profile_curve_selections,
-            entities: &design.design_entity_selection_operands,
-            placements: &design.design_sketch_placements,
-        },
+        &member_records,
         &mut losses,
+    );
+    losses.extend(
+        crate::design::decode::operands::native_profiles::unstated_sweep_profile_losses(
+            &design.design_parameter_scopes,
+            &member_records,
+            &crate::design::decode::operands::native_profiles::SketchOperands {
+                scan,
+                headers: &design.design_record_headers,
+                entities: &prereqs.design_entity_headers,
+            },
+        )?,
     );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
@@ -2721,6 +2735,20 @@ fn extend_related_design_records(
             &design.design_profile_curve_selections,
         ),
     );
+    crate::design::decode::operands::extrude_roles::restore_extrude_start_groups(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        design
+            .design_entity_selection_operands
+            .iter()
+            .map(|operand| {
+                (
+                    operand.id.as_str(),
+                    operand.scope_record_index,
+                    operand.group_record_index,
+                )
+            }),
+    );
     crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
         &mut design.design_parameter_scopes,
@@ -2952,6 +2980,17 @@ fn extend_related_design_records(
     });
     let mut vertex_operands = vertex_setup_res?;
     let (mut face_operands, face_operand_losses) = face_setup_res?;
+    crate::design::decode::operands::extrude_roles::restore_extrude_start_groups(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        face_operands.iter().filter_map(|operand| {
+            Some((
+                operand.id.as_str(),
+                operand.scope_record_index,
+                operand.group_record_index()?,
+            ))
+        }),
+    );
     let swept = crate::history::binding_histories::bind_related_history_sweep(
         ctx,
         crate::history::binding_histories::RelatedHistoryInputs {

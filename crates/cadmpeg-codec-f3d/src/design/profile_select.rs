@@ -521,6 +521,11 @@ fn own_ring_profile(
     if own.is_some() && work.coincident_direction_assumed() {
         resolution.profile_work.note_coincident_direction_assumed();
     }
+    if own.is_some() && work.coincident_circle_piece_assumed() {
+        resolution
+            .profile_work
+            .note_coincident_circle_piece_assumed();
+    }
     Ok(own)
 }
 
@@ -810,6 +815,9 @@ fn bind_one_extrude_profile_selection_indexed(
     let travel = &*travel;
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let is_to_termination = travel.sides.limited();
+    let picks_text = scope
+        .extrude_profile()
+        .is_some_and(|operand| operand.text_record_index.is_some());
     let absent_curves = absent_curves.as_ref();
     let charged_from = losses.len();
     {
@@ -1227,17 +1235,20 @@ fn bind_one_extrude_profile_selection_indexed(
                     break 'feature_edit;
                 };
                 planar_source = Some(sketch);
-                if let Some((selected, note)) = text_picks::text_glyph_selection(
-                    feature_id.as_str(),
-                    sketch,
-                    &matching_groups,
-                    members,
-                    scoped_resolution,
-                )? {
-                    *profile = ProfileRef::Planar(selected);
-                    *inferred = true;
-                    losses.push(note);
-                    break 'feature_edit;
+                // A text operand names its text by record.
+                if !picks_text {
+                    if let Some((selected, note)) = text_picks::text_glyph_selection(
+                        feature_id.as_str(),
+                        sketch,
+                        &matching_groups,
+                        members,
+                        scoped_resolution,
+                    )? {
+                        *profile = ProfileRef::Planar(selected);
+                        *inferred = true;
+                        losses.push(note);
+                        break 'feature_edit;
+                    }
                 }
                 if let (Some(state_id), Some(prev_state_id)) = (
                     scope.history_state_id(),
@@ -1252,6 +1263,10 @@ fn bind_one_extrude_profile_selection_indexed(
                             prev_state_id,
                         );
                     }
+                }
+                // The regions of the Sketch curves are no part of a text.
+                if picks_text {
+                    break 'feature_edit;
                 }
                 if unresolved_profile_group {
                     let sketch_key = sketch_id.clone();
@@ -1449,6 +1464,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 history_state_id: scope.history_state_id(),
                                 previous_history_state_id: effective_previous_history_state_id,
                                 cut,
+                                reach: travel.reach(),
                             },
                         )?;
                         selections.push(selection);
@@ -1745,7 +1761,7 @@ fn bind_one_extrude_profile_selection_indexed(
             ) => !transition_refused,
             _ => false,
         };
-        if needs_cap {
+        if needs_cap && !picks_text {
             if let (Some(sketch), Some(state), Some(offsets)) = (
                 planar_source,
                 scope.history_state_id(),
@@ -1822,6 +1838,32 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
                     format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts (DR-4294).")
+                ));
+            }
+        }
+
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                false,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::AssumedWithLengthenedLines,
+            )? {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                let contradiction = if transition_refused {
+                    " The regions of its stored transition contradict its stored rings or cannot be compared with them."
+                } else {
+                    ""
+                };
+                losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
+                    format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
                 ));
             }
         }
@@ -2648,6 +2690,8 @@ pub(super) struct ExtrudeTransition {
     pub(super) history_state_id: Option<i64>,
     pub(super) previous_history_state_id: Option<i64>,
     pub(super) cut: bool,
+    /// The distance from the plane of the profile that no side passes.
+    pub(super) reach: Option<f64>,
 }
 
 pub(super) fn resolved_extrude_profile_selection(
@@ -2664,6 +2708,7 @@ pub(super) fn resolved_extrude_profile_selection(
         history_state_id,
         previous_history_state_id,
         cut,
+        reach,
     } = transition;
 
     let member_run = member_run(group, members);
@@ -2708,7 +2753,7 @@ pub(super) fn resolved_extrude_profile_selection(
             resolution,
             (state_id, previous_state_id),
             resolved_profiles.as_ref(),
-            None,
+            cap_regions::CapPlane::Farthest { reach },
         )? {
             resolution
                 .profile_work
@@ -7132,6 +7177,18 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     continue;
                 };
                 ProfileRef::Planar(selected)
+            } else if let Some(record) = profile.text_record_index {
+                let text = resolution.sketch_entities.iter().find(|entity| {
+                    entity.sketch == sketch
+                        && matches!(&entity.geometry, SketchGeometry::Text(text)
+                            if text.record_index == record)
+                });
+                ProfileRef::Planar(
+                    text.and_then(|text| {
+                        PlanarProfileRef::sketch_entities(sketch, vec![text.id().clone()]).ok()
+                    })
+                    .unwrap_or_else(|| native_revolve_profile(group, Some(&profile), resolution)),
+                )
             } else {
                 ProfileRef::Planar(PlanarProfileRef::Sketch(sketch))
             }
@@ -7249,7 +7306,11 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             ) {
                 Ok(resolved) => resolved,
                 Err(reason) => {
-                    losses.push(unresolved_spatial_section(&group.id, &id, &reason));
+                    losses.push(unresolved_spatial_section(
+                        &section_owner(scopes, stream, group),
+                        &id,
+                        &reason,
+                    ));
                     ProfileRef::spatial_sketch_selection(id, vec![group.id.clone()]).unwrap_or_else(
                         |_| ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone())),
                     )
@@ -7314,7 +7375,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     }
                     None => {
                         losses.push(unresolved_section(
-                            &group.id,
+                            &section_owner(scopes, stream, group),
                             &format!(
                                 "its curve selections bound no unique region of the curve arrangement of Sketch {sketch_id}"
                             ),
@@ -7337,7 +7398,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     planar_selection_regions(stream, profile, sketch, resolution, scoped)?;
                 let Some(selected) = selected else {
                     losses.push(unresolved_section(
-                        &group.id,
+                        &section_owner(scopes, stream, group),
                         &unresolved_region_reason(
                             stream,
                             profile,
@@ -7747,21 +7808,43 @@ fn loft_open_sketch_curve_entities(
         .flatten())
 }
 
+/// The feature whose Loft section `group` is, with the record of the group.
+fn section_owner(
+    scopes: &[DesignParameterScope],
+    stream: &str,
+    group: &DesignConstructionOperandGroup,
+) -> String {
+    let feature = scopes
+        .iter()
+        .find(|scope| {
+            scope.record_index == group.scope_record_index
+                && native_stream(&scope.id) == Some(stream)
+        })
+        .map(crate::record_ids::neutral_feature_id);
+    match feature {
+        Some(feature) => format!(
+            "Feature {feature} keeps the profile of its section group {}",
+            group.record_index
+        ),
+        None => format!("Loft section group {} keeps its profile", group.id),
+    }
+}
+
 fn unresolved_spatial_section(
-    group: &str,
+    owner: &str,
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     reason: &str,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "Loft section group {group} keeps its profile as a native pick within spatial Sketch {sketch}: {reason}."
+        "{owner} as a native pick within spatial Sketch {sketch}: {reason}."
     ))
 }
 
-/// The loss of a Loft section group `group` that stays a native pick within
-/// its Sketch for `reason`.
-fn unresolved_section(group: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
+/// The loss of a Loft section that stays a native pick within its Sketch for
+/// `reason`; `owner` is the [`section_owner`] of its group.
+fn unresolved_section(owner: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "Loft section group {group} keeps its profile as a native pick within its Sketch: {reason}."
+        "{owner} as a native pick within its Sketch: {reason}."
     ))
 }
 

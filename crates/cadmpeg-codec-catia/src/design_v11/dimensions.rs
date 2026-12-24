@@ -181,7 +181,7 @@ pub(super) fn read<'n>(
         let feature = feature_id(tree.graph_offset, entity_id)?;
         let scalars = found.iter().map(|item| &item.scalar);
         let name = named.record(graph, entity_id).and_then(|record| {
-            if position < members {
+            if position < members && !tree.owned.contains(&entity_id) {
                 record.display_name()
             } else {
                 record.alias()

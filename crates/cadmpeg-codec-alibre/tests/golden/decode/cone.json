@@ -506,7 +506,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "6.28318530717959[rad]"
+                "text": "360[deg]"
               }
             }
           },
@@ -528,12 +528,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "rad"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 6.28318530717959
@@ -2019,6 +2013,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -2244,7 +2239,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -2570,7 +2565,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a9370888db838aa94dbc8e36efdf2f71ebc89e49454b9b0e68423dfbfc299d5f",
+    "content_digest": "6bef0d9cbd28bb18aa6deb5eabc49d9e7f9f0ef8752106880b8e7819e530ad1e",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

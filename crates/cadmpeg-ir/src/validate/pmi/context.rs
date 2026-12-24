@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
+use crate::index::FastBuildHasher;
 use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
 use crate::references::InstanceTarget;
@@ -32,27 +33,29 @@ pub(super) enum Agreement<'a> {
     Several,
 }
 
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+
 /// Body, occurrence, and feature owners used to derive a context definition.
 pub(super) struct Context<'a> {
     ir: &'a CadIr,
-    body_definition: HashMap<&'a str, Option<&'a str>>,
-    face_body: HashMap<&'a str, Option<&'a str>>,
-    edge_body: HashMap<&'a str, Option<&'a str>>,
-    vertex_body: HashMap<&'a str, Option<&'a str>>,
-    point_vertices: HashMap<&'a str, Vec<&'a str>>,
-    curve_edges: HashMap<&'a str, Vec<&'a str>>,
-    occurrence_definition: HashMap<&'a str, Option<&'a str>>,
-    definitions: HashMap<&'a str, &'a ProductDefinition>,
-    feature_scopes: OnceCell<HashMap<&'a str, &'a str>>,
-    meshes: OnceCell<HashMap<&'a str, &'a Meshed>>,
+    body_definition: FastMap<&'a str, Option<&'a str>>,
+    face_body: FastMap<&'a str, Option<&'a str>>,
+    edge_body: FastMap<&'a str, Option<&'a str>>,
+    vertex_body: FastMap<&'a str, Option<&'a str>>,
+    point_vertices: FastMap<&'a str, Vec<&'a str>>,
+    curve_edges: FastMap<&'a str, Vec<&'a str>>,
+    occurrence_definition: FastMap<&'a str, Option<&'a str>>,
+    definitions: FastMap<&'a str, &'a ProductDefinition>,
+    feature_scopes: OnceCell<FastMap<&'a str, &'a str>>,
+    meshes: OnceCell<FastMap<&'a str, &'a Meshed>>,
 }
 
 impl<'a> Context<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
         let geometry = &ir.geometry;
-        let mut body_definition = HashMap::new();
-        let mut occurrence_definition = HashMap::new();
-        let mut definitions = HashMap::new();
+        let mut body_definition = FastMap::default();
+        let mut occurrence_definition = FastMap::default();
+        let mut definitions = FastMap::default();
         for definition in &ir.model.product_definitions {
             definitions.insert(definition.id.as_str(), definition);
             for body in &definition.bodies {
@@ -67,34 +70,34 @@ impl<'a> Context<'a> {
             }
         }
 
-        let mut region_body = HashMap::new();
+        let mut region_body = FastMap::default();
         for region in &geometry.regions {
             region_body.insert(region.id.as_str(), region.body.as_str());
         }
-        let mut shell_body = HashMap::new();
+        let mut shell_body = FastMap::default();
         for shell in &geometry.shells {
             if let Some(body) = region_body.get(shell.region.as_str()) {
                 shell_body.insert(shell.id.as_str(), *body);
             }
         }
-        let mut face_body = HashMap::new();
+        let mut face_body = FastMap::default();
         for face in &geometry.faces {
             if let Some(body) = shell_body.get(face.shell.as_str()) {
                 face_body.insert(face.id.as_str(), Some(*body));
             }
         }
-        let mut loop_body = HashMap::new();
+        let mut loop_body = FastMap::default();
         for loop_ in &geometry.loops {
             if let Some(body) = face_body.get(loop_.face.as_str()).copied().flatten() {
                 loop_body.insert(loop_.id.as_str(), body);
             }
         }
-        let coedges: HashMap<&str, &crate::topology::Coedge> = geometry
+        let coedges: FastMap<&str, &crate::topology::Coedge> = geometry
             .coedges
             .iter()
             .map(|coedge| (coedge.id.as_str(), coedge))
             .collect();
-        let mut edge_body = HashMap::new();
+        let mut edge_body = FastMap::default();
         for loop_ in &geometry.loops {
             let body = loop_body.get(loop_.id.as_str()).copied();
             for coedge in loop_.coedges() {
@@ -120,7 +123,7 @@ impl<'a> Context<'a> {
             }
         }
 
-        let mut vertex_body = HashMap::new();
+        let mut vertex_body = FastMap::default();
         for edge in &geometry.edges {
             let Some(ends) = &edge.ends else {
                 continue;
@@ -163,14 +166,14 @@ impl<'a> Context<'a> {
             }
         }
 
-        let mut point_vertices: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut point_vertices: FastMap<&str, Vec<&str>> = FastMap::default();
         for vertex in &geometry.vertices {
             point_vertices
                 .entry(vertex.point.as_str())
                 .or_default()
                 .push(vertex.id.as_str());
         }
-        let mut curve_edges: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut curve_edges: FastMap<&str, Vec<&str>> = FastMap::default();
         for edge in &geometry.edges {
             if let Some(curve) = edge.curve() {
                 curve_edges
@@ -346,7 +349,7 @@ impl<'a> Context<'a> {
     fn agreed(
         &self,
         ids: &[&'a str],
-        bodies: &HashMap<&'a str, Option<&'a str>>,
+        bodies: &FastMap<&'a str, Option<&'a str>>,
     ) -> Option<&'a str> {
         if ids.is_empty() {
             return None;
@@ -420,14 +423,14 @@ impl<'a> PmiContexts<'a> {
     }
 }
 
-fn poison<'a>(map: &mut HashMap<&'a str, Option<&'a str>>, key: &'a str) {
+fn poison<'a>(map: &mut FastMap<&'a str, Option<&'a str>>, key: &'a str) {
     map.insert(key, None);
 }
 
 /// A vertex inherits an edge's body. An edge whose uses disagree poisons it.
 fn inherit<'a>(
-    vertices: &mut HashMap<&'a str, Option<&'a str>>,
-    edges: &HashMap<&'a str, Option<&'a str>>,
+    vertices: &mut FastMap<&'a str, Option<&'a str>>,
+    edges: &FastMap<&'a str, Option<&'a str>>,
     vertex: &'a str,
     edge: &str,
 ) {

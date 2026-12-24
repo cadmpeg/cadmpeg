@@ -69,8 +69,11 @@ const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
 /// Return whether a body ID has the saved free-edge emitter origin.
 #[must_use]
 pub fn is_saved_free_edge_body(id: &BodyId) -> bool {
-    id.as_str()
-        .rsplit_once(':')
+    let s = id.as_str();
+    if !s.contains(":saved-edge-body#") {
+        return false;
+    }
+    s.rsplit_once(':')
         .and_then(|(_, tail)| tail.split_once('#'))
         .is_some_and(|(origin, _)| origin == SAVED_EDGE_BODY_ORIGIN.as_str())
 }

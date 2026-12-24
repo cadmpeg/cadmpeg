@@ -839,6 +839,9 @@ pub(crate) struct RevolutionInput {
     /// axis reference states it.
     pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
     tails: Tails,
+    /// The axis is the first of several different sketch lines that the
+    /// references in the object of the revolution name.
+    pub(crate) first_of_several: bool,
 }
 
 /// The `moLineRef_w` records of a revolution whose words before the scalar
@@ -862,6 +865,7 @@ impl RevolutionInput {
             self.sense = base.sense;
             self.line = base.line;
             self.axis_end = base.axis_end;
+            self.first_of_several = base.first_of_several;
         }
     }
 
@@ -1050,6 +1054,7 @@ pub(crate) fn revolution_inputs<'a>(
                 } else {
                     Tails::Absent
                 },
+                first_of_several: false,
             },
         );
     }
@@ -1057,6 +1062,91 @@ pub(crate) fn revolution_inputs<'a>(
         sources,
         inputs: stated,
     }
+}
+
+impl RevolutionInputs<'_> {
+    /// State the axis of each revolution whose records hold none that a branch
+    /// reads, from the first sketch line that a reference in its object names:
+    /// `exact` holds the lines that the archive walk read.
+    pub(crate) fn add_walked_axes(
+        &mut self,
+        histories: &[crate::records::FeatureHistory],
+        lanes: &[FeatureInputLane],
+        exact: &super::profiles::ExactProfiles,
+    ) {
+        for history in histories {
+            for feature in &history.features {
+                let turned = matches!(
+                    feature.input_class.as_deref(),
+                    Some(
+                        "moRevolution_c"
+                            | "moRevCut_c"
+                            | "moRevolutionThin_c"
+                            | "moRevCutThin_c"
+                            | "moRevolvRefSurf_c"
+                    )
+                );
+                let read = self.inputs.get(&feature.id);
+                if !turned || read.is_some_and(|input| input.axis.is_some()) {
+                    continue;
+                }
+                let mut several = false;
+                let votes = lanes.iter().filter_map(|lane| {
+                    let names = FeatureObjectNames::new(&lane.names);
+                    let start = usize::try_from(names.of(feature)?.offset).ok()?;
+                    let next = history
+                        .features
+                        .iter()
+                        .filter_map(|other| usize::try_from(names.of(other)?.offset).ok())
+                        .filter(|offset| *offset > start)
+                        .min();
+                    let end = next.unwrap_or(lane.native_payload.len());
+                    let (line, others) = exact.lines(&lane.id, &(start..end)).split_first()?;
+                    several |= others.iter().any(|other| other.held != line.held);
+                    Some((*line, turn_sense(&lane.native_payload, start, end)))
+                });
+                if let Some(input) = walked_input(votes) {
+                    let input = RevolutionInput {
+                        profile: read.and_then(|input| input.profile),
+                        first_of_several: several,
+                        ..input
+                    };
+                    self.inputs.insert(feature.id.clone(), input);
+                }
+            }
+        }
+    }
+}
+
+/// The input of a revolution about the line that every one of `votes` holds.
+fn walked_input(
+    votes: impl Iterator<Item = (crate::carchive::reader::WalkedLine, Option<TurnSense>)>,
+) -> Option<RevolutionInput> {
+    const NATIVE_TO_IR: f64 = 1000.0;
+    let votes = votes.collect::<Vec<_>>();
+    let (line, sense) = votes.first()?;
+    if votes
+        .iter()
+        .any(|(other, turned)| other.held != line.held || turned != sense)
+    {
+        return None;
+    }
+    let [length, x, y, z, along @ ..] = line.held;
+    let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        x * NATIVE_TO_IR,
+        y * NATIVE_TO_IR,
+        z * NATIVE_TO_IR,
+    ))?;
+    let direction = UnitVector3::normalized(Vector3::new(along[0], along[1], along[2]))?;
+    Some(RevolutionInput {
+        profile: None,
+        axis: Some(AxisValue { origin, direction }),
+        sense: *sense,
+        line: Some(line.slot),
+        axis_end: line_segment(origin, direction, length).map(|(_, end)| end),
+        tails: Tails::Absent,
+        first_of_several: false,
+    })
 }
 
 /// Add profile ownership and placed axes carried by revolution reference
@@ -1134,9 +1224,10 @@ pub(crate) fn enrich_history_revolution_inputs(
     if !untaken.is_empty() {
         notes.push(code.note(format!(
             "{} revolution(s) hold `moLineRef_w` records whose words before the scalar \
-             record are not read and whose tails state different axes; the axis is not \
-             taken from them and comes from the temporary-axis record or the profile \
-             sketch where either states one (sldprt-open-items.md DI-86): {untaken}.",
+             record are not read and whose tails state different axes; the axis comes from \
+             the temporary-axis record, the first sketch line that the references in the \
+             object name, or the profile sketch, where one states it (sldprt-open-items.md \
+             DI-86): {untaken}.",
             untaken.count(),
         )));
     }
@@ -1828,3 +1919,6 @@ mod axes_tests;
 
 #[cfg(test)]
 mod versioned_reference_tests;
+
+#[cfg(test)]
+mod walked_axis_tests;

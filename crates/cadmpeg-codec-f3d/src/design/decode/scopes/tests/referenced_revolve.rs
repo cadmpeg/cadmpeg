@@ -628,8 +628,13 @@ impl Fixture {
         fields.extend_from_slice(&[0; 8]);
         lp_utf16(&mut fields, "00000000-0000-0000-0000-000000000000");
         fields.extend_from_slice(&[0; 3]);
+        let one_node = if self.second_reference.is_some() {
+            361
+        } else {
+            351
+        };
         let mut bytes = Fixture {
-            payload_length: Some(351 + 11 * nodes.len() - 11),
+            payload_length: Some(one_node + 11 * (nodes.len() - 1)),
             ..self.clone()
         }
         .bytes();
@@ -652,6 +657,20 @@ fn each_further_result_body_node_adds_one_marked_reference() {
     assert_eq!(one.operation, DesignExtrudeOperation::NewBody);
     assert_eq!(one.angle_record_index, ANGLE);
     assert_eq!(one.solid, Some(true));
+}
+
+#[test]
+fn a_two_body_frame_can_carry_a_second_tail_reference() {
+    let one = Fixture::marked().decode();
+    let fixture = Fixture {
+        second_reference: Some(56),
+        ..Fixture::marked()
+    };
+    let (two, loss) = fixture.decode_bytes(&fixture.bytes_with_nodes(&TWO_NODES));
+    assert!(two.is_some());
+    assert_eq!(two, one);
+    let loss = loss.expect("second tail reference loss");
+    assert!(loss.message.contains("372-byte"), "{}", loss.message);
 }
 
 #[test]
