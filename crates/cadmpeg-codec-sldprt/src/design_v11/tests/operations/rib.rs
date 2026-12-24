@@ -40,9 +40,123 @@ fn across(from: f64, z: f64) -> [[f64; 3]; 2] {
     [[5.0, from, z], [5.0, from + 2.0, z]]
 }
 
+/// A square with the corners `corners`, in order around the direction `normal`.
+struct Square {
+    corners: [[f64; 3]; 4],
+    normal: [f64; 3],
+}
+
+/// The square between `low` and `high` in x and y at the height `z`.
+fn level(low: [f64; 2], high: [f64; 2], z: f64) -> Square {
+    Square {
+        corners: [
+            [low[0], low[1], z],
+            [high[0], low[1], z],
+            [high[0], high[1], z],
+            [low[0], high[1], z],
+        ],
+        normal: [0.0, 0.0, 1.0],
+    }
+}
+
+/// Writes the loop `key` around `square` on the face `face` into `rows`.
+fn write_loop(rows: &mut serde_json::Value, key: &str, face: &str, square: &Square) {
+    use cadmpeg_core::json;
+    let id = |kind: &str, n: usize| format!("synthetic:rib:{kind}#{key}{n}");
+    let xyz = |[x, y, z]: [f64; 3]| json!({"x": x, "y": y, "z": z});
+    let mut push = |arena: &str, row| rows[arena].as_array_mut().unwrap().push(row);
+    for (n, corner) in square.corners.into_iter().enumerate() {
+        let next = square.corners[(n + 1) % 4];
+        let run: [f64; 3] = std::array::from_fn(|axis| next[axis] - corner[axis]);
+        let length = run.iter().map(|part| part * part).sum::<f64>().sqrt();
+        push(
+            "points",
+            json!({"id": id("point", n), "position": xyz(corner)}),
+        );
+        push(
+            "vertices",
+            json!({"id": id("vertex", n), "point": id("point", n)}),
+        );
+        push(
+            "curves",
+            json!({"id": id("curve", n), "geometry": {"kind": "solved", "value":
+            {"kind": "line", "origin": xyz(corner), "direction": xyz(run.map(|part| part / length))}}}),
+        );
+        push(
+            "edges",
+            json!({"id": id("edge", n),
+            "carrier": {"curve": id("curve", n), "param_range": [0.0, length]},
+            "ends": {"start": id("vertex", n), "end": id("vertex", (n + 1) % 4)}}),
+        );
+        push(
+            "coedges",
+            json!({"id": id("coedge", n), "owner_loop": id("loop", 0),
+            "edge": id("edge", n), "radial_next": id("coedge", n), "sense": "forward", "pcurves": []}),
+        );
+    }
+    let coedges: Vec<_> = (0..4).map(|n| id("coedge", n)).collect();
+    push(
+        "loops",
+        json!({"id": id("loop", 0), "face": face,
+        "boundary": {"kind": "ring", "coedges": coedges, "vertex_uses": []}}),
+    );
+}
+
+/// The cube whose top face has the hole `hole`, or none of its top face, with
+/// the faces `added`.
+fn cube_changed(hole: Option<&Square>, added: &[Square]) -> cadmpeg_ir::document::Topology {
+    use cadmpeg_core::json;
+    const TOP: &str = "synthetic:cube:face#top";
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let mut rows = cadmpeg_core::serde_erase::json::to_value(&cube).unwrap();
+    let faces = rows["faces"].as_array_mut().unwrap();
+    let top = faces.iter().position(|face| face["id"] == TOP).unwrap();
+    if let Some(hole) = hole {
+        let loops = faces[top]["loops"]["loops"].as_array_mut().unwrap();
+        loops.push(json!("synthetic:rib:loop#hole0"));
+        write_loop(&mut rows, "hole", TOP, hole);
+    } else {
+        faces.remove(top);
+    }
+    for (n, square) in added.iter().enumerate() {
+        let key = format!("added{n}-");
+        let face = format!("synthetic:rib:face#{n}");
+        let surface = format!("synthetic:rib:surface#{n}");
+        let xyz = |[x, y, z]: [f64; 3]| json!({"x": x, "y": y, "z": z});
+        let [first, second, ..] = square.corners;
+        let run: [f64; 3] = std::array::from_fn(|axis| second[axis] - first[axis]);
+        let length = run.iter().map(|part| part * part).sum::<f64>().sqrt();
+        let axis = run.map(|part| part / length);
+        rows["surfaces"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": surface,
+            "geometry": {"kind": "solved", "value": {"kind": "plane", "origin": xyz(first),
+                "normal": xyz(square.normal), "u_axis": xyz(axis)}}}));
+        rows["faces"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": face,
+            "shell": "synthetic:cube:shell#0", "surface": surface, "sense": "forward",
+            "loops": {"kind": "unspecified", "loops": [format!("synthetic:rib:loop#{key}0")]}}));
+        write_loop(&mut rows, &key, &face, square);
+    }
+    cadmpeg_core::serde_erase::json::from_value(rows).unwrap()
+}
+
 /// Projects `case` and checks the rib, whether its sketch is read, and the
 /// operands that the decoder names as unread.
 fn rib(case: &Case<'_>, check: impl FnOnce(&Rib, bool, &str)) {
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    rib_of(cube, case, check);
+}
+
+/// [`rib`] in the solid `solid`.
+fn rib_of(
+    solid: cadmpeg_ir::document::Topology,
+    case: &Case<'_>,
+    check: impl FnOnce(&Rib, bool, &str),
+) {
     let children = if case.owned {
         r#" DissectableChildren="8""#
     } else {
@@ -68,7 +182,7 @@ fn rib(case: &Case<'_>, check: impl FnOnce(&Rib, bool, &str)) {
     )
     .unwrap();
     let native = crate::test_support::native::sldprt_native(&ir);
-    ir.geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    ir.geometry = solid;
     let mut exact = ExactProfiles::default();
     exact.insert_measured_lengths(
         &native.feature_input_lanes[0].id,
@@ -172,6 +286,51 @@ fn a_rib_without_its_open_face_names_the_side_it_grows_to() {
         assert!(message.contains(GROWTH));
         assert!(!message.contains(SIDE));
     });
+}
+
+/// A later feature takes the middle of the open face away: a pocket or a boss
+/// there, or a wall that crosses the line of the sketch. The side that the rib
+/// grows to stays unread. A pocket beside the middle leaves it.
+#[test]
+fn a_rib_whose_open_face_lost_its_middle_names_the_side_it_grows_to() {
+    let hole = level([3.0, 3.0], [7.0, 7.0], 10.0);
+    let beside = level([6.0, 3.0], [9.0, 7.0], 10.0);
+    let crossing = Square {
+        corners: [
+            [5.0, 3.0, 8.0],
+            [5.0, 7.0, 8.0],
+            [5.0, 7.0, 12.0],
+            [5.0, 3.0, 12.0],
+        ],
+        normal: [1.0, 0.0, 0.0],
+    };
+    let case = Case {
+        z: 10.0,
+        points: &[across(4.0, 10.0)],
+        dimensions: THICKNESS,
+        owned: true,
+    };
+    for (solid, direction) in [
+        (
+            cube_changed(Some(&hole), &[level([3.0, 3.0], [7.0, 7.0], 8.0)]),
+            None,
+        ),
+        (
+            cube_changed(Some(&hole), &[level([3.0, 3.0], [7.0, 7.0], 12.0)]),
+            None,
+        ),
+        (cube_changed(None, &[crossing]), None),
+        (
+            cube_changed(Some(&beside), &[level([6.0, 3.0], [9.0, 7.0], 8.0)]),
+            Some([0.0, 0.0, -1.0]),
+        ),
+    ] {
+        rib_of(solid, &case, |rib, _, message| {
+            assert!(matches!(rib.thickness, Some(Thickness::Symmetric(_))));
+            assert_eq!(grows(rib), direction);
+            assert_eq!(message.contains(GROWTH), direction.is_none());
+        });
+    }
 }
 
 /// Points that hold no wall against the sketch plane, points of another
