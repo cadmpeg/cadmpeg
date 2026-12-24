@@ -82,16 +82,13 @@ pub(super) fn validate_edge_operands<'a>(
         let expected_faces = design_reference.map_or_else(Vec::new, |design_reference| {
             recipe_tags.recipe_faces(design_reference, &expected_references, &operand.id)
         });
-        let expected_surface_patch_recipe_structure = scope
-            .filter(|scope| {
-                scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch
-            })
-            .and_then(|_| {
-                design::decode::operands::recipe_structure::surface_patch_recipe_structure(
-                    &operand.recipe_program,
-                    operand.recipe_references.len(),
-                )
-            });
+        let expected_surface_patch_recipe_structure = scope.and_then(|scope| {
+            design::decode::operands::edge_operands::two_clause_recipe_structure(
+                &scope.kind(),
+                &operand.recipe_program,
+                &operand.recipe_references,
+            )
+        });
         let terminal_group_member = native
             .design_construction_operand_groups
             .iter()

@@ -9,6 +9,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::exact_extrude_extent;
+use super::legacy_tail::distance_tail_admitted;
 use crate::design::decode::scopes::prologue_fields::{u32_pair_at, Fields};
 use crate::layout::class_296_261_legacy_extrude_prefix as class_296_legacy;
 use crate::layout::class_296_261_legacy_one_sided_distance_tail as class_296_legacy_distance;
@@ -26,6 +27,7 @@ use crate::layout::legacy_class_338_two_sided_distance_extrude_frame as class_33
 use crate::layout::legacy_class_397_symmetric_extrude_frame as class_397;
 use crate::layout::legacy_class_415_one_sided_distance_extrude_prefix as class_415_distance;
 use crate::layout::legacy_class_415_one_sided_to_face_extrude_prefix as class_415_to_face;
+use crate::layout::shifted_extrude_five_slot_extent_lane as five_slot_lane;
 use crate::layout::shifted_extrude_offset_283_two_sided_tail as shifted_283;
 use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::layout::shifted_extrude_prologue as shifted;
@@ -445,6 +447,18 @@ pub(super) struct Shifted {
 impl Shifted {
     /// The offset that a two-sided prologue needs before its reference count.
     const TWO_SIDED_END: usize = 193;
+    pub(super) const PROFILE_LANE: [usize; 2] = [106, 110];
+    pub(super) const OFFSET_LANE: [usize; 2] = [
+        offset_lane::FIRST_SIDE_EXTENT,
+        offset_lane::SECOND_SIDE_EXTENT,
+    ];
+    const FIVE_SLOT_LANE: [usize; 2] = [
+        five_slot_lane::FIRST_SIDE_EXTENT,
+        five_slot_lane::SECOND_SIDE_EXTENT,
+    ];
+    /// The side extents after three, four, and five present reference slots.
+    pub(super) const SLOT_LANES: [[usize; 2]; 3] =
+        [Self::PROFILE_LANE, Self::OFFSET_LANE, Self::FIVE_SLOT_LANE];
 
     pub(super) fn new(start: usize, reference_count: usize, marked: bool) -> Option<Self> {
         let marker = start.checked_add(shifted::OPERATION)?;
@@ -459,18 +473,14 @@ impl Shifted {
         self.origin.checked_add(shifted::OPERATION)
     }
 
-    /// Where a one-sided or symmetric prologue stores its first side extent and,
-    /// for a first side that does not end at a face, its second.
+    /// Where the reference count places the first side extent of a one-sided or
+    /// symmetric prologue and, for a first side that does not end at a face, its
+    /// second.
     pub(super) fn lane(&self, start: DesignExtrudeStart) -> Option<[usize; 2]> {
-        const PROFILE_LANE: [usize; 2] = [106, 110];
-        const OFFSET_LANE: [usize; 2] = [
-            offset_lane::FIRST_SIDE_EXTENT,
-            offset_lane::SECOND_SIDE_EXTENT,
-        ];
         match self.reference_count {
-            262 if start == DesignExtrudeStart::OffsetProfilePlane => Some(OFFSET_LANE),
-            252 | 262 | 263 | 692 => Some(PROFILE_LANE),
-            272 | 276 | 283 => Some(OFFSET_LANE),
+            262 if start == DesignExtrudeStart::OffsetProfilePlane => Some(Self::OFFSET_LANE),
+            252 | 262 | 263 | 692 => Some(Self::PROFILE_LANE),
+            272 | 276 | 283 => Some(Self::OFFSET_LANE),
             294 => Some([116, 129]),
             _ => None,
         }
@@ -519,22 +529,32 @@ impl Shifted {
     fn stores(&self, prologue: DesignExtrudePrologue) -> Option<bool> {
         let fields = Fields::stated(prologue, self.operation_offset()?)?;
         let codes = prologue.side_extent_discriminators()?;
-        let places = if fields.direction_face_extend_values[0] == 2 {
-            self.two_sided_tails()
-        } else {
-            [self.side_extents(self.lane(fields.start)?, codes[0]), None]
-        };
+        let stored = |side_extents| self.complete(fields, side_extents, codes) == Some(prologue);
+        if fields.direction_face_extend_values[0] == 2 {
+            return Some(self.two_sided_tails().into_iter().flatten().any(stored));
+        }
+        let count_lane = self.lane(fields.start)?;
         Some(
-            places
-                .into_iter()
-                .flatten()
-                .any(|side_extents| self.complete(fields, side_extents, codes) == Some(prologue)),
+            std::iter::once(count_lane)
+                .chain(Self::SLOT_LANES)
+                .filter_map(|lane| self.side_extents(lane, codes[0]))
+                .any(stored),
         )
     }
 }
 
-/// Whether a layout that the frame of `scope` can have stores `prologue`.
-pub(crate) fn frame_stores(scope: &DesignParameterScope, prologue: DesignExtrudePrologue) -> bool {
+/// Whether a layout that the frame of `scope` can have stores `prologue`, and
+/// its distance tail stands before the scope reference count.
+pub(crate) fn frame_stores(
+    scope: &DesignParameterScope,
+    mut prologue: DesignExtrudePrologue,
+) -> bool {
+    if !distance_tail_admitted(prologue, scope.reference_count_offset()) {
+        return false;
+    }
+    if let DesignExtrudePrologue::LegacyShifted { distance_tail, .. } = &mut prologue {
+        *distance_tail = None;
+    }
     let Some((frame, start)) = ScopeFrame::of(scope).zip(usize::try_from(scope.byte_offset()).ok())
     else {
         return false;

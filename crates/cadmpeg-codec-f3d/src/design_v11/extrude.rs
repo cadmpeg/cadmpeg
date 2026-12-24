@@ -1098,7 +1098,7 @@ fn keep_offset(
 /// and the profile normal, where they are not perpendicular.
 fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     const EPS_FACING: f64 = 1e-9;
-    let outward = source.read.outward(source.scope, group)?.unit()?;
+    let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal: Vector3 = source.read.profile_normal(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
@@ -1235,6 +1235,34 @@ fn side_controls(
         losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
             "Extrude {feature} assumes that {} does not change the stored extent of its side for these side extents in the {} spelling (DR-4208).",
             assumed.join(", "),
+            spelling.name()
+        )));
+    }
+    let mut unread = Vec::new();
+    for (key, name, value) in [
+        (
+            cadmpeg_ir::codec_name!("f3d:first_side_target_option"),
+            "target option",
+            controls.target_option,
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:second_side_extent_word"),
+            "second-side extent word",
+            controls.second_extent_word,
+        ),
+    ] {
+        if let Some(value) = value {
+            native_options.insert(
+                key,
+                NativeOption::Integer(Dimension::Literal(i64::from(value.get()))),
+            );
+            unread.push(format!("{name} {value}"));
+        }
+    }
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+            "Extrude {feature} assumes that {} does not change the stored extent in the {} spelling (DR-4683).",
+            unread.join(", "),
             spelling.name()
         )));
     }

@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The faces that a solved datum selects among those that its recipes
+//! reference.
+
+use std::collections::HashMap;
+
+use cadmpeg_ir::design::anchored::AnchoredStates;
+use cadmpeg_ir::design::construction::{
+    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference,
+    PlaneValue, Relation, ScalarDimension,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
+use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::Exactness;
+
+use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
+
+/// The number that each evaluated parameter holds.
+pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId, f64> {
+    parameters
+        .iter()
+        .filter_map(|parameter| match &parameter.value {
+            Some(ParameterValue::Number(value)) => Some((&parameter.id, value.get())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn between(from: Point3, to: Point3) -> Vector3 {
+    Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z)
+}
+
+impl FeatureWalker<'_, '_> {
+    /// The faces of the input state that the face recipe of the datum operand
+    /// `record` references. `None` where a referenced slot names no one face
+    /// of every stored state.
+    pub(super) fn datum_recipe_faces(
+        &self,
+        stored: &[&LiveState],
+        record: u32,
+    ) -> Option<Vec<FaceId>> {
+        let key = (self.stream, self.scope_record_index, record);
+        let (EntityKind::Face, slots, _) = self.slots.resolve_datum(key)? else {
+            return None;
+        };
+        let candidates = self.slots.datum_face_candidates.contains_key(&key);
+        let mut faces = Vec::with_capacity(slots.len());
+        for (slot, brep) in slots {
+            let kind = EntityKind::Face;
+            let source = self.brep_source.or(brep);
+            let held = self
+                .states
+                .slot_entities(stored, self.prefix, source, kind, slot);
+            if held == 0 && candidates {
+                continue;
+            }
+            let EntityRef::Face(face) =
+                self.states
+                    .match_slot(stored, self.prefix, source, kind, slot)?
+            else {
+                return None;
+            };
+            if held != 1 {
+                return None;
+            }
+            if !faces.contains(&face) {
+                faces.push(face);
+            }
+        }
+        Some(faces)
+    }
+
+    /// Resolves the face inputs of a work axis that its solved line states: a
+    /// plane face normal to the line at its origin, or a cylinder or cone face
+    /// about the line.
+    pub(super) fn settle_axis_faces(&mut self, axis: &mut Construction<kinds::Axis>) {
+        if let Some(solved) = axis.resolved.clone() {
+            self.settle_faces(axis, |walker, input, faces| {
+                walker.axis_fits(&solved, input, faces)
+            });
+        }
+    }
+
+    /// Resolves the face inputs of a work plane that its solved frame states:
+    /// two plane faces that it lies midway between, or a plane face that it
+    /// meets at the evaluated angle.
+    pub(super) fn settle_plane_faces(&mut self, plane: &mut Construction<kinds::Plane>) {
+        if let Some(solved) = plane.resolved.clone() {
+            self.settle_faces(plane, |walker, input, faces| {
+                walker.plane_fits(&solved, input, faces)
+            });
+        }
+    }
+
+    /// Resolves the picks of each input for which exactly one choice among the
+    /// referenced faces of the input state `fits`.
+    fn settle_faces<K: ConstructionKind>(
+        &mut self,
+        construction: &mut Construction<K>,
+        fits: impl Fn(&Self, &ConstructionInput, &[&FaceId]) -> bool,
+    ) {
+        for (index, input) in construction.inputs.iter_mut().enumerate() {
+            let Some(chosen) = self.sole_fit(input, &fits) else {
+                continue;
+            };
+            let Some(InputReference::Picks(selection)) = &mut input.reference else {
+                continue;
+            };
+            let Picks::Named(members) = &mut selection.picks else {
+                continue;
+            };
+            let mut picks = members.as_slice().to_vec();
+            for (pick, face) in picks.iter_mut().zip(&chosen) {
+                pick.resolved = Some(vec![EntityRef::Face(face.clone())]);
+            }
+            let Ok(rebuilt) = Members::new(picks) else {
+                continue;
+            };
+            *members = rebuilt;
+            self.changed = true;
+            for pick in 0..chosen.len() {
+                self.marks.push(Mark {
+                    owner: MarkOwner::Feature(self.feature.clone()),
+                    field: format!(
+                        "value.element.value.inputs.{index}.reference.value.picks.value.{pick}.resolved"
+                    ),
+                    exactness: Exactness::Derived,
+                });
+            }
+        }
+    }
+
+    fn sole_fit(
+        &self,
+        input: &ConstructionInput,
+        fits: &impl Fn(&Self, &ConstructionInput, &[&FaceId]) -> bool,
+    ) -> Option<Vec<FaceId>> {
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            return None;
+        };
+        let Picks::Named(members) = &selection.picks else {
+            return None;
+        };
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
+        if stored.is_empty() {
+            return None;
+        }
+        let referenced = members
+            .as_slice()
+            .iter()
+            .map(|pick| {
+                let native = pick.resolved.is_none()
+                    && pick.context.is_none()
+                    && pick.target == (PickTarget::Native { within: None });
+                self.datum_recipe_faces(&stored, integer_native_record(pick).filter(|_| native)?)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let choices: Vec<Vec<&FaceId>> = match referenced.as_slice() {
+            [only] => only.iter().map(|face| vec![face]).collect(),
+            [first, second] => first
+                .iter()
+                .flat_map(|first| second.iter().map(move |second| vec![first, second]))
+                .collect(),
+            _ => return None,
+        };
+        let mut fitting = choices.into_iter().filter(|faces| fits(self, input, faces));
+        let chosen = fitting.next()?;
+        fitting
+            .next()
+            .is_none()
+            .then(|| chosen.into_iter().cloned().collect())
+    }
+
+    fn axis_fits(&self, axis: &AxisValue, input: &ConstructionInput, faces: &[&FaceId]) -> bool {
+        let [face] = faces else {
+            return false;
+        };
+        let direction = Vector3::from(axis.direction);
+        let parallel =
+            |other: Vector3| direction.cross(other).norm() <= self.angular_tolerance.portable_sin();
+        match input.role.as_ref().map(|role| &role.relation) {
+            Some(Relation::Perpendicular) => self
+                .states
+                .topo
+                .face_oriented_plane(face)
+                .is_some_and(|(origin, normal)| {
+                    parallel(normal)
+                        && between(origin, axis.origin.get()).dot(normal).abs()
+                            <= self.linear_tolerance
+                }),
+            Some(Relation::AxisOf) => {
+                let (origin, frame) = match self.states.topo.face_surface(face) {
+                    Some((InlineSurface::Cylinder(cylinder), _)) => {
+                        (cylinder.origin(), *cylinder.frame())
+                    }
+                    Some((InlineSurface::Cone(cone), _)) => (cone.origin(), *cone.frame()),
+                    _ => return false,
+                };
+                parallel(Vector3::from(*frame.axis()))
+                    && between(origin.get(), axis.origin.get())
+                        .cross(direction)
+                        .norm()
+                        <= self.linear_tolerance
+            }
+            _ => false,
+        }
+    }
+
+    fn plane_fits(&self, plane: &PlaneValue, input: &ConstructionInput, faces: &[&FaceId]) -> bool {
+        let normal = Vector3::from(plane.normal);
+        let face = |face: &FaceId| self.states.topo.face_oriented_plane(face);
+        match (input.role.as_ref().map(|role| &role.relation), faces) {
+            (Some(Relation::Midway), [first, second]) => {
+                let distance = |id: &FaceId| {
+                    let (origin, face_normal) = face(id)?;
+                    (normal.cross(face_normal).norm() <= self.angular_tolerance.portable_sin())
+                        .then(|| between(plane.origin.get(), origin).dot(normal))
+                };
+                distance(first)
+                    .zip(distance(second))
+                    .is_some_and(|(first, second)| {
+                        first.abs() > self.linear_tolerance
+                            && (first + second).abs() <= self.linear_tolerance
+                    })
+            }
+            (Some(Relation::Angle), [only]) => {
+                let value = match &input.value {
+                    Some(ScalarDimension::Angle(Dimension::Parameter(id))) => {
+                        self.parameters.get(id).copied()
+                    }
+                    Some(ScalarDimension::Angle(Dimension::Literal(angle))) => Some(angle.get()),
+                    _ => None,
+                };
+                let Some((value, (_, face_normal))) = value.zip(face(only)) else {
+                    return false;
+                };
+                let expected = value.abs().rem_euclid(std::f64::consts::PI);
+                let found = normal
+                    .cross(face_normal)
+                    .norm()
+                    .portable_atan2(normal.dot(face_normal));
+                (expected - found)
+                    .abs()
+                    .min((std::f64::consts::PI - expected - found).abs())
+                    <= self.angular_tolerance
+            }
+            _ => false,
+        }
+    }
+}
