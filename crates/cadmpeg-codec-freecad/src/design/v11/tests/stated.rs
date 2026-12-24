@@ -1100,27 +1100,19 @@ fn polar_pattern(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
 }
 
 #[test]
-fn a_whole_turn_fits_its_instances_into_the_turn() {
-    let spacing = polar(0, 15, &[-1.0; 14]);
-    assert_eq!(spacing["kind"], json!("fit"));
+fn a_whole_turn_is_a_span_of_its_bound_angle() {
+    let pattern = polar_pattern(0, 15, &[-1.0; 14]);
+    let spacing = &pattern["layout"]["value"]["angular"]["spacing"];
+    assert_eq!(spacing["kind"], json!("span"));
     assert_eq!(
         spacing["value"]["count"]["value"],
         json!("fcstd:design:parameter#Pattern:Occurrences")
     );
-}
-
-#[test]
-fn a_whole_turn_keeps_its_angle_bound_to_the_pattern() {
-    let pattern = polar_pattern(0, 6, &[-1.0; 5]);
-    let angle = &pattern["native_options"]["fcstd:Angle"];
-    assert_eq!(angle["kind"], json!("angle"));
     assert_eq!(
-        angle["value"]["value"],
+        spacing["value"]["span"]["value"],
         json!("fcstd:design:parameter#Pattern:Angle")
     );
-    // One instance has no gap, so the angle stays its span.
-    let single = polar_pattern(0, 1, &[]);
-    assert!(single["native_options"].get("fcstd:Angle").is_none());
+    assert_eq!(pattern["native_options"], json!({}));
 }
 
 #[test]

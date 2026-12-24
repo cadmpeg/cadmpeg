@@ -400,6 +400,58 @@ fn scene_record(name: &str, has_features: bool, z: f64) -> crate::placement::Sce
     }
 }
 
+#[test]
+fn every_value_that_no_field_states_is_an_attribute() {
+    use crate::placement::PropertyValue::{Real, Text};
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+
+    let mut record = scene_record("part", true, 0.0);
+    record.properties = [
+        ("Title", Text("Plate".into())),
+        ("Title", Text("Cover".into())),
+        ("PartMass", Real(2.0)),
+        ("PartMass", Real(3.0)),
+        ("MassDensity", Real(0.0)),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .into();
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint("ironcad:model:product-definition#0")
+        .expect("identity grammar");
+    let mut definition = ProductDefinition::new(id, Storage::Embedded);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut ir = CadIr::empty();
+    super::part_properties(&ctx, &mut ir, &record, &mut definition, 0)
+        .expect("the properties fit the service policy");
+    let mass = super::mass_properties(&record, &definition.id, 0).expect("the part has a mass");
+
+    assert_eq!(definition.title.as_deref(), Some("Plate"));
+    assert_eq!(
+        mass.mass.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(2.0)
+    );
+    assert_eq!(mass.density, None);
+    let attributes: Vec<_> = ir
+        .model
+        .attributes
+        .into_iter()
+        .map(|attribute| (attribute.name, attribute.values))
+        .collect();
+    let number = |value| vec![cadmpeg_ir::attributes::AttributeValue::float(value)];
+    assert_eq!(
+        attributes,
+        [
+            (
+                "Title".to_owned(),
+                vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
+                    "Cover".to_owned()
+                ))]
+            ),
+            ("PartMass".to_owned(), number(3.0)),
+            ("MassDensity".to_owned(), number(0.0)),
+        ]
+    );
+}
+
 /// Places the parts `a` and `b` and the assembly record `asm` with the tree
 /// assemblies `tree_assemblies`; `b` lies in the assembly at index
 /// `b_assembly`.

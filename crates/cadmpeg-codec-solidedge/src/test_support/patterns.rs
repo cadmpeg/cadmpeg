@@ -153,7 +153,7 @@ fn assemble_with_classes(
         });
     }
     let mut listed = listed.to_vec();
-    if extra.iter().any(|object| object.id == PLANE) {
+    if !listed.contains(&PLANE) && extra.iter().any(|object| object.id == PLANE) {
         listed.push(PLANE);
     }
     objects.push(Object {

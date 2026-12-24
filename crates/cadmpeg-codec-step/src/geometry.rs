@@ -16,14 +16,15 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::NonZeroReal;
+use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, UnitVector3};
 
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
-const EPS_GEOMETRY_SIMILARITY_TRANSFORM_E12: f64 = 1.0e-12;
-const EPS_GEOMETRY_SIMILARITY_TRANSFORM_E10: f64 = 1.0e-10;
+/// The largest deviation from a similarity of a transform that an operator
+/// states. An error `e` in the length of an axis is a deviation of `2e`.
+const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E12: f64 = 1.0e-12;
 
@@ -48,7 +49,7 @@ pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
     let (placements, basis) = placed_surface(surface);
     placements
         .iter()
-        .all(|transform| similarity_transform(transform).is_some())
+        .all(|transform| states_similarity(transform))
         && match basis {
             SolvedSurfaceGeometry::Plane(_)
             | SolvedSurfaceGeometry::Cylinder(_)
@@ -257,7 +258,7 @@ fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
     let (placements, basis) = placed_curve(curve);
     placements
         .iter()
-        .all(|transform| similarity_transform(transform).is_some())
+        .all(|transform| states_similarity(transform))
         && match basis {
             SolvedCurveGeometry::Line(_)
             | SolvedCurveGeometry::Circle(_)
@@ -273,50 +274,6 @@ fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
             | SolvedCurveGeometry::Composite { .. }
             | SolvedCurveGeometry::Unknown { .. } => false,
         }
-}
-
-struct SimilarityColumns {
-    directions: [DirectionAboveEpsilon; 3],
-    scale: f64,
-}
-
-fn similarity_transform(transform: &Transform) -> Option<SimilarityColumns> {
-    let columns = [
-        Vector3::new(
-            transform.rows()[0][0],
-            transform.rows()[1][0],
-            transform.rows()[2][0],
-        ),
-        Vector3::new(
-            transform.rows()[0][1],
-            transform.rows()[1][1],
-            transform.rows()[2][1],
-        ),
-        Vector3::new(
-            transform.rows()[0][2],
-            transform.rows()[1][2],
-            transform.rows()[2][2],
-        ),
-    ];
-    let [Some(x), Some(y), Some(z)] = columns.map(DirectionAboveEpsilon::new) else {
-        return None;
-    };
-    let directions = [x, y, z];
-    let scale = x.norm();
-    if !scale.is_finite() || scale <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_E12 {
-        return None;
-    }
-    let columns = directions.map(|direction| {
-        let v = direction.get();
-        Vector3::new(v.x / scale, v.y / scale, v.z / scale)
-    });
-    (columns
-        .iter()
-        .all(|v| (v.norm() - 1.0).abs() <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_E10)
-        && columns[0].dot(columns[1]).abs() <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_E10
-        && columns[0].dot(columns[2]).abs() <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_E10
-        && columns[1].dot(columns[2]).abs() <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_E10)
-        .then_some(SimilarityColumns { directions, scale })
 }
 
 /// Emit or reuse a `CARTESIAN_POINT`.
@@ -704,7 +661,19 @@ pub(crate) fn placement(
 /// Whether `transform` is a similarity, the only transform a
 /// `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states.
 pub(crate) fn states_similarity(transform: &Transform) -> bool {
-    similarity_transform(transform).is_some()
+    operator_axes(transform).is_some()
+}
+
+/// The axis directions and the scale of the operator that states `transform`.
+fn operator_axes(transform: &Transform) -> Option<([DirectionAboveEpsilon; 3], PositiveReal)> {
+    let scale = transform.similarity(EPS_OPERATOR_SIMILARITY)?.scale;
+    let [Some(x), Some(y), Some(z)] = transform
+        .linear_columns()
+        .map(|column| DirectionAboveEpsilon::new(column.get()))
+    else {
+        return None;
+    };
+    Some(([x, y, z], scale))
 }
 
 /// Emit a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`, which states three axis
@@ -715,18 +684,9 @@ pub(crate) fn transformation_operator(e: &mut impl StepEmit, transform: Transfor
     if !e.supports_operator_3d() {
         return None;
     }
-    let SimilarityColumns {
-        directions: [x, y, z],
-        scale,
-    } = similarity_transform(&transform)?;
-    let origin = point(
-        e,
-        Point3::new(
-            transform.rows()[0][3],
-            transform.rows()[1][3],
-            transform.rows()[2][3],
-        ),
-    );
+    let ([x, y, z], scale) = operator_axes(&transform)?;
+    let origin = transform.translation().get();
+    let origin = point(e, Point3::new(origin.x, origin.y, origin.z));
     let x = direction(e, x);
     let y = direction(e, y);
     let z = direction(e, z);
@@ -739,7 +699,7 @@ pub(crate) fn transformation_operator(e: &mut impl StepEmit, transform: Transfor
             out.push(',');
             push_ref(out, origin);
             out.push(',');
-            Emitter::push_real(out, scale);
+            Emitter::push_real(out, scale.get());
             out.push(',');
             push_ref(out, z);
         }),
