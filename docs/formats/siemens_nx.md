@@ -1413,10 +1413,10 @@ lists the node. The parts are:
 - **Modifier.** A change later than the entity's creates the GROUP and the
   entity's MEMBER_OF_GROUP node in it. The feature that names the GROUP takes
   an existing entity into its result, and modifies it.
-- **Collector.** The GROUP is older than the entity, and the change that
-  creates the entity also creates its MEMBER_OF_GROUP node in the GROUP and,
-  for a FACE, its surface. The entity is no piece of an older face. A
-  `HOLE PACKAGE` collects the faces of its hole operations in this way.
+- **Collector.** The entity is a FACE, and the GROUP is older than it. The
+  change that creates the FACE also creates its surface and its
+  MEMBER_OF_GROUP node in the GROUP, so the FACE is no piece of an older face.
+  A `HOLE PACKAGE` collects the faces of its hole operations in this way.
 
 The MEMBER_OF_GROUP node must name the same GROUP and entity at the mark that
 creates it as it does in the partition. An entity has a lineage when it has
