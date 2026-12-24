@@ -112,25 +112,15 @@ pub(super) fn validate_face_operands<'a>(
         let recipe_tags =
             ctx.recipe_tags
                 .answering(&operand.id, &expected_references, recipe_design_reference);
-        let mut expected_faces = recipe_design_reference
-            .into_iter()
-            .flat_map(|design_reference| {
-                recipe_tags
-                    .matching(design_reference)
-                    .filter(move |tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
-                    .filter_map(|tag| match &tag.target {
-                        cadmpeg_ir::attributes::AttributeTarget::Face(id) => Some(id),
-                        _ => None,
-                    })
-            })
-            .collect::<Vec<_>>();
-        expected_faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-        expected_faces.dedup();
         if !historical_candidates_retained {
             for reference in &mut expected_references {
                 recipe_tags.bind_answer(reference, &operand.id);
             }
         }
+        let joined_faces = recipe_design_reference.map_or_else(Vec::new, |design_reference| {
+            recipe_tags.recipe_faces(design_reference, &expected_references, &operand.id)
+        });
+        let expected_faces = joined_faces.iter().collect::<Vec<_>>();
         let referenced_faces = expected_references
             .iter()
             .filter(|reference| Some(reference.design_reference) == recipe_design_reference)

@@ -65,6 +65,7 @@ fn operand() -> DesignFaceOperand {
             selector_offset: 0,
             token: "37".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: 0,
             design_reference: 75,
             design_reference_offset: 0,

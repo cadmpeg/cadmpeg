@@ -102,6 +102,8 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
+const EPS_UNIT_SCALE_AGREEMENT: f64 = 1.0e-12;
+const EPS_UNIT_HEAP_NAME_SCALE: f64 = 1.0e-9;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -414,6 +416,9 @@ pub(crate) struct FramingScan<'a> {
     /// Active Creo principal coordinate unit system, when its selector is
     /// present and unambiguous.
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
+    /// Conflicting length name and heap scale in an expanded `UnitSystemDef_L03`
+    /// section, when both are present and disagree beyond tolerance.
+    pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
     /// Configuration driver-table pointer from `FamilyInf`.
     pub(crate) family_table: Option<FamilyTableRecord>,
     /// Complete legacy ASCII family-table root and ordered rows, when joined.
@@ -425,6 +430,29 @@ pub(crate) struct FramingScan<'a> {
     /// `Geomlists.first_quilt_ptr`: zero denotes the single-quilt form;
     /// nonzero is a multi-quilt discriminator rather than a body count.
     pub(crate) first_quilt_ptr: Option<u32>,
+}
+
+/// Conflicting length unit readings inside one expanded `UnitSystemDef_L03`
+/// section: the `string_xar` name after `Offset` maps to `name_mm`
+/// millimetres per unit while the first heap scalar states `scale_metres`
+/// metres per unit.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnitHeapConflict {
+    pub(crate) name: String,
+    pub(crate) name_mm: f64,
+    pub(crate) scale_metres: f64,
+}
+
+impl UnitHeapConflict {
+    pub(crate) fn disagreement(&self) -> String {
+        format!(
+            "the UnitSystemDef_L03 length name `{}` states {} mm per unit while its stored scale is {} m ({} mm per unit)",
+            self.name,
+            self.name_mm,
+            self.scale_metres,
+            self.scale_metres * 1000.0
+        )
+    }
 }
 
 /// Named products from expanded primitive-data sections.
@@ -1490,6 +1518,33 @@ enum BinaryUnitSelection {
     Selected(legacy::PrincipalUnitSystem),
     Unsupported,
     Conflicting,
+}
+
+fn unit_length_name_mm(name: &str) -> Option<f64> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "mm" => 1.0,
+        "cm" => 10.0,
+        "m" => 1000.0,
+        "in" | "inch" => 25.4,
+        "ft" | "foot" => 304.8,
+        "um" | "micron" => 0.001,
+        _ => return None,
+    })
+}
+
+fn unit_system_from_length_scale_mm(
+    scale: cadmpeg_ir::scalar::PositiveReal,
+) -> legacy::PrincipalUnitSystem {
+    let millimetres = scale.get();
+    if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::MillimeterNewtonSecond
+    } else if (millimetres - 10.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::CentimeterGramSecond
+    } else if (millimetres - 25.4).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::InchPoundMassSecond
+    } else {
+        legacy::PrincipalUnitSystem::LegacyLengthScale(scale)
+    }
 }
 
 fn binary_principal_unit(data: &[u8]) -> BinaryUnitSelection {
@@ -3008,12 +3063,56 @@ pub(crate) fn scan_bytes<'a>(
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
+    let unit_heap_name = expanded_sections
+        .iter()
+        .find(|section| section.name.contains("UnitSystemDef_L03"))
+        .and_then(|section| crate::double_xar::unit_length_name(&section.data));
+    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(unit_length_name_mm);
+    let unit_heap_scale_metres = primitives
+        .double_xar_tables
+        .iter()
+        .find(|table| table.section_name.contains("UnitSystemDef_L03"))
+        .and_then(|table| table.entries.first())
+        .and_then(crate::double_xar::DoubleXarSlot::value)
+        .filter(|metres| metres.is_finite() && *metres > 0.0);
+    let unit_heap_scale_mm = unit_heap_scale_metres
+        .map(|metres| metres * 1000.0)
+        .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
+    let mut heap_conflict = None;
+    let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
+        (Some(name_mm), Some(scale_mm)) => {
+            let largest = name_mm.abs().max(scale_mm.abs()).max(1.0);
+            if (name_mm - scale_mm).abs() > EPS_UNIT_HEAP_NAME_SCALE * largest {
+                heap_conflict = Some(UnitHeapConflict {
+                    name: unit_heap_name.unwrap_or_default(),
+                    name_mm,
+                    scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
+                });
+            }
+            Some(scale_mm)
+        }
+        (Some(name_mm), None) => Some(name_mm),
+        (None, Some(scale_mm)) => Some(scale_mm),
+        (None, None) => None,
+    }
+    .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
+    .and_then(cadmpeg_ir::scalar::PositiveReal::new);
+    let mut unit_heap_conflict = None;
     let principal_unit = match binary_principal_unit(&data) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
-        BinaryUnitSelection::Absent => {
-            legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
+        BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
+            if let Some(unit) =
+                legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
+            {
+                Some(unit)
+            } else if let Some(scale) = unit_heap_scale {
+                unit_heap_conflict = heap_conflict;
+                Some(unit_system_from_length_scale_mm(scale))
+            } else {
+                None
+            }
         }
-        BinaryUnitSelection::Unsupported | BinaryUnitSelection::Conflicting => None,
+        BinaryUnitSelection::Conflicting => None,
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table =
@@ -3407,6 +3506,7 @@ pub(crate) fn scan_bytes<'a>(
             layout,
             census,
             principal_unit,
+            unit_heap_conflict,
             family_table,
             legacy_family_table,
             general_tolerance,
