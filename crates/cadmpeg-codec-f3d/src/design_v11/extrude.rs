@@ -3,6 +3,7 @@
 
 mod at_target;
 mod chain;
+mod target_side;
 
 use cadmpeg_ir::design::construction::{
     kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -221,8 +222,11 @@ enum Sides {
     Two,
     /// The end is the second side, and the first side has no extent.
     Second,
-    /// Both stored sides lie on one side of the origin.
+    /// Both stored distances lie on one side of the origin.
     Same,
+    /// The targets of both stored sides lie on one side of the origin. The end
+    /// is the target of the side `last`, and the start that of the other side.
+    Ahead { last: usize },
 }
 
 struct Extent {
@@ -337,6 +341,14 @@ pub(super) fn extrude(
         source,
     );
     wall_beside_members(body.as_ref(), &kind, &left_out, source);
+    if matches!(sides, Sides::Ahead { .. })
+        && (draft.is_some() || matches!(&body, Some(BodyForm::Thin(wall)) if wall.start.is_some()))
+    {
+        losses.push(F3dLossCode::FeatureExtrudeSameSideShapeAssumed.note(format!(
+            "Extrude {} has its two target planes on one side of its start; the taper and the wall of each side are assumed to run from the start to the target of that side (DR-4564).",
+            source.feature
+        )));
+    }
     let targets = targets(prologue.operation(), source);
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
@@ -491,7 +503,16 @@ fn thin_wall(
             start: Some(wall(1)?),
             ..ThinWall::new(wall(0)?)
         }),
-        Sides::One | Sides::Symmetric | Sides::Two | Sides::Second | Sides::Same => None,
+        Sides::Ahead { last } if second => Some(ThinWall {
+            start: Some(wall(1 - last)?),
+            ..ThinWall::new(wall(last)?)
+        }),
+        Sides::One
+        | Sides::Symmetric
+        | Sides::Two
+        | Sides::Second
+        | Sides::Same
+        | Sides::Ahead { .. } => None,
     }
 }
 
@@ -899,13 +920,39 @@ fn extent(
             | Form::TwoSidedToTargetsOptionTwo
             | Form::TwoSidedToFaces,
         ) => {
-            let [first, second] = faces.two_ends();
-            (
-                Some(stored_reversed),
-                target(-along, second, 1, source),
-                target(along, first, 0, source),
-                Sides::Two,
-            )
+            let targets = faces.two_ends();
+            let placed = target_side::between(targets, prologue, measures, faces, source);
+            let order = placed.map_or(
+                target_side::Order {
+                    reversed: stored_reversed,
+                    last: 0,
+                    same: false,
+                },
+                |(order, _)| order,
+            );
+            let along = if order.reversed { -1.0 } else { 1.0 };
+            let near = 1 - order.last;
+            let start = target(-along, targets[near], near, source);
+            let end = target(along, targets[order.last], order.last, source);
+            let assumed = match placed {
+                None => Some("by its stored direction reversal: its start and its two targets are not read as distinct planes parallel to the profile plane"),
+                Some((_, true)) => {
+                    Some("between its two target planes in the order that their offsets give them")
+                }
+                Some(_) if stored_reversed && !order.reversed => {
+                    Some("between its two target planes, against its stored direction reversal")
+                }
+                Some(_) => None,
+            };
+            if let Some(reading) = assumed {
+                losses.push(target_direction(source, reading));
+            }
+            let sides = if order.same {
+                Sides::Ahead { last: order.last }
+            } else {
+                Sides::Two
+            };
+            (Some(order.reversed), start, end, sides)
         }
         Some(Form::SymmetricDistance) => {
             let amount = measures.along.as_ref().and_then(|along| along.length(sign));
@@ -940,12 +987,23 @@ fn extent(
             Limit::ThroughAll,
             Sides::Symmetric,
         ),
-        Some(Form::OneSidedToFace) => (
-            Some(stored_reversed),
-            Limit::AtOrigin,
-            target(along, faces.end(), 0, source),
-            Sides::One,
-        ),
+        Some(Form::OneSidedToFace) => {
+            let toward = target_side::toward(faces.end(), prologue, measures, faces, source);
+            let reversed = toward.as_ref().map_or(stored_reversed, |to| to.reversed);
+            let along = if reversed { -1.0 } else { 1.0 };
+            let end = target(along, faces.end(), 0, source);
+            let assumed = match toward {
+                None => Some("by its stored direction reversal: its target is not read as a plane that the whole profile meets on one side of its start plane"),
+                Some(to) if to.by_offset => {
+                    Some("to its target plane as its offset moves it across the start plane")
+                }
+                Some(_) => None,
+            };
+            if let Some(reading) = assumed {
+                losses.push(target_direction(source, reading));
+            }
+            (Some(reversed), Limit::AtOrigin, end, Sides::One)
+        }
         Some(Form::OneSidedThroughNext) => (
             Some(stored_reversed),
             Limit::AtOrigin,
@@ -959,6 +1017,14 @@ fn extent(
             Sides::One,
         ),
     };
+    if reversed
+        .is_some_and(|reversed| !target_side::on_sides(reversed, prologue, measures, faces, source))
+    {
+        losses.push(target_direction(
+            source,
+            "as its stored direction reversal or the sign of its distance states: the target of one of its two sides is not read on its own side of the start",
+        ));
+    }
     Extent {
         reversed,
         span: Some(Span::Between {
@@ -1134,6 +1200,22 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
+/// The assumed `reading` of the direction of an extrusion to a target.
+fn target_direction(source: &Source<'_>, reading: &str) -> LossNote {
+    F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
+        "Extrude {} travels {reading} (DR-461).",
+        source.feature
+    ))
+}
+
+/// Whether an extrusion with a selected-face start holds no start group, and
+/// so starts at the offset profile plane (DR-322).
+fn absent_start_group(prologue: DesignExtrudePrologue, faces: &LimitGroups<'_>) -> bool {
+    faces.start.is_empty()
+        && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
+        && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
+}
+
 /// The start, with `sign` the sign of the direction along the profile normal.
 fn origin(
     prologue: DesignExtrudePrologue,
@@ -1148,11 +1230,7 @@ fn origin(
     let offset = match prologue.start() {
         DesignExtrudeStart::ProfilePlane => return Some(ExtrudeOrigin::ProfilePlane),
         DesignExtrudeStart::OffsetProfilePlane => true,
-        DesignExtrudeStart::FromFace => {
-            faces.start.is_empty()
-                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
-                && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-        }
+        DesignExtrudeStart::FromFace => absent_start_group(prologue, faces),
     };
     if offset {
         let offset = stored.and_then(|offset| offset.length(sign));
@@ -1169,12 +1247,12 @@ fn origin(
     }
     let stored = stored.filter(|offset| offset.value != 0.0);
     let cosine = match faces.start[..] {
-        [group] => facing(group, source),
+        [group] => facing(group, source).or_else(|| target_side::facing(group, prologue, source)),
         _ => None,
     };
     if stored.is_some() && cosine.is_none_or(|cosine| 1.0 - cosine.abs() > EPS_PARALLEL) {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-            "Extrude {} assumes the travel reading of its start-face offset; the specification settles it only for a planar start face whose outward normal the decoder resolves parallel or antiparallel to the travel. An inclined planar face reads the stored distance divided by the normal-travel cosine, and any other start face keeps the stored distance along the travel (DR-1085).",
+            "Extrude {} assumes the direction of its start offset; the specification settles it only for a start plane or a planar start face whose normal the decoder resolves parallel or antiparallel to the travel. An inclined one reads the stored distance divided by the normal-travel cosine, and any other start keeps the stored distance along the travel (DR-1085).",
             source.feature
         )));
     }
@@ -1189,7 +1267,8 @@ fn origin(
             return Some(ExtrudeOrigin::Plane(plane));
         }
     }
-    // The stored offset runs along the outward normal of the start face.
+    // The stored offset runs along the outward normal of the start face, or
+    // along the normal of the start plane.
     let offset = stored.and_then(|offset| match cosine {
         Some(cosine) if 1.0 - cosine.abs() > EPS_PARALLEL => {
             Length::new(offset.value / (cosine * sign)).map(Dimension::Literal)
@@ -1453,8 +1532,9 @@ fn draft(
             Some(DesignExtrudeExtent::SymmetricThroughAll) => [first, first],
             _ => [first, None],
         }),
-        Sides::Two => Some([first, second]),
+        Sides::Two | Sides::Ahead { last: 0 } => Some([first, second]),
         Sides::Second => Some([second, None]),
+        Sides::Ahead { .. } => Some([second, first]),
         Sides::One | Sides::Symmetric | Sides::Same => None,
     };
     if ends.is_none() {
