@@ -279,6 +279,53 @@ fn circular_partial_turn_has_no_sense_note() {
     assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
+#[test]
+fn circular_partial_turn_warns_only_when_clockwise() {
+    use crate::loss::SolidEdgeLossCode;
+    let sense_code = SolidEdgeLossCode::FeaturePatternSenseAssumed
+        .note("")
+        .code
+        .local_code()
+        .to_owned();
+    let decode_directed = |count: u32, step: f64, dir: u8| {
+        decode(pattern_document(&PatternSpec {
+            frame: &XY,
+            seed: 10,
+            kind: 2,
+            counts: [count, 0],
+            steps: [step, 0.0],
+            geometry: &[Member2d::DirectedArc([0.020, 0.015, 0.01, 0.0, TAU], dir)],
+            guid: true,
+        }))
+    };
+
+    for (count, step, dir, expect_note) in [
+        (3, FRAC_PI_6, 0, true),
+        (3, FRAC_PI_6, 1, false),
+        (3, 5.0 * FRAC_PI_6, 0, true),
+        (6, FRAC_PI_3, 0, false),
+        (1, FRAC_PI_6, 0, false),
+    ] {
+        let result = decode_directed(count, step, dir);
+        let PatternLayout::Circular(CircularLayout { axis, angular, .. }) =
+            &pattern(&result).layout
+        else {
+            panic!("expected a circular layout");
+        };
+        let direction = axis.resolved.as_ref().unwrap().direction.as_raw();
+        assert!(near3(
+            [direction.x, direction.y, direction.z],
+            [0.0, 0.0, 1.0]
+        ));
+        assert_angle_pitch(angular, count, step);
+        assert_eq!(
+            codes(&result).contains(&sense_code),
+            expect_note,
+            "count={count} step={step} dir={dir}"
+        );
+    }
+}
+
 fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     let PatternLayout::Mirror(MirrorLayout { plane, .. }) = &pattern(result).layout else {
         panic!("expected a mirror layout");

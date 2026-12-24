@@ -2110,7 +2110,12 @@ the profile normal `A` (§5.1). For a `JMSmartPatternFunction` circular pattern
 result-group order: `1` steps counter-clockwise so result group `r` (counted
 from `0`) is instance `[r + 1]`, and `0` steps clockwise so, for a full-turn
 pattern, result group `r` is instance `[count - (r + 1)]` in the
-counter-clockwise frame convention.
+counter-clockwise frame convention. For a partial circular pattern (count above
+`1` and `count` times the step more than `1e-4` rad from a full turn) whose
+`CLSID_JArc2d` direction byte is `0`, the turning direction of the pattern
+layout is not confirmed for `JMFastPatternFunction`, `JMBodyPatternFunction`,
+or `JMSmartPatternFunction`. The decoder keeps counter-clockwise turns about
+the profile normal `A` and charges `feature.pattern-sense-assumed` (DR-4539).
 
 A `JMFastPatternFunction` or `JMBodyPatternFunction` carrier part names no
 per-copy instance identifier or seed face in the face attributes, so faces

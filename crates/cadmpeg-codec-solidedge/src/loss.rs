@@ -142,6 +142,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSweepCurvePathAssumed,
     FeatureMirrorLayoutAssumed,
     FeatureBodyPatternAssumed,
+    FeaturePatternSenseAssumed,
     FamilyMemberUnread,
     FamilyReplacementAssumed,
     FamilyOccurrenceMismatch,
@@ -614,6 +615,10 @@ impl SolidEdgeLossCode {
             Self::FeatureBodyPatternAssumed => (
                 "feature.body-pattern-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeaturePatternSenseAssumed => (
+                "feature.pattern-sense-assumed",
+                LossTaxonomy::CarrierAxisInferred,
             ),
             Self::FeaturePlaneConstructionAssumed => (
                 "feature.plane-construction-assumed",
@@ -1155,6 +1160,20 @@ mod tests {
                 .code
                 .local_code(),
             "feature.body-pattern-assumed"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FeaturePatternSenseAssumed
+                .note("")
+                .code
+                .local_code(),
+            "feature.pattern-sense-assumed"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FeaturePatternSenseAssumed
+                .note("")
+                .code
+                .strict_floor(),
+            None
         );
         for (code, expected) in [
             (

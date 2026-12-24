@@ -7,8 +7,10 @@
 //! `feature.pattern-unread`. A pattern states its instances as the pattern's
 //! result only. The instances of a circular pattern turn counter-clockwise
 //! about the profile normal, which is a positive step about the axis
-//! direction. Stored lengths are metres and stored angles are radians; the
-//! design states millimetres.
+//! direction. For a partial circular pattern whose arc stores the clockwise
+//! direction byte, that turning direction is assumed and adds
+//! `feature.pattern-sense-assumed`. Stored lengths are metres and stored
+//! angles are radians; the design states millimetres.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -154,6 +156,8 @@ const FIRST_STEP_AFTER_GUID: usize = 34;
 const SECOND_STEP_AFTER_GUID: usize = 42;
 /// Bytes by which the parameters of the older pattern object come earlier (§8.1).
 const OLDER_PARAMETER_SHIFT: usize = 8;
+/// Tolerance in radians when comparing `count * step` against a full turn.
+const FULL_TURN_TOLERANCE: f64 = 1e-4;
 /// The pattern kinds (§8.1).
 const KIND_RECTANGULAR: u32 = 1;
 const KIND_CIRCULAR: u32 = 2;
@@ -661,7 +665,7 @@ fn read_pattern(
     part: &Object<'_>,
     end: usize,
     seed_override: Option<u32>,
-) -> Result<FeatureOperation, String> {
+) -> Result<(FeatureOperation, Option<u8>), String> {
     let seed_layout = (function_name(part).as_deref() == Some(FAST_PATTERN_FUNCTION))
         .then_some(FAST_PATTERN_SEED_LAYOUT);
     let raw_seeds = match seed_layout.map(|layout| carrier_seed_list(part, end, layout)) {
@@ -685,8 +689,9 @@ fn read_pattern(
     let (frame, object) = pattern_2d_of_profile(cluster, types, profile)?;
     let seeds = seeds(&ids)?;
     let base = parameter_base(types, &object)?;
-    let layout = sketch_layout(cluster, types, &frame, &object, base)?;
-    Ok(pattern(seeds, layout))
+    let (layout, arc_direction) =
+        sketch_layout_with_direction(cluster, types, &frame, &object, base)?;
+    Ok((pattern(seeds, layout), arc_direction))
 }
 
 /// The total number of instances stated by a linear or circular layout.
@@ -1255,6 +1260,27 @@ pub(crate) fn mirror_copy_entries(
     Some((copy_list_id, pairs))
 }
 
+fn is_full_turn(count: u32, step: f64) -> bool {
+    (f64::from(count) * step - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE
+}
+
+fn is_partial_clockwise(operation: &FeatureOperation, arc_direction: Option<u8>) -> bool {
+    let FeatureOperation::Pattern(pat) = operation else {
+        return false;
+    };
+    let PatternLayout::Circular(circular) = &pat.layout else {
+        return false;
+    };
+    let Spacing::Pitch {
+        count: Some(Dimension::Literal(count)),
+        pitch: Some(Dimension::Literal(step)),
+    } = circular.angular.spacing
+    else {
+        return false;
+    };
+    count > 1 && arc_direction == Some(0) && !is_full_turn(count, step.get())
+}
+
 /// The copy index of smart-pattern occurrence `result_idx + 1` in the emitted
 /// pattern layout's coordinate convention (§8.1, §8.3). Returns `None` when
 /// the layout is unresolved, multi-run, or a partial clockwise arc.
@@ -1298,9 +1324,7 @@ fn smart_pattern_instance_index(
             }
             let coord = match arc_direction {
                 Some(1) => occ,
-                Some(0) if (f64::from(count) * step - std::f64::consts::TAU).abs() <= 1e-4 => {
-                    count.checked_sub(occ)?
-                }
+                Some(0) if is_full_turn(count, step) => count.checked_sub(occ)?,
                 _ => return None,
             };
             Some(InstanceIndex(vec![i32::try_from(coord).ok()?]))
@@ -1500,6 +1524,7 @@ pub(crate) fn project(
         let mut carrier_for_link: Option<CarrierPart<'_>> = None;
         let mut smart_for_link: Option<(SmartPattern, Option<u8>)> = None;
         let mut mirror_entries: Option<Vec<(u32, u32)>> = None;
+        let mut arc_direction: Option<u8> = None;
         let (read, what, wrapped_fast_mirror) = match group_function_part(cluster, types, &group) {
             Err(reason) => (Err(reason), "pattern wrapper", false),
             Ok(Some(carrier)) => {
@@ -1517,8 +1542,8 @@ pub(crate) fn project(
                         "fast mirror",
                         carrier.seed_override.is_some(),
                     ),
-                    BODY_PATTERN_FUNCTION => (
-                        read_pattern(
+                    BODY_PATTERN_FUNCTION => {
+                        let op = match read_pattern(
                             cluster,
                             types,
                             &listed_index,
@@ -1526,12 +1551,17 @@ pub(crate) fn project(
                             &carrier.part,
                             carrier.end,
                             carrier.seed_override,
-                        ),
-                        "body pattern",
-                        false,
-                    ),
-                    _ => (
-                        read_pattern(
+                        ) {
+                            Ok((op, dir)) => {
+                                arc_direction = dir;
+                                Ok(op)
+                            }
+                            Err(reason) => Err(reason),
+                        };
+                        (op, "body pattern", false)
+                    }
+                    _ => {
+                        let op = match read_pattern(
                             cluster,
                             types,
                             &listed_index,
@@ -1539,10 +1569,15 @@ pub(crate) fn project(
                             &carrier.part,
                             carrier.end,
                             carrier.seed_override,
-                        ),
-                        "pattern",
-                        false,
-                    ),
+                        ) {
+                            Ok((op, dir)) => {
+                                arc_direction = dir;
+                                Ok(op)
+                            }
+                            Err(reason) => Err(reason),
+                        };
+                        (op, "pattern", false)
+                    }
                 };
                 carrier_for_link = Some(carrier);
                 res
@@ -1563,7 +1598,10 @@ pub(crate) fn project(
                         &smart,
                         &prior,
                     ) {
-                        Ok((op, dir)) => (Ok(op), dir),
+                        Ok((op, dir)) => {
+                            arc_direction = dir;
+                            (Ok(op), dir)
+                        }
                         Err(reason) => (Err(reason), None),
                     };
                     smart_for_link = Some((smart, res.1));
@@ -1635,6 +1673,12 @@ pub(crate) fn project(
                 if what == "body pattern" {
                     losses.push(SolidEdgeLossCode::FeatureBodyPatternAssumed.note(
                         "the body-pattern carrier and profile are read as a pattern of the seed",
+                    ));
+                }
+                if is_partial_clockwise(&operation, arc_direction) {
+                    losses.push(SolidEdgeLossCode::FeaturePatternSenseAssumed.note(
+                        "the partial circular pattern stores a clockwise arc direction; \
+                         the layout assumes counter-clockwise turns about the profile normal",
                     ));
                 }
                 if what == "mirror" && own_mirror.is_some() {
