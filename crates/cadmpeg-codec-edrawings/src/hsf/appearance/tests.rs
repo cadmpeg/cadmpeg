@@ -482,7 +482,6 @@ fn texture_and_style_matching_requires_exact_names_and_whole_components() {
         texture_notes: std::collections::BTreeMap::new(),
         next_binding: 0,
         next_asset: 0,
-        admitted: 0,
     };
     assert_eq!(
         find_image_for_texture(&index, body0, None, "0", &mut emitter),
@@ -1656,7 +1655,6 @@ fn intern_image_asset_charges_before_copying_bytes() {
         texture_notes: std::collections::BTreeMap::new(),
         next_binding: 0,
         next_asset: 0,
-        admitted: 0,
     };
     let mut ir = CadIr::empty();
     let mut claimed = ClaimedSide::default();
@@ -1669,13 +1667,171 @@ fn intern_image_asset_charges_before_copying_bytes() {
         alpha: None,
         reopened_id: None,
     };
-    let err = emitter.intern_image_asset(&ctx, &mut ir, &image, &mut claimed);
+    let mut admitted = 0_u64;
+    let err = emitter.intern_image_asset(&ctx, &mut ir, &image, &mut claimed, &mut admitted);
     assert!(err.is_err(), "expected resource limit error");
     assert!(
         emitter.texture_notes.is_empty(),
         "expected charge before copying/recording notes, got {:?}",
         emitter.texture_notes
     );
+}
+
+#[test]
+fn rollback_assets_since_resets_running_entity_total() {
+    use super::{AppearanceContext, ParsedImage};
+    use crate::hsf::emit::NodeMatcher;
+    use crate::hsf::structure::Structure;
+    use crate::hsf::tree::{ClaimedSide, SegmentTree};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+
+    let bytes = b"z";
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    let tree =
+        SegmentTree::collect(&ctx, View::over_retained(bytes), Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let matcher = NodeMatcher::new(&structure);
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let mut app_ctx =
+        AppearanceContext::new(&ctx, &tree, &structure, &matcher, None, &ir, &mut losses).unwrap();
+    let mut claimed = ClaimedSide::default();
+    let mut admitted = 0_u64;
+    let prev_assets = ir.model.assets.len();
+    let jpg = sample_jpeg(5);
+    let image = ParsedImage {
+        offset: 1,
+        name: "img".to_owned(),
+        compression: 2,
+        data: &jpg,
+        alpha: None,
+        reopened_id: None,
+    };
+    let asset = app_ctx
+        .emitter
+        .intern_image_asset(&ctx, &mut ir, &image, &mut claimed, &mut admitted)
+        .unwrap();
+    assert!(asset.is_some());
+    assert_eq!(admitted, 1);
+    app_ctx.rollback_assets_since(prev_assets, &mut ir, &mut admitted);
+    assert!(ir.model.assets.is_empty());
+    assert_eq!(
+        admitted,
+        u64::try_from(ir.entity_count()).unwrap(),
+        "admitted must match ir.entity_count() after rollback"
+    );
+}
+
+#[test]
+fn locked_node_without_colour_keeps_sub_transparency_over_body_colour() {
+    for as_assembly in [false, true] {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        let node_name = if as_assembly {
+            "assempart0"
+        } else {
+            "instance0"
+        };
+        s.open(node_name);
+        lock_face_colour_record(&mut s);
+        s.open("part");
+        s.open("/include library/shared/body0");
+        s.colour([0, 255, 0]);
+        // sub0 sets only transmission (no colour); sub1 sets neither.
+        s.open("body0sub0");
+        s.raw(&[b'"', 1, 0x08, 0, 128, 128, 128]);
+        for _ in 0..3 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.open("body0sub1");
+        for _ in 0..3 {
+            s.shell_placeholder().slot();
+        }
+        s.close().close();
+        s.include("/include library/shared/body0");
+        s.close().close();
+        if as_assembly {
+            s.open("assempart1").open("part");
+            s.open("/include library/shared/body1")
+                .colour([128, 128, 128]);
+            for _ in 0..6 {
+                s.shell_placeholder().slot();
+            }
+            s.close();
+            s.include("/include library/shared/body1");
+            s.close().close();
+        }
+        s.close().close().close().close().close();
+        s.separator();
+        emit_box_shells(&mut s, 0, &[]);
+        if as_assembly {
+            emit_box_shells(&mut s, 6, &[]);
+        }
+        s.separator().trailer_and_end();
+
+        let ir = decode_bytes(&part_package(&s.into_bytes()));
+        let body0 = &ir.geometry.bodies[0];
+        let path = as_assembly.then(|| {
+            cadmpeg_ir::design::selection::OccurrencePath(vec![
+                cadmpeg_ir::design::selection::PathStep {
+                    occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
+                        ir.model.occurrences[0].id.clone(),
+                    ),
+                    configuration: None,
+                },
+            ])
+        });
+        let regions: std::collections::BTreeSet<_> = ir
+            .geometry
+            .regions
+            .iter()
+            .filter(|r| r.body == body0.id)
+            .map(|r| &r.id)
+            .collect();
+        let shells: std::collections::BTreeSet<_> = ir
+            .geometry
+            .shells
+            .iter()
+            .filter(|sh| regions.contains(&sh.region))
+            .map(|sh| &sh.id)
+            .collect();
+        let mut rgba: Vec<[u8; 4]> = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|f| shells.contains(&f.shell))
+            .map(|f| {
+                let target = cadmpeg_ir::references::InstanceTarget {
+                    entity: AppearanceTarget::Face(f.id.clone()),
+                    path: path.clone(),
+                    state: None,
+                };
+                let c = ir
+                    .effective_display_color(&target)
+                    .unwrap()
+                    .expect("face colour");
+                let to_u8 = |v: f64| {
+                    (0_u8..=255)
+                        .find(|&b| (f64::from(b) / 255.0 - v).abs() < 0.5 / 255.0 + 1.0e-6)
+                        .unwrap()
+                };
+                [to_u8(c.r()), to_u8(c.g()), to_u8(c.b()), to_u8(c.a())]
+            })
+            .collect();
+        rgba.sort_unstable();
+        let mut expected = vec![[0, 255, 0, 127]; 3];
+        expected.extend(vec![[0, 255, 0, 255]; 3]);
+        expected.sort_unstable();
+        assert_eq!(rgba, expected, "mismatch for as_assembly={as_assembly}");
+    }
 }
 
 #[test]
@@ -1714,7 +1870,6 @@ fn style_lookup_benchmark_20k_and_200k() {
             texture_notes: std::collections::BTreeMap::new(),
             next_binding: 0,
             next_asset: 0,
-            admitted: 0,
         };
         let mut amb = 0_usize;
         if let Some(app) = index.seg_app.get(&root) {
@@ -1755,7 +1910,6 @@ fn style_lookup_benchmark_20k_and_200k() {
             texture_notes: std::collections::BTreeMap::new(),
             next_binding: 0,
             next_asset: 0,
-            admitted: 0,
         };
         let mut uniq = 0_usize;
         for (&seg_id, app) in &index.seg_app {

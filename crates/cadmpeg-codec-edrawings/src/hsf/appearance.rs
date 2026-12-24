@@ -241,7 +241,6 @@ struct Emitter {
     texture_notes: BTreeMap<String, usize>,
     next_binding: usize,
     next_asset: usize,
-    admitted: u64,
 }
 
 /// One texture reference ready to attach to an appearance.
@@ -315,7 +314,6 @@ impl<'a> AppearanceContext<'a> {
                 texture_notes: BTreeMap::new(),
                 next_binding: ir.model.appearance_bindings.len(),
                 next_asset: ir.model.assets.len(),
-                admitted: u64_from_index(ir.entity_count()),
             },
             dropped_overrides,
         })
@@ -327,7 +325,12 @@ impl<'a> AppearanceContext<'a> {
     }
 
     /// Drops assets appended since `prev_assets` when body building fails.
-    pub(super) fn rollback_assets_since(&mut self, prev_assets: usize, ir: &mut CadIr) {
+    pub(super) fn rollback_assets_since(
+        &mut self,
+        prev_assets: usize,
+        ir: &mut CadIr,
+        admitted: &mut u64,
+    ) {
         if ir.model.assets.len() <= prev_assets {
             return;
         }
@@ -340,7 +343,7 @@ impl<'a> AppearanceContext<'a> {
         self.emitter
             .asset_cache
             .retain(|_, id| !removed.contains(id));
-        self.emitter.admitted = u64_from_index(ir.entity_count());
+        *admitted = u64_from_index(ir.entity_count());
     }
 
     /// Resolves body-level and sub-segment appearances and textures for library
@@ -350,10 +353,10 @@ impl<'a> AppearanceContext<'a> {
         &mut self,
         ctx: &DecodeContext<'_>,
         structure: &Structure,
-        library_index: usize,
-        single_node: Option<usize>,
+        (library_index, single_node): (usize, Option<usize>),
         ir: &mut CadIr,
         claimed: &mut ClaimedSide,
+        admitted: &mut u64,
     ) -> Result<PreparedBody, CodecError> {
         let Some(library) = structure.bodies.get(library_index) else {
             return Ok(PreparedBody {
@@ -392,8 +395,7 @@ impl<'a> AppearanceContext<'a> {
             &self.index,
             (body_seg, None),
             body_xml,
-            ir,
-            claimed,
+            (ir, claimed, admitted),
             &mut self.emitter,
         )?;
         let single_node_ref = single_node.and_then(|idx| structure.nodes.get(idx));
@@ -412,8 +414,7 @@ impl<'a> AppearanceContext<'a> {
                 &self.index,
                 (Some(n.seg_id), None),
                 node_xml,
-                ir,
-                claimed,
+                (ir, claimed, admitted),
                 &mut self.emitter,
             )?
         } else {
@@ -470,8 +471,7 @@ impl<'a> AppearanceContext<'a> {
                 &self.index,
                 (Some(sub.segment), body_seg),
                 sub_xml,
-                ir,
-                claimed,
+                (ir, claimed, admitted),
                 &mut self.emitter,
             )?;
             let layers = LayerInputs {
@@ -545,9 +545,9 @@ impl<'a> AppearanceContext<'a> {
         ctx: &DecodeContext<'_>,
         body_id: &BodyId,
         prepared: &PreparedBody,
-        face_start: usize,
-        face_groups: &[u32],
+        (face_start, face_groups): (usize, &[u32]),
         ir: &mut CadIr,
+        admitted: &mut u64,
     ) -> Result<(), CodecError> {
         let body_app = &prepared.body_app;
         if body_app.base_color.is_some()
@@ -555,14 +555,16 @@ impl<'a> AppearanceContext<'a> {
             || !body_app.properties.is_empty()
             || !body_app.textures.is_empty()
         {
-            let app_id = self.emitter.intern_appearance(ctx, ir, body_app)?;
+            let app_id = self
+                .emitter
+                .intern_appearance(ctx, ir, body_app, admitted)?;
             self.emitter.bind(
                 ctx,
                 ir,
                 AppearanceTarget::Body(body_id.clone()),
                 app_id,
-                None,
-                None,
+                (None, None),
+                admitted,
             )?;
         }
         if !prepared.has_diff_groups {
@@ -594,15 +596,23 @@ impl<'a> AppearanceContext<'a> {
             let app_id = match group_app_ids.get(g_idx).and_then(Option::as_ref) {
                 Some(id) => id.clone(),
                 None => {
-                    let id = self.emitter.intern_appearance(ctx, ir, group_app)?;
+                    let id = self
+                        .emitter
+                        .intern_appearance(ctx, ir, group_app, admitted)?;
                     if let Some(slot) = group_app_ids.get_mut(g_idx) {
                         *slot = Some(id.clone());
                     }
                     id
                 }
             };
-            self.emitter
-                .bind(ctx, ir, AppearanceTarget::Face(face_id), app_id, None, None)?;
+            self.emitter.bind(
+                ctx,
+                ir,
+                AppearanceTarget::Face(face_id),
+                app_id,
+                (None, None),
+                admitted,
+            )?;
         }
         Ok(())
     }
@@ -615,6 +625,7 @@ impl<'a> AppearanceContext<'a> {
         targets: FinishInputs<'_>,
         ir: &mut CadIr,
         claimed: &mut ClaimedSide,
+        admitted: &mut u64,
         losses: &mut Vec<LossNote>,
     ) -> Result<(), CodecError> {
         let FinishInputs {
@@ -680,8 +691,7 @@ impl<'a> AppearanceContext<'a> {
                 &self.index,
                 (node_seg, None),
                 node_xml,
-                ir,
-                claimed,
+                (ir, claimed, admitted),
                 &mut self.emitter,
             )?;
             let resolved = resolve_appearance(
@@ -714,7 +724,9 @@ impl<'a> AppearanceContext<'a> {
             if same_as_all_bodies {
                 continue;
             }
-            let app_id = self.emitter.intern_appearance(ctx, ir, &resolved)?;
+            let app_id = self
+                .emitter
+                .intern_appearance(ctx, ir, &resolved, admitted)?;
             // An Outer binding with no base_color clears effective_display_color
             // to None; lock overrides only when a colour is stated.
             let precedence = if resolved.locked && resolved.base_color.is_some() {
@@ -727,12 +739,13 @@ impl<'a> AppearanceContext<'a> {
                 ir,
                 AppearanceTarget::Occurrence(occ.occurrence_id.clone()),
                 app_id,
-                Some(precedence),
-                Some(node.segment.clone()),
+                (Some(precedence), Some(node.segment.clone())),
+                admitted,
             )?;
         }
 
-        self.dropped_overrides += self.emit_non_current_states(ctx, &targets, &occ_by_node, ir)?;
+        self.dropped_overrides +=
+            self.emit_non_current_states(ctx, &targets, &occ_by_node, ir, admitted)?;
         if self.dropped_overrides > 0 {
             losses.push(EdrawingsLossCode::AppearanceOverrideDropped.note(format!(
                 "{} display-state appearance overrides could not be transferred",
@@ -868,16 +881,8 @@ fn resolve_locked_colour(layers: LayerInputs<'_>) -> (Option<[f64; 3]>, Option<f
             .or_else(|| layer_rgb(layers.body, layers.body_xml, false))
             .or(layers.fallback_rgb);
         (rgb, Some(tr), false)
-    } else if let Some(c) = layer_rgb(layers.sub, layers.sub_xml, false) {
-        let tr = layer_transmission(layers.sub, layers.sub_xml, false).or(Some(0.0));
-        (Some(c), tr, false)
-    } else if let Some(c) = layer_rgb(layers.body, layers.body_xml, false) {
-        let tr = layer_transmission(layers.body, layers.body_xml, false).or(Some(0.0));
-        (Some(c), tr, false)
     } else {
-        let tr = layer_transmission(layers.sub, layers.sub_xml, false)
-            .or_else(|| layer_transmission(layers.body, layers.body_xml, false));
-        (tr.and(layers.fallback_rgb), tr, false)
+        resolve_nearest_colour(layers)
     }
 }
 
@@ -1646,8 +1651,7 @@ fn resolve_segment_textures(
     index: &TreeIndex<'_>,
     (seg, fallback_seg): (Option<SegmentId>, Option<SegmentId>),
     xml: Option<&XmlMaterial>,
-    ir: &mut CadIr,
-    claimed: &mut ClaimedSide,
+    (ir, claimed, admitted): (&mut CadIr, &mut ClaimedSide, &mut u64),
     emitter: &mut Emitter,
 ) -> Result<Vec<ResolvedTexture>, CodecError> {
     let Some(seg_id) = seg else {
@@ -1675,7 +1679,7 @@ fn resolve_segment_textures(
             emitter.record_texture_note("referenced texture images are not embedded", 1);
             continue;
         };
-        let Some(asset_id) = emitter.intern_image_asset(ctx, ir, image, claimed)? else {
+        let Some(asset_id) = emitter.intern_image_asset(ctx, ir, image, claimed, admitted)? else {
             continue;
         };
         let mapping = build_texture_mapping(
@@ -1952,6 +1956,7 @@ impl AppearanceContext<'_> {
         targets: &FinishInputs<'_>,
         occ_by_node: &BTreeMap<usize, &EmittedOccurrence>,
         ir: &mut CadIr,
+        admitted: &mut u64,
     ) -> Result<usize, CodecError> {
         let structure = targets.structure;
         let matcher = targets.matcher;
@@ -2000,7 +2005,7 @@ impl AppearanceContext<'_> {
                         },
                         Vec::new(),
                     );
-                    let app_id = emitter.intern_appearance(ctx, ir, &resolved)?;
+                    let app_id = emitter.intern_appearance(ctx, ir, &resolved, admitted)?;
                     Some(InstanceAppearance {
                         appearance: app_id,
                         precedence: if locked {
@@ -2036,7 +2041,7 @@ impl AppearanceContext<'_> {
                 existing.appearances.extend(appearances);
                 ctx.admit_entities(
                     u64_from_index(ir.entity_count()),
-                    &mut emitter.admitted,
+                    admitted,
                     ADMIT_APPEARANCE,
                 )?;
             } else {
@@ -2102,6 +2107,7 @@ impl Emitter {
         ir: &mut CadIr,
         image: &ParsedImage<'_>,
         claimed: &mut ClaimedSide,
+        admitted: &mut u64,
     ) -> Result<Option<AssetId>, CodecError> {
         if let Some(reopened_id) = image.reopened_id {
             claimed.objects.insert(reopened_id);
@@ -2162,7 +2168,7 @@ impl Emitter {
         ir.model.assets.push(asset);
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
-            &mut self.admitted,
+            admitted,
             ADMIT_APPEARANCE,
         )?;
         self.asset_cache.insert(image.offset, id.clone());
@@ -2174,6 +2180,7 @@ impl Emitter {
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         resolved: &ResolvedAppearance,
+        admitted: &mut u64,
     ) -> Result<AppearanceId, CodecError> {
         let mut key = String::new();
         if let Some(name) = &resolved.name {
@@ -2236,7 +2243,7 @@ impl Emitter {
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
-            &mut self.admitted,
+            admitted,
             ADMIT_APPEARANCE,
         )?;
         self.appearance_cache.insert(key, id.clone());
@@ -2249,8 +2256,8 @@ impl Emitter {
         ir: &mut CadIr,
         target: AppearanceTarget,
         appearance: AppearanceId,
-        precedence: Option<AppearancePrecedence>,
-        source_entity_id: Option<String>,
+        (precedence, source_entity_id): (Option<AppearancePrecedence>, Option<String>),
+        admitted: &mut u64,
     ) -> Result<(), CodecError> {
         let id = AppearanceBindingId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "appearance-binding"),
@@ -2269,7 +2276,7 @@ impl Emitter {
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
-            &mut self.admitted,
+            admitted,
             ADMIT_APPEARANCE,
         )?;
         Ok(())

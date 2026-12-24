@@ -1012,8 +1012,14 @@ pub(super) fn emit(
             _ => structure.paths.body_name(library.path_id).to_owned(),
         };
         let prev_assets = ir.model.assets.len();
-        let prepared: PreparedBody =
-            appearance.prepare_body(ctx, structure, *body_index, single_node, ir, claimed)?;
+        let prepared: PreparedBody = appearance.prepare_body(
+            ctx,
+            structure,
+            (*body_index, single_node),
+            ir,
+            claimed,
+            &mut admitted,
+        )?;
         let mut mesh = MeshData::default();
         let mut tri_groups: Vec<u32> = Vec::new();
         let mut tri_colours: Option<Vec<Color>> = prepared.has_diff_colours.then(Vec::new);
@@ -1194,9 +1200,9 @@ pub(super) fn emit(
                     ctx,
                     &summary.body,
                     &prepared,
-                    face_start,
-                    &summary.face_groups,
+                    (face_start, &summary.face_groups),
                     ir,
+                    &mut admitted,
                 )?;
                 let extras = MeshExtras {
                     tri_colours,
@@ -1211,7 +1217,7 @@ pub(super) fn emit(
                 built.push(Some(Built { id: summary.body }));
             }
             Err(error) => {
-                appearance.rollback_assets_since(prev_assets, ir);
+                appearance.rollback_assets_since(prev_assets, ir, &mut admitted);
                 let body = body_id(scope);
                 let cause = match error {
                     MeshBrepError::Empty if names_absent_object => Cause::Unreadable,
@@ -1455,6 +1461,7 @@ pub(super) fn emit(
             },
             ir,
             claimed,
+            &mut admitted,
             losses,
         )?;
         // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
@@ -1657,6 +1664,7 @@ pub(super) fn emit(
         },
         ir,
         claimed,
+        &mut admitted,
         losses,
     )?;
     // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
@@ -2017,5 +2025,124 @@ mod tests {
         assert_eq!(drops.tex_assignments, 1);
         assert!(tess.colors().is_some());
         assert_eq!(tess.texture_coordinates().len(), 1);
+    }
+
+    #[test]
+    fn charges_coloured_assembly_entities_exactly_once() {
+        use super::{emit, EmitInputs};
+        use crate::dialect::Grammar;
+        use crate::hsf::structure::Structure;
+        use crate::hsf::tree::{ClaimedSide, SegmentTree};
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+        use cadmpeg_core::CodecError;
+        use cadmpeg_ir::document::CadIr;
+
+        let mut s = Stream::new();
+        s.header(3).camera("default");
+        s.open("config0");
+        s.open("displaystates");
+        s.user_option("current=disp0");
+        s.open("disp0");
+        s.open("comp0")
+            .user_option("path=assempart0,vis=on,color=0 0 1,transmission=0")
+            .close();
+        s.close();
+        s.open("disp1");
+        s.open("comp0")
+            .user_option("path=assempart1,vis=on,color=1 0 0,transmission=0.5")
+            .close();
+        s.close().close();
+        s.open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("assempart0").user_option("name=PartA").open("part");
+        s.open("/include library/shared/body0");
+        s.colour([200, 200, 200]);
+        s.open("body0sub0").colour([255, 0, 0]);
+        for _ in 0..3 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.open("body0sub1").colour([0, 255, 0]);
+        for _ in 0..3 {
+            s.shell_placeholder().slot();
+        }
+        s.close().close();
+        s.include("/include library/shared/body0");
+        s.close().close();
+        s.open("assempart1").user_option("name=PartB").open("part");
+        s.include("/include library/shared/body0");
+        s.close().close();
+        s.close().close().close().close().close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            s.shell(u32::try_from(idx).unwrap(), &points, &strips);
+        }
+        s.separator().trailer_and_end();
+        let bytes = s.into_bytes();
+
+        let run_with_limit = |limit: u64, do_emit: bool| -> Result<usize, CodecError> {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_entities = limit;
+            let arena = DecodeArena::new();
+            let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)?;
+            let tree =
+                SegmentTree::collect(&ctx, View::over_retained(&bytes), Grammar::new(19, 10))?;
+            assert!(tree.stop.is_none());
+            let structure = Structure::from_tree_with_header(&ctx, &tree, None, None)?;
+            if !do_emit {
+                return Ok(0);
+            }
+            let mut ir = CadIr::empty();
+            let mut claimed = ClaimedSide::default();
+            let mut losses = Vec::new();
+            let mut given_up = Vec::new();
+            let transferred = emit(
+                &ctx,
+                &EmitInputs {
+                    tree: &tree,
+                    structure: &structure,
+                    materials_xml: None,
+                },
+                &mut ir,
+                &mut claimed,
+                &mut losses,
+                &mut given_up,
+            )?;
+            assert!(transferred);
+            Ok(ir.entity_count())
+        };
+
+        let find_min_limit = |do_emit: bool| -> (u64, usize) {
+            let mut lo = 0_u64;
+            let mut hi = 4096_u64;
+            let emitted = run_with_limit(hi, do_emit).expect("generous limit succeeds");
+            while lo + 1 < hi {
+                let mid = lo + (hi - lo) / 2;
+                if run_with_limit(mid, do_emit).is_ok() {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            (hi, emitted)
+        };
+
+        let (pre_emit, _) = find_min_limit(false);
+        let (exact, emitted) = find_min_limit(true);
+        assert_eq!(
+            exact,
+            pre_emit + u64::try_from(emitted).unwrap(),
+            "appearance and emit must share one entity total"
+        );
+        assert!(run_with_limit(exact, true).is_ok());
+        assert!(matches!(
+            run_with_limit(exact - 1, true),
+            Err(CodecError::ResourceLimit(_))
+        ));
     }
 }

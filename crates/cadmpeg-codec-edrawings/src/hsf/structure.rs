@@ -355,7 +355,7 @@ pub(super) struct Structure {
     pub(super) assumed_option_encodings: usize,
     /// Repeated configuration segment names that received disambiguated keys.
     pub(super) duplicate_config_keys: usize,
-    /// Display-state records carrying `texscaleu` or `texscalev` overrides.
+    /// Display-state component segments carrying `texscaleu` or `texscalev` overrides.
     pub(super) texscale_overrides: usize,
     /// Colour or transmission display-state overrides belonging to inactive
     /// configurations.
@@ -643,8 +643,8 @@ impl Structure {
     }
 }
 
-/// Counts `texscaleu`/`texscalev` records and colour/transmission overrides
-/// inside an inactive configuration's `displaystates` subtree.
+/// Counts `texscaleu`/`texscalev` and colour/transmission overrides per
+/// component segment inside an inactive configuration's `displaystates` subtree.
 fn count_ds_appearance_overrides(
     tree: &SegmentTree<'_>,
     seg_id: SegmentId,
@@ -656,32 +656,33 @@ fn count_ds_appearance_overrides(
         return;
     };
     if is_comp {
+        let mut has_path = false;
+        let mut has_colour = false;
+        let mut has_transmission = false;
+        let mut has_texscale = false;
         for record in &seg.records {
-            let mut has_path = false;
-            let mut has_appearance = false;
-            let mut has_texscale = false;
-            if for_each_option(record.kind, |key, value, _| match key {
+            for_each_option(record.kind, |key, value, _| match key {
                 "path" => has_path = !value.is_empty(),
-                "color" => has_appearance |= parse_rgb_floats(value).is_some(),
-                "transmission" => has_appearance |= parse_unit_float(value).is_some(),
+                "color" => has_colour = parse_rgb_floats(value).is_some(),
+                "transmission" => has_transmission = parse_unit_float(value).is_some(),
                 "texscaleu" | "texscalev" => has_texscale = true,
                 _ => {}
-            }) {
-                if has_texscale {
-                    *texscale += 1;
-                }
-                if has_path && has_appearance {
-                    *overrides += 1;
-                }
-            }
+            });
+        }
+        if has_texscale {
+            *texscale += 1;
+        }
+        if has_path && (has_colour || has_transmission) {
+            *overrides += 1;
         }
     }
     for &child in &seg.children {
         let Some(child_seg) = tree.segment(child) else {
             continue;
         };
-        let next_comp = is_comp || child_seg.name != NAME_SEGMENT;
-        count_ds_appearance_overrides(tree, child, next_comp, texscale, overrides);
+        if child_seg.name != NAME_SEGMENT {
+            count_ds_appearance_overrides(tree, child, true, texscale, overrides);
+        }
     }
 }
 
@@ -1146,8 +1147,16 @@ impl Extractor<'_, '_, '_> {
             _ => enclosing_node,
         };
         let mut seen_matrix = false;
+        let mut has_texscale = false;
         for record in &segment.records {
-            if self.user_option(is_root, role, parent_role, node, record.kind)? {
+            if self.user_option(
+                is_root,
+                role,
+                parent_role,
+                node,
+                record.kind,
+                &mut has_texscale,
+            )? {
                 continue;
             }
             match record.kind {
@@ -1248,6 +1257,9 @@ impl Extractor<'_, '_, '_> {
                 _ => {}
             }
         }
+        if has_texscale {
+            self.structure.texscale_overrides += 1;
+        }
         for &child in &segment.children {
             self.visit(child, body, node, role, is_drawing_2d, is_model_view)?;
         }
@@ -1298,8 +1310,8 @@ impl Extractor<'_, '_, '_> {
         parent_role: Role,
         enclosing_node: Option<usize>,
         kind: RecordKind<'_>,
+        has_texscale: &mut bool,
     ) -> Result<bool, CodecError> {
-        let mut has_texscale = false;
         let mut path_bytes_added = 0_usize;
         let matched = for_each_option(kind, |key, value, assumed| {
             if assumed
@@ -1392,7 +1404,7 @@ impl Extractor<'_, '_, '_> {
                             "color" => component.colour = parse_rgb_floats(value),
                             "transmission" => component.transmission = parse_unit_float(value),
                             "texscaleu" | "texscalev" => {
-                                has_texscale = true;
+                                *has_texscale = true;
                                 untransferred = true;
                                 state_index = Some(component.state);
                             }
@@ -1416,9 +1428,6 @@ impl Extractor<'_, '_, '_> {
         if path_bytes_added > 0 {
             self.ctx
                 .retain_bytes(u64_from_index(path_bytes_added), RETAIN_STRUCTURE)?;
-        }
-        if has_texscale {
-            self.structure.texscale_overrides += 1;
         }
         Ok(matched)
     }

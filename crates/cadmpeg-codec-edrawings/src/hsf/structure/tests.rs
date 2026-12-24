@@ -937,3 +937,64 @@ fn single_hidden_configuration_is_not_ambiguous() {
     assert!(structure.active_config.is_some());
     assert!(!structure.configuration_ambiguous);
 }
+
+#[test]
+fn inactive_and_active_ds_overrides_count_per_component_across_records() {
+    let mut s = Stream::new();
+    // Inactive config0 carries component records split across separate U records.
+    s.open("config0")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .open("displaystates")
+        .open("disp0")
+        // Split path, colour, transmission across 3 records -> 1 override.
+        .open("comp0")
+        .user_option("path=assempart0")
+        .user_option("color=1 0 0")
+        .user_option("transmission=0.25")
+        .open("name")
+        .open("ignored_child")
+        .user_option("path=assempart9,color=0 1 0,texscaleu=2")
+        .close()
+        .close()
+        .close()
+        // Valid colour overwritten by invalid colour, no transmission -> 0 overrides.
+        .open("comp1")
+        .user_option("path=assempart1")
+        .user_option("color=1 0 0")
+        .user_option("color=invalid")
+        .close()
+        // Valid path overwritten by empty path -> 0 overrides.
+        .open("comp2")
+        .user_option("path=assempart2")
+        .user_option("transmission=0.5")
+        .user_option("path=")
+        .close()
+        // texscaleu and texscalev in separate records -> 1 texscale count.
+        .open("comp3")
+        .user_option("texscaleu=2")
+        .user_option("texscalev=3")
+        .close()
+        .close()
+        .close()
+        .close();
+    // Active config1 matches the same per-component rule for texscale and name child.
+    s.open("config1")
+        .open("displaystates")
+        .open("disp0")
+        .open("comp0")
+        .user_option("texscaleu=2")
+        .user_option("texscalev=3")
+        .open("name")
+        .open("ignored_child")
+        .user_option("path=assempart9,color=0 1 0,texscaleu=2")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.inactive_config_overrides, 1);
+    assert_eq!(structure.texscale_overrides, 2);
+}
