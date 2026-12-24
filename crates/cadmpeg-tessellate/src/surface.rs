@@ -10,11 +10,11 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, finite_or_refusal, model_curve_point_by_id,
     nurbs_surface_parameter_near_point, ModelSurfaceEvaluator, SurfacePartials,
 };
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
@@ -287,8 +287,9 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 Some(ProceduralSurfaceDefinition::AxisRevolution(revolution)) => {
                     carrier.periods = [Some(TAU), None];
                     if let Some((domain, periodic)) =
-                        directrix_domain(index, revolution.directrix())
+                        model_curve_interval(index, revolution.directrix())
                     {
+                        let domain = domain.endpoints();
                         if periodic {
                             carrier.periods[1] = Some(domain[1] - domain[0]);
                         }
@@ -312,7 +313,10 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                     carrier.domain = Some([[0.0, spans[0]], [0.0, spans[1]]]);
                 }
                 Some(ProceduralSurfaceDefinition::LinearSweep(linear)) => {
-                    if let Some((domain, periodic)) = directrix_domain(index, linear.directrix()) {
+                    if let Some((domain, periodic)) =
+                        model_curve_interval(index, linear.directrix())
+                    {
+                        let domain = domain.endpoints();
                         if periodic {
                             carrier.periods[0] = Some(domain[1] - domain[0]);
                         }
@@ -888,26 +892,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             None => value,
         }
     }
-}
-
-/// The parameter domain of a directrix and whether it is periodic. A
-/// trimmed curve runs from zero to its span; another curve has the natural
-/// domain of its form.
-fn directrix_domain(index: &ModelIndex<'_>, curve: &CurveId) -> Option<([f64; 2], bool)> {
-    if let Some(procedural) = index
-        .procedural_curves_for_curve(curve.as_str(), StandardIndex)
-        .and_then(|procedurals| procedurals.first().copied())
-    {
-        let ProceduralCurveDefinition::Subset(subset) = procedural.definition() else {
-            return None;
-        };
-        let [start, end] = subset.parameter_range().endpoints();
-        return Some(([0.0, (end - start).abs()], false));
-    }
-    let geometry = index
-        .curves(curve.as_str(), StandardIndex)
-        .and_then(|curve| curve.geometry.solved())?;
-    crate::boundary::natural_domain(geometry)
 }
 
 /// Closed-form normal curvature of a circular cone. The generatrix (`axis`

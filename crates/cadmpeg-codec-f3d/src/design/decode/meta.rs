@@ -8,6 +8,10 @@ use crate::history_records::fast_map::FastMap;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+/// Type GUID and record version keyed by Design entity id, using a fast
+/// integer hasher.
+pub(crate) type StreamTypes<'a> = HashMap<u64, (&'a str, u32), cadmpeg_ir::index::FastBuildHasher>;
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
@@ -1017,14 +1021,16 @@ where
 pub(crate) fn stream_types_by_entity<'a>(
     types: &'a [SegmentType],
     bulk_entry_name: &str,
-) -> HashMap<u64, (&'a str, u32)> {
-    let mut by_entity = HashMap::new();
+) -> StreamTypes<'a> {
+    let cap: usize = bulk_stream_types(types, bulk_entry_name)
+        .map(|design_type| design_type.entities.len())
+        .sum();
+    let mut by_entity =
+        StreamTypes::with_capacity_and_hasher(cap, std::hash::BuildHasherDefault::default());
     for design_type in bulk_stream_types(types, bulk_entry_name) {
+        let value = (design_type.type_guid.as_str(), design_type.version);
         for &entity_id in design_type.entities.values() {
-            by_entity.insert(
-                entity_id,
-                (design_type.type_guid.as_str(), design_type.version),
-            );
+            by_entity.insert(entity_id, value);
         }
     }
     by_entity

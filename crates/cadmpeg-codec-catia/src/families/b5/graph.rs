@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id topology in the CATIA `b5 03` short-frame family.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
+use cadmpeg_core::convert::truncate_f64_to_i64;
 
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
@@ -5685,78 +5685,23 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
         }
     }
     breaks.push(end);
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
+    let (poles, knots) = crate::nurbs::arc_through_breaks(&breaks, angle_at)?;
+    let [reference_x, reference_y] =
+        [reference_x, reference_y].map(|axis| axis.map(|value| radius * value));
+    let control_points = poles
+        .iter()
+        .map(|pole| FiniteVector::new(pole.on(center, reference_x, reference_y)))
+        .collect::<Option<Vec<_>>>()?;
+    let weights = poles
+        .iter()
+        .map(|pole| PositiveReal::new(pole.weight.get()))
+        .collect::<Option<Vec<_>>>()?;
     let mut distinct_knots = Vec::new();
     let mut multiplicities = Vec::new();
-
-    distinct_knots.push(start);
-    multiplicities.push(3);
-    let point = |scale: f64, angle: f64| {
-        [0, 1].map(|axis| {
-            center[axis]
-                + scale * (reference_x[axis] * angle.cos() + reference_y[axis] * angle.sin())
-        })
-    };
-    control_points.push(point(radius, start_angle));
-    weights.push(1.0);
-    let mut total_spans = 0.0;
-    for section in breaks.windows(2) {
-        let &[first, last] = section else {
-            return None;
-        };
-        let [first_angle, last_angle] = [angle_at(first), angle_at(last)];
-        let span_count = ((last_angle - first_angle).abs() / std::f64::consts::FRAC_PI_2).ceil();
-        total_spans += span_count;
-        if !total_spans.is_finite() || total_spans > crate::MAX_EXACT_ARC_SPANS {
-            return None;
-        }
-        // `ceil` answers zero only for an angular span of exactly zero: an arc
-        // that sweeps no angle states no span, which this route refuses as it
-        // refuses every other degeneracy.
-        let span_count = truncate_f64_to_usize(span_count).and_then(std::num::NonZeroUsize::new)?;
-        let span_count = span_count.get();
-        for span in 0..span_count {
-            let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
-            let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
-            let angle0 = first_angle + (last_angle - first_angle) * fraction0;
-            let angle1 = first_angle + (last_angle - first_angle) * fraction1;
-            let middle_weight = ((angle1 - angle0) * 0.5).cos();
-            if middle_weight <= f64::EPSILON {
-                return None;
-            }
-            control_points.push(point(radius / middle_weight, (angle0 + angle1) * 0.5));
-            control_points.push(point(radius, angle1));
-            weights.extend([middle_weight, 1.0]);
-            if span + 1 < span_count {
-                let ordinary = first + (last - first) * fraction1;
-                let knot = if ordinary.is_finite() {
-                    ordinary
-                } else {
-                    cadmpeg_ir::math::interpolate(first, last, fraction1)?.get()
-                };
-                distinct_knots.push(knot);
-                multiplicities.push(2);
-            } else if last != end {
-                distinct_knots.push(last);
-                multiplicities.push(2);
-            }
-        }
+    for run in knots.chunk_by(|left, right| left == right) {
+        distinct_knots.push(FiniteReal::new(*run.first()?)?);
+        multiplicities.push(u32::try_from(run.len()).ok()?);
     }
-    distinct_knots.push(end);
-    multiplicities.push(3);
-    let distinct_knots = distinct_knots
-        .into_iter()
-        .map(FiniteReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let weights = weights
-        .into_iter()
-        .map(PositiveReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let control_points = control_points
-        .into_iter()
-        .map(FiniteVector::new)
-        .collect::<Option<Vec<_>>>()?;
     Some(B5Pcurve {
         object_id: record.object_id,
         surface,

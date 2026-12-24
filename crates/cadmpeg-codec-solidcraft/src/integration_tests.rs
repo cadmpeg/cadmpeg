@@ -313,7 +313,7 @@ fn a_sketch_and_its_extrude_resolve_through_the_parameters() {
     );
     assert_eq!(
         extrude["span"],
-        json!({"kind": "symmetric", "amount": literal(40.0), "measure": "total"})
+        json!({"kind": "symmetric", "amount": literal(20.0), "measure": "per_side"})
     );
     assert_eq!(extrude["output"]["boolean"]["op"]["kind"], "join");
     let result = SolidcraftCodec

@@ -477,7 +477,9 @@ pub struct RevolutionSurfaceConstruction {
     /// interval is in `ProceduralSurface::record_bounds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parameter_interval: Option<IncreasingParameterInterval>,
-    /// Whether the source parameter directions are transposed.
+    /// Whether the first surface parameter turns about the axis and the second
+    /// runs along the directrix. When false, the first runs along the
+    /// directrix.
     transposed: bool,
     /// Cache contract: the revision-gated form, or the legacy
     /// solved-cache tolerance this construction states instead. Absent: it
@@ -521,7 +523,9 @@ struct RevolutionSurfaceConstructionWire {
         deserialize_with = "deserialize_parameter_interval"
     )]
     parameter_interval: Option<[f64; 2]>,
-    /// Whether the source parameter directions are transposed.
+    /// Whether the first surface parameter turns about the axis and the second
+    /// runs along the directrix. When false, the first runs along the
+    /// directrix.
     transposed: bool,
     /// Cache contract: the revision-gated form, or the legacy
     /// solved-cache tolerance this construction states instead. Absent: it
@@ -660,7 +664,7 @@ impl RevolutionSurfaceConstruction {
     pub const fn parameter_interval(&self) -> Option<IncreasingParameterInterval> {
         self.parameter_interval
     }
-    /// Return the transposed.
+    /// Whether the first surface parameter turns about the axis.
     pub fn transposed(&self) -> &bool {
         &self.transposed
     }

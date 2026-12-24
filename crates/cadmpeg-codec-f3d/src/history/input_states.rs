@@ -502,7 +502,7 @@ fn requests(
     scopes: &[DesignParameterScope],
     sources: &Sources<'_>,
     scope_histories: &HashMap<String, String>,
-) -> HashMap<usize, Requests> {
+) -> crate::history_records::fast_map::FastMap<usize, Requests> {
     let positions = scopes
         .iter()
         .enumerate()
@@ -510,7 +510,7 @@ fn requests(
             Some(((native_stream(&scope.id)?, scope.record_index), position))
         })
         .collect::<HashMap<_, _>>();
-    let mut requests = HashMap::<usize, Requests>::new();
+    let mut requests = crate::history_records::fast_map::FastMap::<usize, Requests>::default();
     let mut add = |id: &str, scope: u32, state: Option<i64>, entity, slot: Option<i64>| {
         let position = native_stream(id).and_then(|stream| positions.get(&(stream, scope)));
         let (Some(position), Some(slot)) = (position, slot) else {

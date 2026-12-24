@@ -61,7 +61,7 @@ use crate::global::GlobalTable;
 const EPS_RATIONAL_RULED: f64 = 1.0e-10;
 const EPS_LINEAR_BEZIER_RULED: f64 = 1.0e-5;
 
-use super::{angular_basis, offset_indicator_parameters, tabulated_directrix_type_allowed};
+use super::{offset_indicator_parameters, revolution_turn, tabulated_directrix_type_allowed};
 
 /// Asserts the version that governed the decode of `result`.
 #[track_caller]
@@ -405,12 +405,12 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
 }
 
 #[test]
-fn angular_basis_canonicalizes_a_full_sweep_with_decimal_roundoff() {
-    let basis = angular_basis(0.0, std::f64::consts::TAU + std::f64::consts::TAU * 5.0e-13)
+fn a_revolution_turn_canonicalizes_a_full_sweep_with_decimal_roundoff() {
+    let turn = revolution_turn([0.0, std::f64::consts::TAU + std::f64::consts::TAU * 5.0e-13])
         .expect("a near-full finite sweep has an exact rational basis");
 
-    assert_eq!(basis.controls.len(), 9);
-    assert_eq!(basis.knots.last(), Some(&std::f64::consts::TAU));
+    assert_eq!(turn.poles().count(), 9);
+    assert_eq!(turn.knots().last(), Some(&std::f64::consts::TAU));
 }
 
 #[test]
@@ -600,8 +600,7 @@ fn ruled_carrier_of_long_interleaved_rails_partitions_by_search() {
     let first = ruled_rail(1, &first_boundaries, 0.0);
     let second = ruled_rail(2, &second_boundaries, 1.0);
 
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let surface = super::ruled_surface_carrier(&first, &second, &ctx)
+    let surface = super::ruled_surface_carrier(&first, &second)
         .expect("ruled lanes pair")
         .expect("partition-aligned ruled carrier");
     let aligned = 2 * cadmpeg_core::decode::index_from_u32(spans) - 1;
@@ -670,8 +669,7 @@ fn homogeneous_ruled_carrier_splits_mismatched_knot_partitions() {
         false,
     )
     .expect("valid second rail");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let surface = super::ruled_surface_carrier(&first, &second, &ctx)
+    let surface = super::ruled_surface_carrier(&first, &second)
         .expect("ruled lanes pair")
         .expect("partition-aligned rational ruled carrier");
     assert_eq!((surface.u_degree(), surface.v_degree()), (2, 1));
@@ -1206,8 +1204,7 @@ fn homogeneous_ruled_carrier_aligns_relative_parameter_partitions() {
         false,
     )
     .expect("valid second rail");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let surface = super::ruled_surface_carrier(&first, &second, &ctx)
+    let surface = super::ruled_surface_carrier(&first, &second)
         .expect("ruled lanes pair")
         .expect("relative-parameter rational ruled carrier");
     assert_eq!((surface.u_degree(), surface.v_degree()), (3, 1));

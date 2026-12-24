@@ -334,17 +334,11 @@ pub(crate) fn value_in_unit(value: &ParameterValue, unit: Option<&Unit>) -> Opti
     let ParameterValue::Number(number) = value else {
         return None;
     };
-    let factor = unit.map_or(Some(1.0), unit_factor)?;
-    Some(number.get() / factor)
-}
-
-fn unit_factor(unit: &Unit) -> Option<f64> {
-    let mut factor = 1.0_f64;
-    for term in &unit.0 {
-        let (scale, _) = term.symbol.canonical();
-        factor *= scale.powi(i32::from(term.power.get()));
-    }
-    (factor.is_finite() && factor != 0.0).then_some(factor)
+    let Some(unit) = unit else {
+        return Some(number.get());
+    };
+    let (factor, _) = unit.canonical()?;
+    (factor.is_finite() && factor != 0.0).then(|| number.get() / factor)
 }
 
 /// `value` rounded to [`SIGNIFICANT_DIGITS`] significant digits.
