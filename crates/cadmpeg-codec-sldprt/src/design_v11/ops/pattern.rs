@@ -21,13 +21,14 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
-use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
+use crate::carchive::reader::{PatternBodyCarrier, PatternCopy, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
@@ -117,6 +118,9 @@ fn on_segment<K: ConstructionKind>(
     }];
     construction
 }
+
+/// Metres to the millimetres of the model.
+const NATIVE_TO_IR: f64 = 1000.0;
 
 /// The run of `spacing`, its seed first.
 fn run<Q>(spacing: Spacing<Q>) -> PatternRun<Q> {
@@ -714,6 +718,28 @@ fn body_options(carrier: &PatternBodyCarrier) -> impl Iterator<Item = (CodecName
     })
 }
 
+/// The copies of a fill pattern, as a native option: for each copy its row, its
+/// place in the row and its displacement from the seed in millimetres. `None`
+/// for no copies, and for a displacement that is not finite.
+fn copies_option(copies: &[PatternCopy]) -> Option<(CodecName, NativeOption)> {
+    let integer = |value: u32| NativeOption::Integer(Dimension::Literal(i64::from(value)));
+    let rows = copies
+        .iter()
+        .map(|copy| {
+            let [x, y, z] = copy.offset.map(|value| value * NATIVE_TO_IR);
+            let offset = FiniteVector3::new(Vector3::new(x, y, z))?;
+            Some(NativeOption::List(vec![
+                integer(copy.row),
+                integer(copy.place),
+                NativeOption::Vector(offset),
+            ]))
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|rows| !rows.is_empty())?;
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "fill_pattern_copies")?;
+    Some((name, NativeOption::List(rows)))
+}
+
 /// The pick of an entry of the seed list at `at` that names no feature before
 /// the pattern.
 fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option<Picked> {
@@ -759,6 +785,9 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         .and_then(|(_, list)| list.body_carrier.as_ref())
     {
         native_options.extend(body_options(carrier));
+    }
+    if let Some((_, list)) = reader.context.read.seeds(record) {
+        native_options.extend(copies_option(&list.copies));
     }
     let seeds = if let Some(bodies) = bodies {
         PatternSeeds::Bodies {

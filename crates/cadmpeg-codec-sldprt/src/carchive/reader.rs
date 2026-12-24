@@ -1039,8 +1039,21 @@ pub(crate) struct PatternSeedList {
     pub(crate) axis_entity: Option<WalkedEntity>,
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
+    /// The copies of a fill pattern's ring block, in stored order.
+    pub(crate) copies: Vec<PatternCopy>,
     /// A linear pattern's reverse flags, first and second direction.
     pub(crate) reverse: Option<[bool; 2]>,
+}
+
+/// One copy of a fill pattern (sldprt.md §2.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PatternCopy {
+    /// The number of the copy's row.
+    pub(crate) row: u32,
+    /// The copy's place in its row, from 1.
+    pub(crate) place: u32,
+    /// The displacement from the seed to the copy, in metres.
+    pub(crate) offset: [f64; 3],
 }
 
 /// The values of a circular body pattern that have no portable
@@ -1517,6 +1530,18 @@ impl<'b> Reader<'b> {
                 _ => None,
             })
             .collect();
+        self.push_pattern_seeds(at, seeds);
+    }
+
+    /// Record an empty seed list of the pattern being read.
+    pub(crate) fn open_pattern_seeds(&mut self) {
+        if let Some(&(_, at)) = self.open.last() {
+            self.push_pattern_seeds(at, Vec::new());
+        }
+    }
+
+    /// Record the seed list of the pattern at `at` in place of one it has.
+    fn push_pattern_seeds(&mut self, at: usize, seeds: Vec<Option<u32>>) {
         if self.pattern_seeds.last().is_some_and(|list| list.at == at) {
             self.pattern_seeds.pop();
         }
@@ -1532,6 +1557,7 @@ impl<'b> Reader<'b> {
             body_carrier: None,
             other_sources: false,
             mirror_plane: None,
+            copies: Vec::new(),
             reverse: None,
         });
     }
@@ -1542,6 +1568,12 @@ impl<'b> Reader<'b> {
         self.pattern_seeds
             .last_mut()
             .filter(|list| list.at == owner)
+    }
+
+    pub(crate) fn note_pattern_copies(&mut self, copies: Vec<PatternCopy>) {
+        if let Some(list) = self.open_pattern_list() {
+            list.copies = copies;
+        }
     }
 
     pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {

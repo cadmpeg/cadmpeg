@@ -24,7 +24,7 @@ use cadmpeg_ir::units::UnitVector3;
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity};
+use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, PatternCopy, WalkedEntity};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
@@ -66,6 +66,8 @@ struct Stored<'a> {
     face: bool,
     /// The reverse flags that the walk reads.
     reverse: Option<[bool; 2]>,
+    /// The copies of its ring block.
+    copies: Vec<PatternCopy>,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -142,6 +144,7 @@ fn pattern(
         axis_reference: stored.axis_reference,
         axis_entity: stored.axis_entity.clone(),
         mirror_plane: None,
+        copies: stored.copies,
         reverse: stored.reverse,
         other_sources: false,
     };
@@ -861,6 +864,55 @@ fn a_body_pattern_keeps_its_helper_byte_and_counted_end_as_native_options() {
 }
 
 #[test]
+fn a_fill_pattern_names_its_seed_and_keeps_its_copies_as_a_native_option() {
+    let copy = |row, place, offset| PatternCopy { row, place, offset };
+    let stored = Stored {
+        seeds: vec![Some("Sketch1")],
+        copies: vec![
+            copy(2, 1, [0.0, 0.004, 0.0]),
+            copy(1, 3, [0.0, -0.002, 0.0035]),
+        ],
+        ..Stored::default()
+    };
+    pattern(
+        "moAPattern_c",
+        &[("D1", "4"), ("D9", "3")],
+        stored,
+        |pattern, sketch, parameter| {
+            assert_sketch_seed(pattern, sketch, parameter);
+            assert!(matches!(&pattern.layout, PatternLayout::Native(_)));
+            let copies = pattern
+                .native_options
+                .iter()
+                .find(|(key, _)| key.to_string() == "sldprt:fill_pattern_copies")
+                .map(|(_, value)| value);
+            let Some(NativeOption::List(copies)) = copies else {
+                panic!("the copies are a list");
+            };
+            let integer = |value| NativeOption::Integer(Dimension::Literal(value));
+            for (stated, (row, place, offset)) in copies
+                .iter()
+                .zip([(2, 1, [0.0, 4.0, 0.0]), (1, 3, [0.0, -2.0, 3.5])])
+            {
+                let NativeOption::List(fields) = stated else {
+                    panic!("a copy is a list");
+                };
+                let [stated_row, stated_place, NativeOption::Vector(vector)] = &fields[..] else {
+                    panic!("a copy is its row, its place and its displacement");
+                };
+                assert_eq!((stated_row, stated_place), (&integer(row), &integer(place)));
+                let raw = vector.as_raw();
+                assert!([raw.x, raw.y, raw.z]
+                    .iter()
+                    .zip(offset)
+                    .all(|(got, want)| close(*got, want)));
+            }
+            assert_eq!(copies.len(), 2);
+        },
+    );
+}
+
+#[test]
 fn a_mirror_plane_names_its_datum_and_keeps_its_resolved_frame() {
     let stored = Stored {
         plane_source: true,
@@ -897,6 +949,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         parameters: Vec::new(),
         axis: None,
         mirror_plane: Some(8),
+        copies: Vec::new(),
         reverse: None,
         body_sources: None,
         axis_line: false,
@@ -1158,6 +1211,7 @@ fn copied_about(
         axis_reference: Some(88),
         axis_entity: None,
         mirror_plane: None,
+        copies: Vec::new(),
         reverse: None,
         other_sources: false,
     };
@@ -1675,6 +1729,7 @@ fn face_roster(
                 axis_reference: None,
                 axis_entity: None,
                 mirror_plane: None,
+                copies: Vec::new(),
                 reverse: None,
                 other_sources: false,
             }],

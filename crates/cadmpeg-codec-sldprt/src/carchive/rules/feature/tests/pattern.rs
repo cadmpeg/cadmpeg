@@ -200,6 +200,7 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     axis_entity: None,
                     body_carrier: None,
                     mirror_plane: None,
+                    copies: Vec::new(),
                     reverse: None,
                     other_sources: false,
                 });
@@ -813,5 +814,80 @@ fn mirror_patterns_record_a_referenced_mirror_plane() {
         assert_eq!(reader.p, bytes.len());
         assert_eq!(reader.pattern_seeds.len(), 1);
         assert_eq!(reader.pattern_seeds[0].mirror_plane, Some(plane));
+    });
+}
+
+/// A copy of a fill pattern: its place and its displacement in metres.
+type FillCopy = (u32, [f64; 3]);
+
+/// The bytes of a fill pattern whose ring block holds `rows`: each a row number
+/// and its copies, each a place and a displacement in metres. A null pointer
+/// stands for its mark record and `seeds` for its seed list.
+fn fill_pattern(seeds: &[u16], rows: &[(u32, &[FillCopy])]) -> Vec<u8> {
+    let mut bytes = named_feature_object(false, false);
+    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+    bytes.extend([0; 12]);
+    for word in [0_u32; 5] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(0x8002_u16.to_le_bytes());
+    bytes.extend(u16::try_from(seeds.len()).unwrap().to_le_bytes());
+    for seed in seeds {
+        bytes.extend(seed.to_le_bytes());
+    }
+    bytes.extend([0; 24]);
+    bytes.extend(u32::try_from(rows.len()).unwrap().to_le_bytes());
+    for (row, copies) in rows {
+        bytes.extend(row.to_le_bytes());
+        bytes.extend(u32::try_from(copies.len()).unwrap().to_le_bytes());
+        for (place, offset) in *copies {
+            bytes.extend(place.to_le_bytes());
+            bytes.push(0);
+            for value in offset {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.push(0);
+        }
+    }
+    bytes.extend([1, 0, 0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn a_fill_pattern_notes_its_seeds_and_its_copies() {
+    let first = [(2, [0.0, 0.004, 0.0]), (1, [0.0, 0.008, 0.0])];
+    let second = [(3, [0.0, -0.002, 0.0035])];
+    let bytes = fill_pattern(&[7, 9], &[(5, &first), (4, &second)]);
+    read_pattern(&bytes, "moAPattern_c", |reader| {
+        super::super::fillpattern(reader).unwrap();
+        assert_eq!(reader.p, bytes.len());
+        let [list] = &reader.pattern_seeds[..] else {
+            panic!("one pattern");
+        };
+        assert_eq!(list.seeds, vec![Some(7), Some(9)]);
+        let copies = list
+            .copies
+            .iter()
+            .map(|copy| (copy.row, copy.place, copy.offset))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            copies,
+            [(5, 2, first[0].1), (5, 1, first[1].1), (4, 3, second[0].1)]
+        );
+    });
+}
+
+#[test]
+fn a_stopped_fill_pattern_keeps_no_seed_list() {
+    let copies = [(1, [0.0, 0.004, 0.0])];
+    let mut bytes = fill_pattern(&[7], &[(1, &copies)]);
+    bytes.truncate(bytes.len() - 5);
+    bytes.extend([9; 5]);
+    read_pattern(&bytes, "moAPattern_c", |reader| {
+        assert!(super::super::fillpattern(reader).is_err());
+        assert!(reader.pattern_seeds.is_empty());
     });
 }

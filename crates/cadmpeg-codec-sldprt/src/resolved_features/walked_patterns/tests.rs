@@ -48,6 +48,7 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
         axis_entity: None,
         body_carrier: None,
         mirror_plane: None,
+        copies: Vec::new(),
         reverse: None,
         other_sources: false,
     }

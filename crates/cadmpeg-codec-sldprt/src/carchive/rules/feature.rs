@@ -1288,8 +1288,8 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 mod tests;
 
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, WalkedThread,
-    WalkedThreadEnd, V,
+    bad, MarkOwner, ParameterRecord, PatternCopy, Ptr, Reader, Res, Stop, WalkedSweep,
+    WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -9506,12 +9506,29 @@ fn attribute_parameter_at(r: &Reader<'_>, at: usize) -> bool {
 }
 
 /// `moAPattern_c`: a fill pattern: a feature, its body head and its mark
-/// record, then a block that ends at the next named object.
+/// record, then a block that ends at the next named object. Its seed list, its
+/// parameter objects and its copies are noted with the pattern.
 pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
+    let from = r.parameters.len();
+    let lists = r.pattern_seeds.len();
+    let opened = r.counter;
+    let read = fillpattern_body(r);
+    if read.is_ok() {
+        r.note_pattern_parameters(from, opened);
+    } else {
+        r.pattern_seeds.truncate(lists);
+    }
+    read
+}
+
+/// The body of [`fillpattern`].
+fn fillpattern_body(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moAPattern_c")?;
     n.set("head", bodyhead(r, "moAPattern_c")?);
     n.set("mark", V::from(r.ptr(Some(PMARK))?));
     let mut parts = Vec::new();
+    let mut seeded = false;
+    r.open_pattern_seeds();
     let rings_at = loop {
         let mut z = 0;
         while z < FILL_RINGS_LEAD && r.zeros(r.p + z, 1) {
@@ -9533,11 +9550,18 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("fill pattern: no rings at +{}", r.p)));
         };
         r.p = next;
-        parts.push(r.ptr(None)?);
+        let part = r.ptr(None)?;
+        if !seeded && part.obj_class() == Some("suObList") {
+            // The first list holds the seeds.
+            r.note_pattern_seeds(&part);
+            seeded = true;
+        }
+        parts.push(part);
     };
     r.p = rings_at;
     let count = r.u32()?;
     let mut rings = Vec::new();
+    let mut copies = Vec::new();
     for _ in 0..count {
         let ring = r.u32()?;
         let points = r.u32()?;
@@ -9548,12 +9572,20 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..points {
             let index = r.u32()?;
             r.expect_bytes(&[0], "fill pattern point u8 0")?;
-            let point = f64s(r, 3)?;
+            let offset = [r.f64()?, r.f64()?, r.f64()?];
             if r.f64()? != 1.0 {
                 return Err(bad("fill pattern point weight"));
             }
             r.expect_bytes(&[0], "fill pattern point closing u8 0")?;
-            entries.push(V::List(vec![V::from(index), V::List(point)]));
+            copies.push(PatternCopy {
+                row: ring,
+                place: index,
+                offset,
+            });
+            entries.push(V::List(vec![
+                V::from(index),
+                V::List(offset.into_iter().map(V::from).collect()),
+            ]));
         }
         rings.push(V::List(vec![V::from(ring), V::List(entries)]));
     }
@@ -9563,6 +9595,7 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.expect_bytes(&[1, 0, 0, 0, 0], "fill pattern u32 1 and u8 0")?;
     }
+    r.note_pattern_copies(copies);
     n.set("parts", V::from(parts));
     n.set("rings", V::List(rings));
     Ok(n)
