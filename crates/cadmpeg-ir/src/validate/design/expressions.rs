@@ -817,7 +817,7 @@ fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             .into_iter()
             .filter_map(|reference| match &reference.target {
                 RefTarget::Parameter(target) => Some(target.as_str()),
-                _ => None,
+                RefTarget::External { .. } => None,
             });
         (id, parameters)
     });

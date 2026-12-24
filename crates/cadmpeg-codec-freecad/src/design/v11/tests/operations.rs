@@ -338,8 +338,70 @@ fn multitransform_stage_keeps_typed_link_and_flip() {
     );
 }
 
+/// A mirror plane that a sketch or a coordinate system states is that
+/// frame's XY plane, also where the pick is the sketch normal.
+#[test]
+fn a_mirror_plane_of_a_frame_is_its_xy_plane() {
+    use cadmpeg_ir::design::construction::{InputReference, InputRole, Relation, Subject};
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    use cadmpeg_ir::design::selection::{DatumPart, PickTarget, Picks, PrincipalEntity};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="4"><Object type="PartDesign::Feature" name="Seed"/><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::CoordinateSystem" name="System"/><Object type="PartDesign::Mirrored" name="Mirror"/></Objects><ObjectData Count="4">
+<Object name="Seed"><Properties Count="0"/></Object><Object name="Sketch"><Properties Count="0"/></Object><Object name="System"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
+<Object name="Mirror"><Properties Count="2"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="PLANE" count="1"><Sub value="PART"/></LinkSub></Property></Properties></Object></ObjectData></Document>"#;
+    for (plane, part, entity) in [
+        ("Sketch", "", PrincipalEntity::XyPlane),
+        ("Sketch", "N_Axis", PrincipalEntity::XyPlane),
+        ("Sketch", "H_Axis", PrincipalEntity::XAxis),
+        ("System", "", PrincipalEntity::XyPlane),
+        ("System", "XZ_Plane", PrincipalEntity::XzPlane),
+    ] {
+        let document = document.replace("PLANE", plane).replace("PART", part);
+        let ir = decode(&archive(&document), DecodeDepth::Design);
+        let mirror = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str().ends_with("#Mirror"))
+            .unwrap();
+        let FeatureOperation::Pattern(pattern) = &mirror.definition.operation else {
+            panic!("{plane}.{part}: pattern")
+        };
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("{plane}.{part}: mirror")
+        };
+        let [input] = layout.plane.inputs.as_slice() else {
+            panic!("{plane}.{part}: one input")
+        };
+        assert_eq!(
+            input.role,
+            Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident
+            })
+        );
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("{plane}.{part}: picks")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("{plane}.{part}: named picks")
+        };
+        let picked = match &picks.as_slice()[0].target {
+            PickTarget::SketchFrame { entity, .. }
+            | PickTarget::Datum {
+                part: Some(DatumPart::Principal(entity)),
+                ..
+            } => *entity,
+            target => panic!("{plane}.{part}: {target:?}"),
+        };
+        assert_eq!(picked, entity, "{plane}.{part}");
+        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        assert!(report.is_ok(), "{plane}.{part}: {report:#?}");
+    }
+}
+
 #[test]
 fn patterns_state_seeds_runs_and_reference_geometry() {
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
@@ -394,7 +456,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         panic!("unexpected branch")
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Mirror(layout) if !layout.plane.inputs.is_empty())
+        matches!(&pattern.layout, PatternLayout::Mirror(layout) if matches!(&layout.plane.inputs[..], [input] if input.role == Some(InputRole { subject: Subject::Whole, relation: Relation::Coincident })))
     );
     let FeatureOperation::Pattern(pattern) = operation("#Scale") else {
         panic!("unexpected branch")
@@ -419,19 +481,21 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
             panic!("pattern")
         };
+        assert!(pattern.native_options.is_empty());
         let span = match &pattern.layout {
             PatternLayout::Linear(layout) => match &layout.first.run.spacing {
-                Spacing::Span { span, .. } => match span {
-                    Some(Dimension::Parameter(id)) => id,
-                    _ => panic!("length binding"),
-                },
-                _ => panic!("linear span"),
+                Spacing::Span {
+                    span: Some(Dimension::Parameter(id)),
+                    ..
+                } => id,
+                _ => panic!("length binding"),
             },
             PatternLayout::Circular(layout) => match &layout.angular.spacing {
-                Spacing::Fit {
-                    count: Some(Dimension::Parameter(id)),
+                Spacing::Span {
+                    span: Some(Dimension::Parameter(id)),
+                    ..
                 } => id,
-                _ => panic!("whole turn"),
+                _ => panic!("angle binding"),
             },
             _ => panic!("pattern layout"),
         };
@@ -443,11 +507,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
             .unwrap();
         assert_eq!(
             parameter.name.as_ref().unwrap().as_str(),
-            if name == "#Linear" {
-                "Length"
-            } else {
-                "Occurrences"
-            }
+            if name == "#Linear" { "Length" } else { "Angle" }
         );
     }
     let linked = document

@@ -29,6 +29,7 @@ fn surface_patch_recipe_uses_the_unique_common_boundary_edge() {
         selector_offset: 0,
         token: String::new(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 0,
         design_reference_offset: 0,

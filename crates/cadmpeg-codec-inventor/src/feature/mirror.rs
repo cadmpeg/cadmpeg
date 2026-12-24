@@ -8,9 +8,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::FinitePoint3;
 
-use super::operation::{Operation, PatternLaw, Seed};
+use super::operation::{MirrorPlane, Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
 use super::{
     history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -418,19 +418,17 @@ impl<'a> MirrorIndex<'a> {
         {
             return None;
         }
-        let unit_normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
-        let normal = NonzeroVector3::from(unit_normal);
+        let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
         let origin = FinitePoint3::new(Point3::new(
             origin[0] * 10.0,
             origin[1] * 10.0,
             origin[2] * 10.0,
         ))?;
-        let mirror_bodies = |source| Operation::MirrorBodies {
-            source,
+        let mirror_plane = MirrorPlane {
             origin,
-            normal: unit_normal,
-            plane: Some(plane.id()),
+            normal,
+            record: plane.id(),
         };
         let collection = self.property(token, slot(if bodies_mode { 10 } else { 9 })?)?;
         let PmDcFeaturePropertyKind::References {
@@ -446,11 +444,10 @@ impl<'a> MirrorIndex<'a> {
         if let Some(output) = replacement {
             let bodies = vec![NonBlankString::new(output.id())?];
             return Some(ResolvedMirror {
-                operation: mirror_bodies(self.body_operand(
-                    token,
-                    collection,
-                    items.references(),
-                )?),
+                operation: Operation::MirrorBodies {
+                    source: self.body_operand(token, collection, items.references())?,
+                    plane: mirror_plane,
+                },
                 result_native: collection.id(),
                 bodies,
             });
@@ -469,11 +466,10 @@ impl<'a> MirrorIndex<'a> {
             };
             let bodies = vec![NonBlankString::new(output.id())?];
             return Some(ResolvedMirror {
-                operation: mirror_bodies(self.body_operand(
-                    token,
-                    collection,
-                    items.references(),
-                )?),
+                operation: Operation::MirrorBodies {
+                    source: self.body_operand(token, collection, items.references())?,
+                    plane: mirror_plane,
+                },
                 result_native: map.id(),
                 bodies,
             });
@@ -530,7 +526,7 @@ impl<'a> MirrorIndex<'a> {
         Some(ResolvedMirror {
             operation: Operation::Pattern {
                 seeds,
-                law: PatternLaw::Mirror { origin, normal },
+                law: PatternLaw::Mirror(mirror_plane),
             },
             result_native,
             bodies,
@@ -593,29 +589,20 @@ pub(crate) fn seed_feature_id(
     mirror_ordinal: u32,
     seed: &crate::record_identity::RecordIdentity,
 ) -> Option<FeatureId> {
-    let before = history.placement(seed.record_ordinal)?;
     let current = history.placement(mirror_ordinal)?;
-    if before.ordinal >= current.ordinal || before.model_root != current.model_root {
+    let before = history.seed(seed.record_ordinal, current)?;
+    if before.model_root != current.model_root {
         return None;
     }
-    let seed_type = match before.kind {
-        super::history::HistoryNodeKind::Feature => super::FEATURE_TYPE,
-        super::history::HistoryNodeKind::Pattern => {
-            if seed.type_id
-                == crate::record_identity::RecordTypeId::from_bytes(super::MIRROR_FEATURE_TYPE)
-            {
-                super::MIRROR_FEATURE_TYPE
-            } else {
-                super::RECTANGULAR_PATTERN_FEATURE_TYPE
-            }
-        }
-        super::history::HistoryNodeKind::Sketch
-        | super::history::HistoryNodeKind::WorkPlane
-        | super::history::HistoryNodeKind::WorkAxis
-        | super::history::HistoryNodeKind::WorkPoint
-        | super::history::HistoryNodeKind::WorkFrame => return None,
+    let seed_types: &[[u8; 16]] = if before.kind == super::history::HistoryNodeKind::Feature {
+        &[super::FEATURE_TYPE]
+    } else {
+        &super::PATTERN_FEATURE_TYPES
     };
-    if seed.type_id != crate::record_identity::RecordTypeId::from_bytes(seed_type) {
+    if !seed_types
+        .iter()
+        .any(|type_id| seed.type_id == crate::record_identity::RecordTypeId::from_bytes(*type_id))
+    {
         return None;
     }
     history_feature_id(seed).ok()
@@ -643,7 +630,7 @@ pub(super) fn native_losses(
                 operation,
                 Operation::MirrorBodies { .. }
                     | Operation::Pattern {
-                        law: PatternLaw::Mirror { .. },
+                        law: PatternLaw::Mirror(_),
                         ..
                     }
             )
@@ -699,7 +686,7 @@ pub(super) fn admit_operands(
     document: &crate::rse::RseInventory<'_>,
     inventory: &mut super::FeatureInventory,
 ) -> Result<(), CodecError> {
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
 
     let needed = operand_references(&inventory.pattern_features);
     if needed.is_empty() {
@@ -711,17 +698,10 @@ pub(super) fn admit_operands(
         if segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = segment
-            .registry
-            .map(|join| join.version_major)
-            .filter(|&version| crate::pmdc::record_version_supported(version))
-        else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in &table.records {
@@ -779,20 +759,19 @@ pub(super) fn admit_operands(
                 )?,
                 Ok(None) => {}
                 Err(error) => {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor mirror operand issue")?;
-                    inventory.issues.push(crate::record_issue::RecordIssue {
-                        family: crate::record_issue::RecordIssueFamily::Feature {
+                    crate::record_issue::RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        crate::record_issue::RecordIssueFamily::Feature {
                             type_id: crate::record_identity::RecordTypeId::from_bytes(
                                 record.type_id,
                             ),
                         },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor mirror operand issue",
+                        error,
+                    )?;
                 }
             }
         }

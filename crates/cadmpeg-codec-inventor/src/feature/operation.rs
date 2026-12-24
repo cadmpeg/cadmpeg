@@ -40,6 +40,19 @@ pub(crate) enum BodyBoolean {
     Intersect,
 }
 
+impl BodyBoolean {
+    /// The operation that a part-operation code states.
+    pub(crate) fn from_code(code: u16) -> Option<Self> {
+        Some(match code {
+            1 => Self::NewBody,
+            2 => Self::Cut,
+            3 => Self::Join,
+            4 => Self::Intersect,
+            _ => return None,
+        })
+    }
+}
+
 /// Side a trim keeps. Unread is the record's own "not read", not a default.
 #[derive(Clone, Copy)]
 pub(crate) enum TrimSide {
@@ -154,6 +167,15 @@ pub(crate) struct LinearAxis {
     pub(crate) whole_length: bool,
 }
 
+/// The plane of a mirror, in the part coordinate system.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MirrorPlane {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) normal: UnitVector3,
+    /// The plane record.
+    pub(crate) record: String,
+}
+
 /// How a pattern repeats its seeds.
 #[derive(Clone)]
 pub(crate) enum PatternLaw {
@@ -174,10 +196,7 @@ pub(crate) enum PatternLaw {
         /// last.
         whole_length: bool,
     },
-    Mirror {
-        origin: FinitePoint3,
-        normal: NonzeroVector3,
-    },
+    Mirror(MirrorPlane),
     Circular {
         origin: FinitePoint3,
         direction: NonzeroVector3,
@@ -380,10 +399,7 @@ pub(crate) enum Operation {
     /// source stays.
     MirrorBodies {
         source: BodyOperand,
-        origin: FinitePoint3,
-        normal: UnitVector3,
-        /// The plane record, unless its work plane is a timeline dependency.
-        plane: Option<String>,
+        plane: MirrorPlane,
     },
     /// A flat sheet-metal plate.
     Wall {
@@ -770,7 +786,7 @@ impl Operation {
                 ..
             } => "rectangular_pattern",
             Self::Pattern {
-                law: PatternLaw::Mirror { .. },
+                law: PatternLaw::Mirror(_),
                 ..
             }
             | Self::MirrorBodies { .. } => "mirror",

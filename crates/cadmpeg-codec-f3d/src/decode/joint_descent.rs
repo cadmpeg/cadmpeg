@@ -362,7 +362,7 @@ pub(crate) fn omit_unbound_motion_links(
     joints.retain(|joint| {
         if matches!(
             &joint.form,
-            JointForm::Gears { joints, .. }
+            JointForm::Gears { joints, .. } | JointForm::RackPinion { joints, .. }
                 if joints.iter().any(|target| omitted.contains(target))
         ) {
             omitted.insert(joint.id.clone());

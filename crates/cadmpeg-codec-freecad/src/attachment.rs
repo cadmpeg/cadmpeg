@@ -10,6 +10,11 @@ use crate::native::{
     sole_named_property, AttachmentRecord, LinkTarget, ObjectRecord, PropertyRecord,
 };
 
+/// The names of the property that holds what an object is attached to, the
+/// current one first. `FreeCAD` before 1.0 named it `Support`, and later
+/// releases read that name in its place.
+pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
+
 const MAP_MODE_NAMES: &[&str] = &[
     "Deactivated",
     "Translate",
@@ -138,16 +143,18 @@ pub(crate) fn transfer(
         let Some(owned) = by_owner.get(object.id().as_str()) else {
             continue;
         };
-        let support = sole_named_property("attachment", owned, "AttachmentSupport")?;
+        let [current, former] = SUPPORT_NAMES;
+        let support = sole_named_property("attachment", owned, current)?;
         let mode = sole_named_property("attachment", owned, "MapMode")?;
-        let legacy_support = if crate::design::is_primitive(&object.type_name) && mode.is_some() {
-            sole_named_property("attachment", owned, "Support")?
+        let primitive = crate::design::is_primitive(&object.type_name);
+        let former = if mode.is_some() && (primitive || support.is_none()) {
+            sole_named_property("attachment", owned, former)?
         } else {
             None
         };
-        let support = match (support, legacy_support) {
+        let support = match (support, former) {
             (Some(_), Some(_)) => continue,
-            (support, legacy_support) => support.or(legacy_support),
+            (support, former) => support.or(former),
         };
         let placement = sole_named_property("attachment", owned, "Placement")?
             .and_then(crate::placement::placement_matrix_unreported);

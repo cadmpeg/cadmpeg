@@ -4614,7 +4614,328 @@
           "name": "document preview"
         }
       ],
-      "attributes": [],
+      "attributes": [
+        {
+          "id": "ironcad:model:attribute#0-0",
+          "name": "EndTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-3",
+          "name": "SizeboxHeight",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.005
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-4",
+          "name": "SizeboxLength",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.02
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-5",
+          "name": "SizeboxWidth",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.01
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-6",
+          "name": "StartTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-7",
+          "name": "ModelGUID",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "{978A6B57-67C1-4D86-84F9-4A58825A83BC}"
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#1-0",
+          "name": "EndTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#1"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#1-3",
+          "name": "SizeboxHeight",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#1"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.005
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#1-4",
+          "name": "SizeboxLength",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#1"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.02
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#1-5",
+          "name": "SizeboxWidth",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#1"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.01
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#1-6",
+          "name": "StartTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#1"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#1-7",
+          "name": "ModelGUID",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#1"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "{A19C1E88-3751-40CD-AD9E-9127385B2345}"
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#2-0",
+          "name": "EndTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#2-3",
+          "name": "SizeboxHeight",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.005
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#2-4",
+          "name": "SizeboxLength",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.02
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#2-5",
+          "name": "SizeboxWidth",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.01
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#2-6",
+          "name": "StartTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#2-7",
+          "name": "ModelGUID",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "{A19C1E88-3751-40CD-AD9E-9127385B2345}"
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#3-2",
+          "name": "ModelGUID",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:assembly-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "{2F65547E-3683-48D3-9B2A-FDD8ED44E624}"
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#4-2",
+          "name": "ModelGUID",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:assembly-definition#1"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "{2DCCA0E7-1BAB-4BAF-9674-00FA67869DC2}"
+            }
+          ]
+        }
+      ],
       "colliders": [],
       "declared_measures": [],
       "drawings": [],
@@ -4810,9 +5131,7 @@
       "product_definitions": [
         {
           "bodies": [],
-          "bom_properties": {
-            "ModelGUID": "{2F65547E-3683-48D3-9B2A-FDD8ED44E624}"
-          },
+          "bom_properties": {},
           "id": "ironcad:model:assembly-definition#0",
           "instance_bodies": [],
           "kind": "assembly",
@@ -4828,9 +5147,7 @@
         },
         {
           "bodies": [],
-          "bom_properties": {
-            "ModelGUID": "{2DCCA0E7-1BAB-4BAF-9674-00FA67869DC2}"
-          },
+          "bom_properties": {},
           "id": "ironcad:model:assembly-definition#1",
           "instance_bodies": [],
           "kind": "assembly",
@@ -4848,14 +5165,7 @@
           "bodies": [
             "ironcad:brep/record-1/brep:body#2"
           ],
-          "bom_properties": {
-            "EndTaper": "0",
-            "ModelGUID": "{978A6B57-67C1-4D86-84F9-4A58825A83BC}",
-            "SizeboxHeight": "0.005",
-            "SizeboxLength": "0.02",
-            "SizeboxWidth": "0.01",
-            "StartTaper": "0"
-          },
+          "bom_properties": {},
           "id": "ironcad:model:product-definition#0",
           "instance_bodies": [],
           "kind": "part",
@@ -4870,14 +5180,7 @@
           "bodies": [
             "ironcad:brep/record-3/brep:body#2"
           ],
-          "bom_properties": {
-            "EndTaper": "0",
-            "ModelGUID": "{A19C1E88-3751-40CD-AD9E-9127385B2345}",
-            "SizeboxHeight": "0.005",
-            "SizeboxLength": "0.02",
-            "SizeboxWidth": "0.01",
-            "StartTaper": "0"
-          },
+          "bom_properties": {},
           "id": "ironcad:model:product-definition#1",
           "instance_bodies": [],
           "kind": "part",
@@ -4892,14 +5195,7 @@
           "bodies": [
             "ironcad:brep/record-5/brep:body#2"
           ],
-          "bom_properties": {
-            "EndTaper": "0",
-            "ModelGUID": "{A19C1E88-3751-40CD-AD9E-9127385B2345}",
-            "SizeboxHeight": "0.005",
-            "SizeboxLength": "0.02",
-            "SizeboxWidth": "0.01",
-            "StartTaper": "0"
-          },
+          "bom_properties": {},
           "id": "ironcad:model:product-definition#2",
           "instance_bodies": [],
           "kind": "part",
@@ -5398,7 +5694,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "b4902d50a85b087ee781806df4f35b41fe4490e8c7feffaff14bbf056c6344f2",
+    "content_digest": "70c635662bf09e61fcd1d6af8ac7d401a0062bff1f31713744390238abb829c6",
     "decode_digest": "313906d232b0e96606584e52381fd0a9695f4fba58e9fbb392b6d0d2c2b6854f",
     "file_digests": {},
     "retained_records": {
