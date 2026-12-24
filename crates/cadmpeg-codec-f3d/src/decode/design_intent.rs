@@ -1815,6 +1815,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             faces: &design.design_face_operands,
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
+            spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
