@@ -66,6 +66,8 @@ const KEY_ORDINAL_SHIFT: u32 = 24;
 const PHYS_DENSITY: usize = 1;
 const PHYS_KEY_FIRST: usize = 1;
 const PHYS_KEY_LAST: usize = 3;
+/// The largest variable identifier stored in bits 24..31.
+const KEY_ORDINAL_MAX: usize = 0xFF;
 /// The number of index slots the reader keeps.
 const SLOTS: usize = BEND_METHOD + 1;
 
@@ -97,6 +99,8 @@ enum TableKey {
     Physical(usize),
     /// Sheet-metal rule record in group 0 (ids 4..=13).
     SheetMetal(usize),
+    /// Unrelated variable record in group 0 (id 1 or ids 14..=255).
+    Other,
 }
 
 /// Decodes a record `key` independently of its row `index`.
@@ -107,6 +111,8 @@ fn decode_key(key: u32) -> Option<TableKey> {
         Some(TableKey::Physical(id))
     } else if group == 0 && (THICKNESS..=BEND_METHOD).contains(&id) {
         Some(TableKey::SheetMetal(id))
+    } else if group == 0 && (id == 1 || (SLOTS..=KEY_ORDINAL_MAX).contains(&id)) {
+        Some(TableKey::Other)
     } else {
         None
     }
@@ -181,6 +187,7 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
                     return Err(format!("sheet-metal key {key:#x} is listed twice"));
                 }
             }
+            TableKey::Other => {}
         }
     }
     Ok(Table {

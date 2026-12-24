@@ -214,7 +214,7 @@ fn read_navigator(
         damaged = true;
         if let Some(entries) = entries(object.bytes) {
             if !valid_entries(cluster, types, &entries) {
-                return (Navigator::Unread, false, None);
+                continue;
             }
             let unread_tail = entries.unread_tail;
             let sections = section_list(cluster, types, entries.sections);

@@ -1669,3 +1669,144 @@ fn partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
         );
     }
 }
+
+#[test]
+fn sole_roleless_body_targets_all_while_multibody_roleless_stays_construction() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::Targets;
+    use test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile,
+        profile_group, type_table, Member2d, Object, ProfileFrame, DRESSUP_CLASSES,
+    };
+
+    let xy = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut protrusion = part_body("JMProtrusionFunction");
+    protrusion[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    let mut hole = part_body_with_profile("JMHoleFunction", 68, 101);
+    hole[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    let end = hole.len() - 72;
+    hole.resize(end + 272, 0);
+    hole[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+    hole[end + 208..end + 212].copy_from_slice(&401_u32.to_le_bytes());
+    hole[end + 236..end + 240].copy_from_slice(&402_u32.to_le_bytes());
+    let mut prop = vec![0_u8; 72];
+    prop[4..12].copy_from_slice(&0.010_f64.to_le_bytes());
+    let mut objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 9,
+            form: 1,
+            flags: 0,
+            body: protrusion,
+        },
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: hole,
+        },
+        Object {
+            id: 400,
+            form: 18,
+            flags: 0,
+            body: prop,
+        },
+        Object {
+            id: 401,
+            form: 14,
+            flags: 0,
+            body: 16.0_f64.to_le_bytes().to_vec(),
+        },
+        Object {
+            id: 402,
+            form: 14,
+            flags: 0,
+            body: 1.0_f64.to_le_bytes().to_vec(),
+        },
+        Object {
+            id: 5000,
+            form: 4,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[9, 10]),
+        },
+    ];
+    objects.extend(profile_group(
+        100,
+        &xy,
+        1,
+        200,
+        &[Member2d::Hole([0.0, 0.0])],
+    ));
+    let (cluster, map) = cluster_and_map(&objects);
+    let types = type_table(&DRESSUP_CLASSES, &[]);
+    let sole = test_support::decode(document(&[
+        ("PSMcluster0", cluster.clone()),
+        ("PSMspacemap/0x00000000", map.clone()),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
+        ("PSMtypetable", types.clone()),
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+    ]));
+    assert_eq!(sole.ir().geometry.bodies.len(), 1);
+    let hole_op = sole
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Hole(hole) => Some(hole),
+            _ => None,
+        })
+        .expect("expected hole feature");
+    assert_eq!(hole_op.targets, Some(Targets::All));
+    assert!(sole.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "body.role-assumed" && loss.message.contains("sole-body checks")
+    }));
+
+    let multi = test_support::decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
+        ("PSMtypetable", types),
+        (
+            "PARASOLID/STREAM0.P_B",
+            test_support::two_sphere_bodies_partition(),
+        ),
+    ]));
+    assert_eq!(multi.ir().geometry.bodies.len(), 2);
+    let multi_hole = multi
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Hole(hole) => Some(hole),
+            _ => None,
+        })
+        .expect("expected hole feature in multi-body partition");
+    assert_ne!(multi_hole.targets, Some(Targets::All));
+    assert!(multi.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "body.role-assumed"
+            && loss.message.contains("treated as a construction body")
+    }));
+}

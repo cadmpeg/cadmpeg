@@ -727,6 +727,11 @@ pub(crate) fn project(
             body_regions.entry(body).or_default().push(region);
         }
     }
+    let single_body = nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .count()
+        == 1;
     for body in nodes
         .values()
         .copied()
@@ -770,6 +775,9 @@ pub(crate) fn project(
             matches!(*number, ROLE_DESIGN | ROLE_CONSTRUCTION)
                 || (embedded && *number == ROLE_OCCURRENCE_COPY)
         };
+        // A role-less body in a multi-body partition counts as construction so
+        // it cannot be mistaken for design geometry; when it is the only body
+        // in the partition, it counts as design for sole-body checks.
         if let Some(number) = role.filter(|number| !stated_use(number)) {
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(
                 if number == ROLE_OCCURRENCE_COPY {
@@ -779,8 +787,14 @@ pub(crate) fn project(
                 },
             ));
         } else if role.is_none() {
+            let counted_as = if single_body {
+                "counted as design geometry for sole-body checks, though style fallback treats \
+                 it as construction"
+            } else {
+                "treated as a construction body"
+            };
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(format!(
-                "the body of node {} stores no body role; it is treated as a construction body",
+                "the body of node {} stores no body role; it is {counted_as}",
                 body.index()
             )));
         }
@@ -792,8 +806,8 @@ pub(crate) fn project(
                     body.index()
                 )));
             }
-            None => construction += 1,
-            Some(_) => design += 1,
+            None if !single_body => construction += 1,
+            _ => design += 1,
         }
         if role == Some(ROLE_DESIGN) {
             design_bodies.push(current_body_id.clone());

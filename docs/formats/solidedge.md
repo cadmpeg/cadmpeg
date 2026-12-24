@@ -285,6 +285,11 @@ item's offset, or at the stream end for the last item. An object starts with an
 | 2 | `u16` form, equal to the item's form word shifted right by 6 |
 | 4 | `u32` object identifier, equal to the item's identifier |
 
+Cluster loading rejects duplicate object identifiers across the assigned space
+maps and reads an object only when its frame matches its item, including the
+repeated identifier. It does not reject a cluster solely because an item
+identifier carries other upper cluster bits.
+
 `PSMclustertable` assigns cluster identifiers to cluster streams. It starts
 with a 12-byte header. All integer fields are little-endian.
 
@@ -1596,6 +1601,8 @@ side. A save with a `TaperSide` argument also names new objects in the
 slots from 408 to 520.
 
 Identifier `0` in a field from 352 to 716 names no object and states nothing.
+When the feature record ends at or before an optional field from 352 to 492,
+the field names no object. A field that begins and is cut off does not read.
 A taper angle, end pitch, pitch increment or radius object that does not read
 leaves the feature unresolved. A taper-side, thin-wall or offset 520 object
 that does not read marks the feature as incomplete. A taper-side object adds
@@ -3417,8 +3424,11 @@ number 86 marks a design body. Role number 96 marks a construction body.
 Role number 94 marks a copy of an occurrence body in an embedded document
 (§9.17). In another document the decoder reads this number as such a copy and
 charges `body.role-assumed`. A body that stores no role string (and has no
-matching older `PartsLiteData` entry kind) also charges `body.role-assumed`
-and is treated as a construction body.
+matching older `PartsLiteData` entry kind) also charges `body.role-assumed`.
+When the partition holds only that body, the decoder counts it as design
+geometry for sole-body checks, while `DefaultStyles` fallback treats it as
+construction. When the partition holds more than one body, the decoder treats
+it as a construction body.
 
 The role number does not depend on the body type. A construction body is a
 solid body (type 1) when its faces enclose a volume, a sheet body (type 3)
@@ -4252,8 +4262,11 @@ sheet-metal rule records (`id` `4` to `13`). The `index` field stores the
 table row index, which is independent of the key. A part document (`.par`)
 lists the density and accuracy records. A sheet-metal document (`.psm`) lists
 those records together with the sheet-metal rule records (`4` to `10` or `4`
-to `13`). An assembly document lists no record or only the weld-bead density
-record. The key identifiers are:
+to `13`). Group `0` records with identifiers `1` or `14` to `255` are validated
+for record layout and finite value and then ignored by the sheet-metal rule and
+density readers; duplicate checks apply to known keys only. An assembly
+document lists no record or only the weld-bead density record. The key
+identifiers are:
 
 | Key id | Group | Variable |
 | ---: | ---: | --- |

@@ -872,3 +872,86 @@ fn helix_notes_name_object_and_truncated_thin_wall_slot_is_unread() {
         .any(|loss| loss.code.local_code() == "feature.extent-unread"
             && loss.message.contains("thin_wall_")));
 }
+
+#[test]
+fn helix_with_clean_end_before_optional_slots_reads_and_cutoff_slot_errors() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, EXTENT_CLASSES,
+        EXTENT_SET,
+    };
+
+    let build = |keep_after_end: usize| {
+        let mut body = part_body_with_profile("JMHelixProtrusionFunction", 128, EXTENT_SET + 1);
+        let end = body.len() - 128 - 4;
+        body.resize(end + 524, 0);
+        let mut extra = profile_group(
+            EXTENT_SET,
+            &XY,
+            1,
+            200,
+            &[Member2d::Circle([0.01, 0.0, 0.001])],
+        );
+        for (index, (after, slot)) in [
+            (
+                68,
+                Slot::Axis {
+                    point: [0.0, 0.0, 0.0],
+                    direction: [0.0, 1.0, 0.0],
+                },
+            ),
+            (96, Slot::Double(29.0)),
+            (156, Slot::Double(13.0)),
+            (184, Slot::Double(0.02)),
+            (212, Slot::Double(0.005)),
+            (240, Slot::Double(4.0)),
+            (268, Slot::Double(2.0)),
+            (352, Slot::Double(0.0)),
+            (408, Slot::Double(0.0)),
+            (436, Slot::Double(0.0)),
+            (464, Slot::Double(0.0)),
+            (492, Slot::Double(0.0)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = 600 + u32::try_from(index).unwrap();
+            if let Some(object) = slot_object(id, slot) {
+                body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+                extra.push(object);
+            }
+        }
+        body.truncate(end + keep_after_end);
+        decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+    };
+
+    let before_taper_side = build(360);
+    assert_eq!(sweep_of(&before_taper_side).native_options.len(), 2);
+
+    let before_end_radius = build(470);
+    assert_eq!(sweep_of(&before_end_radius).native_options.len(), 5);
+
+    let cutoff_end_radius = build(494);
+    unread(&cutoff_end_radius);
+
+    let types = crate::psm::TypeTable::parse(&crate::test_support::type_table(&[], &[])).unwrap();
+    let (cluster_bytes, map_bytes) = crate::test_support::cluster_and_map(&[]);
+    let map = crate::psm::SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = crate::psm::Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    let clean = vec![0_u8; 360];
+    let clean_obj = crate::psm::Object {
+        id: 10,
+        form: 0,
+        flags: 0,
+        bytes: &clean,
+    };
+    assert_eq!(super::taper_side(&cluster, &types, &clean_obj, 0), Ok(None));
+    let cutoff = vec![0_u8; 382];
+    let cutoff_obj = crate::psm::Object {
+        id: 10,
+        form: 0,
+        flags: 0,
+        bytes: &cutoff,
+    };
+    assert!(super::taper_side(&cluster, &types, &cutoff_obj, 0).is_err());
+}

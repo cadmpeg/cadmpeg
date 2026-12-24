@@ -367,12 +367,7 @@ impl<'a> Cluster<'a> {
             if free_lists.insert(*cluster_id, &map.free).is_some() {
                 return None;
             }
-            for item in &map.items {
-                if item.id >> SERIAL_BITS != *cluster_id {
-                    return None;
-                }
-                items.push(*item);
-            }
+            items.extend_from_slice(&map.items);
         }
         if count != items.len() {
             return None;
