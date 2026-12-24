@@ -16,9 +16,13 @@ use cadmpeg_ir::design::ops::dressup::{
     FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::Thickness;
-use cadmpeg_ir::design::selection::{MemberOrder, Members, OrderedSelection, Picks, RuleTerm, Selection, SelectionRule, SetSelection};
+use cadmpeg_ir::design::selection::{
+    MemberOrder, Members, OrderedSelection, Picks, RuleTerm, Selection, SelectionRule, SetSelection,
+};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
+use cadmpeg_ir::scalar::{
+    Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle,
+};
 
 use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
