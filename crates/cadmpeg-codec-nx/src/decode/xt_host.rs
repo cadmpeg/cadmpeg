@@ -17,6 +17,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
@@ -25,7 +26,7 @@ use cadmpeg_parasolid::xt::identity::{
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
-use cadmpeg_parasolid::xt::transfer::extras::primary_extras;
+use cadmpeg_parasolid::xt::transfer::extras::extras_from_records;
 use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
 use cadmpeg_parasolid::xt::XtStream;
 
@@ -259,12 +260,8 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         super::emit::source_meta(self.scan, self.dialects, Some(parsed))
     }
 
-    fn admit_entities(&mut self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<(), CodecError> {
-        ctx.admit_entities(
-            cadmpeg_core::decode::u64_from_index(ir.model.entity_count()),
-            self.admitted_entities,
-            "admit NX entities",
-        )
+    fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+        (self.admitted_entities, "admit NX entities")
     }
 
     fn extract_native(
@@ -281,9 +278,13 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             lineage,
         )?);
         for (ordinal, stream) in parsed.iter() {
+            let facts = attribute_facts_with_primary(stream.source, parsed.primary(ordinal))?;
             self.attributes
-                .push(stream_attributes(&stream.graph, stream.source, ordinal)?);
-            let extras = primary_extras(stream.source);
+                .push(stream_attributes(&stream.graph, ordinal, facts));
+            let extras = parsed
+                .primary(ordinal)
+                .map(extras_from_records)
+                .unwrap_or_default();
             if !extras.groups.is_empty() {
                 self.groups
                     .push(stream_groups(&stream.graph, ordinal, &extras));

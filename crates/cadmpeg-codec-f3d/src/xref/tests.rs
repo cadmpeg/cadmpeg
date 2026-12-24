@@ -420,7 +420,7 @@ fn document_with_streams(role: &str, meta: &[u8], bulk: &[u8]) -> Vec<u8> {
     let properties =
         br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("Properties.dat", stored).unwrap();
     zip.write_all(
@@ -1179,16 +1179,7 @@ fn refused_attributed_legacy_placements_keep_a_placement_loss() {
         members_start + members::IDENTITY_FLAG,
     ] {
         let mut body = valid.clone();
-        body[offset] = if [
-            prefix::LEN + attributes::PARENT_VALUE,
-            prefix::LEN + attributes::SELF_VALUE,
-        ]
-        .contains(&offset)
-        {
-            1
-        } else {
-            2
-        };
+        body[offset] = 2;
         if offset == members_start + members::ORDINAL {
             body[offset..offset + 4].copy_from_slice(&0_u32.to_le_bytes());
         }
@@ -1614,7 +1605,7 @@ fn a_component_path_carrier_supplies_the_current_root_pose() {
         let properties =
             br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file("Properties.dat", stored).unwrap();
         zip.write_all(&u32::try_from(properties.len()).unwrap().to_le_bytes())

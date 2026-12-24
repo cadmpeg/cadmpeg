@@ -10,17 +10,22 @@ use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
+use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, LoopRing, Sense,
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, IncreasingParameterInterval, LoopBoundary,
+    LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
@@ -30,7 +35,8 @@ use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
 use super::brep::FaceMeshes;
 
-use crate::brep::nurbs::{harmonic_arc, Nurbs};
+use crate::brep::convert::MAX_ARC_SPANS;
+use crate::brep::nurbs::Nurbs;
 use crate::brep::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord,
     FaceRecord, Form, Frame, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord, OrientedEdgeRecord,
@@ -96,16 +102,26 @@ impl Chart {
     }
 }
 
+impl From<UnsignedChart> for Chart {
+    fn from(chart: UnsignedChart) -> Self {
+        let [u, v] = [0, 1].map(|axis| Affine1 {
+            scale: chart.sign()[axis],
+            offset: chart.offset()[axis],
+        });
+        Self {
+            u,
+            v,
+            normal_flipped: chart.reverses_normal(),
+        }
+    }
+}
+
 fn raw(vector: &Vector3) -> [f64; 3] {
     [vector.x, vector.y, vector.z]
 }
 
 fn point(point: Point3) -> [f64; 3] {
     [point.x, point.y, point.z]
-}
-
-fn negated(a: [f64; 3]) -> [f64; 3] {
-    a.map(|value| -value)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -124,23 +140,10 @@ fn reference(axis: UnitVector3) -> [f64; 3] {
 
 /// The scale of a transform whose linear part is a positive similarity.
 fn similarity(transform: &Transform) -> Option<f64> {
-    let rows = transform.affine_rows();
-    let column = |axis: usize| [rows[0][axis], rows[1][axis], rows[2][axis]];
-    let columns = [column(0), column(1), column(2)];
-    let scale = dot(columns[0], columns[0]).sqrt();
-    if !(scale.is_finite() && scale > 0.0) {
-        return None;
-    }
-    for i in 0..3 {
-        for j in 0..3 {
-            let expected = if i == j { scale * scale } else { 0.0 };
-            if (dot(columns[i], columns[j]) - expected).abs() > SIMILARITY_TOLERANCE * scale * scale
-            {
-                return None;
-            }
-        }
-    }
-    (transform.orientation()? > 0.0).then_some(scale)
+    transform
+        .similarity(SIMILARITY_TOLERANCE)
+        .filter(|similarity| !similarity.mirrored)
+        .map(|similarity| similarity.scale.get())
 }
 
 fn transform_point(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {
@@ -376,107 +379,34 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
-/// The record parameter of `position` on analytic record `curve`, from its
-/// coordinates in the record frame: the axial distance on a line, the angle
-/// on a circle or ellipse, `y / 2f` on a parabola, and `asinh(y / b)` on a
-/// hyperbola.
-fn analytic_parameter(curve: &AnalyticCurve, position: [f64; 3]) -> f64 {
-    let frame = &curve.frame;
-    let offset = [0, 1, 2].map(|k| position[k] - frame.position[k]);
-    let x = dot(offset, frame.ref_direction);
-    let y = dot(offset, cross(frame.axis, frame.ref_direction));
-    let z = dot(offset, frame.axis);
-    let param = |at: usize| curve.params.get(at).copied().unwrap_or(1.0);
-    match curve.kind {
-        CurveKind::Line => z,
-        CurveKind::Circle => y.portable_atan2(x),
-        CurveKind::Ellipse => (y / param(1)).portable_atan2(x / param(0)),
-        CurveKind::Parabola => y / (2.0 * param(0)),
-        CurveKind::Hyperbola => (y / param(1)).portable_asinh(),
-    }
-}
-
-/// How a wire curve is bounded when it states no parameter range: by its
-/// end vertex positions, as one whole closed curve, or not at all.
-#[derive(Clone, Copy)]
-pub(super) enum WireEnds {
-    /// The positions of its start and end vertex, and whether the two are
-    /// one vertex.
-    Vertices([f64; 3], [f64; 3], bool),
-    /// The whole curve: a closed edge with no vertex, or a free curve.
-    Whole,
-    /// No bound: a vertex that does not resolve.
-    Unbounded,
-}
-
 /// The NURBS form of a curve carrier that [`solved_curve`] reads, on its IR
 /// parameter range `range`, with its range on that form.
 ///
-/// A NURBS record keeps its form, on `range` or its whole domain. An
-/// analytic record has the exact form of [`analytic_curve`]. With no
-/// `range`, its range comes from `ends`: the parameters of the two vertex
-/// positions, each of which the written curve must reach within `tolerance`,
-/// increasing by one turn on a circle or ellipse, and one full turn from the
-/// vertex when the ends are one vertex; or one full turn from angle 0 for a
-/// whole circle or ellipse. A circle or ellipse spans at most one turn, and
-/// every control point and weight is finite.
+/// A NURBS record keeps its form. An analytic record has the exact form of
+/// [`analytic_curve`](crate::brep::convert::analytic_curve). A circle or
+/// ellipse spans at most one turn, and every control point and weight is
+/// finite.
 pub(super) fn wire_nurbs(
     geometry: &SolvedCurveGeometry,
-    range: Option<[f64; 2]>,
-    ends: WireEnds,
-    tolerance: f64,
+    range: [f64; 2],
 ) -> Option<(NurbsCurveRecord<3>, [f64; 2])> {
     let (record, map) = solved_curve(geometry)?;
     let ordered =
         |[start, end]: [f64; 2]| start.partial_cmp(&end) == Some(std::cmp::Ordering::Less);
+    let range = range.map(|value| map.apply(value));
     let (curve, range) = match record {
-        CurveRecord::Nurbs(curve) => {
-            let domain = [
-                *curve.knots.get(curve.order.checked_sub(1)?)?,
-                *curve.knots.get(curve.points.len())?,
-            ];
-            let range = range.map_or(domain, |range| range.map(|value| map.apply(value)));
-            (curve, range)
-        }
+        CurveRecord::Nurbs(curve) => (curve, range),
         CurveRecord::Analytic(curve) => {
-            let turn = std::f64::consts::TAU;
+            let sweep = range[1] - range[0];
             let periodic = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
-            let (range, reached) = match (range, ends) {
-                (Some(range), _) => (range.map(|value| map.apply(value)), None),
-                (None, WireEnds::Vertices(from, to, same)) => {
-                    let start = analytic_parameter(&curve, from);
-                    let mut end = analytic_parameter(&curve, to);
-                    match (periodic, same) {
-                        (true, true) => end = start + turn,
-                        (true, false) => {
-                            while end <= start {
-                                end += turn;
-                            }
-                        }
-                        (false, true) => return None,
-                        (false, false) => {}
-                    }
-                    ([start, end], Some([from, to]))
-                }
-                (None, WireEnds::Whole) if periodic => ([0.0, turn], None),
-                (None, _) => return None,
-            };
-            if !ordered(range) || (periodic && range[1] - range[0] > turn) {
+            if !ordered(range)
+                || (periodic && sweep > std::f64::consts::TAU && !is_full_turn(sweep))
+            {
                 return None;
             }
             let (curve, form) =
                 crate::brep::convert::analytic_curve(&curve, range[0], range[1]).ok()?;
-            let range = range.map(|value| form.apply(value));
-            if let Some(ends) = reached {
-                for (at, position) in range.into_iter().zip(ends) {
-                    let point = crate::brep::convert::evaluate(&curve, at)?;
-                    let gap = [0, 1, 2].map(|k| point[k] - position[k]);
-                    if dot(gap, gap).sqrt() > tolerance {
-                        return None;
-                    }
-                }
-            }
-            (curve, range)
+            (curve, range.map(|value| form.apply(value)))
         }
     };
     let finite = curve.points.iter().flatten().all(|value| value.is_finite())
@@ -485,6 +415,30 @@ pub(super) fn wire_nurbs(
             .iter()
             .all(|weight| weight.is_finite() && *weight > 0.0);
     (finite && ordered(range)).then_some((curve, range))
+}
+
+/// The part of a curve carrier over its IR parameter `range`, as a record
+/// whose domain is `range`, where the record of the whole curve does not hold
+/// that part, and `None` where it does.
+///
+/// Two curves have such parts. The record of a periodic NURBS curve ends at the
+/// seam. A conic under a placement that is no similarity, and a polyline, have
+/// no record at all.
+pub(super) fn part_record(
+    geometry: &SolvedCurveGeometry,
+    range: [f64; 2],
+) -> Option<NurbsCurveRecord<3>> {
+    let held = match geometry.unplaced() {
+        SolvedCurveGeometry::Nurbs(_) => geometry
+            .period()
+            .map(IncreasingParameterInterval::endpoints)
+            .is_none_or(|[low, high]| low <= range[0] && range[1] <= high),
+        _ => solved_curve(geometry).is_some(),
+    };
+    if held {
+        return None;
+    }
+    nurbs_curve_record(&geometry.to_nurbs(range, MAX_ARC_SPANS).ok()?)
 }
 
 fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
@@ -508,8 +462,9 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             profile: None,
         })
     };
-    let pi = std::f64::consts::PI;
-    match geometry {
+    let (geometry, chart) = geometry.unsigned();
+    let mut chart = chart.map_or(Chart::IDENTITY, Chart::from);
+    match geometry.as_ref() {
         SolvedSurfaceGeometry::Plane(plane) => Some((
             analytic(
                 SurfaceKind::Plane,
@@ -534,18 +489,9 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             if cone.ratio().get() != 1.0 {
                 return None;
             }
-            let mut axis = raw(cone.frame().axis().as_raw());
+            let axis = raw(cone.frame().axis().as_raw());
             let reference = raw(cone.frame().reference().as_raw());
-            let mut angle = cone.half_angle().get();
-            let mut chart = Chart::IDENTITY;
-            if angle < 0.0 {
-                // (half_angle, axis) and (−half_angle, −axis) carry one locus
-                // under (u, v) → (−u, −v), which keeps the normal.
-                angle = -angle;
-                axis = negated(axis);
-                chart.u.scale = -1.0;
-                chart.v.scale = -1.0;
-            }
+            let angle = cone.half_angle().get();
             let mut origin = point(cone.origin().get());
             let mut radius = cone.radius().get();
             if angle == 0.0 {
@@ -586,35 +532,18 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             ))
         }
         SolvedSurfaceGeometry::Sphere(sphere) => {
-            let radius = sphere.radius().get();
             let record = analytic(
                 SurfaceKind::Sphere,
                 sphere.center().get(),
                 sphere.frame().axis().as_raw(),
                 sphere.frame().reference().as_raw(),
-                vec![radius.abs()],
+                vec![sphere.radius().get()],
             );
-            let chart = if radius < 0.0 {
-                // S(u, v) at −R is S(u + π, −v) at R, with the normal reversed.
-                Chart {
-                    u: Affine1 {
-                        scale: 1.0,
-                        offset: pi,
-                    },
-                    v: Affine1 {
-                        scale: -1.0,
-                        offset: 0.0,
-                    },
-                    normal_flipped: true,
-                }
-            } else {
-                Chart::IDENTITY
-            };
             Some((record, chart))
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get());
-            if major <= minor.abs() {
+            if major <= minor {
                 return None;
             }
             let record = analytic(
@@ -622,36 +551,8 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
                 torus.center().get(),
                 torus.frame().axis().as_raw(),
                 torus.frame().reference().as_raw(),
-                vec![major, minor.abs()],
+                vec![major, minor],
             );
-            // S(u, v) at −r is S(u, v + π) at r.
-            let latitude = if minor < 0.0 { pi } else { 0.0 };
-            let chart = if torus.parameter_frame_reversed() {
-                // S(u, v) in the reversed frame is S(u + π, π − v) in the
-                // standard frame, with the normal reversed.
-                Chart {
-                    u: Affine1 {
-                        scale: 1.0,
-                        offset: pi,
-                    },
-                    v: Affine1 {
-                        scale: -1.0,
-                        offset: pi + latitude,
-                    },
-                    normal_flipped: true,
-                }
-            } else if minor < 0.0 {
-                Chart {
-                    u: Affine1::IDENTITY,
-                    v: Affine1 {
-                        scale: 1.0,
-                        offset: latitude,
-                    },
-                    normal_flipped: false,
-                }
-            } else {
-                Chart::IDENTITY
-            };
             Some((record, chart))
         }
         SolvedSurfaceGeometry::Nurbs(nurbs) => Some((
@@ -662,7 +563,7 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
             },
         )),
         SolvedSurfaceGeometry::Transformed(placed) => {
-            let (record, chart) = solved_surface(placed.basis())?;
+            let (record, mut chart) = solved_surface(placed.basis())?;
             let transform = placed.transform();
             match record {
                 SurfaceRecord::Nurbs(mut nurbs) => {
@@ -681,7 +582,6 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
                 SurfaceRecord::Analytic(mut analytic) => {
                     let scale = similarity(transform)?;
                     analytic.frame = place_frame(transform, &analytic.frame)?;
-                    let mut chart = chart;
                     match analytic.kind {
                         SurfaceKind::Plane => {
                             chart.u = chart.u.then(Affine1 { scale, offset: 0.0 });
@@ -954,19 +854,28 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let edge = self.index.edges(id.as_str(), StandardIndex)?;
         let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
         let point_edge = self.point_edge(edge, vertices);
-        let curve = edge
+        let carrier = edge
             .curve()
-            .filter(|_| !point_edge)
-            .and_then(|curve| self.curve(curve));
+            .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex));
         let range = edge
             .param_range()
             .map(cadmpeg_ir::units::FiniteVector::finite_components)
             .map(|range| [range[0].get(), range[1].get()]);
-        let closed = edge.start() == edge.end();
+        let whole = carrier
+            .filter(|_| edge.start() == edge.end())
+            .and_then(|curve| whole_range(self.index, curve));
+        let stated = range.or(whole);
+        let curve = carrier.filter(|_| !point_edge).and_then(|curve| {
+            let part = curve.geometry.solved().zip(stated);
+            match part.and_then(|(geometry, range)| part_record(geometry, range)) {
+                Some(part) => Some((self.add_curve(CurveRecord::Nurbs(part)), Affine1::IDENTITY)),
+                None => self.curve(&curve.id),
+            }
+        });
         let ends = curve.and_then(|(reference, map)| {
-            let ends = match range {
-                Some([start, end]) => [map.apply(start), map.apply(end)],
-                None => self.derived_range(reference, vertices, closed, map.scale > 0.0)?,
+            let ends = match stated {
+                Some(range) => range.map(|value| map.apply(value)),
+                None => self.nearest_ends(reference, vertices)?,
             };
             (ends[0] != ends[1]).then_some((reference, map, ends))
         });
@@ -979,11 +888,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.edge_ranges.insert(id.clone(), range);
         }
         let record = match ends {
-            Some((reference, map, ends)) => EdgeRecord {
+            Some((reference, _, ends)) => EdgeRecord {
                 vertices,
                 curve: Some(reference),
                 range: [ends[0].min(ends[1]), ends[0].max(ends[1])],
-                same_sense: map.scale > 0.0,
+                same_sense: ends[0] < ends[1],
                 tolerance: None,
             },
             None => {
@@ -1070,10 +979,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     /// tolerance and the edge tolerance of that vertex. Such an edge gets the
     /// record of an edge with no curve.
     fn point_edge(&self, edge: &Edge, vertices: [usize; 2]) -> bool {
-        let Some(SolvedCurveGeometry::Degenerate(degenerate)) = edge
+        let Some(single) = edge
             .curve()
             .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
-            .and_then(|curve| curve.geometry.solved())
+            .and_then(|curve| curve.geometry.solved()?.single_point())
         else {
             return false;
         };
@@ -1081,65 +990,26 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return false;
         };
         let reach = self.point_reach(edge);
-        let offset = [0, 1, 2].map(|axis| point(degenerate.point().get())[axis] - vertex[axis]);
+        let offset = [0, 1, 2].map(|axis| point(single)[axis] - vertex[axis]);
         vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
 
-    /// The record parameters at the start and end vertex of an edge with no
-    /// IR range, ordered so that the edge runs toward increasing record
-    /// parameter when `increasing`.
-    fn derived_range(
-        &self,
-        reference: Reference,
-        vertices: [usize; 2],
-        closed: bool,
-        increasing: bool,
-    ) -> Option<[f64; 2]> {
-        let positions = vertices.map(|vertex| self.brep.vertices[vertex]);
-        let (start, period) = match reference {
-            (Catalog::Analytic, index) => {
-                let curve = &self.brep.analytic_curves[index];
-                let period = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse)
-                    .then_some(std::f64::consts::TAU);
-                let ends = positions.map(|position| analytic_parameter(curve, position));
-                (ends, period)
-            }
-            (Catalog::Nurbs, index) => {
-                let record = &self.brep.nurbs_curves[index];
-                let curve = Nurbs::<3> {
-                    degree: record.order - 1,
-                    knots: record.knots.clone(),
-                    points: record.points.clone(),
-                    weights: record.weights.clone(),
-                };
-                let [low, high] = curve.domain()?;
-                if closed {
-                    return Some(if increasing { [low, high] } else { [high, low] });
-                }
-                let period = (record.form != Form::Open).then_some(high - low);
-                (
-                    [curve.nearest(positions[0])?, curve.nearest(positions[1])?],
-                    period,
-                )
-            }
+    /// The record parameters nearest the start and end vertex of an open edge
+    /// on a NURBS record, for a curve that misses a vertex by more than the
+    /// allowance of the edge.
+    fn nearest_ends(&self, reference: Reference, vertices: [usize; 2]) -> Option<[f64; 2]> {
+        let (Catalog::Nurbs, index) = reference else {
+            return None;
         };
-        let [first, mut last] = start;
-        match period {
-            Some(period) => {
-                if closed {
-                    last = first;
-                }
-                while increasing && last <= first {
-                    last += period;
-                }
-                while !increasing && last >= first {
-                    last -= period;
-                }
-            }
-            None if closed => return None,
-            None => {}
+        let record = self.brep.nurbs_curves.get(index)?;
+        let curve = Nurbs::from_record(record)?;
+        let [low, high] = curve.domain()?;
+        let start = curve.nearest(self.brep.vertices[vertices[0]])?;
+        let mut end = curve.nearest(self.brep.vertices[vertices[1]])?;
+        if record.form == Form::Periodic && end <= start {
+            end += high - low;
         }
-        Some([first, last])
+        Some([start, end])
     }
 
     /// The oriented edge of pole `pole` (spec §17.2): a use of an edge whose
@@ -1156,9 +1026,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.placed_skipped = true;
             return None;
         }
-        let range = use_
-            .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+        let range = use_range(use_, &pcurve.geometry, None);
         let curve = pcurve_nurbs(&pcurve.geometry, range)?.map(|point| chart.apply(point));
         let vertex = self.vertex(&pole.vertex)?;
         let position = *self.brep.vertices.get(vertex)?;
@@ -1199,19 +1067,14 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-        // A use with no range runs on the edge's parameter range, in the
-        // coedge direction.
-        let range = use_
-            .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-            .or_else(|| {
-                let [start, end] = *self.edge_ranges.get(&coedge.edge)?;
-                Some(if coedge.sense == Sense::Forward {
-                    [start, end]
-                } else {
-                    [end, start]
-                })
-            });
+        let edge_range = self.edge_ranges.get(&coedge.edge).map(|[start, end]| {
+            if coedge.sense == Sense::Forward {
+                [*start, *end]
+            } else {
+                [*end, *start]
+            }
+        });
+        let range = use_range(use_, &pcurve.geometry, edge_range);
         // On a plane, the edge curve in the plane frame is the trim of a
         // placed pcurve.
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
@@ -1219,13 +1082,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         }
         if planar {
-            if let geometry @ (PcurveGeometry::Circle(_)
-            | PcurveGeometry::Ellipse(_)
-            | PcurveGeometry::Harmonic(_)) = &pcurve.geometry
-            {
-                let (center, a, b) = harmonic(geometry)?;
-                let [start, end] = range.unwrap_or([0.0, std::f64::consts::TAU]);
-                if let Some(analytic) = analytic_pcurve(center, a, b, [start, end]) {
+            if let Some(axes) = pcurve.geometry.harmonic_axes() {
+                let range = range.unwrap_or([0.0, std::f64::consts::TAU]);
+                if let Some(analytic) = analytic_pcurve(axes, range) {
                     self.brep.analytic_pcurves.push(analytic);
                     return Some((Catalog::Analytic, self.brep.analytic_pcurves.len() - 1));
                 }
@@ -1264,7 +1123,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 }
                 SolvedSurfaceGeometry::Cone(cone) => {
                     return (cone.ratio().get() == 1.0
-                        && cone.half_angle().get().abs() < std::f64::consts::FRAC_PI_2)
+                        && cone.principal_half_angle().abs() < std::f64::consts::FRAC_PI_2)
                         .then_some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
@@ -1499,31 +1358,31 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }) {
             oriented.rotate_left(start);
         }
-        let mut end: Option<[f64; 2]> = None;
+        let mut walk = LoopWalk::new(periods);
         for at in oriented.iter() {
             let Some((Catalog::Nurbs, index)) = self.brep.oriented_edges[*at].pcurve else {
-                end = None;
+                walk.break_off();
                 continue;
             };
-            let pole = end.is_some_and(|previous| self.at_pole(surface, previous));
             let record = &mut self.brep.nurbs_pcurves[index];
-            // At a pole the parameter jumps between branches; joining there
-            // would fold a seam onto one branch.
-            if let (Some(previous), Some(first), false) =
-                (end, record.points.first().copied(), pole)
-            {
-                for axis in 0..2 {
-                    if let Some(period) = periods[axis] {
-                        let shift = ((previous[axis] - first[axis]) / period).round() * period;
-                        if shift != 0.0 {
-                            for point in &mut record.points {
-                                point[axis] += shift;
-                            }
-                        }
-                    }
+            let (Some(first), Some(last)) = (
+                record.points.first().copied(),
+                record.points.last().copied(),
+            ) else {
+                walk.break_off();
+                continue;
+            };
+            let shift = walk.step([first, last]).shift;
+            if shift != [0.0; 2] {
+                for point in &mut record.points {
+                    *point = [point[0] + shift[0], point[1] + shift[1]];
                 }
             }
-            end = record.points.last().copied();
+            // At a pole the parameter jumps between branches; joining there
+            // would fold a seam onto one branch.
+            if self.at_pole(surface, last) {
+                walk.break_off();
+            }
         }
     }
 
@@ -1580,41 +1439,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     }
 }
 
-/// The parameter-space center and axes `a`, `b` of a harmonic pcurve
-/// `center + cos t · a + sin t · b`.
-fn harmonic(geometry: &PcurveGeometry) -> Option<([f64; 2], [f64; 2], [f64; 2])> {
-    let pair = |point: cadmpeg_ir::math::Point2| [point.u, point.v];
-    match geometry {
-        PcurveGeometry::Circle(circle) => {
-            let radius = circle.radius().get();
-            Some((
-                pair(circle.center().get()),
-                pair(circle.x_axis().get()).map(|value| value * radius),
-                pair(circle.y_axis().get()).map(|value| value * radius),
-            ))
-        }
-        PcurveGeometry::Ellipse(ellipse) => Some((
-            pair(ellipse.center().get()),
-            pair(ellipse.x_axis().get()).map(|value| value * ellipse.major_radius().get()),
-            pair(ellipse.y_axis().get()).map(|value| value * ellipse.minor_radius().get()),
-        )),
-        PcurveGeometry::Harmonic(harmonic) => Some((
-            pair(harmonic.center().get()),
-            pair(harmonic.cosine().get()),
-            pair(harmonic.sine().get()),
-        )),
-        _ => None,
-    }
-}
-
-/// The analytic record of a harmonic pcurve whose axes are orthogonal, the
-/// first at least as long as the second.
-fn analytic_pcurve(
-    center: [f64; 2],
-    a: [f64; 2],
-    b: [f64; 2],
-    range: [f64; 2],
-) -> Option<AnalyticPcurve> {
+/// The analytic record of the pcurve `center + cos t · a + sin t · b` when its
+/// axes are orthogonal, the first at least as long as the second.
+fn analytic_pcurve(axes: [Point2; 3], range: [f64; 2]) -> Option<AnalyticPcurve> {
+    let [center, a, b] = axes.map(|point| [point.u, point.v]);
     let (length_a, length_b) = (a[0].portable_hypot(a[1]), b[0].portable_hypot(b[1]));
     if !(length_a > 0.0 && length_b > 0.0) {
         return None;
@@ -1820,77 +1648,98 @@ fn export_from<'ir>(
     })
 }
 
-/// The NURBS form of pcurve `geometry` on the directed parameter range
-/// `range`, traversed from its start to its end; on its whole domain when
-/// `range` is `None` or does not lie in the domain.
-pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -> Option<Nurbs<2>> {
-    match geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            let curve = Nurbs::<2> {
-                degree: usize::try_from(nurbs.degree()).ok()?,
-                knots: nurbs.knots().as_slice().to_vec(),
-                points: nurbs
-                    .control_points()
-                    .into_iter()
-                    .map(|point| [point.get().u, point.get().v])
-                    .collect(),
-                weights: nurbs.weights().map_or_else(
-                    || std::iter::repeat_n(1.0, nurbs.control_points().len()).collect(),
-                    |weights| weights.iter().map(|weight| weight.get()).collect(),
-                ),
-            };
-            let range = range.filter(|[start, end]| {
-                curve
-                    .domain()
-                    .is_some_and(|[low, high]| start.min(*end) >= low && start.max(*end) <= high)
-            });
-            match range {
-                None => Some(curve),
-                Some([start, end]) if start < end => {
-                    if Some([start, end]) == curve.domain() {
-                        Some(curve)
-                    } else {
-                        curve.segment(start, end)
-                    }
-                }
-                Some([start, end]) => curve.segment(end, start)?.reversed(),
-            }
-        }
-        PcurveGeometry::Line(line) => {
-            let [start, end] = range?;
-            let origin = line.origin().get();
-            let direction = *line.direction().as_raw();
-            let at = |t: f64| [origin.u + t * direction.u, origin.v + t * direction.v];
-            Some(Nurbs::<2> {
-                degree: 1,
-                knots: vec![0.0, 0.0, 1.0, 1.0],
-                points: vec![at(start), at(end)],
-                weights: vec![1.0, 1.0],
+/// The directed range of `geometry` on which a use runs: the range that it
+/// states, or else `edge`, the range of its edge in the coedge direction. The
+/// range of an edge that leaves the domain of the pcurve is on another
+/// parameter, and the use has no range.
+pub(super) fn use_range(
+    use_: &PcurveUse,
+    geometry: &PcurveGeometry,
+    edge: Option<[f64; 2]>,
+) -> Option<[f64; 2]> {
+    let stated = use_
+        .parameter_range
+        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+    stated.or_else(|| {
+        edge.filter(|[start, end]| {
+            bounded_domain(geometry).is_none_or(|[first, last]| {
+                first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
             })
-        }
-        geometry @ (PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)) => {
-            let (center, a, b) = harmonic(geometry)?;
-            let [start, end] = range.unwrap_or([0.0, std::f64::consts::TAU]);
-            harmonic_arc(center, a, b, start, end)
-        }
-        PcurveGeometry::Transformed(placed) => {
-            let [[uu, uv, u0], [vu, vv, v0]] = placed.transform().affine_rows();
-            let determinant = uu * vv - uv * vu;
-            if !(determinant.is_finite() && determinant != 0.0) {
-                return None;
-            }
-            let basis = pcurve_nurbs(placed.basis(), range)?;
-            let placed = basis.map(|[u, v]| [uu * u + uv * v + u0, vu * u + vv * v + v0]);
-            placed
-                .points
-                .iter()
-                .flatten()
-                .all(|value| value.is_finite())
-                .then_some(placed)
+        })
+    })
+}
+
+/// The range of the outermost trim of `geometry`, or the domain of its spline.
+fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
+    match geometry {
+        PcurveGeometry::Trimmed(trimmed) => Some(trimmed.parameter_range().endpoints()),
+        PcurveGeometry::Transformed(placed) => bounded_domain(placed.basis()),
+        PcurveGeometry::Nurbs { nurbs } => {
+            nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+                .map(IncreasingParameterInterval::endpoints)
         }
         _ => None,
+    }
+}
+
+/// The pcurve below the placements and trims of `geometry`, or `None` below a
+/// singular placement.
+fn pcurve_leaf(mut geometry: &PcurveGeometry) -> Option<&PcurveGeometry> {
+    loop {
+        geometry = match geometry {
+            PcurveGeometry::Transformed(placed) => {
+                let [[uu, uv, _], [vu, vv, _]] = placed.transform().affine_rows();
+                let determinant = uu * vv - uv * vu;
+                if !(determinant.is_finite() && determinant != 0.0) {
+                    return None;
+                }
+                placed.basis()
+            }
+            PcurveGeometry::Trimmed(trimmed) => trimmed.basis(),
+            leaf => return Some(leaf),
+        };
+    }
+}
+
+/// The NURBS form of pcurve `geometry` on the directed parameter range
+/// `range`, traversed from its start to its end. Without a range, it is the
+/// range of a trim, the domain of a spline, or one turn. A pcurve with no knots
+/// of its own takes one knot unit for each span.
+pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -> Option<Nurbs<2>> {
+    let leaf = pcurve_leaf(geometry)?;
+    let [start, end] = range.or_else(|| bounded_domain(geometry)).or_else(|| {
+        let turn = [0.0, std::f64::consts::TAU];
+        geometry.harmonic_axes().map(|_| turn)
+    })?;
+    let nurbs = geometry
+        .to_nurbs([start.min(end), start.max(end)], MAX_ARC_SPANS)
+        .ok()?;
+    let mut knots = nurbs.knots().as_slice().to_vec();
+    if !matches!(leaf, PcurveGeometry::Nurbs { .. }) {
+        let mut joint = 0.0;
+        let mut last = *knots.first()?;
+        for knot in &mut knots {
+            if *knot != last {
+                last = *knot;
+                joint += 1.0;
+            }
+            *knot = joint;
+        }
+    }
+    let points = nurbs.control_points();
+    let curve = Nurbs::<2> {
+        degree: usize::try_from(nurbs.degree()).ok()?,
+        knots,
+        weights: nurbs.weights().map_or_else(
+            || std::iter::repeat_n(1.0, points.len()).collect(),
+            |weights| weights.iter().map(|weight| weight.get()).collect(),
+        ),
+        points: points.iter().map(|point| [point.u, point.v]).collect(),
+    };
+    if start <= end {
+        Some(curve)
+    } else {
+        curve.reversed()
     }
 }
 

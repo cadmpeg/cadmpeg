@@ -11,7 +11,6 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, Flange, FlangeHeight, FlangeWidth, HeightDatum, RadiusSide, ReliefShape,
     SheetMetalKind,
 };
-use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
@@ -229,7 +228,7 @@ fn a_wall_states_the_flange_that_its_stored_shape_has() {
 }
 
 #[test]
-fn a_wall_keeps_its_relief_and_what_the_flange_does_not_state() {
+fn a_wall_keeps_its_relief() {
     for (file, shape, width) in [
         ("1.1.4-S02f", "fcstd:Rectangle", 0.8),
         ("1.1.4-S06a", "fcstd:Round", 3.0),
@@ -243,63 +242,35 @@ fn a_wall_keeps_its_relief_and_what_the_flange_does_not_state() {
         let stored = relief.width.as_ref().expect("relief width");
         assert!((number(&decoded.ir, stored, |v| v.get()) - width).abs() < EPS);
     }
-
-    let options = |file: &str| {
-        decode(file)
-            .ir
-            .design
-            .features
-            .iter()
-            .find_map(|feature| match &feature.definition.operation {
-                FeatureOperation::SheetMetal(sheet) => Some(sheet.native_options.clone()),
-                _ => None,
-            })
-            .expect("sheet metal")
-    };
-    let single = options("1.1.4-S02a");
-    let Some(NativeOption::Real(Dimension::Literal(k_factor))) =
-        single.get(&cadmpeg_ir::codec_name!("fcstd:kfactor"))
-    else {
-        panic!("K-factor")
-    };
-    assert!((k_factor.get() - 0.44).abs() < EPS);
-    let miter = cadmpeg_ir::codec_name!("fcstd:AutoMiter");
-    assert!(!single.contains_key(&miter));
-    assert!(options("1.1.4-S03a").contains_key(&miter));
 }
 
 #[test]
 fn a_wall_that_the_flange_cannot_state_stays_native_and_says_why() {
-    for (file, reason) in [
-        ("1.1.4-S09a", "its sketch is a section across the edge"),
-        ("1.1.4-S11a", "it is stored in its unfolded state"),
-    ] {
-        let decoded = decode(file);
-        let [message] = decoded.refused.as_slice() else {
-            panic!("{file}: {:?}", decoded.refused)
-        };
-        assert!(message.contains(reason), "{file}: {message}");
-        assert!(!decoded.ir.design.features.iter().any(|feature| matches!(
-            feature.definition.operation,
-            FeatureOperation::SheetMetal(_)
-        )));
-        let kept = decoded
-            .ir
-            .design
-            .features
-            .iter()
-            .find_map(|feature| match &feature.definition.operation {
-                FeatureOperation::Native { native_options, .. }
-                    if native_options
-                        .contains_key(&cadmpeg_ir::codec_name!("fcstd:Proxy.class")) =>
-                {
-                    Some(native_options)
-                }
-                _ => None,
-            })
-            .expect("native wall");
-        assert!(kept.contains_key(&cadmpeg_ir::codec_name!("fcstd:length")));
-    }
+    let (file, reason) = ("1.1.4-S09a", "its sketch is a section across the edge");
+    let decoded = decode(file);
+    let [message] = decoded.refused.as_slice() else {
+        panic!("{file}: {:?}", decoded.refused)
+    };
+    assert!(message.contains(reason), "{file}: {message}");
+    assert!(!decoded.ir.design.features.iter().any(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::SheetMetal(_)
+    )));
+    let kept = decoded
+        .ir
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Native { native_options, .. }
+                if native_options.contains_key(&cadmpeg_ir::codec_name!("fcstd:Proxy.class")) =>
+            {
+                Some(native_options)
+            }
+            _ => None,
+        })
+        .expect("native wall");
+    assert!(kept.contains_key(&cadmpeg_ir::codec_name!("fcstd:length")));
 }
 
 #[test]

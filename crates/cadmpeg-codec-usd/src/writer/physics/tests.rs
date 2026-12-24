@@ -17,7 +17,7 @@ fn a_quarter_turn_about_x_is_its_half_angle_quaternion() {
     .unwrap();
     let half = std::f64::consts::FRAC_PI_4;
     let expected = [half.cos(), half.sin(), 0.0, 0.0];
-    for (found, expected) in quaternion(&rotation).iter().zip(expected) {
+    for (found, expected) in quaternion(&rotation).unwrap().iter().zip(expected) {
         assert!(
             (found - expected).abs() <= COMPONENT_TOLERANCE,
             "{found} != {expected}"
@@ -33,7 +33,7 @@ fn a_half_turn_keeps_a_unit_quaternion() {
         [0.0, 0.0, 1.0, 0.0],
     ])
     .unwrap();
-    let [w, x, y, z] = quaternion(&rotation);
+    let [w, x, y, z] = quaternion(&rotation).unwrap();
     assert!(w.abs() <= COMPONENT_TOLERANCE);
     assert!(x.abs() <= COMPONENT_TOLERANCE && y.abs() <= COMPONENT_TOLERANCE);
     assert!((z.abs() - 1.0).abs() <= COMPONENT_TOLERANCE);

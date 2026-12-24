@@ -24,7 +24,7 @@ use crate::families::a5a8::records::{
     a5_rolling_curve_on_construction_radius,
 };
 use crate::families::b2::records::{
-    b2_circles_from_records, b2_spheres_from_records, owned_cone_charts, owned_edge_nodes,
+    b2_circles_from_records, b2_cone_charts, b2_spheres_from_records, owned_edge_nodes,
     owned_torus_charts,
 };
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -218,7 +218,7 @@ where
                     }
                     (Family::B, 0x29) => {
                         let (cone, reversed) =
-                            owned_cone_charts(self.bytes, std::slice::from_ref(target)).next()?;
+                            b2_cone_charts(self.bytes, std::slice::from_ref(target)).next()?;
                         Some(Carrier::Cone(cone, reversed))
                     }
                     (Family::B, 0x2c) => {
@@ -317,7 +317,7 @@ where
             (Family::B, 0x28) => Some(Carrier::Cylinder(SpatialCylinder::read(bytes)?)),
             (Family::B, 0x29) => {
                 let (cone, reversed) =
-                    owned_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
+                    b2_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
                 Some(Carrier::Cone(cone, reversed))
             }
             (Family::B, 0x2a) => Some(Carrier::Sphere(
@@ -337,7 +337,7 @@ where
                     visiting,
                 };
                 let (curve, fitted) =
-                    self.directrix_or_profile_curve(ir, directrix_idx, support, false, &mut state)?;
+                    self.directrix_or_profile_curve(ir, directrix_idx, support, &mut state)?;
                 let surface = ext.nurbs_curve_surface(&curve)?;
                 Some(if fitted {
                     Carrier::Extrusion(Box::new(surface))
@@ -363,21 +363,22 @@ where
                     visiting,
                 };
                 let (profile, fitted) =
-                    self.directrix_or_profile_curve(ir, profile_idx, support, true, &mut state)?;
-                let ang_rad = chart.ang_bounds.map(|a| a / chart.angular_scale);
-                let axis = *chart.axis.as_raw();
+                    self.directrix_or_profile_curve(ir, profile_idx, support, &mut state)?;
+                let turn = crate::nurbs::bounded_arc(
+                    chart.ang_bounds.map(|bound| bound / chart.angular_scale),
+                    chart.ang_bounds,
+                )?;
                 let surface = crate::families::b5::transfer::surfaces::revolve_nurbs(
                     &profile,
-                    [chart.origin.x, chart.origin.y, chart.origin.z],
-                    [axis.x, axis.y, axis.z],
-                    [ang_rad, chart.ang_bounds],
+                    (chart.origin, chart.axis),
+                    turn,
                     &self.records[support].byte_offset(),
                     refusal,
                 )?;
-                Some(if fitted {
-                    Carrier::Extrusion(Box::new(surface))
-                } else {
-                    Carrier::OwnedTensor(Box::new(surface))
+                Some(Carrier::Revolution {
+                    surface: Box::new(surface),
+                    turn,
+                    fitted,
                 })
             }
             (Family::B, 0x3d) => {
@@ -535,7 +536,6 @@ where
         ir: &CadIr,
         directrix_idx: usize,
         owner_idx: usize,
-        line_knots_from_range: bool,
         state: &mut CarrierState<'_>,
     ) -> Option<(cadmpeg_ir::geometry::nurbs::NurbsCurve, bool)> {
         let directrix_rec = self.records.get(directrix_idx)?;
@@ -587,7 +587,7 @@ where
         let (pcurve, pcurve_range) = match curve_rec.class() {
             0x18 => {
                 let mut line = LineTrim::read(pcurve_bytes, &support_carrier)?;
-                if line_knots_from_range && line.range[0] > line.range[1] {
+                if line.range[0] > line.range[1] {
                     line.range.reverse();
                     line.ends.reverse();
                 }
@@ -614,6 +614,12 @@ where
             }
             _ => return None,
         };
+        let range = wrapper_range.unwrap_or(pcurve_range);
+        // The neutral line runs from 0 to 1 over the stored range of the line.
+        let curve_parameter = |t: f64| match &pcurve {
+            PcurveGeometry::Line(_) => (t - pcurve_range[0]) / (pcurve_range[1] - pcurve_range[0]),
+            _ => t,
+        };
         if matches!(support_carrier, Carrier::Plane(_)) {
             match &pcurve {
                 PcurveGeometry::Nurbs { nurbs } => {
@@ -638,23 +644,21 @@ where
                     return Some((curve, false));
                 }
                 PcurveGeometry::Line(_) => {
-                    let uv0 = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &pcurve, 0.0)
+                    let [start, end] = range;
+                    let point = |t| {
+                        let uv = eval::decode::pcurve_uv(
+                            EvaluationAdmission::Standard,
+                            &pcurve,
+                            curve_parameter(t),
+                        )
                         .ok()?
                         .get();
-                    let uv1 = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &pcurve, 1.0)
-                        .ok()?
-                        .get();
-                    let p0 = support_carrier.evaluate([uv0.u, uv0.v])?;
-                    let p1 = support_carrier.evaluate([uv1.u, uv1.v])?;
-                    let [k0, k1] = if line_knots_from_range {
-                        wrapper_range.unwrap_or(pcurve_range)
-                    } else {
-                        [0.0, 1.0]
+                        support_carrier.evaluate([uv.u, uv.v])
                     };
                     let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                         1,
-                        vec![k0, k0, k1, k1],
-                        vec![p0, p1],
+                        vec![start, start, end, end],
+                        vec![point(start)?, point(end)?],
                         None,
                         false,
                     )
@@ -664,36 +668,22 @@ where
                 _ => {}
             }
         }
-        let line_range = if matches!(pcurve, PcurveGeometry::Line(_)) && line_knots_from_range {
-            wrapper_range.unwrap_or(pcurve_range)
-        } else {
-            [0.0, 1.0]
-        };
-        let fit_range = if matches!(pcurve, PcurveGeometry::Line(_)) {
-            line_range
-        } else {
-            wrapper_range.unwrap_or(pcurve_range)
-        };
-        if !fit_range[0].is_finite() || !fit_range[1].is_finite() || fit_range[0] >= fit_range[1] {
+        if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
             return None;
         }
         let eval_3d = |t: f64| {
-            let param = if matches!(pcurve, PcurveGeometry::Line(_)) && line_range != [0.0, 1.0] {
-                (t - line_range[0]) / (line_range[1] - line_range[0])
-            } else {
-                t
-            };
-            let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &pcurve, param)
-                .ok()?
-                .get();
-            let p = support_carrier.evaluate([uv.u, uv.v])?;
+            let uv =
+                eval::decode::pcurve_uv(EvaluationAdmission::Standard, &pcurve, curve_parameter(t))
+                    .ok()?
+                    .get();
+            let p = support_carrier.evaluate(support_carrier.point([uv.u, uv.v]))?;
             Some([p.x, p.y, p.z])
         };
-        let curve = fit_edge_with_error(fit_range, eval_3d, 0.00015)
-            .or_else(|| fit_edge_with_error(fit_range, eval_3d, GAP_MM))?;
+        let curve = fit_edge_with_error(range, eval_3d, 0.00015)
+            .or_else(|| fit_edge_with_error(range, eval_3d, GAP_MM))?;
         let mut max_err_mm = 0.0_f64;
         for step in 0..=64 {
-            let t = interval_parameter(fit_range, f64::from(step) / 64.0);
+            let t = interval_parameter(range, f64::from(step) / 64.0);
             let target = eval_3d(t)?;
             let fitted =
                 eval::decode::nurbs_curve_point_at(EvaluationAdmission::Standard, &curve, t)
@@ -798,9 +788,10 @@ where
                 tr[2] + p.x * img0[2] + p.y * img1[2] + p.z * img2[2],
             )
         };
-        let mut surface = match base {
-            Carrier::Tensor(surface) | Carrier::CachedTensor(surface) => surface.clone(),
-            Carrier::OwnedTensor(surface) | Carrier::Extrusion(surface) => *surface,
+        let (mut surface, turn) = match base {
+            Carrier::Tensor(surface) | Carrier::CachedTensor(surface) => (surface.clone(), None),
+            Carrier::OwnedTensor(surface) | Carrier::Extrusion(surface) => (*surface, None),
+            Carrier::Revolution { surface, turn, .. } => (*surface, Some(turn)),
             _ => return None,
         };
         surface
@@ -809,7 +800,15 @@ where
             })
             .ok()?;
         refusal.push_surface_copy_assumed(self.records[support].byte_offset());
-        Some(Carrier::OwnedTensor(Box::new(surface)))
+        let surface = Box::new(surface);
+        Some(match turn {
+            Some(turn) => Carrier::Revolution {
+                surface,
+                turn,
+                fitted: false,
+            },
+            None => Carrier::OwnedTensor(surface),
+        })
     }
 
     fn mapped_rolling_carrier(
@@ -1160,7 +1159,7 @@ where
             )?)),
             0x29 => {
                 let (cone, reversed) =
-                    owned_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
+                    b2_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
                 Some(Carrier::Cone(cone, reversed))
             }
             _ => None,
@@ -3598,6 +3597,14 @@ fn fit_ring(
                 {
                     return true;
                 }
+                // Between the ends of a span, V is not in proportion to the angle.
+                if matches!(carrier, Carrier::Revolution { .. })
+                    && trim
+                        .uv(trim.range[0])
+                        .is_some_and(|start| start[1] != uv[1])
+                {
+                    return true;
+                }
                 if !matches!(*trim.pcurve, PcurveGeometry::Nurbs { .. })
                     || chart(uv) == Some(carrier.point(uv))
                 {
@@ -3680,7 +3687,10 @@ fn fit_ring(
             + match carrier {
                 Carrier::OwnedRollingBall { .. } | Carrier::OffsetTensor(..) => 4,
                 Carrier::CachedTensor(..) => 3,
-                Carrier::Tensor(..) | Carrier::OwnedTensor(..) | Carrier::Extrusion(_) => 2,
+                Carrier::Tensor(..)
+                | Carrier::OwnedTensor(..)
+                | Carrier::Extrusion(_)
+                | Carrier::Revolution { .. } => 2,
                 Carrier::Ruled(..) => 2,
                 Carrier::Plane(..) => 1,
                 _ => 0,

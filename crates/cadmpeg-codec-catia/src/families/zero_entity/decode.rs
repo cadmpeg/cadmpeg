@@ -23,7 +23,8 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
 use crate::assemble::{
-    annotate, link_payload_carriers, neutral_model_is_admissible, preserve_raw_payload,
+    annotate, clear_trial_topology, give_up_faces, link_payload_carriers,
+    neutral_model_is_admissible, preserve_raw_payload,
 };
 use crate::container::{self, ContainerScan};
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
@@ -122,7 +123,7 @@ fn append_oriented_wire_curve(
         Option<cadmpeg_ir::geometry::legacy_cache::FitTolerance>,
     )>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let geometry = if let Some((definition, cache_fit_tolerance)) = procedural {
+    let procedural = if let Some((mut definition, cache_fit_tolerance)) = procedural {
         let construction_id =
             ProceduralCurveId::mint(format!("{}-construction", curve_id.as_str()))
                 .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -135,39 +136,15 @@ fn append_oriented_wire_curve(
             Exactness::Derived,
         )?;
         annotations.derived(&construction_id, "definition")?;
-        let mut definition = definition;
-        let cached =
-            match cache_fit_tolerance.map(cadmpeg_ir::geometry::legacy_cache::LegacyCache::new) {
-                Some(cache) => definition
-                    .set_legacy_cache(cache)
-                    .map_err(|error| error.to_string()),
-                None => {
-                    definition.clear_legacy_cache();
-                    Ok(())
-                }
-            };
-        let admitted = match cached {
-            Ok(()) => Ok(ProceduralCurve::new(construction_id.clone(), definition)),
-            Err(error) => Err(error),
-        };
-        match admitted {
-            Ok(procedural) => {
-                let cache = match geometry {
-                    CurveGeometry::Procedural { cache, .. } => cache,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => None,
-                    CurveGeometry::Solved(geometry) => Some(geometry),
-                };
-                admission.charge()?;
-                ir.geometry.procedural_curves.push(procedural);
-                CurveGeometry::Procedural {
-                    construction: construction_id,
-                    cache,
-                }
-            }
-            Err(error) => return Err(cadmpeg_core::CodecError::malformed(error)),
+        match cache_fit_tolerance.map(cadmpeg_ir::geometry::legacy_cache::LegacyCache::new) {
+            Some(cache) => definition
+                .set_legacy_cache(cache)
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            None => definition.clear_legacy_cache(),
         }
+        Some(ProceduralCurve::new(construction_id, definition))
     } else {
-        geometry
+        None
     };
     annotate(
         annotations,
@@ -179,13 +156,25 @@ fn append_oriented_wire_curve(
     )?;
     annotations.derived(&curve_id, "geometry")?;
     admission.charge()?;
-    ir.geometry.curves.push(Curve {
+    let mut curve = Curve {
         parameter_range: None,
         id: curve_id,
         geometry,
         source_object: None,
-    });
-    Ok(())
+    };
+    let Some(procedural) = procedural else {
+        ir.geometry.curves.push(curve);
+        return Ok(());
+    };
+    admission.charge()?;
+    // A curve that another construction defines gives this one its cache.
+    if let CurveGeometry::Procedural { cache, .. } = curve.geometry {
+        curve.geometry =
+            CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
+    }
+    ir.geometry
+        .add_constructed_curve(curve, procedural)
+        .map_err(cadmpeg_core::CodecError::malformed)
 }
 
 fn copy_zero_procedural_definition(
@@ -1007,16 +996,9 @@ pub(in crate::families) fn try_decode_zero_entity(
             _ => {
                 // Only source carriers precede this transfer. Remove its
                 // speculative topology before the wire fallback uses them.
-                candidate_ir.geometry.bodies.clear();
-                candidate_ir.geometry.regions.clear();
-                candidate_ir.geometry.shells.clear();
-                candidate_ir.geometry.faces.clear();
-                candidate_ir.geometry.loops.clear();
-                candidate_ir.geometry.coedges.clear();
-                candidate_ir.geometry.edges.clear();
+                clear_trial_topology(&mut candidate_ir);
                 candidate_ir.geometry.vertices.clear();
                 candidate_ir.geometry.points.clear();
-                candidate_ir.geometry.pcurves.clear();
                 ir = candidate_ir;
                 None
             },
@@ -1075,18 +1057,16 @@ pub(in crate::families) fn try_decode_zero_entity(
             )
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>();
-        let code = topology_loss.kind();
-        losses.extend(face_records.into_iter().map(|ordinal| {
-            cadmpeg_ir::unknown::part::GivenUpRecord::new(
+        losses.extend(give_up_faces(
+            face_records.into_iter().map(|ordinal| {
                 cadmpeg_ir::ids::Identity::compose(
                     &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "topology-face"),
                     ordinal,
-                ),
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!("{code}: the face has no complete allocation graph or face geometry"),
-            )
-            .loss()
-        }));
+                )
+            }),
+            topology_loss,
+            "the face has no complete allocation graph or face geometry",
+        ));
     }
     admitted!(crate::families::zero_entity::records::drop_supports_with_refused_carriers(
         &scan.data,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
+mod complete_arcs;
 mod sheet_backgrounds;
 mod view_tables;
 

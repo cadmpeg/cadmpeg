@@ -14,10 +14,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::history::History;
-use super::resolve::{level_value, ParameterRecords};
+use super::resolve::ParameterRecords;
 use super::EditError;
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, Overrides, OwnValues, Stated,
+    Arrangement, DesignConfiguration, Overrides, ParameterCaches, Stated,
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
@@ -133,11 +133,10 @@ impl CadIr {
         let (levels, _) = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
-        let overridden =
-            |target: &ParameterId| parameters.iter().any(|level| level.contains_key(target));
+        let stating = |target: &ParameterId| parameters.iter().find_map(|level| level.get(target));
         let parameter = |target: &ParameterId| records.parameter(target);
         let program = |program: &ParameterProgramId| records.program(program);
-        let mut own = OwnValues::new(levels.stated(), &overridden, &parameter, &program);
+        let mut caches = ParameterCaches::new(levels.stated(), &stating, &parameter, &program);
         Ok(self
             .design
             .parameters
@@ -151,8 +150,8 @@ impl CadIr {
                         ParameterDefinition::Expression(expression) => Some(expression.clone()),
                         _ => None,
                     });
-                let value = level_value(record, &parameters, || own.hold(&record.id)).cloned();
-                let overridden = overridden(&record.id);
+                let value = caches.of(record).cloned();
+                let overridden = stating(&record.id).is_some();
                 (
                     record.id.clone(),
                     ConfiguredParameter {
@@ -191,11 +190,10 @@ impl CadIr {
         let (levels, held) = self.configured_levels(scope, configuration)?;
         let parameters: Vec<_> = levels.overrides().map(|level| &level.parameters).collect();
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
-        let overridden =
-            |target: &ParameterId| parameters.iter().any(|level| level.contains_key(target));
+        let stating = |target: &ParameterId| parameters.iter().find_map(|level| level.get(target));
         let parameter = |target: &ParameterId| records.parameter(target);
         let program = |program: &ParameterProgramId| records.program(program);
-        let mut own = OwnValues::new(levels.stated(), &overridden, &parameter, &program);
+        let mut caches = ParameterCaches::new(levels.stated(), &stating, &parameter, &program);
         let features = match held {
             Some(held) => held.features,
             None => self.scope_features(scope),
@@ -216,7 +214,7 @@ impl CadIr {
                         let bound = records
                             .parameter(parameter)
                             .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
-                        match level_value(bound, &parameters, || own.hold(&bound.id)) {
+                        match caches.of(bound) {
                             Some(ParameterValue::Boolean(value)) => Some(*value != negated),
                             _ => None,
                         }

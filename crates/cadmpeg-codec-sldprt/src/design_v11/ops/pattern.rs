@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operations of patterns and mirrors.
 
-use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::truncate_f64_to_u32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, ConstructionKind,
-    CurveValue, InputReference, InputRole, PostStep, Relation, Subject,
+    CurveValue, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -31,7 +30,7 @@ use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
-use crate::resolved_features::patterns::PatternOperands;
+use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 
 mod copies;
@@ -100,14 +99,10 @@ fn on_segment<K: ConstructionKind>(
     (start, end): (FinitePoint3, FinitePoint3),
     reversed: Option<bool>,
 ) -> Construction<K> {
-    let line = Construction::<kinds::Curve> {
-        inputs: std::mem::take(&mut construction.inputs),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(CurveValue::Segment { start, end }),
-        resolved_in: BTreeMap::new(),
-    };
+    let line = Construction::<kinds::Curve>::new(
+        std::mem::take(&mut construction.inputs),
+        Some(CurveValue::Segment { start, end }),
+    );
     construction.inputs = vec![ConstructionInput {
         role: Some(InputRole {
             subject: Subject::Whole,
@@ -120,16 +115,6 @@ fn on_segment<K: ConstructionKind>(
         reversed,
     }];
     construction
-}
-
-/// The run of `spacing`, its seed first.
-fn run<Q>(spacing: Spacing<Q>) -> PatternRun<Q> {
-    PatternRun {
-        spacing,
-        sides: None,
-        seed: None,
-        increments: Vec::new(),
-    }
 }
 
 impl Reader<'_> {
@@ -287,25 +272,40 @@ impl Reader<'_> {
         (!seeds.is_empty()).then_some((seeds, partly))
     }
 
-    /// The edge that gives the direction `index`, where each direction of the
-    /// pattern is given by an edge that the record stores.
-    fn direction_edge(
-        &mut self,
-        operands: &PatternOperands<'_>,
-        index: usize,
-    ) -> Option<OrderedSelection> {
-        let stored = self.context.read.edges(self.record)?;
-        if stored.edges.len() != operands.directions.len() {
-            return None;
-        }
-        let edge = self.bounded(stored.edges.get(index)?)?;
+    /// The edge or the sketch line that gives the direction `index`, where each
+    /// direction of the pattern is given by an edge that the record stores, or
+    /// each by a sketch line that a reference names.
+    fn direction_edge(&mut self, directions: usize, index: usize) -> Option<OrderedSelection> {
+        let stored = self.context.read.edges(self.record);
+        let edge = match stored.filter(|stored| stored.edges.len() == directions) {
+            Some(stored) => self.bounded(stored.edges.get(index)?)?,
+            None => {
+                let lines = self.context.read.walked_lines(self.record);
+                if lines.len() != directions {
+                    return None;
+                }
+                self.sketch_line(lines.get(index)?)?
+            }
+        };
         let picks = picks::named(std::iter::once(Some(edge)))?;
         Some(self.selection(picks))
     }
 
+    /// The direction `index` along the normal of the face that its reference
+    /// names.
+    fn direction_face(&mut self, index: usize) -> Option<Construction<kinds::Direction>> {
+        let (_, list) = self.context.read.seeds(self.record)?;
+        let face = list.directions.get(index)?.as_ref()?;
+        if !matches!(face, WalkedEntity::Face(_)) {
+            return None;
+        }
+        let picks = picks::named(std::iter::once(self.entity(face)))?;
+        Some(picks::along(self.selection(picks)))
+    }
+
     fn linear_run(
         &mut self,
-        operands: &PatternOperands<'_>,
+        directions: &[PatternDirection],
         index: usize,
         count: &str,
         pitch: &str,
@@ -315,28 +315,31 @@ impl Reader<'_> {
             .read
             .seeds(self.record)
             .and_then(|(_, list)| list.reverse);
-        let direction = match &operands.directions[..] {
-            directions @ ([_] | [_, _]) => directions.get(index).copied(),
+        let direction = match directions {
+            [_] | [_, _] => directions.get(index).copied(),
             _ => None,
         };
         let reversed =
             direction.and_then(|direction| walked.map(|flags| flags[index]).or(direction.reversed));
-        let resolved = direction.map(|direction| {
-            if reversed == Some(true) {
-                direction.line.reversed()
-            } else {
-                direction.line
-            }
-        });
-        let mut construction = match self.direction_edge(operands, index) {
-            Some(edge) => {
-                let mut construction = picks::construction(edge);
-                construction.resolved = resolved;
-                construction
-            }
-            None => self.placed("the direction references of a linear pattern", resolved),
+        let resolved = direction.map(|direction| direction.line);
+        let edge = self.direction_edge(directions.len(), index);
+        let face = match edge {
+            Some(_) => None,
+            None => self.direction_face(index),
         };
-        if let Some(segment) = direction.and_then(|direction| direction.segment) {
+        // The segment of a face stands on its normal: it is no line that the pattern picks.
+        let segment = direction
+            .and_then(|direction| direction.segment)
+            .filter(|_| face.is_none());
+        let mut construction: Construction<kinds::Direction> =
+            match edge.map(picks::construction).or(face) {
+                Some(mut construction) => {
+                    construction.resolved = resolved;
+                    construction
+                }
+                None => self.placed("the direction references of a linear pattern", resolved),
+            };
+        if let Some(segment) = segment {
             // The direction before its flip runs with the line; an unread
             // flag leaves the sense of the direction unstated.
             construction = on_segment(
@@ -346,16 +349,12 @@ impl Reader<'_> {
                 reversed.map(|_| false),
             );
         }
-        let mut spaced = run(self.pitch(count, pitch));
-        if let Some(reversed) = reversed {
-            if reversed {
-                construction.after = vec![PostStep::Flip(Dimension::Literal(true))];
-            }
-            spaced.sides = Some(RunSides::One);
+        if reversed == Some(true) {
+            construction = construction.flipped(Dimension::Literal(true));
         }
         LinearRun {
             direction: construction,
-            run: spaced,
+            run: PatternRun::new(self.pitch(count, pitch), reversed.map(|_| RunSides::One)),
         }
     }
 
@@ -373,8 +372,22 @@ impl Reader<'_> {
         let second = parameters.contains_key("D2")
             || parameters.contains_key("D4")
             || operands.directions.len() == 2;
-        let first = self.linear_run(operands, 0, count, pitch);
-        let second = second.then(|| self.linear_run(operands, 1, "D2", "D4"));
+        let lines = if operands.directions.is_empty() {
+            self.context.read.walked_lines(self.record)
+        } else {
+            &[]
+        };
+        let held = lines.iter().map(PatternDirection::of_line).collect();
+        let directions = match held {
+            Some(held) if lines.len() == 1 + usize::from(second) => held,
+            _ => operands.directions.clone(),
+        };
+        let first = self.linear_run(&directions, 0, count, pitch);
+        let second = second.then(|| self.linear_run(&directions, 1, "D2", "D4"));
+        let unsided = |run: &LinearRun| run.direction.resolved.is_some() && run.run.sides.is_none();
+        if unsided(&first) || second.as_ref().is_some_and(unsided) {
+            self.unread("the sense of a direction of a linear pattern");
+        }
         PatternLayout::Linear(LinearLayout {
             first,
             second,
@@ -382,7 +395,7 @@ impl Reader<'_> {
         })
     }
 
-    /// An angle of a full turn spreads the count over the turn, and a `D2`
+    /// An angle of a full turn is the total that the count divides, and a `D2`
     /// angle is the step between neighbours. The stored files do not settle
     /// what another angle spaces (`sldprt-open-items.md` EV-39), so its
     /// spacing is native, with the angle and the count kept as native options
@@ -486,12 +499,9 @@ impl Reader<'_> {
         .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
         let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
-            // The kind of the spacing states the turn; the option keeps its dimension.
-            options.extend(
-                angle.and_then(|name| self.kept(name, &ANGLE, Angle::new, NativeOption::Angle)),
-            );
-            Spacing::Fit {
+            Spacing::Span {
                 count: self.count(count),
+                span: angle.and_then(|name| self.named_size(name, &ANGLE, Angle::new)),
             }
         } else if angle == Some(CIRCULAR_STEP) {
             let count = self.count(count);
@@ -537,7 +547,7 @@ impl Reader<'_> {
         };
         PatternLayout::Circular(CircularLayout {
             axis,
-            angular: run(spacing),
+            angular: PatternRun::new(spacing, None),
             radial: None,
             orientation: None,
         })
@@ -558,10 +568,10 @@ impl Reader<'_> {
             count: self.count(number),
             pitch: self.named_size(step, &ANGLE, Angle::new),
         });
-        Some(PatternRun {
-            sides: Some(RunSides::Reverse(Box::new(second))),
-            ..run(first)
-        })
+        Some(PatternRun::new(
+            first,
+            Some(RunSides::Reverse(Box::new(second))),
+        ))
     }
 
     /// Whether the stored copies of the pattern contradict `axis`
@@ -627,7 +637,7 @@ impl Reader<'_> {
             .unwrap_or_else(|| self.unread_picks("the path of a pattern"));
         PatternLayout::Path {
             path,
-            run: run(self.pitch("D1", "D3")),
+            run: PatternRun::new(self.pitch("D1", "D3"), None),
             orientation: None,
         }
     }

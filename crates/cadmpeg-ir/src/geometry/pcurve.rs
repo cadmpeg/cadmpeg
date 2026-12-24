@@ -22,7 +22,11 @@ use std::sync::Arc;
 
 mod construction;
 pub mod evaluator;
+pub mod image;
+mod natural_cubic;
 mod scaling_admitted;
+mod spline_form;
+pub mod trace;
 
 fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
     let axis = axis.get();
@@ -976,6 +980,25 @@ impl ParabolaPcurve {
         })
     }
 
+    /// The parabola `vertex + focal_distance·(t²·x + 2t·y)` for two directions
+    /// of length one. A [`ParabolaCurve`](crate::geometry::analytic::ParabolaCurve)
+    /// has these points at the same `t`. The axes hold the factors that the
+    /// equation of a pcurve does not have.
+    pub fn with_curve_parameter(
+        vertex: Point2,
+        x: Point2,
+        y: Point2,
+        focal_distance: f64,
+    ) -> Result<Self, &'static str> {
+        let speed = 2.0 * focal_distance;
+        Self::try_new(
+            vertex,
+            Point2::new(speed * speed * x.u, speed * speed * x.v),
+            Point2::new(speed * y.u, speed * y.v),
+            focal_distance,
+        )
+    }
+
     /// Return the vertex.
     #[must_use]
     pub const fn vertex(&self) -> &FinitePoint2 {
@@ -1741,6 +1764,43 @@ impl PolarPcurveNurbs {
     pub const fn periodic(&self) -> bool {
         self.periodic
     }
+
+    /// Whether the control polygon meets the ray of the half turn, where the
+    /// angle can jump by a turn. A polygon that lies on one side and touches
+    /// the ray does not meet it.
+    #[must_use]
+    pub fn meets_half_turn(&self) -> bool {
+        let poles: Vec<_> = self
+            .radial_control_points()
+            .into_iter()
+            .map(FinitePoint2::get)
+            .collect();
+        let below = poles.iter().any(|pole| pole.v < 0.0);
+        let above = poles.iter().any(|pole| pole.v > 0.0);
+        if !(below && above) {
+            return false;
+        }
+        let crosses = |first: Point2, second: Point2| {
+            let (lower, upper) = if first.v < 0.0 && second.v > 0.0 {
+                (first, second)
+            } else if second.v < 0.0 && first.v > 0.0 {
+                (second, first)
+            } else {
+                return false;
+            };
+            let span = upper.v - lower.v;
+            let crossing = (upper.u - lower.u).mul_add(-lower.v / span, lower.u);
+            !span.is_finite() || !crossing.is_finite() || crossing <= 0.0
+        };
+        let wraps = self.periodic
+            && poles
+                .first()
+                .zip(poles.last())
+                .is_some_and(|(first, last)| crosses(*last, *first));
+        wraps
+            || poles.iter().any(|pole| pole.v == 0.0 && pole.u <= 0.0)
+            || poles.windows(2).any(|pair| crosses(pair[0], pair[1]))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1934,6 +1994,30 @@ impl PcurveNurbs {
             self.inner.knots.clone(),
             poles,
             self.inner.periodic,
+        )
+    }
+
+    /// Project each pole of a model-space curve into a parameter plane,
+    /// keeping its weight.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a projected pole with a non-finite coordinate.
+    pub fn project(
+        curve: &NurbsCurve,
+        mut project: impl FnMut(Point3) -> Point2,
+    ) -> Result<Self, NurbsError> {
+        let points: Vec<Point2> = curve
+            .control_points()
+            .into_iter()
+            .map(|point| project(point.get()))
+            .collect();
+        Self::from_checked_lanes(
+            curve.degree(),
+            curve.knots().clone(),
+            points,
+            curve.weights(),
+            curve.periodic(),
         )
     }
 
@@ -2224,6 +2308,29 @@ impl From<CodecError> for PcurveCoordinateScaleError {
 }
 
 impl PcurveGeometry {
+    /// The parameters where this carrier may turn: the knots of the spline that
+    /// it is, or that a placement, an offset or a trim stands on. They ascend,
+    /// repeat with their multiplicity, and can lie outside a trim.
+    #[must_use]
+    pub fn breaks(&self) -> &[f64] {
+        match self {
+            Self::Nurbs { nurbs } => nurbs.knots(),
+            Self::PolarNurbs { nurbs } => nurbs.knots(),
+            Self::Transformed(placed) => placed.basis().breaks(),
+            Self::Offset(offset) => offset.basis().breaks(),
+            Self::Trimmed(trimmed) => trimmed.basis().breaks(),
+            Self::Line(_)
+            | Self::PolarHarmonic(_)
+            | Self::SphericalGreatCircle(_)
+            | Self::Circle(_)
+            | Self::Ellipse(_)
+            | Self::Harmonic(_)
+            | Self::Parabola(_)
+            | Self::Hyperbola(_)
+            | Self::Hyperbolic(_) => &[],
+        }
+    }
+
     /// Nesting carriers enclosing the leaf of this carrier's inline chain.
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {

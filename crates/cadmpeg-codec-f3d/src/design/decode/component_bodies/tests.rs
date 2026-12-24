@@ -19,7 +19,7 @@ impl RosterDesign {
         const BLOB: &str = "BREP.synthetic.smbh";
         let (bulk, metadata) = self.streams(BLOB);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         for (name, bytes) in [
             (format!("{PREFIX}BulkStream.dat"), &bulk[..]),

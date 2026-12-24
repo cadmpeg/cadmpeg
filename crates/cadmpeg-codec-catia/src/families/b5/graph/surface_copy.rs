@@ -130,28 +130,20 @@ fn parse(record: &B5Record) -> Option<SurfaceCopy> {
         translation,
         ..
     } = CopyRecord::read(record)?;
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]));
-    let square = dot(images[0], images[0]);
-    let scale = PositiveReal::new(square.sqrt())?;
-    let uniform = (0..3).all(|row| {
-        (0..=row).all(|column| {
-            let expected = if row == column { square } else { 0.0 };
-            (dot(images[row], images[column]) - expected).abs() <= IMAGE_TOLERANCE * square
-        })
-    });
     let axis = |row: usize| {
         [
-            images[0][row] / scale.get(),
-            images[1][row] / scale.get(),
-            images[2][row] / scale.get(),
+            images[0][row],
+            images[1][row],
+            images[2][row],
             translation[row],
         ]
     };
-    let placement = Transform::affine([axis(0), axis(1), axis(2)])?;
-    (uniform && placement.is_proper_rigid()).then_some(SurfaceCopy {
+    let (placement, scale) =
+        Transform::affine([axis(0), axis(1), axis(2)])?.scaled_rigid(IMAGE_TOLERANCE)?;
+    Some(SurfaceCopy {
         base: CopiedBase::Surface(base),
         scale,
-        placement,
+        placement: placement.into(),
     })
 }
 

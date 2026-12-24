@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
+pub(in crate::design) mod named_pieces;
+
 use super::curve_pieces::CurvePieces;
 use super::{
     point_distance, sketch_geometry_point, ArrangementCurveKind, ArrangementRing, CodecError,
@@ -14,6 +16,9 @@ use cadmpeg_ir::math::planar::line_projection_parameter;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 
 use std::f64::consts::TAU;
+
+/// Members of a ring, each with the piece numbers that it counts.
+type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
 
 /// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
@@ -294,6 +299,79 @@ fn ring_holds_with_seams(
             .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE)))
 }
 
+/// `ring` with its members restated in the partition that its curves have now,
+/// where a line of the ring was lengthened after its pieces were counted.
+///
+/// Such a line ended at a corner of the ring. Now it has a free end, which no
+/// other curve of the ring touches, and one more piece at that end. `None`
+/// when no line of the ring has another number of pieces than its members
+/// count, or when the free ends of a line do not account for the difference.
+pub(in crate::design) fn members_of_lengthened_lines(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<CountedMembers> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.arrangement_skipped.set(true);
+        return None;
+    }
+    let mut curves = Vec::<(&SketchEntity, PlanarSegment)>::new();
+    for (use_, _) in ring {
+        if curves.iter().any(|(curve, _)| curve.id() == &use_.entity) {
+            continue;
+        }
+        let curve = work.find_entity(entities, &use_.entity)?;
+        curves.push((curve, full_segment(curve)?));
+    }
+    let mut members = ring.to_vec();
+    let mut lengthened = false;
+    for (index, (curve, segment)) in curves.iter().enumerate() {
+        let PlanarSegment::Line { start, end } = segment else {
+            continue;
+        };
+        let mut cuts = Vec::new();
+        let mut free = [true, true];
+        for (other_index, (_, other)) in curves.iter().enumerate() {
+            if other_index == index {
+                continue;
+            }
+            if !collect_coincident_cuts(segment, other, tolerance, &mut cuts, &mut Vec::new()) {
+                collect_crossing_cuts(segment, other, tolerance, &mut cuts);
+            }
+            for (point, free) in [start, end].into_iter().zip(&mut free) {
+                *free &= other.distance(*point) > tolerance;
+            }
+        }
+        let partition = CurvePieces::of(curve, &cuts, tolerance)?;
+        let pieces = u32::try_from(partition.ranges.len()).ok()?;
+        let mut stored = None;
+        for (_, [ordinal, count]) in members
+            .iter_mut()
+            .filter(|(use_, _)| &use_.entity == curve.id())
+        {
+            let counted = *stored.get_or_insert(*count) == *count;
+            if !counted || *ordinal == 0 || *ordinal > *count {
+                return None;
+            }
+            let before = match (pieces.checked_sub(*count), free) {
+                (Some(0), _) => continue,
+                (Some(1), [false, true]) => 0,
+                (Some(1), [true, false]) | (Some(2), [true, true]) => 1,
+                _ => return None,
+            };
+            *ordinal += before;
+            *count = pieces;
+            lengthened = true;
+        }
+    }
+    lengthened.then_some(members)
+}
+
 fn same_curve_param(
     entity: &SketchEntity,
     left: f64,
@@ -323,6 +401,31 @@ fn same_curve_param(
         return Ok(point_distance(lp, rp) <= 2.0 * tolerance);
     }
     Ok(false)
+}
+
+/// Collect the points where `right` crosses or touches `left`.
+fn collect_crossing_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let right = ArrangementCurveKind::Analytic(*right);
+    ArrangementCurveKind::Analytic(*left).meet(&right, tolerance, cuts);
+}
+
+/// The whole line, arc, or circle of `entity`. `None` for any other curve.
+fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
+    if matches!(
+        entity.geometry,
+        SketchGeometry::Curve(PlanarCurve::Nurbs(_))
+    ) {
+        return None;
+    }
+    match ArrangementCurveKind::of(entity)? {
+        ArrangementCurveKind::Analytic(segment) => Some(segment),
+        ArrangementCurveKind::Nurbs { .. } => None,
+    }
 }
 
 fn collect_coincident_cuts(
@@ -365,21 +468,12 @@ fn collect_coincident_cuts(
             },
         ) => {
             if point_distance(*c1, *c2) <= tolerance && (r1.get() - r2.get()).abs() <= tolerance {
-                let r = r2.get();
+                let (start, end) = right.ends();
                 if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-                    circle_seams.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
+                    circle_seams.push(start);
                 } else {
-                    cuts.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
-                    cuts.push(Point2::new(
-                        c2.u + r * end_angle.cos(),
-                        c2.v + r * end_angle.sin(),
-                    ));
+                    cuts.push(start);
+                    cuts.push(end);
                 }
                 return true;
             }

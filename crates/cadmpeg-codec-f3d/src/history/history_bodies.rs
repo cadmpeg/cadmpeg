@@ -2,7 +2,6 @@
 //! The kinds of the bodies that features result in, read at the history
 //! states of those features.
 
-use cadmpeg_ir::topology::body_reach::BodyIndex;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -15,7 +14,7 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::schema::EntitySchema;
+use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::container::{self, ContainerScan};
@@ -592,14 +591,6 @@ enum Extract {
     NotClosed,
 }
 
-fn retain<T: EntitySchema + Clone>(records: &[T], reached: &HashSet<&str>) -> Vec<T> {
-    records
-        .iter()
-        .filter(|record| reached.contains(record.identity()))
-        .cloned()
-        .collect()
-}
-
 fn solve(topology: &mut Topology) -> bool {
     for surface in &mut topology.surfaces {
         surface.source_object = None;
@@ -634,43 +625,11 @@ fn solve(topology: &mut Topology) -> bool {
     true
 }
 
-fn escapes(ctx: &DecodeContext<'_>, topology: &Topology) -> Result<bool, CodecError> {
-    let mut inside = HashSet::<&str>::new();
-    macro_rules! collect {
-        ($($arena:ident),*) => {$(
-            for record in &topology.$arena {
-                inside.insert(record.identity());
-            }
-        )*};
-    }
-    collect!(
-        bodies, regions, shells, faces, loops, coedges, edges, vertices, surfaces, curves, pcurves,
-        points
-    );
-    let mut escaped = false;
-    macro_rules! visit {
-        ($($arena:ident),*) => {$(
-            for record in &topology.$arena {
-                record.visit_references(ctx, &mut |target| {
-                    escaped |= !inside.contains(target);
-                    Ok(())
-                })?;
-            }
-        )*};
-    }
-    visit!(
-        bodies, regions, shells, faces, loops, coedges, edges, vertices, surfaces, curves, pcurves,
-        points
-    );
-    Ok(escaped)
-}
-
 fn extract(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
     body: &str,
 ) -> Result<Extract, CodecError> {
-    let (reached, missing) = BodyIndex::new(geometry).reach(ctx, body)?;
     let Some(root) = geometry
         .bodies
         .iter()
@@ -678,25 +637,12 @@ fn extract(
     else {
         return Ok(Extract::Absent);
     };
-    let mut topology = Topology {
-        bodies: vec![root.clone()],
-        ..Topology::default()
-    };
-    topology.regions = retain(&geometry.regions, &reached);
-    topology.shells = retain(&geometry.shells, &reached);
-    topology.faces = retain(&geometry.faces, &reached);
-    topology.loops = retain(&geometry.loops, &reached);
-    topology.coedges = retain(&geometry.coedges, &reached);
-    topology.edges = retain(&geometry.edges, &reached);
-    topology.vertices = retain(&geometry.vertices, &reached);
-    topology.surfaces = retain(&geometry.surfaces, &reached);
-    topology.curves = retain(&geometry.curves, &reached);
-    topology.pcurves = retain(&geometry.pcurves, &reached);
-    topology.points = retain(&geometry.points, &reached);
+    let reached = BodyIndex::new(geometry).reach(UsedRecord::Body(&root.id));
+    let mut topology = geometry.subset(|id| reached.contains(id));
     if !solve(&mut topology) {
         return Ok(Extract::Absent);
     }
-    if missing != 0 || escapes(ctx, &topology)? {
+    if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Extract::NotClosed);
     }
     Ok(Extract::Nest(Box::new(topology)))

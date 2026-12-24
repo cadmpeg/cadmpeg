@@ -421,8 +421,11 @@ fn target_of(
             _ => None,
         };
     }
-    if class == "moSolidRef_w" {
-        return None;
+    if matches!(class, "moSolidRef_w" | "moConstSurfRef_w") {
+        return match r.entity_in(at..end)? {
+            WalkedEntity::Body(list) if foreign.is_none() => list.map(WalkedEndTarget::Body),
+            _ => None,
+        };
     }
     if class != FACE_REFERENCE {
         let entity = foreign
@@ -727,6 +730,7 @@ pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
     let kind_at = r.p;
     let marks = [r.trace.len(), r.face_refs.len(), r.contexts.len()];
     let value = fromendspec_body(r)?;
+    r.start_types.push((kind_at, r.pu32(kind_at)?));
     keep_start(r, kind_at, marks)?;
     Ok(value)
 }
@@ -738,6 +742,7 @@ const END_REFERENCES: &[&str] = &[
     "moEndPointRef_w",
     "moPlaneRef_w",
     "moSolidRef_w",
+    "moConstSurfRef_w",
 ];
 
 /// What each reference of the end whose targets start at `marks` names, up to the reader's

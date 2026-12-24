@@ -3,7 +3,8 @@
 use crate::parasolid::control_vertices::ConstructionCurve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::{power_of_two_bound, scale_power_of_two, Point3, Vector3};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::HashMap;
 
 /// A helix fitted to the one control-vertex stream owned by its record.
@@ -561,51 +562,20 @@ fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
 
 fn fit_circle_on_axis(points: &[Point3], axis: Vector3) -> Option<(Point3, f64)> {
     let (u, v) = perpendicular_frame(axis)?;
-    let reference = points[0];
-    let extent = points
+    let reference = *points.first()?;
+    let planar = points
         .iter()
-        .map(|point| point.vector_from(reference).norm())
-        .fold(0.0_f64, f64::max);
-    // The normal equations mix the quadratic terms of the row with a constant
-    // one, so the fitted coordinates are normalised before the solve. The scale
-    // is the binade bound of the largest offset: it states an exponent alone, so
-    // every significand reaches the solve unchanged and the normalisation cannot
-    // move the answer. `power_of_two_bound` answers `None` for a zero or
-    // non-finite extent, which is the degenerate span this refuses.
-    let exponent = power_of_two_bound(extent)?;
-    let mut normal = [[0.0; 3]; 3];
-    let mut rhs = [0.0; 3];
-    for point in points {
-        let delta = Vector3::new(
-            point.x - reference.x,
-            point.y - reference.y,
-            point.z - reference.z,
-        );
-        let x = scale_power_of_two(delta.dot(u), -exponent)?.get();
-        let y = scale_power_of_two(delta.dot(v), -exponent)?.get();
-        let row = [x, y, 1.0];
-        let target = -(x * x + y * y);
-        for i in 0..3 {
-            rhs[i] += row[i] * target;
-            for j in 0..3 {
-                normal[i][j] += row[i] * row[j];
-            }
-        }
-    }
-    let solution = solve_linear(normal, rhs.map(|value| [value]))?.map(|row| row[0]);
-    let center_u = -solution[0] * 0.5;
-    let center_v = -solution[1] * 0.5;
-    let radius_squared = center_u * center_u + center_v * center_v - solution[2];
-    if !radius_squared.is_finite() || radius_squared <= 0.0 {
-        return None;
-    }
-    let center_u = scale_power_of_two(center_u, exponent)?.get();
-    let center_v = scale_power_of_two(center_v, exponent)?.get();
-    let radius = scale_power_of_two(radius_squared.sqrt(), exponent)?.get();
+        .map(|point| {
+            let offset = point.vector_from(reference);
+            Point2::new(offset.dot(u), offset.dot(v))
+        })
+        .collect::<Vec<_>>();
+    let (center, radius) = circle::fitted(&planar)?;
+    let center = center.get();
     let origin = Point3::new(
-        reference.x + center_u * u.x + center_v * v.x,
-        reference.y + center_u * u.y + center_v * v.y,
-        reference.z + center_u * u.z + center_v * v.z,
+        reference.x + center.u * u.x + center.v * v.x,
+        reference.y + center.u * u.y + center.v * v.y,
+        reference.z + center.u * u.z + center.v * v.z,
     );
     origin.is_finite().then_some((origin, radius))
 }

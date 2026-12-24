@@ -155,9 +155,9 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     || crate::design::feature_project::sweep_loft::loft_groups(
                         construction,
                         &groups,
+                        unclosed,
                     )
-                    .is_ok()
-                    || loft_lists_fit_with_unclosed(construction, &groups, unclosed))
+                    .is_ok())
                     && loft_flags_hold(scope, construction)
                     && loft_merge_flag_holds(scope, construction)
                     && loft_conditions_hold(scope, construction)
@@ -226,48 +226,31 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 });
                 let body_count = role_count(DesignOperandRole::BODIES_A)
                     + role_count(DesignOperandRole::BODIES_B);
-                let common_roles =
-                    (profile_count == 1 && guide_surface_count == 0 && matches!(path_count, 1 | 2))
-                        || (profile_count == 2
-                            && guide_surface_count == 1
-                            && path_count == 1
-                            && guide_profile_frame);
-                let closed_groups_hold = common_roles
-                    && match operation {
-                        records::feature::extrude::DesignExtrudeOperation::NewBody => {
-                            groups.len() == path_count + profile_count + guide_surface_count
-                                && body_count == 0
-                        }
-                        records::feature::extrude::DesignExtrudeOperation::Join
-                        | records::feature::extrude::DesignExtrudeOperation::Cut
-                        | records::feature::extrude::DesignExtrudeOperation::Intersect => {
-                            guide_surface_count == 0
-                                && groups.len() == path_count + 2
-                                && body_count == 1
-                        }
-                    };
                 let expected_body_count = usize::from(
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
-                let unclosed_groups_complete = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
-                    !unclosed.is_empty()
-                        && roles_fit_with_unclosed(
-                            &[
-                                (path_count, paths),
-                                (profile_count, 1),
-                                (guide_surface_count, 0),
-                                (body_count, expected_body_count),
-                            ],
-                            groups.len(),
-                            paths + 1 + expected_body_count,
-                            unclosed.len(),
-                        )
+                let guide_surface_groups = guide_profile_frame
+                    && (path_count, profile_count, guide_surface_count) == (1, 2, 1)
+                    && (groups.len(), expected_body_count) == (4, 0);
+                let guideless_groups = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
+                    roles_fit_with_unclosed(
+                        &[
+                            (path_count, paths),
+                            (profile_count, 1),
+                            (guide_surface_count, 0),
+                            (body_count, expected_body_count),
+                        ],
+                        groups.len(),
+                        paths + 1 + expected_body_count,
+                        unclosed.len(),
+                    )
                 });
-                (closed_groups_hold || unclosed_groups_complete)
-                    && sweep_flag_holds(scope, *operation_offset, values, *solid_flag)
-                    && sweep_orientation_holds(
+                (guide_surface_groups || guideless_groups)
+                    && sweep_flag_holds(scope, *operation_offset, *solid_flag)
+                    && sweep_controls_hold(
                         *operation_offset,
                         values.len(),
+                        *solid_flag,
                         *orientation,
                         profile_scaling.is_some(),
                     )
@@ -285,7 +268,6 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
     }
 }
 
-/// The role counts of one Sweep construction form, before its body group.
 /// The path-group counts of a Sweep with one profile group and no closed
 /// guide-surface group.
 const SWEEP_GUIDELESS_PATH_COUNTS: [usize; 2] = [1, 2];
@@ -304,77 +286,6 @@ fn roles_fit_with_unclosed(
         && counts.iter().map(|(closed, _)| closed).sum::<usize>() == closed_total
         && closed_total <= expected_total
         && closed_total + unclosed >= expected_total
-}
-
-/// Whether a Loft's section and rail lists can name their groups when some
-/// of its groups are unclosed: each entry names an unclosed member or one
-/// closed group of a role its list admits, no two entries name one record,
-/// and the closed groups that no entry names, with the unclosed members that
-/// no entry names, can form the existing-body group of the operation.
-fn loft_lists_fit_with_unclosed(
-    construction: &records::feature::path_features::DesignLoftConstruction,
-    groups: &[&records::topology::construction::DesignConstructionOperandGroup],
-    unclosed: &[u32],
-) -> bool {
-    use crate::design::feature_project::sweep_loft::{LOFT_RAIL_ROLES, LOFT_SECTION_ROLES};
-    let Ok(centerline) = construction.reference_target.map(u32::try_from).transpose() else {
-        return false;
-    };
-    let names = |record_index: u32, roles: &[DesignOperandRole]| {
-        let mut matches = groups
-            .iter()
-            .filter(|group| group.record_index == record_index);
-        unclosed.contains(&record_index)
-            || (matches
-                .next()
-                .is_some_and(|group| roles.contains(&group.role()))
-                && matches.next().is_none())
-    };
-    let sections = construction
-        .section_records
-        .iter()
-        .map(|record| record.checked_add(1))
-        .collect::<Option<Vec<_>>>();
-    let Some(sections) = sections else {
-        return false;
-    };
-    let guides = construction
-        .rail_groups
-        .iter()
-        .copied()
-        .chain(centerline)
-        .collect::<Vec<_>>();
-    let named = sections
-        .iter()
-        .chain(&guides)
-        .copied()
-        .collect::<std::collections::HashSet<_>>();
-    let expected_body_count = usize::from(
-        construction.operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
-    );
-    let bodies = groups
-        .iter()
-        .filter(|group| !named.contains(&group.record_index))
-        .collect::<Vec<_>>();
-    let free_unclosed = unclosed
-        .iter()
-        .filter(|record_index| !named.contains(record_index))
-        .count();
-    !unclosed.is_empty()
-        && sections.len() >= 2
-        && named.len() == sections.len() + guides.len()
-        && sections
-            .iter()
-            .all(|record| names(*record, &LOFT_SECTION_ROLES))
-        && guides.iter().all(|record| names(*record, &LOFT_RAIL_ROLES))
-        && bodies.len() <= expected_body_count
-        && bodies.len() + free_unclosed >= expected_body_count
-        && bodies.iter().all(|group| {
-            matches!(
-                group.role(),
-                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-            )
-        })
 }
 
 /// The fewest bytes from a Loft result operation to its rail-list trailer:
@@ -457,47 +368,50 @@ fn loft_conditions_hold(
 }
 
 /// Whether the solid flag of a Sweep construction is absent, or a byte of the
-/// body of a six-lane compact or standard scope 11 bytes after its operation.
+/// body of a compact or standard scope.
 fn sweep_flag_holds(
     scope: &records::feature::scope::DesignParameterScope,
     operation_offset: u64,
-    values: &[cadmpeg_ir::scalar::FiniteReal],
     solid_flag: Option<records::feature::path_features::DesignStoredFlag>,
 ) -> bool {
     use crate::layout::{compact_sweep_prologue as compact, standard_sweep_prologue as standard};
     solid_flag.is_none_or(|flag| {
-        let form = operation_offset
+        operation_offset
             .checked_sub(scope.byte_offset())
-            .and_then(|offset| usize::try_from(offset).ok());
-        values.len() == 6
-            && form
-                .is_some_and(|offset| offset == compact::OPERATION || offset == standard::OPERATION)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .is_some_and(|offset| offset == compact::OPERATION || offset == standard::OPERATION)
             && flag.offset < scope.reference_count_offset()
-            && u64::try_from(crate::layout::six_lane_sweep_controls::SOLID_FLAG)
-                .ok()
-                .and_then(|delta| operation_offset.checked_add(delta))
-                == Some(flag.offset)
     })
 }
 
-/// Whether the orientation of a Sweep construction with `lanes` scalar lanes
-/// stands where the scope body stores it, and a profile scaling belongs to a
-/// six-lane Sweep with a guide rail.
-fn sweep_orientation_holds(
+/// Whether one body form of a Sweep scope with `lanes` scalar lanes stores both
+/// the solid flag and the orientation of the construction at their offsets, and
+/// a profile scaling belongs to a six-lane Sweep with a guide rail.
+fn sweep_controls_hold(
     operation_offset: u64,
     lanes: usize,
+    solid_flag: Option<records::feature::path_features::DesignStoredFlag>,
     orientation: Option<records::feature::path_features::DesignSweepOrientation>,
     is_scaled: bool,
 ) -> bool {
-    let placed = orientation.is_none_or(|orientation| {
-        orientation
-            .kind()
-            .and_then(|kind| kind.offset_from_operation(lanes))
-            .and_then(|delta| operation_offset.checked_add(u64::try_from(delta).ok()?))
-            == Some(orientation.offset)
-    });
-    let follows_rail = orientation
-        .and_then(records::feature::path_features::DesignSweepOrientation::kind)
-        .is_none_or(records::feature::path_features::DesignSweepOrientationKind::follows_rail);
+    use records::feature::path_features::{
+        DesignSweepBodyForm, DesignSweepOrientation, DesignSweepOrientationKind,
+    };
+    let stands = |delta: Option<usize>, offset: u64| {
+        delta.and_then(|delta| operation_offset.checked_add(u64::try_from(delta).ok()?))
+            == Some(offset)
+    };
+    let kind = orientation.and_then(DesignSweepOrientation::kind);
+    let placed = (solid_flag.is_none() && orientation.is_none())
+        || DesignSweepBodyForm::of_lanes(lanes).iter().any(|form| {
+            solid_flag.is_none_or(|flag| stands(form.solid_flag(), flag.offset))
+                && orientation.is_none_or(|orientation| {
+                    stands(
+                        kind.and_then(|kind| form.orientation(kind)),
+                        orientation.offset,
+                    )
+                })
+        });
+    let follows_rail = kind.is_none_or(DesignSweepOrientationKind::follows_rail);
     placed && (!is_scaled || (lanes == 6 && follows_rail))
 }

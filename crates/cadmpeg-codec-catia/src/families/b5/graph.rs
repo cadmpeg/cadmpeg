@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id topology in the CATIA `b5 03` short-frame family.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
-
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
@@ -15,11 +13,13 @@ use cadmpeg_ir::eval::{nurbs_pcurve_uv, rolling_ball_jet_point};
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{
     FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
     COINCIDENCE_TOLERANCE,
@@ -73,6 +73,14 @@ const EPS_B5_GRAPH_EXACT_GEOMETRY: f64 = 1.0e-12;
 /// closure, and one bounded graph-resolution pass.
 // resource-cap: MAX_OBJECT_STREAM_SELECTION_WORK = 4
 pub(in crate::families) const MAX_OBJECT_STREAM_SELECTION_WORK: usize = 2_000_000;
+
+/// Passes that the surface resolution makes over the records of a population.
+///
+/// One pass resolves the surfaces that name earlier records. A record that
+/// names a later one waits for the next pass, so the bound is the number of
+/// such steps in one chain.
+// resource-cap: MAX_SURFACE_RESOLUTION_PASSES = 4
+pub(crate) const MAX_SURFACE_RESOLUTION_PASSES: usize = 256;
 
 /// Resolved `b5 03` object-stream topology graph: faces, loops, pcurves, and
 /// surfaces bound through the in-stream `object_id` map ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)),
@@ -1133,7 +1141,7 @@ fn parse_flat(
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
     let records = records_from_frames(bytes, &frames, None);
     let scope = B5GraphScope::Topology;
-    parse_from_records(ctx, bytes, &records, &frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, &frames, scope, refusal)
 }
 
 /// The topology graph of `frames` without its vertices.
@@ -1145,7 +1153,7 @@ pub(in crate::families) fn topology_carriers_from_frames(
 ) -> Result<Option<B5Graph>, CodecError> {
     let records = records_from_frames(bytes, frames, None);
     let scope = B5GraphScope::TopologyCarriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 pub(in crate::families) fn parse_from_records(
@@ -1154,7 +1162,6 @@ pub(in crate::families) fn parse_from_records(
     records: &[B5Record],
     frames: &[ObjectFrame],
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
     let mut by_id = HashMap::with_capacity(records.len());
@@ -1179,7 +1186,6 @@ pub(in crate::families) fn parse_from_records(
         bytes,
         (records, frames),
         scope,
-        budget,
         refusal,
         PreparedB5Graph {
             class21_candidates,
@@ -1200,7 +1206,6 @@ fn parse_from_records_with_class21(
     bytes: &[u8],
     (records, frames): (&[B5Record], &[ObjectFrame]),
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
     prepared: PreparedB5Graph<'_, '_>,
 ) -> Result<Option<B5Graph>, CodecError> {
@@ -1310,9 +1315,6 @@ fn parse_from_records_with_class21(
         .iter()
         .any(|record| record.family == 0xb5 && matches!(record.class, 0x2c | 0x2d))
     {
-        if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-            return Ok(None);
-        }
         for record in records {
             if let Some(extrusion) =
                 parse_extrusion_surface(ctx, record, by_id, &object_stream_pcurves)?
@@ -1347,6 +1349,7 @@ fn parse_from_records_with_class21(
             revolution_profiles.insert(*profile_curve, directrix);
         }
     }
+    let passes = WorkBudget::new(MAX_SURFACE_RESOLUTION_PASSES);
     let mut placed_profiles = BTreeMap::new();
     let mut placed_surfaces = BTreeSet::new();
     if records
@@ -1354,8 +1357,8 @@ fn parse_from_records_with_class21(
         .any(|record| record.family == 0xb5 && record.class == 0x3d)
     {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed = false;
             for record in records {
@@ -1416,8 +1419,8 @@ fn parse_from_records_with_class21(
     });
     if has_surface_fixpoint_candidates {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed =
                 resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces)?;
@@ -1443,23 +1446,27 @@ fn parse_from_records_with_class21(
                         payload: record.payload.clone(),
                     }
                 };
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if !merge_surface_candidate(
+                let stored_carrier = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     offset.carrier_surface,
                     copy_surface(&carrier)?,
-                ) || !merge_surface_candidate(
+                );
+                if stored_carrier == SurfaceMerge::Conflict {
+                    continue;
+                }
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) {
+                );
+                if stored == SurfaceMerge::Conflict {
                     continue;
                 }
                 let metadata_changed = offset_surfaces.get(&record.object_id) != Some(&offset);
                 offset_surfaces.insert(record.object_id, offset);
-                changed |= surface_changed || metadata_changed;
+                changed |= stored == SurfaceMerge::Stored || metadata_changed;
             }
             for record in records {
                 let Some(construction) = parse_supported_surface(record) else {
@@ -1472,13 +1479,19 @@ fn parse_from_records_with_class21(
                     continue;
                 }
                 let carrier = copy_surface(carrier)?;
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if merge_surface_candidate(
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) && supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
+                );
+                if stored == SurfaceMerge::Conflict {
+                    continue;
+                }
+                // The surface serves other records even where the
+                // construction is refused.
+                changed |= stored == SurfaceMerge::Stored;
+                if supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
                     && construction
                         .support_surfaces
                         .iter()
@@ -1487,7 +1500,7 @@ fn parse_from_records_with_class21(
                     let metadata_changed =
                         supported_surfaces.get(&record.object_id) != Some(&construction);
                     supported_surfaces.insert(record.object_id, construction);
-                    changed |= surface_changed || metadata_changed;
+                    changed |= metadata_changed;
                 }
             }
             changed |=
@@ -1496,6 +1509,9 @@ fn parse_from_records_with_class21(
                 break;
             }
         }
+    }
+    if passes.exhausted() {
+        refusal.push_surface_resolution_bounded();
     }
     offset_surfaces.retain(|object_id, offset| {
         surfaces.get(object_id) == surfaces.get(&offset.carrier_surface)
@@ -1813,30 +1829,42 @@ fn merge_pcurve_candidate(
     }
 }
 
+/// What one more statement of a surface does to the surface of an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceMerge {
+    /// The object now has another surface.
+    Stored,
+    /// The statement adds nothing.
+    Kept,
+    /// Two statements differ; the object has no surface.
+    Conflict,
+}
+
 fn merge_surface_candidate(
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
     object_id: u32,
     candidate: B5Surface,
-) -> bool {
+) -> SurfaceMerge {
     if conflicts.contains(&object_id) {
-        return false;
+        return SurfaceMerge::Conflict;
     }
     match surfaces.get(&object_id) {
-        None => {
-            surfaces.insert(object_id, candidate);
+        Some(existing) if existing == &candidate => SurfaceMerge::Kept,
+        Some(existing) if !unresolved_surface_candidate(existing) => {
+            if unresolved_surface_candidate(&candidate) {
+                SurfaceMerge::Kept
+            } else {
+                surfaces.remove(&object_id);
+                conflicts.insert(object_id);
+                SurfaceMerge::Conflict
+            }
         }
-        Some(existing) if unresolved_surface_candidate(existing) => {
+        _ => {
             surfaces.insert(object_id, candidate);
-        }
-        Some(existing) if unresolved_surface_candidate(&candidate) || existing == &candidate => {}
-        Some(_) => {
-            surfaces.remove(&object_id);
-            conflicts.insert(object_id);
-            return false;
+            SurfaceMerge::Stored
         }
     }
-    true
 }
 
 fn unresolved_surface_candidate(surface: &B5Surface) -> bool {
@@ -1911,9 +1939,8 @@ fn resolve_surface_aliases(
             continue;
         }
         let candidate = copy_surface(surface)?;
-        if merge_surface_candidate(surfaces, conflicts, record.object_id, candidate) {
-            changed = true;
-        }
+        changed |= merge_surface_candidate(surfaces, conflicts, record.object_id, candidate)
+            == SurfaceMerge::Stored;
     }
     Ok(changed)
 }
@@ -2189,7 +2216,7 @@ pub(in crate::families) fn targeted_geometry_graph_from_frames(
     }
     records.sort_by_key(|left| left.offset);
     let scope = B5GraphScope::Carriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
@@ -2347,14 +2374,12 @@ impl TargetedSurfaceResolver<'_> {
         record: &B5Record,
         depth: usize,
     ) -> Result<Option<B5Surface>, CodecError> {
-        if record.payload.first() != Some(&0x82) {
-            return Ok(None);
-        }
-        let mut position = 1;
-        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
-            return Ok(None);
-        };
-        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
+        let Some(B5OffsetSurface {
+            carrier_surface: carrier_id,
+            source_surface: source_id,
+            ..
+        }) = parse_offset_surface_fields(record)
+        else {
             return Ok(None);
         };
         let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
@@ -2499,83 +2524,20 @@ fn incidence_vertex_coordinates(
 /// Return the first point that the most points share, and the distance of the
 /// farthest point from it.
 fn shared_point(points: &[FinitePoint3]) -> Option<(FinitePoint3, f64)> {
-    let distances = |from: FinitePoint3| {
-        points
+    let gap = |from| {
+        let distances = points
             .iter()
-            .map(move |&to| distance_squared(coordinates(from), coordinates(to)).sqrt())
+            .map(|&to| distance_squared(coordinates(from), coordinates(to)).sqrt());
+        distances.fold(0.0, f64::max)
     };
-    let gap = |from| distances(from).fold(0.0, f64::max);
     let first = *points.first()?;
     let first_gap = gap(first);
     if first_gap <= POINT_TOLERANCE {
         return Some((first, first_gap));
     }
-    let linear = || {
-        let shares = |from| {
-            distances(from)
-                .filter(|&far| far <= POINT_TOLERANCE)
-                .count()
-        };
-        points
-            .iter()
-            .rev()
-            .copied()
-            .max_by_key(|&point| shares(point))
-    };
-    let shared = if points.len() > 32 {
-        let bin = |value: f64| {
-            cadmpeg_core::convert::truncate_f64_to_i64((value / POINT_TOLERANCE).floor())
-        };
-        let mut grid = HashMap::<[i64; 3], Vec<usize>>::new();
-        let mut cells = Vec::with_capacity(points.len());
-        let mut indexed = true;
-        for (index, &point) in points.iter().enumerate() {
-            let [x, y, z] = coordinates(point);
-            let (Some(cx), Some(cy), Some(cz)) = (bin(x), bin(y), bin(z)) else {
-                indexed = false;
-                break;
-            };
-            grid.entry([cx, cy, cz]).or_default().push(index);
-            cells.push([cx, cy, cz]);
-        }
-        if indexed {
-            let mut best = (0usize, first);
-            for (index, (&point, &key)) in points.iter().zip(&cells).enumerate() {
-                let from = coordinates(point);
-                let mut count = 0usize;
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            let (Some(cx), Some(cy), Some(cz)) = (
-                                key[0].checked_add(dx),
-                                key[1].checked_add(dy),
-                                key[2].checked_add(dz),
-                            ) else {
-                                continue;
-                            };
-                            if let Some(bucket) = grid.get(&[cx, cy, cz]) {
-                                count += bucket
-                                    .iter()
-                                    .filter(|&&other| {
-                                        distance_squared(from, coordinates(points[other])).sqrt()
-                                            <= POINT_TOLERANCE
-                                    })
-                                    .count();
-                            }
-                        }
-                    }
-                }
-                if index == 0 || count > best.0 {
-                    best = (count, point);
-                }
-            }
-            best.1
-        } else {
-            linear()?
-        }
-    } else {
-        linear()?
-    };
+    let grid = on_carrier_points(points);
+    let shares = |point: &FinitePoint3| grid.nearby(point.get()).count();
+    let shared = points.iter().rev().copied().max_by_key(shares)?;
     Some((shared, gap(shared)))
 }
 
@@ -2934,7 +2896,7 @@ fn bind_vertices(
 ) -> Result<BoundVertices, CodecError> {
     let points = crate::families::consolidated::records::object_stream_vertices(bytes)?;
     let endpoints = member_endpoints(ctx, loops, geometry)?;
-    let geometric_edges = bind_edge_vertices(loops, &endpoints, &points)?;
+    let geometric_edges = bind_edge_vertices(loops, &endpoints, &points);
     let native_edges = edges
         .iter()
         .map(|(&object_id, edge)| (object_id, edge.vertices))
@@ -3385,8 +3347,8 @@ fn bind_edge_vertices(
     loops: &BTreeMap<u32, B5Loop>,
     member_endpoints: &MemberEndpoints,
     points: &[FinitePoint3],
-) -> Result<BTreeMap<u32, [usize; 2]>, CodecError> {
-    let point_index = point_index(points)?;
+) -> BTreeMap<u32, [usize; 2]> {
+    let grid = on_carrier_points(points);
     let mut edges: BTreeMap<u32, [usize; 2]> = BTreeMap::new();
     let mut conflicts = HashSet::new();
     for loop_ in loops.values() {
@@ -3397,8 +3359,8 @@ fn bind_edge_vertices(
             let Some(endpoints) = member_endpoints.get(&(member.edge, member.pcurve)) else {
                 continue;
             };
-            let [Some(start), Some(end)] = endpoints
-                .map(|endpoint| canonical_point(points, &point_index, coordinates(endpoint)))
+            let [Some(start), Some(end)] =
+                endpoints.map(|endpoint| grid.first_near(endpoint.get()))
             else {
                 continue;
             };
@@ -3417,7 +3379,7 @@ fn bind_edge_vertices(
             }
         }
     }
-    Ok(edges)
+    edges
 }
 
 fn pcurve_endpoints(
@@ -3485,54 +3447,9 @@ const POINT_TOLERANCE: f64 = 1e-3;
 // resource-cap: MAX_VERTEX_GAP_MM = N
 const MAX_VERTEX_GAP_MM: f64 = 0.1;
 
-fn point_cell(point: [f64; 3]) -> Option<[i64; 3]> {
-    let [x, y, z] =
-        point.map(|coordinate| truncate_f64_to_i64((coordinate / POINT_TOLERANCE).floor()));
-    Some([x?, y?, z?])
-}
-
-fn point_index(points: &[FinitePoint3]) -> Result<HashMap<[i64; 3], Vec<usize>>, CodecError> {
-    let mut index = HashMap::<[i64; 3], Vec<usize>>::new();
-    for (point_index, point) in points.iter().enumerate() {
-        let cell = point_cell(coordinates(*point))
-            .ok_or_else(|| CodecError::malformed("B5 point exceeds spatial index range"))?;
-
-        index.entry(cell).or_default().push(point_index);
-    }
-    Ok(index)
-}
-
-fn canonical_point(
-    points: &[FinitePoint3],
-    index: &HashMap<[i64; 3], Vec<usize>>,
-    endpoint: [f64; 3],
-) -> Option<usize> {
-    let cell = point_cell(endpoint)?;
-    let mut best = None;
-    for dx in -1..=1 {
-        for dy in -1..=1 {
-            for dz in -1..=1 {
-                let (Some(x), Some(y), Some(z)) = (
-                    cell[0].checked_add(dx),
-                    cell[1].checked_add(dy),
-                    cell[2].checked_add(dz),
-                ) else {
-                    continue;
-                };
-                let neighbor = [x, y, z];
-                for &point_index in index.get(&neighbor).into_iter().flatten() {
-                    if distance_squared(coordinates(points[point_index]), endpoint)
-                        <= POINT_TOLERANCE * POINT_TOLERANCE
-                    {
-                        best = Some(
-                            best.map_or(point_index, |previous: usize| previous.min(point_index)),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    best
+/// The points by number, each found again on the carrier that it lies on.
+fn on_carrier_points(points: &[FinitePoint3]) -> PointGrid<Point3, 3> {
+    PointGrid::of(POINT_TOLERANCE, points.iter().map(|point| point.get()))
 }
 
 fn distance_squared(left: [f64; 3], right: [f64; 3]) -> f64 {
@@ -4216,13 +4133,13 @@ fn parse_offset_surface_cached(
         )
         .then_some(B5OffsetCarrierKind::Torus)?,
         Some(B5Surface::RollingBall { .. }) => B5OffsetCarrierKind::RollingBall,
-        Some(B5Surface::Unknown {
+        // An offset that names the same cache stores it as unread.
+        None
+        | Some(B5Surface::Unknown {
             family: 0xb5,
-            class: 0x2c,
+            class: 0x31,
             ..
-        }) => return None,
-        Some(_) => return None,
-        None => {
+        }) => {
             if let (Some(source), Some(carrier)) = (
                 extrusion_surfaces.get(&source_surface),
                 records
@@ -4258,6 +4175,7 @@ fn parse_offset_surface_cached(
             }
             B5OffsetCarrierKind::Cache
         }
+        Some(_) => return None,
     };
     (carrier_kind == expected_kind).then_some(fields)
 }
@@ -5487,12 +5405,9 @@ fn lift_pcurve_endpoints(
                             )
                         }
                     };
-                    rotate_about_axis(
-                        point,
-                        coordinates(*axis_origin),
-                        components(axis_direction),
-                        v / angular_scale.get(),
-                    )
+                    Turn::new(*axis_direction, v / angular_scale.get())
+                        .point(axis_origin.get(), Point3::from(point))
+                        .into()
                 }))
             }
             B5Surface::Nurbs(_) => None,
@@ -5503,26 +5418,6 @@ fn lift_pcurve_endpoints(
             FinitePoint3::new(Point3::from(end))?,
         ])
     })())
-}
-
-fn rotate_about_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
-    let relative = [
-        point[0] - origin[0],
-        point[1] - origin[1],
-        point[2] - origin[2],
-    ];
-    let cross_term = Vector3::from(axis).cross(Vector3::from(relative)).into();
-    let dot = axis[0] * relative[0] + axis[1] * relative[1] + axis[2] * relative[2];
-    add(
-        origin,
-        add(
-            scale(relative, angle.cos()),
-            add(
-                scale(cross_term, angle.sin()),
-                scale(axis, dot * (1.0 - angle.cos())),
-            ),
-        ),
-    )
 }
 
 /// A class-`19` circle or class-`1a` ellipse pcurve: the point at parameter `t`
@@ -5687,78 +5582,23 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
         }
     }
     breaks.push(end);
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
+    let (poles, knots) = crate::nurbs::arc_through_breaks(&breaks, angle_at)?;
+    let [reference_x, reference_y] =
+        [reference_x, reference_y].map(|axis| axis.map(|value| radius * value));
+    let control_points = poles
+        .iter()
+        .map(|pole| FiniteVector::new(pole.on(center, reference_x, reference_y)))
+        .collect::<Option<Vec<_>>>()?;
+    let weights = poles
+        .iter()
+        .map(|pole| PositiveReal::new(pole.weight.get()))
+        .collect::<Option<Vec<_>>>()?;
     let mut distinct_knots = Vec::new();
     let mut multiplicities = Vec::new();
-
-    distinct_knots.push(start);
-    multiplicities.push(3);
-    let point = |scale: f64, angle: f64| {
-        [0, 1].map(|axis| {
-            center[axis]
-                + scale * (reference_x[axis] * angle.cos() + reference_y[axis] * angle.sin())
-        })
-    };
-    control_points.push(point(radius, start_angle));
-    weights.push(1.0);
-    let mut total_spans = 0.0;
-    for section in breaks.windows(2) {
-        let &[first, last] = section else {
-            return None;
-        };
-        let [first_angle, last_angle] = [angle_at(first), angle_at(last)];
-        let span_count = ((last_angle - first_angle).abs() / std::f64::consts::FRAC_PI_2).ceil();
-        total_spans += span_count;
-        if !total_spans.is_finite() || total_spans > crate::MAX_EXACT_ARC_SPANS {
-            return None;
-        }
-        // `ceil` answers zero only for an angular span of exactly zero: an arc
-        // that sweeps no angle states no span, which this route refuses as it
-        // refuses every other degeneracy.
-        let span_count = truncate_f64_to_usize(span_count).and_then(std::num::NonZeroUsize::new)?;
-        let span_count = span_count.get();
-        for span in 0..span_count {
-            let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
-            let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
-            let angle0 = first_angle + (last_angle - first_angle) * fraction0;
-            let angle1 = first_angle + (last_angle - first_angle) * fraction1;
-            let middle_weight = ((angle1 - angle0) * 0.5).cos();
-            if middle_weight <= f64::EPSILON {
-                return None;
-            }
-            control_points.push(point(radius / middle_weight, (angle0 + angle1) * 0.5));
-            control_points.push(point(radius, angle1));
-            weights.extend([middle_weight, 1.0]);
-            if span + 1 < span_count {
-                let ordinary = first + (last - first) * fraction1;
-                let knot = if ordinary.is_finite() {
-                    ordinary
-                } else {
-                    cadmpeg_ir::math::interpolate(first, last, fraction1)?.get()
-                };
-                distinct_knots.push(knot);
-                multiplicities.push(2);
-            } else if last != end {
-                distinct_knots.push(last);
-                multiplicities.push(2);
-            }
-        }
+    for run in knots.chunk_by(|left, right| left == right) {
+        distinct_knots.push(FiniteReal::new(*run.first()?)?);
+        multiplicities.push(u32::try_from(run.len()).ok()?);
     }
-    distinct_knots.push(end);
-    multiplicities.push(3);
-    let distinct_knots = distinct_knots
-        .into_iter()
-        .map(FiniteReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let weights = weights
-        .into_iter()
-        .map(PositiveReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let control_points = control_points
-        .into_iter()
-        .map(FiniteVector::new)
-        .collect::<Option<Vec<_>>>()?;
     Some(B5Pcurve {
         object_id: record.object_id,
         surface,

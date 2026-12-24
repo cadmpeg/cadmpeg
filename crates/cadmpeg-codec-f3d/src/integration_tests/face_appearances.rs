@@ -3,6 +3,7 @@
 //! record.
 
 use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_test_support::appearance::stated_color;
 
 use super::decode;
 use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
@@ -76,7 +77,8 @@ fn reading(entry: &FaceEntry, version: u32) -> Reading {
                     && appearance.visual_guid.as_deref() == Some(entry.visual)
             })
     });
-    let shown = face.color.is_some_and(|color| {
+    let color = stated_color(ir, &face.id);
+    let shown = color.is_some_and(|color| {
         [color.r(), color.g(), color.b()]
             .into_iter()
             .zip(SHOWN)
@@ -86,7 +88,7 @@ fn reading(entry: &FaceEntry, version: u32) -> Reading {
         (true, true, 0, 0) => Reading::Shown,
         (true, true, 1, 0) => Reading::Assumed,
         (false, false, 0, 1) => {
-            assert_eq!(face.color, None);
+            assert_eq!(color, None);
             Reading::Unread
         }
         other => panic!("binding, colour, assumed, unread: {other:?}"),
@@ -95,10 +97,17 @@ fn reading(entry: &FaceEntry, version: u32) -> Reading {
 
 #[test]
 fn an_entry_with_a_type_guid_paints_its_face_in_versions_15_to_17() {
+    let user_library = FaceEntry {
+        library: "9A127FB1-0000-4000-8000-000000000000",
+        ..TYPED
+    };
     for (version, entry, expected) in [
         (15, TYPED, Reading::Shown),
         (16, TYPED, Reading::Shown),
         (17, TYPED, Reading::Assumed),
+        (15, user_library, Reading::Shown),
+        (16, user_library, Reading::Shown),
+        (17, user_library, Reading::Assumed),
         (15, TYPED_EDITED, Reading::Assumed),
         (16, TYPED_EDITED, Reading::Shown),
         (17, TYPED_EDITED, Reading::Assumed),
@@ -155,6 +164,22 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         library: PHYSICAL_MATERIAL_LIBRARY_ID,
         ..PLAIN
     };
+    let library_path = FaceEntry {
+        library: "user/a/library.adsklib",
+        ..PLAIN
+    };
+    let user_library_edited = FaceEntry {
+        selector: "A name",
+        ..user_library
+    };
+    let user_library_with_color = FaceEntry {
+        color: SHOWN,
+        ..user_library
+    };
+    let user_library_form = FaceEntry {
+        form: 1,
+        ..user_library
+    };
     let edited_with_color = FaceEntry {
         color: SHOWN,
         ..PLAIN_EDITED
@@ -169,8 +194,12 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         (PLAIN_COLORED, Reading::Shown),
         (PLAIN_EDITED, Reading::Shown),
         (edited_with_color, Reading::Assumed),
-        (user_library, Reading::Unread),
-        (material_library, Reading::Unread),
+        (user_library, Reading::Shown),
+        (library_path, Reading::Shown),
+        (user_library_edited, Reading::Shown),
+        (material_library, Reading::Shown),
+        (user_library_with_color, Reading::Unread),
+        (user_library_form, Reading::Unread),
         (other_form, Reading::Unread),
         (other_end, Reading::Unread),
     ] {
@@ -269,9 +298,8 @@ fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) 
                 .and_then(|appearance| appearance.visual_guid.clone())
         })?
     });
-    let color = ir.geometry.faces[0]
-        .color
-        .map(|color| [color.r(), color.g(), color.b()]);
+    let color =
+        stated_color(ir, &ir.geometry.faces[0].id).map(|color| [color.r(), color.g(), color.b()]);
     let losses = result.report().losses.iter();
     let losses = losses
         .filter(|loss| loss.code.local_code() == "material.face-appearance-ambiguous")

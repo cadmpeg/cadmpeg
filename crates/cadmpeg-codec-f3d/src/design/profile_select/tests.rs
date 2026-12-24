@@ -40,6 +40,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{HashMap, HashSet};
 
+mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
@@ -47,6 +48,7 @@ mod fast_index_and_lpt;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
+mod only_profile;
 mod resolution_rules;
 mod revolve_axis;
 mod selection_fixtures;
@@ -456,6 +458,8 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let profile_operand = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
@@ -561,6 +565,8 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let whole_sketch_operand = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             compact_tail_flags: None,
             region_selection: None,
             ..profile_operand.clone().into_draft()
@@ -1041,7 +1047,7 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
 fn historical_selection_preserves_first_member_region_order() {
     let region = |outer| SketchProfileRegion::loops(outer, Vec::new()).unwrap();
     assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections([
+        crate::design::profile_select::ordered_unique_profile_selections(&[
             Some(
                 crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
             ),
@@ -1064,7 +1070,7 @@ fn historical_selection_preserves_first_member_region_order() {
         )
     );
     assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections([
+        crate::design::profile_select::ordered_unique_profile_selections(&[
             Some(
                 crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
             ),
@@ -1229,118 +1235,6 @@ fn historical_profile_members_resolve_through_topology_ownership() {
 }
 
 #[test]
-fn historical_face_points_require_complete_boundary_topology() {
-    let mut topology = crate::history_records::AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11],
-        coedges: vec![12, 13, 14],
-        edges: vec![20, 21, 22],
-        vertices: vec![30, 31, 32],
-        points: vec![40, 41, 42],
-        face_loops: vec![crate::history_records::AsmHistoricalRelation {
-            owner_ref: 10,
-            member_refs: vec![11],
-        }]
-        .into(),
-        loop_coedges: vec![crate::history_records::AsmHistoricalRelation {
-            owner_ref: 11,
-            member_refs: vec![12, 13, 14],
-        }]
-        .into(),
-        coedge_topology: vec![
-            crate::history_records::AsmHistoricalCoedge {
-                coedge: 12,
-                owner_loop: 11,
-                edge: 20,
-                next: 13,
-                previous: 14,
-                radial_next: 12,
-            },
-            crate::history_records::AsmHistoricalCoedge {
-                coedge: 13,
-                owner_loop: 11,
-                edge: 21,
-                next: 14,
-                previous: 12,
-                radial_next: 13,
-            },
-            crate::history_records::AsmHistoricalCoedge {
-                coedge: 14,
-                owner_loop: 11,
-                edge: 22,
-                next: 12,
-                previous: 13,
-                radial_next: 14,
-            },
-        ]
-        .into(),
-        edge_vertices: vec![
-            crate::history_records::AsmHistoricalEdge {
-                edge: 20,
-                start_vertex: 30,
-                end_vertex: 31,
-            },
-            crate::history_records::AsmHistoricalEdge {
-                edge: 21,
-                start_vertex: 31,
-                end_vertex: 32,
-            },
-            crate::history_records::AsmHistoricalEdge {
-                edge: 22,
-                start_vertex: 32,
-                end_vertex: 30,
-            },
-        ]
-        .into(),
-        vertex_points: vec![
-            crate::history_records::AsmHistoricalCarrierBinding {
-                entity: 30,
-                carrier: 40,
-            },
-            crate::history_records::AsmHistoricalCarrierBinding {
-                entity: 31,
-                carrier: 41,
-            },
-            crate::history_records::AsmHistoricalCarrierBinding {
-                entity: 32,
-                carrier: 42,
-            },
-        ]
-        .into(),
-        point_positions: vec![
-            crate::history_records::AsmHistoricalPoint {
-                point: 40,
-                position: Point3::new(0.0, 0.0, 0.0),
-            },
-            crate::history_records::AsmHistoricalPoint {
-                point: 41,
-                position: Point3::new(2.0, 0.0, 0.0),
-            },
-            crate::history_records::AsmHistoricalPoint {
-                point: 42,
-                position: Point3::new(0.0, 1.0, 0.0),
-            },
-        ]
-        .into(),
-        ..crate::history_records::AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        crate::design::profile_select::historical_face_points(10, &topology),
-        Some(vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-        ])
-    );
-
-    topology.point_positions.pop();
-    assert_eq!(
-        crate::design::profile_select::historical_face_points(10, &topology),
-        None
-    );
-}
-
-#[test]
 fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalEdge,
@@ -1484,6 +1378,7 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
             &sketch,
             std::slice::from_ref(&circle),
             &topology,
+            &crate::history_records::face_points::FacePoints::new(&topology),
             10,
             1.0e-6,
             1.0e-9,
@@ -1497,6 +1392,7 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
             &sketch,
             std::slice::from_ref(&circle),
             &tilted,
+            &crate::history_records::face_points::FacePoints::new(&tilted),
             10,
             1.0e-6,
             1.0e-9,
@@ -1576,96 +1472,6 @@ fn deleted_profile_family_requires_one_complete_multi_face_carrier() {
 
 mod after_state_picks;
 mod carrier_boundaries;
-
-#[test]
-fn historical_face_points_admit_a_boundary_of_closed_edges() {
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
-        AsmHistoricalRelation,
-    };
-
-    // An annular face: two loops, each one closed circular edge with one vertex.
-    let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
-        coedge,
-        owner_loop,
-        edge,
-        next: coedge,
-        previous: coedge,
-        radial_next: coedge,
-    };
-    let mut topology = crate::history_records::AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11, 12],
-        coedges: vec![13, 14],
-        edges: vec![20, 21],
-        vertices: vec![30, 31],
-        points: vec![40, 41],
-        face_loops: vec![AsmHistoricalRelation {
-            owner_ref: 10,
-            member_refs: vec![11, 12],
-        }]
-        .into(),
-        loop_coedges: vec![
-            AsmHistoricalRelation {
-                owner_ref: 11,
-                member_refs: vec![13],
-            },
-            AsmHistoricalRelation {
-                owner_ref: 12,
-                member_refs: vec![14],
-            },
-        ]
-        .into(),
-        coedge_topology: vec![coedge(13, 11, 20), coedge(14, 12, 21)].into(),
-        edge_vertices: vec![
-            AsmHistoricalEdge {
-                edge: 20,
-                start_vertex: 30,
-                end_vertex: 30,
-            },
-            AsmHistoricalEdge {
-                edge: 21,
-                start_vertex: 31,
-                end_vertex: 31,
-            },
-        ]
-        .into(),
-        vertex_points: vec![
-            AsmHistoricalCarrierBinding {
-                entity: 30,
-                carrier: 40,
-            },
-            AsmHistoricalCarrierBinding {
-                entity: 31,
-                carrier: 41,
-            },
-        ]
-        .into(),
-        point_positions: vec![
-            AsmHistoricalPoint {
-                point: 40,
-                position: Point3::new(3.0, 0.0, 0.0),
-            },
-            AsmHistoricalPoint {
-                point: 41,
-                position: Point3::new(1.5, 0.0, 0.0),
-            },
-        ]
-        .into(),
-        ..crate::history_records::AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        crate::design::profile_select::historical_face_points(10, &topology),
-        Some(vec![Point3::new(3.0, 0.0, 0.0), Point3::new(1.5, 0.0, 0.0)])
-    );
-
-    // Two distinct vertices on an open edge do not span a boundary.
-    topology.edge_vertices[0].end_vertex = 31;
-    assert_eq!(
-        crate::design::profile_select::historical_face_points(10, &topology),
-        None
-    );
-}
 
 fn linked_state(
     state_id: i64,

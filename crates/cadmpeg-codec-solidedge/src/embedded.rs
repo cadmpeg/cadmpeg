@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{InstanceBodies, ProductDefinition, Storage};
@@ -212,8 +211,7 @@ fn link(assembly: &Objects<'_>, embedded: &Objects<'_>, part: &[u8]) -> Option<L
     )
     .ok()?
     .try_inverse_affine()
-    .ok()
-    .filter(Transform::is_proper_rigid)?;
+    .ok()?;
     Some(Link {
         occurrence: occurrence_id(occurrence),
         to_prototype,
@@ -256,10 +254,7 @@ impl Embedded<'_, '_> {
         for (occurrence, bodies) in shown {
             ctx.charge_entities(1, "project Solid Edge instance bodies")?;
             root.instance_bodies.push(InstanceBodies {
-                occurrence: OccurrencePath(vec![PathStep {
-                    occurrence: StepRef::Occurrence(occurrence.clone()),
-                    configuration: None,
-                }]),
+                occurrence: std::iter::once(occurrence.clone()).collect(),
                 bodies,
             });
         }

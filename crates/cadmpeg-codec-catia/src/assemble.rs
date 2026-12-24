@@ -5,7 +5,6 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::unique_index;
 
 use cadmpeg_core::decode::ArenaClass;
@@ -19,6 +18,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{FaceId, UnknownId};
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
@@ -78,6 +78,36 @@ pub(crate) fn annotate(
         &tag,
         exactness,
     )
+}
+
+/// Removes the topology and the pcurves of a trial that the route does not
+/// keep. The carriers that the trial added differ by route.
+pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
+    ir.geometry.bodies.clear();
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
+    ir.geometry.faces.clear();
+    ir.geometry.loops.clear();
+    ir.geometry.coedges.clear();
+    ir.geometry.edges.clear();
+    ir.geometry.pcurves.clear();
+}
+
+/// One give-up for each face, undecoded for `cause` under `code`.
+pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
+    faces: impl IntoIterator<Item = F>,
+    code: CatiaLossCode,
+    cause: &'static str,
+) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
+    let code = code.kind();
+    faces.into_iter().map(move |face| {
+        cadmpeg_ir::unknown::part::GivenUpRecord::new(
+            face,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            format_args!("{code}: {cause}"),
+        )
+        .loss()
+    })
 }
 
 /// Judge one candidate neutral model after canonicalizing arena order.
@@ -978,18 +1008,14 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
     }
 }
 
+/// `value` moved by whole turns to its place nearest `reference`. A value half
+/// a turn away stands below it.
 pub(crate) fn unwrap_angle(value: f64, reference: f64) -> f64 {
-    let delta = value - reference;
-    if (-std::f64::consts::PI..std::f64::consts::PI).contains(&delta) {
-        value
+    let nearest = nearest_turn(value, reference, std::f64::consts::TAU);
+    if nearest - reference >= std::f64::consts::PI {
+        nearest - std::f64::consts::TAU
     } else {
-        let delta = if delta.is_finite() {
-            delta
-        } else {
-            value.rem_euclid(std::f64::consts::TAU) - reference.rem_euclid(std::f64::consts::TAU)
-        };
-        reference + (delta + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-            - std::f64::consts::PI
+        nearest
     }
 }
 
@@ -1000,79 +1026,14 @@ pub(crate) fn rational_pcurve_arc(
     refusal: &mut crate::nurbs::LaneRefusals,
     record: &str,
 ) -> Option<PcurveGeometry> {
-    let span = range[1] - range[0];
-    if !center.into_iter().all(f64::is_finite)
-        || !range.into_iter().all(f64::is_finite)
-        || range[0] >= range[1]
-        || !radius.is_finite()
-        || radius <= 0.0
-        || !span.is_finite()
-    {
-        return None;
-    }
-    let segment_count = (span.abs() / std::f64::consts::FRAC_PI_2).ceil();
-    if !segment_count.is_finite() || segment_count > crate::MAX_EXACT_ARC_SPANS {
-        return None;
-    }
-    // `ceil` answers zero only for an angular span of exactly zero: an arc that
-    // sweeps no angle states no span, which this route refuses as it refuses
-    // every other degeneracy.
-    let segment_count =
-        truncate_f64_to_usize(segment_count).and_then(std::num::NonZeroUsize::new)?;
-    let segment_count = segment_count.get();
-    let step = span / f64_from_index(segment_count)?;
-    let mut control_points = Vec::new();
-
-    let mut weights = Vec::new();
-
-    let mut knots = Vec::new();
-
-    knots.extend([range[0]; 3]);
-    for index in 0..segment_count {
-        let start = range[0] + f64_from_index(index)? * step;
-        let end = start + step;
-        let middle = (start + end) * 0.5;
-        let middle_weight = (step * 0.5).cos();
-        if !middle_weight.is_finite() || middle_weight == 0.0 {
-            return None;
-        }
-        if index == 0 {
-            control_points.push(Point2::new(
-                center[0] + radius * start.cos(),
-                center[1] + radius * start.sin(),
-            ));
-            weights.push(1.0);
-        }
-        control_points.push(Point2::new(
-            center[0] + radius / middle_weight * middle.cos(),
-            center[1] + radius / middle_weight * middle.sin(),
-        ));
-        control_points.push(Point2::new(
-            center[0] + radius * end.cos(),
-            center[1] + radius * end.sin(),
-        ));
-        weights.extend([middle_weight, 1.0]);
-        if index + 1 < segment_count {
-            knots.extend([end; 2]);
-        }
-    }
-    knots.extend([range[1]; 3]);
-    if !knots.iter().copied().all(f64::is_finite)
-        || !control_points
-            .iter()
-            .copied()
-            .all(|point| point.is_finite())
-        || !weights.iter().copied().all(f64::is_finite)
-    {
+    if !center.into_iter().all(f64::is_finite) || !radius.is_finite() || radius <= 0.0 {
         return None;
     }
     crate::nurbs::note_refusal(
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-            2,
-            knots,
-            control_points,
-            Some(weights),
-            false,
+        crate::nurbs::bounded_arc(range, range)?.pcurve(
+            Point2::new(center[0], center[1]),
+            Point2::new(radius, 0.0),
+            Point2::new(0.0, radius),
         ),
         refusal,
         record,
@@ -1193,7 +1154,7 @@ mod route_tests {
         assert!(rational_pcurve_arc(
             [0.0, 0.0],
             f64::MAX,
-            [0.0, 1.0],
+            [-0.5, 0.5],
             &mut crate::nurbs::LaneRefusals::new(),
             "test record"
         )

@@ -535,20 +535,29 @@ fn circle_crossing_the_axis_stays_unresolved() {
 }
 
 #[test]
-fn only_the_first_listed_feature_creates_a_body() {
+fn the_features_up_to_the_first_active_one_create_a_body() {
     use crate::features::{Kind, Listed};
-    let entry = |object, kind| Listed {
+    let protrusion = |object, suppressed| Listed {
         object,
-        kind,
+        kind: Kind::Function(Some(EXTRUDE.to_owned())),
+        suppressed,
+    };
+    let plane = Listed {
+        object: 1,
+        kind: Kind::Other("CLSID_JMRefPlane".to_owned()),
         suppressed: None,
     };
+    let first = |listed: &[Listed]| super::first_features(listed).collect::<Vec<_>>();
+    let listed = [plane, protrusion(2, None), protrusion(3, Some(false))];
+    assert_eq!(first(&listed), [2]);
+    assert!(first(&listed[..1]).is_empty());
+    // A suppressed protrusion makes no body, so the next one creates it.
     let listed = [
-        entry(1, Kind::Other("CLSID_JMRefPlane".to_owned())),
-        entry(2, Kind::Function(Some(EXTRUDE.to_owned()))),
-        entry(3, Kind::Function(Some(EXTRUDE.to_owned()))),
+        protrusion(2, Some(true)),
+        protrusion(3, Some(false)),
+        protrusion(4, Some(false)),
     ];
-    assert_eq!(super::first_feature(&listed), Some(2));
-    assert_eq!(super::first_feature(&listed[..1]), None);
+    assert_eq!(first(&listed), [2, 3]);
 }
 
 #[test]
@@ -1006,7 +1015,7 @@ fn planes_that_cross_in_the_profile_keep_their_stored_order_as_an_assumption() {
 
 #[test]
 fn arcs_and_spline_poles_take_part_in_the_plane_order() {
-    // The arc bulges to x = 6 mm and the spline poles lie at x <= 10 mm. The
+    // Both arcs bulge to x = 6 mm and the spline poles lie at x <= 10 mm. The
     // tilted plane is above the root plane where x is less than `meets`, so it
     // is the upper plane when `meets` is beyond the arc or the poles.
     const BULGE: [[f64; 2]; 4] = [[0., -0.005], [0.01, -0.005], [0.01, 0.005], [0., 0.005]];
@@ -1016,10 +1025,14 @@ fn arcs_and_spline_poles_take_part_in_the_plane_order() {
     let radius = (0.005_f64.powi(2) + 0.006_f64.powi(2)) / 0.012;
     let half = 0.005_f64.atan2(radius - 0.006);
     let arc = Member2d::Arc([0.006 - radius, 0., radius, -half, half]);
+    let half_ellipse = [0., 0., 0.006, 0., 5. / 6., -FRAC_PI_2, FRAC_PI_2];
+    let elliptical = Member2d::EllipticalArc(half_ellipse, 1);
     let spline = Member2d::Spline(&BULGE, &CLAMPED);
     for (curve, meets, assumed) in [
         (arc, 0.008, false),
         (arc, 0.004, true),
+        (elliptical, 0.008, false),
+        (elliptical, 0.004, true),
         (spline, 0.012, false),
         (spline, 0.008, true),
     ] {
@@ -1552,6 +1565,22 @@ fn an_elliptical_arc_bounds_the_profile_side_of_the_axis() {
         let result = revolution_of(&[arc], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3]);
         assert!((sweep(revolve_of(&result)) - sign * FRAC_PI_2).abs() <= EPS_VALUE);
     }
+}
+
+#[test]
+fn a_spline_bounds_the_profile_side_of_the_axis_by_its_poles() {
+    const CLAMPED: [(u32, f64); 2] = [(4, 0.), (4, 1.)];
+    const RIGHT: [[f64; 2]; 4] = [[0., 0.], [0.02, 0.], [0.02, 0.01], [0., 0.01]];
+    const LEFT: [[f64; 2]; 4] = [[0., 0.], [-0.02, 0.], [-0.02, 0.01], [0., 0.01]];
+    const BOTH: [[f64; 2]; 4] = [[0., 0.], [0.02, 0.], [-0.02, 0.01], [0., 0.01]];
+    let turned = |poles| {
+        let spline = Member2d::Spline(poles, &CLAMPED);
+        revolution_of(&[spline], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3])
+    };
+    for (poles, sign) in [(&RIGHT, -1.0), (&LEFT, 1.0)] {
+        assert!((sweep(revolve_of(&turned(poles))) - sign * FRAC_PI_2).abs() <= EPS_VALUE);
+    }
+    assert!(codes(&turned(&BOTH)).contains(&"feature.extent-unread".to_owned()));
 }
 
 #[test]

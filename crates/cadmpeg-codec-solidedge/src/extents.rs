@@ -27,15 +27,16 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::features::feature_id;
 use crate::features::part_functions;
@@ -90,8 +91,8 @@ const EPS_LIMIT_PARALLEL: f64 = 1e-9;
 const EPS_LIMIT_DISTANCE: f64 = 1e-6;
 /// A stored axis direction has unit length within this distance.
 const EPS_AXIS_UNIT: f64 = 1e-6;
-/// A profile point lies on the axis when its sense value is within this
-/// bound, in square millimetres.
+/// A profile point lies on the axis when its distance from it is within this
+/// bound, in millimetres.
 const EPS_ON_AXIS: f64 = 1e-9;
 /// A sweep angle exceeds a full turn by no more than this, in radians.
 const EPS_FULL_TURN: f64 = 1e-9;
@@ -125,51 +126,33 @@ fn shape(function: &str) -> Option<Shape> {
     })
 }
 
-/// The frame, the model-space end points of the lines, the circular and
-/// elliptical curves, and the spline poles of a sketch, in millimetres.
+/// The frame and the curves of the selected part of a sketch, in millimetres.
 pub(crate) struct Profile {
     frame: FrameValue,
-    points: Vec<Vector3>,
-    arcs: Vec<ModelArc>,
-    /// The poles of the splines. A spline lies in the convex hull of its poles.
-    poles: Vec<Vector3>,
+    curves: Vec<PlanarCurve>,
 }
 
 impl Profile {
-    /// Sample points of the profile curves: the line ends, the arc ends and
-    /// the four quadrant points of each circle.
+    /// Sample points of the profile curves: the ends of each open curve and the
+    /// four quadrant points of each circle and ellipse.
     pub(crate) fn samples(&self) -> Vec<Vector3> {
-        let mut samples = self.points.clone();
-        for arc in &self.arcs {
-            let at = |t: f64| {
-                let (cos, sin) = (t.cos(), t.sin());
-                Vector3::new(
-                    arc.centre.x + arc.u.x * cos + arc.v.x * sin,
-                    arc.centre.y + arc.u.y * cos + arc.v.y * sin,
-                    arc.centre.z + arc.u.z * cos + arc.v.z * sin,
-                )
-            };
-            if arc.sweep >= std::f64::consts::TAU {
-                for quarter in 0..4 {
-                    samples.push(at(f64::from(quarter) * std::f64::consts::FRAC_PI_2));
-                }
-            } else {
-                samples.push(at(arc.start));
-                samples.push(at(arc.start + arc.sweep));
+        let mut samples = Vec::new();
+        for curve in &self.curves {
+            match curve.ends() {
+                Some(ends) => samples.extend(ends.map(|end| self.place(end))),
+                None => samples.extend((0..4).filter_map(|quarter| {
+                    curve
+                        .conic_point(f64::from(quarter) * std::f64::consts::FRAC_PI_2)
+                        .map(|point| self.place(point))
+                })),
             }
         }
         samples
     }
-}
 
-/// A circle, ellipse or arc in model space: the points `centre + u cos t + v sin t`
-/// for `t` from `start` through `sweep` radians.
-struct ModelArc {
-    centre: Vector3,
-    u: Vector3,
-    v: Vector3,
-    start: f64,
-    sweep: f64,
+    fn place(&self, point: FinitePoint2) -> Vector3 {
+        model_point(&self.frame, point.u, point.v)
+    }
 }
 
 pub(crate) fn is(value: f64, code: f64) -> bool {
@@ -652,24 +635,19 @@ fn between_planes(
         let constant = second.0 - first.0;
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
-        let mut include = |value: f64| {
-            low = low.min(value);
-            high = high.max(value);
+        let mut include = |[least, greatest]: [f64; 2]| {
+            low = low.min(least);
+            high = high.max(greatest);
         };
         if gradient.norm() <= EPS_LIMIT_PARALLEL {
-            include(constant);
+            include([constant; 2]);
         }
         for profile in run.geometry {
-            for point in profile.points.iter().chain(&profile.poles) {
-                include(constant + gradient.dot(*point));
-            }
-            for arc in &profile.arcs {
-                arc_extrema(
-                    arc,
-                    constant + gradient.dot(arc.centre),
-                    |v| gradient.dot(v),
-                    &mut include,
-                );
+            let origin = model_point(&profile.frame, 0.0, 0.0);
+            let gap =
+                LinearForm::on_plane(&profile.frame, constant + gradient.dot(origin), gradient);
+            for range in profile.curves.iter().filter_map(|curve| gap.range(curve)) {
+                include(range);
             }
         }
         let order = plane_order(low, high).ok_or("the limiting planes coincide in the profile")?;
@@ -710,13 +688,7 @@ fn between_planes(
     if swap {
         std::mem::swap(&mut start, &mut stop);
     }
-    Ok((
-        Span::Between {
-            start: Box::new(start),
-            end: Box::new(stop),
-        },
-        note,
-    ))
+    Ok((Span::between(start, stop), note))
 }
 
 /// The profiles of a protrusion or cutout: the geometry of the profiles that
@@ -852,7 +824,7 @@ fn extrude(
                 format!("the limiting planes of extent kind 15 do not read: {reason}")
             })?;
         return Ok(ReadExtrude {
-            operation: extrusion(selection, span, false, cut),
+            operation: extrusion(selection, span, false, output(cut)),
             profile_side_unread,
             limit_note,
             draft_note,
@@ -866,37 +838,18 @@ fn extrude(
         return Err(format!("the side value {side} is not 1, 2 or 3"));
     }
     let span = if is(kind, KIND_FINITE) {
-        let depth = measure_slot(cluster, types, object, end, DEPTH_AFTER_NAME, "depth")?;
-        if depth <= 0.0 {
-            return Err(format!("the depth {depth} is not positive"));
-        }
-        let amount = length(depth)?;
-        if both {
-            // The stored depth is the total extent of both sides.
-            Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            }
-        } else {
-            Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(amount)),
-            }
-        }
+        finite_span(cluster, types, object, end, DEPTH_AFTER_NAME, both)?
     } else if is(kind, KIND_KEY_POINT) {
-        let limit = Box::new(key_point_limit(cluster, types, object, end)?);
+        let limit = key_point_limit(cluster, types, object, end)?;
         if both {
+            // One stored point, and its mirror image on the other side.
             Span::Symmetric {
                 amount: None,
                 measure: None,
-                limit: Some(limit),
+                limit: Some(Box::new(limit)),
             }
         } else {
-            Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: limit,
-            }
+            Span::one_side(limit)
         }
     } else if through {
         let limit = || {
@@ -906,26 +859,46 @@ fn extrude(
                 Limit::Next
             }
         };
-        Span::Between {
-            start: Box::new(if both { limit() } else { Limit::AtOrigin }),
-            end: Box::new(limit()),
-        }
+        Span::between(if both { limit() } else { Limit::AtOrigin }, limit())
     } else {
         return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
     Ok(ReadExtrude {
-        operation: extrusion(selection, span, against, cut),
+        operation: extrusion(selection, span, against, output(cut)),
         profile_side_unread,
         limit_note: None,
         draft_note,
     })
 }
 
-fn extrusion(
+/// The span of the finite extent whose depth the slot `after` names (§6.2).
+pub(crate) fn finite_span(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+    both: bool,
+) -> Result<Span<Length>, String> {
+    let depth = measure_slot(cluster, types, object, end, after, "depth")?;
+    if depth <= 0.0 {
+        return Err(format!("the depth {depth} is not positive"));
+    }
+    let amount = length(depth)?;
+    Ok(if both {
+        // The stored depth is the total extent of both sides.
+        Span::symmetric(amount, SymmetricMeasure::Total)
+    } else {
+        Span::one_side(Limit::Amount(amount))
+    })
+}
+
+/// The extrusion of `profile` along its normal or `against` it.
+pub(crate) fn extrusion(
     profile: OrderedSelection,
     span: Span<Length>,
     against: bool,
-    cut: bool,
+    output: SolidOutput,
 ) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
         profile,
@@ -939,7 +912,7 @@ fn extrusion(
         fit: None,
         outside: None,
         sheet_cut: None,
-        output: output(cut),
+        output,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
@@ -1005,67 +978,26 @@ pub(crate) fn axis_length_at(
     View::f64_le_at(found.bytes, ref_axis::LENGTH).filter(|&value| value.is_finite() && value > 0.0)
 }
 
-/// Visit the values at the ends and any interior extrema of
-/// `base + side(arc.u) * cos(t) + side(arc.v) * sin(t)` over `arc`.
-fn arc_extrema(
-    arc: &ModelArc,
-    base: f64,
-    side: impl Fn(Vector3) -> f64,
-    mut include: impl FnMut(f64),
-) {
-    let (k1, k2) = (side(arc.u), side(arc.v));
-    let at = |t: f64| base + k1 * t.cos() + k2 * t.sin();
-    include(at(arc.start));
-    include(at(arc.start + arc.sweep));
-    let peak = k2.atan2(k1);
-    for extreme in [peak, peak + std::f64::consts::PI] {
-        if (extreme - arc.start).rem_euclid(std::f64::consts::TAU) <= arc.sweep {
-            include(at(extreme));
-        }
-    }
-}
-
 /// The sign of the rotation about `axis` that moves the profile towards its
-/// normal `A`. A profile point `p` off the axis moves in direction
-/// `D x (p - c)` under a positive rotation about `D` through `c`, so the
-/// sign is that of `A . (D x (p - c))`. Along an arc that value is
-/// `k0 + k1 cos t + k2 sin t`, so its ends and the two extremes inside its
-/// span bound it. `Err` where the profile has no point off the axis or points
-/// on both sides of it for a partial turn.
+/// normal. `Err` where the profile has no point off the axis or points on
+/// both sides of it for a partial turn.
 fn towards_normal(axis: &AxisValue, profile: &Profile, full_turn: bool) -> Result<f64, String> {
-    let normal = Vector3::from(profile.frame.z_axis);
-    let direction = Vector3::from(axis.direction);
-    let centre = axis.origin.get();
-    let (mut positive, mut negative) = (false, false);
-    let mut classify = |sense: f64| {
-        if sense > EPS_ON_AXIS {
-            positive = true;
-        } else if sense < -EPS_ON_AXIS {
-            negative = true;
-        }
-    };
-    let side = |vector: Vector3| normal.dot(direction.cross(vector));
-    for point in &profile.points {
-        classify(side(Vector3::new(
-            point.x - centre.x,
-            point.y - centre.y,
-            point.z - centre.z,
-        )));
-    }
-    for arc in &profile.arcs {
-        let k0 = side(Vector3::new(
-            arc.centre.x - centre.x,
-            arc.centre.y - centre.y,
-            arc.centre.z - centre.z,
-        ));
-        arc_extrema(arc, k0, side, &mut classify);
-    }
-    match (positive, negative) {
-        (true, false) => Ok(1.0),
-        (false, true) => Ok(-1.0),
-        (true, true) if full_turn => Ok(1.0),
-        (true, true) => Err("the profile lies on both sides of the axis".to_owned()),
-        (false, false) => Err("the profile has no point off the axis".to_owned()),
+    let sense = LinearForm::toward_normal(
+        &profile.frame,
+        axis.origin.get(),
+        Vector3::from(axis.direction),
+    );
+    let side = profile
+        .curves
+        .iter()
+        .filter_map(|curve| sense.side(curve, EPS_ON_AXIS))
+        .fold(Side::On, Side::and);
+    match side {
+        Side::Positive => Ok(1.0),
+        Side::Negative => Ok(-1.0),
+        Side::Both if full_turn => Ok(1.0),
+        Side::Both => Err("the profile lies on both sides of the axis".to_owned()),
+        Side::On => Err("the profile has no point off the axis".to_owned()),
     }
 }
 
@@ -1095,16 +1027,10 @@ fn revolve(
     }
     let (span, sense_assumed) = if is(side, SIDE_BOTH) {
         // The stored angle is the total sweep of both sides.
-        (
-            Span::Symmetric {
-                amount: Some(Dimension::Literal(
-                    Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
-                )),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            },
-            false,
-        )
+        let total = Dimension::Literal(
+            Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
+        );
+        (Span::symmetric(total, SymmetricMeasure::Total), false)
     } else {
         let full_turn = is(angle, std::f64::consts::TAU);
         let (towards, assumed) = match towards_normal(&axis, profile, false) {
@@ -1119,16 +1045,10 @@ fn revolve(
         } else {
             return Err(format!("the side value {side} is not 1, 2 or 3"));
         };
-        (
-            Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(Dimension::Literal(
-                    Angle::new(sign * angle)
-                        .ok_or_else(|| "the sweep angle is not finite".to_owned())?,
-                ))),
-            },
-            assumed,
-        )
+        let turn = Dimension::Literal(
+            Angle::new(sign * angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
+        );
+        (Span::one_side(Limit::Amount(turn)), assumed)
     };
     if sense_assumed {
         losses.push(SolidEdgeLossCode::FeatureRevolveSenseAssumed.note(format!(
@@ -1160,14 +1080,8 @@ fn revolve(
 
 /// The model-space point of profile coordinates (`u`, `v`), in millimetres.
 pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
-    let origin = frame.origin.get();
-    let x = Vector3::from(frame.x_axis);
-    let y = Vector3::from(frame.y_axis);
-    Vector3::new(
-        origin.x + u * x.x + v * y.x,
-        origin.y + u * x.y + v * y.y,
-        origin.z + u * x.z + v * y.z,
-    )
+    let point = frame.model_point(Point2 { u, v });
+    Vector3::new(point.x, point.y, point.z)
 }
 
 fn entity_pick_filter_in<'a>(
@@ -1229,7 +1143,15 @@ fn profile_from_iter<'a>(
     let entities = rows.filter(|entity| {
         entity.sketch == sketch.id && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
     });
-    Some(profile_geometry_of(frame, entities))
+    let curves = entities
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Point(_)) | EntityDefinition::Defined { .. } => {
+                None
+            }
+            EntityDefinition::Free(curve) => Some(curve.clone()),
+        })
+        .collect();
+    Some(Profile { frame, curves })
 }
 
 pub(crate) fn profile_of_selection(
@@ -1256,108 +1178,19 @@ fn profile_of_selection_indexed(
     profile_from_iter(sketch, selection, rows)
 }
 
-fn profile_geometry_of<'a>(
-    frame: FrameValue,
-    entities: impl Iterator<
-        Item = &'a cadmpeg_ir::design::ops::sketch::SketchEntity<
-            cadmpeg_ir::design::ops::sketch::Planar,
-        >,
-    >,
-) -> Profile {
-    let mut points = Vec::new();
-    let mut arcs = Vec::new();
-    let mut poles = Vec::new();
-    let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
-    let scaled = |axis: Vector3, r: f64| Vector3::new(axis.x * r, axis.y * r, axis.z * r);
-    for entity in entities {
-        let EntityDefinition::Free(curve) = &entity.definition else {
-            continue;
-        };
-        let mut at = |u: f64, v: f64| points.push(model_point(&frame, u, v));
-        match curve {
-            PlanarCurve::Line { start, end } => {
-                at(start.get().u, start.get().v);
-                at(end.get().u, end.get().v);
-            }
-            PlanarCurve::Circle { center, radius } => {
-                let (c, r) = (center.get(), radius.get());
-                arcs.push(ModelArc {
-                    centre: model_point(&frame, c.u, c.v),
-                    u: scaled(x, r),
-                    v: scaled(y, r),
-                    start: 0.0,
-                    sweep: std::f64::consts::TAU,
-                });
-            }
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let (c, r) = (center.get(), radius.get());
-                arcs.push(ModelArc {
-                    centre: model_point(&frame, c.u, c.v),
-                    u: scaled(x, r),
-                    v: scaled(y, r),
-                    start: start.get(),
-                    sweep: (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
-                });
-            }
-            PlanarCurve::Ellipse {
-                center,
-                major,
-                radii: [first, second],
-                range,
-            } => {
-                let (c, [du, dv]) = (center.get(), major.get());
-                let (first, second) = (first.get(), second.get());
-                let [start, sweep] = range.map_or([0.0, std::f64::consts::TAU], |[start, end]| {
-                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
-                    [start.get(), sweep]
-                });
-                let combined = |across: f64, up: f64| {
-                    Vector3::new(
-                        x.x * across + y.x * up,
-                        x.y * across + y.y * up,
-                        x.z * across + y.z * up,
-                    )
-                };
-                arcs.push(ModelArc {
-                    centre: model_point(&frame, c.u, c.v),
-                    u: combined(first * du, first * dv),
-                    v: combined(-second * dv, second * du),
-                    start,
-                    sweep,
-                });
-            }
-            PlanarCurve::Nurbs(spline) => poles.extend(
-                spline
-                    .control_points()
-                    .iter()
-                    .map(|pole| model_point(&frame, pole.get().u, pole.get().v)),
-            ),
-            _ => {}
-        }
-    }
-    Profile {
-        frame,
-        points,
-        arcs,
-        poles,
-    }
-}
-
-/// The object of the first listed feature that can make or change a body:
-/// a function or a pattern group. Sketches, planes and folders precede it.
-fn first_feature(listed: &[Listed]) -> Option<u32> {
+/// The objects of the listed features whose input state holds no body: the
+/// functions and pattern groups up to the first that is not suppressed.
+/// Sketches, planes and folders make no body.
+fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
+    let mut empty = true;
     listed
         .iter()
-        .find(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .filter(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .take_while(move |entry| std::mem::replace(&mut empty, entry.suppressed == Some(true)))
         .map(|entry| entry.object)
 }
 
-/// A protrusion that no feature precedes creates the part's first body.
+/// A protrusion whose input state holds no body creates the part's body.
 fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
@@ -1373,14 +1206,13 @@ fn create_body(operation: &mut FeatureOperation) {
     }
 }
 
-/// Let the first listed feature create the part's body where it is a
-/// protrusion of any kind (§6.1).
+/// Let the first active feature, and each suppressed one before it, create the
+/// part's body where it is a protrusion of any kind (§6.1).
 pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr) {
-    let Some(id) = first_feature(listed).map(feature_id) else {
-        return;
-    };
-    if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-        create_body(&mut feature.definition.operation);
+    for id in first_features(listed).map(feature_id) {
+        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            create_body(&mut feature.definition.operation);
+        }
     }
 }
 

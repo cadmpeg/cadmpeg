@@ -5,6 +5,8 @@
 //! and a typed Design graph joins the container, mesh body, owning feature,
 //! optional texture resources, and Scene state ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+mod frames;
+
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
@@ -42,7 +44,7 @@ use crate::layout::paramesh_scene_node_placed as placed_scene_node;
 use crate::layout::paramesh_scene_state as scene_state;
 use crate::layout::paramesh_texture_filename_prefix as texture_filename;
 use crate::layout::paramesh_texture_table_prefix as texture_table;
-use crate::paramesh::{decode_mesh_container, MeshContainer};
+use crate::paramesh::{decode_mesh_container, MeshAttribute, MeshAttributeDomain, MeshContainer};
 use crate::records::mesh::{
     DesignGuidText, DesignMeshBody, DesignMeshBodyWords, DesignMeshCollection,
     DesignMeshCollectionOwner, DesignMeshEntryName, DesignMeshFeature, DesignMeshFixedRecord,
@@ -56,9 +58,13 @@ use crate::records::mesh::{
 };
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
-use std::collections::{HashMap, HashSet};
+use cadmpeg_ir::tessellation::{
+    ChannelAddressing, Tessellation, TessellationChannel, TessellationId, TessellationMesh,
+    TessellationTriangleGroup,
+};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const PARAMESH_MODULE: &str = "ParaMesh";
 const COMMON_DATA_MODULE: &str = "CommonData";
@@ -150,22 +156,12 @@ const SCENE_FOOTER_BYTES: usize = scene_state::LEN - scene_state::FOOTER_MARKER;
 
 /// One mesh body's geometry, in model millimetres.
 pub(crate) struct MeshBody {
-    /// Deterministic native identifier, keyed by the mesh-body record.
-    pub(crate) id: String,
-    /// Vertex positions in model millimetres.
-    pub(crate) vertices: Vec<FinitePoint3>,
-    /// Triangle corner indices into `vertices`.
-    pub(crate) triangles: Vec<[u32; 3]>,
-    /// Source-classified feature edges as ascending vertex-index pairs.
-    pub(crate) feature_edges: Vec<[u32; 2]>,
-    /// One transformed unit normal per flattened triangle corner.
-    pub(crate) corner_normals: Option<Vec<UnitVector3>>,
-    /// Source face groups as an ordered partition of triangle ordinals.
-    pub(crate) triangle_groups: Vec<crate::paramesh::MeshTriangleGroup>,
+    /// The placed mesh, with an identifier keyed by the mesh-body record.
+    pub(crate) tessellation: Tessellation,
     /// One texture-table selector per triangle, when authored.
     pub(crate) texture_ids: Option<Vec<u32>>,
-    /// The attribute channels the container's registry declares.
-    pub(crate) attributes: Vec<crate::paramesh::MeshAttribute>,
+    /// The number of attributes in each domain that give no channel.
+    pub(crate) unresolved_attributes: BTreeMap<MeshAttributeDomain, usize>,
 }
 
 impl MeshAffineTransform {
@@ -173,39 +169,13 @@ impl MeshAffineTransform {
         Self::new(View::f64s_le_at(bytes, at)?).ok()
     }
 
-    fn transform_point(self, point: FinitePoint3) -> Result<FinitePoint3, CodecError> {
-        let point = point.get();
-        let (x, y, z) = (point.x, point.y, point.z);
-        let cells = self.cells();
-        let point = cadmpeg_ir::math::Point3::new(
-            (cells[0] * x + cells[1] * y + cells[2] * z + cells[3])
-                * cadmpeg_asm::nurbs::reader::LEN_TO_MM,
-            (cells[4] * x + cells[5] * y + cells[6] * z + cells[7])
-                * cadmpeg_asm::nurbs::reader::LEN_TO_MM,
-            (cells[8] * x + cells[9] * y + cells[10] * z + cells[11])
-                * cadmpeg_asm::nurbs::reader::LEN_TO_MM,
-        );
-        FinitePoint3::new(point).ok_or_else(|| {
-            CodecError::Malformed("F3D mesh placement produces a non-finite vertex".into())
-        })
-    }
-
-    /// Transform an oriented surface normal with the cofactor of the linear
-    /// map. The determinant sign keeps the normal aligned with the unchanged
-    /// triangle tuple under a reflection.
-    fn transform_normal(self, normal: UnitVector3) -> Result<UnitVector3, CodecError> {
-        let transform = self.transform();
-        transform
-            .apply_normal(*normal.as_raw())
-            .zip(transform.orientation())
-            .map(|(normal, orientation)| {
-                if orientation.is_sign_negative() {
-                    normal.reversed()
-                } else {
-                    normal
-                }
-            })
-            .ok_or_else(|| CodecError::malformed("F3D mesh placement produces a degenerate normal"))
+    /// The map from container coordinates to model millimetres.
+    fn placement(self) -> Option<Transform> {
+        Transform::affine(
+            self.transform().affine_rows().map(|row| {
+                row.map(|centimetres| centimetres * cadmpeg_asm::nurbs::reader::LEN_TO_MM)
+            }),
+        )
     }
 }
 
@@ -219,7 +189,7 @@ fn mesh_body_transform(payload: &[u8], layout: MeshBodyLayout) -> Option<MeshAff
 /// Result of decoding and joining one `.paramesh` entry.
 pub(crate) enum MeshContainerOutcome {
     /// Geometry and its Design body record were decoded and joined.
-    Joined(MeshBody),
+    Joined(Box<MeshBody>),
     /// The container decoded, but no complete Design join named it.
     Unjoined {
         /// Native archive entry name.
@@ -285,6 +255,8 @@ struct MeshGuidRecord {
 struct MeshBodyRecord {
     placement: DesignMeshPlacement,
     words: DesignMeshBodyWords,
+    /// The place in its collection that a completely read frame states.
+    received: Option<frames::ReceivedBody>,
     guid_record_index: u32,
     scope_record_index: Option<u32>,
     wrapper_record_index: u32,
@@ -383,33 +355,146 @@ impl MeshBody {
             texture_ids,
             attributes,
         } = container;
-        let id = mesh_body_id(entry_name, body_byte_offset);
-        let mut placed_vertices = Vec::new();
-        for point in vertices {
-            placed_vertices.push(transform.transform_point(point)?);
-        }
-        let placed_normals = if let Some(normals) = corner_normals {
-            let mut placed = Vec::new();
-            for normal in normals {
-                placed.push(transform.transform_normal(normal)?);
-            }
-            Some(placed)
-        } else {
-            None
-        };
+        let placement = transform
+            .placement()
+            .ok_or_else(|| CodecError::malformed("the placement in millimetres is not finite"))?;
+        let mut unresolved_attributes = BTreeMap::new();
+        let channels = mesh_attribute_channels(
+            &attributes,
+            vertices.len(),
+            &triangles,
+            &mut unresolved_attributes,
+        )?;
+        let corner_normals =
+            corner_normals.map(|normals| normals.into_iter().map(FiniteVector3::from).collect());
+        let mesh = TessellationMesh::from_corner_lanes(vertices, triangles, corner_normals)
+            .map_err(CodecError::malformed)?;
+        let triangle_groups = triangle_groups
+            .into_iter()
+            .map(|group| TessellationTriangleGroup::new(Some(group.source_id), group.triangles))
+            .collect();
+        let tessellation = Tessellation::from_parts(
+            TessellationId::mint(mesh_body_id(entry_name, body_byte_offset))
+                .map_err(CodecError::malformed)?,
+            mesh,
+            channels,
+        )
+        .and_then(|mesh| mesh.with_feature_edges(feature_edges))
+        .and_then(|mesh| mesh.with_triangle_groups(triangle_groups))
+        .map_err(CodecError::malformed)?
+        .placed(placement)
+        .map_err(CodecError::malformed)?;
         Ok(Self {
-            id,
-            vertices: placed_vertices,
-            // Placement does not change indexing. Triangle tuples, feature
-            // edges, and corner selectors remain in serialized order.
-            triangles,
-            feature_edges,
-            corner_normals: placed_normals,
-            triangle_groups,
+            tessellation,
             texture_ids,
-            attributes,
+            unresolved_attributes,
         })
     }
+}
+
+/// The channel's codec-qualified kind: the registry role and element code.
+///
+/// The element code is the layout of the bytes, not a flag word, so it is
+/// part of the kind.
+fn mesh_attribute_kind(attribute: &MeshAttribute) -> Option<cadmpeg_ir::design::names::CodecName> {
+    cadmpeg_ir::design::names::CodecName::new(
+        &cadmpeg_ir::codec_id!("f3d"),
+        &format!(
+            "role-{}-element-{}",
+            attribute.role,
+            attribute.element_code()
+        ),
+    )
+}
+
+/// Project channels with a settled element layout and count unresolved channels
+/// by domain.
+///
+/// An indexed channel stores one default value per vertex followed by values
+/// selected at the explicit corner positions in its index stream. The IR keeps
+/// the value table and expands those selections into one selector per triangle
+/// corner.
+fn mesh_attribute_channels(
+    attributes: &[MeshAttribute],
+    vertices: usize,
+    triangles: &[[u32; 3]],
+    unresolved: &mut BTreeMap<MeshAttributeDomain, usize>,
+) -> Result<Vec<TessellationChannel>, CodecError> {
+    let mut channels = Vec::new();
+    for attribute in attributes {
+        let Some(kind) = mesh_attribute_kind(attribute) else {
+            *unresolved.entry(attribute.addressing.domain()).or_default() += 1;
+            continue;
+        };
+        match (
+            attribute.addressing.domain(),
+            attribute.item_size(),
+            attribute.count(),
+        ) {
+            (MeshAttributeDomain::Vertex, Some(item_size), Some(_)) => {
+                match TessellationChannel::new(
+                    ChannelAddressing::Vertex {},
+                    item_size,
+                    kind.clone(),
+                    None,
+                    attribute.values().to_vec(),
+                ) {
+                    Ok(channel) => {
+                        channels.push(channel);
+                    }
+                    Err(_) => *unresolved.entry(MeshAttributeDomain::Vertex).or_default() += 1,
+                }
+            }
+            (MeshAttributeDomain::Corner, Some(item_size), Some(_)) => {
+                let Some(selectors) = attribute.corner_selectors(vertices, triangles) else {
+                    *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1;
+                    continue;
+                };
+                match TessellationChannel::new(
+                    ChannelAddressing::Corner { indices: selectors },
+                    item_size,
+                    kind.clone(),
+                    None,
+                    attribute.values().to_vec(),
+                ) {
+                    Ok(channel) => {
+                        channels.push(channel);
+                    }
+                    Err(_) => *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1,
+                }
+            }
+            (MeshAttributeDomain::Triangle, Some(item_size), Some(count))
+                if usize::try_from(count) == Ok(triangles.len()) && item_size == 4 =>
+            {
+                if u32::try_from(triangles.len()).is_err() {
+                    *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1;
+                    continue;
+                }
+
+                let mut indices = Vec::new();
+
+                for index in 0..triangles.len() {
+                    indices.push(u32::try_from(index).map_err(|_| {
+                        CodecError::Malformed("F3D mesh triangle selector exceeds u32".into())
+                    })?);
+                }
+                match TessellationChannel::new(
+                    ChannelAddressing::Triangle { indices },
+                    item_size,
+                    kind.clone(),
+                    None,
+                    attribute.values().to_vec(),
+                ) {
+                    Ok(channel) => {
+                        channels.push(channel);
+                    }
+                    Err(_) => *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1,
+                }
+            }
+            (domain, _, _) => *unresolved.entry(domain).or_default() += 1,
+        }
+    }
+    Ok(channels)
 }
 
 fn validate_mesh_registration(
@@ -737,6 +822,7 @@ fn parse_mesh_body_record(
         Some(Ok(MeshBodyRecord {
             placement,
             words,
+            received: received_body(record, frame),
             guid_record_index,
             scope_record_index: Some(scope_record_index),
             wrapper_record_index,
@@ -769,6 +855,51 @@ fn parse_mesh_body_owner(
         (MESH_BODY_OWNER_TYPE_VERSION, MESH_BODY_OWNER_BASE_TYPE_GUID)
     };
     parse_typed_identity(bytes, frame, version, base, "Body", "mesh-body-owner")
+}
+
+fn received_body(record: &[u8], frame: TypedPrimaryFrame<'_>) -> Option<frames::ReceivedBody> {
+    (frame.design_type.version == MESH_BODY_TYPE_VERSION)
+        .then(|| frames::received_body(record))
+        .flatten()
+}
+
+/// States the received ordinal of each of `bodies` whose frame agrees with
+/// `collection`: the collection received at least that many bodies, no other
+/// of its bodies has the ordinal, and it lists exactly the bodies that say so.
+fn settle_received_bodies(
+    collection: &MeshCollectionRecord,
+    bodies: &mut HashMap<u32, MeshBodyRecord>,
+) {
+    if collection.collection.flagged_data.is_some() {
+        return;
+    }
+    let listed_count = u32::try_from(collection.body_records.len()).ok();
+    let Some(received) = collection.collection.received_count().or(listed_count) else {
+        return;
+    };
+    let collection_index = collection.collection.record().record_index();
+    let mut places = HashMap::<_, Vec<_>>::new();
+    for (index, body) in &*bodies {
+        if let Some(place) = body
+            .received
+            .filter(|_| body.collection_record_index == collection_index)
+        {
+            places
+                .entry(place.ordinal)
+                .or_default()
+                .push((*index, place.listed));
+        }
+    }
+    for (ordinal, places) in places {
+        let [(index, listed)] = places.as_slice() else {
+            continue;
+        };
+        if ordinal.get() <= received && *listed == collection.body_records.contains(index) {
+            if let Some(body) = bodies.get_mut(index) {
+                body.words = DesignMeshBodyWords::Received { ordinal };
+            }
+        }
+    }
 }
 
 fn mesh_body_words(record: &[u8], flagged: bool) -> Option<DesignMeshBodyWords> {
@@ -903,6 +1034,7 @@ fn parse_variable_mesh_body_at(
         Some(Ok(MeshBodyRecord {
             placement,
             words,
+            received: received_body(record, frame),
             scope_record_index: ids[0],
             wrapper_record_index: ids[1]?,
             owner_record_index: ids[2]?,
@@ -2613,6 +2745,7 @@ where
                 ));
             }
 
+            settle_received_bodies(&collection, &mut bodies);
             let mut feature_bodies = Vec::new();
             let mut unjoined_bodies = Vec::new();
             let mut body_failures = Vec::new();
@@ -2845,7 +2978,10 @@ pub(crate) fn mesh_owner_frame_losses(
     features: &[DesignMeshFeature],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
     features.iter().filter_map(|feature| {
-        feature.collection_owner.native_frame()?;
+        let frame = feature.collection_owner.native_frame()?;
+        if frames::is_component_aggregate(frame.as_ref()) {
+            return None;
+        }
         Some(
             crate::loss::F3dLossCode::MeshOwnerBytesUninterpreted.note(format!(
                 "mesh collection owner {} retains its frame with uninterpreted bytes",
@@ -2863,6 +2999,9 @@ pub(crate) fn mesh_body_frame_losses(
         .flat_map(DesignMeshFeature::all_bodies)
         .filter_map(|body| {
             body.placement.native_frame()?;
+            if matches!(body.words, DesignMeshBodyWords::Received { .. }) {
+                return None;
+            }
             Some(
                 crate::loss::F3dLossCode::MeshBodyBytesUninterpreted.note(format!(
                     "mesh-body record {} retains its frame with uninterpreted bytes",
@@ -2939,9 +3078,11 @@ pub(crate) fn mesh_face_group_losses(
     features: &[DesignMeshFeature],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
     features.iter().flat_map(DesignMeshFeature::all_bodies).filter_map(|body| {
-        body.face_group_metadata.as_ref().map(|groups| {
+        let groups = body.face_group_metadata.as_ref()?;
+        let unused = groups.entries.iter().filter(|entry| entry.unused).count();
+        (groups.declared_count != 1 || unused != 0).then(|| {
             crate::loss::F3dLossCode::MeshFaceGroupsAssumed.note(format!(
-                "mesh body {} uses its face-group entries and triangle selectors; the native record retains declared count {} and all {} entries",
+                "mesh body {} stores {} in registry field 9 and {unused} face group(s) that no triangle selects; its {} face-group entries and triangle selectors give the partition, and the native record retains all of them",
                 body.placement.record().record_index(), groups.declared_count, groups.entries.len()
             ))
         })
@@ -2954,6 +3095,7 @@ pub(crate) fn mesh_word_losses(
     let bodies = features
         .iter()
         .flat_map(DesignMeshFeature::all_bodies)
+        .filter(|body| !matches!(body.words, DesignMeshBodyWords::Received { .. }))
         .map(|body| {
             crate::loss::F3dLossCode::MeshBodyWordsNative.note(format!(
                 "mesh body {} retains its uninterpreted prefix words in the native record",
@@ -3113,8 +3255,8 @@ pub(crate) fn decode_mesh_bodies(
             design_records[design_ordinal][feature_ordinal]
                 .body_at_mut(body_ordinal)
                 .ok_or_else(|| CodecError::malformed("F3D joined mesh body index is invalid"))?
-                .tessellation_id = Some(projected.id.clone());
-            outcomes.push(MeshContainerOutcome::Joined(projected));
+                .tessellation_id = Some(projected.tessellation.id.as_str().to_owned());
+            outcomes.push(MeshContainerOutcome::Joined(Box::new(projected)));
         }
     }
     for body in design_records
@@ -3157,7 +3299,9 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     mod body_forms;
+    mod channels;
     mod collection;
+    mod frames;
     mod losses;
     mod owner;
     mod placement;
@@ -3252,38 +3396,6 @@ mod tests {
         crate::test_support::with_decode_context(|ctx| {
             super::parse_mesh_collection_owner_record(ctx, bytes, frame)
         })
-    }
-
-    #[test]
-    fn anisotropic_mesh_normal_preserves_orientation_without_cofactor_overflow() {
-        for sign in [-1.0, 1.0] {
-            let transform = crate::records::mesh::MeshAffineTransform::new([
-                sign * 1e200,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1e200,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1e-200,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-            ])
-            .unwrap();
-            assert_eq!(
-                *transform
-                    .transform_normal(UnitVector3::Z_AXIS)
-                    .unwrap()
-                    .as_raw(),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, sign)
-            );
-        }
     }
 
     fn matrix(cells: [f64; 16]) -> Vec<u8> {
@@ -4383,8 +4495,8 @@ mod tests {
         assert_eq!(body.placement.record().record_index(), 104);
         assert_eq!(body.placement.record().byte_offset(), u64_from_index(start));
         assert_eq!(
-            body.placement.transform().cells(),
-            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+            body.placement.transform(),
+            crate::records::mesh::MeshAffineTransform::identity()
         );
         assert_eq!(body.guid.opaque_run(), Some(&MESH_GUID_BYTES_21_TO_31));
         let start = u64_from_index(start);
@@ -4891,13 +5003,8 @@ mod tests {
 
         let parsed = parse_scene_node_record(&bytes, frame).expect("placed Scene node");
         assert_eq!(
-            parsed
-                .node
-                .transform()
-                .expect("placed transform")
-                .value
-                .cells(),
-            transform
+            parsed.node.transform().expect("placed transform").value,
+            crate::records::mesh::MeshAffineTransform::new(transform).expect("affine map")
         );
         assert_eq!(
             parsed.node.transform().map(|located| located.offset),
@@ -5070,9 +5177,9 @@ mod tests {
             )
             .unwrap(),
             vertices: vec![FinitePoint3::ZERO],
-            triangles: Vec::new(),
+            triangles: vec![[0; 3]],
             feature_edges: Vec::new(),
-            corner_normals: Some(vec![UnitVector3::Z_AXIS]),
+            corner_normals: Some(vec![UnitVector3::Z_AXIS; 3]),
             triangle_groups: Vec::new(),
             texture_ids: None,
             attributes: Vec::new(),
@@ -5081,11 +5188,11 @@ mod tests {
             let body =
                 MeshBody::from_container("mesh.paramesh", 100, transform, container()).unwrap();
             assert_eq!(
-                body.id,
+                body.tessellation.id.as_str(),
                 crate::ids::native_mesh_body_id("mesh.paramesh", 100)
             );
-            assert_eq!(body.vertices.len(), 1);
-            assert_eq!(body.corner_normals.unwrap().len(), 1);
+            assert_eq!(body.tessellation.vertex_count(), 1);
+            assert_eq!(body.tessellation.per_corner_normals().len(), 3);
         };
     }
 }

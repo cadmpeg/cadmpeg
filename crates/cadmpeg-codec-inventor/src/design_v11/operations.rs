@@ -19,6 +19,7 @@ mod body;
 mod recorded;
 pub(super) mod selections;
 mod swept;
+pub(super) use swept::boolean;
 
 pub(super) use selections::{datum_feature, edge_witness, projected_source};
 
@@ -663,7 +664,7 @@ fn bind_pattern_pitches(
 }
 
 /// Binds the angular run of a circular pattern to the first parameter its tail
-/// names. A whole-turn run states no angle dimension, so it keeps none.
+/// names.
 fn bind_circular_angle(
     operation: &mut FeatureOperation,
     mut slots: impl Iterator<Item = usize>,

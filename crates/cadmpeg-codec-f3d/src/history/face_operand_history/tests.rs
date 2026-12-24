@@ -73,6 +73,7 @@ fn a_direct_scope_operand_is_not_a_profile_member() {
 mod deleted_group;
 mod own_name;
 mod prior_feature;
+mod simple_recipe;
 
 /// The first lane names the faces 100 and 104 of two bodies, and the other
 /// lanes name the feature 7 that made all faces of both.
@@ -98,7 +99,7 @@ fn faces_with_a_discriminator_do_not_dispute_a_feature_side_profile() {
                 token: "side".into(),
                 token_integer: 0,
                 discriminator: if face < 104 { 0 } else { discriminator },
-                design_references: vec![7],
+                design_references: vec![7].into(),
                 ordinal: 0,
             })
             .collect::<Vec<_>>()

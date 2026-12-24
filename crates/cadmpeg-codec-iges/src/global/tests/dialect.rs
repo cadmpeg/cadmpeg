@@ -258,7 +258,7 @@ fn the_4_0_global_contract_accepts_twenty_four_fields_and_the_short_date() {
 }
 
 #[test]
-fn the_4_0_string_contract_allows_ascii_control_bytes() {
+fn the_4_0_string_contract_allows_ascii_control_bytes_that_no_attribute_keeps() {
     let mut bytes = point_file_with_version_flag("6");
     let product = bytes
         .windows(9)
@@ -270,13 +270,13 @@ fn the_4_0_string_contract_allows_ascii_control_bytes() {
 
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["sender_product"],
-        "\u{1}roduct"
+        "roduct"
     );
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(dialect_losses(result.report()), 0);
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalMetadataFieldUnusable),
-        0
+        1
     );
 }
 

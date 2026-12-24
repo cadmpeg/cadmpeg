@@ -2,7 +2,6 @@
 //! Semantic `cadmpeg query` views over typed design documents.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroI8;
 use std::path::{Path, PathBuf};
 
 use cadmpeg_core::text::NonBlankString;
@@ -25,7 +24,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::refs::{ConfigurationRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::NestedOverride;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -111,10 +110,7 @@ pub(crate) fn payload(stdout: &str, view: &str) -> Vec<serde_json::Value> {
 }
 
 fn millimeters() -> Unit {
-    Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: NonZeroI8::new(1).unwrap(),
-    }])
+    Unit::from(UnitSymbol::Mm)
 }
 
 fn real(value: f64) -> FiniteReal {
@@ -1194,6 +1190,29 @@ fn ambiguous_widths() -> CadIr {
         ("box-width", "width", "2[mm]", 2.0),
         ("width", "width", "1[mm]", 1.0),
     ])
+}
+
+#[test]
+fn assembly_reports_an_occurrence_after_the_rollback_as_suppressed() {
+    let dir = tempfile::tempdir().unwrap();
+    let arm = id::<OccurrenceId>("occurrence", "arm");
+    for built in [false, true] {
+        let mut document = assembly_document();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut document, &arm, built);
+        let path = save(dir.path(), "rolled-back.cadir.json", document);
+        let stdout = query_ok(&["query", "assembly", path.to_str().unwrap()]);
+        let (header, rows) = table(&stdout);
+        let states: Vec<_> = rows
+            .iter()
+            .map(|row| cell(&header, row, "suppressed"))
+            .collect();
+        let expected = if built {
+            ["unknown", "unknown", "unknown"]
+        } else {
+            ["yes", "yes", "unknown"]
+        };
+        assert_eq!(states, expected);
+    }
 }
 
 #[test]

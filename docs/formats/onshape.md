@@ -812,6 +812,8 @@ joins at most 16. Each literal fragment enters the string dictionary in stream
 order. A dotted result also enters that dictionary, once, after its last
 fragment. Type names share the string dictionary. Admitted type
 names are `Query`, `QueryType`, `EntityType` and `Id`.
+A completed value enters the value dictionary for `R`, except a Boolean
+value. `T` and `F` take no index in that dictionary.
 
 Each completed scalar, array or map enters the value dictionary after its
 children. A reference reuses that stored value and charges its expanded
@@ -954,7 +956,9 @@ and `type`. Its reference fields are `documentId`, `elementId`,
 `documentMicroversion`, and `configuration`. Optional `name` and `suppressed`
 fields state the instance name and suppression state.
 A `Part` instance also stores `partId`. An `Assembly` instance refers to a
-subassembly definition by document, element, microversion, and configuration.
+subassembly definition by document, element, microversion, and configuration. A
+reference to another document that has no microversion names its state by
+`documentVersion`.
 `subAssemblies` holds the corresponding definition records and their direct
 `instances`. `parts` holds part identities and names.
 
@@ -1096,7 +1100,14 @@ as the bundle's own `documentId`. Two instances of the same part place the same
 product definition. An `Assembly` instance resolves against the `subAssemblies`
 record with the same reference. External reference entries supply an omitted
 `documentMicroversion` through their `microversionId` when the document and
-element identify one microversion.
+element identify one microversion. An entry with another `versionId` than the
+reference's `documentVersion` supplies none. A reference to another document
+without a stated or supplied microversion names the state `documentVersion`:
+two instances that state two versions place two product definitions, and each
+external document states its version. A `parts` or `subAssemblies` record
+without both fields is the record of each version. A reference to another
+document that names no state resolves against the one record that differs from
+it in the state alone, and against none where several do.
 
 A part that binds no final body charges `assembly.reference-unresolved`, and
 its definition leaves its members unstated. For a part of the bundle's own
@@ -1209,12 +1220,13 @@ When both parameters are present, `directionOne` selects the first direction.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
 A first or second direction that selects a default plane uses its normal.
 The normals of `Top`, `Front`, and `Right` are +Z, -Y, and +X.
-The direction retains its selection and reversal flag.
+The direction retains its selection. A true opposite-direction flag reverses the
+selected direction; the reader states a `Flip` step and the reversed value.
 A circular pattern stores `axis`, `angle`, and `instanceCount`.
-`equalSpace: true` makes `angle` the total angular extent;
+`equalSpace: true` makes `angle` the total angular extent, a `Span`;
 a full turn distributes the instances around the axis without a repeated
-endpoint. With `equalSpace` false, `angle` is the increment between instances.
-`oppositeDirection` reverses the angular sense.
+endpoint. With `equalSpace` false, `angle` is the increment between instances, a
+`Pitch`. `oppositeDirection` reverses the angular sense, a `Flip` step of the axis.
 A pattern or revolve `axis` query that selects one cylindrical face takes the
 axis of that face's cylinder: the stored surface `origin` and `axis` in the
 rollback state before the feature. A revolve that takes its axis from a face
@@ -1302,16 +1314,18 @@ and vertex overrides have no admitted line-section form.
 
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
-`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope. With
+`NEW`, the operation creates a sheet body and the scope is inactive. With `ADD`,
+the sheet is sewn into the sheets of the scope. This also applies to a surface
+loft. An extrusion with no `surfaceOperationType` creates a sheet body; a
+revolution or a loft without it stays unresolved.
 
 A surface extrusion takes `SKETCH_ENTITY` `EDGE` queries in `surfaceEntities`
 as its profile curves. The curves belong to one sketch and form an open chain or
-a closed curve. With `surfaceOperationType` `NEW`, the operation creates a sheet
-body from the selected sketch entities. With `ADD`, the sheet joins the bodies
-of the stored merge scope. A `BLIND` bound with `symmetric` true takes `depth`
-as the total distance, centered on the sketch plane; with `symmetric` false, the
-sheet starts at the sketch plane. A selected sketch point and a deterministic ID
-without a sketch query stay unresolved.
+a closed curve. A `BLIND` bound with `symmetric` true takes `depth` as the total
+distance, centered on the sketch plane; with `symmetric` false, the sheet starts
+at the sketch plane. A selected sketch point and a deterministic ID without a
+sketch query stay unresolved.
 
 ### Solid feature parameter forms
 
@@ -1420,9 +1434,10 @@ height divided by pitch gives turns. `handedness=CW` turns clockwise when
 viewed from the start along the advance axis; it maps to IR `Hand::Right`.
 `CCW` maps to `Hand::Left`. The right-hand rule fixes the IR turn as the
 helix advances along its placement z axis.
-A following solid sweep can use this helix with its selected profile.
-The design IR stores the two driven quantities in the helical sweep law.
-A standalone `helix` feature is a curve feature with a helix definition.
+A `helix` feature is a curve feature with a helix definition, which holds the
+two driven quantities. A following solid sweep can select the edge of the helix
+as its whole path. The design states it as a sweep whose path is the result of
+the helix feature, with the profile controls of any other sweep path.
 Surface and circle axis types, angle starts, endpoint limits, radius changes,
 and round-up flags retain native forms.
 
@@ -1482,9 +1497,14 @@ native because the flange width fields cannot state those bounds.
 and `IN_PLACE` keeps the fold tangent to the edge's side face. The reading of
 `OUTER` is assumed and charges `sheet-metal.hem-placement-assumed`. The decoder
 refuses a hem with no `hemAlignment` or another value as a native form.
-`oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
-negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
-from `oppositeExtrudeDirection`, as for an extrude.
+`oppositeDirection` controls the fold direction.
+
+A `sheetMetalStart` extrusion takes its travel and its two ends from the same
+rows as an extrude. `oppositeExtrudeDirection` turns the travel against the
+profile normal. `secondDirectionOppositeDirection` is relative to the profile
+normal and not to the travel: when it is false, the second end lies against the
+normal. A CADIR contour flange has no direction and measures its span along the
+profile normal, so the decoder exchanges the two ends of a turned travel.
 
 `sheetMetalCornerBreak` selects corners with `entities`. `allowEdgeOverflow`
 must be false; `keepEdges` is then inactive. `blendType = FILLET` with

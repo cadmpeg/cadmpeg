@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::presentation::carriers::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
@@ -1816,6 +1817,15 @@ impl SourceSequences {
         self.points.get(id).copied()
     }
 
+    /// The Directory sequence that `carrier` was decoded from.
+    pub(super) fn carrier(&self, carrier: CarrierRef<'_>) -> Option<u32> {
+        match carrier {
+            CarrierRef::Curve(id) => self.curve(id),
+            CarrierRef::Surface(id) => self.surface(id),
+            CarrierRef::Point(id) => self.point(id),
+        }
+    }
+
     /// The points recorded from any of `sequences`.
     fn points_at(&self, sequences: &BTreeSet<u32>) -> HashSet<&PointId> {
         if sequences.is_empty() {
@@ -1852,7 +1862,6 @@ pub(super) fn source_object(
     })
 }
 
-const TYPE126_PARALLEL_THRESHOLD: usize = 64;
 const TYPE126_CHUNK: usize = 32;
 
 fn stage_type126_entry(
@@ -2976,26 +2985,11 @@ pub(crate) fn project_geometry(
                 decoded.insert(entry.sequence);
             }
         };
-    if type126_entries.len() < TYPE126_PARALLEL_THRESHOLD {
-        for entry in type126_entries {
-            commit_type126(
-                entry,
-                stage_type126_entry(entry, &entries, &records, global, ctx)?,
-            );
-        }
-    } else {
-        let chunks: Vec<&[&DirectoryEntry]> = type126_entries.chunks(TYPE126_CHUNK).collect();
-        let results = ctx.map_ordered(&chunks, |ctx, chunk| {
-            chunk
-                .iter()
-                .map(|entry| stage_type126_entry(entry, &entries, &records, global, ctx))
-                .collect::<Result<Vec<_>, CodecError>>()
-        });
-        for (chunk, staged) in chunks.iter().zip(results) {
-            for (entry, staged) in chunk.iter().zip(staged?) {
-                commit_type126(entry, staged);
-            }
-        }
+    let staged = ctx.try_map_chunks(&type126_entries, TYPE126_CHUNK, |ctx, entry| {
+        stage_type126_entry(entry, &entries, &records, global, ctx)
+    })?;
+    for (entry, staged) in type126_entries.iter().zip(staged) {
+        commit_type126(entry, staged);
     }
     // The stanza sequence keeps source order in losses, wire edges, and free
     // vertices. Each projection admits its model entities before creation.

@@ -47,6 +47,10 @@ pub(crate) struct RegisteredFaceRecipeFrame {
 #[serde(try_from = "DesignFaceOperandWire")]
 pub(crate) struct DesignFaceOperand {
     frame: crate::records::frame_chain::RecordFrameChain,
+    /// Distance from the primary record to the recipe record: `3` after a tail
+    /// marker at record `N + 2`, `2` with a separate tail marker, and more when
+    /// the recipe records of the adjacent faces stand before it.
+    recipe_index_delta: u32,
     registered_recipe_frame: Option<RegisteredFaceRecipeFrame>,
     /// Globally unique deterministic identifier for this native operand.
     pub(crate) id: String,
@@ -88,6 +92,9 @@ pub(crate) struct DesignFaceOperand {
     /// Faces named by a prefix operand carrying the recipe's own token and
     /// Design reference under a different native selector.
     pub(crate) alternate_selector_candidate_faces: Vec<FaceId>,
+    /// Further faces of bodies outside the current model that the recipe of a
+    /// Work Plane or Work Axis without a bound history names.
+    pub(crate) past_candidate_faces: Vec<FaceId>,
     /// Candidate faces present in the ASM topology immediately preceding the
     /// owning feature.
     pub(crate) preceding_candidate_faces: Vec<FaceId>,
@@ -135,6 +142,7 @@ impl Clone for DesignFaceOperand {
         FACE_OPERAND_CLONE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             frame: self.frame,
+            recipe_index_delta: self.recipe_index_delta,
             registered_recipe_frame: self.registered_recipe_frame,
             id: self.id.clone(),
             scope_record_index: self.scope_record_index,
@@ -155,6 +163,7 @@ impl Clone for DesignFaceOperand {
             candidate_faces: self.candidate_faces.clone(),
             unreferenced_candidate_faces: self.unreferenced_candidate_faces.clone(),
             alternate_selector_candidate_faces: self.alternate_selector_candidate_faces.clone(),
+            past_candidate_faces: self.past_candidate_faces.clone(),
             preceding_candidate_faces: self.preceding_candidate_faces.clone(),
             changed_candidate_faces: self.changed_candidate_faces.clone(),
             historical_support_contexts: self.historical_support_contexts.clone(),
@@ -205,6 +214,8 @@ impl Serialize for DesignFaceOperand {
             #[serde(skip_serializing_if = "Vec::is_empty")]
             alternate_selector_candidate_faces: &'a Vec<FaceId>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
+            past_candidate_faces: &'a Vec<FaceId>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
             preceding_candidate_faces: &'a Vec<FaceId>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             changed_candidate_faces: &'a Vec<FaceId>,
@@ -254,6 +265,7 @@ impl Serialize for DesignFaceOperand {
             candidate_faces: &self.candidate_faces,
             unreferenced_candidate_faces: &self.unreferenced_candidate_faces,
             alternate_selector_candidate_faces: &self.alternate_selector_candidate_faces,
+            past_candidate_faces: &self.past_candidate_faces,
             preceding_candidate_faces: &self.preceding_candidate_faces,
             changed_candidate_faces: &self.changed_candidate_faces,
             historical_support_contexts: &self.historical_support_contexts,
@@ -287,14 +299,20 @@ impl DesignFaceOperand {
             .recipe_record_byte_offset
             .checked_add(11)
             .ok_or("recipe_prefix_offset overflows")?;
+        let Some(recipe_index_delta @ 2..) =
+            draft.recipe_record_index.checked_sub(draft.record_index)
+        else {
+            return Err("recipe_record_index disagrees with frame layout".into());
+        };
         let frame = crate::records::frame_chain::RecordFrameChain::try_new(
             draft.record_index,
             draft.byte_offset,
-            3,
+            recipe_index_delta,
             0,
         )?;
         let value = Self {
             frame,
+            recipe_index_delta,
             registered_recipe_frame: None,
             id: draft.id,
             scope_record_index: draft.scope_record_index,
@@ -315,6 +333,7 @@ impl DesignFaceOperand {
             candidate_faces: draft.candidate_faces,
             unreferenced_candidate_faces: draft.unreferenced_candidate_faces,
             alternate_selector_candidate_faces: draft.alternate_selector_candidate_faces,
+            past_candidate_faces: Vec::new(),
             preceding_candidate_faces: draft.preceding_candidate_faces,
             changed_candidate_faces: draft.changed_candidate_faces,
             historical_support_contexts: draft.historical_support_contexts,
@@ -328,9 +347,6 @@ impl DesignFaceOperand {
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
         };
-        if value.recipe_record_index() != draft.recipe_record_index {
-            return Err("recipe_record_index disagrees with frame layout".into());
-        }
         if value.recipe_prefix_offset() != draft.recipe_prefix_offset {
             return Err("recipe_prefix_offset disagrees with frame layout".into());
         }
@@ -407,7 +423,7 @@ impl DesignFaceOperand {
         self.frame.offset(0)
     }
     pub(crate) fn recipe_record_index(&self) -> u32 {
-        self.frame.index(3)
+        self.frame.index(self.recipe_index_delta)
     }
     pub(crate) fn recipe_record_byte_offset(&self) -> u64 {
         self.recipe_record_byte_offset
@@ -555,6 +571,10 @@ struct DesignFaceOperandWire {
     /// Design reference under a different native selector.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     alternate_selector_candidate_faces: Vec<FaceId>,
+    /// Further faces of bodies outside the current model that the recipe of a
+    /// Work Plane or Work Axis without a bound history names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    past_candidate_faces: Vec<FaceId>,
     /// Candidate faces present in the ASM topology immediately preceding the
     /// owning feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -642,6 +662,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
         let proof = wire.registered_recipe_frame;
         let placement_face = wire.placement_face;
         let recipe_face_bindings = wire.recipe_face_bindings;
+        let past_candidate_faces = wire.past_candidate_faces;
         let first_reference_support_contexts = wire.first_reference_support_contexts;
         let tangent_boundary_edge_slots = wire.tangent_boundary_edge_slots;
         let undetermined_continuity_edge_slots = wire.undetermined_continuity_edge_slots;
@@ -679,6 +700,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
         .with_registered_recipe_frame(proof)?;
         operand.placement_face = placement_face;
         operand.recipe_face_bindings = recipe_face_bindings;
+        operand.past_candidate_faces = past_candidate_faces;
         operand.first_reference_support_contexts = first_reference_support_contexts;
         operand.tangent_boundary_edge_slots = tangent_boundary_edge_slots;
         operand.undetermined_continuity_edge_slots = undetermined_continuity_edge_slots;
@@ -692,6 +714,7 @@ impl From<DesignFaceOperand> for DesignFaceOperandWire {
         let registered_recipe_frame = operand.registered_recipe_frame;
         let placement_face = operand.placement_face;
         let recipe_face_bindings = operand.recipe_face_bindings.take();
+        let past_candidate_faces = std::mem::take(&mut operand.past_candidate_faces);
         let first_reference_support_contexts =
             std::mem::take(&mut operand.first_reference_support_contexts);
         let tangent_boundary_edge_slots = std::mem::take(&mut operand.tangent_boundary_edge_slots);
@@ -728,6 +751,7 @@ impl From<DesignFaceOperand> for DesignFaceOperandWire {
             candidate_faces: operand.candidate_faces,
             unreferenced_candidate_faces: operand.unreferenced_candidate_faces,
             alternate_selector_candidate_faces: operand.alternate_selector_candidate_faces,
+            past_candidate_faces,
             preceding_candidate_faces: operand.preceding_candidate_faces,
             changed_candidate_faces: operand.changed_candidate_faces,
             historical_support_contexts: operand.historical_support_contexts,
@@ -1090,9 +1114,7 @@ impl DesignFaceRecipeStructure {
             && usize::try_from(self.prelude[1]).is_ok_and(|count| count == self.sides.len())
             && in_range(self.root)
             && in_range(self.prelude[0])
-            && self.sides.iter().all(|side| {
-                in_range(side.header_value) && side.scalars.iter().copied().all(in_range)
-            })
+            && self.sides.iter().all(|side| side.values().all(in_range))
     }
 }
 

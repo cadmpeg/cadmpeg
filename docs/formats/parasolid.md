@@ -944,7 +944,7 @@ same partner-FIN incidence as the assembled EDGE.
 An unresolved carrier placeholder belongs to the transferred model only when an
 emitted FACE or EDGE references it. Fixed-record scanner candidates outside the
 resolved body closure do not create free unknown carriers.
-An edge's two serialized trim limits are an unordered interval. Canonical start/end order follows evaluation at the ascending limits. A periodic interval is then normalized by reducing its start modulo `2π` and preserving its nonnegative sweep; a seam-crossing interval therefore ends above `2π`.
+An edge's two serialized trim limits are an unordered interval. Canonical start/end order follows evaluation at the ascending limits. A periodic interval is then normalized by reducing its start modulo `2π` and preserving its nonnegative sweep; a seam-crossing interval therefore ends above `2π`. A start within `1e-9` rad below `2π` becomes 0, because the angle of a vertex at the reference direction rounds to either side of it.
 The interval binds to the referenced typed curve when evaluating its two limits reaches the edge vertices within the largest of the edge, vertex, and cache-fit tolerances. When the limits miss the vertices, the EDGE takes the range of an EDGE without trim limits. When neither reading bounds an EDGE on a degree-one INTERSECTION chart over two analytic supports, the EDGE keeps its trim limits under these conditions: each limit evaluates within the allowance of the chart point closest to its vertex, each vertex lies within the allowance of both supports, and each vertex lies no farther from the chart than the allowance plus the largest support distance of its closest chart point and of the midpoint of that chart span. The EDGE tolerance becomes at least the largest distance from a vertex to its edge end. Trim limits on a non-periodic B_CURVE basis clamp to its active knot domain, and the clamped limits bind under the vertex rule above. Trim limits on a procedural basis whose solved cache is a non-periodic B-curve clamp to the knot domain of that cache in the same way. Trim limits that leave the knot domain of a periodic B_CURVE basis by more than `1e-6 · (1 + m)`, where `m` is the larger magnitude of the two domain ends, also take the range of an EDGE without trim limits. An EDGE whose trim limits no reading binds keeps its curve carrier without a parameter range.
 An EDGE without trim limits spans its curve between its vertices. When the ends of a degree-one polynomial B-curve carrier, such as a chart, miss the EDGE vertices, each vertex maps to the closest point of the control polyline. The allowance is the largest of the edge, vertex, and cache-fit tolerances. The spans within that allowance of a vertex form one consecutive run, and the closest point in that run gives the vertex parameter. The two vertex parameters, in ascending order, are the derived EDGE range; a start parameter above the end parameter reverses the EDGE. A closed polyline, a vertex with two separate runs or none, and two equal parameters leave the range absent.
 
@@ -1025,7 +1025,7 @@ BODY, REGION, and SHELL records contain no placement reference. POINT coordinate
 
 Body-shape SHELL validation: invariant/ref predicate passes; `body_ref` and `region_ref` are non-null; `first_face`→FACE in the SHELL's stream. A null `face_anchor` requires the `FACE.next` walk to close at null with visited faces back-referencing the SHELL. A non-null `face_anchor` equals `first_face` and selects all FACE records that back-reference the SHELL.
 
-**Periodic faces / closed edges.** Parasolid stores a periodic surface as one face. A full-circle/ellipse edge stores no trim interval or wrap-count field and references the bare CIRCLE/ELLIPSE. Its one-FIN loop has `forward_fin == backward_fin == self`. The FIN vertex is either a VERTEX shared by both edge ends or the null reference; the null form's canonical topological point is the analytic curve point at parameter zero. On a closed edge whose carrier is a procedural parametric surface curve, that point is the support surface at the start of the surface curve domain. A BLEND_SURF support gives that point by the canal law of §6.5 at the support parameters of the pcurve start. The full revolution has parameter identity `[0, 2π]`. A vertexless ring EDGE has two FINs with opposite senses and null vertex references, and both FINs name the EDGE. The interval of a TRIMMED_CURVE that bounds a ring EDGE, with its limits in ascending order, spans exactly one revolution of a CIRCLE or ELLIPSE, or exactly the closed domain of another curve; an EDGE with any other interval, for example a half or a double revolution, is withheld. A FACE that loses a ring EDGE in this way is partial. Each face-owned FIN forms a one-FIN LOOP. On a sheet boundary, the partner of the face-owned FIN is a dummy FIN whose `loop`, `forward_fin`, and `backward_fin` are null. A rangeless B_CURVE ring traverses its effective knot domain, whose evaluated ends coincide. Its canonical topological point is the B_CURVE point at the first knot. The EDGE's curve range is one period from the first knot on a periodic B_CURVE, and the knot domain on another B_CURVE whose domain starts at the first knot. A TRIMMED_CURVE interval that spans one revolution of a CIRCLE or ELLIPSE also forms a ring, and the low limit of the interval fixes its closure point. An EDGE with `curve == 1` has no curve record and is the surface-intersection locus of its incident faces. A FACE that stores no loop on an offset of a NURBS support periodic in both parameters covers the complete closed surface. Its BODY, REGION, and SHELL links retain their ownership roles.
+**Periodic faces / closed edges.** Parasolid stores a periodic surface as one face. A full-circle/ellipse edge stores no trim interval or wrap-count field and references the bare CIRCLE/ELLIPSE. Its one-FIN loop has `forward_fin == backward_fin == self`. The FIN vertex is either a VERTEX shared by both edge ends or the null reference; the null form's canonical topological point is the analytic curve point at parameter zero. On a closed edge whose carrier is a procedural parametric surface curve, that point is the support surface at the start of the surface curve domain. A BLEND_SURF support gives that point by the canal law of §6.5 at the support parameters of the pcurve start. The full revolution has parameter identity `[0, 2π]`. A vertexless ring EDGE has two FINs with opposite senses and null vertex references, and both FINs name the EDGE. The interval of a TRIMMED_CURVE that bounds a ring EDGE, with its limits in ascending order, spans one revolution of a CIRCLE or ELLIPSE within `1e-9` rad, which allows for the rounding of each limit, or exactly the closed domain of another curve; an EDGE with any other interval, for example a half or a double revolution, is withheld. A FACE that loses a ring EDGE in this way is partial. Each face-owned FIN forms a one-FIN LOOP. On a sheet boundary, the partner of the face-owned FIN is a dummy FIN whose `loop`, `forward_fin`, and `backward_fin` are null. A rangeless B_CURVE ring traverses its effective knot domain, whose evaluated ends coincide. Its canonical topological point is the B_CURVE point at the first knot. The EDGE's curve range is one period from the first knot on a periodic B_CURVE, and the knot domain on another B_CURVE whose domain starts at the first knot. A TRIMMED_CURVE interval that spans one revolution of a CIRCLE or ELLIPSE also forms a ring, and the low limit of the interval fixes its closure point. An EDGE with `curve == 1` has no curve record and is the surface-intersection locus of its incident faces. A FACE that stores no loop on an offset of a NURBS support periodic in both parameters covers the complete closed surface. Its BODY, REGION, and SHELL links retain their ownership roles.
 
 ### 5.4 Part structure
 
@@ -1106,7 +1106,7 @@ Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPS
 Pu = (Au·W − A·Wu)/W²,  Pv = (Av·W − A·Wv)/W²,  normal = normalize(Pu × Pv)
 ```
 
-An OFFSET_SURF used by a FACE transfers as a procedural surface carrier. The carrier and offset construction reference each other and the carrier references a complete typed source record. The source record retains the discriminator, true-offset flag, base-surface reference, signed millimeter offset, and inflated-stream offset. Model evaluation follows the base reference recursively, computes the normalized parameter-tangent cross product, and applies the signed offset; cyclic base graphs do not evaluate.
+An OFFSET_SURF used by a FACE transfers as a procedural surface carrier. The carrier and offset construction reference each other and the carrier references a complete typed source record. The source record retains the discriminator, true-offset flag, base-surface reference, signed millimeter offset, and inflated-stream offset. Model evaluation follows the base reference recursively, computes the normalized parameter-tangent cross product, reverses it over a B_SURFACE whose header sense is `-`, and applies the signed offset; cyclic base graphs do not evaluate.
 
 A graph-only OFFSET_SURF produces a FACE-owned B_SURFACE cache when exactly one construction and exactly one cache satisfy the full-domain fit contract. A B_SURFACE support with positive weights has a constant oriented normal when its control net is a separable planar translation grid, every consecutive U increment is a positive multiple of one nonzero U direction, every consecutive V increment is a positive multiple of one nonzero V direction, the two directions are independent, and every derivative knot denominator is positive. A candidate cache with identical degrees, knots, counts, weights, and periodicity is a full-domain fit when every cache pole differs from the corresponding support pole plus the signed normal translation by at most the document linear tolerance. The maximum pole residual is the cache-fit tolerance because the surface residual is a convex combination of the pole residuals. Ambiguous construction-to-cache relations do not transfer.
 
@@ -1748,6 +1748,10 @@ character, point, vector, direction, axis, tag, and Unicode storage. The
 that XMT. Declaration order and physical adjacency take no part in the join.
 The declaration identity is the type-80 XMT.
 
+When a byte scan finds a declaration whose `identifier` names a type-79 record,
+and a later field of that declaration is outside its domain, the declaration
+states no class. Its type-81 records then have no class.
+
 A type-99 record holds a nonzero `name_count`, and every reference is non-null.
 The list resolves a type-80 `field_names` reference when exactly one type-99
 record in the stream has that XMT, its `name_count` equals the declaration
@@ -1755,11 +1759,34 @@ record in the stream has that XMT, its `name_count` equals the declaration
 value record. The resolved names correspond positionally to the declaration
 field codes.
 
-In a type-81 record, `flags` is in `1..=0x20`, `xmt` is non-null, and `sequence`
+In a type-81 record, `flags` is in `0..=0x20`, `xmt` is non-null, and `sequence`
 is nonzero. The reference lane holds five leading references and `flags`
-trailing references. The first leading reference is the owner identity. The
-other leading references are structural and carry no field value. Trailing
+trailing references. A record with `flags = 0` belongs to a class that declares
+no fields, and states only its class and its owner. The leading references are
+the owner, the next and the previous record of that owner, and the next and the
+previous record of the same definition. They carry no field value. Trailing
 reference `i` addresses declared field `i`.
+
+A reference lane has a plain or a prefixed form (§1). In the prefixed form, one
+byte `00` or `01` comes before each reference, the first of these bytes is `01`,
+and one more such byte ends the record. That last byte can be the first byte of
+the next record tag. A plain lane whose owner index is in `256..=511` also starts
+with `01`. A byte scan reads the lane in both forms:
+
+- When only one form reads, the lane has that form. A prefix byte other than
+  `00` and `01`, or an invalid pointer, excludes a form.
+- When the plain form reads and the bytes end inside the prefixed form, the lane
+  is plain if a record starts at its end, and incomplete if none does.
+- When both forms read, the lane has the form at whose end a record starts. For
+  the prefixed form, the record starts after the last byte or at that byte.
+- When this is true of both forms or of neither, the transmit description
+  selects the form: plain in a partition or a plain transmit, and prefixed in
+  other streams.
+
+A record starts at the tag of a known node type, at the terminator, and at the
+end of the bytes. A tag value inside a reference lane does not start a record. A
+byte scan reads a type-81 record with `flags = 0` only when its owner is
+non-null, because a value lane can hold the value 81 before the value 0.
 
 Every counted value record is a complete frame: the count is nonzero, the XMT
 is non-null, and the payload holds exactly `count` elements. Type-83 values are
@@ -1779,6 +1806,10 @@ reference, or a family mismatch leaves the field unassigned.
 A type-81 `definition` reference selects a class when exactly one type-80
 declaration in the stream has that XMT. A missing or repeated declaration
 identity leaves the class unassigned.
+
+When a byte scan finds several records of one type with the same XMT and the same
+fields, they are copies of one record. The records of an XMT that states
+different fields assign nothing.
 
 The host rules for attribute-list ownership, class-qualified field names, and
 the named system attribute families are in [`siemens_nx.md`](siemens_nx.md)

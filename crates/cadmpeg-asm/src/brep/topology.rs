@@ -35,8 +35,8 @@ use super::{FastMap, FastSet};
 
 use super::attributes::unknown_record_id;
 use super::geometry::{
-    analytic_procedural_surface, coedge_pcurve_ref, decode_curve, decode_surface,
-    pcurve_ranges_on_domain, procedural_surface_definition_is_exact_carrier, record_reversed,
+    analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, decode_curve,
+    decode_surface, procedural_surface_definition_is_exact_carrier, record_reversed,
     reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
 use super::{count_kind, AsmBrep, Carriers, DecodePurpose, WireShellTopology};
@@ -179,7 +179,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                     {
                         count_kind(
                             &mut out.stats.other_record_kinds,
-                            "procedural-surface-fields-unprojected",
+                            super::stats::SURFACE_FIELDS_UNPROJECTED,
                         );
                     }
                     procedural_surface_defs.insert(surf_ref, procedural);
@@ -213,7 +213,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                 {
                     count_kind(
                         &mut out.stats.other_record_kinds,
-                        "procedural-surface-fields-unprojected",
+                        super::stats::SURFACE_FIELDS_UNPROJECTED,
                     );
                 }
                 procedural_surface_defs.insert(surf_ref, procedural);
@@ -263,7 +263,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                         );
                         count_kind(
                             &mut out.stats.other_record_kinds,
-                            "cached-procedural-surface-untyped",
+                            super::stats::CACHED_SURFACE_UNTYPED,
                         );
                     }
                     surface_geo.insert(
@@ -519,9 +519,13 @@ fn walk_single_face(
                                     else {
                                         return Ok(None);
                                     };
-                                    Ok(pcurve_ranges_on_domain(&decoded, edge)
-                                        .and_then(|ranges| ranges.into_iter().next())
-                                        .map(|range| (decoded, range)))
+                                    Ok(coedge_pcurve_interval(
+                                        &decoded,
+                                        edge,
+                                        view.sense_at(ce_pos, ce, 7),
+                                        matches!(view.chunk(pc_pos, prec, 4), Some(Token::True)),
+                                    )
+                                    .map(|interval| (decoded, interval)))
                                 })
                                 .transpose()?
                                 .flatten();

@@ -22,6 +22,7 @@ use crate::f3z::merge::{extend_native, occurrence_key, OccurrenceScope};
 use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::test_support::unplaced_xref_reference;
+use crate::tree::operand_keys::KeyedChildren;
 
 #[test]
 fn member_definition_preserves_the_body_transform_inside_each_placement() {
@@ -145,9 +146,10 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             stack: vec!["root.f3d".to_owned()],
             members: std::collections::BTreeMap::new(),
             failed: std::collections::BTreeSet::new(),
+            unresolved: std::collections::BTreeSet::new(),
+            external: Vec::new(),
             scene_sources: &mut crate::scene::Sources::new(),
-            operation_poses: std::collections::BTreeMap::new(),
-            insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
+            poses: crate::f3z::session::MemberPoses::default(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
             linked_assets: std::collections::BTreeMap::new(),
@@ -1141,9 +1143,10 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             stack: vec!["root.f3d".into()],
             members: std::collections::BTreeMap::from([("member.f3d".into(), member)]),
             failed: std::collections::BTreeSet::new(),
+            unresolved: std::collections::BTreeSet::new(),
+            external: Vec::new(),
             scene_sources: &mut scene_sources,
-            operation_poses: std::collections::BTreeMap::new(),
-            insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
+            poses: crate::f3z::session::MemberPoses::default(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
             linked_assets: std::collections::BTreeMap::new(),
@@ -1237,7 +1240,7 @@ fn standalone_joint_model(
 fn standalone_joint_of_a_complete_scope_keeps_its_joint() {
     let (model, mut joints, insertion) = standalone_joint_model(Vec::new());
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
-    let children = std::collections::BTreeMap::new();
+    let children = KeyedChildren::new();
     let mut losses = Vec::new();
     crate::decode::joint_descent::rebind_joints(
         &mut crate::decode::joint_descent::JointRows {
@@ -1263,7 +1266,7 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
     const NESTED: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     let (model, mut joints, insertion) = standalone_joint_model(vec![NESTED.into()]);
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
-    let children = std::collections::BTreeMap::new();
+    let children = KeyedChildren::new();
     let mut losses = Vec::new();
     crate::decode::joint_descent::rebind_joints(
         &mut crate::decode::joint_descent::JointRows {
@@ -1300,10 +1303,8 @@ fn standalone_joint_with_an_unknown_merged_child_key_keeps_its_decoded_operand()
     let decoded = joints.clone();
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
     let child = OccurrenceId::mint("f3d:model:occurrence#child").unwrap();
-    let children = std::collections::BTreeMap::from([(
-        (insertion, "11111111-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned()),
-        Some(&child),
-    )]);
+    let mut children = KeyedChildren::new();
+    children.insert(insertion, "11111111-bbbb-4ccc-8ddd-eeeeeeeeeeee", &child);
     let mut losses = Vec::new();
     crate::decode::joint_descent::rebind_joints(
         &mut crate::decode::joint_descent::JointRows {
@@ -1333,12 +1334,12 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
     let roots = [id("insertion-a"), id("insertion-b")];
     let middles = [id("child-a"), id("child-b")];
     let leaves = [id("leaf-a"), id("leaf-b")];
-    let children = std::collections::BTreeMap::from([
-        ((roots[0].clone(), FIRST.to_owned()), Some(&middles[0])),
-        ((roots[1].clone(), FIRST.to_owned()), Some(&middles[1])),
-        ((middles[0].clone(), SECOND.to_owned()), Some(&leaves[0])),
-        ((middles[1].clone(), SECOND.to_owned()), Some(&leaves[1])),
-    ]);
+    let mut children = KeyedChildren::new();
+    for (parents, key, below) in [(&roots, FIRST, &middles), (&middles, SECOND, &leaves)] {
+        for (parent, child) in parents.iter().zip(below) {
+            children.insert(parent.clone(), key, child);
+        }
+    }
     let instances = roots
         .iter()
         .chain(&middles)
@@ -1423,7 +1424,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             let mut invalid = make_joint(keys);
             let mut missing = children.clone();
             if ambiguous {
-                missing.insert((middles[insertion].clone(), SECOND.to_owned()), None);
+                missing.insert(middles[insertion].clone(), SECOND, &leaves[1 - insertion]);
             }
             let mut losses = Vec::new();
             assert!(!crate::decode::joint_descent::retain_complete_joint(
@@ -1456,7 +1457,7 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
     }
     let decoded = joints.clone();
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
-    let children = std::collections::BTreeMap::new();
+    let children = KeyedChildren::new();
     for mode in [
         crate::decode::joint_descent::JointRebind::CompleteScopes,
         crate::decode::joint_descent::JointRebind::All,

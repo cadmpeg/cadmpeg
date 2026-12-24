@@ -2,7 +2,7 @@
 //! Drafts in the v11 design layer (§6.4).
 
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputRole, PlaneValue, PostStep, Relation, Subject,
+    kinds, Construction, ConstructionInput, InputRole, PlaneValue, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,7 +11,6 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::SlopeAngle;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{expanded, input, Source};
@@ -51,7 +50,7 @@ pub(super) fn draft(
     if let Some(flags) = flags {
         faces = expanded(faces, flags.tangent_chain, &mut native_options);
     }
-    let anchor = anchor(parting.as_ref(), source);
+    let anchor = anchor(flags.is_some(), parting.as_ref(), source);
     let flipped = flags.is_some_and(|flags| flags.flipped);
     let mut fixed = None;
     let angle = match (stored, &parting) {
@@ -112,16 +111,12 @@ pub(super) fn draft(
                     "the one anchor group is read as the neutral plane, and its plane or the operation frame is not read",
                 );
             }
-            let mut pull = direction(&neutral);
-            turn(&mut pull, flipped);
-            (pull, Some(neutral), None)
+            (direction(&neutral, flipped), Some(neutral), None)
         }
         Anchor::Parting { pull, tool } => {
             let plane = plane(pull, "the pull direction", source);
-            let mut pull = direction(&plane);
-            turn(&mut pull, flipped);
             let tool: SetSelection = source.members(tool, "the parting tool");
-            (pull, None, Some(tool))
+            (direction(&plane, flipped), None, Some(tool))
         }
     };
     FeatureOperation::Draft(Box::new(Draft {
@@ -140,8 +135,14 @@ pub(super) fn draft(
 }
 
 /// The groups that fix the draft. Two anchor groups, one of them a plane, are
-/// the pull plane and the parting tool of the legacy operand layout.
-fn anchor<'a>(controls: Option<&DesignDraftParting>, source: &Source<'a>) -> Anchor<'a> {
+/// the pull plane and the parting tool of the legacy operand layout. A prologue
+/// that is not read does not say which of the two one group is, where the other
+/// can be a group that does not close.
+fn anchor<'a>(
+    prologue_read: bool,
+    controls: Option<&DesignDraftParting>,
+    source: &Source<'a>,
+) -> Anchor<'a> {
     let groups = source.read.groups(source.scope);
     let named = |record: u32| {
         groups
@@ -176,7 +177,12 @@ fn anchor<'a>(controls: Option<&DesignDraftParting>, source: &Source<'a>) -> Anc
             pull: named(controls.pull.value),
             tool: named(controls.tool.value),
         },
-        (None, [group]) => Anchor::Neutral(Some(*group)),
+        (None, [group]) => {
+            let ambiguous = !prologue_read
+                && !source.scope.unclosed_construction_operand_groups.is_empty()
+                && source.group(DesignOperandRole::ROLE_0X10).is_some();
+            Anchor::Neutral((!ambiguous).then_some(*group))
+        }
         (None, _) => Anchor::Neutral(None),
     }
 }
@@ -206,8 +212,8 @@ pub(super) fn plane(
 }
 
 /// The normal of `plane`.
-fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Direction> {
-    Construction::new(
+fn direction(plane: &Construction<kinds::Plane>, flipped: bool) -> Construction<kinds::Direction> {
+    let normal = Construction::<kinds::Direction>::new(
         plane
             .inputs
             .iter()
@@ -221,13 +227,11 @@ fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Directio
             })
             .collect(),
         plane.resolved.as_ref().map(|plane| plane.normal),
-    )
-}
-
-fn turn(pull: &mut Construction<kinds::Direction>, flipped: bool) {
+    );
     if flipped {
-        pull.after = vec![PostStep::Flip(Dimension::Literal(true))];
-        pull.resolved = pull.resolved.map(UnitVector3::negated);
+        normal.flipped(Dimension::Literal(true))
+    } else {
+        normal
     }
 }
 

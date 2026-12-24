@@ -2,7 +2,7 @@
 use super::*;
 use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use crate::test_support::lp_utf16;
+use crate::test_support::{lp_utf16, typed_local_reference};
 
 fn header(out: &mut Vec<u8>, index: u32) {
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -36,7 +36,7 @@ fn relation(out: &mut Vec<u8>, index: u32, scope: u32, owner: u32, marked_gap: b
     out.extend_from_slice(&[0; 8]);
     reference(out, owner);
 }
-fn types() -> std::collections::HashMap<u64, (&'static str, u32)> {
+fn types() -> crate::design::decode::meta::StreamTypes<'static> {
     [
         (10, (OCCURRENCE_PLACEMENT_TYPE_GUID, 0)),
         (11, (COMPONENT_TYPE, 0)),
@@ -269,6 +269,64 @@ fn occurrence_transfer_intent_keeps_copy_placement_when_owner_join_fails() {
 }
 
 #[test]
+fn a_shifted_copy_prefix_can_store_byte_one_in_its_prologue() {
+    let (mut bytes, scope) = fixture(false, false, 4);
+    bytes[usize::try_from(scope.byte_offset()).unwrap() + 20] = 1;
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = parse(&bytes, scope.byte_offset(), false).unwrap();
+    assert!(exact_occurrence_transfer(&bytes, &records, &scope, &types()).is_some());
+    let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
+    assert_eq!(intent.occurrence_record_index, Some(10));
+    assert_eq!(intent.source_transform.unwrap()[0][3], 2.0);
+    assert_eq!(intent.target_transform.unwrap()[0][3], 3.0);
+}
+
+#[test]
+fn a_copy_prefix_reads_with_typed_references() {
+    let typed = |out: &mut Vec<u8>, index: u32| {
+        out.push(1);
+        out.extend_from_slice(&u64::from(index).to_le_bytes());
+        out.extend_from_slice(&36u32.to_le_bytes());
+        out.extend_from_slice(COMPONENT_TYPE.as_bytes());
+        out.extend_from_slice(&[0; 2]);
+    };
+    for (prologue, identity) in [
+        (&[0; 11][..], false),
+        (&[0; 11][..], true),
+        (&MARKED_COPY_PROLOGUE[..], false),
+    ] {
+        let mut bytes = Vec::new();
+        header(&mut bytes, 21);
+        bytes.extend_from_slice(prologue);
+        typed(&mut bytes, 22);
+        bytes.push(u8::from(identity));
+        if !identity {
+            matrix(&mut bytes, 2.0);
+        }
+        typed(&mut bytes, 23);
+        bytes.extend_from_slice(&[0; 4]);
+        typed(&mut bytes, 14);
+        bytes.extend_from_slice(&[1, 0]);
+        matrix(&mut bytes, 3.0);
+        lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+        bytes.extend_from_slice(&[0; 3]);
+        let table_at = bytes.len();
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        typed(&mut bytes, 14);
+
+        let prefix = copy_paste_prefix(&bytes, 0, None);
+        assert!(prefix.complete);
+        assert_eq!(prefix.relation_record_index, Some(14));
+        assert_eq!(prefix.table_at, Some(table_at));
+        assert_eq!(
+            prefix.source_transform.unwrap()[0][3],
+            if identity { 0.0 } else { 2.0 }
+        );
+        assert_eq!(prefix.target_transform.unwrap()[0][3], 3.0);
+    }
+}
+
+#[test]
 fn occurrence_transfer_intent_keeps_cut_mode_and_target_after_source_owner_loss() {
     let (bytes, scope) = fixture(true, false, 0);
     let records = IndexedRecordOffsets::build(&bytes);
@@ -494,6 +552,71 @@ fn a_component_after_its_relation_is_not_joined_to_the_occurrence() {
     assert_eq!(intent.component_record_index, None);
 }
 
+/// The scope of `bytes`, a changed [`fixture`] whose scope starts `inserted`
+/// bytes later.
+fn moved(bytes: &[u8], scope: &DesignParameterScope, inserted: usize) -> DesignParameterScope {
+    let start = scope.byte_offset() + u64::try_from(inserted).unwrap();
+    parse(bytes, start, false).unwrap()
+}
+
+#[test]
+fn a_component_after_its_relation_is_the_component_of_the_full_transfer() {
+    let (mut bytes, scope) = fixture(false, false, 0);
+    let at = |bytes: &[u8], index| {
+        IndexedRecordOffsets::build(bytes)
+            .first_at_or_after(0, index)
+            .unwrap()
+    };
+    let component_at = at(&bytes, 11);
+    let component = bytes
+        .drain(component_at..component_at + 11)
+        .collect::<Vec<_>>();
+    let last_at = at(&bytes, 13);
+    bytes.splice(last_at..last_at, component);
+    let scope = moved(&bytes, &scope, 0);
+    let records = IndexedRecordOffsets::build(&bytes);
+    assert!(records.first_at_or_after(0, 11) > records.first_at_or_after(0, 14));
+    let value = exact_occurrence_transfer(&bytes, &records, &scope, &types()).unwrap();
+    assert_eq!(value.component_record_index, 11);
+}
+
+#[test]
+fn the_first_of_two_carrier_records_states_the_full_transfer() {
+    let (mut bytes, scope) = fixture(false, false, 0);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let carrier_at = records.first_at_or_after(0, 10).unwrap();
+    let component_at = records.first_at_or_after(0, 11).unwrap();
+    let mut second = bytes[carrier_at..component_at].to_vec();
+    second[25..29].copy_from_slice(&2u32.to_le_bytes());
+    let inserted = second.len();
+    bytes.splice(component_at..component_at, second);
+    let scope = moved(&bytes, &scope, inserted);
+    let records = IndexedRecordOffsets::build(&bytes);
+    assert_eq!(records.offsets(10).len(), 2);
+    let value = exact_occurrence_transfer(&bytes, &records, &scope, &types()).unwrap();
+    assert_eq!(value.component_record_index, 11);
+    let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
+    assert_eq!(intent.occurrence_record_index, None);
+}
+
+#[test]
+fn a_record_inside_the_owner_context_keeps_the_target_owner() {
+    let (mut bytes, scope) = fixture(false, false, 0);
+    let context_at = IndexedRecordOffsets::build(&bytes)
+        .first_at_or_after(0, 6)
+        .unwrap();
+    let mut nested = Vec::new();
+    header(&mut nested, 77);
+    let inserted = nested.len();
+    bytes.splice(context_at + 11..context_at + 11, nested);
+    let scope = moved(&bytes, &scope, inserted);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let value = exact_occurrence_transfer(&bytes, &records, &scope, &types()).unwrap();
+    assert_eq!(value.target_owner.component, 3);
+    let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
+    assert_eq!(intent.target_owner_component_record_index, Some(3));
+}
+
 #[test]
 fn a_non_removeinstance_source_keeps_the_cut_target_and_occurrence() {
     let (mut bytes, scope) = fixture(true, false, 0);
@@ -544,6 +667,35 @@ fn occurrence_transfer_requires_typed_context_and_collection_ownership() {
     let mut wrong_type = types();
     wrong_type.insert(8, (COMPONENT_TYPE, 0));
     assert!(exact_occurrence_transfer(&bytes, &records, &scope, &wrong_type).is_none());
+}
+
+#[test]
+fn a_typed_owner_context_names_the_target_owner_of_the_transfer() {
+    for cut in [false, true] {
+        let (mut bytes, scope) = fixture(cut, false, 0);
+        let (mut plain, mut typed) = (Vec::new(), Vec::new());
+        context(&mut plain, 3, 6, 8);
+        header(&mut typed, 3);
+        header(&mut typed, 6);
+        typed_local_reference(&mut typed, 8, OWNER_TYPE);
+        typed_local_reference(&mut typed, 90, CONTEXT_TYPE);
+        header(&mut typed, 6);
+        typed.extend_from_slice(&[0; 8]);
+        typed_local_reference(&mut typed, 3, COMPONENT_TYPE);
+        header(&mut typed, 8);
+        let at = plain.len();
+        assert_eq!(bytes[at..2 * at], plain);
+        bytes.splice(at..2 * at, typed.iter().copied());
+        let start = scope.byte_offset() + u64::try_from(typed.len() - at).unwrap();
+        let scope = parse(&bytes, start, false).unwrap();
+        let records = IndexedRecordOffsets::build(&bytes);
+        let value = exact_occurrence_transfer(&bytes, &records, &scope, &types()).unwrap();
+        assert_eq!(value.target_owner.component, 3);
+        assert_eq!(value.target_owner.context, 6);
+        assert_eq!(value.target_owner.collection, 8);
+        let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
+        assert_eq!(intent.target_owner_component_record_index, Some(3));
+    }
 }
 
 #[test]

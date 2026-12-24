@@ -380,18 +380,33 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                 let (bytes, _) = record.bytes();
                 let mut scope = admit(&bytes).unwrap_or_else(|| panic!("no scope: {context}"));
                 assert!(scope.reference_members().is_empty(), "{context}");
-                let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+                let mut types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
                 let positions =
                     read(&bytes, &scope, &types).unwrap_or_else(|| panic!("no rows: {context}"));
                 let prefix = positions.prefix.as_ref().unwrap();
                 assert_eq!(prefix.flag, flag, "{context}");
-                let assumed = assumptions(&bytes, &scope, &positions);
+                let unregistered = assumptions(&bytes, &scope, &types, &positions)
+                    .map_or(String::new(), |note| note.message);
+                assert_eq!(
+                    unregistered.contains("another type than that of its slot"),
+                    version != 6 && (joint_count != 0 || !rows.is_empty()),
+                    "{context}"
+                );
+                types.insert(801, (JOINT_TYPE_GUID, 5));
+                for locator in [700, 703, 802, 803] {
+                    types.insert(locator, (WIDE_PATH_LOCATOR_TYPE_GUID, 5));
+                }
+                let assumed = assumptions(&bytes, &scope, &types, &positions);
                 let assumed = assumed.map_or(String::new(), |note| note.message);
                 let row_flag = rows.iter().any(|(flag, ..)| *flag != 0);
+                // The type table registers no record of another document.
+                let external = !typed && joint_count != 0;
                 for (text, named) in [
-                    ("layout of class version 4", version == 4),
-                    ("layout of class version 5", version == 5),
-                    ("adds a zero word", version == 6 && flag),
+                    (
+                        "another type than that of its slot",
+                        version != 6 && external,
+                    ),
+                    ("adds a zero word", version == 6 && flag && external),
                     ("field order of version 5", version == 6 && joint_count != 0),
                     ("flag byte of a row", row_flag),
                     (
@@ -465,6 +480,59 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
 }
 
 #[test]
+fn position_states_its_frame_when_each_named_record_has_the_type_of_its_slot() {
+    let local = reference(801, false);
+    let joints = [(local.as_slice(), 802, 2, &[(None, 1, 6, 0.5)][..])];
+    let registered = |version| {
+        StreamTypes::from_iter([
+            (500, (TYPE_GUID, version)),
+            (700, (WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
+            (801, (JOINT_TYPE_GUID, 5)),
+            (802, (WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
+        ])
+    };
+    for (version, joints) in [(4, &joints[..]), (5, &joints[..]), (6, &[])] {
+        let record = Record {
+            version,
+            flag: true,
+            typed: false,
+            joints,
+            rows: &[(0, 700, Some(MOVED))],
+        };
+        let (bytes, _) = record.bytes();
+        let scope = admit(&bytes).unwrap();
+        let positions = read(&bytes, &scope, &registered(version)).unwrap();
+        assert_eq!(
+            assumptions(&bytes, &scope, &registered(version), &positions),
+            None,
+            "{version}"
+        );
+        let slots: &[u64] = if joints.is_empty() {
+            &[700]
+        } else {
+            &[700, 801, 802]
+        };
+        for slot in slots {
+            let mut other = registered(version);
+            let wrong = if *slot == 801 {
+                WIDE_PATH_LOCATOR_TYPE_GUID
+            } else {
+                JOINT_TYPE_GUID
+            };
+            other.insert(*slot, (wrong, 5));
+            let mut absent = registered(version);
+            absent.remove(slot);
+            for types in [other, absent] {
+                assert!(
+                    assumptions(&bytes, &scope, &types, &positions).is_some(),
+                    "{version} {slot}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn position_refuses_a_joint_list_that_does_not_end_at_its_rows() {
     let local = reference(801, false);
     let joints = [(local.as_slice(), 802, 2, &[(None, 1, 6, 0.5)][..])];
@@ -477,11 +545,11 @@ fn position_refuses_a_joint_list_that_does_not_end_at_its_rows() {
             rows: &[(0, 700, Some(MOVED))],
         };
         let (bytes, joint_count_at) = record.bytes();
-        let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+        let types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
         let scope = admit(&bytes).unwrap();
         assert!(read(&bytes, &scope, &types).is_some());
         // The other version orders the joint fields differently.
-        let other = std::collections::HashMap::from([(500, (TYPE_GUID, 9 - version))]);
+        let other = StreamTypes::from_iter([(500, (TYPE_GUID, 9 - version))]);
         assert!(read(&bytes, &scope, &other).is_none());
         for (at, value) in [
             (joint_count_at, 0),
@@ -531,7 +599,7 @@ fn position_suffix_can_end_with_one_zero_byte_for_operation_base_version_one() {
     let count_at = usize::try_from(admit(&long).unwrap().reference_count_offset()).unwrap();
     let mut short = long.clone();
     short.drain(count_at - 2..count_at);
-    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 4))]);
+    let types = StreamTypes::from_iter([(500, (TYPE_GUID, 4))]);
     for (bytes, base, reads) in [
         (&short, Some(1), true),
         (&short, Some(3), false),
@@ -560,7 +628,7 @@ fn position_suffix_can_end_with_one_zero_byte_for_operation_base_version_one() {
         .unwrap();
         assert_eq!(positions.operation_base_version, base);
         assert_eq!(
-            assumptions(bytes, &scope, &positions)
+            assumptions(bytes, &scope, &types, &positions)
                 .is_some_and(|note| note.message.contains("one zero byte")),
             bytes == &short
         );
@@ -615,7 +683,7 @@ fn captured_position_wire_refuses_null_fields_and_another_class_version() {
         rows: &[(0, 700, None)],
     };
     let (bytes, _) = record.bytes();
-    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 6))]);
+    let types = StreamTypes::from_iter([(500, (TYPE_GUID, 6))]);
     let scope = admit(&bytes).unwrap();
     let wire = json::to_value(read(&bytes, &scope, &types).unwrap()).unwrap();
     assert!(json::from_value::<DesignCapturedPositions>(wire.clone()).is_ok());
@@ -683,7 +751,7 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
         rows: &[(0, 700, Some(MOVED))],
     };
     let (bytes, joint_count_at) = record.bytes();
-    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 4))]);
+    let types = StreamTypes::from_iter([(500, (TYPE_GUID, 4))]);
     let scope = admit(&bytes).unwrap();
     assert_eq!(scope.reference_count_offset(), 319);
     let stored = read(&bytes, &scope, &types).unwrap();
@@ -698,13 +766,13 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
     let mut row_flag = nonfinite.clone();
     row_flag[99] = 1;
     let positions = read(&row_flag, &scope, &types).unwrap();
-    assert!(assumptions(&row_flag, &scope, &positions)
+    assert!(assumptions(&row_flag, &scope, &types, &positions)
         .is_some_and(|note| note.message.contains("flag byte of a row")));
     for changed in [nonfinite, no_row] {
         let positions = read(&changed, &scope, &types).unwrap();
         assert!(positions.prefix.is_none());
         assert_eq!(positions.rows, stored.rows);
-        let assumed = assumptions(&changed, &scope, &positions).unwrap();
+        let assumed = assumptions(&changed, &scope, &types, &positions).unwrap();
         assert!(assumed.message.contains("fixed place"));
         let mut scope = scope.clone();
         scope.captured_positions = Some(Box::new(positions));
@@ -737,7 +805,7 @@ fn captured_position_record_refuses_a_prefix_or_rows_of_another_length() {
         rows: &[(0, 700, Some(MOVED)), (0, 703, None)],
     };
     let (bytes, _) = record.bytes();
-    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 5))]);
+    let types = StreamTypes::from_iter([(500, (TYPE_GUID, 5))]);
     let scope = admit(&bytes).unwrap();
     let stored = read(&bytes, &scope, &types).unwrap();
     assert!(stored.valid_for_scope(&scope));
@@ -775,7 +843,7 @@ fn captured_position_record_without_rows_refuses_another_prefix_flag() {
                 rows: &[],
             };
             let (bytes, _) = record.bytes();
-            let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+            let types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
             let scope = admit(&bytes).unwrap();
             let mut positions = read(&bytes, &scope, &types).unwrap();
             assert_eq!(u32::from(positions.class_version), version);
@@ -800,7 +868,7 @@ fn a_budget_that_refuses_the_joints_leaves_the_position_unread_and_the_decode_ru
         rows: &[(0, 700, None)],
     };
     let (bytes, _) = record.bytes();
-    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 5))]);
+    let types = StreamTypes::from_iter([(500, (TYPE_GUID, 5))]);
     let scope = admit(&bytes).unwrap();
     assert!(read(&bytes, &scope, &types).is_some());
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -826,7 +894,7 @@ fn a_budget_that_refuses_the_rows_leaves_the_position_unread_and_the_decode_runn
             rows: &rows,
         };
         let (bytes, _) = record.bytes();
-        let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+        let types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
         let scope = admit(&bytes).unwrap();
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         crate::test_support::with_decode_context(|ctx| {
@@ -861,7 +929,7 @@ fn a_version_four_position_keeps_its_fixed_row_when_a_budget_refuses_its_joint_l
         rows: &[(0, 700, Some(MOVED))],
     };
     let (bytes, _) = record.bytes();
-    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 4))]);
+    let types = StreamTypes::from_iter([(500, (TYPE_GUID, 4))]);
     let scope = admit(&bytes).unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut readings = Vec::new();
@@ -920,7 +988,7 @@ fn version_four_position_reads_the_path_of_a_typed_version_two_locator() {
     };
     for (version, locator, reads) in [(4, 2, true), (4, 3, false), (5, 2, false)] {
         let (mut bytes, _) = record(version).bytes();
-        let mut types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+        let mut types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
         let at = bytes.len();
         append_locator(&mut bytes, &mut types, 500);
         let path = bytes.split_off(at + plain::LEN);

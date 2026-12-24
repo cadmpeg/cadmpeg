@@ -17,6 +17,13 @@ pub(crate) struct Rule {
     pub(crate) k_factor: f64,
     /// The value of the gap entry, whose expression is not `Thickness`.
     pub(crate) gap: f64,
+    /// The first entry, when its value is not the thickness.
+    pub(crate) three_bend_radius: Option<f64>,
+    pub(crate) relief_width: f64,
+    /// The four u32 words in stored order: the shape of the three-bend relief,
+    /// the shape of the bend relief, and the placement and the shape of the
+    /// two-bend relief.
+    pub(crate) relief_words: [u32; 4],
     /// The display name, which closes a version-1 rule together with the empty
     /// run of the settings records that name the rule.
     pub(crate) name: Option<&'static str>,
@@ -32,6 +39,9 @@ impl Rule {
             thickness: 0.125,
             k_factor: 0.3,
             gap: 0.07,
+            three_bend_radius: None,
+            relief_width: 0.125,
+            relief_words: [3, 0, 0, 3],
             name: None,
         }
     }
@@ -51,12 +61,17 @@ impl Rule {
     /// The bytes of the rule record between its headers.
     pub(crate) fn body(self) -> Vec<u8> {
         let mut bytes = vec![0; 10];
+        let [three_bend_shape, shape, two_bend_placement, two_bend_shape] = self.relief_words;
         if self.version == 0 {
             bytes.extend(1_u32.to_le_bytes());
             reference(&mut bytes, 30);
         }
-        bytes.extend(3_u32.to_le_bytes());
-        entry(&mut bytes, "Thickness", self.thickness);
+        bytes.extend(three_bend_shape.to_le_bytes());
+        entry(
+            &mut bytes,
+            "Thickness",
+            self.three_bend_radius.unwrap_or(self.thickness),
+        );
         if self.version == 0 {
             bytes.push(0);
         }
@@ -67,16 +82,16 @@ impl Rule {
         ] {
             entry(&mut bytes, expression, value);
         }
-        bytes.extend(0_u32.to_le_bytes());
-        entry(&mut bytes, "Thickness", self.thickness);
+        bytes.extend(shape.to_le_bytes());
+        entry(&mut bytes, "Thickness", self.relief_width);
         let uuid = "00000000-0000-0000-0000-000000000000";
         if self.version == 1 {
             for _ in 0..5 {
                 lp_ascii(&mut bytes, uuid);
             }
         }
-        bytes.extend(0_u32.to_le_bytes());
-        bytes.extend(3_u32.to_le_bytes());
+        bytes.extend(two_bend_placement.to_le_bytes());
+        bytes.extend(two_bend_shape.to_le_bytes());
         entry(&mut bytes, "Thickness * 4.0", self.thickness * 4.0);
         if self.version == 0 {
             lp_utf16(&mut bytes, uuid);

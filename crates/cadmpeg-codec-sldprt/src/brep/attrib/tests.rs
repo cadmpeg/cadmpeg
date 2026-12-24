@@ -1,35 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Host attribute binding tests: `SolidWorks` family selection, feature identity, and payload bindings.
 
-use super::{Records, FACE_ID, LAST_BODY_MODIFIER};
+use std::collections::HashMap;
+
+use super::{FACE_FIELDS, FACE_ID, LAST_BODY_MODIFIER};
 use cadmpeg_parasolid::test_support::emitted_records::append_definition;
 use cadmpeg_parasolid::test_support::emitted_records::append_list_instance;
 use cadmpeg_parasolid::test_support::parasolid::{
     attribute_definition, attribute_name, int_attribute, int_value,
 };
+use cadmpeg_parasolid::xt::attribute::{attribute_facts, AttributeFacts};
 
-fn definition_table(buf: &[u8]) -> super::DefinitionTable {
-    super::definition_table(&Records::scan(buf))
+fn facts(buf: &[u8]) -> AttributeFacts {
+    attribute_facts(buf).expect("the attribute records read")
 }
 
-fn definitions(buf: &[u8]) -> std::collections::HashMap<u32, &'static str> {
-    super::supported_definitions(&Records::scan(buf))
+fn definition_table(buf: &[u8]) -> HashMap<u32, Option<String>> {
+    super::definition_table(&facts(buf))
+        .into_iter()
+        .map(|(xmt, name)| (xmt, name.map(str::to_owned)))
+        .collect()
+}
+
+/// Whether the declaration `definition` is the face-identity family.
+fn is_face_family(buf: &[u8], definition: u32) -> bool {
+    facts(buf).classes.iter().any(|class| {
+        u32::from(class.xmt) == definition
+            && class.name == FACE_ID
+            && class.field_codes == FACE_FIELDS
+    })
 }
 
 fn scan(buf: &[u8]) -> Vec<super::RawFaceAtom> {
-    super::face_atoms(&Records::scan(buf))
+    super::face_atoms(&facts(buf))
 }
 
 fn scan_body_modifiers(buf: &[u8]) -> Vec<super::BodyModifier> {
-    super::body_modifiers(&Records::scan(buf))
+    super::body_modifiers(&facts(buf))
 }
 
 fn scan_face_payloads(buf: &[u8]) -> Vec<(u32, Vec<u32>)> {
-    super::face_payloads(&Records::scan(buf))
+    super::face_payloads(&facts(buf))
 }
 
 fn scan_face_keys(buf: &[u8]) -> Vec<(u32, Vec<u32>)> {
-    super::face_keys(&Records::scan(buf))
+    super::face_keys(&facts(buf))
 }
 
 /// Serialize one attribute family, one payload list, and one instance.
@@ -145,7 +160,7 @@ fn body_modifier_stream(payloads: &[&[u32]], body_attr: u16) -> Vec<u8> {
 fn parasolid_supported_definitions_admit_the_face_family() {
     let mut bytes = Vec::new();
     append_definition(&mut bytes, FACE_ID, 15, 16);
-    assert_eq!(definitions(&bytes).get(&16), Some(&FACE_ID));
+    assert!(is_face_family(&bytes, 16));
 }
 
 #[test]
@@ -171,7 +186,7 @@ fn wide_key_and_definition_indices_name_their_family() {
     bytes.extend(1_u16.to_be_bytes());
     bytes.extend([0; 14]);
     bytes.extend([9, 9, 1, 1]);
-    assert_eq!(definitions(&bytes).get(&0x8000), Some(&FACE_ID));
+    assert!(is_face_family(&bytes, 0x8000));
 }
 
 #[test]
@@ -264,7 +279,7 @@ fn a_wide_field_names_pointer_moves_the_owner_and_field_type_bytes() {
     append_definition(&mut bytes, FACE_ID, 41, 91);
     let field_names = 8 + FACE_ID.len() + 24;
     bytes.splice(field_names..field_names + 2, [0xff, 0xff, 0, 1]);
-    assert_eq!(definitions(&bytes).get(&91), Some(&FACE_ID));
+    assert!(is_face_family(&bytes, 91));
 }
 
 #[test]
@@ -333,7 +348,6 @@ fn conflicting_definition_identity_is_withheld() {
     let mut body = Vec::new();
     append_definition(&mut body, FACE_ID, 15, 16);
     append_definition(&mut body, LAST_BODY_MODIFIER, 17, 16);
-    assert!(!definitions(&body).contains_key(&16));
     let table = definition_table(&body);
     assert!(table.contains_key(&16));
     assert!(table.get(&16).is_some_and(Option::is_none));
@@ -348,7 +362,6 @@ fn definition_table_retains_unsupported_families() {
         definition_table(&body).get(&16).and_then(Option::as_deref),
         Some("SDL/TYSA_COLOUR")
     );
-    assert!(!definitions(&body).contains_key(&16));
 }
 
 #[test]
@@ -381,7 +394,9 @@ fn a_different_native_family_does_not_supply_a_face_identity() {
 #[test]
 fn a_named_face_definition_requires_its_field_schema() {
     let mut bytes = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
-    let fields = 8 + FACE_ID.len() + 2 + crate::layout::attribute_definition_short_refs::LEN;
+    let mut definition = Vec::new();
+    append_definition(&mut definition, FACE_ID, 15, 16);
+    let fields = definition.len() - FACE_FIELDS.len();
     bytes[fields] = 1;
     assert_eq!(
         definition_table(&bytes).get(&16).and_then(Option::as_deref),
@@ -402,15 +417,18 @@ fn chain_pointer_and_second_integer_slots_do_not_supply_the_first_integer_field(
 }
 
 #[test]
-fn truncated_and_extended_attribute_references_do_not_use_short_slots() {
-    let bytes = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
-    let mut truncated = bytes.clone();
-    truncated.pop();
-    assert!(scan(&truncated).is_empty());
-    let p = bytes.len() - 30;
-    let mut extended = bytes;
-    extended.splice(p + 14..p + 16, [0xff, 0xff, 0, 1]);
-    assert!(scan(&extended).is_empty());
+fn a_truncated_instance_binds_no_face_identity() {
+    let mut bytes = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
+    bytes.pop();
+    assert!(scan(&bytes).is_empty());
+}
+
+#[test]
+fn a_wide_chain_reference_moves_the_value_references() {
+    let mut bytes = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
+    let next = bytes.len() - 16;
+    bytes.splice(next..next + 2, [0xff, 0xff, 0, 1]);
+    assert_eq!(scan(&bytes).len(), 1);
 }
 
 #[test]
@@ -464,7 +482,6 @@ fn face_key_family_is_named_by_identifier_not_by_the_next_definition() {
 fn attribute_nodes_give_face_identities_and_definition_names() {
     use cadmpeg_parasolid::test_support::sequence::sequence_of;
     use cadmpeg_parasolid::test_support::sequence::F::{Bytes, Ints, Pointers, B, I, L, P};
-    use cadmpeg_parasolid::xt::emitted::topology::nodes::sequence;
     let definition = |identifier, fields: &[u8]| {
         let mut out = vec![P(1), P(identifier), I(7)];
         out.extend((0..8).map(|_| B(0)));
@@ -495,22 +512,35 @@ fn attribute_nodes_give_face_identities_and_definition_names() {
         (81, 10, attribute(0, 4, 22, vec![1, 1, 7, 1])),
         (82, 7, vec![Ints(vec![36, 1001, 5, 0, 77])]),
     ]);
-    let records = sequence(&payload).unwrap();
-    let attributes = Records::from_nodes(&records).unwrap();
-    let table = super::definition_table(&attributes);
+    let table = definition_table(&payload);
     assert_eq!(table[&4].as_deref(), Some(FACE_ID));
     assert_eq!(table[&5], None);
     assert_eq!(table[&8], None);
-    assert_eq!(attributes.instances().len(), 2);
-    assert!(attributes.instances()[1].fields.is_none());
-    let atoms = super::face_atoms(&attributes);
-    assert_eq!(atoms.len(), 1);
-    assert_eq!(atoms[0].face_attr, 20);
-    let identity = atoms[0].identity.as_ref().unwrap();
-    assert_eq!(identity.local_id, 77);
-    let (payload, _) = sequence_of(&[(82, 7, vec![Ints(vec![1])]), (82, 7, vec![Ints(vec![2])])]);
-    let records = sequence(&payload).unwrap();
-    assert!(Records::from_nodes(&records).is_none());
+    let owners = scan(&payload)
+        .into_iter()
+        .map(|atom| {
+            (
+                atom.face_attr,
+                atom.identity.map(|identity| identity.local_id),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(owners, [(20, Some(77)), (21, Some(77))]);
+}
+
+#[test]
+fn wide_instance_and_owner_numbers_bind_a_face_identity() {
+    let payload = [74, 75, 1_390_698_820, 0, 3];
+    let list = stream(&payload, 333);
+    let mut bytes = list[..list.len() - 32].to_vec();
+    bytes.extend([0x00, 0x51]);
+    bytes.extend(4_u32.to_be_bytes());
+    cadmpeg_parasolid::pointer::write(&mut bytes, 0x9001).unwrap();
+    bytes.extend(0x1_0009_u32.to_be_bytes());
+    for value in [16, 0x9002, 1, 1, 1, 1, 1, 1, 300, 1] {
+        cadmpeg_parasolid::pointer::write(&mut bytes, value).unwrap();
+    }
+    assert_eq!(scan_face_payloads(&bytes), vec![(0x9002, payload.to_vec())]);
 }
 
 #[test]

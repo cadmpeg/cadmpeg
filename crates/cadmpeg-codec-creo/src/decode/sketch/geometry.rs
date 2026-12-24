@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
-use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
@@ -94,18 +95,10 @@ pub(in crate::decode) fn section_arc_geometry(
     {
         return None;
     }
-    let start = second_offset[1].atan2(second_offset[0]);
-    let mut end = first_offset[1].atan2(first_offset[0]);
-    while end <= start {
-        end += std::f64::consts::TAU;
-    }
-    SectionGeometry::arc(
-        cadmpeg_ir::math::Point2::new(center[0], center[1]),
-        Length::new(first_radius)?,
-        Angle::new(start)?,
-        Angle::new(end)?,
-    )
-    .ok()
+    let [center, first, second] =
+        [center, first, second].map(|point| Point2::new(point[0], point[1]));
+    let [start, end] = ccw_range(center, second, first)?;
+    SectionGeometry::arc(center, Length::new(first_radius)?, start, end).ok()
 }
 
 pub(in crate::decode) fn section_circle_geometry(
@@ -448,16 +441,16 @@ pub(in crate::decode) fn saved_section_arc(
     {
         return None;
     }
-    let start = second[1].atan2(second[0]);
-    let mut end = first[1].atan2(first[0]);
-    while end <= start {
-        end += std::f64::consts::TAU;
-    }
+    let [start_angle, end_angle] = ccw_range(
+        carrier.center.get(),
+        Point2::new(second_u, second_v),
+        Point2::new(first_u, first_v),
+    )?;
     Some(SavedSectionArc {
         center: carrier.center,
         radius: carrier.radius,
-        start_angle: Angle::new(start)?,
-        end_angle: Angle::new(end)?,
+        start_angle,
+        end_angle,
     })
 }
 
@@ -549,20 +542,15 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             {
                 return None;
             }
-            let start_angle = second[1].atan2(second[0]);
-            let mut end_angle = first[1].atan2(first[0]);
-            while end_angle <= start_angle {
-                end_angle += std::f64::consts::TAU;
-            }
+            let center = Point2::new(center_u, center_v);
+            let [start, end] = ccw_range(
+                center,
+                Point2::new(second_u, second_v),
+                Point2::new(first_u, first_v),
+            )?;
             Some((
                 arc.entity_id,
-                SectionGeometry::arc(
-                    Point2::new(center_u, center_v),
-                    Length::new(radius)?,
-                    Angle::new(start_angle)?,
-                    Angle::new(end_angle)?,
-                )
-                .ok()?,
+                SectionGeometry::arc(center, Length::new(radius)?, start, end).ok()?,
                 arc.offset,
             ))
         }
@@ -608,17 +596,6 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             {
                 return None;
             }
-            let (major_axis, major_radius, minor_radius, parameter_shift) =
-                if first_radius >= second_radius {
-                    (first_axis, first_radius, second_radius, 0.0)
-                } else {
-                    (
-                        second_axis,
-                        second_radius,
-                        first_radius,
-                        -std::f64::consts::FRAC_PI_2,
-                    )
-                };
             let coincident_endpoints = conic.endpoints.iter().flatten().all(Option::is_some)
                 && conic.endpoints[0]
                     .into_iter()
@@ -639,10 +616,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                 {
                     None
                 }
-                [Some(start), Some(end)] if start.is_finite() && end > start => Some([
-                    Angle::new(start + parameter_shift)?,
-                    Angle::new(end + parameter_shift)?,
-                ]),
+                [Some(start), Some(end)] if start.is_finite() && end > start => Some([start, end]),
                 [Some(start), None]
                     if start.is_finite()
                         && start.abs() <= EPS_PARAMETER_FULL_TURN
@@ -652,13 +626,22 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                 }
                 _ => return None,
             };
+            let axes = EllipseAxes {
+                angle: first_axis[1].atan2(first_axis[0]),
+                radii: [first_radius, second_radius],
+                range: bounds,
+            }
+            .major_first();
             Some((
                 conic.entity_id,
                 SectionGeometry::ellipse(
                     Point2::new(frame[9], frame[10]),
-                    Angle::new(major_axis[1].atan2(major_axis[0]))?,
-                    [Length::new(major_radius)?, Length::new(minor_radius)?],
-                    bounds,
+                    Angle::new(axes.angle)?,
+                    [Length::new(axes.radii[0])?, Length::new(axes.radii[1])?],
+                    match axes.range {
+                        Some([start, end]) => Some([Angle::new(start)?, Angle::new(end)?]),
+                        None => None,
+                    },
                 )
                 .ok()?,
                 conic.offset,
@@ -682,36 +665,11 @@ pub(in crate::decode) fn is_full_circle_geometry(geometry: &SectionGeometry) -> 
 }
 
 fn saved_geometry_endpoints(geometry: &SectionGeometry) -> Option<[[f64; 2]; 2]> {
-    match geometry {
-        SectionGeometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        SectionGeometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } if !is_full_circle_geometry(geometry) => Some([
-            [
-                center.u + radius.get() * start_angle.get().cos(),
-                center.v + radius.get() * start_angle.get().sin(),
-            ],
-            [
-                center.u + radius.get() * end_angle.get().cos(),
-                center.v + radius.get() * end_angle.get().sin(),
-            ],
-        ]),
-        SectionGeometry::Nurbs { curve } => {
-            let (first, last) = match curve.pole_rows() {
-                PcurveNurbsPoles::Polynomial { points } => {
-                    (points.first()?.get(), points.last()?.get())
-                }
-                PcurveNurbsPoles::Rational { points } => {
-                    (points.first()?.point.get(), points.last()?.point.get())
-                }
-            };
-            Some([[first.u, first.v], [last.u, last.v]])
-        }
-        _ => None,
+    if is_full_circle_geometry(geometry) {
+        return None;
     }
+    let ends = geometry.planar()?.ends()?;
+    Some(ends.map(|end| [end.u, end.v]))
 }
 
 pub(in crate::decode) fn saved_section_missing_line_geometry(

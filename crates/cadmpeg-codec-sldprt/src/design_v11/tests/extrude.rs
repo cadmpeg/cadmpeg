@@ -249,6 +249,48 @@ fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
     (start, end)
 }
 
+/// An end at a body picks the body of the feature that its list names. A body
+/// of an unknown feature leaves the end unread.
+#[test]
+fn an_extrude_ends_at_the_body_that_its_end_names() {
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+
+    for (producer, known) in [(8, true), (999, false)] {
+        let body = Termination::Body {
+            condition: FaceCondition::ToFace,
+            list: vec![74, producer, 7, 0, 1],
+        };
+        let boss = ended(&[], Some(body));
+        let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
+            panic!("the extrude ends at geometry");
+        };
+        let named = matches!(&target.picks, Picks::Named(picks) if matches!(
+            &picks.as_slice()[0].target,
+            PickTarget::Entity(TopoName::Generated { kind: NameKind::Body, .. })
+        ));
+        assert_eq!(named, known);
+        assert_eq!(boss.unread("the face an extrude ends at"), !known);
+    }
+}
+
+/// The end spec of an end at a body can hold a depth dimension, which the end
+/// does not use: a native option keeps it.
+#[test]
+fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
+    let body = Termination::Body {
+        condition: FaceCondition::ToFace,
+        list: vec![74, 8, 7, 0, 1],
+    };
+    let boss = ended(&[("D1", "10")], Some(body));
+    let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
+        panic!("the extrude ends at geometry");
+    };
+    let depth = Dimension::Parameter(boss.dimensions["D1"].clone());
+    let options = boss.extrude.native_options.values().collect::<Vec<_>>();
+    assert_eq!(options, [&NativeOption::Length(depth)]);
+    assert!(!boss.unread("a dimension that no operand holds"));
+}
+
 #[test]
 fn an_extrude_picks_the_sketch_beside_it() {
     let boss = ended(&[("D1", "10")], None);
@@ -365,28 +407,36 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
 }
 
 /// An offset start whose dimension writes no span states no side, and so no
-/// origin.
+/// origin, unless the offset is zero.
 #[test]
 fn an_offset_start_without_a_span_states_no_origin() {
-    let boss = boss(&[("D1", "10"), ("D19", "5")], None, |objects, record| {
-        objects.end_specs.insert(
-            record.to_owned(),
-            EndSpec {
-                start: Some(StartCondition::Offset),
-                start_offset: Some(StartOffset {
-                    dimension: "D19".to_owned(),
-                    span: None,
-                }),
-                ..end_spec(
-                    Some(Termination::Blind { depth_m: None }),
-                    Some(false),
-                    Some([0.0, 0.0, 1.0]),
-                )
-            },
-        );
-    });
-    assert_eq!(boss.extrude.origin, None);
-    assert!(boss.unread("the side of the profile plane where an extrude starts"));
+    let start = |size: &str| {
+        boss(&[("D1", "10"), ("D19", size)], None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: None,
+                    }),
+                    ..end_spec(
+                        Some(Termination::Blind { depth_m: None }),
+                        Some(false),
+                        Some([0.0, 0.0, 1.0]),
+                    )
+                },
+            );
+        })
+    };
+    let side = "the side of the profile plane where an extrude starts";
+    let offset = start("5");
+    assert_eq!(offset.extrude.origin, None);
+    assert!(offset.unread(side));
+    let zero = start("0");
+    let distance = Dimension::Parameter(zero.dimensions["D19"].clone());
+    assert_eq!(zero.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+    assert!(!zero.unread(side));
 }
 
 /// A start of type 1 takes the face that its reference names as the origin,

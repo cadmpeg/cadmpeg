@@ -95,6 +95,7 @@ fn features_of(
                     record_index,
                     flags,
                     parameter_owner_record_indices: Vec::new(),
+                    unlinked_derive: false,
                 })
                 .collect(),
         )

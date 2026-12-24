@@ -5,7 +5,7 @@ use super::super::{
     synchronize_skamp_count,
 };
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::{resolved_section_coordinates, resolved_section_points};
 use crate::decode::sketch::skamp::{
@@ -15,6 +15,7 @@ use crate::decode::sketch_transfer::loci::section_skamp_endpoint;
 use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use std::collections::BTreeMap;
 
 #[test]
@@ -55,7 +56,7 @@ fn section_solver_saved_points_preserve_incidence_symmetry_and_duplicate_refusal
                 sense: 3,
             },
         ),
-        Some(SectionLocus::End(
+        Some(SketchLocus::End(
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                 .expect("valid test fixture")
         ))
@@ -439,11 +440,11 @@ fn section_solver_saved_points_preserve_incidence_symmetry_and_duplicate_refusal
         .kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                         .expect("valid test fixture")
                 ),

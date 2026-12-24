@@ -9,7 +9,8 @@ use crate::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use cadmpeg_core::matching;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
@@ -119,7 +120,7 @@ pub(super) struct FaceRecipeIndex {
     edge_faces: FastMap<i64, Vec<i64>>,
     endpoints: FastMap<i64, Option<[i64; 2]>>,
     corners: FastMap<i64, Vec<Corner>>,
-    vertex_edges: FastMap<i64, BTreeSet<i64>>,
+    vertex_edges: FastMap<i64, Vec<i64>>,
 }
 
 fn members_by_owner<'a>(
@@ -156,15 +157,21 @@ fn loop_corner_vertices(
     let mut vertices = Vec::with_capacity(count);
     for (ordinal, ends_here) in ends.iter().enumerate() {
         let next = ends[(ordinal + 1) % count];
-        let shared = ends_here
-            .iter()
-            .copied()
-            .filter(|vertex| next.contains(vertex))
-            .collect::<BTreeSet<_>>();
-        vertices.push(match (shared.len(), count) {
+        let mut shared = [0_i64; 2];
+        let mut shared_len = 0_usize;
+        for &vertex in ends_here {
+            if next.contains(&vertex) && !shared[..shared_len].contains(&vertex) {
+                shared[shared_len] = vertex;
+                shared_len += 1;
+            }
+        }
+        if shared_len == 2 && shared[0] > shared[1] {
+            shared.swap(0, 1);
+        }
+        vertices.push(match (shared_len, count) {
             (0, _) => return None,
-            (2, 2) if ordinal == 1 => return Some(vec![shared.into_iter().collect(), Vec::new()]),
-            (1, _) => shared.into_iter().collect(),
+            (2, 2) if ordinal == 1 => return Some(vec![shared[..2].to_vec(), Vec::new()]),
+            (1, _) => vec![shared[0]],
             _ => Vec::new(),
         });
     }
@@ -186,17 +193,38 @@ fn loop_corner_vertices(
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);
-        let mut boundaries = FastMap::default();
-        let mut face_loops = FastMap::default();
-        let mut edge_faces = FastMap::<_, Vec<_>>::default();
-        let mut corners = FastMap::<_, Vec<_>>::default();
-        let mut vertex_edges = FastMap::<_, BTreeSet<_>>::default();
+        let mut boundaries = FastMap::with_capacity_and_hasher(
+            topology.faces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut face_loops = FastMap::with_capacity_and_hasher(
+            topology.faces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut edge_faces = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
+            topology.edges.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut corners = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
+            topology.vertices.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut vertex_edges = FastMap::<_, Vec<_>>::with_capacity_and_hasher(
+            topology.vertices.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for row in &topology.edge_vertices {
             for vertex in [row.start_vertex, row.end_vertex] {
-                vertex_edges.entry(vertex).or_default().insert(row.edge);
+                let edges = vertex_edges.entry(vertex).or_default();
+                if !edges.contains(&row.edge) {
+                    edges.push(row.edge);
+                }
             }
         }
-        let mut coedge_rows = FastMap::default();
+        let mut coedge_rows = FastMap::with_capacity_and_hasher(
+            topology.coedge_topology.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for row in &topology.coedge_topology {
             coedge_rows
                 .entry(row.coedge)
@@ -446,7 +474,8 @@ impl FaceRecipeIndex {
 
     /// The edges of `edges` that `node` binds: the faces of `lanes` that its
     /// incident pair names bound the edge, and the faces around the ends of
-    /// the edge match its endpoint clauses in the stored direction.
+    /// the edge match its endpoint clauses in the stored direction. A node
+    /// without endpoint clauses binds every closed edge between its faces.
     pub(super) fn node_edges(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -476,15 +505,13 @@ impl FaceRecipeIndex {
             return false;
         };
         let closed = vertices[0] == vertices[1];
-        if closed != (node.sides.len() == 1) || node.sides.is_empty() {
+        if node.sides.is_empty() {
+            return closed;
+        }
+        if closed != (node.sides.len() == 1) {
             return false;
         }
-        let ordinals = |side: usize| {
-            let side = &node.sides[side];
-            std::iter::once(side.header_value)
-                .chain(side.scalars.iter().copied())
-                .collect::<Vec<_>>()
-        };
+        let ordinals = |side: usize| node.sides[side].values().collect::<Vec<_>>();
         if closed {
             return self
                 .closed_edge_fan(edge, vertices[0])
@@ -896,7 +923,7 @@ impl FaceRecipeIndex {
             }
             choices.push(edges);
         }
-        complete_assignment(&choices, work)
+        has_distinct_edges(&choices, work)
     }
 
     fn match_work(&self, edge: i64) -> Option<usize> {
@@ -914,46 +941,14 @@ impl FaceRecipeIndex {
     }
 }
 
-fn complete_assignment(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
-    let mut edge_nodes = FastMap::default();
-    let mut node_edges = FastMap::default();
-    for root in 0..choices.len() {
-        let mut pending = VecDeque::from([root]);
-        let mut parents = FastMap::default();
-        let mut free = None;
-        'search: while let Some(node) = pending.pop_front() {
-            for &edge in &choices[node] {
-                if !work.charge() {
-                    return Err(BudgetExhausted);
-                }
-                if let std::collections::hash_map::Entry::Vacant(entry) = parents.entry(edge) {
-                    entry.insert(node);
-                } else {
-                    continue;
-                }
-                if let Some(&owner) = edge_nodes.get(&edge) {
-                    pending.push_back(owner);
-                } else {
-                    free = Some(edge);
-                    break 'search;
-                }
-            }
-        }
-        let Some(mut edge) = free else {
-            return Ok(false);
-        };
-        loop {
-            let Some(node) = parents.remove(&edge) else {
-                return Ok(false);
-            };
-            edge_nodes.insert(edge, node);
-            let Some(previous) = node_edges.insert(node, edge) else {
-                break;
-            };
-            edge = previous;
-        }
-    }
-    Ok(true)
+/// Whether each node can take an edge of its own out of its choices.
+fn has_distinct_edges(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
+    let edges = matching::complete_within(
+        choices.len(),
+        |node| choices[node].iter().copied(),
+        || work.charge().then_some(()).ok_or(BudgetExhausted),
+    )?;
+    Ok(edges.is_some())
 }
 
 fn corner_walk_matches(

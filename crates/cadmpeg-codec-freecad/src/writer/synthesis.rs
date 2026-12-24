@@ -6,10 +6,9 @@ use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    stale_current_geometry, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    lowering::lowering_report, stale_current_geometry, ArenaCoverage, ArenaDisposition,
+    ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
-use cadmpeg_ir::report::export::{FeatureLowering, LoweringOutcome, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -20,6 +19,15 @@ pub(super) fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
     losses.push(
         FreecadLossCode::WriterRecordOmitted.note(format!("FCStd export omits {id}: {reason}")),
     );
+}
+
+/// Notes each text of `builder` that the document holds without its control
+/// characters.
+pub(super) fn note_shortened_texts(losses: &mut Vec<LossNote>, builder: &FcstdDocumentBuilder) {
+    for (object, property) in builder.shortened_texts() {
+        let id = format!("control characters in {object}.{property}");
+        dropped(losses, &id, "XML has no form for them");
+    }
 }
 
 pub(super) fn value(
@@ -147,6 +155,15 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     synthesize(input).map(|written| written.body)
 }
 
+/// Writes a document of which `FreeCAD` can hold each body.
+pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    let written = synthesize(input)?;
+    match written.first_refused {
+        Some(refused) => Err(CodecError::NotImplemented(refused)),
+        None => Ok(written.body),
+    }
+}
+
 /// Writes the evaluated bodies of a design whose history has no `FreeCAD`
 /// form for `reason`, and reports the history as lost. A document with no
 /// body that `FreeCAD` can hold keeps the refusal of its history.
@@ -172,22 +189,15 @@ pub(super) fn plan_without_history(
     losses.extend(stale_current_geometry(ir, "FCStd"));
     losses.append(&mut body.losses);
     body.losses = losses;
-    body.lowering = (!ir.design.features.is_empty()).then(|| LoweringReport {
-        features: ir
-            .design
-            .features
-            .iter()
-            .map(|feature| {
-                FeatureLowering::for_feature(feature, LoweringOutcome::Omitted, Vec::new())
-            })
-            .collect(),
-        freeze_boundaries: Vec::new(),
-    });
+    if !ir.design.features.is_empty() {
+        body.lowering = Some(lowering_report(ir, [], [])?);
+    }
     Ok(body)
 }
 
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
+    let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let mut first_refused = None;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut losses = Vec::new();
@@ -219,8 +229,8 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         if let Some(transform) = body.transform {
             placement(&mut builder, &name, "Placement", transform)?;
         }
-        let color = body
-            .color
+        let color = display
+            .color(&body.id)
             .unwrap_or(cadmpeg_ir::topology::Color::from_rgba8(204, 204, 204, 255));
         let mut channels = [0_u32; 3];
         for (target, source) in
@@ -242,7 +252,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
             }
         }
         let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,body.visible.unwrap_or(true)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }
     let definitions = ir
@@ -257,6 +267,12 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         .occurrences
         .iter()
         .enumerate()
+        .filter(|(_, occurrence)| {
+            occurrence
+                .transform
+                .as_ref()
+                .is_none_or(Transform::is_proper_rigid)
+        })
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
     for definition in &ir.model.product_definitions {
@@ -290,7 +306,14 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         );
     }
     for occurrence in &ir.model.occurrences {
-        let name = &occurrences[&occurrence.id];
+        let Some(name) = occurrences.get(&occurrence.id) else {
+            dropped(
+                &mut losses,
+                occurrence.id.as_str(),
+                "its placement mirrors, scales or shears; an FCStd placement is a rotation and a translation",
+            );
+            continue;
+        };
         let Some(prototype) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
                 "occurrence prototype is absent".to_owned(),
@@ -362,12 +385,16 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         }
     }
     for face in &ir.geometry.faces {
-        if face.color.is_some() || face.name.is_some() {
+        let colored = display
+            .stated(&face.id)
+            .is_some_and(|look| look.color.is_some());
+        if colored || face.name.is_some() {
             dropped(&mut losses, face.id.as_str(), "face name and face color");
         }
     }
     coverage.product_definitions = ArenaDisposition::Reported;
     coverage.occurrences = ArenaDisposition::Reported;
+    note_shortened_texts(&mut losses, &builder);
     let mut body = ExportBody::synthesized(
         builder.archive_bytes()?,
         ir,
