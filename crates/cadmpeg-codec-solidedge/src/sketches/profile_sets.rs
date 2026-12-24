@@ -5,11 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{bounded_len, View};
+use super::current_members::TRAILING_LIST_MARKER;
+use super::{read_u32_list, PROFILE_CLASS, WORD};
 use cadmpeg_ir::design::construction::FrameValue;
 
-use super::current_members::TRAILING_LIST_MARKER;
-use super::{PROFILE_CLASS, WORD};
 use crate::layout::profile_set;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -41,22 +40,6 @@ impl ProfileSets {
     }
 }
 
-/// Read one counted list of `u32` profile identifiers at `count_at`, returning
-/// the identifiers and the offset immediately after the list.
-fn read_id_list(bytes: &[u8], count_at: usize) -> Option<(Vec<u32>, usize)> {
-    let raw_count = View::u32_le_at(bytes, count_at)?;
-    let first = count_at.checked_add(WORD)?;
-    let remaining = bytes.len().checked_sub(first)?;
-    let count = bounded_len(u64::from(raw_count), WORD, remaining)?;
-    let mut ids = Vec::with_capacity(count);
-    for index in 0..count {
-        let at = first.checked_add(index.checked_mul(WORD)?)?;
-        ids.push(View::u32_le_at(bytes, at)?);
-    }
-    let end = first.checked_add(count.checked_mul(WORD)?)?;
-    Some((ids, end))
-}
-
 /// Parse a `CLSID_JProfileSet` object into its ordered unique `CLSID_JProfile`
 /// member identifiers. `None` when the header, lists, or trailer do not match
 /// §5.1, when an entry is repeated, or when an entry does not name a profile.
@@ -72,8 +55,8 @@ pub(super) fn parse(
     {
         return None;
     }
-    let (mut profiles, after_first) = read_id_list(bytes, profile_set::FIRST_COUNT)?;
-    let (second, after_second) = read_id_list(bytes, after_first)?;
+    let (mut profiles, after_first) = read_u32_list(bytes, profile_set::FIRST_COUNT)?;
+    let (second, after_second) = read_u32_list(bytes, after_first)?;
     profiles.extend(second);
     let after = bytes.get(after_second..)?;
     let trailer = if after.get(..WORD) == Some(&[0, 0, 0, 0]) {

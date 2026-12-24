@@ -2,7 +2,7 @@
 //! Resolved reference planes.
 
 use crate::extents::{
-    has_slot_header, real_at, scalar_object, typed_one_slot, vec3_at, DOUBLE_CLASS, MM_PER_M,
+    has_slot_header, is, scalar_object, typed_one_slot, vec3_at, DOUBLE_CLASS, MM_PER_M,
 };
 use crate::features::{feature_id, Kind, Listed};
 use crate::layout::double_value;
@@ -25,7 +25,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::BTreeMap;
 
-const REAL: usize = 8;
 const EPS_NORMAL_UNIT: f64 = 1e-6;
 const EPS_RECT_CLOSED: f64 = 1e-9;
 /// Stored local X-axis vector (`f64[3]`) on a `ReferencePlaneObject` (§8.2).
@@ -88,18 +87,12 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
 
 /// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
 pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, String> {
-    let at = |base: usize, slot: &str| -> Result<Vector3, String> {
-        let get = |index: usize| {
-            index
-                .checked_mul(REAL)
-                .and_then(|bytes| base.checked_add(bytes))
-                .ok_or_else(|| "an offset overflows".to_owned())
-                .and_then(|offset| real_at(object, offset, slot))
-        };
-        Ok(Vector3::new(get(0)?, get(1)?, get(2)?))
-    };
-    let point = at(reference_plane::POINT, "reference-plane point slot 13")?;
-    let normal = at(reference_plane::NORMAL, "reference-plane normal slot 37")?;
+    let point = vec3_at(object.bytes, reference_plane::POINT).ok_or_else(|| {
+        "the reference-plane point slot 13 does not hold a finite value".to_owned()
+    })?;
+    let normal = vec3_at(object.bytes, reference_plane::NORMAL).ok_or_else(|| {
+        "the reference-plane normal slot 37 does not hold a finite value".to_owned()
+    })?;
     if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
         return Err("the reference-plane normal slot 37 is not a unit vector".to_owned());
     }
@@ -204,20 +197,18 @@ pub(crate) fn project(
         if !matches!(&entry.kind, Kind::Other(class) if class == "ReferencePlaneObject") {
             continue;
         }
-        let result = cluster
-            .object(entry.object)
+        let object = cluster.object(entry.object);
+        let result = object
+            .as_ref()
             .ok_or_else(|| "the plane object is absent".to_owned())
-            .and_then(|object| plane(&object));
+            .and_then(plane);
         match result {
             Ok(plane) => {
                 if let Some(feature) = feature_indices
                     .get(&feature_id(entry.object))
                     .and_then(|&i| ir.design.features.get_mut(i))
                 {
-                    let source_settings = cluster
-                        .object(entry.object)
-                        .map(|object| display_settings(&object))
-                        .unwrap_or_default();
+                    let source_settings = object.as_ref().map(display_settings).unwrap_or_default();
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
                         element: DatumElement::Plane(plane),
                         link: None,
@@ -358,11 +349,11 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
         param_value,
     ) {
         (Some(kind), Some(p1), Some(0), _, Some(_))
-            if kind == SELECTOR_PARALLEL_OFFSET && p1 != 0 =>
+            if is(kind, SELECTOR_PARALLEL_OFFSET) && p1 != 0 =>
         {
             Some("parallel-offset")
         }
-        (Some(kind), Some(p1), _, Some(0), Some(_)) if kind == SELECTOR_ANGLE && p1 != 0 => {
+        (Some(kind), Some(p1), _, Some(0), Some(_)) if is(kind, SELECTOR_ANGLE) && p1 != 0 => {
             Some("angle")
         }
         _ => None,

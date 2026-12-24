@@ -27,8 +27,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    dimension_slot, double_slot, entity_pick_filter, is, measure_slot, optional_double_slot, slot,
-    MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
+    double_slot, entity_pick_filter, is, measure_slot, optional_double_slot, slot, MM_PER_M,
+    SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{variable_record as record, variable_table_header as header};
@@ -268,14 +268,12 @@ fn rule(
         }
     };
     let mut source_settings = NativeOptions::new();
-    if let Some(code) =
-        method.and_then(|code| (0..=METHOD_CODE_MAX).find(|n| is(code, f64::from(*n))))
+    if let Some(code) = method
+        .and_then(code_of)
+        .filter(|&code| code <= i64::from(METHOD_CODE_MAX))
     {
         if let Some(key) = option_key("bend_method") {
-            source_settings.insert(
-                key,
-                NativeOption::Integer(Dimension::Literal(i64::from(code))),
-            );
+            source_settings.insert(key, NativeOption::Integer(Dimension::Literal(code)));
         }
     }
     let mut native_options = NativeOptions::new();
@@ -528,24 +526,14 @@ fn insert_bend(
     let radius = NonNegativeLength::new(radius_metres * MM_PER_M)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the bend radius {radius_metres} is not non-negative"))?;
-    let angle_rad = dimension_slot(
+    let angle_rad = measure_slot(
         cluster,
         types,
         object,
         end,
         crate::layout::insert_bend_slots::ANGLE,
         "bend angle",
-    )
-    .or_else(|_| {
-        measure_slot(
-            cluster,
-            types,
-            object,
-            end,
-            crate::layout::insert_bend_slots::ANGLE,
-            "bend angle",
-        )
-    })?;
+    )?;
     let angle = Angle::new(angle_rad)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the bend angle {angle_rad} is not finite"))?;

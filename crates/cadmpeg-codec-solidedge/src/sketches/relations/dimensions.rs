@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::{constraint_id, make_constraint, MemberOutcome, PointKind, RelationCtx};
+use crate::extents::MM_PER_M;
 use crate::layout::{sketch_dim_header, sketch_dim_operand};
 use crate::psm::Object;
 
@@ -24,7 +25,6 @@ const OPERAND_BASES: [usize; 6] = [144, 140, 136, 124, 120, 104];
 const MAX_OPERANDS: usize = 4;
 /// Bytes from the operand list header to the end of the block before the value.
 const VALUE_HEADER_BYTES: usize = 20;
-const MM_PER_M: f64 = 1000.0;
 
 const KIND_LINEAR: u8 = 1;
 const KIND_RADIUS: u8 = 2;
@@ -257,10 +257,8 @@ fn project_linear(
     ) else {
         return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
-    let (Some(q0), Some(q1)) = (
-        rctx.keypoints.coords(rctx.sketch, &plan0),
-        rctx.keypoints.coords(rctx.sketch, &plan1),
-    ) else {
+    let (Some(q0), Some(q1)) = (rctx.keypoints.coords(&plan0), rctx.keypoints.coords(&plan1))
+    else {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     };
     let dx = q1.0 - q0.0;

@@ -2,10 +2,9 @@
 //! The second member table of a profile-2d object (§5.1), which holds the
 //! current member list, and the trailing third list of detached dimensions.
 
-use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-use super::WORD;
+use super::{read_u32_list, WORD};
 use crate::layout::{
     profile_2d, profile_2d_current_members as current, profile_2d_trailing_relations as trailing,
 };
@@ -32,6 +31,9 @@ pub(super) struct MemberTables {
     pub(super) extra_relations: Vec<u32>,
 }
 
+const _: () = assert!(current::FIRST_MEMBER == current::COUNT + WORD);
+const _: () = assert!(trailing::FIRST_MEMBER == trailing::COUNT + WORD);
+
 /// Parse the second member table after `first_len` entries of table 1,
 /// returning its entries and the object offset immediately after it.
 fn second_table(list: &Object<'_>, first_len: usize) -> Option<(Vec<u32>, usize)> {
@@ -43,20 +45,8 @@ fn second_table(list: &Object<'_>, first_len: usize) -> Option<(Vec<u32>, usize)
     {
         return None;
     }
-    let raw_count = View::u32_le_at(bytes, current::COUNT)?;
-    let remaining = bytes.len().checked_sub(current::FIRST_MEMBER)?;
-    let count = bounded_len(u64::from(raw_count), WORD, remaining)?;
-    let mut ids = Vec::with_capacity(count);
-    for index in 0..count {
-        ids.push(View::u32_le_at(
-            bytes,
-            current::FIRST_MEMBER.checked_add(index.checked_mul(WORD)?)?,
-        )?);
-    }
-    let end = base
-        .checked_add(current::FIRST_MEMBER)?
-        .checked_add(count.checked_mul(WORD)?)?;
-    Some((ids, end))
+    let (ids, rel_end) = read_u32_list(bytes, current::COUNT)?;
+    Some((ids, base.checked_add(rel_end)?))
 }
 
 /// Parse the counted list of detached dimension entries immediately after the
@@ -65,19 +55,7 @@ fn trailing_relations(list: &Object<'_>, after_second: usize) -> Vec<u32> {
     let Some(bytes) = list.bytes.get(after_second..) else {
         return Vec::new();
     };
-    let Some(raw_count) = View::u32_le_at(bytes, trailing::COUNT) else {
-        return Vec::new();
-    };
-    let Some(remaining) = bytes.len().checked_sub(trailing::FIRST_MEMBER) else {
-        return Vec::new();
-    };
-    let Some(count) = bounded_len(u64::from(raw_count), WORD, remaining) else {
-        return Vec::new();
-    };
-    let Some(end) = count
-        .checked_mul(WORD)
-        .and_then(|span| trailing::FIRST_MEMBER.checked_add(span))
-    else {
+    let Some((ids, end)) = read_u32_list(bytes, trailing::COUNT) else {
         return Vec::new();
     };
     let Some(after) = bytes.get(end..) else {
@@ -92,20 +70,6 @@ fn trailing_relations(list: &Object<'_>, after_second: usize) -> Vec<u32> {
         != Some(&TRAILING_LIST_MARKER[..])
     {
         return Vec::new();
-    }
-    let mut ids = Vec::with_capacity(count);
-    for index in 0..count {
-        let Some(offset) = index
-            .checked_mul(WORD)
-            .and_then(|span| trailing::FIRST_MEMBER.checked_add(span))
-        else {
-            return Vec::new();
-        };
-        if let Some(id) = View::u32_le_at(bytes, offset) {
-            ids.push(id);
-        } else {
-            return Vec::new();
-        }
     }
     ids
 }

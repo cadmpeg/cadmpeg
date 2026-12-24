@@ -96,8 +96,14 @@ const EPS_ON_AXIS: f64 = 1e-9;
 const EPS_FULL_TURN: f64 = 1e-9;
 /// Millimetres per metre.
 pub(crate) const MM_PER_M: f64 = 1000.0;
-/// Bytes of one `f64`.
-const REAL: usize = 8;
+/// Stored draft-treatment header and slot offsets past the function name
+/// (shifted by [`extrude_profile_shift`] for multi-profile extrudes).
+const DRAFT_HEADER_TAG: u32 = 0x3;
+const DRAFT_TREATMENT_CODE: f64 = 173.0;
+const DRAFT_CODE_HEADER_AFTER_NAME: usize = 448;
+const DRAFT_CODE_MARK_AFTER_NAME: usize = 452;
+const DRAFT_CODE_AFTER_NAME: usize = 456;
+const DRAFT_ANGLE_AFTER_NAME: usize = 476;
 
 /// What a feature function extends.
 #[derive(Clone, Copy)]
@@ -118,10 +124,9 @@ fn shape(function: &str) -> Option<Shape> {
     })
 }
 
-/// The sketch a feature owns: its identifier, frame, the model-space end
-/// points of its lines and its circular and elliptical curves, in millimetres.
+/// The frame, the model-space end points of the lines, the circular and
+/// elliptical curves, and the spline poles of a sketch, in millimetres.
 pub(crate) struct Profile {
-    pub(crate) id: SketchId,
     frame: FrameValue,
     points: Vec<Vector3>,
     arcs: Vec<ModelArc>,
@@ -365,14 +370,8 @@ pub(crate) fn output(cut: bool) -> SolidOutput {
 }
 
 pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, String> {
-    profiles_selection(std::slice::from_ref(sketch))
-}
-
-pub(crate) fn profiles_selection(sketches: &[SketchId]) -> Result<OrderedSelection, String> {
     input_selection(
-        sketches
-            .iter()
-            .map(|sketch| PickTarget::Sketch(sketch.clone())),
+        std::iter::once(PickTarget::Sketch(sketch.clone())),
         "the profile selection is invalid",
     )
 }
@@ -642,17 +641,12 @@ fn between_planes(
                 include(constant + gradient.dot(*point));
             }
             for arc in &profile.arcs {
-                let base = constant + gradient.dot(arc.centre);
-                let (u, v) = (gradient.dot(arc.u), gradient.dot(arc.v));
-                let at = |t: f64| base + u * t.cos() + v * t.sin();
-                include(at(arc.start));
-                include(at(arc.start + arc.sweep));
-                let peak = v.atan2(u);
-                for t in [peak, peak + std::f64::consts::PI] {
-                    if (t - arc.start).rem_euclid(std::f64::consts::TAU) <= arc.sweep {
-                        include(at(t));
-                    }
-                }
+                arc_extrema(
+                    arc,
+                    constant + gradient.dot(arc.centre),
+                    |v| gradient.dot(v),
+                    &mut include,
+                );
             }
         }
         let order = plane_order(low, high).ok_or("the limiting planes coincide in the profile")?;
@@ -702,22 +696,13 @@ fn between_planes(
     ))
 }
 
-/// The frame of the placed sketch `id`.
-fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
-    let sketch = ir.design.sketches.iter().find(|sketch| &sketch.id == id)?;
-    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
-        return None;
-    };
-    plane.resolved.clone()
-}
-
-/// The profiles of a protrusion or cutout: the sketches and the geometry of
-/// the profiles that read, and the count of the stored run. `keys` maps
-/// the body identifiers to the stored bodies.
+/// The profiles of a protrusion or cutout: the geometry of the profiles that
+/// read, and the count of the stored run. `keys` maps body identifiers to
+/// stored bodies.
 #[derive(Clone, Copy)]
 struct ProfileRun<'a> {
-    sketches: &'a [SketchId],
     geometry: &'a [Profile],
+    sketch_count: usize,
     profiles_read: usize,
     stored: usize,
     cut: bool,
@@ -725,11 +710,56 @@ struct ProfileRun<'a> {
 }
 
 /// The operation of a protrusion or cutout, whether its profile side is
-/// unread, and the loss of its limits.
+/// unread, the loss of its limits, and any stored draft angle not transferred.
 struct ReadExtrude {
     operation: FeatureOperation,
     profile_side_unread: bool,
     limit_note: Option<LossNote>,
+    draft_note: Option<LossNote>,
+}
+
+/// Return a loss note when an extrude carries a stored draft treatment whose
+/// angle cannot yet be transferred with a verified sign rule.
+fn unread_extrude_draft(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    shifted_end: usize,
+) -> Option<LossNote> {
+    if slot(object, shifted_end, DRAFT_CODE_HEADER_AFTER_NAME).ok()? != DRAFT_HEADER_TAG
+        || slot(object, shifted_end, DRAFT_CODE_MARK_AFTER_NAME).ok()? != MARK_REF
+    {
+        return None;
+    }
+    let code = double_slot(
+        cluster,
+        types,
+        object,
+        shifted_end,
+        DRAFT_CODE_AFTER_NAME,
+        "draft code",
+    )
+    .ok()?;
+    if !is(code, DRAFT_TREATMENT_CODE) {
+        return None;
+    }
+    let detail = match dimension_slot(
+        cluster,
+        types,
+        object,
+        shifted_end,
+        DRAFT_ANGLE_AFTER_NAME,
+        "draft angle",
+    ) {
+        Ok(radians) => {
+            format!("the extrude stores a draft angle ({radians:.6} rad) that is not transferred")
+        }
+        Err(reason) => format!("the extrude draft angle does not read ({reason})"),
+    };
+    Some(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+        "feature object {:#x}: {detail}; extruded walls stay straight because the draft sign and treatment options are not established across multiple designs",
+        object.id
+    )))
 }
 
 /// Byte shift added to §6.1 extent slot offsets for an extrusion with
@@ -745,10 +775,10 @@ fn extrude(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
+    selection: OrderedSelection,
     run: &ProfileRun<'_>,
 ) -> Result<ReadExtrude, String> {
     let ProfileRun {
-        sketches: profiles,
         geometry: profile_geometry,
         stored,
         cut,
@@ -758,6 +788,7 @@ fn extrude(
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
+    let draft_note = unread_extrude_draft(cluster, types, object, end);
     let profile_side_unread = (|| -> Result<(), String> {
         if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
             double_slot(
@@ -780,7 +811,7 @@ fn extrude(
         }
         let (span, limit_note) = profile_geometry
             .first()
-            .filter(|_| profile_geometry.len() == profiles.len())
+            .filter(|_| profile_geometry.len() == run.sketch_count)
             .map(|profile| &profile.frame)
             .ok_or_else(|| "the profile plane has no position".to_owned())
             .and_then(|frame| {
@@ -798,9 +829,10 @@ fn extrude(
                 format!("the limiting planes of extent kind 15 do not read: {reason}")
             })?;
         return Ok(ReadExtrude {
-            operation: extrusion(profiles, span, false, cut)?,
+            operation: extrusion(selection, span, false, cut),
             profile_side_unread,
             limit_note,
+            draft_note,
         });
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
@@ -859,20 +891,21 @@ fn extrude(
         return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
     Ok(ReadExtrude {
-        operation: extrusion(profiles, span, against, cut)?,
+        operation: extrusion(selection, span, against, cut),
         profile_side_unread,
         limit_note: None,
+        draft_note,
     })
 }
 
 fn extrusion(
-    profiles: &[SketchId],
+    profile: OrderedSelection,
     span: Span<Length>,
     against: bool,
     cut: bool,
-) -> Result<FeatureOperation, String> {
-    Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: profiles_selection(profiles)?,
+) -> FeatureOperation {
+    FeatureOperation::Extrude(Box::new(Extrude {
+        profile,
         loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(against)),
@@ -886,20 +919,7 @@ fn extrusion(
         output: output(cut),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
-}
-
-/// Three consecutive `f64` of an axis object, in metres.
-fn vector(object: &Object<'_>, at: usize) -> Result<Vector3, String> {
-    let at_index = |index: usize| {
-        at.checked_add(index.checked_mul(REAL)?)
-            .and_then(|at| View::f64_le_at(object.bytes, at))
-            .filter(|value| value.is_finite())
-    };
-    match (at_index(0), at_index(1), at_index(2)) {
-        (Some(x), Some(y), Some(z)) => Ok(Vector3::new(x, y, z)),
-        _ => Err("the axis object does not hold finite values".to_owned()),
-    }
+    }))
 }
 
 fn axis(
@@ -925,8 +945,10 @@ pub(crate) fn axis_at(
     if found.bytes.get(ref_axis::MARKER).copied() != Some(ref_axis::MARKER_VALUE) {
         return Err("the axis object does not carry the axis marker".to_owned());
     }
-    let point = vector(&found, ref_axis::POINT)?;
-    let direction = vector(&found, ref_axis::DIRECTION)?;
+    let point = vec3_at(found.bytes, ref_axis::POINT)
+        .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
+    let direction = vec3_at(found.bytes, ref_axis::DIRECTION)
+        .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
     if (direction.norm() - 1.0).abs() > EPS_AXIS_UNIT {
         return Err("the axis direction is not a unit vector".to_owned());
     }
@@ -958,6 +980,26 @@ pub(crate) fn axis_length_at(
         return None;
     }
     View::f64_le_at(found.bytes, ref_axis::LENGTH).filter(|&value| value.is_finite() && value > 0.0)
+}
+
+/// Visit the values at the ends and any interior extrema of
+/// `base + side(arc.u) * cos(t) + side(arc.v) * sin(t)` over `arc`.
+fn arc_extrema(
+    arc: &ModelArc,
+    base: f64,
+    side: impl Fn(Vector3) -> f64,
+    mut include: impl FnMut(f64),
+) {
+    let (k1, k2) = (side(arc.u), side(arc.v));
+    let at = |t: f64| base + k1 * t.cos() + k2 * t.sin();
+    include(at(arc.start));
+    include(at(arc.start + arc.sweep));
+    let peak = k2.atan2(k1);
+    for extreme in [peak, peak + std::f64::consts::PI] {
+        if (extreme - arc.start).rem_euclid(std::f64::consts::TAU) <= arc.sweep {
+            include(at(extreme));
+        }
+    }
 }
 
 /// The sign of the rotation about `axis` that moves the profile towards its
@@ -993,16 +1035,7 @@ fn towards_normal(axis: &AxisValue, profile: &Profile, full_turn: bool) -> Resul
             arc.centre.y - centre.y,
             arc.centre.z - centre.z,
         ));
-        let (k1, k2) = (side(arc.u), side(arc.v));
-        let at = |t: f64| k0 + k1 * t.cos() + k2 * t.sin();
-        classify(at(arc.start));
-        classify(at(arc.start + arc.sweep));
-        let peak = k2.atan2(k1);
-        for extreme in [peak, peak + std::f64::consts::PI] {
-            if (extreme - arc.start).rem_euclid(std::f64::consts::TAU) <= arc.sweep {
-                classify(at(extreme));
-            }
-        }
+        arc_extrema(arc, k0, side, &mut classify);
     }
     match (positive, negative) {
         (true, false) => Ok(1.0),
@@ -1018,10 +1051,13 @@ fn revolve(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-    profile: &Profile,
     selection: OrderedSelection,
+    run: &ProfileRun<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
+    let Some(profile) = run.geometry.first() else {
+        return Err("the revolution has no profile geometry".to_owned());
+    };
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if !is(kind, KIND_FINITE) && !is(kind, KIND_FULL_TURN) {
         return Err(format!(
@@ -1034,33 +1070,44 @@ fn revolve(
     if angle <= 0.0 || angle > std::f64::consts::TAU + EPS_FULL_TURN {
         return Err(format!("the sweep angle {angle} is not in (0, 2*pi]"));
     }
-    let span = if is(side, SIDE_BOTH) {
+    let (span, sense_assumed) = if is(side, SIDE_BOTH) {
         // The stored angle is the total sweep of both sides.
-        Span::Symmetric {
-            amount: Some(Dimension::Literal(
-                Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
-            )),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        }
+        (
+            Span::Symmetric {
+                amount: Some(Dimension::Literal(
+                    Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
+                )),
+                measure: Some(SymmetricMeasure::Total),
+                limit: None,
+            },
+            false,
+        )
     } else {
         let full_turn = is(angle, std::f64::consts::TAU);
+        let (towards, assumed) = match towards_normal(&axis, profile, false) {
+            Ok(sign) => (sign, false),
+            Err(_) if full_turn => (towards_normal(&axis, profile, true)?, true),
+            Err(reason) => return Err(reason),
+        };
         let sign = if is(side, SIDE_ALONG) {
-            towards_normal(&axis, profile, full_turn)?
+            towards
         } else if is(side, SIDE_AGAINST) {
-            -towards_normal(&axis, profile, full_turn)?
+            -towards
         } else {
             return Err(format!("the side value {side} is not 1, 2 or 3"));
         };
-        Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(Dimension::Literal(
-                Angle::new(sign * angle)
-                    .ok_or_else(|| "the sweep angle is not finite".to_owned())?,
-            ))),
-        }
+        (
+            Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::Amount(Dimension::Literal(
+                    Angle::new(sign * angle)
+                        .ok_or_else(|| "the sweep angle is not finite".to_owned())?,
+                ))),
+            },
+            assumed,
+        )
     };
-    if !is(side, SIDE_BOTH) && towards_normal(&axis, profile, false).is_err() {
+    if sense_assumed {
         losses.push(SolidEdgeLossCode::FeatureRevolveSenseAssumed.note(format!(
             "feature object {:#x}: the full-turn profile crosses the axis; positive rotation is assumed for side 2 and negative rotation for side 1; an edit to a partial angle requires a side choice",
             object.id
@@ -1075,7 +1122,7 @@ fn revolve(
         }),
         span: Some(span),
         fit: None,
-        output: output(false),
+        output: output(run.cut),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
@@ -1100,6 +1147,38 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
     )
 }
 
+fn entity_pick_filter_in<'a>(
+    sketch: &SketchId,
+    selection: &OrderedSelection,
+    rows: impl Iterator<
+        Item = &'a cadmpeg_ir::design::ops::sketch::SketchEntity<
+            cadmpeg_ir::design::ops::sketch::Planar,
+        >,
+    >,
+) -> Option<std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>> {
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    let mut wanted = std::collections::BTreeSet::new();
+    for pick in picks.as_slice() {
+        match &pick.target {
+            PickTarget::Sketch(picked) if picked == sketch => return None,
+            PickTarget::SketchEntity(entity) => {
+                wanted.insert(entity);
+            }
+            _ => {}
+        }
+    }
+    if wanted.is_empty() {
+        return None;
+    }
+    let entities = rows
+        .filter(|row| &row.sketch == sketch && wanted.contains(&row.id))
+        .map(|row| row.id.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    (!entities.is_empty()).then_some(entities)
+}
+
 /// Entity identifiers in `selection` belonging to `sketch`, or `None` when
 /// `selection` picks the whole `sketch` (or selects no entity of `sketch`).
 pub(crate) fn entity_pick_filter(
@@ -1107,26 +1186,27 @@ pub(crate) fn entity_pick_filter(
     sketch: &SketchId,
     selection: &OrderedSelection,
 ) -> Option<std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>> {
-    let Picks::Named(picks) = &selection.picks else {
+    entity_pick_filter_in(sketch, selection, ir.design.sketch_entities.iter())
+}
+
+fn profile_from_iter<'a>(
+    sketch: &cadmpeg_ir::design::ops::sketch::Sketch,
+    selection: &OrderedSelection,
+    rows: impl Iterator<
+            Item = &'a cadmpeg_ir::design::ops::sketch::SketchEntity<
+                cadmpeg_ir::design::ops::sketch::Planar,
+            >,
+        > + Clone,
+) -> Option<Profile> {
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
     };
-    let mut entities = std::collections::BTreeSet::new();
-    for pick in picks.as_slice() {
-        match &pick.target {
-            PickTarget::Sketch(picked) if picked == sketch => return None,
-            PickTarget::SketchEntity(entity)
-                if ir
-                    .design
-                    .sketch_entities
-                    .iter()
-                    .any(|row| &row.id == entity && &row.sketch == sketch) =>
-            {
-                entities.insert(entity.clone());
-            }
-            _ => {}
-        }
-    }
-    (!entities.is_empty()).then_some(entities)
+    let frame = plane.resolved.clone()?;
+    let filter = entity_pick_filter_in(&sketch.id, selection, rows.clone());
+    let entities = rows.filter(|entity| {
+        entity.sketch == sketch.id && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
+    });
+    Some(profile_geometry_of(frame, entities))
 }
 
 pub(crate) fn profile_of_selection(
@@ -1135,27 +1215,38 @@ pub(crate) fn profile_of_selection(
     selection: &OrderedSelection,
 ) -> Option<Profile> {
     let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
-    let frame = sketch_frame(ir, &sketch.id)?;
-    let filter = entity_pick_filter(ir, &sketch.id, selection);
-    Some(profile_geometry(ir, &sketch.id, frame, filter.as_ref()))
+    profile_from_iter(sketch, selection, ir.design.sketch_entities.iter())
 }
 
-fn profile_geometry(
+fn profile_of_selection_indexed(
     ir: &CadIr,
     id: &SketchId,
+    selection: &OrderedSelection,
+    sketch_indices: &BTreeMap<SketchId, usize>,
+    entities_by_sketch: &BTreeMap<SketchId, Vec<usize>>,
+) -> Option<Profile> {
+    let sketch = ir.design.sketches.get(*sketch_indices.get(id)?)?;
+    let indices: &[usize] = entities_by_sketch.get(id).map_or(&[], Vec::as_slice);
+    let rows = indices
+        .iter()
+        .filter_map(|&idx| ir.design.sketch_entities.get(idx));
+    profile_from_iter(sketch, selection, rows)
+}
+
+fn profile_geometry_of<'a>(
     frame: FrameValue,
-    filter: Option<&std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>>,
+    entities: impl Iterator<
+        Item = &'a cadmpeg_ir::design::ops::sketch::SketchEntity<
+            cadmpeg_ir::design::ops::sketch::Planar,
+        >,
+    >,
 ) -> Profile {
     let mut points = Vec::new();
     let mut arcs = Vec::new();
     let mut poles = Vec::new();
     let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
     let scaled = |axis: Vector3, r: f64| Vector3::new(axis.x * r, axis.y * r, axis.z * r);
-    for entity in
-        ir.design.sketch_entities.iter().filter(|entity| {
-            &entity.sketch == id && filter.is_none_or(|set| set.contains(&entity.id))
-        })
-    {
+    for entity in entities {
         let EntityDefinition::Free(curve) = &entity.definition else {
             continue;
         };
@@ -1227,7 +1318,6 @@ fn profile_geometry(
         }
     }
     Profile {
-        id: id.clone(),
         frame,
         points,
         arcs,
@@ -1293,7 +1383,27 @@ pub(crate) fn project(
         .iter()
         .enumerate()
         .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .collect::<BTreeMap<_, _>>();
+    let sketch_indices = ir
+        .design
+        .sketches
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<BTreeMap<_, _>>();
+    let mut sketch_by_owner = BTreeMap::new();
+    for sketch in &ir.design.sketches {
+        sketch_by_owner
+            .entry(sketch.owner.clone())
+            .or_insert_with(|| sketch.id.clone());
+    }
+    let mut entities_by_sketch = BTreeMap::<SketchId, Vec<usize>>::new();
+    for (i, entity) in ir.design.sketch_entities.iter().enumerate() {
+        entities_by_sketch
+            .entry(entity.sketch.clone())
+            .or_default()
+            .push(i);
+    }
     for (object_id, function, object, end) in part_functions(cluster, types, listed, |_| true) {
         let Some(shape) = shape(function) else {
             continue;
@@ -1329,11 +1439,19 @@ pub(crate) fn project(
                 )?;
                 let geometry = sketches
                     .iter()
-                    .filter_map(|id| profile_of_selection(ir, id, &selection))
+                    .filter_map(|id| {
+                        profile_of_selection_indexed(
+                            ir,
+                            id,
+                            &selection,
+                            &sketch_indices,
+                            &entities_by_sketch,
+                        )
+                    })
                     .collect::<Vec<_>>();
                 let run = ProfileRun {
-                    sketches: &sketches,
                     geometry: &geometry,
+                    sketch_count: sketches.len(),
                     profiles_read: stated_profiles.len(),
                     stored: profiles.len(),
                     cut,
@@ -1343,13 +1461,14 @@ pub(crate) fn project(
                     mut operation,
                     profile_side_unread,
                     limit_note,
-                } = extrude(cluster, types, &object, end, &run)?;
-                if let FeatureOperation::Extrude(extrude) = &mut operation {
-                    extrude.profile = selection;
-                }
+                    draft_note,
+                } = extrude(cluster, types, &object, end, selection, &run)?;
+                let has_draft = draft_note.is_some();
                 losses.extend(limit_note);
+                losses.extend(draft_note);
                 let side = open_side::read(ir, cluster, types, &object, end, &profiles, &run);
-                let all_closed = profiles.len() == stated_profiles.len()
+                let all_closed = profiles.len() > 1
+                    && profiles.len() == stated_profiles.len()
                     && !profile_side_unread
                     && matches!(&side, Ok((options, _)) if options.is_empty())
                     && profiles.iter().all(|profile| {
@@ -1375,11 +1494,13 @@ pub(crate) fn project(
                 }
                 if profiles.len() > 1
                     && !all_closed
-                    && slot(
-                        &object,
-                        end + (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE,
-                        multi_profile_slots::PROFILE_SIDE,
-                    )? == 0
+                    && extrude_profile_shift(profiles.len())
+                        .and_then(|shift| end.checked_add(shift))
+                        .ok_or_else(|| "the parameter offset overflows".to_owned())
+                        .and_then(|shifted| {
+                            slot(&object, shifted, multi_profile_slots::PROFILE_SIDE)
+                        })?
+                        == 0
                 {
                     losses.push(SolidEdgeLossCode::FeatureProfileSideAssumed.note(format!(
                         "feature object {:#x}: the empty profile-side slot leaves an open or \
@@ -1428,7 +1549,7 @@ pub(crate) fn project(
                         )),
                     );
                 }
-                unread += usize::from(profile_side_unread);
+                unread += usize::from(profile_side_unread) + usize::from(has_draft);
                 Ok(operation)
             })(),
             Shape::Revolve { cut } => {
@@ -1439,10 +1560,7 @@ pub(crate) fn project(
                     .and_then(|profile| {
                         crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
                     })
-                    .or_else(|| {
-                        let owned = ir.design.sketches.iter().find(|sketch| sketch.owner == id);
-                        owned.map(|sketch| sketch.id.clone())
-                    });
+                    .or_else(|| sketch_by_owner.get(&id).cloned());
                 let Some(sketch) = sketch else {
                     continue;
                 };
@@ -1462,22 +1580,29 @@ pub(crate) fn project(
                     .or_else(|| profile_selection(&sketch).ok());
                 let (Some(selection), Some(profile)) = (
                     selection.clone(),
-                    selection.and_then(|sel| profile_of_selection(ir, &sketch, &sel)),
+                    selection.and_then(|sel| {
+                        profile_of_selection_indexed(
+                            ir,
+                            &sketch,
+                            &sel,
+                            &sketch_indices,
+                            &entities_by_sketch,
+                        )
+                    }),
                 ) else {
                     continue;
                 };
-                revolve(cluster, types, &object, end, &profile, selection, losses).map(
+                let run = ProfileRun {
+                    geometry: std::slice::from_ref(&profile),
+                    sketch_count: 1,
+                    profiles_read: 1,
+                    stored: 1,
+                    cut,
+                    keys,
+                };
+                revolve(cluster, types, &object, end, selection, &run, losses).map(
                     |mut operation| {
                         if let FeatureOperation::Revolve(ref mut definition) = operation {
-                            definition.output = output(cut);
-                            let run = ProfileRun {
-                                sketches: std::slice::from_ref(&profile.id),
-                                geometry: std::slice::from_ref(&profile),
-                                profiles_read: 1,
-                                stored: 1,
-                                cut,
-                                keys,
-                            };
                             let profiles = stored.as_slice();
                             let side =
                                 open_side::read(ir, cluster, types, &object, end, profiles, &run);

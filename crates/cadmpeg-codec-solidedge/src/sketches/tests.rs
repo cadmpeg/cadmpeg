@@ -1285,3 +1285,10 @@ fn legacy_named_profile_reads_members_at_extended_offset_without_plane_ref() {
     assert!(refused.ir().design.sketches.is_empty());
     assert!(!messages(&refused, "sketch.unread").is_empty());
 }
+
+#[test]
+fn a_spline_whose_knot_multiplicities_overflow_is_unread() {
+    let result = spline_profile(&[(4, 0.0), (5, 0.25), (5, 0.5), (5, 1.0)]);
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
+    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+}

@@ -124,7 +124,10 @@ impl PointKind {
 
 /// A resolved keypoint target before mutating output arenas.
 pub(super) enum PointPlan {
-    Existing(SketchEntityId),
+    Existing {
+        id: SketchEntityId,
+        coords: Option<(f64, f64)>,
+    },
     Mint {
         member: u32,
         curve_id: SketchEntityId,
@@ -153,34 +156,27 @@ impl Keypoints {
 
     /// Coordinates in millimetres of a resolved point plan, whether newly
     /// planned, previously minted, or an existing point entity.
-    pub(super) fn coords(&self, sketch: &SketchContext, plan: &PointPlan) -> Option<(f64, f64)> {
+    pub(super) fn coords(&self, plan: &PointPlan) -> Option<(f64, f64)> {
         match plan {
             PointPlan::Mint { position, .. } => {
                 let p = position.get();
                 Some((p.u, p.v))
             }
-            PointPlan::Existing(id) => self.coords.get(id).copied().or_else(|| {
-                sketch.curves.values().find_map(|(cid, curve)| {
-                    if cid != id {
-                        return None;
-                    }
-                    match curve {
-                        PlanarCurve::Point(p) => {
-                            let p = p.get();
-                            Some((p.u, p.v))
-                        }
-                        _ => None,
-                    }
-                })
-            }),
+            PointPlan::Existing { id, coords } => {
+                (*coords).or_else(|| self.coords.get(id).copied())
+            }
         }
     }
 
     /// Resolve `(member, selector)` without mutating output arenas.
     fn plan(&self, sketch: &SketchContext, member: u32, selector: u32) -> Option<PointPlan> {
         let (curve_id, curve) = sketch.curves.get(&member)?;
-        if let PlanarCurve::Point(_) = curve {
-            return (selector == SEL_CENTER).then(|| PointPlan::Existing(curve_id.clone()));
+        if let PlanarCurve::Point(point) = curve {
+            let p = point.get();
+            return (selector == SEL_CENTER).then(|| PointPlan::Existing {
+                id: curve_id.clone(),
+                coords: Some((p.u, p.v)),
+            });
         }
         let cw = sketch.cw_arcs.contains(&member);
         let kind = match selector {
@@ -205,7 +201,10 @@ impl Keypoints {
         let (curve_id, curve) = sketch.curves.get(&member)?;
         let key = (member, kind);
         if let Some(id) = self.minted.get(&key) {
-            return Some(PointPlan::Existing(id.clone()));
+            return Some(PointPlan::Existing {
+                id: id.clone(),
+                coords: self.coords.get(id).copied(),
+            });
         }
         let coords = point_position(curve, kind)?;
         let position = FinitePoint2::new(Point2 {
@@ -229,7 +228,7 @@ impl Keypoints {
         out: &mut ProjectedRelations,
     ) -> Result<SketchEntityId, CodecError> {
         match plan {
-            PointPlan::Existing(id) => Ok(id),
+            PointPlan::Existing { id, .. } => Ok(id),
             PointPlan::Mint {
                 member,
                 curve_id,
@@ -294,7 +293,7 @@ impl Keypoints {
 }
 
 /// Coordinates in millimetres of `kind` on canonical `curve`.
-fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f64, f64)> {
+pub(super) fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f64, f64)> {
     match kind {
         PointKind::Start => curve_ends(curve).ok().flatten().map(|[start, _]| start),
         PointKind::End => curve_ends(curve).ok().flatten().map(|[_, end]| end),
