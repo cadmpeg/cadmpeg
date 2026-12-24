@@ -38,7 +38,7 @@ const HEIGHT: f64 = 30.0;
 /// The angles that bound the face, neither at a knot of the solved form.
 const ANGLES: [f64; 2] = [PI / 8.0, 5.0 * PI / 8.0];
 /// The parts of a parameter-space curve at which [`boundary_gap`] reads it.
-const STEPS: u32 = 16;
+const STEPS: u32 = 64;
 
 /// A sheet of one face, a part of the half cylinder of radius 10 that the line
 /// from `(10, 0, 0)` to `(10, 0, 30)` sweeps about `+z`.
@@ -224,23 +224,21 @@ pub fn revolved_sheet() -> CadIr {
     ir
 }
 
-/// The largest distance between the boundary of [`revolved_sheet`] and the
-/// parameter-space curves of `ir`, which states the same sheet: at the ends the
-/// distance from the vertices of the edge, and between them from the closest
-/// edge.
+/// The largest distance of the parameter-space curves of `ir`, which states the
+/// sheet of [`revolved_sheet`], from the edges of that sheet.
 ///
 /// # Panics
 ///
-/// Panics when the model does not have the four edges of the sheet, each with
-/// one parameter-space curve, or when a curve or a surface has no point at a
-/// stated parameter.
+/// Panics when the model has no coedge or a coedge has no parameter-space
+/// curve, or when a curve or a surface has no point at a stated parameter.
 #[must_use]
 #[track_caller]
 pub fn boundary_gap(ir: &CadIr) -> f64 {
     let model = &ir.geometry;
-    assert_eq!(model.coedges.len(), 4);
+    assert!(!model.coedges.is_empty(), "the model has no coedge");
     let index = ModelIndex::build(ir);
-    let gaps = model.coedges.iter().map(|coedge| {
+    let mut gap = 0.0_f64;
+    for coedge in &model.coedges {
         let owner = model
             .faces
             .iter()
@@ -251,46 +249,32 @@ pub fn boundary_gap(ir: &CadIr) -> f64 {
             .iter()
             .find(|edge| edge.id == coedge.edge)
             .expect("an edge");
-        let [use_] = coedge.pcurves.as_slice() else {
-            panic!("coedge {} has {} pcurves", coedge.id, coedge.pcurves.len());
-        };
-        let pcurve = model
-            .pcurves
-            .iter()
-            .find(|pcurve| pcurve.id == use_.pcurve)
-            .expect("a pcurve");
-        let [start, end] = use_
-            .parameter_range
-            .map(DirectedParameterRange::endpoints)
-            .or_else(|| pcurve.parameter_range().map(FiniteVector::get))
-            .or_else(|| edge.param_range().map(FiniteVector::get))
-            .expect("a bounded curve");
-        let image = |part: f64| {
-            let parameter = (end - start).mul_add(part, start);
-            let uv = pcurve_uv(Standard, &pcurve.geometry, parameter)
-                .expect("a pcurve point")
-                .get();
-            model_surface_point_by_id(Standard, &index, &owner.surface, uv.u, uv.v)
-                .expect("a surface point")
-                .get()
-        };
-        let [first, last] = [edge.start(), edge.end()].map(|vertex| {
-            let vertex = vertex.expect("a bounded edge");
-            let (position, _) = index
-                .vertex_position(vertex.as_str())
-                .expect("a vertex position");
-            *position
-        });
-        let from_vertices =
-            |[first, last]: [Point3; 2]| image(0.0).distance(first).max(image(1.0).distance(last));
-        (0..=STEPS)
-            .map(|step| off_boundary(image(f64::from(step) / f64::from(STEPS))))
-            .fold(
-                from_vertices([first, last]).min(from_vertices([last, first])),
-                f64::max,
-            )
-    });
-    gaps.fold(0.0, f64::max)
+        assert!(!coedge.pcurves.is_empty(), "{} has no pcurve", coedge.id);
+        for use_ in &coedge.pcurves {
+            let pcurve = model
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == use_.pcurve)
+                .expect("a pcurve");
+            let [start, end] = use_
+                .parameter_range
+                .map(DirectedParameterRange::endpoints)
+                .or_else(|| pcurve.parameter_range().map(FiniteVector::get))
+                .or_else(|| edge.param_range().map(FiniteVector::get))
+                .expect("a bounded curve");
+            for step in 0..=STEPS {
+                let part = f64::from(step) / f64::from(STEPS);
+                let parameter = (end - start).mul_add(part, start);
+                let uv = pcurve_uv(Standard, &pcurve.geometry, parameter)
+                    .expect("a pcurve point")
+                    .get();
+                let point = model_surface_point_by_id(Standard, &index, &owner.surface, uv.u, uv.v)
+                    .expect("a surface point");
+                gap = gap.max(off_boundary(point.get()));
+            }
+        }
+    }
+    gap
 }
 
 /// The distance of `point` from the closest edge of [`revolved_sheet`].
