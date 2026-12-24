@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Type-81 record scan tests.
 
-use super::{entity_51_records, scanned_entity_51};
+use super::{entity_51_header_at, entity_51_records, scanned_entity_51};
+use crate::test_support::transmit::{counted_node, transmit_header_of};
 
 /// A type-81 record with one trailing reference for each reference after the
 /// fifth. `prefix` is the byte before each reference and at the end.
@@ -68,6 +69,81 @@ fn a_plain_reference_lane_with_a_high_byte_of_one_can_end_the_stream() {
     let records = entity_51_records(&bytes);
     assert_eq!(records.len(), 1);
     assert!(records[0].references().eq(references));
+}
+
+#[test]
+fn a_plain_reference_lane_with_a_high_byte_of_one_can_precede_a_record() {
+    // The prefixed form of the first lane meets the pointer `86 01 92 00`,
+    // whose quotient is negative. The prefixed form of the second lane reads
+    // to its end, inside the next record.
+    let lanes: [&[u32]; 2] = [
+        &[353, 1, 395, 390, 402, 1, 1, 403, 404],
+        &[333, 1, 1, 304, 1, 300],
+    ];
+    let values = [
+        counted_node(0x52, 1, 300, &7_u32.to_be_bytes()),
+        counted_node(0x53, 1, 300, &0.25_f64.to_be_bytes()),
+        vec![0, 1, 0, 1],
+    ];
+    for references in lanes {
+        for next in &values {
+            let mut bytes = record(397, 551, 30, references, false);
+            let end = bytes.len();
+            bytes.extend(next);
+
+            let scan = scanned_entity_51(&bytes);
+            let [read] = scan.records.as_slice() else {
+                panic!("one record: {:?}", scan.records);
+            };
+            assert!(read.references().eq(references.iter().copied()));
+            assert_eq!(read.byte_len, end);
+            assert!(scan.refused.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_transmit_description_selects_the_form_of_a_lane_that_fits_both() {
+    let references = [333, 1, 1, 304, 1, 300];
+    let payload = [1_u32, 2, 3, 4, 5].map(u32::to_be_bytes).concat();
+    for (description, owner) in [
+        (&b": TRANSMIT FILE (partition) attributes"[..], 333),
+        (&b": TRANSMIT FILE created by a modeller"[..], 333),
+        (&b": TRANSMIT FILE (deltas) attributes"[..], 0x4d00),
+    ] {
+        let mut bytes = transmit_header_of(description, b"SCH_999_13006", None);
+        bytes.extend(record(700, 4, 16, &references, false));
+        // Both ends are at the bytes `00 52`: the tag, and the identity.
+        bytes.extend(counted_node(0x52, 5, 0x52, &payload));
+
+        let records = entity_51_records(&bytes);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].leading_references[0], owner);
+    }
+}
+
+#[test]
+fn a_scanned_header_without_fields_states_its_owner() {
+    let header = |owner: u32| {
+        let bytes = record(700, 4, 16, &[owner, 1, 1, 1, 1], false);
+        entity_51_header_at(&bytes, 0).map(|header| header.reference_count)
+    };
+    assert_eq!(header(300), Some(5));
+    assert_eq!(header(1), None);
+    assert_eq!(header(0), None);
+}
+
+#[test]
+fn a_value_lane_that_holds_a_tag_value_does_not_hide_the_next_record() {
+    let payload = [81_u32, 0].map(u32::to_be_bytes).concat();
+    let mut bytes = counted_node(0x52, 2, 900, &payload);
+    let offset = bytes.len();
+    bytes.extend(record(700, 4, 16, &[300, 1, 1, 1, 1, 900], false));
+
+    let scan = scanned_entity_51(&bytes);
+    assert_eq!(scan.records.len(), 1);
+    assert_eq!(scan.records[0].offset, offset);
+    assert!(scan.refused.is_empty());
 }
 
 #[test]

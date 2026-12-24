@@ -11,6 +11,9 @@ const QUOTIENT_UNIT: u32 = 32_767;
 // resource-cap: MAX_VALUE = 1
 pub(crate) const MAX_VALUE: u32 = 32_768 * 32_767;
 
+/// The byte count of the two-word form.
+pub(crate) const MAX_LEN: usize = 4;
+
 /// The encoded value of the one or two words that `word` reads in order.
 #[must_use]
 pub(crate) fn from_words(word: &mut impl FnMut() -> Option<i16>) -> Option<u32> {

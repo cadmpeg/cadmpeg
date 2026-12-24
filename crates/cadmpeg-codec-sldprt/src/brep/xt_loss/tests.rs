@@ -179,8 +179,8 @@ fn an_exhausted_completion_phase_charges_the_budget_loss() {
     );
     assert_eq!(
         note.message,
-        "adaptive geometry certification, coupled EXT11 support-UV fitting stopped at the work \
-         limit before every carrier completed"
+        "checks of curves and surfaces against the topology, fits of support UV values through \
+         the opposite support surface stopped at the work limit before every carrier completed"
     );
 }
 

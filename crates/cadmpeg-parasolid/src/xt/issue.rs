@@ -703,6 +703,10 @@ impl LaneGeometryFailure {
     }
 }
 
+/// The report label of the opposite-chart transfer phase.
+const OPPOSITE_SUPPORT_TRANSFER: &str =
+    "transfer of parameter curves from the opposite support surface";
+
 /// Facts of the model-wide geometry phases that stopped at a local work bound.
 ///
 /// The host decides the report text and loss codes; this type names no code.
@@ -737,7 +741,7 @@ impl XtCompletionBoundFacts {
     pub fn bounded_message(&self) -> Option<String> {
         let phases = self
             .adaptive_geometry_exhausted
-            .then_some("adaptive geometry certification")
+            .then_some("checks of curves and surfaces against the topology")
             .into_iter()
             .chain(self.bounded_phases.iter().copied())
             .collect::<Vec<_>>();
@@ -879,48 +883,41 @@ pub(crate) fn open_intersection_lanes(
 #[must_use]
 pub fn completion_bound_facts(ir: &CadIr, stats: &XtStats) -> XtCompletionBoundFacts {
     let completion_budget = &stats.completion;
+    let stopped = |phase: SupportUvPhaseStatus| phase.samples_exhausted || phase.geometry_exhausted;
     let phases = [
-        completion_budget
-            .pcurves
-            .exact_boundary_exhausted
-            .then_some("exact-boundary transfer"),
-        completion_budget
-            .pcurves
-            .transfer_exhausted
-            .then_some("opposite-chart transfer"),
-        completion_budget
-            .serialized
-            .samples_exhausted
-            .then_some("support-UV consistency checks"),
-        completion_budget
-            .direct
-            .samples_exhausted
-            .then_some("EXT11 support-UV fitting"),
-        completion_budget
-            .coupled
-            .samples_exhausted
-            .then_some("coupled EXT11 support-UV fitting"),
-        completion_budget
-            .pcurves
-            .geometry_exhausted
-            .then_some("pcurve geometry fitting"),
-        completion_budget
-            .serialized
-            .geometry_exhausted
-            .then_some("serialized support-UV geometry fitting"),
-        completion_budget
-            .direct
-            .geometry_exhausted
-            .then_some("support-UV geometry fitting"),
-        completion_budget
-            .coupled
-            .geometry_exhausted
-            .then_some("coupled support-UV geometry fitting"),
-        completion_budget
-            .support_uv_lane_geometry_exhausted
-            .then_some("support-UV lane geometry slices"),
+        (
+            completion_budget.pcurves.exact_boundary_exhausted,
+            "transfer of parameter curves from surface boundaries",
+        ),
+        (
+            completion_budget.pcurves.transfer_exhausted,
+            OPPOSITE_SUPPORT_TRANSFER,
+        ),
+        (
+            completion_budget.pcurves.geometry_exhausted,
+            "fits of parameter curves to intersection charts",
+        ),
+        (
+            stopped(completion_budget.serialized),
+            "checks of stored support UV values",
+        ),
+        (
+            stopped(completion_budget.direct),
+            "fits of missing support UV values",
+        ),
+        (
+            stopped(completion_budget.coupled),
+            "fits of support UV values through the opposite support surface",
+        ),
+        (
+            completion_budget.support_uv_lane_geometry_exhausted,
+            "single fits of support UV values",
+        ),
     ];
-    let mut bounded_phases: Vec<&'static str> = phases.into_iter().flatten().collect();
+    let mut bounded_phases = phases
+        .into_iter()
+        .filter_map(|(stopped, label)| stopped.then_some(label))
+        .collect::<Vec<_>>();
     let mut budget_stopped_lanes = 0;
     let mut unresolved = Vec::new();
     for (procedural, side, support) in open_intersection_lanes(ir) {
@@ -949,7 +946,7 @@ pub fn completion_bound_facts(ir: &CadIr, stats: &XtStats) -> XtCompletionBoundF
     };
     geometry.sort_unstable();
     if budget_stopped_lanes > 0 && bounded_phases.is_empty() {
-        bounded_phases.push("opposite-chart transfer lane slices");
+        bounded_phases.push(OPPOSITE_SUPPORT_TRANSFER);
     }
     XtCompletionBoundFacts {
         budget_stopped_lanes,
@@ -1479,8 +1476,8 @@ mod tests {
         assert_eq!(
             facts(&reached, true).bounded_message().as_deref(),
             Some(
-                "pcurve geometry fitting stopped at the work limit before every carrier \
-                 completed; 1 intersection pcurve lane(s) stopped at a work limit"
+                "fits of parameter curves to intersection charts stopped at the work limit before \
+                 every carrier completed; 1 intersection pcurve lane(s) stopped at a work limit"
             )
         );
     }

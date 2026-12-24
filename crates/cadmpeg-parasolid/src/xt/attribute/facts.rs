@@ -284,7 +284,14 @@ pub fn attribute_facts_with_primary(
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);
-            let prefixes = readers::definition_prefixes(bytes);
+            let readers::ScannedDefinitionPrefixes { prefixes, refused } =
+                readers::scanned_definition_prefixes(bytes, &identifiers);
+            unresolved.extend(refused.into_iter().map(|(offset, xmt)| {
+                AttributeUnresolved::DefinitionRefused {
+                    offset,
+                    xmt: u32::from(xmt),
+                }
+            }));
             let initial_lists = field_name_lists(
                 readers::scanned_attribute_definitions(bytes, &prefixes, &identifiers)
                     .iter()

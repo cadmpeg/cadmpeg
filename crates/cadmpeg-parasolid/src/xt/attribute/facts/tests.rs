@@ -453,6 +453,50 @@ fn a_definition_without_a_unique_identifier_is_refused_with_a_fact() {
     );
 }
 
+/// Scanned declarations with one unreadable field each: a null type id, an
+/// action code outside its domain, and a field-name reference whose remainder
+/// word -32768 has no magnitude (`parasolid.md` §1).
+fn declarations_with_an_unreadable_field() -> [Vec<u8>; 3] {
+    let mut names = definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]);
+    let field_names = 24;
+    names.splice(field_names..field_names + 2, [0x80, 0x00, 0, 1]);
+    [
+        definition(50, 60, 0, [0; 8], 1, &FLAGS_14, &[1]),
+        definition(50, 60, 8000, [7, 0, 0, 0, 0, 0, 0, 0], 1, &FLAGS_14, &[1]),
+        names,
+    ]
+}
+
+#[test]
+fn a_scanned_declaration_with_an_unreadable_field_is_refused_with_a_fact() {
+    for declaration in declarations_with_an_unreadable_field() {
+        let mut bytes = key(60, "CLASS");
+        let offset = bytes.len();
+        bytes.extend(declaration);
+
+        let facts = attribute_facts(&bytes).unwrap();
+        assert_eq!(facts.path, AttributeFactsPath::Scanned);
+        assert!(facts.classes.is_empty());
+        assert_eq!(
+            facts.unresolved,
+            [AttributeUnresolved::DefinitionRefused { offset, xmt: 50 }]
+        );
+        assert!(facts.refused_definitions().eq([50]));
+    }
+}
+
+#[test]
+fn a_scanned_tag_value_without_a_known_identifier_states_no_declaration() {
+    for declaration in declarations_with_an_unreadable_field() {
+        let mut bytes = key(61, "CLASS");
+        bytes.extend(declaration);
+
+        let facts = attribute_facts(&bytes).unwrap();
+        assert!(facts.classes.is_empty());
+        assert!(facts.unresolved.is_empty());
+    }
+}
+
 #[test]
 fn a_scanned_sixteen_flag_definition_uses_the_instance_value_families() {
     let mut bytes = key(60, "CLASS");

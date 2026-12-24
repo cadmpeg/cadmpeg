@@ -260,10 +260,10 @@ mod tests {
                     code.code()
                 );
             }
-            assert!(losses
-                .iter()
-                .any(|loss| loss.message.contains("pcurve geometry fitting")
-                    && loss.message.contains("2 intersection pcurve lane(s)")));
+            assert!(losses.iter().any(|loss| loss
+                .message
+                .contains("fits of parameter curves to intersection charts")
+                && loss.message.contains("2 intersection pcurve lane(s)")));
             assert!(ctx.resource_refusal().is_none());
         });
     }
