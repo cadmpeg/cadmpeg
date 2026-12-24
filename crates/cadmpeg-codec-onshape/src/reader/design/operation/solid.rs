@@ -377,6 +377,7 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
         faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
         thickness: Some(thickness),
+        join: None,
         boolean: Some(boolean(source)?),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
