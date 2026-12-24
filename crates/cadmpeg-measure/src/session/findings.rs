@@ -24,11 +24,11 @@
 //! one [`Check::MeasurementIncomplete`] info finding states how many faces
 //! and bodies the pass did not check.
 //!
-//! A body that a declared measure covers is measured once under a second
-//! allowance, for its row and its findings. Where that work runs out, the
-//! body is checked again under the findings allowance.
+//! A body that a declared measure covers is measured first, under a second
+//! allowance, for its row. The pass reads those results and measures only
+//! what that work did not finish.
 
-use crate::{fast_map, fast_map_with_capacity, FastMap};
+use crate::{fast_map, FastMap};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -96,7 +96,7 @@ impl<'ir> Measurer<'ir> {
 
     /// The findings of the document with the rows of the bodies in
     /// `declared_scope`. Such a body is measured once, for its row and for
-    /// its findings, under a pass allowance of its own.
+    /// its findings, under a pass allowance for the rows.
     pub(super) fn combined_findings_and_rows(
         &self,
         ctx: &DecodeContext<'_>,
@@ -108,11 +108,11 @@ impl<'ir> Measurer<'ir> {
     }
 
     /// The findings under `pass`, and the rows of the bodies in
-    /// `declared_scope` under `row_pass`. A declared body that `row_pass`
-    /// did not finish is checked under `pass` with the other bodies. A face
-    /// or edge whose slice refused a charge is starved: no finding names it
-    /// or the body that owns it, and the info finding counts the faces and
-    /// bodies left unchecked.
+    /// `declared_scope` under `row_pass`. What `row_pass` did not finish of
+    /// them is measured under `pass` with the other bodies. A face or edge
+    /// whose slice refused a charge is starved: no finding names it or the
+    /// body that owns it, and the info finding counts the faces and bodies
+    /// left unchecked.
     fn findings_under(
         &self,
         ctx: &DecodeContext<'_>,
@@ -125,65 +125,46 @@ impl<'ir> Measurer<'ir> {
         let (mut findings, mut unchecked) = self.ring_findings(pass);
         let placements = &self.body_placements()?;
 
-        let declared = if declared_scope.is_empty() {
-            None
-        } else {
-            let group = GroupPass {
-                measurer: self,
-                ctx,
-                pass: row_pass,
-                placements,
-            };
-            Some(group.rows(declared_scope)?)
-        };
-        let finished: BTreeSet<&'ir str> = declared
-            .iter()
-            .flat_map(|group| {
-                declared_scope
-                    .iter()
-                    .copied()
-                    .filter(move |body| group.finished(owners, body))
-            })
-            .collect();
-        let others = GroupPass {
+        let stage = |pass| Stage {
             measurer: self,
             ctx,
             pass,
             placements,
-        }
-        .checks(&finished)?;
-        let group_of = |body: Option<&str>| {
-            declared
-                .as_ref()
-                .filter(|_| body.is_some_and(|body| finished.contains(body)))
-                .unwrap_or(&others)
         };
+        let mut measured = stage(row_pass).rows(declared_scope)?;
+        let bodies = measured.bodies(self, placements);
+        let rows = geometry
+            .bodies
+            .iter()
+            .filter(|body| declared_scope.contains(body.id.as_str()))
+            .map(|body| bodies.row(body))
+            .collect();
+        stage(pass).checks(&mut measured)?;
 
         for face in &geometry.faces {
             let id = face.id.as_str();
-            let group = group_of(owners.face_body(face));
-            if group.starved.contains(id) {
+            if measured.starved.contains(id) {
                 unchecked.insert(id);
                 continue;
             }
-            let Some(result) = group.faces.get(id) else {
+            let Some(result) = measured.faces.get(id) else {
                 continue;
             };
             findings.extend(pcurve_order_findings(result));
             findings.extend(face_finding(result));
         }
+        let bodies = measured.bodies(self, placements);
         let mut unchecked_bodies = 0_usize;
         for body in &geometry.bodies {
             let id = body.id.as_str();
-            let group = group_of(Some(id));
-            if !group.closed.contains(id) {
+            if !measured.closed.contains(id) {
                 continue;
             }
-            if !group.finished(owners, id) {
+            if !measured.finished(owners, id) {
                 unchecked_bodies += 1;
                 continue;
             }
-            if let Some(conflict) = group.bodies(self, placements).volume_conflict(body) {
+            if let Some(conflict) = bodies.volume_conflict(body) {
                 findings.push(warning(
                     (
                         Check::Orientation,
@@ -216,15 +197,6 @@ impl<'ir> Measurer<'ir> {
                 related: Vec::new(),
             });
         }
-        let rows = declared.map_or_else(Vec::new, |group| {
-            let bodies = group.bodies(self, placements);
-            geometry
-                .bodies
-                .iter()
-                .filter(|body| declared_scope.contains(body.id.as_str()))
-                .map(|body| bodies.row(body))
-                .collect()
-        });
         Ok((findings, rows))
     }
 
@@ -314,22 +286,23 @@ impl<'ir> Measurer<'ir> {
     }
 }
 
-/// What one pass measured of a group of bodies.
+/// What the stages measured.
+#[derive(Default)]
 struct Measured<'ir> {
     edges: FastMap<&'ir str, EdgeGeometry<'ir>>,
     faces: FastMap<&'ir str, FaceResult<'ir>>,
-    /// The bodies of the group whose shells are all closed.
+    /// The bodies of the last stage whose shells are all closed.
     closed: BTreeSet<&'ir str>,
-    /// The reference point of each body whose fluxes the group reads.
+    /// The reference point of each body whose fluxes the faces hold.
     origins: FastMap<&'ir str, Point3>,
-    /// The edges and faces that a slice did not finish, and the bodies that
-    /// lack the detail of a face.
+    /// The edges and faces that a slice of the last stage did not finish, and
+    /// the bodies that lack the detail of a face.
     starved: BTreeSet<&'ir str>,
     witnesses_ran_out: bool,
 }
 
 impl<'ir> Measured<'ir> {
-    /// Whether the pass did all the work that the findings of `body` read.
+    /// Whether the stages did all the work that the findings of `body` read.
     fn finished(&self, owners: &Owners<'ir>, body: &str) -> bool {
         !self.witnesses_ran_out
             && !self.starved.contains(body)
@@ -357,24 +330,26 @@ impl<'ir> Measured<'ir> {
     }
 }
 
-/// The pass that measures one group of bodies.
-struct GroupPass<'a, 'ir> {
+/// Measurement work under one allowance.
+struct Stage<'a, 'ir> {
     measurer: &'a Measurer<'ir>,
     ctx: &'a DecodeContext<'a>,
     pass: &'a PassAllowance,
     placements: &'a FastMap<&'ir str, Outcome<Placement>>,
 }
 
-impl<'ir> GroupPass<'_, 'ir> {
-    /// The group of `scope` with every quantity of a body row.
+impl<'ir> Stage<'_, 'ir> {
+    /// Every quantity of the rows of the bodies in `scope`.
     fn rows(&self, scope: &BTreeSet<&'ir str>) -> Result<Measured<'ir>, ResourceLimit> {
         let owners = &self.measurer.owners;
+        let mut measured = Measured::default();
         let edges = scope
             .iter()
             .flat_map(|body| owners.body_edges(body))
             .collect();
-        let mut group = self.edges(edges, Work::Row, |body| scope.contains(body))?;
-        self.origins(&mut group, scope);
+        self.edges(&mut measured, edges, Work::Row)?;
+        measured.closed = self.closed(&measured.edges, |body| scope.contains(body));
+        self.origins(&mut measured, scope);
         // A declared volume or centroid can print the adaptive error itself.
         let reports_moments =
             self.measurer
@@ -402,7 +377,7 @@ impl<'ir> GroupPass<'_, 'ir> {
                 let solid = !reports_moments
                     && owners
                         .face_body(face)
-                        .is_some_and(|body| group.closed.contains(body));
+                        .is_some_and(|body| measured.closed.contains(body));
                 let needs = if solid {
                     FaceNeeds::Solid
                 } else {
@@ -411,16 +386,18 @@ impl<'ir> GroupPass<'_, 'ir> {
                 (face, needs)
             })
             .collect();
-        let measured = self.faces(&group, &faces, Work::Body)?;
-        self.keep_faces(&mut group, &faces, measured);
-        self.witnesses(&mut group)?;
-        Ok(group)
+        let results = self.faces(&measured, &faces, Work::Body)?;
+        self.keep_faces(&mut measured, &faces, results);
+        self.witnesses(&mut measured)?;
+        Ok(measured)
     }
 
-    /// The group of every face and body outside `finished`, with what the
-    /// findings read.
-    fn checks(&self, finished: &BTreeSet<&'ir str>) -> Result<Measured<'ir>, ResourceLimit> {
-        let owners = &self.measurer.owners;
+    /// What the findings read of every face and body, where `measured` lacks
+    /// it: no stage measured it, or a slice of the stage before did not
+    /// finish it.
+    fn checks(&self, measured: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
+        let starved = std::mem::take(&mut measured.starved);
+        measured.witnesses_ran_out = false;
         let faces: Vec<(&'ir Face, FaceNeeds)> = self
             .measurer
             .input
@@ -429,34 +406,34 @@ impl<'ir> GroupPass<'_, 'ir> {
             .faces
             .iter()
             .filter(|face| {
-                owners
-                    .face_body(face)
-                    .is_none_or(|body| !finished.contains(body))
+                let id = face.id.as_str();
+                starved.contains(id) || !measured.faces.contains_key(id)
             })
             .map(|face| (face, FaceNeeds::Orientation))
             .collect();
         let edges = faces
             .iter()
             .flat_map(|(face, _)| self.measurer.face_edges(face))
+            .filter(|edge| starved.contains(edge) || !measured.edges.contains_key(edge))
             .collect();
-        let mut group = self.edges(edges, Work::Orientation, |body| !finished.contains(body))?;
-        let closed = group.closed.clone();
-        self.origins(&mut group, &closed);
-        let measured = self.faces(&group, &faces, Work::Orientation)?;
-        self.keep_faces(&mut group, &faces, measured);
-        self.detail(&mut group)?;
-        self.witnesses(&mut group)?;
-        Ok(group)
+        self.edges(measured, edges, Work::Orientation)?;
+        measured.closed = self.closed(&measured.edges, |_| true);
+        let closed = measured.closed.clone();
+        self.origins(measured, &closed);
+        let results = self.faces(measured, &faces, Work::Orientation)?;
+        self.keep_faces(measured, &faces, results);
+        let coarse = faces.iter().map(|(face, _)| face.id.as_str()).collect();
+        self.detail(measured, &coarse)?;
+        self.witnesses(measured)
     }
 
-    /// A group with the edges `ids` measured under `work`, and the closed
-    /// bodies among those that `member` admits.
+    /// Measure the edges `ids` under `work`.
     fn edges(
         &self,
+        measured: &mut Measured<'ir>,
         ids: BTreeSet<&'ir str>,
         work: Work,
-        member: impl Fn(&str) -> bool,
-    ) -> Result<Measured<'ir>, ResourceLimit> {
+    ) -> Result<(), ResourceLimit> {
         let owners = &self.measurer.owners;
         let index: &ModelIndex<'ir> = &owners.index;
         let placements = self.placements;
@@ -464,7 +441,7 @@ impl<'ir> GroupPass<'_, 'ir> {
             .into_iter()
             .filter_map(|id| owners.edge(id).map(|edge| (id, edge)))
             .collect();
-        let measured = measured_in_order(
+        let results = measured_in_order(
             self.ctx,
             self.pass,
             ItemKind::Edge,
@@ -480,40 +457,41 @@ impl<'ir> GroupPass<'_, 'ir> {
                 measure_edge(&eval, owners, edge, &placement, work)
             },
         )?;
-        let mut edges = fast_map_with_capacity(needed.len());
-        let mut starved = BTreeSet::new();
-        for (&(id, _), (geometry, exhausted)) in needed.iter().zip(measured) {
+        measured.edges.reserve(needed.len());
+        for (&(id, _), (geometry, exhausted)) in needed.iter().zip(results) {
             if exhausted {
-                starved.insert(id);
+                measured.starved.insert(id);
             }
-            edges.insert(id, geometry);
+            measured.edges.insert(id, geometry);
         }
-        let closed = self
-            .measurer
-            .input
-            .ir
-            .geometry
-            .bodies
-            .iter()
-            .filter(|body| member(body.id.as_str()) && all_shells_closed(owners, &edges, body))
-            .map(|body| body.id.as_str())
-            .collect();
-        Ok(Measured {
-            edges,
-            faces: fast_map(),
-            closed,
-            origins: fast_map(),
-            starved,
-            witnesses_ran_out: false,
-        })
+        Ok(())
     }
 
-    /// Give each of `bodies` a reference point for its fluxes.
-    fn origins(&self, group: &mut Measured<'ir>, bodies: &BTreeSet<&'ir str>) {
+    /// The bodies that `member` admits whose shells are all closed over
+    /// `edges`.
+    fn closed(
+        &self,
+        edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
+        member: impl Fn(&str) -> bool,
+    ) -> BTreeSet<&'ir str> {
+        let owners = &self.measurer.owners;
+        let bodies = &self.measurer.input.ir.geometry.bodies;
+        bodies
+            .iter()
+            .filter(|body| member(body.id.as_str()) && all_shells_closed(owners, edges, body))
+            .map(|body| body.id.as_str())
+            .collect()
+    }
+
+    /// Give each of `bodies` a reference point for its fluxes. A body keeps
+    /// the one that its measured faces refer to.
+    fn origins(&self, measured: &mut Measured<'ir>, bodies: &BTreeSet<&'ir str>) {
+        let Measured { edges, origins, .. } = measured;
         for &body in bodies {
-            let placement = placement_in(self.placements, Some(body));
-            let origin = self.measurer.flux_origin(body, &group.edges, &placement);
-            group.origins.insert(body, origin);
+            origins.entry(body).or_insert_with(|| {
+                let placement = placement_in(self.placements, Some(body));
+                self.measurer.flux_origin(body, edges, &placement)
+            });
         }
     }
 
@@ -521,7 +499,7 @@ impl<'ir> GroupPass<'_, 'ir> {
     /// A face has a flux when its body has a reference point.
     fn faces(
         &self,
-        group: &Measured<'ir>,
+        measured: &Measured<'ir>,
         faces: &[(&'ir Face, FaceNeeds)],
         work: Work,
     ) -> Result<Vec<(FaceResult<'ir>, bool)>, ResourceLimit> {
@@ -545,44 +523,48 @@ impl<'ir> GroupPass<'_, 'ir> {
                 let input = FaceInput {
                     work,
                     owners,
-                    edges: &group.edges,
+                    edges: &measured.edges,
                     fidelity,
                     body,
                     placement: placement_in(placements, body),
-                    flux_origin: body.and_then(|body| group.origins.get(body).copied()),
+                    flux_origin: body.and_then(|body| measured.origins.get(body).copied()),
                 };
                 input.measure_for(&eval, face, needs)
             },
         )
     }
 
-    /// Put the results of `faces` in the group.
+    /// Keep the results of `faces`.
     fn keep_faces(
         &self,
-        group: &mut Measured<'ir>,
+        measured: &mut Measured<'ir>,
         faces: &[(&'ir Face, FaceNeeds)],
-        measured: Vec<(FaceResult<'ir>, bool)>,
+        results: Vec<(FaceResult<'ir>, bool)>,
     ) {
-        group.faces.reserve(faces.len());
-        for (&(face, _), (result, exhausted)) in faces.iter().zip(measured) {
+        measured.faces.reserve(faces.len());
+        for (&(face, _), (result, exhausted)) in faces.iter().zip(results) {
             let id = face.id.as_str();
-            if exhausted || self.measurer.uses_starved_edge(face, &group.starved) {
-                group.starved.insert(id);
+            if exhausted || self.measurer.uses_starved_edge(face, &measured.starved) {
+                measured.starved.insert(id);
             }
-            group.faces.insert(id, result);
+            measured.faces.insert(id, result);
         }
     }
 
-    /// Measure again, with their areas or adaptive errors, the faces whose
-    /// orientation readings leave that detail open. A shell-sign witness
-    /// bounds its uncertainty with the area of every member, and a closure
-    /// warning prints the adaptive error.
-    fn detail(&self, group: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
+    /// Measure again, with their areas or adaptive errors, the faces of
+    /// `coarse` whose orientation readings leave that detail open. A
+    /// shell-sign witness bounds its uncertainty with the area of every
+    /// member, and a closure warning prints the adaptive error.
+    fn detail(
+        &self,
+        measured: &mut Measured<'ir>,
+        coarse: &BTreeSet<&'ir str>,
+    ) -> Result<(), ResourceLimit> {
         let owners = &self.measurer.owners;
-        let bodies = group.bodies(self.measurer, self.placements);
+        let bodies = measured.bodies(self.measurer, self.placements);
         let mut detailed: BTreeMap<&'ir str, FaceNeeds> = BTreeMap::new();
-        for &id in &group.closed {
-            if group.finished(owners, id)
+        for &id in &measured.closed {
+            if measured.finished(owners, id)
                 && owners
                     .body(id)
                     .and_then(|body| bodies.volume_conflict(body))
@@ -596,7 +578,7 @@ impl<'ir> GroupPass<'_, 'ir> {
             let unconfirmed: BTreeSet<&ShellId> = owners
                 .body_faces(id)
                 .filter(|face| {
-                    group
+                    measured
                         .faces
                         .get(face)
                         .is_some_and(|result| result.verdict == Verdict::Unconfirmed)
@@ -607,7 +589,7 @@ impl<'ir> GroupPass<'_, 'ir> {
             // body's closure error observable for the first time.
             if unconfirmed
                 .into_iter()
-                .any(|shell| can_settle_by_sign(owners, &group.faces, shell))
+                .any(|shell| can_settle_by_sign(owners, &measured.faces, shell))
             {
                 for face in owners.body_faces(id) {
                     detailed.insert(face, FaceNeeds::Report);
@@ -616,37 +598,37 @@ impl<'ir> GroupPass<'_, 'ir> {
         }
         let detailed: Vec<(&'ir Face, FaceNeeds)> = detailed
             .into_iter()
-            .filter(|(face, _)| !group.starved.contains(face))
+            .filter(|(face, _)| coarse.contains(face) && !measured.starved.contains(face))
             .filter(|&(face, needs)| {
-                group
+                measured
                     .faces
                     .get(face)
                     .is_none_or(|result| result.needs_detailed_remeasure(needs))
             })
             .filter_map(|(face, needs)| owners.face(face).map(|face| (face, needs)))
             .collect();
-        let measured = self.faces(group, &detailed, Work::Orientation)?;
-        for ((face, _), (result, exhausted)) in detailed.into_iter().zip(measured) {
+        let results = self.faces(measured, &detailed, Work::Orientation)?;
+        for ((face, _), (result, exhausted)) in detailed.into_iter().zip(results) {
             if !exhausted {
-                group.faces.insert(face.id.as_str(), result);
+                measured.faces.insert(face.id.as_str(), result);
                 continue;
             }
             // The face check finished. Only the shell witness and the body
             // check lack a reading, so keep the original face findings.
-            if let Some(original) = group.faces.get_mut(face.id.as_str()) {
+            if let Some(original) = measured.faces.get_mut(face.id.as_str()) {
                 original.flux = None;
             }
-            group.starved.extend(owners.face_body(face));
+            measured.starved.extend(owners.face_body(face));
         }
         Ok(())
     }
 
-    /// Run the witnesses over the faces of the group.
-    fn witnesses(&self, group: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
+    /// Run the witnesses over the measured faces.
+    fn witnesses(&self, measured: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
         let slice = self.pass.face_slice();
         WitnessInput {
             owners: &self.measurer.owners,
-            edges: &group.edges,
+            edges: &measured.edges,
             pass: self.pass,
             eval: Eval {
                 ctx: self.ctx,
@@ -655,8 +637,8 @@ impl<'ir> GroupPass<'_, 'ir> {
             },
             placements: self.placements,
         }
-        .run(&mut group.faces)?;
-        group.witnesses_ran_out = slice.exhausted();
+        .run(&mut measured.faces)?;
+        measured.witnesses_ran_out = slice.exhausted();
         self.ctx.resource_refusal().map_or(Ok(()), Err)
     }
 }
