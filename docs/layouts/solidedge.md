@@ -777,22 +777,23 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `hole_type` | `u32` | little | spec | \| 8 \| `u32` hole type: `0` simple, `1` countersink, `2` counterbore, `3` tapped \| |
-| 12 | 8 | `diameter` | `f64` | little | spec | \| 12 \| `f64` hole diameter; the tap drill diameter of a tapped hole \| |
-| 20 | 8 | `head_diameter` | `f64` | little | spec | \| 20 \| `f64` counterbore or countersink diameter \| |
-| 28 | 8 | `head_depth` | `f64` | little | spec | \| 28 \| `f64` counterbore depth \| |
+| 12 | 8 | `diameter` | `f64` | little | spec | \| 12 \| `f64` hole diameter in metres, even in inch documents; the tap drill or nominal thread diameter of a tapped hole \| |
+| 20 | 8 | `head_diameter` | `f64` | little | spec | \| 20 \| `f64` counterbore or countersink diameter in metres, even in inch documents \| |
+| 28 | 8 | `head_depth` | `f64` | little | spec | \| 28 \| `f64` counterbore depth in metres, even in inch documents \| |
 | 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
-| 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth \| |
-| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth, in millimetres \| |
+| 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth in metres, even in inch documents \| |
+| 80 | 4 | `threaded` | `u32` | little | spec | \| 80 \| `u32` threaded flag: `1` for a tapped hole, `0` otherwise \| |
+| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth: in millimetres for hole type `3`, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes \| |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the hole type.
 - `44..72` (28 B): §7.2 states no field between the countersink angle and the hole depth.
-- `80..92` (12 B): §7.2 states no field between the hole depth and the thread depth.
+- `84..92` (8 B): §7.2 states no field between the threaded flag and the thread depth.
 
 ## `hole_2d`
 
-Spec §7.2 · layout: byte offsets · size: 24 B
+Spec §7.2 · layout: byte offsets · size: 48 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
@@ -801,10 +802,12 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 8 | `x` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
 | 16 | 8 | `y` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
+| 40 | 8 | `bore_diameter` | `f64` | little | spec | When present, the `f64` at object offset 40 is the bore diameter |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the position x.
+- `24..40` (16 B): §7.2 states no field between position y and bore diameter.
 
 ## `hole_thread`
 
@@ -825,7 +828,7 @@ Unstated regions:
 
 ## `ref_axis`
 
-Spec §6.4 · layout: byte offsets · size: 61 B
+Spec §6.4 · layout: byte offsets · size: 77 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/extents.rs`
@@ -835,10 +838,12 @@ Parsed by:
 | 12 | 1 | `marker` | `u8` | little | spec | object offset 12 is `3`. · value `3` |
 | 13 | 24 | `point` | `f64[3]` | little | spec | The three `f64` at offset 13 are a point on the |
 | 37 | 24 | `direction` | `f64[3]` | little | spec | axis in model space, and the three `f64` at offset 37 are the unit axis |
+| 69 | 8 | `length` | `f64` | little | spec | When present, the `f64` at offset 69 is the finite axis length in |
 
 Unstated regions:
 
 - `0..12` (12 B): §6.4 states no field before the axis marker.
+- `61..69` (8 B): §6.4 states no field between the direction and the length.
 
 ## `pattern_group`
 
@@ -3139,7 +3144,7 @@ Parsed by:
 | 152 | 4 | `sink_angle` | `u32` | little | spec | \| 152 \| the countersink angle, a `CLSID_JDim`, or `0` \| |
 | 208 | 4 | `kind` | `u32` | little | spec | \| 208 \| the extent kind (§6.2) \| |
 | 236 | 4 | `side` | `u32` | little | spec | \| 236 \| the side (§6.2) \| |
-| 264 | 4 | `depth` | `u32` | little | spec | \| 264 \| the depth of a finite hole, a `CLSID_JDim`, or `0` \| |
+| 264 | 4 | `depth` | `u32` | little | spec | \| 264 \| the depth of a finite hole, a `CLSID_JDim` or `Double Value Object`, or `0` \| |
 | 460 | 4 | `thread_depth` | `u32` | little | spec | \| 460 \| the thread depth, a `Double Value Object`, or `0` \| |
 | 488 | 4 | `diameter` | `u32` | little | spec | \| 488 \| the hole diameter, a `Double Value Object`, or `0` \| |
 | 516 | 4 | `head_diameter` | `u32` | little | spec | \| 516 \| the counterbore or countersink diameter, a `Double Value Object`, or `0` \| |
@@ -3489,6 +3494,63 @@ Parsed by:
 Unstated regions:
 
 - `0..60` (60 B): Offsets start after the zero byte of the function name.
+
+## `dimension_older_450`
+
+Spec §7.1 · layout: byte offsets · size: 202 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 136 | 4 | `marker` | `u32` | little | spec | The 450-byte dimension form · value `1` |
+| 140 | 4 | `target` | `u32` | little | spec | The 450-byte dimension form |
+| 190 | 4 | `target_repeat` | `u32` | little | spec | The 450-byte dimension form |
+| 194 | 8 | `value` | `f64` | little | spec | The 450-byte dimension form |
+
+Unstated regions:
+
+- `0..136` (136 B): Fields before the marker are not read.
+- `144..190` (46 B): Fields between the target references are not read.
+
+## `dimension_older_410`
+
+Spec §7.1 · layout: byte offsets · size: 182 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 116 | 4 | `marker` | `u32` | little | spec | The 410-byte dimension form · value `1` |
+| 120 | 4 | `target` | `u32` | little | spec | The 410-byte dimension form |
+| 170 | 4 | `target_repeat` | `u32` | little | spec | The 410-byte dimension form |
+| 174 | 8 | `value` | `f64` | little | spec | The 410-byte dimension form |
+
+Unstated regions:
+
+- `0..116` (116 B): Fields before the marker are not read.
+- `124..170` (46 B): Fields between the target references are not read.
+
+## `dimension_older_358`
+
+Spec §7.1 · layout: byte offsets · size: 170 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 104 | 4 | `marker` | `u32` | little | spec | The 358-byte dimension form · value `1` |
+| 108 | 4 | `target` | `u32` | little | spec | The 358-byte dimension form |
+| 158 | 4 | `target_repeat` | `u32` | little | spec | The 358-byte dimension form |
+| 162 | 8 | `value` | `f64` | little | spec | The 358-byte dimension form |
+
+Unstated regions:
+
+- `0..104` (104 B): Fields before the marker are not read.
+- `112..158` (46 B): Fields between the target references are not read.
 
 ## `dimension_legacy_325`
 
@@ -4107,6 +4169,133 @@ Parsed by:
 | 1 | `references` | `u32` | little | spec | \| 88, 116, 144 \| single \| optional reference `CLSID_JMTopologyProxy` objects \| |
 | 2 | `distance` | `u32` | little | spec | \| 172 \| single \| a `CLSID_JDim` or `Double Value Object` distance in metres \| |
 | 3 | `modes` | `u32` | little | spec | \| 200, 228, 256, 340, 368, 396 \| single \| `Double Value Object` mode codes \| |
+
+## `insert_bend_slots`
+
+Spec §15.2 · layout: byte offsets · size: 288 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
+- `crates/cadmpeg-codec-solidedge/src/variables/links.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 96 | 4 | `thickness` | `u32` | little | spec | thickness at + 96 |
+| 124 | 4 | `code_1` | `u32` | little | spec | option codes at + 124, + 152, and + 180 |
+| 152 | 4 | `code_2` | `u32` | little | spec | option codes at + 124, + 152, and + 180 |
+| 180 | 4 | `code_3` | `u32` | little | spec | option codes at + 124, + 152, and + 180 |
+| 208 | 4 | `radius` | `u32` | little | spec | inside radius at + 208 |
+| 236 | 4 | `angle` | `u32` | little | spec | deflection angle (`CLSID_JDim`) at + 236 |
+| 264 | 4 | `neutral_factor` | `u32` | little | spec | neutral factor at + 264 |
+| 284 | 4 | `extra_scalar` | `u32` | little | spec | unread scalar at + 284 |
+
+Unstated regions:
+
+- `0..96` (96 B): Profile slot and preceding fields.
+- `100..124` (24 B): Unstated fields.
+- `128..152` (24 B): Unstated fields.
+- `156..180` (24 B): Unstated fields.
+- `184..208` (24 B): Unstated fields.
+- `212..236` (24 B): Unstated fields.
+- `240..264` (24 B): Unstated fields.
+- `268..284` (16 B): Unstated fields.
+
+## `sketch_3d_slots`
+
+Spec §12.1 · layout: byte offsets · size: 100 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 88 | 4 | `header` | `u32` | little | spec | single-slot header at name end + 88 |
+| 96 | 4 | `sketch` | `u32` | little | spec | `CLSID_JMSketch3D` identifier at + 96 |
+
+Unstated regions:
+
+- `0..88` (88 B): Unstated fields.
+- `92..96` (4 B): Slot mark word.
+
+## `sketch_3d`
+
+Spec §12.1 · layout: byte offsets · size: 24 B
+
+A variable-length bitmap and member identifier list follow at offset 24.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 4 | `count` | `u32` | little | spec | member count `n` (`u32`) at offset 20 |
+
+Unstated regions:
+
+- `0..20` (20 B): Object frame and unstated fields.
+
+## `jline`
+
+Spec §12.1 · layout: byte offsets · size: 73 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 1 | `kind` | `u8` | little | spec | kind byte `3` at offset 8 · value `3` |
+| 9 | 24 | `start` | `f64[3]` | little | spec | start point (`f64[3]`, metres) at 9 |
+| 33 | 24 | `direction` | `f64[3]` | little | spec | unit direction (`f64[3]`) at 33 |
+| 57 | 8 | `t0` | `f64` | little | spec | start parameter (`f64`, metres) at 57 |
+| 65 | 8 | `length` | `f64` | little | spec | positive length (`f64`, metres) at 65 |
+
+Unstated regions:
+
+- `0..8` (8 B): Object frame.
+
+## `curve_by_table_slots`
+
+Spec §12.1 · layout: byte offsets · size: 100 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 60 | 4 | `point_set_header` | `u32` | little | spec | single-slot `CLSID_JPointSet` |
+| 68 | 4 | `point_set` | `u32` | little | spec | identifier at name end + 68 |
+| 88 | 4 | `csys_header` | `u32` | little | spec | single-slot `CLSID_JMCoordinateSystem` |
+| 96 | 4 | `csys` | `u32` | little | spec | identifier at + 96 |
+
+Unstated regions:
+
+- `0..60` (60 B): Unstated fields.
+- `64..68` (4 B): Slot mark word.
+- `72..88` (16 B): Unstated fields.
+- `92..96` (4 B): Slot mark word.
+
+## `point_set`
+
+Spec §12.1 · layout: byte offsets · size: 412 B
+
+Point coordinates follow from offset 412.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/spatial_sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 408 | 4 | `count` | `u32` | little | spec | point count `n` (`u32`) at offset 408 |
+
+Unstated regions:
+
+- `0..408` (408 B): Unstated fields.
 
 ## Not tabulated
 

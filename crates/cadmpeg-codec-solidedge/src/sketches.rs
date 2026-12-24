@@ -130,9 +130,21 @@ pub(crate) fn sweep_profiles(object: &Object<'_>, end: usize) -> Option<SweepPro
 
 /// The function of a swept protrusion, whose profiles are two lists (§5.3).
 pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
+/// The function of a swept cutout, whose profiles follow the same layout (§5.3).
+pub(crate) const SWEEP_CUTOUT_FUNCTION: &str = "JMMultiSweepCutoutFunction";
 
 /// The function of a lofted protrusion.
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
+/// The function of a lofted cutout.
+pub(crate) const LOFT_CUTOUT_FUNCTION: &str = "JMLoftedCutoutFunction";
+/// The function of a helical protrusion.
+pub(crate) const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
+/// The function of a helical cutout.
+pub(crate) const HELIX_CUTOUT_FUNCTION: &str = "JMHelixCutoutFunction";
+/// The functions of sheet-metal base tabs, tabs, and insert bends (§15.2).
+pub(crate) const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
+pub(crate) const TAB_FUNCTION: &str = "JMTabFunction";
+pub(crate) const INSERT_BEND_FUNCTION: &str = "JMInsertBendFunction";
 /// Bytes between the section profile identifiers of a lofted protrusion
 /// (§5.3). The first section is at [`PROFILE_AFTER_NAME`].
 pub(crate) const LOFT_SECTION_STRIDE: usize = sweep_list_entry::LEN;
@@ -166,16 +178,82 @@ const SPLINE_KNOT_COUNT: usize = 1;
 /// `function` are stored, empty for a function that stores no profile.
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
-        "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" | "JMBaseTabFunction" => {
-            &[PROFILE_AFTER_NAME]
-        }
-        "JMHelixProtrusionFunction" => &[helix_options::PROFILE],
+        "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" => &[PROFILE_AFTER_NAME],
+        HELIX_FUNCTION | HELIX_CUTOUT_FUNCTION => &[helix_options::PROFILE],
+        INSERT_BEND_FUNCTION => &[PROFILE_AFTER_NAME_SHORT],
         "JMHoleFunction"
         | "JMFlangeFunction"
         | "JMBaseContourFlangeFunction"
         | "JMFastPatternFunction" => &[PROFILE_AFTER_NAME_SHORT],
         _ => &[],
     }
+}
+
+/// The profile identifiers of a sheet-metal base tab or tab, and the offset
+/// after the function name of the first scalar slot following the profile(s)
+/// (§15.2).
+pub(crate) struct TabProfiles {
+    pub(crate) profiles: Vec<u32>,
+    pub(crate) first_slot: usize,
+}
+
+/// Read the profile list or single profile slot of a `JMBaseTabFunction` or
+/// `JMTabFunction` whose function name ends at `end`.
+pub(crate) fn tab_profiles(
+    object: &Object<'_>,
+    end: usize,
+    legacy: bool,
+) -> Result<TabProfiles, String> {
+    let header = end
+        .checked_add(sweep_profile_lists::FIRST_HEADER)
+        .ok_or_else(|| "the tab profile offset overflows".to_owned())?;
+    let w0 = View::u32_le_at(object.bytes, header);
+    let w1 = header
+        .checked_add(4)
+        .and_then(|at| View::u32_le_at(object.bytes, at));
+    let w2 = header
+        .checked_add(8)
+        .and_then(|at| View::u32_le_at(object.bytes, at));
+    if w0 == Some(sweep_list_header::OPENING_VALUE) && w2 == Some(sweep_list_header::CLOSING_VALUE)
+    {
+        if w1 == Some(0) {
+            return Err("the tab profile list is empty".to_owned());
+        }
+        if w1.is_some_and(|count| count > 0) {
+            let (profiles, next) = sweep_list(object.bytes, header).ok_or_else(|| {
+                "the tab profile list does not fit in the feature block".to_owned()
+            })?;
+            let first_slot = next
+                .checked_add(8)
+                .and_then(|at| at.checked_sub(end))
+                .ok_or_else(|| "the tab slot offset overflows".to_owned())?;
+            return Ok(TabProfiles {
+                profiles,
+                first_slot,
+            });
+        }
+    }
+    if w0 == Some(crate::extents::TAG_ONE) && w1 == Some(crate::extents::MARK_REF) {
+        let profile = w2.ok_or_else(|| "the tab profile slot does not read".to_owned())?;
+        return Ok(TabProfiles {
+            profiles: vec![profile],
+            first_slot: 96,
+        });
+    }
+    let after = if legacy {
+        PROFILE_AFTER_NAME_SHORT
+    } else {
+        PROFILE_AFTER_NAME
+    };
+    let profile = end
+        .checked_add(after)
+        .and_then(|at| View::u32_le_at(object.bytes, at))
+        .ok_or_else(|| "the profile slot does not read".to_owned())?;
+    let first_slot = if legacy { 96 } else { 100 };
+    Ok(TabProfiles {
+        profiles: vec![profile],
+        first_slot,
+    })
 }
 
 /// The profile identifiers of a protrusion or cutout, in stored order, up to
@@ -629,16 +707,25 @@ fn profile_list<'a>(
     if let Some(list) = find(current) {
         return Ok((list, false));
     }
-    if types.class_name(object.form, object.flags) == Some(PROFILE_CLASS)
-        && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
+    if types.class_name(object.form, object.flags) == Some(PROFILE_CLASS) {
+        let has_plane_markers = View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
             == Some(profile_extended::PLANE_MARKER_A_VALUE)
-        && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
-            == Some(profile_extended::PLANE_MARKER_B_VALUE)
-    {
-        if let Some(list) =
-            View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
-        {
-            return Ok((list, true));
+            && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
+                == Some(profile_extended::PLANE_MARKER_B_VALUE);
+        let is_legacy_named = View::u32_le_at(object.bytes, 126) == Some(18)
+            && object.bytes.get(130..148)
+                == Some(
+                    &[
+                        b'P', 0, b'r', 0, b'o', 0, b'f', 0, b'i', 0, b'l', 0, b'e', 0, b'2', 0,
+                        b'd', 0,
+                    ][..],
+                );
+        if has_plane_markers || is_legacy_named {
+            if let Some(list) =
+                View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
+            {
+                return Ok((list, true));
+            }
         }
     }
     Err("its member list is not a profile-2d object".to_owned())
@@ -691,9 +778,13 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         elliptical_assumed: 0,
         direction_assumed: 0,
         extended_members,
-        plane_reference: extended_members
-            .then(|| View::u32_le_at(object.bytes, profile_extended::PLANE))
-            .flatten(),
+        plane_reference: (extended_members
+            && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
+                == Some(profile_extended::PLANE_MARKER_A_VALUE)
+            && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
+                == Some(profile_extended::PLANE_MARKER_B_VALUE))
+        .then(|| View::u32_le_at(object.bytes, profile_extended::PLANE))
+        .flatten(),
         pattern_sources,
         standalone_stated,
     };
@@ -929,14 +1020,19 @@ pub(crate) fn loft_section_words(
             .and_then(|after| end.checked_add(after))
             .and_then(|at| View::u32_le_at(object.bytes, at))
     };
-    let names_profile = |id: u32| pattern_profile::names_profile(cluster, types, id);
+    let is_section = |id: u32| {
+        pattern_profile::names_profile(cluster, types, id)
+            || cluster
+                .object(id)
+                .is_some_and(|obj| types.class_name(obj.form, obj.flags) == Some(PROXY_CLASS))
+    };
     let Some(first) = word_at(0) else {
         return vec![Err(())];
     };
     let mut words = vec![Ok(first)];
-    if names_profile(first) {
+    if is_section(first) {
         let mut index = 1;
-        while let Some(id) = word_at(index).filter(|id| names_profile(*id)) {
+        while let Some(id) = word_at(index).filter(|id| is_section(*id)) {
             words.push(Ok(id));
             index += 1;
         }
@@ -963,12 +1059,22 @@ fn profile_words(
         if !run.is_empty() {
             return run.into_iter().map(Ok).collect();
         }
+        let header = end.checked_add(sweep_profile_lists::FIRST_HEADER);
+        if header.and_then(|at| View::u32_le_at(object.bytes, at))
+            == Some(sweep_list_header::OPENING_VALUE)
+            && header
+                .and_then(|at| at.checked_add(4))
+                .and_then(|at| View::u32_le_at(object.bytes, at))
+                == Some(0)
+        {
+            return vec![Err(())];
+        }
         return vec![end
             .checked_add(PROFILE_AFTER_NAME)
             .and_then(|at| View::u32_le_at(object.bytes, at))
             .ok_or(())];
     }
-    if function == SWEEP_FUNCTION {
+    if matches!(function.as_str(), SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION) {
         return match sweep_profiles(object, end) {
             // A trace can be a curve of the model in place of a profile.
             Some(lists) => lists
@@ -985,20 +1091,31 @@ fn profile_words(
             None => vec![Err(())],
         };
     }
-    if function == LOFT_FUNCTION {
-        let mut words = loft_section_words(cluster, types, object, end);
-        let sections = words.iter().filter(|word| word.is_ok()).count();
-        if sections >= 2 {
-            words.extend(loft_guides::loft_guides(cluster, types, object, end, sections).words);
+    if matches!(function.as_str(), LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION) {
+        let raw_sections = loft_section_words(cluster, types, object, end);
+        let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
+        let mut words: Vec<Result<u32, ()>> = raw_sections
+            .into_iter()
+            .filter(|word| match word {
+                Ok(id) => cluster
+                    .object(*id)
+                    .is_none_or(|obj| types.class_name(obj.form, obj.flags) != Some(PROXY_CLASS)),
+                Err(()) => true,
+            })
+            .collect();
+        if section_count >= 2 {
+            words
+                .extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
         }
         return words;
     }
-    let offsets = if function == "JMBaseTabFunction" && types.has_legacy_feature_storage() {
-        &[PROFILE_AFTER_NAME_SHORT][..]
-    } else {
-        profile_offsets(&function)
-    };
-    offsets
+    if matches!(function.as_str(), BASE_TAB_FUNCTION | TAB_FUNCTION) {
+        return match tab_profiles(object, end, types.has_legacy_feature_storage()) {
+            Ok(tab) => tab.profiles.into_iter().map(Ok).collect(),
+            Err(_) => vec![Err(())],
+        };
+    }
+    profile_offsets(&function)
         .iter()
         .map(|after| {
             end.checked_add(*after)

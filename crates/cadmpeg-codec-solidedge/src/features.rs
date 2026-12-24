@@ -983,9 +983,9 @@ fn function_family(function: &str) -> Option<OperationFamily> {
             OperationFamily::Extrude
         }
         "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" => OperationFamily::Revolve,
-        "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
-        "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
-        "JMLoftedProtrusionFunction" => OperationFamily::Loft,
+        "JMMultiSweepProtrusionFunction" | "JMMultiSweepCutoutFunction" => OperationFamily::Sweep,
+        "JMHelixProtrusionFunction" | "JMHelixCutoutFunction" => OperationFamily::HelicalSweep,
+        "JMLoftedProtrusionFunction" | "JMLoftedCutoutFunction" => OperationFamily::Loft,
         "JMScaleBodyFunction" => OperationFamily::TransformBodies,
         "JMAddDraftAssocFuntionEx" => OperationFamily::Draft,
         "SEMoveFaceAssocFunction" => OperationFamily::MoveFaces,
@@ -995,6 +995,8 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMChamferFunction" => OperationFamily::Chamfer,
         "JMThinwallAssocFunctionNew" => OperationFamily::Shell,
         "JMBaseTabFunction"
+        | "JMTabFunction"
+        | "JMInsertBendFunction"
         | "JMFlangeFunction"
         | "JMMultiFlangeFunction"
         | "JMBaseContourFlangeFunction"
@@ -1021,6 +1023,16 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
         }
         Kind::Construction(Some(function)) if function == INTERSECTION_FUNCTION => {
             Some(OperationFamily::Curve)
+        }
+        Kind::Construction(Some(function))
+            if function == crate::spatial_sketch::CURVE_BY_TABLE_FUNCTION =>
+        {
+            Some(OperationFamily::Curve)
+        }
+        Kind::Construction(Some(function))
+            if function == crate::spatial_sketch::SKETCH_3D_FUNCTION =>
+        {
+            Some(OperationFamily::SpatialSketch)
         }
         Kind::Function(None) | Kind::Construction(_) | Kind::Other(_) => None,
         Kind::Folder(_) | Kind::Unreadable => return None,
@@ -1870,6 +1882,8 @@ pub(crate) fn project<'a>(
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
     crate::helix::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::project_tabs(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::project_insert_bends(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::hem::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::contour::project(&cluster, &types, &listed, ir, losses);
@@ -1881,6 +1895,7 @@ pub(crate) fn project<'a>(
     crate::thread::project(&cluster, &types, &listed, ir, losses);
     crate::draft_move::project(&cluster, &types, &listed, ir, losses);
     crate::construction_features::project(&cluster, &types, &listed, ir, losses);
+    crate::spatial_sketch::project(ctx, &cluster, &types, &listed, ir, losses)?;
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::coord_system::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);

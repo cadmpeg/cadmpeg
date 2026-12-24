@@ -777,3 +777,59 @@ bytes, operand entries and trailing value block.
 **Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. For `CLSID_JProfile`, comparing listed profiles with suppressed `CLSID_JMPart` features finds no suppression flag in the feature navigator (pre-name lists hold owner objects; entry link words are `0` for both suppressed parts and listed profiles), `CLSID_JMPartOwner`, `PartsLiteData`, `Part Graphic Support Object`, `Name Manager object`, or `CLSID_JProfileSet`. `CLSID_JProfile` stores zero at offset 8 with no `JM*` header marker or `0x0500xxxx` state word, and carries an unexplained `u32` flags word at offset 22 (varying bits include `0x1`, `0x20`, and `0x200000`), so its suppression state remains unconfirmed and it keeps `feature.suppression-unread`.
 
 **Need.** Save paired documents toggling suppression (where supported) and visibility on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words, `CLSID_JProfile` offset 22, and `CLSID_JProfileSet` against the baseline.
+
+### DR-4531. Lofted cutout options and proxy section references
+
+**Question.** Which cutout-specific options does `JMLoftedCutoutFunction` store beyond the protrusion layout of §5.3, and how does a loft section `CLSID_JMTopologyProxy` reference the feature that created its edges?
+
+**Known.** `JMLoftedCutoutFunction` shares the section list header, section entry stride, extent slots, and guide list of `JMLoftedProtrusionFunction`. The decoder reads it with a cut boolean and charges `feature.loft-cutout-assumed`. A loft section slot can name a `CLSID_JMTopologyProxy` holding stored edge geometry (§7.6); the decoder reads those edge records without linking to a creating feature and charges `feature.loft-proxy-section-assumed`.
+
+**Need.** Save paired parts with lofted protrusions and cutouts toggling guide curves, tangency, open/closed extents, and section order, plus a loft built from edges of an earlier feature after modifying that parent feature.
+
+### DR-4532. Helical cutout options and axis-length fallback
+
+**Question.** Which cutout-specific options does `JMHelixCutoutFunction` store beyond `JMHelixProtrusionFunction` (§6.5), and which parameter combinations store zero in the height slot while writing the span to `CLSID_JMRefAxis` offset 69?
+
+**Known.** `JMHelixCutoutFunction` shares the slots of `JMHelixProtrusionFunction` and reads with a cut boolean under `feature.helix-cutout-assumed`. When stored height is zero, `CLSID_JMRefAxis` offset 69 stores a positive finite length in metres that supplies the missing height. The thin-wall slots at offsets 636 to 716 are preceded by the 5-entry list header `(0x80000010, 5, 0x80000000)` at offset 624.
+
+**Need.** Save paired parts with helical cutouts varying start end, hand, pitch, turns, taper, and thin-wall controls, plus helical protrusions defined by pitch and axis length or turns and axis length.
+
+### DR-4533. Sheet-metal tab attachment and side codes
+
+**Question.** Which additional slots does `JMTabFunction` store for attachment edges, side codes, and multi-profile tabs?
+
+**Known.** `JMTabFunction` uses a counted profile list header at name end + 60, a side `Double Value Object` at `100 + 20 * (n - 1)`, and a thickness `Double Value Object` at `128 + 20 * (n - 1)` (swapped relative to `JMBaseTabFunction`). Both stored side values `1` and `2` occur on walls whose material lies against the profile normal, so the side mapping is not settled. The decoder states `SheetMetalKind::Wall` with `side` unstated, retains the raw side scalar as native option `solidedge:tab_side_code`, and charges `sheet-metal.tab-assumed`.
+
+**Need.** Save a sheet-metal part with separate tabs flipping normal side, changing thickness, and using multiple profiles in one tab. Compare the slots after the profile list.
+
+### DR-4534. Inserted bend zone, fixed side, line face, and option codes
+
+**Question.** What do the `Double Value Object` codes at name end + 124, + 152, + 180, and + 284 of `JMInsertBendFunction` encode, and which fields store fixed side, bend zone, and bend line face?
+
+**Known.** `JMInsertBendFunction` stores a single-slot profile with one `CLSID_JLine2d` at +68, thickness at +96, inside radius at +208, deflection angle (`CLSID_JDim`) at +236, neutral factor at +264, and an unread scalar at +284. The decoder states `SheetMetalKind::Bend` with `RadiusSide::Inside`, retains the remaining read scalars as native options, and charges `sheet-metal.insert-bend-assumed`.
+
+**Need.** Save paired sheet-metal parts with inserted bends toggling bend side, fixed side, material inside/outside, bend angle, bend radius, and neutral factor. Compare the scalar slots at +124, +152, +180, +264, and +284.
+
+### DR-4535. 3D sketch member types and constraints
+
+**Question.** What are the layouts of `CLSID_JPointCollection`, `CLSID_JMSketch3DConstraint`, and non-line curve members inside `CLSID_JMSketch3D`?
+
+**Known.** `JMSketch3DFeatureRecompute` stores its `CLSID_JMSketch3D` object at name end + 96 (single-slot header at +88). `CLSID_JMSketch3D` holds member count `n` at offset 20, a `ceil(n / 8)`-byte bitmap at offset 24, and `n` `u32` member identifiers after the bitmap. `CLSID_JLine` stores kind `3` at offset 8, start point at 9, unit direction at 33, start parameter at 57, and positive length at 65. Other members stay unstated with `feature.spatial-sketch-assumed`.
+
+**Need.** Save paired 3D sketches adding one arc, spline, point collection, and constraint at a time, and inspect the member records and bitmap bits.
+
+### DR-4536. Curve-by-table point set parameterization and coordinate frame
+
+**Question.** How does `JMCurveByTableFeatureAssocFunc` encode curve parameterization, end conditions, closure rules, and the transform from its `CLSID_JMCoordinateSystem` slot?
+
+**Known.** `JMCurveByTableFeatureAssocFunc` stores a `CLSID_JPointSet` at name end + 68 and a `CLSID_JMCoordinateSystem` at +96. `CLSID_JPointSet` stores point count `n` at offset 408 and `n` model-space `f64[3]` points in metres from offset 412. The decoder states `CurveDefinition::Spline` through those points, drops a repeated closing point when distance is at most `1e-6` mm, keeps the coordinate-system identifier as a native option, and charges `feature.curve-by-table-assumed`.
+
+**Need.** Save paired table-driven curves changing open vs closed state, periodic end conditions, and a rotated or translated coordinate system. Compare `CLSID_JPointSet` offsets 0 to 407 and the trailing 84 bytes after the point list.
+
+### DR-4537. Threaded hole unit indicator and thread depth convention
+
+**Question.** Which field in `CLSID_JMHolePropData` specifies the length unit of the inline thread diameters and offset-92 thread depth when the threaded flag at offset 80 is `1` and hole type is not `3`?
+
+**Known.** Section 7.2 states that `CLSID_JMHolePropData` offsets `12`, `20`, `28`, and `72` stay in metres even in inch documents, whereas the offset-92 thread depth and inline thread triple (`major`, `internal_minor`, `minor`) follow the thread table unit (`DIN Metric` in millimetres, `ANSI Inch` in inches). The offset-88 mode word differs (`0` vs `1`) across saved parts and does not reliably separate unit conventions on its own. The decoder scales by `25.4` when the standard string contains `Inch` and keeps `1.0` otherwise, and states offset 92 with the same scale as a blind length with `feature.thread-depth-assumed`.
+
+**Need.** Save paired metric and inch parts with tapped holes in both solid and sheet-metal documents, varying thread size, standard, blind vs full thread depth, and cosmetic thread display. Compare offset 80, offset 88, offset 92, and the inline thread block.
