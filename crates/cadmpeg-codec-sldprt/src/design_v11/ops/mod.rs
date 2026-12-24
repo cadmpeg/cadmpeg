@@ -138,6 +138,8 @@ pub(super) struct Out {
     /// The planar surfaces whose boundary the two defining component paths of
     /// their interval supply.
     planar_boundaries: Vec<FeatureId>,
+    /// The surface extensions whose method rests on whether they make faces.
+    extension_methods: Vec<FeatureId>,
 }
 
 impl Out {
@@ -276,6 +278,15 @@ impl Out {
                 "{feature}: the copies in the stored solid do not stand about the axis that the \
                  objects of the circular pattern state; the axis keeps its reference, and the \
                  stored point and direction stay native options"
+            )));
+        }
+        if !self.extension_methods.is_empty() {
+            notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
+                "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
+                 that makes no face of its own continues the surface of each edge, and one that \
+                 does runs on tangent to it.",
+                self.extension_methods.len(),
+                listed(self.extension_methods.iter().map(|id| id.as_str().to_owned())),
             )));
         }
         for feature in &self.planar_boundaries {
