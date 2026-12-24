@@ -5,7 +5,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::agree_surface_tokens;
-use super::analytic_surface_residual;
 use super::assign_face_key_owners;
 use super::assign_persistent_owners;
 use super::circle_overlaps_polygon;
@@ -116,101 +115,6 @@ fn decoded_references(payload: &[u8], range: ByteRange) -> Vec<PersistentSurface
     .expect("root");
     persistent_surface_references(&ctx, payload, range)
         .expect("compute the persistent surface references")
-}
-
-#[test]
-fn analytic_surface_residuals_measure_normal_distance() {
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 2.0),
-            Vector3::new(0.0, 0.0, 2.0).unit().unwrap(),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 2.0).unit().unwrap(),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-        )
-        .unwrap(),
-    ));
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .unwrap(),
-    ));
-    let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-            2.0,
-        )
-        .unwrap(),
-    ));
-    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-            0.5,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .unwrap(),
-    ));
-
-    for (surface, point, displaced) in [
-        (
-            &plane,
-            Point3::new(3.0, 4.0, 2.0),
-            Point3::new(3.0, 4.0, 2.5),
-        ),
-        (
-            &cylinder,
-            Point3::new(3.0, 0.0, 7.0),
-            Point3::new(3.5, 0.0, 7.0),
-        ),
-        (
-            &sphere,
-            Point3::new(5.0, 2.0, 3.0),
-            Point3::new(5.5, 2.0, 3.0),
-        ),
-        (
-            &torus,
-            Point3::new(7.0, 0.0, 0.0),
-            Point3::new(7.5, 0.0, 0.0),
-        ),
-    ] {
-        assert_eq!(
-            analytic_surface_residual(surface.solved().expect("solved carrier"), point),
-            Some(0.0)
-        );
-        assert!(
-            analytic_surface_residual(surface.solved().expect("solved carrier"), displaced)
-                .is_some_and(|residual| residual > 0.0)
-        );
-    }
-
-    let local_radius = 3.0 + 2.0 * std::f64::consts::FRAC_PI_4.tan();
-    let cone_point = Point3::new(local_radius, 0.0, 2.0);
-    assert!(
-        analytic_surface_residual(cone.solved().expect("solved carrier"), cone_point)
-            .is_some_and(|residual| residual <= f64::EPSILON * 128.0)
-    );
-    assert!(analytic_surface_residual(
-        cone.solved().expect("solved carrier"),
-        Point3::new(local_radius + 0.5, 0.0, 2.0)
-    )
-    .is_some_and(|residual| residual > 0.0));
 }
 
 fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Point3; 4]) -> FaceId {

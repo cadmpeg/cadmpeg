@@ -22,6 +22,7 @@ use crate::records::{
 use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
@@ -51,6 +52,7 @@ use crate::records::ObjectId;
 use crate::sole::unanimous;
 use cadmpeg_core::decode::u64_from_index;
 
+const EPS_PARALLEL_PLANES_SINE: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12: f64 = 1e-12;
@@ -2156,7 +2158,13 @@ pub(super) fn reference_axes(
         axis.line = planes
             .get(&first)
             .zip(planes.get(&second))
-            .and_then(|(first, second)| plane_intersection_axis_frame(*first, *second));
+            .and_then(|(first, second)| {
+                let plane = |(origin, normal, _): &PlaneFrame| {
+                    Some((*origin, UnitVector3::normalized(*normal)?))
+                };
+                plane_plane(plane(first)?, plane(second)?, EPS_PARALLEL_PLANES_SINE)
+            })
+            .map(|line| (line.origin().get(), *line.direction().as_raw()));
     }
     let completions = triads
         .iter()
@@ -2430,49 +2438,6 @@ fn legacy_reference_axis_triads(features: &[crate::records::Feature]) -> Vec<Ref
         ));
     }
     triads
-}
-
-fn plane_intersection_axis_frame(
-    first: (Point3, Vector3, Vector3),
-    second: (Point3, Vector3, Vector3),
-) -> Option<(Point3, Vector3)> {
-    let (first_origin, first_normal, _) = first;
-    let (second_origin, second_normal, _) = second;
-    let direction = first_normal.cross(second_normal);
-    let squared_length = direction.dot(direction);
-    if !squared_length.is_finite() || squared_length <= 1.0e-18 {
-        return None;
-    }
-    let first_distance = first_normal.x * first_origin.x
-        + first_normal.y * first_origin.y
-        + first_normal.z * first_origin.z;
-    let second_distance = second_normal.x * second_origin.x
-        + second_normal.y * second_origin.y
-        + second_normal.z * second_origin.z;
-    let first_term = second_normal.cross(direction);
-    let second_term = direction.cross(first_normal);
-    let origin = Point3::new(
-        (first_distance * first_term.x + second_distance * second_term.x) / squared_length,
-        (first_distance * first_term.y + second_distance * second_term.y) / squared_length,
-        (first_distance * first_term.z + second_distance * second_term.z) / squared_length,
-    );
-    let length = squared_length.sqrt();
-    let direction = Vector3::new(
-        direction.x / length,
-        direction.y / length,
-        direction.z / length,
-    );
-    [
-        origin.x,
-        origin.y,
-        origin.z,
-        direction.x,
-        direction.y,
-        direction.z,
-    ]
-    .into_iter()
-    .all(f64::is_finite)
-    .then_some((origin, direction))
 }
 
 fn plane_intersection_axis_sources(

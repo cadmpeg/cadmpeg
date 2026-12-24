@@ -1957,45 +1957,6 @@ pub(super) fn off_plane(surface: &cadmpeg_ir::geometry::Surface, (_, normal, _):
     }
 }
 
-/// The distance from `at` to the surface of `geometry`, where the decoder
-/// solves that distance for the kind of surface.
-pub(super) fn surface_distance(
-    geometry: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
-    at: [f64; 3],
-) -> Option<f64> {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    let offset =
-        |origin: cadmpeg_ir::math::Point3| [at[0] - origin.x, at[1] - origin.y, at[2] - origin.z];
-    let along = |offset: [f64; 3], axis: cadmpeg_ir::math::Vector3| {
-        offset[0] * axis.x + offset[1] * axis.y + offset[2] * axis.z
-    };
-    match geometry {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let axis = *plane.frame().axis().as_raw();
-            let offset = offset(plane.origin().get());
-            Some(along(offset, axis).abs())
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let axis = *cylinder.frame().axis().as_raw();
-            let offset = offset(cylinder.origin().get());
-            let run = along(offset, axis);
-            let across = [
-                offset[0] - run * axis.x,
-                offset[1] - run * axis.y,
-                offset[2] - run * axis.z,
-            ];
-            let radius = cylinder.radius().get();
-            Some((across[0].hypot(across[1]).hypot(across[2]) - radius).abs())
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let offset = offset(sphere.center().get());
-            let radius = sphere.radius().get();
-            Some((offset[0].hypot(offset[1]).hypot(offset[2]) - radius).abs())
-        }
-        _ => None,
-    }
-}
-
 /// The radius of `surface` where it is a cylinder whose axis lies along
 /// `normal` through `at`.
 pub(super) fn cylinder_through(

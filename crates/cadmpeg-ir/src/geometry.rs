@@ -55,6 +55,7 @@ pub mod placement;
 pub mod revolved;
 pub mod sampled;
 pub mod scaling;
+pub mod section;
 
 /// Checked procedural curve payloads.
 pub mod curve_payloads;
