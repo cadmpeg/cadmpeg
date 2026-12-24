@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::edit::{evaluate, kind_value, Value};
-use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -17,7 +17,7 @@ use super::expression::{self, Reading};
 use super::knowledge::{count_external, relation_name, Drivers, Knowledge, OPTION_TEXT_OPERATION};
 use super::record::{Row, Table};
 use super::FormulaTransfer;
-use super::{agree_numbers, native_integer, native_text, source_expression, Candidates};
+use super::{agree_numbers, native_integer, native_text, Candidates};
 use crate::native::named_records::NamedRecord;
 
 const TABLE: &str = "DesignTable";
@@ -245,9 +245,8 @@ fn cell(text: &str, unit: Option<&str>, kind: &ValueKind) -> Option<ParameterOve
         ),
         ValueKind::Native(_) => {
             let number = decimal(text).parse::<f64>().ok()?;
-            let tokens = vec![ExpressionToken::Text(text.to_owned())];
             (
-                source_expression(tokens, Vec::new()),
+                Expression::source(ExpressionDialect::Catia, text, [], []),
                 ParameterValue::Number(FiniteReal::new(number)?),
             )
         }

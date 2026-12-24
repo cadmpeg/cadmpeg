@@ -1137,7 +1137,7 @@ impl CodecBackend for FcstdCodec {
             };
             if ctx.wants(Product::ModelingHistory) {
                 let design::Transfer {
-                    cycle_affected,
+                    in_cycle,
                     losses: design_losses,
                     sketches,
                     parameters: stated,
@@ -1167,7 +1167,7 @@ impl CodecBackend for FcstdCodec {
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
-                    &cycle_affected,
+                    &in_cycle,
                     &intermediate
                         .iter()
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))

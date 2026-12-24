@@ -200,7 +200,10 @@ A `revolve` turns the profiles of its `sketch` about its `axis` (a
 a construction axis) by `angle`, with `angle2` on the other side or split
 evenly when `symmetric`. The sweep leaves the profile toward the sketch
 normal: the rotation axis is the axis or its reverse, whichever turns the
-profile's centre toward the normal.
+profile's centre toward the normal. Only the curves that bound the chosen
+profiles count for this centre. The decoder keeps the axis where the centre
+lies on it. A negative `angle` without `angle2` turns the profile against the
+normal.
 
 A `box` has a `corner`, a `length`, a `width`, and a `height` along x, y,
 and z, centred on the corner when `centred`. A `cylinder` and a `cone`

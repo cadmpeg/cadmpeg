@@ -95,7 +95,7 @@ fn assembly_path_span_keeps_its_record_index() {
     let path = exact_assembly_operand_path_envelope(
         &bytes,
         &scope,
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         64,
         0,
         0,
@@ -208,7 +208,10 @@ fn wide_scope_locator_is_admitted_by_its_record_type() {
             draft.layout_fixture_in_frame();
         })
         .unwrap();
-    let typed = std::collections::HashMap::from([(64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 5))]);
+    let typed = crate::design::decode::meta::StreamTypes::from_iter([(
+        64,
+        (super::WIDE_PATH_LOCATOR_TYPE_GUID, 5),
+    )]);
     for transform in [true, false] {
         let bytes = wide_envelope_bytes(scope.record_index, transform);
         let locator_length = if transform { 225 } else { 97 };
@@ -218,7 +221,7 @@ fn wide_scope_locator_is_admitted_by_its_record_type() {
                 .unwrap()
                 .expect("wide locator");
         assert_eq!(path.record_index, 65);
-        let untyped = std::collections::HashMap::new();
+        let untyped = crate::design::decode::meta::StreamTypes::default();
         assert!(
             exact_assembly_operand_path_envelope(&bytes, &scope, &untyped, 64, 0, 0, |_| Ok(()))
                 .unwrap()
@@ -454,7 +457,7 @@ fn wide_locator_path_continues_over_typed_records() {
         bytes.extend_from_slice(&68_u32.to_le_bytes());
         bytes
     };
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
         (65, (TYPED, 4)),
         (66, (TYPED, 4)),
@@ -482,7 +485,7 @@ fn wide_locator_path_continues_over_typed_records() {
     assert_eq!(pairs, ["43", "66666666-6666-6666-6666-666666666666"]);
 
     // A continuation record that its type does not admit does not continue.
-    let untyped = std::collections::HashMap::from([
+    let untyped = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
         (65, (TYPED, 4)),
     ]);
@@ -591,12 +594,12 @@ fn as_built_reads_one_typed_path_before_a_wrapper_with_an_index_gap() {
     let next_record = wrapper + super::path_wrapper::LEN;
     bytes[next_record + 7..next_record + 11].copy_from_slice(&68_u32.to_le_bytes());
 
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 3)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1)),
     ]);
-    let read = |bytes: &[u8], types: &super::StreamTypes<'_>| {
+    let read = |bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>| {
         exact_assembly_operand_path_envelope(bytes, &scope, types, 64, 1, 0, |_| Ok(())).unwrap()
     };
     let path = read(&bytes, &types).unwrap();
@@ -675,14 +678,14 @@ fn assemble_reads_one_path_record_before_a_wrapper_that_skips_an_index() {
         bytes
     };
     let types = |scope_version: u32, locator_version: u32, wrapper: u64| {
-        std::collections::HashMap::from([
+        crate::design::decode::meta::StreamTypes::from_iter([
             (10, ("8DFDD543-F823-43AA-BDAF-C638E023F0A0", scope_version)),
             (64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, locator_version)),
             (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
             (wrapper, ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1)),
         ])
     };
-    let read = |bytes: &[u8], types: &super::StreamTypes<'_>| {
+    let read = |bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>| {
         exact_assembly_operand_path_envelope(bytes, &scope, types, 64, 1, 0, |_| Ok(())).unwrap()
     };
     for version in [2, 3] {
@@ -750,7 +753,7 @@ fn rigid_group_locator_version_selects_its_exact_frame_and_reference_width() {
     ] {
         let bytes = versioned_rigid_group_envelope(version, matrix, construction);
         let read = |bytes: &[u8], version| {
-            let types = std::collections::HashMap::from([(
+            let types = crate::design::decode::meta::StreamTypes::from_iter([(
                 64,
                 (super::WIDE_PATH_LOCATOR_TYPE_GUID, version),
             )]);
@@ -760,7 +763,7 @@ fn rigid_group_locator_version_selects_its_exact_frame_and_reference_width() {
         assert!(exact_assembly_operand_path_envelope(
             &bytes,
             &scope,
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
             64,
             1,
             0,
@@ -778,7 +781,10 @@ fn rigid_group_locator_version_selects_its_exact_frame_and_reference_width() {
             &bytes,
             &path,
             &scope,
-            &std::collections::HashMap::from([(64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, version))]),
+            &crate::design::decode::meta::StreamTypes::from_iter([(
+                64,
+                (super::WIDE_PATH_LOCATOR_TYPE_GUID, version),
+            )]),
         )
         .unwrap();
         assert_eq!(
@@ -908,7 +914,7 @@ fn rigid_group_nullable_locators_keep_counted_path_order_and_reference_width() {
         bytes.extend_from_slice(&original[original.len() - 11..]);
         let end = bytes.len();
         bytes[end - 4..].copy_from_slice(&68_u32.to_le_bytes());
-        let types = std::collections::HashMap::from([
+        let types = crate::design::decode::meta::StreamTypes::from_iter([
             (64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, version)),
             (65, (TYPED, 4)),
             (66, (TYPED, 4)),
@@ -958,7 +964,7 @@ fn rigid_group_locator_refuses_cross_version_lengths() {
         (5, false, true),
     ] {
         let bytes = versioned_rigid_group_envelope(frame_version, matrix, construction);
-        let types = std::collections::HashMap::from([(
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(
             64,
             (super::WIDE_PATH_LOCATOR_TYPE_GUID, frame_version),
         )]);
@@ -968,7 +974,7 @@ fn rigid_group_locator_refuses_cross_version_lengths() {
                 .unwrap();
         assert!(exact_as_built_operand_frame(&bytes, &path, &scope, &types).is_some());
         for version in [1, 2, 3, 4, 5, 6] {
-            let types = std::collections::HashMap::from([(
+            let types = crate::design::decode::meta::StreamTypes::from_iter([(
                 64,
                 (super::WIDE_PATH_LOCATOR_TYPE_GUID, version),
             )]);
@@ -1076,7 +1082,10 @@ fn check_version_four_wide_locator(prefix: u32, middle: [u8; 3], assumed: bool) 
     write_reference(&mut bytes, 198, 66);
     bytes[209..213].copy_from_slice(&2_u32.to_le_bytes());
     bytes.extend_from_slice(&envelope_bytes(10)[190..]);
-    let types = std::collections::HashMap::from([(64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 4))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        64,
+        (super::WIDE_PATH_LOCATOR_TYPE_GUID, 4),
+    )]);
     let mut scope = DesignParameterScope::empty("generated:scope", DesignFeatureKind::AsBuilt, 10);
     scope
         .try_edit(|draft| {

@@ -39,7 +39,7 @@ use crate::design::parameter::{
 use crate::design::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Position};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
-use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use crate::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::{FiniteReal, Length};
@@ -87,10 +87,7 @@ fn real(value: f64) -> FiniteReal {
 }
 
 fn mm() -> Unit {
-    Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: std::num::NonZeroI8::new(1).unwrap(),
-    }])
+    Unit::from(UnitSymbol::Mm)
 }
 
 fn reference(key: u32) -> ParameterRef {
@@ -107,6 +104,11 @@ fn neutral(text: &str, refs: &[ParameterRef], measures: &[Measure]) -> Expressio
 fn value_of(text: &str) -> Result<Value, EvalError> {
     let node: Node<ParameterRef> = parse(text, &[], &[]).unwrap();
     evaluate(&node, &mut |_| None)
+}
+
+fn type_of(text: &str) -> Result<Type, String> {
+    let node: Node<ParameterRef> = parse(text, &[], &[]).unwrap();
+    check_types(&node, ExpressionSite::Parameter, &|_| Ok(Type::Unknown))
 }
 
 fn number(text: &str) -> (f64, Quantity) {
@@ -394,6 +396,48 @@ fn operators_check_their_operands() {
     assert_eq!(number("round(-2.5)").0, -3.0);
     assert_eq!(value_of("\"a\" == \"a\""), Ok(Value::Boolean(true)));
     assert!(matches!(value_of("\"a\" < \"b\""), Err(EvalError::Type(_))));
+}
+
+#[test]
+fn two_booleans_compare_only_for_equality() {
+    for (text, value) in [
+        ("true == false", false),
+        ("true != false", true),
+        ("(1[mm] < 2[mm]) == true", true),
+    ] {
+        assert_eq!(value_of(text), Ok(Value::Boolean(value)), "{text}");
+        assert_eq!(type_of(text), Ok(Type::Boolean), "{text}");
+    }
+    for text in ["true < false", "true == 1", "true == \"true\""] {
+        assert!(matches!(value_of(text), Err(EvalError::Type(_))), "{text}");
+        assert!(type_of(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_power_takes_each_whole_exponent_and_an_exact_root() {
+    for (text, expected) in [
+        ("100^0.5", 10.0),
+        ("(-3)^(100^0.5)", 59_049.0),
+        ("(-1)^4294967296", 1.0),
+        ("(-2)^(-3)", -0.125),
+        ("0^0", 1.0),
+    ] {
+        let Ok(Value::Number { value, quantity }) = value_of(text) else {
+            panic!("{text} has a value");
+        };
+        assert_eq!(
+            (value.get(), quantity),
+            (expected, Quantity::REAL),
+            "{text}"
+        );
+    }
+    for text in ["0^(-1)", "(-2)^0.5", "10^400"] {
+        assert!(
+            matches!(value_of(text), Err(EvalError::Domain(_))),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -973,10 +1017,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
             &parameter_id(1),
             Literal::Number {
                 value: real(2.0),
-                unit: Unit(vec![UnitFactor {
-                    symbol: UnitSymbol::Cm,
-                    power: std::num::NonZeroI8::new(1).unwrap(),
-                }]),
+                unit: Unit::from(UnitSymbol::Cm),
             },
         )
         .unwrap();

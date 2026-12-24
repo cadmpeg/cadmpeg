@@ -188,6 +188,23 @@ Neutral link-occurrence transforms compose the local affine placements and scale
 and per-element scale carriers. This keeps nonuniform scale in its source position relative to
 rotations and translations.
 
+## Joint elements in linked files
+
+The decoder opens one file. A distance joint between elements of linked files has a neutral form
+only where the assembly file proves it (`freecad_fcstd.md` §9). To read the element from the linked
+file, the decoder needs:
+
+- the file that the `file` attribute of the `XLink` names, opened through the companion file source
+  of the decode context (`DecodeContext::open_companion`), which charges the input budget;
+- the object graph and the shape topology of that file, up to the object that `LinkedObject` and the
+  rest of the sub-name reach, with a limit on the nesting depth and a stop at a cycle of files;
+- a check that the mapped name in `shadow` still names the indexed element, because the linked file
+  can be newer than the assembly;
+- a loss for a linked file that is not available, that does not decode, or whose element differs.
+
+The surface or curve type and the radius then go to the same classification as a local element, and
+the saved positions check the result.
+
 ## Rectangular-trimmed face support
 
 A face on a rectangular-trimmed surface binds to the unrestricted basis surface. Nested outer trims

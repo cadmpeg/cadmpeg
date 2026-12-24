@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered composite-curve projection.
 
-use super::curve_conversion::{circular_arc_nurbs, elliptical_arc_nurbs, parabolic_arc_nurbs};
+use super::curve_conversion::TURN_ARCS;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{entry_transform, WireProjectionOutcome};
-use super::nurbs_controls::{
-    bezier_blends, bezier_span_count, euclidean_control_points, homogeneous_control_points,
-    homogeneous_point_is_valid, trim_nurbs_lanes, BlendCheck, EuclideanControlNet, RefiningNet,
-    MAX_BEZIER_BLENDS,
-};
+use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
@@ -16,7 +12,10 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsPoles3, WeightedPole3};
+use cadmpeg_ir::geometry::nurbs::homogeneous::{
+    HomogeneousSpline, RestrictionError, RANGE_ROUNDING,
+};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
@@ -25,7 +24,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
@@ -471,52 +470,6 @@ fn select_composite_edge(
         .transpose()
 }
 
-fn elevate_bezier_homogeneous(
-    control_points: &[[f64; 4]],
-    source_degree: usize,
-    target_degree: usize,
-) -> Option<Vec<[f64; 4]>> {
-    let source_count = source_degree.checked_add(1)?;
-    if control_points.len() != source_count || target_degree < source_degree {
-        return None;
-    }
-    if control_points
-        .iter()
-        .any(|point| !homogeneous_point_is_valid(point))
-    {
-        return None;
-    }
-
-    let mut elevated = control_points.to_vec();
-    let mut degree = source_degree;
-    while degree < target_degree {
-        let next_degree = degree.checked_add(1)?;
-        let mut next = vec![elevated[0]];
-        for index in 1..=degree {
-            let index_real = cadmpeg_core::convert::f64_from_index(index)?;
-            let degree_real = cadmpeg_core::convert::f64_from_index(next_degree)?;
-            let alpha = index_real / degree_real;
-            let previous = elevated[index - 1];
-            let current = elevated[index];
-            let point = [
-                alpha * previous[0] + (1.0 - alpha) * current[0],
-                alpha * previous[1] + (1.0 - alpha) * current[1],
-                alpha * previous[2] + (1.0 - alpha) * current[2],
-                alpha * previous[3] + (1.0 - alpha) * current[3],
-            ];
-            if !homogeneous_point_is_valid(&point) {
-                return None;
-            }
-            next.push(point);
-        }
-        let last = elevated.last()?;
-        next.push(*last);
-        elevated = next;
-        degree = next_degree;
-    }
-    Some(elevated)
-}
-
 #[derive(Debug)]
 struct ConcatenatedNurbs<T> {
     nurbs: NurbsCurve,
@@ -602,44 +555,21 @@ fn reverse_nurbs(
 }
 
 /// Trim a curve to `interval`. `Ok(None)` states an interval the curve cannot
-/// be trimmed to; `Err` states trimmed lanes the carrier refuses.
+/// be trimmed to; `Err` states a trimmed curve the carrier refuses.
 fn trim_nurbs_to_interval(
-    ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
     interval: [f64; 2],
 ) -> Result<Option<NurbsCurve>, CompositeCurveError> {
-    let Some((control_points, weights, trimmed_knots)) = trim_nurbs_lanes(ctx, curve, interval)?
-    else {
-        return Ok(None);
-    };
-    let weights = weights.map(|weights| {
-        weights
-            .into_iter()
-            .map(cadmpeg_ir::scalar::NonZeroReal::from)
-            .collect()
-    });
-    Ok(Some(NurbsCurve::from_checked_lanes(
-        curve.degree(),
-        trimmed_knots,
-        control_points,
-        weights,
-        false,
-    )?))
+    match curve.restricted(interval, RANGE_ROUNDING) {
+        Ok(trimmed) => Ok(Some(trimmed)),
+        Err(RestrictionError::Carrier(error)) => Err(error.into()),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Why a child curve could not be raised to the composite's degree.
-///
-/// Every refusal in `elevate_nurbs_to_degree` names its own cause, so the
-/// caller reports what the source stated instead of attributing the failure
-/// to an endpoint join that was never tested.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DegreeElevationError {
-    /// The child's own degree is not a usable count.
-    #[error("the child degree {degree} is not a usable count")]
-    SourceDegree {
-        /// Degree the child stated.
-        degree: u32,
-    },
     /// The composite degree is above the supported bound.
     #[error("the composite degree {degree} is above the supported bound {bound}")]
     TargetDegree {
@@ -648,83 +578,9 @@ pub(super) enum DegreeElevationError {
         /// Highest degree this reader raises a child to.
         bound: usize,
     },
-    /// The composite degree is below the child's own degree.
-    #[error("the composite degree {target} is below the child degree {child}")]
-    TargetBelowSource {
-        /// Degree the composite stated.
-        target: usize,
-        /// Degree the child stated.
-        child: usize,
-    },
-    /// The child's knot vector is periodic, non-finite, out of order, or does
-    /// not span its declared interval.
-    #[error("the child knot vector does not span its declared interval [{start}, {end}]")]
-    UnclampedKnots {
-        /// Interval start the child declared.
-        start: f64,
-        /// Interval end the child declared.
-        end: f64,
-    },
-    /// A boundary knot is not clamped to degree + 1 copies.
-    #[error(
-        "the child states {multiplicity} cop(ies) of the boundary knot {knot}, not {expected}"
-    )]
-    BoundaryMultiplicity {
-        /// The boundary knot value.
-        knot: f64,
-        /// Copies the child stated.
-        multiplicity: usize,
-        /// Copies a clamped child states.
-        expected: usize,
-    },
-    /// An internal knot repeats more often than the degree admits.
-    #[error("the child states {multiplicity} cop(ies) of the internal knot {knot}, above {bound}")]
-    InternalMultiplicity {
-        /// The internal knot value.
-        knot: f64,
-        /// Copies the child stated.
-        multiplicity: usize,
-        /// Highest copy count the degree admits.
-        bound: usize,
-    },
     /// The child's poles and weights do not state a usable homogeneous net.
     #[error("the child states no usable homogeneous control net")]
     HomogeneousControlNet,
-    /// Knot insertion did not produce a refined net.
-    #[error("inserting the internal knot {knot} states no refined control net")]
-    KnotInsertion {
-        /// The knot being inserted.
-        knot: f64,
-    },
-    /// The refined knot vector and control net do not agree.
-    #[error("the refined knot vector and control net do not agree")]
-    RefinedKnotVector,
-    /// One Bezier span states no control net.
-    #[error("Bezier span {span} states no control net")]
-    SpanControlNet {
-        /// Index of the span in the refined net.
-        span: usize,
-    },
-    /// One Bezier span could not be raised to the composite degree.
-    #[error("Bezier span {span} does not raise to degree {degree}")]
-    SpanElevation {
-        /// Index of the span in the refined net.
-        span: usize,
-        /// The composite degree.
-        degree: usize,
-    },
-    /// An elevated span states no Euclidean control net.
-    #[error("elevated Bezier span {span} states no Euclidean control net")]
-    SpanEuclideanNet {
-        /// Index of the span in the refined net.
-        span: usize,
-    },
-    /// A checked allocation for the elevated knots was refused.
-    #[error("{0}")]
-    Allocation(cadmpeg_core::CodecError),
-    /// The elevated Bezier spans do not join.
-    #[error("the elevated Bezier spans do not join")]
-    SpansDoNotJoin,
 }
 
 /// Why a composite curve states no joined carrier.
@@ -739,17 +595,11 @@ pub(super) enum CompositeCurveError {
     /// The composite states no child at all.
     #[error("the composite states no child curve")]
     EmptyChildList,
-    /// A child states a knot vector with no first or last knot.
-    #[error("child {child} states an empty knot vector")]
-    ChildKnotsEmpty {
-        /// Position of the child in the composite.
-        child: usize,
-    },
-    /// A child's stated interval is not its own knot range.
+    /// A child's knot vector is not clamped at the ends of its interval.
     #[error(
-        "child {child} states the interval [{start}, {end}], which is outside its knot range          [{first}, {last}]"
+        "child {child} states the interval [{start}, {end}], and its knot vector [{first}, {last}] does not span its declared interval"
     )]
-    ChildIntervalOutsideKnots {
+    ChildKnots {
         /// Position of the child in the composite.
         child: usize,
         /// Stated interval start.
@@ -835,27 +685,12 @@ pub(super) enum CompositeCurveError {
         /// Stated interval end.
         end: f64,
     },
-    /// A child still carries a degree below the composite degree.
-    #[error(
-        "child {child} states degree {degree} after elevation to the composite degree {composite}"
-    )]
-    ChildDegreeMismatch {
-        /// Position of the child in the composite.
-        child: usize,
-        /// Degree the child states.
-        degree: u32,
-        /// Degree the composite states.
-        composite: u32,
-    },
     /// A child states a weight the rational lane cannot carry.
     #[error("a child states the non-positive or non-finite weight {weight}")]
     ChildWeight {
         /// The refused weight.
         weight: f64,
     },
-    /// The unit weight lane of a polynomial child could not be allocated.
-    #[error("{0}")]
-    ChildWeightAllocation(cadmpeg_core::CodecError),
     /// A child's end parameter is not finite once shifted onto the composite.
     #[error("a child states the non-finite end parameter {end}")]
     ChildEndParameter {
@@ -886,229 +721,92 @@ impl CompositeCurveError {
     /// Return a decode resource refusal before a caller considers geometric fallback.
     pub(super) fn non_resource(self) -> Result<Self, CodecError> {
         match self {
-            Self::Resource(error) | Self::ChildWeightAllocation(error) => Err(error),
-            Self::Elevation(DegreeElevationError::Allocation(error)) => Err(error),
+            Self::Resource(error) => Err(error),
             error => Ok(error),
         }
     }
 }
 
-fn elevate_nurbs_to_degree(
-    ctx: &DecodeContext<'_>,
-    curve: &mut NurbsCurve,
-    interval: [f64; 2],
-    target_degree: u32,
-    join_tolerance: Option<f64>,
-) -> Result<(), CompositeCurveError> {
-    let Ok(source_degree) = usize::try_from(curve.degree()) else {
-        return Err(DegreeElevationError::SourceDegree {
-            degree: curve.degree(),
-        }
-        .into());
-    };
-    let stated_target = target_degree;
-    let target_degree = match usize::try_from(target_degree) {
-        Ok(target_degree) if target_degree <= MAX_COMPOSITE_DEGREE => target_degree,
-        _ => {
-            return Err(DegreeElevationError::TargetDegree {
-                degree: stated_target,
-                bound: MAX_COMPOSITE_DEGREE,
-            }
-            .into())
-        }
-    };
-    if target_degree < source_degree {
-        return Err(DegreeElevationError::TargetBelowSource {
-            target: target_degree,
-            child: source_degree,
-        }
-        .into());
-    }
-    if target_degree == source_degree {
-        return Ok(());
-    }
-    if curve.periodic()
-        || curve.knots().first() != Some(&interval[0])
-        || curve.knots().last() != Some(&interval[1])
-        || !interval[0].is_finite()
-        || !interval[1].is_finite()
-        || interval[0] >= interval[1]
-    {
-        return Err(DegreeElevationError::UnclampedKnots {
-            start: interval[0],
-            end: interval[1],
-        }
-        .into());
-    }
-    let boundary_multiplicity =
-        |value: f64| curve.knots().iter().filter(|knot| **knot == value).count();
-    for knot in interval {
-        let multiplicity = boundary_multiplicity(knot);
-        if multiplicity != source_degree + 1 {
-            return Err(DegreeElevationError::BoundaryMultiplicity {
-                knot,
-                multiplicity,
-                expected: source_degree + 1,
-            }
-            .into());
-        }
-    }
-    // `homogeneous_control_points` already answers `None` on the first invalid
-    // point, so no second pass over the net can observe one.
-    let homogeneous = homogeneous_control_points(curve);
-    // Validated knots do not decrease, so each internal value is one run.
-    let mut internal_runs: Vec<(f64, usize)> = Vec::new();
-    for &knot in curve.knots() {
-        if knot > interval[0] && knot < interval[1] {
-            match internal_runs.last_mut() {
-                Some((value, multiplicity)) if *value == knot => *multiplicity += 1,
-                _ => internal_runs.push((knot, 1)),
-            }
-        }
-    }
-    let insertions = internal_runs
-        .iter()
-        .filter(|(_, multiplicity)| *multiplicity < source_degree)
-        .map(|(_, multiplicity)| source_degree - multiplicity)
-        .sum();
-    let mut net = homogeneous
-        .as_deref()
-        .map(|points| RefiningNet::new(ctx, curve.knots(), points, insertions))
-        .transpose()
-        .map_err(DegreeElevationError::Allocation)?;
-    for (value, multiplicity) in internal_runs {
-        if multiplicity > source_degree + 1 {
-            return Err(DegreeElevationError::InternalMultiplicity {
-                knot: value,
-                multiplicity,
-                bound: source_degree + 1,
-            }
-            .into());
-        }
-        for _ in multiplicity..source_degree {
-            let Some(net) = net.as_mut() else {
-                return Err(DegreeElevationError::HomogeneousControlNet.into());
-            };
-            if net
-                .insert(value, source_degree, BlendCheck::PositiveWeight)
-                .is_none()
-            {
-                return Err(DegreeElevationError::KnotInsertion { knot: value }.into());
-            }
-        }
-    }
-    let Some((knots, homogeneous)) = net.map(RefiningNet::into_parts) else {
-        return Err(DegreeElevationError::HomogeneousControlNet.into());
-    };
-    let Some(refined_count) = homogeneous.len().checked_sub(1) else {
-        return Err(DegreeElevationError::RefinedKnotVector.into());
-    };
-    let Some(refined_knot_count) = refined_count
-        .checked_add(source_degree)
-        .and_then(|value| value.checked_add(2))
-    else {
-        return Err(DegreeElevationError::RefinedKnotVector.into());
-    };
-    if knots.len() != refined_knot_count
-        || knots.first() != Some(&interval[0])
-        || knots.last() != Some(&interval[1])
-    {
-        return Err(DegreeElevationError::RefinedKnotVector.into());
-    }
-    let rational = matches!(curve.pole_rows(), NurbsPoles3::Rational { .. });
-    let mut pieces = Vec::new();
-    for span in source_degree..=refined_count {
-        let start = knots[span];
-        let end = knots[span + 1];
-        if !start.is_finite() || !end.is_finite() || start >= end {
-            continue;
-        }
-        let Some(source_points) = homogeneous.get(span - source_degree..=span) else {
-            return Err(DegreeElevationError::SpanControlNet { span }.into());
-        };
-        let Some(elevated) =
-            elevate_bezier_homogeneous(source_points, source_degree, target_degree)
-        else {
-            return Err(DegreeElevationError::SpanElevation {
-                span,
-                degree: target_degree,
-            }
-            .into());
-        };
-        let Some(EuclideanControlNet {
-            control_points,
-            weights,
-        }) = euclidean_control_points(elevated, rational)
-        else {
-            return Err(DegreeElevationError::SpanEuclideanNet { span }.into());
-        };
-        let Some(target_knot_count) = target_degree.checked_add(1) else {
-            return Err(DegreeElevationError::TargetDegree {
-                degree: stated_target,
-                bound: MAX_COMPOSITE_DEGREE,
-            }
-            .into());
-        };
-        let piece_knots: Vec<f64> = std::iter::repeat_with(|| start)
-            .take(target_knot_count)
-            .chain(std::iter::repeat_with(|| end).take(target_knot_count))
-            .collect();
-        let weights = weights.map(|weights| {
-            weights
-                .into_iter()
-                .map(cadmpeg_ir::scalar::NonZeroReal::from)
-                .collect()
-        });
-        let piece = NurbsCurve::from_checked_lanes(
-            u32::try_from(target_degree).map_err(|_| DegreeElevationError::TargetDegree {
-                degree: stated_target,
-                bound: MAX_COMPOSITE_DEGREE,
-            })?,
-            piece_knots,
-            control_points,
-            weights,
-            false,
-        )?;
-        pieces.push((piece, [start, end], ()));
-    }
-    let Some(concatenated) = concatenate_nurbs(ctx, pieces, join_tolerance)? else {
-        return Err(DegreeElevationError::SpansDoNotJoin.into());
-    };
-    let (elevated_degree, admitted_knots, poles, _) = concatenated.nurbs.into_parts();
-    let mut elevated_knots = admitted_knots.into_values();
-    for knot in &mut elevated_knots {
-        *knot += interval[0];
-    }
-    // Translation must preserve every copy of each clamped source endpoint.
-    // Adding the origin back can round past the declared endpoint.
-    elevated_knots[..=target_degree].fill(interval[0]);
-    let end_start = elevated_knots.len() - target_degree - 1;
-    elevated_knots[end_start..].fill(interval[1]);
-    let elevated = NurbsCurve::new(elevated_degree, elevated_knots, poles, false)?;
-    *curve = elevated;
-    Ok(())
+/// One child of a composite, raised to the composite degree over its interval.
+struct ComposedChild<T> {
+    spline: HomogeneousSpline,
+    ends: [Option<FinitePoint3>; 2],
+    start: f64,
+    child: T,
 }
 
+/// Reads child `position` with its stated interval at the composite `degree`.
+/// Each refusal names what the child states.
+fn composed_child<T>(
+    position: usize,
+    (curve, [start, end], child): (NurbsCurve, [f64; 2], T),
+    degree: u32,
+) -> Result<ComposedChild<T>, CompositeCurveError> {
+    if start >= end {
+        return Err(CompositeCurveError::ChildIntervalReversed {
+            child: position,
+            start,
+            end,
+        });
+    }
+    let mut spline = HomogeneousSpline::from(&curve);
+    let [first, last] =
+        [spline.knots().first(), spline.knots().last()].map(|knot| knot.map_or(f64::NAN, |k| *k));
+    if spline.domain() != [start, end] || [first, last] != [start, end] {
+        return Err(CompositeCurveError::ChildKnots {
+            child: position,
+            start,
+            end,
+            first,
+            last,
+        });
+    }
+    let poles = curve.pole_rows();
+    let count = curve.pole_count();
+    if let Some(weight) = (0..count)
+        .filter_map(|index| poles.weight_at(index))
+        .find(|weight| *weight <= 0.0)
+    {
+        return Err(CompositeCurveError::ChildWeight { weight });
+    }
+    let ends = [0, count - 1].map(|index| poles.point_at(index));
+    if spline.degree() < degree {
+        if usize::try_from(degree).map_or(true, |degree| degree > MAX_COMPOSITE_DEGREE) {
+            return Err(DegreeElevationError::TargetDegree {
+                degree,
+                bound: MAX_COMPOSITE_DEGREE,
+            }
+            .into());
+        }
+        spline = spline
+            .elevated(degree)
+            .ok_or(DegreeElevationError::HomogeneousControlNet)?;
+    }
+    Ok(ComposedChild {
+        spline,
+        ends,
+        start,
+        child,
+    })
+}
+
+/// Joins the children into one curve that starts at the parameter zero.
+/// `Ok(None)` states that two children do not meet within `join_tolerance`,
+/// and only that.
 fn concatenate_nurbs<T>(
     ctx: &DecodeContext<'_>,
     children: Vec<(NurbsCurve, [f64; 2], T)>,
     join_tolerance: Option<f64>,
 ) -> Result<Option<ConcatenatedNurbs<T>>, CompositeCurveError> {
-    let mut children = children.into_iter();
-    let Some(mut first) = children.next() else {
+    let Some(degree) = children.iter().map(|(curve, _, _)| curve.degree()).max() else {
         return Err(CompositeCurveError::EmptyChildList);
     };
-    let degree = children
-        .as_slice()
-        .iter()
-        .map(|(curve, _, _)| curve.degree())
-        .fold(first.0.degree(), u32::max);
-    let elevated_degree = usize::try_from(degree)
+    if let Some(elevated_degree) = usize::try_from(degree)
         .ok()
-        .filter(|degree| *degree <= MAX_COMPOSITE_DEGREE);
-    if let Some(elevated_degree) = elevated_degree {
+        .filter(|degree| *degree <= MAX_COMPOSITE_DEGREE)
+    {
         let mut blends = Some(0_usize);
-        for (curve, interval, _) in std::iter::once(&first).chain(children.as_slice()) {
+        for (curve, interval, _) in &children {
             if curve.degree() < degree {
                 blends = blends.and_then(|total| {
                     bezier_blends(bezier_span_count(curve.knots(), *interval), elevated_degree)
@@ -1120,170 +818,58 @@ fn concatenate_nurbs<T>(
             return Err(CompositeCurveError::ElevationBlendLimit { degree });
         }
     }
-    for (curve, interval, _) in std::iter::once(&mut first).chain(children.as_mut_slice()) {
-        if curve.degree() < degree {
-            // A child that does not raise to the composite degree states why.
-            // The endpoint-join check below is reached only when every child
-            // carries the composite degree.
-            elevate_nurbs_to_degree(ctx, curve, *interval, degree, join_tolerance)?;
-        }
-    }
-    for (child, (curve, interval, _)) in std::iter::once(&first)
-        .chain(children.as_slice())
+    let mut children = children
+        .into_iter()
         .enumerate()
-    {
-        let (Some(first_knot), Some(last_knot)) = (curve.knots().first(), curve.knots().last())
-        else {
-            return Err(CompositeCurveError::ChildKnotsEmpty { child });
-        };
-        if curve.degree() != degree {
-            return Err(CompositeCurveError::ChildDegreeMismatch {
-                child,
-                degree: curve.degree(),
-                composite: degree,
-            });
-        }
-        if interval[0] >= interval[1] {
-            return Err(CompositeCurveError::ChildIntervalReversed {
-                child,
-                start: interval[0],
-                end: interval[1],
-            });
-        }
-        if interval != &[*first_knot, *last_knot] {
-            return Err(CompositeCurveError::ChildIntervalOutsideKnots {
-                child,
-                start: interval[0],
-                end: interval[1],
-                first: *first_knot,
-                last: *last_knot,
-            });
-        }
-    }
-    let degree_usize = cadmpeg_core::decode::index_from_u32(degree);
-    // Every refusal below names its own cause; the `Ok(None)` that survives is
-    // the endpoint join, and only the endpoint join.
-    let prepare_child = |(curve, interval, child): (NurbsCurve, [f64; 2], T),
-                         cursor: f64|
-     -> Result<_, CompositeCurveError> {
-        let child_start = interval[0];
-        let child_end = interval[1];
-        let control_count = curve.pole_count();
-        let (_, admitted_knots, poles, _) = curve.into_parts();
-        let mut shifted_knots = admitted_knots.into_values();
-        for knot in &mut shifted_knots {
-            *knot = (*knot - child_start) + cursor;
-        }
-        let (child_control_points, child_weights) = match poles {
-            NurbsPoles3::Polynomial { points } => (
-                points,
-                ctx.alloc_filled(control_count, 1.0, "iges composite child weights")
-                    .map_err(CompositeCurveError::ChildWeightAllocation)?,
-            ),
-            NurbsPoles3::Rational { points } => {
-                let mut child_control_points = Vec::new();
-                let mut weights = Vec::new();
-                for pole in points {
-                    child_control_points.push(pole.point);
-                    weights.push(pole.weight.get());
-                }
-                (child_control_points, weights)
-            }
-        };
-        if let Some(weight) = child_weights.iter().copied().find(|weight| *weight <= 0.0) {
-            return Err(CompositeCurveError::ChildWeight { weight });
-        }
-        let end = cursor + (child_end - child_start);
-        if !end.is_finite() {
-            return Err(CompositeCurveError::ChildEndParameter { end });
-        }
-        Ok((
-            shifted_knots,
-            child_control_points,
-            child_weights,
-            ConcatenatedSegment {
-                child_start,
-                end,
-                child,
-            },
-        ))
+        .map(|(position, child)| composed_child(position, child, degree))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter();
+    let Some(first) = children.next() else {
+        return Err(CompositeCurveError::EmptyChildList);
     };
-    let (mut knots, mut control_points, mut weights, last) = prepare_child(first, 0.0)?;
+    let finite_end = |spline: &HomogeneousSpline| {
+        let [_, end] = spline.domain();
+        if end.is_finite() {
+            Ok(end)
+        } else {
+            Err(CompositeCurveError::ChildEndParameter { end })
+        }
+    };
+    let mut joined = first.spline.starting_at(0.0);
+    let [_, mut last_point] = first.ends;
     let mut segments = ConcatenatedSegments {
         preceding: Vec::new(),
-        last,
+        last: ConcatenatedSegment {
+            child_start: first.start,
+            end: finite_end(&joined)?,
+            child: first.child,
+        },
     };
-    for child in children {
-        let (shifted_knots, child_control_points, mut child_weights, next) =
-            prepare_child(child, segments.end())?;
-        if !close_with_tolerance(
-            control_points[control_points.len() - 1].get(),
-            child_control_points[0].get(),
-            join_tolerance,
-        ) {
+    for next in children {
+        let [first_point, end_point] = next.ends;
+        let meets = last_point.zip(first_point).is_some_and(|(last, first)| {
+            close_with_tolerance(last.get(), first.get(), join_tolerance)
+        });
+        if !meets {
             return Ok(None);
         }
-        let previous_weight = weights[weights.len() - 1];
-        let join_weight = child_weights[0];
-        let scale = previous_weight / join_weight;
-        for weight in &mut child_weights {
-            let scaled = *weight * scale;
-            *weight = if scaled.is_finite() && scaled > 0.0 {
-                scaled
-            } else {
-                match [*weight, previous_weight, join_weight].map(FiniteReal::new) {
-                    [Some(weight), Some(previous_weight), Some(join_weight)] => {
-                        cadmpeg_ir::math::multiply_divide(weight, previous_weight, join_weight)
-                    }
-                    _ => None,
-                }
-                .filter(|weight| weight.get() > 0.0)
-                .ok_or(CompositeCurveError::JoinWeightScale { scale })?
-                .get()
-            };
-        }
-        if degree_usize == 0 {
-            knots.extend_from_slice(&shifted_knots[1..]);
-            control_points.extend_from_slice(&child_control_points);
-            weights.extend_from_slice(&child_weights);
-        } else {
-            knots.pop();
-
-            knots.extend_from_slice(&shifted_knots[degree_usize + 1..]);
-            control_points.extend_from_slice(&child_control_points[1..]);
-            weights.extend_from_slice(&child_weights[1..]);
-        }
-        let preceding = std::mem::replace(&mut segments.last, next);
+        last_point = end_point;
+        let [previous, following] = [joined.poles().last(), next.spline.poles().first()]
+            .map(|pole| pole.map_or(f64::NAN, |pole| pole[3]));
+        joined
+            .append(next.spline)
+            .ok_or(CompositeCurveError::JoinWeightScale {
+                scale: previous / following,
+            })?;
+        let segment = ConcatenatedSegment {
+            child_start: next.start,
+            end: finite_end(&joined)?,
+            child: next.child,
+        };
+        let preceding = std::mem::replace(&mut segments.last, segment);
         segments.preceding.push(preceding);
     }
-    let cursor = segments.end();
-    let rational = weights
-        .first()
-        .is_some_and(|first| weights.iter().any(|weight| weight != first));
-    let poles = if rational {
-        let mut weighted = Vec::new();
-        for (index, (point, weight)) in control_points.into_iter().zip(weights).enumerate() {
-            let Some(admitted_weight) = NonZeroReal::new(weight) else {
-                let field = "poles".to_string();
-                return Err(NurbsError::UnusableWeight {
-                    field,
-                    index,
-                    weight,
-                }
-                .into());
-            };
-            weighted.push(WeightedPole3 {
-                point,
-                weight: admitted_weight,
-            });
-        }
-        NurbsPoles3::Rational { points: weighted }
-    } else {
-        NurbsPoles3::Polynomial {
-            points: control_points,
-        }
-    };
-    let nurbs = NurbsCurve::new(degree, knots, poles, false)?;
+    let nurbs = joined.without_equal_weights().into_curve()?;
     // The joined carrier evaluates at both of its own endpoints: reading the
     // two points is the statement, and each names its own parameter when the
     // carrier does not answer.
@@ -1295,7 +881,7 @@ fn concatenate_nurbs<T>(
         .ok_or(CompositeCurveError::EndpointEvaluation { t })
     };
     endpoint(0.0)?;
-    endpoint(cursor)?;
+    endpoint(segments.end())?;
     Ok(Some(ConcatenatedNurbs { nurbs, segments }))
 }
 
@@ -1447,7 +1033,7 @@ fn bounded_nurbs_for_id(
     };
     Ok(match solved {
         SolvedCurveGeometry::Nurbs(nurbs) => {
-            trim_nurbs_to_interval(ctx, nurbs, interval)?.map(|trimmed| (trimmed, interval))
+            trim_nurbs_to_interval(nurbs, interval)?.map(|trimmed| (trimmed, interval))
         }
         SolvedCurveGeometry::Line(_) => {
             let (Some(start), Some(end)) = (
@@ -1463,16 +1049,13 @@ fn bounded_nurbs_for_id(
                 [0.0, 1.0],
             ))
         }
-        SolvedCurveGeometry::Circle(circle_curve) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radius = circle_curve.radius();
-            let Some(nurbs) = circular_arc_nurbs(center, *axis, *ref_direction, radius, interval)?
-            else {
+        SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Parabola(_) => {
+            let Ok(nurbs) = solved.to_nurbs(interval, TURN_ARCS) else {
                 return Ok(None);
             };
-            let Some(nurbs) = anchor_analytic_nurbs_endpoint_poles(
+            anchor_analytic_nurbs_endpoint_poles(
                 ctx,
                 nurbs,
                 interval,
@@ -1481,65 +1064,7 @@ fn bounded_nurbs_for_id(
                 &edge,
                 join_tolerance,
             )?
-            else {
-                return Ok(None);
-            };
-            Some((nurbs, interval))
-        }
-        SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius();
-            let minor_radius = ellipse_curve.minor_radius();
-            let Some(nurbs) = elliptical_arc_nurbs(
-                center,
-                *axis,
-                *major_direction,
-                major_radius,
-                minor_radius,
-                interval,
-            )?
-            else {
-                return Ok(None);
-            };
-            let Some(nurbs) = anchor_analytic_nurbs_endpoint_poles(
-                ctx,
-                nurbs,
-                interval,
-                ir,
-                index,
-                &edge,
-                join_tolerance,
-            )?
-            else {
-                return Ok(None);
-            };
-            Some((nurbs, interval))
-        }
-        SolvedCurveGeometry::Parabola(parabola_curve) => {
-            let vertex = parabola_curve.vertex().get();
-            let axis = parabola_curve.frame().axis().as_raw();
-            let major_direction = parabola_curve.frame().reference().as_raw();
-            let focal_distance = parabola_curve.focal_distance();
-            let Some(nurbs) =
-                parabolic_arc_nurbs(vertex, *axis, *major_direction, focal_distance, interval)?
-            else {
-                return Ok(None);
-            };
-            let Some(nurbs) = anchor_analytic_nurbs_endpoint_poles(
-                ctx,
-                nurbs,
-                interval,
-                ir,
-                index,
-                &edge,
-                join_tolerance,
-            )?
-            else {
-                return Ok(None);
-            };
-            Some((nurbs, interval))
+            .map(|nurbs| (nurbs, interval))
         }
         _ => None,
     })
