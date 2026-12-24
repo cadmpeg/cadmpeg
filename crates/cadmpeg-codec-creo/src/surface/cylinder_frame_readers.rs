@@ -5,8 +5,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{
     type24_round_edge_separator_end, type24_round_edge_shell_end, PositionalCylinderFrame,
-    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_INLINE_WITNESS,
-    EPS_SUPPORT_ORTHOGONALITY, EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
+    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_SUPPORT_ORTHOGONALITY,
+    EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
 };
 use crate::psb;
 use crate::scalar;

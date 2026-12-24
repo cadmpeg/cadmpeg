@@ -1505,6 +1505,7 @@ mod tests {
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
+    use crate::units::FinitePoint3;
 
     fn supports(geometry: &[SurfaceGeometry; 2]) -> [Support<'_, 'static, 'static>; 2] {
         [

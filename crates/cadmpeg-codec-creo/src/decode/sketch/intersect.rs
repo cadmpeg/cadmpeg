@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
 use crate::feature::corner::{corner, Carrier};
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Angle;
 
 use super::geometry::{
