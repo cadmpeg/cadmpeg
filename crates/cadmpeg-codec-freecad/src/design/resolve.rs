@@ -594,7 +594,10 @@ impl StatePickContext<'_> {
                         self.resolve_selection(selection, entering)?;
                     }
                 }
-                SheetMetalKind::FlatPattern { fixed: Some(fixed) } => {
+                SheetMetalKind::FlatPattern { fixed: Some(fixed) }
+                | SheetMetalKind::Unfold {
+                    fixed: Some(fixed), ..
+                } => {
                     self.resolve_selection(fixed, entering)?;
                 }
                 _ => {}
@@ -1019,7 +1022,10 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
                         visit_selection(selection, &mut f);
                     }
                 }
-                SheetMetalKind::FlatPattern { fixed: Some(fixed) } => {
+                SheetMetalKind::FlatPattern { fixed: Some(fixed) }
+                | SheetMetalKind::Unfold {
+                    fixed: Some(fixed), ..
+                } => {
                     visit_selection(fixed, &mut f);
                 }
                 _ => {}

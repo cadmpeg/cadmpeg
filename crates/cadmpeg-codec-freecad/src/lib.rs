@@ -1327,6 +1327,13 @@ impl CodecBackend for FcstdCodec {
                     &stored_sketches,
                     &mut transfer_losses,
                 )?;
+                let mut builder = cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(
+                    &mut source_fidelity.annotations,
+                ));
+                for unfold in design::v11::unfolds::derived(&ir.design.features).into_values() {
+                    builder.exactness(unfold, cadmpeg_ir::Exactness::Derived);
+                }
+                source_fidelity.annotations = builder.build();
                 process::project(
                     &mut ir,
                     &graph.objects,

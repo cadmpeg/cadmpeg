@@ -23,6 +23,10 @@ use super::v11::sketches::StoredSketch;
 use super::{placed, property, ObjectRecord, PropertyRecord};
 use crate::topology_transfer::TopologyOccurrence;
 
+use self::flat::FlatState;
+
+pub(super) mod flat;
+
 /// The scalar properties that a wall states as dimensions.
 pub(super) const DIMENSIONS: [&str; 7] = [
     "length", "angle", "radius", "gap1", "gap2", "reliefw", "reliefd",
@@ -67,6 +71,10 @@ pub(super) struct ReadWall {
     pub(super) k_factor: Option<FiniteReal>,
     /// How walls on edges with a common vertex meet.
     pub(super) corner: Option<ReadCorner>,
+    /// The object stores its unfolded shape.
+    unfold: bool,
+    /// The flat state that the unfolded shape shows.
+    pub(super) flat: Option<FlatState>,
 }
 
 /// The setbacks of a wall from the ends of its edge.
@@ -167,7 +175,6 @@ fn read_wall(
     links: &Links<'_>,
 ) -> Result<Result<ReadWall, &'static str>, CodecError> {
     for (name, reason) in [
-        ("unfold", "it is stored in its unfolded state"),
         ("invert", "Invert Bend Direction is on"),
         ("Perforate", "its bend is perforated"),
         ("UseReliefFactor", "a factor sizes its bend relief"),
@@ -181,6 +188,10 @@ fn read_wall(
             return Ok(Err(reason));
         }
     }
+    let unfold = stated!(
+        super::bool_selector(ctx, owned, "unfold", false)?,
+        "a flag it stores is not readable"
+    );
     for (name, reason) in [
         ("Sketch", CONTOUR),
         ("AngleFaceReference", "a face gives its angle"),
@@ -305,6 +316,8 @@ fn read_wall(
         relief,
         k_factor: super::scalar_named(ctx, owned, "kfactor")?,
         corner,
+        unfold,
+        flat: None,
     }))
 }
 
@@ -395,7 +408,7 @@ pub(super) fn settle(
             _ => None,
         })
         .collect::<Vec<_>>();
-    for feature in features {
+    for feature in features.iter_mut() {
         match &mut feature.operation {
             ReadOperation::BendWall(read) => {
                 if read.wall == Err(CONTOUR) {
@@ -409,7 +422,22 @@ pub(super) fn settle(
                     continue;
                 }
                 let Ok(wall) = &mut read.wall else { continue };
-                if let Err(reason) = stored.settle(&feature.object, wall) {
+                let held = || {
+                    bodies
+                        .iter()
+                        .any(|body| body.children.contains(&feature.id))
+                };
+                let settled = if !wall.unfold {
+                    stored.settle(&feature.object, wall)
+                } else if held() {
+                    stored.settle_unfolded(&feature.object, wall).map(|flat| {
+                        wall.corner = None;
+                        wall.flat = Some(flat);
+                    })
+                } else {
+                    Err("it is stored in its unfolded state and no Body holds it")
+                };
+                if let Err(reason) = settled {
                     read.wall = Err(reason);
                 }
             }
@@ -430,6 +458,7 @@ pub(super) fn settle(
             _ => {}
         }
     }
+    super::refold::settle(&stored, &bodies, sketches, features);
 }
 
 /// A sketch shapes the wall.
@@ -489,6 +518,8 @@ impl PlateEdge {
 struct Section {
     /// The distance from the edge back to the line the bend starts at.
     setback: f64,
+    /// The length of the wall beyond the bend.
+    wall: f64,
     corners: [[f64; 2]; 6],
 }
 
@@ -526,6 +557,7 @@ fn section(wall: &ReadWall, thickness: f64) -> Option<Section> {
     };
     (flat > EPS_VERTEX_MM).then_some(Section {
         setback,
+        wall: flat,
         corners: [
             inner_start,
             outer_start,

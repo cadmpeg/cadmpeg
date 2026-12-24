@@ -4,13 +4,20 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendSpec, Flange, FlangeHeight, FlangeWidth, RadiusSide, Relief, ReliefShape, SheetMetal,
-    SheetMetalKind,
+    BendSet, BendSpec, Flange, FlangeHeight, FlangeWidth, RadiusSide, Relief, ReliefShape,
+    SheetMetal, SheetMetalKind,
 };
 
-use crate::design::bend_wall::{ReadWall, ReliefLabel};
+use cadmpeg_ir::design::selection::SetSelection;
 
-use super::{Dimension, FeatureOperation, LossNote, NativeOption, NativeOptions, Stating};
+use crate::design::bend_wall::flat::FlatState;
+use crate::design::bend_wall::{ReadWall, ReliefLabel};
+use crate::design::operand::ReadSelection;
+
+use super::{
+    Anchor, Dimension, FeatureOperation, FreecadLossCode, LossNote, Member, NativeOption,
+    NativeOptions, Picks, Position, Stating,
+};
 
 /// The flange of `read`, and whether a stored operand is not in it.
 pub(super) fn wall(
@@ -102,4 +109,49 @@ pub(super) fn wall(
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
+}
+
+/// The unfold of `read`, whose object stores the flat state `flat`.
+pub(super) fn unfold(
+    read: &ReadWall,
+    flat: &FlatState,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> FeatureOperation {
+    losses.push(FreecadLossCode::FeatureSheetMetalUnfoldDerived.note(format!(
+        "{}: the property `unfold` is on and the stored shape is flat, so an unfold that no object stores follows the wall; the bend is {} mm long in the stored shape, its angle times the sum of its inside radius and the K-factor times the thickness, and the wall beyond it is {} mm long",
+        stating.feature, flat.developed, flat.wall
+    )));
+    FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind: SheetMetalKind::Unfold {
+            fixed: fixed_face(read, flat, stating),
+            bends: Some(BendSet::All),
+        },
+        native_options: NativeOptions::from([(
+            cadmpeg_ir::codec_name!("fcstd:unfold"),
+            NativeOption::Bool(stating.flag("unfold", true)),
+        )]),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+/// The face of the plate that stays in place, in the state that the plate
+/// leaves. `None` where the design does not hold the plate.
+fn fixed_face(read: &ReadWall, flat: &FlatState, stating: &Stating<'_>) -> Option<SetSelection> {
+    let mut link = read.edges.links.first()?.clone()?;
+    let plate = link.target.as_ref()?.feature().clone();
+    if !stating.context.stated_features.contains(&plate) {
+        return None;
+    }
+    link.subelements = vec![format!("Face{}", flat.fixed)];
+    let mut face: SetSelection = stating.ordered_selection(&ReadSelection {
+        property: read.edges.property.clone(),
+        links: vec![Some(link)],
+    });
+    if matches!(face.picks, Picks::Unread) {
+        return None;
+    }
+    face.at = Anchor::Pinned(Position::After(Member::Feature(plate)));
+    face.native = None;
+    Some(face)
 }

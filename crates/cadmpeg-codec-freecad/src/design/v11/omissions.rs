@@ -46,6 +46,7 @@ pub(crate) fn charge(ir: &CadIr, features: &[ReadFeature], losses: &mut Vec<Loss
         .iter()
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
+    let unfolds = super::unfolds::derived(&ir.design.features);
     let available = ir
         .geometry
         .bodies
@@ -56,6 +57,10 @@ pub(crate) fn charge(ir: &CadIr, features: &[ReadFeature], losses: &mut Vec<Loss
         let Some(feature) = stated.get(&read.id) else {
             continue;
         };
+        let holder = unfolds
+            .get(read.object.as_str())
+            .copied()
+            .unwrap_or(&read.id);
         let stored = match &feature.definition.operation {
             FeatureOperation::Stored { bodies, .. } => bodies.as_deref().unwrap_or_default(),
             _ => &[],
@@ -66,7 +71,7 @@ pub(crate) fn charge(ir: &CadIr, features: &[ReadFeature], losses: &mut Vec<Loss
             .filter(|body| {
                 available.contains(body)
                     && !stored.contains(body)
-                    && !produced.contains(&(body.as_str(), read.id.as_str()))
+                    && !produced.contains(&(body.as_str(), holder.as_str()))
             })
             .map(ToString::to_string)
             .collect::<Vec<_>>();
