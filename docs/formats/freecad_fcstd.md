@@ -3011,7 +3011,9 @@ outside these admission limits and the document has bodies, topology synthesis w
 bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
 written. The write is refused where topology synthesis can write no body, and where the
-history is malformed: a repeated identity, or a reference to an absent record. For a
+history is malformed, also when it is outside the admission limits: a repeated identity or
+container member, or a member, owner, sketch or parameter that a record names and the document
+does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
 `fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
