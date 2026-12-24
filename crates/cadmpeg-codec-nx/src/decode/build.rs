@@ -72,15 +72,16 @@ pub(super) fn try_decode_geometry(
     };
     drop(xt_host);
 
-    if host.native_model().is_none() {
+    let Some(model) = host.native_model() else {
         return Err(CodecError::malformed("NX native model is not extracted"));
-    }
+    };
     let mut report = build_geometry_report(
         &GeometryReportFacts {
             stats: &decoded.stats,
             has_topology: !decoded.ir.geometry.faces.is_empty(),
             has_unresolved_sub_bodies: decoded.ir.geometry.bodies.len() > 1
                 && !host.selection_applied(),
+            unresolved_deltas: model.main_lines.unresolved(),
             tessellation_count: decoded.ir.model.tessellations.len(),
             dialect_losses,
             notes,
