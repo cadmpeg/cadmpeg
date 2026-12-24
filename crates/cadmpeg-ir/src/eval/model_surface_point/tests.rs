@@ -329,3 +329,205 @@ fn zero_offsets_keep_cone_apex_points() {
         }
     }
 }
+
+/// A support and the constructions over it, each named by its position.
+fn construction_chain(
+    support: SurfaceGeometry,
+    definitions: impl IntoIterator<Item = fn(SurfaceId) -> ProceduralSurfaceDefinition>,
+) -> (CadIr, SurfaceId) {
+    let mut last = SurfaceId::mint("test:model:surface#support").unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: last.clone(),
+        source_object: None,
+        geometry: support,
+    });
+    for (position, definition) in definitions.into_iter().enumerate() {
+        let surface = SurfaceId::mint(format!("test:model:surface#{position}")).unwrap();
+        let construction =
+            ProceduralSurfaceId::mint(format!("test:model:construction#{position}")).unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: surface.clone(),
+            source_object: None,
+            geometry: SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction,
+            definition(last),
+            None,
+        ));
+        last = surface;
+    }
+    (ir, last)
+}
+
+/// The plane `(u, v, 0)` as a NURBS surface with a stated normal sense.
+fn planar_net(normal_reversed: bool) -> SurfaceGeometry {
+    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            axis(),
+            axis(),
+            NurbsSurfaceLanes::new(
+                vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                ],
+                None,
+            ),
+            normal_reversed,
+        )
+        .unwrap(),
+    ))
+}
+
+fn offset_by_two(support: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+        support,
+        FiniteReal::new(2.0).unwrap(),
+    ))
+}
+
+fn parallel_offset(support: SurfaceId, distance: f64) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::ParallelOffset(
+        crate::geometry::surface_payloads::ParallelOffsetSurfaceConstruction::try_new(
+            support, distance, None,
+        )
+        .unwrap(),
+    )
+}
+
+fn mirror(source: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Replica {
+        source,
+        transform: crate::transform::Transform::affine([
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap(),
+    }
+}
+
+fn turned_subset(support: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Subset(
+        crate::geometry::surface_payloads::SubsetSurfaceConstruction::try_new(
+            support,
+            [[1.0, 0.0], [0.0, 1.0]],
+            None,
+            None,
+            None,
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn an_offset_has_one_side_at_each_partial_order() {
+    type Definition = fn(SurfaceId) -> ProceduralSurfaceDefinition;
+    let cases: [(bool, &[Definition], Point3); 9] = [
+        (false, &[offset_by_two], Point3::new(0.25, 0.75, 2.0)),
+        (true, &[offset_by_two], Point3::new(0.25, 0.75, -2.0)),
+        (
+            true,
+            &[|support| parallel_offset(support, 2.0)],
+            Point3::new(0.25, 0.75, -2.0),
+        ),
+        (
+            true,
+            &[offset_by_two, offset_by_two],
+            Point3::new(0.25, 0.75, -4.0),
+        ),
+        (
+            false,
+            &[turned_subset, offset_by_two],
+            Point3::new(0.75, 0.75, -2.0),
+        ),
+        (
+            true,
+            &[turned_subset, offset_by_two],
+            Point3::new(0.75, 0.75, 2.0),
+        ),
+        // The partials of the mirrored plane cross at (0, 0, -1).
+        (
+            false,
+            &[mirror, offset_by_two],
+            Point3::new(-0.25, 0.75, -2.0),
+        ),
+        (
+            true,
+            &[mirror, offset_by_two],
+            Point3::new(-0.25, 0.75, 2.0),
+        ),
+        (
+            true,
+            &[offset_by_two, mirror],
+            Point3::new(-0.25, 0.75, -2.0),
+        ),
+    ];
+    for (position, (normal_reversed, definitions, expected)) in cases.into_iter().enumerate() {
+        let (ir, surface) =
+            construction_chain(planar_net(normal_reversed), definitions.iter().copied());
+        let index = ModelIndex::build(&ir);
+        let standard = EvaluationAdmission::Standard;
+        let carrier = &ir.geometry.surfaces.last().unwrap().geometry;
+        for point in [
+            model_surface_point_by_id(standard, &index, &surface, 0.25, 0.75),
+            crate::eval::model_surface_point(standard, &index, carrier, 0.25, 0.75),
+            crate::eval::model_surface_partials_by_id(standard, &index, &surface, 0.25, 0.75)
+                .map(|partials| partials.point),
+        ] {
+            let point = point.unwrap().get();
+            assert!(
+                point.distance(expected) < 1.0e-12,
+                "case {position}: {point:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_zero_parallel_offset_keeps_the_point_of_a_degenerate_support() {
+    let (mut ir, support, offset) = fixture(false, true, 0.0);
+    ir.geometry.procedural_surfaces[1] = ProceduralSurface::new(
+        ir.geometry.procedural_surfaces[1].id.clone(),
+        parallel_offset(support.clone(), 0.0),
+        None,
+    );
+    let index = ModelIndex::build(&ir);
+    let point = |surface| {
+        model_surface_point_by_id(EvaluationAdmission::Standard, &index, surface, 0.25, 3.0)
+    };
+    assert_eq!(point(&offset), point(&support));
+    assert!(point(&offset).is_ok());
+}
+
+#[test]
+fn an_unknown_cache_leaves_a_carrier_to_its_construction() {
+    let (mut ir, surface) = construction_chain(planar_net(false), [offset_by_two as fn(_) -> _]);
+    let Some(SurfaceGeometry::Procedural { cache, .. }) = ir
+        .geometry
+        .surfaces
+        .last_mut()
+        .map(|surface| &mut surface.geometry)
+    else {
+        panic!("a constructed carrier");
+    };
+    *cache = Some(crate::geometry::SolvedSurfaceGeometry::Unknown { record: None });
+    let index = ModelIndex::build(&ir);
+    let geometry = &ir.geometry.surfaces.last().unwrap().geometry;
+    let standard = EvaluationAdmission::Standard;
+    let by_geometry = crate::eval::model_surface_point(standard, &index, geometry, 0.25, 0.75);
+    assert_eq!(
+        by_geometry,
+        model_surface_point_by_id(standard, &index, &surface, 0.25, 0.75)
+    );
+    assert_eq!(
+        by_geometry.map(crate::units::FinitePoint3::get),
+        Ok(Point3::new(0.25, 0.75, 2.0))
+    );
+}
