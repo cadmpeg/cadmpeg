@@ -240,7 +240,7 @@ fn document(mut placement: Vec<u8>, chains: &[&[u64]]) -> Vec<u8> {
     let framed = assembly_properties();
     let redirections = redirections_json("root.f3d", &[("part.f3d", ROLE)]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for (name, bytes) in [
         ("Properties.dat", framed.as_slice()),

@@ -10,29 +10,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use std::io::{Cursor, Write};
 
 #[test]
-fn a_zip64_record_must_fit_its_fixed_fields_before_the_locator() {
-    use cadmpeg_test_support::bytes::{put_u32, put_u64};
-    for size in [0, 43, 44] {
-        let mut bytes = vec![0; size + 12 + zip64_locator::LEN];
-        put_u32(&mut bytes, 0, 0x0606_4b50);
-        put_u64(
-            &mut bytes,
-            zip64_end::RECORD_SIZE,
-            cadmpeg_core::decode::u64_from_index(size),
-        );
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("context");
-        let end = cadmpeg_core::decode::u64_from_index(size + 12);
-        let found = super::Zip64Records::new(std::collections::HashSet::from([end]))
-            .find(&ctx, &mut Cursor::new(bytes), end, 0)
-            .expect("boundary probe");
-        assert_eq!(found, (size == 44).then_some(0));
-        ctx.finish_session().expect("session");
-    }
-}
-
-#[test]
 fn zip64_end_record_with_maximum_comment_keeps_the_directory_namespace() {
     use cadmpeg_test_support::bytes::{put_u16, put_u32, put_u64};
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));

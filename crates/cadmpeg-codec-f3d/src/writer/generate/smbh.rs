@@ -131,8 +131,10 @@ impl<'a> NativeRecordPlan<'a> {
         let mut ref_pcurve_count = 0usize;
         let mut pcurves = Vec::new();
         let supports = PcurveSupports::new(geometry);
+        let descending = descending_uses(geometry);
         for pcurve in &geometry.pcurves {
-            let form = native_pcurve_form(pcurve, || {
+            let reversed = descending.get(&pcurve.id).copied();
+            let form = native_pcurve_form(pcurve, reversed, || {
                 let companion_ref = native_record_index(ref_pcurve_start, ref_pcurve_count)?;
                 ref_pcurve_count += 1;
                 Ok(companion_ref)
@@ -189,21 +191,46 @@ impl<'a> NativeRecordPlan<'a> {
     }
 }
 
+/// Whether the use of each pcurve runs down its parameter, for the pcurves
+/// whose use states an interval.
+fn descending_uses(
+    geometry: &cadmpeg_ir::document::Topology,
+) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
+    let mut descending = HashMap::new();
+    for use_ in geometry.coedges.iter().flat_map(|coedge| &coedge.pcurves) {
+        if let Some(interval) = use_.parameter_range {
+            let [first, last] = interval.endpoints();
+            descending.entry(&use_.pcurve).or_insert(last < first);
+        }
+    }
+    descending
+}
+
 /// The native form the writer gives `pcurve`. A general pcurve without an
 /// inline wrapper is a reference whose companion record `companion_ref`
 /// allocates.
+///
+/// A native pcurve runs with its coedge. `reversed` states whether the use runs
+/// down the parameter of `pcurve`; without it the stored wrapper stands.
 fn native_pcurve_form(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
+    reversed: Option<bool>,
     companion_ref: impl FnOnce() -> Result<i64, CodecError>,
 ) -> Result<NativePcurveForm<'_>, CodecError> {
     Ok(match &pcurve.metadata {
-        PcurveMetadata::AsmInline { form } => NativePcurveForm::Inline(Cow::Borrowed(form)),
+        PcurveMetadata::AsmInline { form } => {
+            let mut form = Cow::Borrowed(form);
+            if let Some(reversed) = reversed.filter(|reversed| *reversed != form.wrapper_reversed) {
+                form.to_mut().wrapper_reversed = reversed;
+            }
+            NativePcurveForm::Inline(form)
+        }
         PcurveMetadata::General { form }
             if form.wrapper_reversed.is_some() || form.fit_tolerance().is_some() =>
         {
             NativePcurveForm::Inline(Cow::Owned(
                 cadmpeg_ir::geometry::pcurve::PcurveInlineForm::new(
-                    form.wrapper_reversed.unwrap_or(false),
+                    reversed.or(form.wrapper_reversed).unwrap_or(false),
                     [false; 4],
                     form.uv_offset
                         .unwrap_or(cadmpeg_ir::units::FinitePoint2::ZERO.into()),
@@ -213,6 +240,7 @@ fn native_pcurve_form(
             ))
         }
         PcurveMetadata::General { form } => NativePcurveForm::Reference {
+            reversed: reversed.unwrap_or(false),
             uv_offset: form
                 .uv_offset
                 .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
@@ -244,7 +272,7 @@ pub(super) fn unwritable_pcurves(
     let supports = PcurveSupports::new(geometry);
     for pcurve in &geometry.pcurves {
         scratch.clear();
-        let written = native_pcurve_form(pcurve, || Ok(0)).and_then(|form| {
+        let written = native_pcurve_form(pcurve, None, || Ok(0)).and_then(|form| {
             let support = supports.geometry(&pcurve.id)?;
             native_pcurve(&mut scratch, &pcurve.geometry, &form, support)?;
             if let NativePcurveForm::Reference { uv_offset, .. } = form {
@@ -801,8 +829,8 @@ fn encode_source_less_curves(
             }
             None => {
                 if !native_cacheless_procedural_curve(records, owners, &carrier.id)? {
-                    return Err(CodecError::malformed(format_args!(
-                        "procedural curve carrier {} has no construction",
+                    return Err(CodecError::NotImplemented(format!(
+                        "source-less F3D cannot serialize cacheless procedural curve {}",
                         carrier.id
                     )));
                 }

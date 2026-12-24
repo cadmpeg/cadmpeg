@@ -6,14 +6,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::isoline::Isoline;
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use crate::container::ContainerScan;
@@ -676,7 +679,7 @@ fn pcurve_plane_carrier_status(
     if !matches!(
         surface,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-    ) || linear_pcurve_carrier(ctx, surface, endpoints)?.is_none()
+    ) || linear_pcurve_carrier(surface, endpoints).is_none()
     {
         return Ok(PcurveCarrierStatus::Unknown(
             PcurveCarrierUnknownReason::UnsupportedPath,
@@ -1450,16 +1453,6 @@ fn pcurve_edge_endpoints(
     Ok(endpoints)
 }
 
-/// Keep the surface frame, with the reference reversed when `sign` is
-/// negative: a negative ring or local radius places the circle start on the
-/// opposite side of the axis.
-fn signed_reference_frame(mut frame: OrthonormalFrame3, sign: f64) -> OrthonormalFrame3 {
-    if sign.is_sign_negative() {
-        frame.reverse_reference();
-    }
-    frame
-}
-
 fn sampled_planar_circle_carrier(
     geometry: &SurfaceGeometry,
     samples: &crate::curve::TwoChartPcurveSamples,
@@ -1506,31 +1499,13 @@ fn sampled_planar_circle_carrier(
                 .abs()
                 > EPS_NEAR_ZERO * span * span
         })?;
-    let determinant = 2.0
-        * (first[0] * (second[1] - third[1])
-            + second[0] * (third[1] - first[1])
-            + third[0] * (first[1] - second[1]));
-    if determinant.abs() <= EPS_NEAR_ZERO {
-        return None;
-    }
-    let first_norm = first[0] * first[0] + first[1] * first[1];
-    let second_norm = second[0] * second[0] + second[1] * second[1];
-    let third_norm = third[0] * third[0] + third[1] * third[1];
-    let center_u = (first_norm * (second[1] - third[1])
-        + second_norm * (third[1] - first[1])
-        + third_norm * (first[1] - second[1]))
-        / determinant;
-    let center_v = (first_norm * (third[0] - second[0])
-        + second_norm * (first[0] - third[0])
-        + third_norm * (second[0] - first[0]))
-        / determinant;
-    let radius = (first[0] - center_u).hypot(first[1] - center_v);
-    if !center_u.is_finite()
-        || !center_v.is_finite()
-        || !radius.is_finite()
-        || radius <= EPS_NEAR_ZERO
-        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
-    {
+    let [first, second, third] = [first, second, third].map(|[u, v]| Point2::new(u, v));
+    let (center, radius) = circle::through(first, second, third)?;
+    let Point2 {
+        u: center_u,
+        v: center_v,
+    } = center.get();
+    if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
         return None;
     }
     // curve_contains_points scales its circle tolerance with the radius, so
@@ -1570,246 +1545,52 @@ fn sampled_surface_intersection_carrier(
     carrier_intersection_curve(face_carrier, other_carrier).map(|(geometry, _)| geometry)
 }
 
+/// The curve of a straight parameter path on an analytic surface: a line of a
+/// plane, or the ruling, circle or ellipse on which one parameter is constant.
+/// A line starts at the first endpoint. The curve of a path of constant
+/// parameter runs with the other parameter, not from the first endpoint to the
+/// second.
 pub(in crate::decode) fn linear_pcurve_carrier(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
     endpoints: [[f64; 2]; 2],
-) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
-    let offset_point = |point: Point3, vector: Vector3, scale: f64| {
-        Point3::new(
-            point.x + vector.x * scale,
-            point.y + vector.y * scale,
-            point.z + vector.z * scale,
-        )
+) -> Option<CurveGeometry> {
+    let SurfaceGeometry::Solved(surface) = surface else {
+        return None;
     };
     let [start, end] = endpoints;
     if start == end {
-        return Ok(None);
+        return None;
     }
-    let constant = |first: f64, second: f64| {
+    if let SolvedSurfaceGeometry::Plane(plane) = surface {
+        let [first, second] = endpoints.map(|[u, v]| plane.point(Point2::new(u, v)));
+        let direction = normalize(second.vector_from(first).into())?;
+        let line = LineCurve::try_new(first, Vector3::from(direction)).ok()?;
+        return Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(line)));
+    }
+    let constant = |coordinate: usize| {
+        let (first, second) = (start[coordinate], end[coordinate]);
         (first - second).abs() <= EPS_CURVE_SAMPLE * first.abs().max(second.abs()).max(1.0)
     };
-    Ok(match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
-            let [first, second] = endpoints.map(|uv| {
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv[0], uv[1]),
-                )?)
-                .map(|point| point.map(|point| [point.x, point.y, point.z]))
-            });
-            let [Some(first), Some(second)] = [first?, second?] else {
-                return Ok(None);
-            };
-            let direction = require_some!(normalize(std::array::from_fn(
-                |axis| second[axis] - first[axis]
-            )));
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                require_some!(cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    Point3::from(first),
-                    Vector3::from(direction),
-                )
-                .ok()),
-            )))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-            if constant(start[0], end[0]) =>
-        {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            let transverse: [f64; 3] = (*axis).cross(*ref_direction).into();
-            let reference = [ref_direction.x, ref_direction.y, ref_direction.z];
-            let radial: [f64; 3] = std::array::from_fn(|coordinate| {
-                start[0].cos() * reference[coordinate] + start[0].sin() * transverse[coordinate]
-            });
-            let point = [
-                origin.x + radius * radial[0] + start[1] * axis.x,
-                origin.y + radius * radial[1] + start[1] * axis.y,
-                origin.z + radius * radial[2] + start[1] * axis.z,
-            ];
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    require_some!(cadmpeg_ir::units::FinitePoint3::new(Point3::from(point))),
-                    cylinder_surface.frame().axis().to_unit_length(),
-                ),
-            )))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-            if constant(start[1], end[1]) =>
-        {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let axial = 0.5 * (start[1] + end[1]);
-            let center = require_some!(FinitePoint3::new(offset_point(origin, *axis, axial)));
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    center,
-                    *cylinder_surface.frame(),
-                    cylinder_surface.radius(),
-                ),
-            )))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) if constant(start[0], end[0]) => {
-            let [first, second] = endpoints.map(|uv| {
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv[0], uv[1]),
-                )?)
-                .map(|point| point.map(|point| [point.x, point.y, point.z]))
-            });
-            let [Some(first), Some(second)] = [first?, second?] else {
-                return Ok(None);
-            };
-            let direction = require_some!(normalize(std::array::from_fn(
-                |axis| second[axis] - first[axis]
-            )));
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                require_some!(cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    Point3::from(first),
-                    Vector3::from(direction),
-                )
-                .ok()),
-            )))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-            if constant(start[1], end[1]) =>
-        {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            let axial = 0.5 * (start[1] + end[1]);
-            let local_radius = radius + axial * half_angle.tan();
-            let first_radius = local_radius.abs();
-            let second_radius = (local_radius * ratio).abs();
-            if !first_radius.is_finite() || !second_radius.is_finite() {
-                return Ok(None);
-            }
-            let center = offset_point(origin, *axis, axial);
-            if (first_radius - second_radius).abs()
-                <= EPS_NEAR_ZERO * first_radius.max(second_radius).max(1.0)
-            {
-                (first_radius > 0.0).then_some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                        require_some!(FinitePoint3::new(center)),
-                        signed_reference_frame(*cone_surface.frame(), local_radius),
-                        require_some!(PositiveLength::new(first_radius)),
-                    ),
-                )))
-            } else {
-                let radii = [first_radius, second_radius].map(PositiveLength::new);
-                let [Some(first), Some(second)] = radii else {
-                    return Ok(None);
-                };
-                let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::from_semiaxes(
-                    require_some!(FinitePoint3::new(center)),
-                    signed_reference_frame(*cone_surface.frame(), local_radius),
-                    [first, second],
-                );
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)))
-            }
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if constant(start[1], end[1]) =>
-        {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let radius = sphere_surface.radius().get();
-            require_some!((radius > 0.0).then_some(()));
-            let ring = radius * start[1].cos();
-            (ring.abs() > 0.0).then_some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    require_some!(FinitePoint3::new(offset_point(
-                        center,
-                        *axis,
-                        radius * start[1].sin()
-                    ))),
-                    signed_reference_frame(*sphere_surface.frame(), ring),
-                    require_some!(PositiveLength::new(ring.abs())),
-                ),
-            )))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if constant(start[0], end[0]) =>
-        {
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = require_some!(PositiveLength::try_from(sphere_surface.radius()).ok());
-            let transverse: [f64; 3] = (*axis).cross(*ref_direction).into();
-            let radial = Vector3::new(
-                start[0].cos() * ref_direction.x + start[0].sin() * transverse[0],
-                start[0].cos() * ref_direction.y + start[0].sin() * transverse[1],
-                start[0].cos() * ref_direction.z + start[0].sin() * transverse[2],
-            );
-            let normal = radial.cross(*axis);
-            let frame = require_some!(OrthonormalFrame3::new(normal, radial));
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    sphere_surface.center(),
-                    frame,
-                    radius,
-                ),
-            )))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if constant(start[1], end[1]) =>
-        {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            require_some!((minor_radius > 0.0).then_some(()));
-            let ring = major_radius + minor_radius * start[1].cos();
-            (ring.abs() > 0.0).then_some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    require_some!(FinitePoint3::new(offset_point(
-                        center,
-                        *axis,
-                        minor_radius * start[1].sin()
-                    ))),
-                    signed_reference_frame(*torus_surface.frame(), ring),
-                    require_some!(PositiveLength::new(ring.abs())),
-                ),
-            )))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if constant(start[0], end[0]) =>
-        {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius =
-                require_some!(PositiveLength::try_from(torus_surface.minor_radius()).ok());
-            let transverse: [f64; 3] = (*axis).cross(*ref_direction).into();
-            let radial = Vector3::new(
-                start[0].cos() * ref_direction.x + start[0].sin() * transverse[0],
-                start[0].cos() * ref_direction.y + start[0].sin() * transverse[1],
-                start[0].cos() * ref_direction.z + start[0].sin() * transverse[2],
-            );
-            let normal = radial.cross(*axis);
-            let center = require_some!(FinitePoint3::new(offset_point(
-                center,
-                radial,
-                major_radius
-            )));
-            let frame = require_some!(OrthonormalFrame3::new(normal, radial));
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(center, frame, minor_radius),
-            )))
-        }
-        _ => None,
-    })
+    let (fixed, coordinate) = if constant(0) {
+        (SurfaceParameterAxis::U, 0)
+    } else if constant(1) {
+        (SurfaceParameterAxis::V, 1)
+    } else {
+        return None;
+    };
+    // The first stored value as it is: a mean with a second one that differs by
+    // rounding tilts a circle that the file states exactly.
+    let isoline = Isoline::of(surface, fixed, start[coordinate])?;
+    let curve = isoline.curve(start[1 - coordinate])?;
+    Some(CurveGeometry::Solved(curve.geometry))
 }
 
 fn cap_adjacent_cylinder_ruling(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     surfaces: &ModelSurfaceIndex<'_>,
     pcurve: &crate::curve::TwoChartPcurveSamples,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<Option<(CurveGeometry, usize)>, cadmpeg_core::CodecError> {
+) -> Option<(CurveGeometry, usize)> {
     if !scan
         .surfaces
         .withheld_cap_curve_ids
@@ -1820,7 +1601,7 @@ fn cap_adjacent_cylinder_ruling(
             .contains(&pcurve.curve_id)
         || pcurve.samples.len() != 2
     {
-        return Ok(None);
+        return None;
     }
     let withheld = pcurve
         .faces
@@ -1828,50 +1609,45 @@ fn cap_adjacent_cylinder_ruling(
     let side = match withheld {
         [true, false] => 1,
         [false, true] => 0,
-        _ => return Ok(None),
+        _ => return None,
     };
     let [start, end] = [pcurve.samples[0][side], pcurve.samples[1][side]];
     if start[0] != end[0] || (start[1] == 0.0) == (end[1] == 0.0) {
-        return Ok(None);
+        return None;
     }
-    let Some(surface) = surfaces.unique(pcurve.faces[side]) else {
-        return Ok(None);
-    };
+    let surface = surfaces.unique(pcurve.faces[side])?;
     let geometry = source_carriers.surface_geometry(surface);
     if !matches!(
         geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
     ) {
-        return Ok(None);
+        return None;
     }
-    Ok(
-        linear_pcurve_carrier(ctx, geometry, [[start[0], 0.0], [start[0], 1.0]])?
-            .map(|line| (line, usize::from(start[1] != 0.0))),
-    )
+    linear_pcurve_carrier(geometry, [[start[0], 0.0], [start[0], 1.0]])
+        .map(|line| (line, usize::from(start[1] != 0.0)))
 }
 
 pub(super) fn cap_ruling_zero_stations(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<BTreeMap<u32, (usize, [f64; 3])>, cadmpeg_core::CodecError> {
+) -> BTreeMap<u32, (usize, [f64; 3])> {
     let mut stations = BTreeMap::new();
     if scan.surfaces.withheld_cap_curve_ids.is_empty() {
-        return Ok(stations);
+        return stations;
     }
     let surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     for pcurve in crate::identity::uniquely_identified_rows(&scan.curves.two_chart_pcurves, |row| {
         row.curve_id
     }) {
         let Some((CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), endpoint)) =
-            cap_adjacent_cylinder_ruling(ctx, scan, &surfaces, pcurve, source_carriers)?
+            cap_adjacent_cylinder_ruling(scan, &surfaces, pcurve, source_carriers)
         else {
             continue;
         };
         stations.insert(pcurve.curve_id, (endpoint, line.origin().get().into()));
     }
-    Ok(stations)
+    stations
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2013,10 +1789,10 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 if let Some(carrier) = sampled_planar_circle_carrier(geometry, samples, face_index)
                 {
                     path_carriers.push(carrier);
-                } else if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
+                } else if let Some(carrier) = linear_pcurve_carrier(geometry, endpoints) {
                     path_carriers.push(carrier);
                 }
-            } else if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
+            } else if let Some(carrier) = linear_pcurve_carrier(geometry, endpoints) {
                 path_carriers.push(carrier);
             }
             if let Some((samples, face_index)) = sampled {
@@ -2193,7 +1969,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             })
         {
             let Some((geometry, _)) =
-                cap_adjacent_cylinder_ruling(ctx, scan, &surfaces, pcurve, source_carriers)?
+                cap_adjacent_cylinder_ruling(scan, &surfaces, pcurve, source_carriers)
             else {
                 continue;
             };

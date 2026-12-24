@@ -125,9 +125,16 @@ fn an_open_shell_before_5_3_writes_each_face_as_its_own_trimmed_surface() {
         let unjoined = charged(&losses, "iges/writer.open-shell-unjoined");
         assert_eq!(unjoined.len(), 1, "{losses:#?}");
         assert!(unjoined[0].contains(&body), "{unjoined:?}");
+        let trimmed_surfaces = String::from_utf8(bytes.clone())
+            .expect("an ASCII file")
+            .lines()
+            .filter(|line| line.starts_with("144,"))
+            .count();
+        assert_eq!(trimmed_surfaces, 2);
+        // The reader joins the two faces again along the rim that they share.
         let read = decoded_with(&bytes, &[]);
         assert_eq!(read.geometry.faces.len(), 2);
-        assert_eq!(read.geometry.bodies.len(), 2);
+        assert_eq!(read.geometry.bodies.len(), 1);
     }
 }
 
@@ -655,6 +662,48 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
         .all(|coedge| coedge.pcurves.is_empty()));
 }
 
+fn assert_seam_keeps_both_curves(read: &CadIr) {
+    assert!(
+        read.geometry.loops.iter().any(|loop_| {
+            let uses = loop_
+                .coedges()
+                .iter()
+                .filter_map(|id| read.geometry.coedges.iter().find(|coedge| coedge.id == *id))
+                .collect::<Vec<_>>();
+            uses.iter().enumerate().any(|(index, first)| {
+                !first.pcurves.is_empty()
+                    && uses[index + 1..]
+                        .iter()
+                        .any(|second| first.edge == second.edge && !second.pcurves.is_empty())
+            })
+        }),
+        "the seam keeps both parameter-curve uses"
+    );
+}
+
+#[test]
+fn seam_pcurves_without_an_interval_run_with_their_edge() {
+    let [bottom, up, top, (down, ..)] = isoparametric_side();
+    let mut ir = open_cylinder([
+        bottom,
+        up,
+        top,
+        (down, [0.0, 0.0], [0.0, 1.0], CYLINDER_HEIGHT),
+    ]);
+    for pcurve in &mut ir.geometry.pcurves {
+        if pcurve.id.as_str().contains("side-seam") {
+            pcurve.metadata = PcurveMetadata::default();
+        }
+    }
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    for code in ["iges/writer.face-omitted", "iges/writer.pcurve-omitted"] {
+        assert!(charged(&losses, code).is_empty(), "{losses:#?}");
+    }
+    let read = decoded_with(&bytes, &[]);
+    assert_eq!(read.geometry.faces.len(), 2);
+    assert_seam_keeps_both_curves(&read);
+}
+
 #[test]
 fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
     use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -693,22 +742,7 @@ fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
     let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.faces.len(), 2);
     assert_eq!(read.geometry.bodies.len(), 1);
-    assert!(
-        read.geometry.loops.iter().any(|loop_| {
-            let uses = loop_
-                .coedges()
-                .iter()
-                .filter_map(|id| read.geometry.coedges.iter().find(|coedge| coedge.id == *id))
-                .collect::<Vec<_>>();
-            uses.iter().enumerate().any(|(index, first)| {
-                !first.pcurves.is_empty()
-                    && uses[index + 1..]
-                        .iter()
-                        .any(|second| first.edge == second.edge && !second.pcurves.is_empty())
-            })
-        }),
-        "the seam keeps both parameter-curve uses"
-    );
+    assert_seam_keeps_both_curves(&read);
     assert!(
         charged(&losses, "iges/writer.face-omitted").is_empty(),
         "{losses:#?}"

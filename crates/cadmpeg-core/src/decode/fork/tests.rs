@@ -9,8 +9,8 @@ use crate::parallelism::Schedule;
 use crate::CodecError;
 
 use super::super::{
-    Companion, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit,
-    ResourceLimits, Rollback,
+    Companion, CompanionError, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
+    ResourceLimit, ResourceLimits, Rollback,
 };
 use super::{ForkOptions, Forked};
 
@@ -174,6 +174,36 @@ fn a_refusal_at_every_position_matches_the_items_run_in_order() {
     }
 }
 
+/// A step that fails at any item gives the error and the charges of the items
+/// run in order up to it, and no charge of a later item.
+#[test]
+fn a_failing_step_ends_the_map_as_the_items_run_in_order_end() {
+    let items: Vec<u64> = (0..24).collect();
+    let run_to = |failing: u64, limit: u64, workers: usize| {
+        let arena = DecodeArena::new();
+        let policy = policy(limit, 1 << 20, 1 << 20, 8);
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let result = ctx.try_map_ordered_with(Schedule::at_once(workers), &items, |ctx, &item| {
+            ctx.charge_entities(item + 1, "item entities")
+                .map_err(|error| error.to_string())?;
+            if item == failing {
+                return Err(format!("item {item}"));
+            }
+            Ok(item)
+        });
+        (result, format!("{:?}", ctx.budget.state()))
+    };
+    for failing in 0..=24 {
+        for limit in [1 << 20, 100] {
+            let expected = run_to(failing, limit, 1);
+            assert_eq!(expected.0.is_ok(), failing == 24 && limit > 300);
+            for workers in 2..=8 {
+                assert_eq!(run_to(failing, limit, workers), expected);
+            }
+        }
+    }
+}
+
 #[test]
 fn random_items_and_limits_match_the_items_run_in_order() {
     let mut random = Random(0x5eed);
@@ -276,7 +306,7 @@ fn a_fork_inside_a_fork_draws_from_the_outer_pool() {
 struct OneFile;
 
 impl Companions for OneFile {
-    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, String> {
+    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, CompanionError> {
         Ok(Companion {
             id: path.to_owned(),
             bytes: vec![1, 2, 3],

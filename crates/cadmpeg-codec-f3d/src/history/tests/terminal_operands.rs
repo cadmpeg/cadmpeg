@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Terminal edges named by counted-name recipe operands.
 
-use crate::history::edge_operand_history::{operand_terminal_faces, primary_side_shared_edge};
+use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
+use crate::history::edge_operand_history::operand_terminal_faces;
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
 use cadmpeg_ir::ids::FaceId;

@@ -395,21 +395,12 @@ fn collect_coincident_cuts(
             },
         ) => {
             if point_distance(*c1, *c2) <= tolerance && (r1.get() - r2.get()).abs() <= tolerance {
-                let r = r2.get();
+                let (start, end) = right.ends();
                 if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-                    circle_seams.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
+                    circle_seams.push(start);
                 } else {
-                    cuts.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
-                    cuts.push(Point2::new(
-                        c2.u + r * end_angle.cos(),
-                        c2.v + r * end_angle.sin(),
-                    ));
+                    cuts.push(start);
+                    cuts.push(end);
                 }
                 return true;
             }

@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{FaceId, UnknownId};
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
@@ -1007,18 +1008,14 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
     }
 }
 
+/// `value` moved by whole turns to its place nearest `reference`. A value half
+/// a turn away stands below it.
 pub(crate) fn unwrap_angle(value: f64, reference: f64) -> f64 {
-    let delta = value - reference;
-    if (-std::f64::consts::PI..std::f64::consts::PI).contains(&delta) {
-        value
+    let nearest = nearest_turn(value, reference, std::f64::consts::TAU);
+    if nearest - reference >= std::f64::consts::PI {
+        nearest - std::f64::consts::TAU
     } else {
-        let delta = if delta.is_finite() {
-            delta
-        } else {
-            value.rem_euclid(std::f64::consts::TAU) - reference.rem_euclid(std::f64::consts::TAU)
-        };
-        reference + (delta + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-            - std::f64::consts::PI
+        nearest
     }
 }
 

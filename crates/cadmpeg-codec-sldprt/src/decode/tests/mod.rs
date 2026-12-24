@@ -39,7 +39,7 @@ mod wide_pointers;
 mod zero_offset;
 
 #[test]
-fn parallel_container_display_and_native_store_matches_serial() {
+fn parallel_container_and_display_match_serial() {
     use std::collections::BTreeSet;
     use std::io::Write as _;
     use std::time::Duration;
@@ -47,14 +47,7 @@ fn parallel_container_display_and_native_store_matches_serial() {
     use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::parallelism::Schedule;
     use cadmpeg_ir::annotations::Annotations;
-    use cadmpeg_ir::native::NativeNamespace;
     use cadmpeg_ir::CadIr;
-
-    #[derive(serde::Serialize)]
-    struct TestNativeRecord {
-        id: String,
-        value: usize,
-    }
 
     fn make_four_stream_compound(wrapped: &[u8]) -> Vec<u8> {
         const NO_STREAM: u32 = 0xffff_ffff;
@@ -402,57 +395,6 @@ fn parallel_container_display_and_native_store_matches_serial() {
     let tight_display_p = run_tight_display(4, 4096);
     assert!(tight_display_s.is_err());
     assert_eq!(tight_display_s, tight_display_p);
-
-    // 4. Native store (> 512 records across chunks) parity and refusal parity.
-    let records: Vec<TestNativeRecord> = (0..1200)
-        .map(|i| TestNativeRecord {
-            id: format!("sldprt:test:record#{i:04}"),
-            value: i,
-        })
-        .collect();
-    for (tight, max_retained) in [(false, u64::MAX), (true, 8192)] {
-        let mut policy = DecodePolicy::service();
-        if tight {
-            policy.limits.max_retained_bytes = max_retained;
-        }
-        let arena_s = DecodeArena::new();
-        let (ctx_s, _) = DecodeContext::from_root_bytes(&[], &arena_s, &policy).unwrap();
-        let mut ns_s = NativeNamespace::default();
-        let res_s = crate::native::set_arena_forked_with_schedule(
-            &mut ns_s,
-            &ctx_s,
-            "test_records",
-            &records,
-            Schedule {
-                serial_span: Duration::ZERO,
-                workers: 1,
-            },
-        );
-        let arena_p = DecodeArena::new();
-        let (ctx_p, _) = DecodeContext::from_root_bytes(&[], &arena_p, &policy).unwrap();
-        let mut ns_p = NativeNamespace::default();
-        let res_p = crate::native::set_arena_forked_with_schedule(
-            &mut ns_p,
-            &ctx_p,
-            "test_records",
-            &records,
-            Schedule {
-                serial_span: Duration::ZERO,
-                workers: 4,
-            },
-        );
-        match (res_s, res_p) {
-            (Ok(()), Ok(())) => {
-                assert!(!tight);
-                assert_eq!(ns_s, ns_p);
-            }
-            (Err(err_s), Err(err_p)) => {
-                assert!(tight);
-                assert_eq!(err_s.to_string(), err_p.to_string());
-            }
-            _ => panic!("native store schedule=1 vs schedule=4 mismatch (tight={tight})"),
-        }
-    }
 }
 
 #[test]

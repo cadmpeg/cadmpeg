@@ -7,6 +7,7 @@
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::geometry::Surface;
@@ -94,6 +95,9 @@ pub(super) struct DesignGeometry<'a> {
     pub(super) assets: &'a [Asset],
     pub(super) tolerances: &'a Tolerances,
     pub(super) persistent_subentity_tags: &'a [PersistentSubentityTag],
+    /// The face tag groups of the bodies outside the current model that carry
+    /// a name of a current face.
+    pub(super) replaced_subentity_tags: &'a [PersistentSubentityTag],
     pub(super) path: DesignPath,
 }
 
@@ -1374,7 +1378,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     losses.extend(scope_history_losses);
     let mut edge_groups = crate::design::edge_resolve::group_edges::resolve(
-        ctx,
         crate::design::edge_resolve::group_edges::Sources {
             scopes: &design.design_parameter_scopes,
             groups: &design.design_construction_operand_groups,
@@ -1388,7 +1391,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
         (&design.asm_histories, &scope_histories),
         &mut losses,
-    )?;
+    );
 
     let scopes_ref = &design.design_parameter_scopes;
     let body_bindings_ref = &prereqs.design_body_bindings;
@@ -1772,22 +1775,25 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_construction_operand_groups,
         &limit_places,
     );
-    let (targets, target_losses) = crate::history::extrude_target::bind(
-        &extrusions,
-        &sketches.planar,
-        &mut crate::history::extrude_target::Inputs {
-            groups: &design.design_construction_operand_groups,
-            places: &limit_places,
-            operands: &mut design.design_face_operands,
-            own_names: &mut own_names,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            linear_tolerance: geometry.tolerances.linear.get(),
-            angular_tolerance: geometry.tolerances.angular.get(),
-        },
-    )?;
+    let mut limits = crate::history::extrude_target::Inputs {
+        groups: &design.design_construction_operand_groups,
+        places: &limit_places,
+        operands: &mut design.design_face_operands,
+        own_names: &mut own_names,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
+    let (targets, target_losses) =
+        crate::history::extrude_target::bind(&extrusions, &sketches.planar, &mut limits)?;
     losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
         &own_names,
+        &design.design_face_operands,
+    ));
+    losses.extend(crate::history::limit_face::BoundFace::charge(
+        &bound_faces,
         &design.design_face_operands,
     ));
     losses.extend(target_losses);
@@ -1963,6 +1969,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &scope_histories,
         ctx,
     )?;
+    crate::history::feature_outputs::state_inserted_body_kinds(
+        &mut design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);
     }
@@ -2628,13 +2639,12 @@ fn extend_related_design_records(
             &chamfer_set_conflicts,
         ),
     );
-    let fillet_set_conflicts =
-        crate::design::decode::scopes::fillet_set::retain_consistent_fillet_sets(
-            &mut design.design_parameter_scopes,
-            &decoded_groups,
-            &design.design_fillet_radius_groups,
-            &prereqs.design_parameter_owners,
-        );
+    let fillet_set_conflicts = crate::design::decode::scopes::fillet_set::settle_fillet_sets(
+        &mut design.design_parameter_scopes,
+        &decoded_groups,
+        &mut design.design_fillet_radius_groups,
+        &prereqs.design_parameter_owners,
+    );
     profile_losses.extend(
         crate::design::decode::scopes::fillet_set::fillet_set_conflict_loss(&fillet_set_conflicts),
     );
@@ -2779,7 +2789,7 @@ fn extend_related_design_records(
     );
     if cadmpeg_core::parallelism() > 1 && design.asm_histories.len() > 1 {
         let histories = &design.asm_histories;
-        crate::scoped::ordered(histories.len(), |index| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(histories.len(), |index| {
             drop(histories[index].states_oldest_first());
         });
     }
@@ -2975,6 +2985,13 @@ fn extend_related_design_records(
                 recipes,
                 subentity_tags,
             );
+            crate::design::decode::operands::operand_candidates::bind_past_datum_faces(
+                &mut face_operands,
+                scopes,
+                &scope_histories,
+                recipes,
+                (subentity_tags, geometry.replaced_subentity_tags),
+            );
             Ok((face_operands, face_operand_losses))
         })();
         let vertex_setup_res = h_vertex.join().unwrap_or_else(|_| {
@@ -3064,6 +3081,7 @@ fn extend_related_design_records(
         datum_inputs,
         timelines,
         &design.asm_histories,
+        &scope_histories,
     )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,

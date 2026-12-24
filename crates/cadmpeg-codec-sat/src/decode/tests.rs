@@ -1034,6 +1034,37 @@ End-of-ASM-data\n";
 }
 
 #[test]
+fn a_face_without_a_surface_record_is_reported() {
+    let source = b"23200 0 2 2 \n16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n\
+1 9.999999999999999547e-07 1.000000000000000036e-10 \n\
+asmheader $-1 -1 @13 232.4.0.65535 #\n\
+body $-1 -1 $-1 $2 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $3 $1 #\n\
+shell $-1 -1 $-1 $-1 $-1 $4 $-1 $2 #\n\
+face $-1 -1 $-1 $5 $-1 $3 $-1 $7 forward single #\n\
+face $-1 -1 $-1 $6 $-1 $3 $-1 $-1 forward single #\n\
+face $-1 -1 $-1 $-1 $-1 $3 $-1 $90 forward single #\n\
+sphere-surface $-1 -1 $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #\n\
+End-of-ASM-data\n";
+    let result = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SatLossCode::TopologyFacesNotEmitted.kind())
+        .collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert!(
+        loss.message.starts_with("2 face record(s) "),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn empty_shell_is_retained_without_dangling_region_references() {
     let source = b"105 0 1 0\n\
 body $-1 $1 $-1 $-1 #\n\

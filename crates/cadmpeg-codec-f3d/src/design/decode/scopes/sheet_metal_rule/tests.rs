@@ -36,7 +36,7 @@ fn rule_values_read_the_record_and_its_allowance() {
             (60, (RULE_GUID, version)),
             (61, (ALLOWANCE_GUID, 0)),
         ]);
-        let read = |bytes: &[u8], types: &Types<'_>| {
+        let read = |bytes: &[u8], types: &StreamTypes<'_>| {
             rule_values(bytes, &IndexedRecordOffsets::build(bytes), types, 60)
         };
         let values = read(&bytes, &types).unwrap();
@@ -188,7 +188,7 @@ fn linked_settings_rule_takes_the_decoded_record_for_the_owning_scope() {
         linked_settings_rule(
             &[],
             &IndexedRecordOffsets::build(&[]),
-            &Types::default(),
+            &StreamTypes::default(),
             30,
             &scope,
             UNFOLD_GUID,

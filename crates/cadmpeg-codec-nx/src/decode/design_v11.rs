@@ -17,6 +17,7 @@ use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -26,7 +27,6 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
@@ -56,16 +56,18 @@ pub(super) fn project(
     history: &History,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut design = ir.design.clone();
-    let mut raised = Vec::new();
-    match ctx.run_part(|| state(token, ir, definition, history, &mut design, &mut raised))? {
-        Ok(()) => {
+    project_layer(
+        ctx,
+        &cadmpeg_ir::codec_id!("nx"),
+        ir,
+        losses,
+        |ir, losses| {
+            let mut design = std::mem::take(&mut ir.design);
+            state(token, ir, definition, history, &mut design, losses)?;
             ir.design = design;
-            losses.append(&mut raised);
-        }
-        Err(error) => losses
-            .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),
-    }
+            Ok(())
+        },
+    )?;
     Ok(())
 }
 
@@ -150,19 +152,13 @@ fn state(
         return Ok(());
     }
     let mut scope = DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
         active_arrangements: history
             .arrangements
             .iter()
             .filter(|arrangement| arrangement.active_use.is_some())
             .map(|arrangement| arrangement.id.clone())
             .collect(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(definition.clone())
     };
     if features.is_empty() {
         scope.unproduced = bodies.into_iter().collect();
@@ -348,28 +344,24 @@ pub(super) fn exactness(
 /// The root definition of the document: the one the placement attachment
 /// states for an assembly, else a part definition stored in the root file
 /// that owns every current body. The flag is true where this states it.
-pub(super) fn root_definition(ir: &mut CadIr) -> Result<(ProductDefinitionId, bool), CodecError> {
-    if let Some(root) = ir
+pub(super) fn root_definition(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+) -> Result<(ProductDefinitionId, bool), CodecError> {
+    let minted = !ir
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.is_root())
-    {
-        return Ok((root.id.clone(), false));
-    }
+        .any(ProductDefinition::is_root);
     let id = ProductDefinitionId::mint(PART_ROOT).map_err(CodecError::malformed)?;
-    let mut root = ProductDefinition::root(id.clone(), ExternalDocument::default());
-    root.kind = Some(ProductDefinitionKind::Part);
-    root.bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    root.bodies.sort();
-    ir.model.product_definitions.push(root);
+    let root = ir.root_definition(ctx, id, ExternalDocument::default())?;
+    if minted {
+        root.kind = Some(ProductDefinitionKind::Part);
+        root.bodies.sort();
+    }
+    let id = root.id.clone();
     ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok((id, true))
+    Ok((id, minted))
 }
 
 /// One ordered timeline of the history in construction order. The decoder

@@ -110,6 +110,23 @@ pub struct Feature {
     pub native_ref: Option<Identity>,
 }
 
+impl Feature {
+    /// Whether the feature states that it is suppressed, as a literal.
+    #[must_use]
+    pub const fn is_suppressed(&self) -> bool {
+        matches!(self.suppressed, Some(Dimension::Literal(true)))
+    }
+
+    /// Whether the feature is stateless (§5.4) by its own statement: it is
+    /// suppressed, or its operation cannot change a state.
+    /// [`CadIr::is_stateless`](crate::CadIr::is_stateless) also reads the
+    /// configurations and the parameters.
+    #[must_use]
+    pub fn is_stateless(&self) -> bool {
+        self.is_suppressed() || self.definition.operation.cannot_change_state()
+    }
+}
+
 /// The feature that defines a feature generated in another scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

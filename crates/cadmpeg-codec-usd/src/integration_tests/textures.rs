@@ -2,6 +2,7 @@
 //! Texture coordinates and image textures through decode, write, and
 //! decode again, as layers and as packages.
 
+use cadmpeg_core::decode::CompanionError;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::tessellation::TextureCoordinateAddressing;
@@ -132,13 +133,13 @@ fn coordinates_and_textures_are_read_and_written_back() {
     let expected = vec![
         (
             "diffuseColor".to_owned(),
-            "wood.png".to_owned(),
+            "./wood.png".to_owned(),
             2.0,
             Some("st".to_owned()),
         ),
         (
             "roughness.g".to_owned(),
-            "orm.png".to_owned(),
+            "./orm.png".to_owned(),
             1.0,
             Some("st".to_owned()),
         ),
@@ -322,4 +323,203 @@ fn a_texture_that_names_no_file_keeps_its_path() {
         .any(|loss| loss.code == UsdLossCode::TextureUnlocated.kind()));
     let files: Vec<String> = textures(&result).into_iter().map(|row| row.1).collect();
     assert_eq!(files, ["./wood.png", "./orm.png"]);
+}
+
+/// Files of a machine whose identities are absolute paths, each read
+/// relative to the file that names it.
+#[derive(Debug)]
+struct Disk;
+
+/// The directory of the input on the machine of [`Disk`].
+const HERE: &str = "/srv/reader/project";
+
+/// A layer that is a link, and the file it leads to.
+const LINK: (&str, &str) = (
+    "/srv/reader/project/linked/panel.usda",
+    "/srv/reader/library/parts/panel.usda",
+);
+
+impl Disk {
+    fn read(anchor: Option<&str>, path: &str) -> Result<(String, &'static [u8]), CompanionError> {
+        let anchor = anchor.map_or(HERE, |file| file.rsplit_once('/').map_or("", |(at, _)| at));
+        let mut parts: Vec<&str> = anchor.split('/').collect();
+        for part in path.split('/') {
+            match part {
+                "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                part => parts.push(part),
+            }
+        }
+        let mut id = parts.join("/");
+        if id == LINK.0 {
+            LINK.1.clone_into(&mut id);
+        }
+        let bytes: &[u8] = match id.strip_prefix("/srv/reader") {
+            Some("/project/parts/panel.usda" | "/library/parts/panel.usda") => PANEL.as_bytes(),
+            Some("/project/images/wood.png") => b"wood",
+            Some("/library/images/wood.png") => b"other wood",
+            Some("/project/parts/Steel.mdl" | "/library/parts/Steel.mdl") => b"mdl 1.7;",
+            _ => return Err(CompanionError::NotFound),
+        };
+        Ok((id, bytes))
+    }
+}
+
+impl cadmpeg_core::decode::Companions for Disk {
+    fn open(
+        &self,
+        anchor: Option<&str>,
+        path: &str,
+        _max_bytes: u64,
+    ) -> Result<cadmpeg_core::decode::Companion, CompanionError> {
+        Self::read(anchor, path).map(|(id, bytes)| cadmpeg_core::decode::Companion {
+            id,
+            bytes: bytes.to_vec(),
+        })
+    }
+
+    fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, CompanionError> {
+        Self::read(anchor, path).map(|(id, _)| id)
+    }
+}
+
+/// A layer in the folder `parts` whose material names an image and an MDL
+/// module relative to it.
+const PANEL: &str = r#"#usda 1.0
+(
+    defaultPrim = "Panel"
+)
+def Xform "Panel"
+{
+    def Mesh "Face" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel material:binding = </Panel/Steel>
+    }
+    def Material "Steel"
+    {
+        token outputs:surface.connect = </Panel/Steel/Surface.outputs:surface>
+        token outputs:mdl:surface.connect = </Panel/Steel/Mdl.outputs:out>
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Panel/Steel/Image.outputs:rgb>
+            token outputs:surface
+        }
+        def Shader "Image"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @../images/wood.png@
+            float3 outputs:rgb
+        }
+        def Shader "Mdl"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @./Steel.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR"
+            float inputs:metallic_constant = 1
+            token outputs:out
+        }
+    }
+}
+"#;
+
+/// A model names each image and module by the path that the layers state,
+/// read from the input, and never by its place on the machine that reads it.
+#[test]
+fn a_model_and_its_outputs_hold_no_path_of_the_machine() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    let root = "#usda 1.0\ndef Xform \"Panel\" (\n    references = @./parts/panel.usda@\n)\n{\n}\n";
+    let read = decode_with(root, &Disk);
+    let model = &read.ir().model;
+    let images: Vec<&str> = model
+        .assets
+        .iter()
+        .filter_map(|asset| match &asset.content {
+            AssetContent::External { uri } => Some(uri.as_str()),
+            AssetContent::Embedded { .. } => None,
+        })
+        .collect();
+    assert_eq!(images, ["./parts/../images/wood.png"]);
+    assert_eq!(
+        model.appearances[0].library_id.as_deref(),
+        Some("./parts/Steel.mdl")
+    );
+    let document = read.ir().to_canonical_json().expect("serialize");
+    assert!(!document.contains(HERE), "{document}");
+
+    let (layer, report) = encode(read.ir());
+    assert!(!layer.contains(HERE), "{layer}");
+    let external: Vec<&str> = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == UsdLossCode::ExportTextureExternal.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(external.len(), 1, "{external:?}");
+    assert!(
+        external[0].ends_with(": ./parts/../images/wood.png, ./parts/Steel.mdl"),
+        "{external:?}"
+    );
+
+    let plan = crate::UsdCodec
+        .plan(
+            EncodeInput::new(read.ir(), None)
+                .with_assets(&Disk)
+                .with_target(TargetRequest::Explicit("usdz")),
+        )
+        .expect("plan the write");
+    let mut package = Vec::new();
+    plan.write_to(&mut package).expect("write");
+    assert!(decode_bytes(&package)
+        .ir()
+        .model
+        .assets
+        .iter()
+        .any(|asset| matches!(&asset.content, AssetContent::Embedded { data } if data.as_bytes() == b"wood")));
+}
+
+/// Where a link leads to the file of a layer, the path of an image from the
+/// input can name another file than the layer reads.
+#[test]
+fn an_image_that_its_path_from_the_input_does_not_open_is_unlocated() {
+    let root =
+        "#usda 1.0\ndef Xform \"Panel\" (\n    references = @./linked/panel.usda@\n)\n{\n}\n";
+    let read = decode_with(root, &Disk);
+    let unlocated: Vec<&str> = read
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == UsdLossCode::TextureUnlocated.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(unlocated.len(), 1, "{unlocated:?}");
+    assert!(
+        unlocated[0].ends_with(": ./linked/../images/wood.png"),
+        "{unlocated:?}"
+    );
+}
+
+/// The MDL search path finds a module of a bare name, wherever the output is.
+#[test]
+fn a_module_of_the_search_path_is_no_external_file() {
+    let layer = PANEL
+        .replace("@../images/wood.png@", "@/images/wood.png@")
+        .replace("@./Steel.mdl@", "@OmniPBR.mdl@");
+    let read = decode(&layer);
+    assert_eq!(
+        read.ir().model.appearances[0].library_id.as_deref(),
+        Some("OmniPBR.mdl")
+    );
+    let (_, report) = encode(read.ir());
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == UsdLossCode::ExportTextureExternal.kind()));
 }

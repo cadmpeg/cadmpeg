@@ -724,7 +724,7 @@ pub(super) fn project(
             continue;
         };
         if scope.enters_empty_state() {
-            first_solid(&mut operation);
+            first_body(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -739,25 +739,25 @@ pub(super) fn project(
     })
 }
 
-/// A join of a solid with the empty state makes a new body.
-fn first_solid(operation: &mut FeatureOperation) {
-    let Some(SolidOutput {
-        body: Some(BodyForm::Solid),
-        boolean: Some(boolean),
-    }) = operation.solid_output_mut()
-    else {
-        return;
+/// A join with the empty state makes a new body.
+fn first_body(operation: &mut FeatureOperation) {
+    let boolean = match operation {
+        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
+        _ => match operation.solid_output_mut() {
+            Some(output) => &mut output.boolean,
+            None => return,
+        },
     };
     if !matches!(
         boolean,
-        Boolean::Apply {
+        Some(Boolean::Apply {
             op: BooleanOp::Join,
             ..
-        }
+        })
     ) {
         return;
     }
-    *boolean = Boolean::NewBody;
+    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),

@@ -467,7 +467,6 @@ fn selectors_outside_the_prototype_and_unknown_occurrences_are_refused() {
 /// of `top` alike.
 #[test]
 fn an_override_of_the_top_level_occurrence_places_its_nested_instance() {
-    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     let mut ir = placed_block();
     let moved = Transform::affine([
         [1.0, 0.0, 0.0, 0.0],
@@ -482,10 +481,7 @@ fn an_override_of_the_top_level_occurrence_places_its_nested_instance() {
         .expect("top")
         .overrides
         .push(cadmpeg_ir::products::NestedOverride {
-            path: OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(occurrence_id("inner")),
-                configuration: None,
-            }]),
+            path: path_of(&["inner"]),
             transform: Some(moved),
             suppressed: None,
             visible: None,
@@ -499,6 +495,104 @@ fn an_override_of_the_top_level_occurrence_places_its_nested_instance() {
         assert_point(
             body.centroid().as_ref().expect("centroid"),
             [101.0, 1.5, 17.0],
+        );
+    }
+}
+
+fn path_of(keys: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    OccurrencePath(
+        keys.iter()
+            .map(|key| PathStep {
+                occurrence: StepRef::Occurrence(occurrence_id(key)),
+                configuration: None,
+            })
+            .collect(),
+    )
+}
+
+/// The root places an assembly as `outer`, which places `assembly` as `top`,
+/// and `top` states an override that lifts `inner` by 10. The query of
+/// `inner` and the enumeration of the instances give one placement.
+#[test]
+fn an_override_of_an_occurrence_below_the_top_places_its_nested_instance() {
+    let mut ir = placed_block();
+    let outer_id = ProductDefinitionId::mint("test:model:product-definition#outer").expect("id");
+    let lifted = |x, z| {
+        Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, z]])
+            .expect("transform")
+    };
+    let mut middle = definition(outer_id.clone(), Vec::new());
+    middle.occurrences = vec![occurrence_id("top")];
+    let model = &mut ir.model;
+    model
+        .occurrences
+        .retain(|occurrence| occurrence.id != occurrence_id("single"));
+    let root = model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == root_id())
+        .expect("root");
+    root.occurrences = vec![occurrence_id("outer")];
+    model.product_definitions.push(middle);
+    ir.model.occurrences.push(Occurrence::new(
+        occurrence_id("outer"),
+        outer_id,
+        Some(lifted(1000.0, 0.0)),
+    ));
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id == occurrence_id("top"))
+        .expect("top")
+        .overrides
+        .push(cadmpeg_ir::products::NestedOverride {
+            path: path_of(&["inner"]),
+            transform: Some(lifted(0.0, 10.0)),
+            suppressed: None,
+            visible: None,
+            representation: None,
+        });
+    ir.finalize();
+    let instances = try_measure(
+        &ir,
+        &Selection {
+            instances: true,
+            ..Selection::default()
+        },
+    )
+    .expect("the instances are measured");
+    for report in [in_occurrence(&ir, "inner"), instances] {
+        let [body] = report.bodies().as_slice() else {
+            panic!("one body row");
+        };
+        assert_point(
+            body.centroid().as_ref().expect("centroid"),
+            [1101.0, 1.5, 17.0],
+        );
+    }
+}
+
+/// The root lists no body for `inner` in `top`, so neither query of that
+/// instance holds one.
+#[test]
+fn an_instance_shows_the_bodies_that_a_definition_above_lists_for_it() {
+    let mut ir = placed_block();
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == root_id())
+        .expect("root")
+        .instance_bodies
+        .push(cadmpeg_ir::products::InstanceBodies {
+            occurrence: path_of(&["top", "inner"]),
+            bodies: Vec::new(),
+        });
+    for key in ["inner", "top"] {
+        assert_no_rows(
+            &in_occurrence(&ir, key),
+            UnavailableReason::PlacementOccurrenceEmpty,
+            occurrence_id(key).as_str(),
         );
     }
 }

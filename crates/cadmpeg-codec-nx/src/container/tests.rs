@@ -80,7 +80,10 @@ fn container_bounded_entry_tail_stops_at_the_next_stream() {
     let payload = [1, 2, 3, 4, 5, 6];
     let container = Container {
         data: payload.as_slice().into(),
-        layout: ContainerLayout::LegacyCfb { version: 0 },
+        layout: ContainerLayout::LegacyCfb {
+            version: 0,
+            deviations: Vec::new(),
+        },
         entries: vec![
             DirEntry {
                 name: "/Root/first".into(),

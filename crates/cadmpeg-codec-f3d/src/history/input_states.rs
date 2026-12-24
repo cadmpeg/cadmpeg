@@ -74,7 +74,7 @@ pub(crate) fn bind(
         let all = &*histories;
         let histories = histories_of_scope(&scope.id, scope_histories, all);
         let mut read = requests.get(&position).cloned().unwrap_or_default();
-        let first = makes_solid(&scope.kind())
+        let first = joins_bodies(&scope.kind())
             .then(|| effective_scope_previous_history_state_id(scope, histories))
             .flatten();
         if let Some(first) = first {
@@ -240,8 +240,9 @@ fn copied(entity: &DesignInputEntity) -> u64 {
     }
 }
 
-/// Whether a feature of `kind` makes a new body of a join with no body.
-fn makes_solid(kind: &DesignFeatureKind) -> bool {
+/// Whether a feature of `kind` can join a body that it makes, which is a new
+/// body where its input state has none.
+fn joins_bodies(kind: &DesignFeatureKind) -> bool {
     matches!(
         kind,
         DesignFeatureKind::Extrude
@@ -251,6 +252,7 @@ fn makes_solid(kind: &DesignFeatureKind) -> bool {
             | DesignFeatureKind::Loft
             | DesignFeatureKind::SpirePrimitive
             | DesignFeatureKind::CoilPrimitive
+            | DesignFeatureKind::BoundaryFill
     ) || crate::design::is_solid_primitive(kind)
 }
 
