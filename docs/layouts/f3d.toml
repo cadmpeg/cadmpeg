@@ -42628,7 +42628,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A repeated-owner derived base frame"
 size = 70
-note = "Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form; the 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0."
+note = "Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form and that has two body references; each further body moves the fields by 30 bytes. The 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0."
 
 [[record.gap]]
 offset = 0
