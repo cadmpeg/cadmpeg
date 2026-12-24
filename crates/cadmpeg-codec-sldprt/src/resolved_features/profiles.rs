@@ -137,6 +137,9 @@ pub(crate) struct ExactProfiles {
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
     /// The counted lists of references that the walk of each lane read.
     reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
+    /// The macro features of each lane that take the mesh of another feature,
+    /// with the number of that feature, and those that hold a mesh.
+    mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// What the components of the references of each lane name, with the
@@ -258,6 +261,28 @@ impl ExactProfiles {
         let mut walls = walls.filter(|(at, _)| span.contains(at));
         let (_, wall) = walls.next()?;
         walls.next().is_none().then_some(*wall)
+    }
+
+    /// Keep where the macro features of the lane `lane` take a mesh from.
+    pub(crate) fn insert_mesh_sources(
+        &mut self,
+        lane: &str,
+        sources: Vec<(u32, crate::carchive::reader::MeshSource)>,
+    ) {
+        self.mesh_sources.insert(lane.to_owned(), sources);
+    }
+
+    /// Where the one macro feature `object` of the lane `lane` takes its mesh
+    /// from.
+    pub(crate) fn mesh_source(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<crate::carchive::reader::MeshSource> {
+        let sources = self.mesh_sources.get(lane)?.iter();
+        let mut held = sources.filter(|(number, _)| *number == object);
+        let (_, source) = held.next()?;
+        held.next().is_none().then_some(*source)
     }
 
     /// Keep the chamfers that the walk of the lane `lane` read.
