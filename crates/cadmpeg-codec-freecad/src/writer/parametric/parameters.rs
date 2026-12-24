@@ -584,6 +584,12 @@ mod tests {
         let codes = losses.iter().map(|loss| loss.code.local_code());
         assert_eq!(codes.collect::<Vec<_>>(), ["dependency.cycle-broken"]);
         records[2].value = None;
+        let parameters = Parameters::lower(records, scope, &mut Vec::new()).unwrap();
+        assert!(parameters.holds_stored_value(&records[1].id));
+        assert_eq!(parameters.length(&first).unwrap().mm, 2.0);
+        for record in records.iter_mut() {
+            record.value = None;
+        }
         assert!(matches!(
             Parameters::lower(records, scope, &mut Vec::new()),
             Err(CodecError::NotImplemented(_))
