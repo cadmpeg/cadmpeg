@@ -17,6 +17,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::Exactness;
 
 use crate::design_v11::body::tests::{group, names, reference, referring, scope, Document, Stated};
 use crate::loss::F3dLossCode;
@@ -421,6 +422,15 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
 }
 
 fn scaled(factors: DesignScaleFactors, further: &[u32], center: Option<[f64; 3]>) -> Stated {
+    scaled_with(factors, further, center, false)
+}
+
+fn scaled_with(
+    factors: DesignScaleFactors,
+    further: &[u32],
+    center: Option<[f64; 3]>,
+    assumed_layout: bool,
+) -> Stated {
     let scope = holding(DesignFeatureKind::Scale, |payload| {
         if let DesignScopePayloadMut::Scale(stored) = payload {
             *stored = Some(DesignScaleOperation {
@@ -433,6 +443,7 @@ fn scaled(factors: DesignScaleFactors, further: &[u32], center: Option<[f64; 3]>
                 }),
                 factors,
                 matrix_offset: None,
+                assumed_layout,
             });
         }
     });
@@ -499,6 +510,23 @@ fn a_scale_reports_an_unlisted_body_group_and_a_center_without_a_position() {
     let unplaced = scaled(factors, &[110], None);
     assert!(unplaced.lost("the position of the center"));
     assert_eq!(names(&transformed(&unplaced).bodies), [101, 111]);
+}
+
+#[test]
+fn a_scale_in_an_assumed_layout_marks_its_bodies_and_its_motion_inferred() {
+    let factors = DesignScaleFactors::Uniform {
+        factor: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
+        offset: 0,
+    };
+    let marks = |assumed_layout| {
+        scaled_with(factors, &[110], Some([1.0, 2.0, 3.0]), assumed_layout).inexact()
+    };
+    assert!(marks(false).is_empty());
+    let [(bodies, Exactness::Inferred), (motion, Exactness::Inferred)] = &marks(true)[..] else {
+        panic!("two inferred fields")
+    };
+    assert!(bodies.is_array() || bodies.is_object());
+    assert!(motion["steps"].is_array());
 }
 
 #[test]

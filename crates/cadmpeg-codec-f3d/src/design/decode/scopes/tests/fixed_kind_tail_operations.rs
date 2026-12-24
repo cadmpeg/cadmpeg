@@ -269,6 +269,7 @@ pub(super) fn fixed_kind_tail_operations(
                 offset: u64_from_index(scale_at + 25),
             },
             matrix_offset: None,
+            assumed_layout: true,
         })
     );
 

@@ -649,6 +649,7 @@ fn scale_center_preserves_wire_and_rejects_partial_location() {
                 offset: 21,
             },
             matrix_offset: None,
+            assumed_layout: false,
         };
         let expected = match center {
             None => {

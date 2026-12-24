@@ -1123,6 +1123,7 @@ fn matrix_scale(
             }),
             factors,
             matrix_offset: Some(u64_from_index(at)),
+            assumed_layout: false,
         },
         word,
     ))
@@ -1198,10 +1199,17 @@ fn counted_group_scale(
             offset: u64_from_index(factor_at),
         },
         matrix_offset: None,
+        assumed_layout: false,
     })
 }
 
 const SCALE_SCOPE_TYPE_GUID: &str = "D45FD6C4-161B-4240-BFAC-83A7C2C97A0C";
+
+/// Lengths of the scope tail, without its label, that the specification states
+/// for a uniform record.
+const SCALE_TAIL_LENGTHS: std::ops::RangeInclusive<u64> = 76..=78;
+/// The ordered references of a per-axis record with one body.
+const SCALE_AXIS_REFERENCES: usize = 7;
 
 /// The parameter owners that a Scale record names for its factors.
 #[derive(Debug, Clone, Copy)]
@@ -1217,9 +1225,8 @@ struct ScaleRecord {
     center: u32,
     owners: ScaleOwners,
     groups: Vec<u32>,
-    /// Whether the record has a typed reference, another GUID than the null
-    /// GUID, several body groups, or a factor beside axis owners (DR-273).
-    assumed_layout: bool,
+    /// What the record stores that the specification does not state (DR-273).
+    unstated: Vec<&'static str>,
 }
 
 /// Take one null or same-segment reference, advancing `at` past it.
@@ -1247,11 +1254,9 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
     let record = bytes.get(start..table_at)?;
-    if record.get(scale_head::ZERO_RUN_9..scale_head::MARKER)? != [0; 9] {
-        return None;
-    }
+    let head_run = record.get(scale_head::ZERO_RUN_9..scale_head::MARKER)?;
     let factor_at = match *record.get(scale_head::MARKER)? {
-        0 => scale_head::LEN,
+        0 if head_run.ends_with(&[0; 4]) => scale_head::LEN,
         1 if View::u32_le_at(record, scale_head::LEN)? == 0 => scale_head::LEN + 4,
         _ => return None,
     };
@@ -1297,19 +1302,114 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     {
         return None;
     }
-    let (guid, end) = crate::bytes::lp_utf16_bounded(record, at, 36..=36)?;
+    let null_guid =
+        crate::bytes::lp_utf16_bounded_view(record, at, 36..=36).is_some_and(|(guid, end)| {
+            guid.eq_str("00000000-0000-0000-0000-000000000000")
+                && record.get(end..) == Some(&[0; 3][..])
+        });
     let unused_factor = matches!(owners, ScaleOwners::PerAxis(_)) && factor != 0.0;
-    let assumed_layout =
-        typed || unused_factor || group_count > 1 || guid != "00000000-0000-0000-0000-000000000000";
-    (crate::records::mesh::DesignRelaxedGuidText::try_from(guid).is_ok()
-        && record.get(end..)? == [0; 3])
-        .then_some(ScaleRecord {
-            factor: (start.checked_add(factor_at)?, factor),
-            center,
-            owners,
-            groups,
-            assumed_layout,
-        })
+    let unstated = [
+        (
+            head_run != [0; 9],
+            "a byte other than zero before the head marker",
+        ),
+        (typed, "typed references"),
+        (unused_factor, "a factor beside the axis owners"),
+        (group_count > 1, "several body groups"),
+        (
+            !null_guid,
+            "other bytes than the null GUID before the reference table",
+        ),
+    ];
+    Some(ScaleRecord {
+        factor: (start.checked_add(factor_at)?, factor),
+        center,
+        owners,
+        groups,
+        unstated: conditions_met(unstated).collect(),
+    })
+}
+
+/// The names of the conditions that hold.
+fn conditions_met<const N: usize>(
+    conditions: [(bool, &'static str); N],
+) -> impl Iterator<Item = &'static str> {
+    conditions
+        .into_iter()
+        .filter_map(|(holds, name)| holds.then_some(name))
+}
+
+fn group_member_indices(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+) -> Option<Vec<u32>> {
+    let (start, paired) = records.frames(record_index).next()?;
+    let count = usize::try_from(View::u32_le_at(bytes, start + 21)?).ok()?;
+    if count == 0 || count > paired.checked_sub(start.checked_add(25)?)? / 11 {
+        return None;
+    }
+    (0..count)
+        .map(|ordinal| marked_record_reference(bytes, start + 25 + 11 * ordinal))
+        .collect()
+}
+
+/// What the scope of a Scale record stores after the record that the
+/// specification does not state (DR-273).
+fn unstated_scale_scope(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    record: &ScaleRecord,
+    stream_types: &HashMap<u64, (&str, u32)>,
+) -> Vec<&'static str> {
+    let owner_count = match record.owners {
+        ScaleOwners::Uniform => 1,
+        ScaleOwners::PerAxis(_) => 3,
+    };
+    let references = scope.reference_members().values().copied();
+    let listed = references.clone().skip(owner_count + 1);
+    let table_agrees = record.groups.first().is_some_and(|group| {
+        match group_member_indices(bytes, records, *group) {
+            Some(members) => {
+                listed.clone().count() == members.len() + 2
+                    && members
+                        .iter()
+                        .copied()
+                        .eq(listed.clone().take(members.len()))
+            }
+            None => listed.clone().count() == 3,
+        }
+    });
+    let tail_length = scope
+        .kind_offset()
+        .checked_sub(scope.byte_offset())
+        .and_then(|prefix| parameter_scope_payload_length(scope)?.checked_sub(prefix));
+    let uniform = matches!(record.owners, ScaleOwners::Uniform);
+    let record_type = stream_types.get(&u64::from(scope.record_index));
+    conditions_met([
+        (
+            !table_agrees,
+            "a reference table that does not list the members of the body group",
+        ),
+        (
+            uniform && !tail_length.is_some_and(|length| SCALE_TAIL_LENGTHS.contains(&length)),
+            "a scope tail of another length",
+        ),
+        (
+            !uniform && (scope.label.is_none() || references.count() != SCALE_AXIS_REFERENCES),
+            "axis owners in a scope without a label or with several bodies",
+        ),
+        (
+            record_type.is_none(),
+            "a record type that the type table does not give",
+        ),
+        (
+            record_type.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(SCALE_SCOPE_TYPE_GUID)),
+            "another record type",
+        ),
+    ])
+    .collect()
 }
 
 fn owner_scale(
@@ -1321,7 +1421,14 @@ fn owner_scale(
     parameter_owners: &[DesignParameterOwner],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<DesignScaleOperation> {
-    let record = scale_record(bytes, scope)?;
+    let mut record = scale_record(bytes, scope)?;
+    record.unstated.extend(unstated_scale_scope(
+        bytes,
+        records,
+        scope,
+        &record,
+        stream_types,
+    ));
     let factors = match record.owners {
         ScaleOwners::Uniform => DesignScaleFactors::Uniform {
             factor: PositiveReal::new(record.factor.1)?,
@@ -1334,13 +1441,12 @@ fn owner_scale(
     let center = exact_point_data_construction(bytes, records, [&record.center], stream_types);
     let mut groups = record.groups.into_iter();
     let body_group_record_index = groups.next()?;
-    let other_type = stream_types
-        .get(&u64::from(scope.record_index))
-        .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(SCALE_SCOPE_TYPE_GUID));
-    if record.assumed_layout || other_type {
+    let assumed_layout = !record.unstated.is_empty();
+    if assumed_layout {
         losses.push(crate::loss::F3dLossCode::FeatureScaleLayoutAssumed.note(format!(
-            "{} stores a typed reference, a GUID other than the null GUID, several body groups, or a factor beside axis owners, or has another record type; its members are read with the assumption that they have the order and the meaning of a uniform or per-axis record without these (DR-273).",
-            scope.id
+            "{} has {}; its members are read with the assumption that they have the order and the meaning that the specification states for a record without this (DR-273).",
+            scope.id,
+            record.unstated.join(", ")
         )));
     }
     Some(DesignScaleOperation {
@@ -1353,6 +1459,7 @@ fn owner_scale(
         }),
         factors,
         matrix_offset: None,
+        assumed_layout,
     })
 }
 

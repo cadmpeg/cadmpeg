@@ -51,6 +51,7 @@ fn scale_operation_refuses_a_nonpositive_uniform_factor() {
                 offset: 21,
             },
             matrix_offset: None,
+            assumed_layout: false,
         },
         "uniform_factor",
         "uniform_factor must be positive and finite",

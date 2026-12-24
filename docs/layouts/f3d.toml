@@ -4790,7 +4790,7 @@ name = "scale_owner_record_head"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs"
 kind = "byte"
 section = "3.1"
-anchor = "A Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C`"
+anchor = "An owner-backed Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C`"
 size = 21
 note = "Fixed head of the Scale record whose factors have parameter owners. The members after the marker have no fixed offset."
 
@@ -4799,7 +4799,7 @@ name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "A Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C`"
+anchor = "An owner-backed Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C`"
 
 [[record.field]]
 name = "zero_run_9"

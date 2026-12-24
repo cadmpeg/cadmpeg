@@ -79,30 +79,65 @@ fn legacy_scale_with_extended_tail_requires_complete_matching_references() {
 }
 
 #[test]
-fn legacy_scale_with_extended_tail_requires_a_guid_and_a_zero_separator() {
+fn a_scale_charges_a_byte_that_its_layout_states_otherwise() {
     let (bytes, _) = scale_fixture(5, 78, 0);
-    for offset in (75..79).chain(151..154) {
-        let mut invalid = bytes.clone();
-        invalid[offset] ^= 1;
-        assert!(decode_scale(&invalid, 0, &HashMap::new()).is_none());
+    let (stated, none) = decode_scale_with_losses(&bytes, 0, &HashMap::new());
+    assert!(none.is_empty());
+    for offset in [11, 15, 75, 79, 150, 151, 153] {
+        let mut other = bytes.clone();
+        other[offset] ^= 1;
+        assert_eq!(
+            decode_scale_with_losses(&other, 0, &HashMap::new()),
+            (assumed(stated.clone()), layout_loss()),
+            "{offset}"
+        );
     }
-    let mut spaced = bytes.clone();
-    spaced[79] = b' ';
-    assert!(decode_scale(&spaced, 0, &HashMap::new()).is_none());
-    let mut linked = bytes.clone();
-    linked[79] = b'a';
-    let (null, no_losses) = decode_scale_with_losses(&bytes, 0, &HashMap::new());
-    assert!(no_losses.is_empty());
-    assert_eq!(
-        decode_scale_with_losses(&linked, 0, &HashMap::new()),
-        (
-            null,
-            vec![crate::loss::F3dLossCode::FeatureScaleLayoutAssumed
-                .kind()
-                .local_code()
-                .to_owned()]
-        )
-    );
+}
+
+/// `operation` with an assumed layout.
+fn assumed(operation: Option<DesignScaleOperation>) -> Option<DesignScaleOperation> {
+    operation.map(|operation| DesignScaleOperation {
+        assumed_layout: true,
+        ..operation
+    })
+}
+
+fn layout_loss() -> Vec<String> {
+    vec!["feature.scale-layout-assumed".to_owned()]
+}
+
+/// Appends the construction group `record` of `members` and its paired header.
+fn append_scale_group(bytes: &mut Vec<u8>, record: u32, members: &[u32]) {
+    append_scale_fixture_header(bytes, *b"337", record);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
+    for &member in members {
+        append_marked_reference(bytes, member);
+    }
+    append_scale_fixture_header(bytes, *b"259", record);
+}
+
+#[test]
+fn a_scale_charges_a_reference_table_that_contradicts_its_body_group() {
+    for (table, members, stated) in [
+        (&[101, 102, 103, 104, 105][..], &[103][..], true),
+        (&[101, 102, 103, 104, 106, 105], &[103, 104], true),
+        (&[101, 102, 103, 104, 106, 105], &[104, 103], false),
+        (&[101, 102, 103, 104, 106, 105], &[103], false),
+        (&[101, 102, 103, 104, 105], &[107], false),
+        (&[101, 102, 103, 104, 105], &[], true),
+        (&[101, 102, 103, 104, 106, 105], &[], false),
+    ] {
+        let mut bytes = labeled_scale_fixture(legacy_uniform_prefix(), table);
+        if !members.is_empty() {
+            append_scale_group(&mut bytes, 102, members);
+        }
+        let (operation, losses) = decode_scale_with_losses(&bytes, 0, &HashMap::new());
+        let operation = operation.expect("uniform Scale");
+        assert_eq!(operation.assumed_layout, !stated, "{table:?} {members:?}");
+        assert_eq!(losses.is_empty(), stated, "{table:?} {members:?}");
+        assert_eq!(operation.body_group_record_index, 102);
+    }
 }
 
 #[test]
@@ -141,9 +176,13 @@ fn a_scale_reads_at_each_frame_length_and_reference_count() {
         (6, 78),
     ] {
         let (bytes, _) = scale_fixture(count, tail_length, 0);
-        let operation = decode_scale(&bytes, 0, &HashMap::new()).expect("uniform Scale");
+        let (operation, losses) = decode_scale_with_losses(&bytes, 0, &HashMap::new());
+        let operation = operation.expect("uniform Scale");
         assert_eq!(operation.body_group_record_index, 102);
         assert_eq!(operation.center_record_index, 105);
+        let stated = count == 5 && (76..=78).contains(&tail_length);
+        assert_eq!(losses.is_empty(), stated, "{count} {tail_length}");
+        assert_eq!(operation.assumed_layout, !stated);
     }
 }
 
@@ -159,6 +198,7 @@ fn a_scale_reads_under_any_kind_spelling() {
             english.body_group_record_index
         );
         assert_eq!(french.center_record_index, english.center_record_index);
+        assert_eq!(french.assumed_layout, english.assumed_layout);
         assert_eq!(french.uniform().unwrap().1, english.uniform().unwrap().1);
         assert!((french.uniform().unwrap().0.get() - 2.5).abs() < EPS_SCALE_VALUE);
     }
@@ -176,8 +216,12 @@ fn modern_scale_projects_the_short_fixed_tail() {
     let (factor, offset) = operation.uniform().unwrap();
     assert_eq!(offset, 25);
     assert!((factor.get() - 2.5).abs() < EPS_SCALE_VALUE);
+    assert!(!operation.assumed_layout);
     bytes[79] = 0;
-    assert!(decode_scale(&bytes, 0, &HashMap::new()).is_none());
+    assert_eq!(
+        decode_scale(&bytes, 0, &HashMap::new()),
+        assumed(Some(operation))
+    );
 }
 
 #[test]
@@ -388,6 +432,24 @@ fn a_scale_record_of_another_type_charges_its_assumed_layout() {
         assert!(operation.is_some(), "{type_guid}");
         assert_eq!(losses, expected);
     }
+    let scope = parse_scope(&bytes, 0).unwrap();
+    let mut losses = Vec::new();
+    let untyped = exact_scale_operation(
+        &bytes,
+        &indexed_record_offsets_for_test(&bytes),
+        &scope,
+        &HashMap::new(),
+        &[],
+        &[],
+        &mut losses,
+    );
+    assert!(untyped.unwrap().assumed_layout);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss")
+    };
+    assert!(loss
+        .message
+        .contains("has a record type that the type table does not give; its members"));
 }
 
 #[test]
@@ -495,12 +557,13 @@ fn axis_owner_scale_form(modern: bool) {
             .unwrap(),
         );
     }
+    let types = HashMap::from([(100, (SCALE_TYPE_GUID, 3))]);
     let read = |bytes: &[u8], parameters: &[DesignParameter], owners: &[DesignParameterOwner]| {
         exact_scale_operation(
             bytes,
             &records,
             &scope,
-            &HashMap::new(),
+            &types,
             parameters,
             owners,
             &mut Vec::new(),
@@ -519,7 +582,7 @@ fn axis_owner_scale_form(modern: bool) {
         std::array::from_fn(|i| owners[i].evaluated_value_offset())
     );
     if modern {
-        for (at, value) in [(20, 2), (20, 0), (24, 1), (11, 1)] {
+        for (at, value) in [(20, 2), (20, 0), (24, 1)] {
             let mut invalid = bytes.clone();
             invalid[at] = value;
             assert!(read(&invalid, &parameters, &owners).is_none(), "{at}");
@@ -529,7 +592,7 @@ fn axis_owner_scale_form(modern: bool) {
     unused_factor[if modern { 32 } else { 28 }] = 0x40;
     assert_eq!(
         read(&unused_factor, &parameters, &owners),
-        decode(&parameters, &owners)
+        assumed(decode(&parameters, &owners))
     );
     let typed = ScaleMembers {
         marked_head: modern,
@@ -543,24 +606,28 @@ fn axis_owner_scale_form(modern: bool) {
     .fixture(&[201, 205, 209, 102, 103, 104, 105]);
     let mut typed_scope = parse_scope(&typed, 0).unwrap();
     typed_scope.id.clone_from(&scope.id);
-    let assumed = [crate::loss::F3dLossCode::FeatureScaleLayoutAssumed.kind()];
+    let mut unlabeled = scope.clone();
+    unlabeled.label = None;
+    let layout = [crate::loss::F3dLossCode::FeatureScaleLayoutAssumed.kind()];
     for (bytes, scope, expected) in [
         (&bytes, &scope, &[][..]),
-        (&unused_factor, &scope, &assumed[..]),
-        (&typed, &typed_scope, &assumed[..]),
+        (&unused_factor, &scope, &layout[..]),
+        (&typed, &typed_scope, &layout[..]),
+        (&bytes, &unlabeled, &layout[..]),
     ] {
         let mut losses = Vec::new();
         let read = exact_scale_operation(
             bytes,
             &indexed_record_offsets_for_test(bytes),
             scope,
-            &HashMap::new(),
+            &types,
             &parameters,
             &owners,
             &mut losses,
         )
         .expect("owner-backed Scale");
         assert_eq!(read.factors, operation.factors);
+        assert_eq!(read.assumed_layout, !expected.is_empty());
         assert_eq!(read.body_group_record_index, 102);
         let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
         assert_eq!(codes, expected);
@@ -618,18 +685,15 @@ fn decode_typed_scale(bytes: &[u8]) -> Option<DesignScaleOperation> {
         Some(SCALE_TYPE_GUID),
     )
     .unwrap()?;
-    let mut losses = Vec::new();
-    let operation = exact_scale_operation(
+    exact_scale_operation(
         bytes,
         &records,
         &scope,
-        &HashMap::new(),
+        &HashMap::from([(100, (SCALE_TYPE_GUID, 3))]),
         &[],
         &[],
-        &mut losses,
-    );
-    assert!(losses.is_empty());
-    operation
+        &mut Vec::new(),
+    )
 }
 
 fn decode_scale(
@@ -662,7 +726,9 @@ fn decode_scale_into(
 ) -> Option<DesignScaleOperation> {
     let scope = parse_scope(bytes, start)?;
     let records = indexed_record_offsets_for_test(bytes);
-    exact_scale_operation(bytes, &records, &scope, stream_types, &[], &[], losses)
+    let mut types = stream_types.clone();
+    types.entry(100).or_insert((SCALE_TYPE_GUID, 3));
+    exact_scale_operation(bytes, &records, &scope, &types, &[], &[], losses)
 }
 
 fn scale_fixture(reference_count: usize, tail_length: usize, start: usize) -> (Vec<u8>, usize) {

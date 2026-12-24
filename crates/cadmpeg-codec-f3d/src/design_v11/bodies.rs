@@ -20,6 +20,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;
@@ -400,6 +401,10 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
         )),
     );
     let center: Construction<_> = Construction::new(vec![reference], resolved);
+    if stored.assumed_layout {
+        source.mark("value.bodies", Exactness::Inferred);
+        source.mark("value.transformation", Exactness::Inferred);
+    }
     transform_bodies(
         bodies,
         Transformation {
