@@ -28185,7 +28185,7 @@ kind = "byte"
 section = "3.1"
 anchor = "An untyped local reference to a nonzero source record can replace the zero byte at offset 196"
 size = 219
-note = "Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219."
+note = "The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219."
 
 [[record.gap]]
 offset = 0
@@ -28225,7 +28225,7 @@ kind = "byte"
 section = "3.1"
 anchor = "can store the same reference in place of its zero byte at offset 200"
 size = 223
-note = "Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223."
+note = "The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223."
 
 [[record.gap]]
 offset = 0
