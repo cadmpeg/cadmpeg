@@ -211,24 +211,12 @@ fn pcurve_trimmed_stale_range_recovers_the_edge_use_interval() {
             "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n#71=LINE('',#51,#53);",
         );
     let decoded = decode_source(source);
-    let pcurve = cadmpeg_ir::ids::PcurveId::mint("step:data:pcurve#56").expect("identity grammar");
-    let use_ = decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .flat_map(|coedge| &coedge.pcurves)
-        .find(|use_| use_.pcurve == pcurve)
-        .expect("stale trimmed pcurve use");
-    assert_eq!(
-        use_.parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
-        Some([0.0, 1.0])
-    );
+    assert_interval_of_the_first_edge(&decoded, Some([1.0, 0.0]));
     assert_valid(decoded.ir());
 }
 
 /// Fail unless the first pcurve of the sheet states `expected` as its interval.
+/// The shell of the sheet is reversed, so its loop runs against the edges.
 #[track_caller]
 fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f64; 2]>) {
     let use_ = decoded
@@ -413,7 +401,7 @@ fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
     for (poles, expected) in [
         (
             "#71=CARTESIAN_POINT('',(-10.,0.));\n#72=CARTESIAN_POINT('',(20.,0.));",
-            Some([1.0, 2.0]),
+            Some([2.0, 1.0]),
         ),
         (
             "#71=CARTESIAN_POINT('',(0.,0.));\n#72=CARTESIAN_POINT('',(10.,0.));",
@@ -447,12 +435,12 @@ fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
         [1.0, -1.0],
     ];
     for (first, step, expected) in [
-        (0, 1, Some([2.0, 4.0])),
-        (4, 1, Some([0.0, 2.0])),
-        (2, 1, Some([1.0, 3.0])),
+        (0, 1, Some([4.0, 2.0])),
+        (4, 1, Some([2.0, 0.0])),
+        (2, 1, Some([3.0, 1.0])),
         (6, 1, None),
-        (0, 7, Some([2.0, 0.0])),
-        (4, 7, Some([4.0, 2.0])),
+        (0, 7, Some([0.0, 2.0])),
+        (4, 7, Some([2.0, 4.0])),
     ] {
         let poles = (0..9)
             .map(|pole| {
