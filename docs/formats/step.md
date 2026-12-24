@@ -856,8 +856,11 @@ ANCHOR entries bind a resource name to an in-file parameter value and may carry
 ordered `{tag:value}` metadata tags. Anchor and tag values retain their source
 values after resource references resolve. Anchor names are unique. Resource
 values that name anchors resolve recursively before schema decoding and before
-omitted inherited `name` attributes are repaired. A cycle is a structural
-error. Resource references in tag values use the same recursive resolution
+omitted inherited `name` attributes are repaired. ISO 10303-21:2016 clause 10.2
+makes a circular reference invalid and gives it the value `$`. A reference in
+an anchor value is circular when the anchor that it names leads back to the
+anchor that holds it; each such reference is `$`, and the other parts of the
+values stay. Resource references in tag values use the same recursive resolution
 rules as anchor values.
 
 CADIR decision: after ANCHOR values and local REFERENCE occurrences resolve,
@@ -2081,6 +2084,14 @@ face with no `FACE_OUTER_BOUND` follows the same rule, and a single
 `PLANE`, the region to the left of one bound that runs clockwise about `n` is
 not finite, so that bound set is not a face.
 
+CADIR decision: the frame of a `SPHERICAL_SURFACE` states the parameters of
+the sphere and not its points. The writer places a sphere that one face uses,
+and no construction, on the axis of the circle of the face's first bound, when
+each bound lies on one circle of latitude of some axis through the center, no
+bound has a pcurve, and none of the circles has the sphere's axis. A bound then
+goes round the sphere, and its direction states which side of the circle the
+face covers.
+
 An `ADVANCED_FACE` in an advanced BREP retains the nonempty `FACE.bounds`
 cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole. A
 whole ring-torus face can have one seam loop: two closed edges meet at one
@@ -2289,6 +2300,22 @@ The writer records each omitted shell, face, loop, and edge relation as a
 topology-transfer loss. Omitted outer shells, void shells, and outer bounds
 are errors. Other omitted topology relations are warnings. The strict
 unsupported policy rejects output when any topology-transfer loss exists.
+
+CADIR export decision: a solid region that states one shell is written as one
+solid. For a region that states more shells, the signed volume of each closed
+shell gives its role: a positive volume bounds material, and a negative volume
+bounds a cavity. Each positive shell is the `outer` shell of its own solid. Each
+negative shell is a void of the positive shell whose axis-aligned box contains
+its box. Where several do, it is a void of the one with the smallest box, and
+the writer reports `topology.region-void-owner-assumed`. A volume gives a role
+only where its magnitude exceeds its numeric error plus its model uncertainty.
+A positive shell whose box lies in the box of another positive shell has no
+certain role unless the box of a negative shell lies between the two boxes: it
+can be a cavity whose faces are stated outward. Where a shell gives no role, no
+shell is positive, or a negative shell has no single container, the writer
+keeps the stated order, writes the first shell as `outer` and each later shell
+as a void, and reports
+`topology.region-shell-order-assumed`.
 
 CADIR export decision: a face whose every loop is one edge used forward and
 reversed, where the two coedges carry equal pcurves on one parameter range,
@@ -3412,7 +3439,10 @@ order. A tolerance that the dimension cannot hold beside the tolerance it
 already holds is given up as a `data_record` part over its statement. The
 give-up is `record.unreadable` where an earlier `PLUS_MINUS_TOLERANCE`
 tolerances the same dimension, and `record.undecoded` where the dimension
-holds a tolerance from its own representation.
+holds a tolerance from its own representation. The give-up is
+`record.unreadable` also where the two deviations measure different
+quantities, or a quantity other than that of the dimension. The dimension
+stays without that tolerance.
 
 An `APLL_POINT` or `APLL_POINT_WITH_SURFACE` referenced by an annotation
 placeholder, annotation-to-annotation, annotation-to-model, or auxiliary

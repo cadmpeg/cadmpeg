@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 mod sheet_backgrounds;
+mod view_tables;
 
 use super::*;
 use crate::test_support::{
@@ -8,6 +9,7 @@ use crate::test_support::{
 };
 use crate::SolidEdgeCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use view_tables::{table_body, table_curve_indices, table_curves, TABLE_COUNT, TABLE_PREFIX};
 
 /// The sheet, which the transfer records first.
 #[track_caller]
@@ -827,13 +829,9 @@ fn radius_members_and_text_offset_follow_the_shorter_prefix() {
 
 #[test]
 fn view_table_lines_circle_and_unknown() {
-    use crate::layout::{
-        drawing_curve_circle as cc, drawing_curve_line as cl, drawing_curve_table as ct,
-    };
-    use cadmpeg_ir::drawings::DrawingCurveGeometry;
-    let mut body = vec![0u8; ct::LEN + 2 * cl::LEN + cc::LEN + 1];
-    body[ct::COUNT..ct::COUNT + 4].copy_from_slice(&4u32.to_le_bytes());
-    for at in [ct::LEN, ct::LEN + cl::LEN] {
+    let mut body = table_body(TABLE_PREFIX + 2 * cl::LEN + cc::LEN + 1);
+    body[TABLE_COUNT..TABLE_COUNT + 4].copy_from_slice(&4u32.to_le_bytes());
+    for at in [TABLE_PREFIX, TABLE_PREFIX + cl::LEN] {
         body[at] = 0x67;
         for (offset, value) in [
             (cl::X, 0.1f64),
@@ -844,13 +842,13 @@ fn view_table_lines_circle_and_unknown() {
             body[at + offset..at + offset + 8].copy_from_slice(&value.to_le_bytes());
         }
     }
-    let at = ct::LEN + 2 * cl::LEN;
+    let at = TABLE_PREFIX + 2 * cl::LEN;
     body[at] = 0x73;
     body[at + cc::RADIUS..at + cc::RADIUS + 8].copy_from_slice(&0.025f64.to_le_bytes());
     body[at + cp::RATIO..at + cp::RATIO + 8].copy_from_slice(&1.0f64.to_le_bytes());
     body[at + cc::LEN] = 0xff;
     let mut losses = Vec::new();
-    let curves = super::table_curves(&body, &mut losses);
+    let curves = table_curves(&body, &mut losses);
     assert_eq!(curves.len(), 3);
     let DrawingCurveGeometry::Line { start, end } = &curves.first().expect("first line").geometry
     else {
@@ -872,19 +870,19 @@ fn view_table_lines_circle_and_unknown() {
         cadmpeg_ir::scalar::PositiveLength::new(25.0).expect("positive radius")
     );
     assert!(!losses.is_empty());
-    body.truncate(ct::LEN + cl::LEN - 1);
-    assert!(super::table_curves(&body, &mut Vec::new()).is_empty());
+    body.truncate(TABLE_PREFIX + cl::LEN - 1);
+    assert!(table_curves(&body, &mut Vec::new()).is_empty());
 }
 
 #[test]
 fn curve_owners_pair_counts_and_keep_direct_route() {
-    use crate::layout::{drawing_curve_line as cl, drawing_curve_table as ct};
     for (view_count, direct, expected) in [(1, false, 1), (2, false, 0), (2, true, 1)] {
-        let mut table = vec![0; ct::LEN + cl::LEN];
-        table[ct::COUNT..ct::COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
-        table[ct::LEN] = 0x67;
-        table[ct::LEN + cl::DX..ct::LEN + cl::DX + 8].copy_from_slice(&1f64.to_le_bytes());
-        table[ct::LEN + cl::PARAMETER_END..ct::LEN + cl::PARAMETER_END + 8]
+        let mut table = table_body(TABLE_PREFIX + cl::LEN);
+        table[TABLE_COUNT..TABLE_COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
+        table[TABLE_PREFIX] = 0x67;
+        table[TABLE_PREFIX + cl::DX..TABLE_PREFIX + cl::DX + 8]
+            .copy_from_slice(&1f64.to_le_bytes());
+        table[TABLE_PREFIX + cl::PARAMETER_END..TABLE_PREFIX + cl::PARAMETER_END + 8]
             .copy_from_slice(&1f64.to_le_bytes());
         let mut objects = vec![Object {
             id: 9,
@@ -1088,7 +1086,7 @@ fn segmented_ellipse_keeps_displayed_and_hidden_halves() {
     let mut raw = synthetic_conic(0x73, 0.25, cs::LEN + 2 + 8 + 4);
     raw[cp::FORM] = 6;
     raw[cs::COUNT..cs::COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
-    raw[cs::LEN + 1] = 1;
+    raw[cs::LEN] = 1;
     raw[cs::LEN + 2..cs::LEN + 10].copy_from_slice(&std::f64::consts::PI.to_le_bytes());
     let (_, entries) = curve_record(&raw).expect("segmented ellipse");
     assert_eq!(entries.len(), 2);
@@ -1139,9 +1137,9 @@ fn spline_reads_expanded_knots_and_millimetre_poles() {
 
 #[test]
 fn secondary_list_keeps_hidden_silhouette() {
-    let mut body = vec![0; ct::LEN + 4 + cl::LEN + 2];
-    body[ct::LEN..ct::LEN + 4].copy_from_slice(&1u32.to_le_bytes());
-    let at = ct::LEN + 4;
+    let mut body = table_body(TABLE_PREFIX + 4 + cl::LEN + 2);
+    body[TABLE_PREFIX..TABLE_PREFIX + 4].copy_from_slice(&1u32.to_le_bytes());
+    let at = TABLE_PREFIX + 4;
     body[at] = 0x67;
     body[at + cl::DX..at + cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
     body[at + cl::PARAMETER_END..at + cl::PARAMETER_END + 8]
@@ -1157,9 +1155,9 @@ fn secondary_list_keeps_hidden_silhouette() {
 
 #[test]
 fn secondary_circle_is_read_at_its_own_length() {
-    let mut body = vec![0; ct::LEN + 4 + cc::LEN + 2];
-    body[ct::LEN..ct::LEN + 4].copy_from_slice(&1u32.to_le_bytes());
-    let at = ct::LEN + 4;
+    let mut body = table_body(TABLE_PREFIX + 4 + cc::LEN + 2);
+    body[TABLE_PREFIX..TABLE_PREFIX + 4].copy_from_slice(&1u32.to_le_bytes());
+    let at = TABLE_PREFIX + 4;
     body[at] = 0x73;
     body[at + cc::RADIUS..at + cc::RADIUS + 8].copy_from_slice(&0.025f64.to_le_bytes());
     body[at + cp::RATIO..at + cp::RATIO + 8].copy_from_slice(&1.0f64.to_le_bytes());
@@ -1175,9 +1173,9 @@ fn secondary_circle_is_read_at_its_own_length() {
 
 #[test]
 fn truncated_secondary_list_keeps_its_readable_prefix() {
-    let mut body = vec![0; ct::LEN + 4 + cl::LEN + 2];
-    body[ct::LEN..ct::LEN + 4].copy_from_slice(&2u32.to_le_bytes());
-    let at = ct::LEN + 4;
+    let mut body = table_body(TABLE_PREFIX + 4 + cl::LEN + 2);
+    body[TABLE_PREFIX..TABLE_PREFIX + 4].copy_from_slice(&2u32.to_le_bytes());
+    let at = TABLE_PREFIX + 4;
     body[at] = 0x67;
     body[at + cl::DX..at + cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
     body[at + cl::PARAMETER_END..at + cl::PARAMETER_END + 8]
@@ -1251,7 +1249,7 @@ fn secondary_list_accepts_short_conic_records() {
         if kind == 0x74 {
             raw[ca::END..ca::END + 8].copy_from_slice(&1.2f64.to_le_bytes());
         }
-        let mut body = vec![0; ct::LEN];
+        let mut body = table_body(TABLE_PREFIX);
         body.extend_from_slice(&1u32.to_le_bytes());
         body.extend_from_slice(&raw);
         body.extend_from_slice(&[0, 0]);
@@ -1265,24 +1263,6 @@ fn secondary_list_accepts_short_conic_records() {
 }
 
 #[test]
-fn extended_prefix_uses_sentinel_before_curve_count() {
-    let mut body = vec![0; ct::LEN];
-    body[ct::COUNT..ct::COUNT + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-    body.extend_from_slice(&[7; 19]);
-    body.extend_from_slice(&u32::MAX.to_le_bytes());
-    body.extend_from_slice(&1u32.to_le_bytes());
-    body.extend_from_slice(&synthetic_conic(0x73, 1.0, cc::LEN));
-    let mut losses = Vec::new();
-    let entries = table_curves(&body, &mut losses);
-    assert_eq!(entries.len(), 1);
-    assert!(matches!(
-        entries[0].geometry,
-        DrawingCurveGeometry::Circle { .. }
-    ));
-    assert_eq!(charged(&losses, Loss::DrawingCurveAssumed), 2);
-}
-
-#[test]
 fn segmented_line_keeps_both_display_states_and_following_record() {
     let mut raw = vec![0; cl::LEN - 4];
     raw[0] = 0x67;
@@ -1290,7 +1270,7 @@ fn segmented_line_keeps_both_display_states_and_following_record() {
     raw[cl::PARAMETER_END..cl::PARAMETER_END + 8].copy_from_slice(&0.04f64.to_le_bytes());
     raw[cl::FLAG] = 6;
     raw.extend_from_slice(&2u32.to_le_bytes());
-    raw.extend_from_slice(&[0, 1]);
+    raw.extend_from_slice(&[1, 0]);
     raw.extend_from_slice(&0.01f64.to_le_bytes());
     raw.extend_from_slice(&17u32.to_le_bytes());
     let size = raw.len();
@@ -1332,7 +1312,7 @@ fn segmented_polynomial_keeps_exact_quadratic_halves() {
     raw[tail + st::POLYNOMIAL] = 1;
     raw[tail + st::LEN - 5] = 6;
     raw.extend_from_slice(&2u32.to_le_bytes());
-    raw.extend_from_slice(&[0, 1]);
+    raw.extend_from_slice(&[1, 0]);
     raw.extend_from_slice(&0.5f64.to_le_bytes());
     raw.extend_from_slice(&7u32.to_le_bytes());
     let (size, curves) = curve_record(&raw).expect("segmented quadratic");
@@ -1379,7 +1359,7 @@ fn segmented_arc_retains_clockwise_parameter_order() {
     raw[ca::START..ca::START + 8].copy_from_slice(&1.2f64.to_le_bytes());
     raw[ca::LEN - 5] = 6;
     raw.extend_from_slice(&2u32.to_le_bytes());
-    raw.extend_from_slice(&[0, 1]);
+    raw.extend_from_slice(&[1, 0]);
     raw.extend_from_slice(&0.7f64.to_le_bytes());
     raw.extend_from_slice(&9u32.to_le_bytes());
     let (size, curves) = curve_record(&raw).expect("clockwise segments");
@@ -1442,11 +1422,12 @@ fn unread_segments_keep_the_carrier_and_following_curve() {
     line[cl::PARAMETER_END..cl::PARAMETER_END + 8].copy_from_slice(&0.02f64.to_le_bytes());
     line[cl::FLAG] = 6;
     line.extend_from_slice(&u32::MAX.to_le_bytes());
-    let mut body = vec![0; ct::LEN];
-    body[ct::COUNT..ct::COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    let mut body = table_body(TABLE_PREFIX);
+    body[TABLE_COUNT..TABLE_COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
     body.extend_from_slice(&line);
     body.extend_from_slice(&synthetic_conic(0x73, 1.0, cc::LEN));
     let mut losses = Vec::new();
+    body.extend_from_slice(&[0; 20]);
     let curves = table_curves(&body, &mut losses);
     assert_eq!(curves.len(), 2);
     let DrawingCurveGeometry::Line { start, end } = curves[0].geometry else {
@@ -1576,7 +1557,7 @@ fn typed_relations_keep_unique_models_and_class_qualify_endpoints() {
         &[],
     ))
     .unwrap();
-    let models = view_model_occurrences(&cluster, &types);
+    let models = view_sources(&cluster, &types, "CLSID_JModelOccurrence");
     assert_eq!(models.len(), 2);
     assert_eq!(models[&3], BTreeSet::from([1]));
     assert_eq!(models[&4], BTreeSet::from([1, 2]));
@@ -1709,10 +1690,9 @@ fn shortened_linear_prefix_preserves_value_members_and_definition_points() {
 
 #[test]
 fn dimension_targets_use_unique_primary_curve_indices() {
-    use crate::layout::{drawing_curve_line as cl, drawing_curve_table as ct};
     for edges in [vec![52_u32, 24], vec![52, 24, 52]] {
-        let mut table = vec![0; ct::LEN];
-        table[ct::COUNT..ct::COUNT + 4]
+        let mut table = table_body(TABLE_PREFIX);
+        table[TABLE_COUNT..TABLE_COUNT + 4]
             .copy_from_slice(&u32::try_from(edges.len()).expect("count").to_le_bytes());
         for edge in &edges {
             let mut line = vec![0; cl::LEN];
@@ -1763,8 +1743,8 @@ fn dimension_curve_indices_count_conic_segments() {
     segmented[edge..].copy_from_slice(&91_u32.to_le_bytes());
     let mut circle = synthetic_conic(0x73, 1.0, cc::LEN);
     circle[cc::EDGE..cc::EDGE + 4].copy_from_slice(&92_u32.to_le_bytes());
-    let mut table = vec![0; ct::LEN];
-    table[ct::COUNT..ct::COUNT + 4].copy_from_slice(&2_u32.to_le_bytes());
+    let mut table = table_body(TABLE_PREFIX);
+    table[TABLE_COUNT..TABLE_COUNT + 4].copy_from_slice(&2_u32.to_le_bytes());
     table.extend(segmented);
     table.extend(circle);
     assert_eq!(

@@ -473,7 +473,7 @@ fn relationship_paths(relationship: &RelationshipSpec) -> Vec<&str> {
 }
 
 /// `path` resolved against the prim at `anchor` (§2.9).
-fn resolve_relative(anchor: &str, path: &str) -> String {
+pub(crate) fn resolve_relative(anchor: &str, path: &str) -> String {
     if path.starts_with('/') || path.is_empty() {
         return path.to_owned();
     }
@@ -486,6 +486,8 @@ fn resolve_relative(anchor: &str, path: &str) -> String {
         } else if rest == ".." {
             parts.pop();
             rest = "";
+        } else if rest == "." {
+            rest = "";
         } else if let Some(tail) = rest.strip_prefix("./") {
             rest = tail;
         } else {
@@ -497,7 +499,7 @@ fn resolve_relative(anchor: &str, path: &str) -> String {
 
 /// The path of `rest`, a relative remainder, under the prim of the elements
 /// `parts`.
-pub(crate) fn under_prim(parts: &[&str], rest: &str) -> String {
+fn under_prim(parts: &[&str], rest: &str) -> String {
     let base = format!("/{}", parts.join("/"));
     if rest.is_empty() {
         base
