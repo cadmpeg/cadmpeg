@@ -656,10 +656,8 @@ function or a text sum, a vector, a comparison of two different quantities, or a
 more than 65536 bytes. An `atan` of a quotient of two lengths can bind the
 `.AttachmentOffset.Rotation.Angle` of a sketch, and the stored angle is the arctangent in radians.
 
-A formula whose result is a Python `int` is the neutral expression of an integer target. Another
-number bound to an integer target stays the source's text. An `App::PropertyBool` target takes a
-dimensionless result as true where it is not 0: a `LeftHanded` bound to a cell stores `false` for
-the cell value `0` and `true` for `1`.
+An `App::PropertyBool` target of a design object takes a number as the Boolean rule below states: a
+`LeftHanded` bound to a cell stores `false` for the cell value `0` and `true` for `1`.
 
 CADIR decision: the decoder evaluates each neutral expression that an `ExpressionEngine` binds, with
 the stored values of the parameters that it reads and the formulas of the cells that it reads. The

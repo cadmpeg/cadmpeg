@@ -130,18 +130,6 @@ that identify the side of the travel.
 
 **Note.** Such an expression keeps the source's text and each reference that has a parameter.
 
-## EX-04. Number assigned to an integer property
-
-**Question.** Which integer does an integer property take from a formula whose result is not a whole number?
-
-**Known.** A formula whose result is a Python `int` gives the integer itself.
-
-**Need.** Saved documents that bind an `App::PropertyInteger` and an `App::PropertyIntegerConstraint` to 2.4, 2.5, 2.6, and -2.5.
-
-**Conflict.** None.
-
-**Note.** Another number bound to an integer property stays the source's text.
-
 ## EX-05. Configuration tables
 
 **Question.** Which cells does a configuration table bind for each row, and which stored values does each row give?

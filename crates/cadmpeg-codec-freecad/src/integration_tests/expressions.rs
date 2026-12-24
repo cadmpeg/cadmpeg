@@ -107,7 +107,7 @@ fn a_coil_sketch_and_the_hand_of_its_helix_follow_the_cells() {
         assert_eq!(flag.value, Some(ParameterValue::Boolean(left)), "{name}");
         assert_eq!(
             neutral(ir, flag),
-            ("$0 != 0".to_owned(), vec!["left_handed".to_owned()]),
+            ("round($0) != 0".to_owned(), vec!["left_handed".to_owned()]),
             "{name}"
         );
 
