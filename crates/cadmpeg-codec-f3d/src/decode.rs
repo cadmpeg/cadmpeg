@@ -1045,9 +1045,14 @@ fn states_operands(emboss: &cadmpeg_ir::design::ops::dressup::Emboss) -> bool {
     use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
 
     fn named<O: MemberOrder>(picks: &Picks<O>) -> bool {
-        matches!(picks, Picks::Named(members) if members.as_slice().iter().all(|pick| {
-            pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
-        }))
+        let Picks::Named(members) = picks else {
+            return false;
+        };
+        let members = members.as_slice();
+        !members.is_empty()
+            && members.iter().all(|pick| {
+                pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
+            })
     }
     named(&emboss.profile.picks)
         && emboss.face.as_ref().is_some_and(|face| named(&face.picks))
@@ -1255,10 +1260,26 @@ fn report_design_projection_gaps(
         }
         Ok(())
     };
+    let is_emboss = |scope: &crate::records::feature::scope::DesignParameterScope| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Emboss
+    };
+    // A timeline position makes the scope a feature, which
+    // `report_unstated_embosses` counts after the design projection.
+    let positioned = native
+        .design_parameter_scopes
+        .iter()
+        .any(is_emboss)
+        .then(|| {
+            crate::design::features::scope_ids(
+                &native.design_parameter_scopes,
+                &native.design_feature_timelines,
+            )
+        })
+        .unwrap_or_default();
     let mut uninterpreted_scopes = 0;
     let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
     for scope in &native.design_parameter_scopes {
-        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Emboss
+        if !(is_emboss(scope) && positioned.contains(&scope.id))
             && !is_stated_paste(&stated_pastes, scope)
             && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()

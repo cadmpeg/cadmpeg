@@ -544,6 +544,43 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
     );
 }
 
+/// The count over the features cannot see a scope that no timeline positions.
+#[test]
+fn an_emboss_scope_without_a_timeline_position_is_uninterpreted() {
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::test_support::reverse_normal::{timeline, STREAM};
+    let mut native = F3dNative::default();
+    native.design_parameter_scopes = [100, 200]
+        .map(|record_index| {
+            DesignParameterScope::empty(
+                &format!("{STREAM}:design-parameter-scope#{record_index}"),
+                DesignFeatureKind::Emboss,
+                record_index,
+            )
+        })
+        .to_vec();
+    for (timelines, unpositioned) in [
+        (vec![timeline(&[100, 200])], None),
+        (vec![timeline(&[100])], Some("1 native feature scope(s)")),
+        (vec![timeline(&[300])], Some("2 native feature scope(s)")),
+    ] {
+        native.design_feature_timelines = timelines;
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
+        report_gaps(&mut report, &native);
+        let counted = report
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(counted.len(), usize::from(unpositioned.is_some()));
+        assert!(counted
+            .iter()
+            .zip(unpositioned)
+            .all(|(message, start)| message.starts_with(start)));
+    }
+}
+
 #[test]
 fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
     let sketch = cadmpeg_core::json!({"kind": "sketch", "value": "f3d:model:sketch#1"});
@@ -555,6 +592,7 @@ fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
         "value": [{"target": unnamed, "resolved": resolved}]
     });
     let unread = cadmpeg_core::json!({"kind": "unread"});
+    let empty = cadmpeg_core::json!({"kind": "named", "value": []});
     let sunk = cadmpeg_core::json!({"kind": "engrave", "value": {"depth": {
         "kind": "negated", "value": "f3d:model:parameter#1"
     }}});
@@ -569,7 +607,9 @@ fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
             &sunk,
             false,
         ),
+        ("empty profile", empty.clone(), face.clone(), &sunk, false),
         ("unread face", named(&sketch), unread, &sunk, false),
+        ("empty face", named(&sketch), empty, &sunk, false),
         (
             "unresolved face",
             named(&sketch),
