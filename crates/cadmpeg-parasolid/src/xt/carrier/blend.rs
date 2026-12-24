@@ -30,7 +30,8 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector3};
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -983,8 +984,8 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
             return Ok(None);
         };
         let alpha = signed_angle(first, second, tangent);
-        let radial = rodrigues_rotate(first, tangent, parameters.v * alpha);
-        let section_tangent = tangent.cross(radial);
+        let radial = Turn::new(tangent, parameters.v * alpha).vector(first);
+        let section_tangent = tangent.as_raw().cross(radial);
         let dv = Vector3::new(
             radius * alpha * section_tangent.x,
             radius * alpha * section_tangent.y,
@@ -1122,7 +1123,7 @@ pub(super) fn blend_surface_point_inner_with_index_and_budget(
 
 /// Ball centre, unit spine tangent, unit contact directions at the `s = 0`
 /// and `s = 1` rails, and radius.
-type BlendSurfaceFrame = (Point3, Vector3, Vector3, Vector3, f64);
+type BlendSurfaceFrame = (Point3, UnitVector3, Vector3, Vector3, f64);
 
 /// A section-ordered frame and the serialized ordinal of the support whose
 /// contact is the `s = 0` rail.
@@ -1173,6 +1174,12 @@ impl BitEq for SurfaceFit {
     fn bit_eq(&self, other: &Self) -> bool {
         let bits = |value: &Self| value.0.map(|point| [point.u, point.v].map(f64::to_bits));
         bits(self) == bits(other)
+    }
+}
+
+impl BitEq for UnitVector3 {
+    fn bit_eq(&self, other: &Self) -> bool {
+        self.as_raw().bit_eq(other.as_raw())
     }
 }
 
@@ -2026,7 +2033,7 @@ fn blend_surface_point_from_frame(
     v: f64,
 ) -> Point3 {
     let alpha = signed_angle(first, second, tangent);
-    let radial = rodrigues_rotate(first, tangent, v * alpha);
+    let radial = Turn::new(tangent, v * alpha).vector(first);
     Point3::new(
         center.x + radius * radial.x,
         center.y + radius * radial.y,
@@ -2455,6 +2462,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         };
         let Some(tangent) =
             model_curve_tangent_with_index_and_budget(index, spine, u, geometry_budget)?
+                .and_then(UnitVector3::new)
         else {
             return Ok(None);
         };
@@ -2482,7 +2490,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         let [Some(first), Some(second)] = directions else {
             return Ok(None);
         };
-        let start = section_start_support(first, second, tangent);
+        let start = section_start_support(first, second, *tangent.as_raw());
         let (first, second) = if start == 0 {
             (first, second)
         } else {
@@ -5311,19 +5319,20 @@ fn blend_surface_contact_direction_with_budget(
     let candidate = if within_section {
         ball_point(frame, radial)
     } else {
-        let along = radial.dot(frame.1);
+        let tangent = *frame.1.as_raw();
+        let along = radial.dot(tangent);
         let across = Vector3::new(
-            radial.x - along * frame.1.x,
-            radial.y - along * frame.1.y,
-            radial.z - along * frame.1.z,
+            radial.x - along * tangent.x,
+            radial.y - along * tangent.y,
+            radial.z - along * tangent.z,
         )
         .norm();
         let boundary_point = |v: f64| {
             let boundary = blend_surface_point_from_frame(frame, v);
             FiniteVector3::new(Vector3::new(
-                along * frame.1.x + across * (boundary.x - frame.0.x) / frame.4,
-                along * frame.1.y + across * (boundary.y - frame.0.y) / frame.4,
-                along * frame.1.z + across * (boundary.z - frame.0.z) / frame.4,
+                along * tangent.x + across * (boundary.x - frame.0.x) / frame.4,
+                along * tangent.y + across * (boundary.y - frame.0.y) / frame.4,
+                along * tangent.z + across * (boundary.z - frame.0.z) / frame.4,
             ))
             .and_then(FiniteVector3::unit_nonzero)
             .map(|direction| ball_point(frame, direction))
@@ -5851,18 +5860,11 @@ pub(crate) fn closest_nurbs_curve_parameter_with_budget(
     parameters.into_iter().next()
 }
 
-fn signed_angle(first: Vector3, second: Vector3, axis: Vector3) -> f64 {
-    first.cross(second).dot(axis).atan2(first.dot(second))
-}
-
-fn rodrigues_rotate(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cross = axis.cross(vector);
-    let dot = axis.dot(vector);
-    Vector3::new(
-        vector.x * angle.cos() + cross.x * angle.sin() + axis.x * dot * (1.0 - angle.cos()),
-        vector.y * angle.cos() + cross.y * angle.sin() + axis.y * dot * (1.0 - angle.cos()),
-        vector.z * angle.cos() + cross.z * angle.sin() + axis.z * dot * (1.0 - angle.cos()),
-    )
+fn signed_angle(first: Vector3, second: Vector3, axis: UnitVector3) -> f64 {
+    first
+        .cross(second)
+        .dot(*axis.as_raw())
+        .atan2(first.dot(second))
 }
 
 /// Return the base carrier and accumulated distance of an offset lineage.

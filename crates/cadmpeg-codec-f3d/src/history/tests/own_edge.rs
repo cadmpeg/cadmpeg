@@ -30,7 +30,7 @@ fn sheet(named: &[i64]) -> AsmHistoricalTopology {
         token: token.into(),
         token_integer: 0,
         discriminator: 0,
-        design_references: vec![50],
+        design_references: vec![50].into(),
         ordinal: 0,
     };
     for ((face, free), token) in FACES.into_iter().zip(FREE).zip(["first", "second"]) {
@@ -110,14 +110,14 @@ fn sheet_with_second_names(reference: i64) -> AsmHistoricalTopology {
     let second = topology
         .persistent_subentity_tags
         .iter()
-        .filter(|tag| tag.token != "second")
+        .filter(|tag| tag.token.as_ref() != "second")
         .cloned()
         .map(|mut tag| {
             tag.entity_ref = match tag.entity_kind {
                 AsmHistoricalEntityKind::Face => FACES[1],
                 _ => FREE[1],
             };
-            tag.design_references = vec![reference];
+            tag.design_references = vec![reference].into();
             tag
         })
         .collect::<Vec<_>>();
@@ -239,7 +239,7 @@ fn an_edge_that_only_a_negative_design_reference_marks_is_assumed() {
     let mut before = sheet(&[FREE[0]]);
     for tag in &mut before.persistent_subentity_tags {
         if tag.entity_kind == AsmHistoricalEntityKind::Edge {
-            tag.design_references = vec![-60];
+            tag.design_references = vec![-60].into();
         }
     }
     let references: [Names<'_>; 3] = [
@@ -258,7 +258,7 @@ fn the_tag_with_the_complete_reference_list_of_the_name_selects_the_edge() {
         let mut before = sheet_with_second_names(50);
         for tag in &mut before.persistent_subentity_tags {
             if tag.entity_ref == FREE[1] {
-                tag.design_references = list.to_vec();
+                tag.design_references = list.into();
             }
         }
         let own = [("edge", name)];
@@ -297,7 +297,7 @@ fn the_edges_that_the_clauses_name_at_the_ends_select_the_edge() {
         let mut before = sheet_with_second_names(50);
         for tag in &mut before.persistent_subentity_tags {
             if tag.entity_ref == FREE[0] {
-                tag.design_references = list.to_vec();
+                tag.design_references = list.into();
             }
         }
         before.edges.extend(NEIGHBORS);
@@ -325,7 +325,7 @@ fn the_edges_that_the_clauses_name_at_the_ends_select_the_edge() {
                     token: token.into(),
                     token_integer: 0,
                     discriminator: 0,
-                    design_references: vec![50],
+                    design_references: vec![50].into(),
                     ordinal: 0,
                 });
         }
@@ -354,7 +354,7 @@ fn an_edge_of_a_face_that_the_recipe_does_not_count_is_not_selected() {
     let mut before = sheet_with_second_names(50);
     for tag in &mut before.persistent_subentity_tags {
         if tag.entity_kind == AsmHistoricalEntityKind::Edge {
-            tag.design_references = vec![50, 70];
+            tag.design_references = vec![50, 70].into();
         }
     }
     before.faces.push(FACE);
@@ -390,7 +390,7 @@ fn an_edge_of_a_face_that_the_recipe_does_not_count_is_not_selected() {
                 token: token.into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![50],
+                design_references: vec![50].into(),
                 ordinal: 0,
             });
     }
@@ -425,7 +425,7 @@ fn a_proof_from_the_plain_faces_precedes_an_assumed_name() {
                 token: "recipe".into(),
                 token_integer: 0,
                 discriminator,
-                design_references: vec![23],
+                design_references: vec![23].into(),
                 ordinal,
             });
     }

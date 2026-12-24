@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
-use super::{faces_by_inverted_boundary, Measurer};
+use super::{faces_by_inverted_boundary, MeasureSession};
 use crate::body::BodyInput;
 use crate::canonical::placement::Placement;
 use crate::context::{Eval, Work};
@@ -16,7 +16,7 @@ use crate::failure::Outcome;
 use crate::report::BodyBox;
 use crate::witness::WitnessInput;
 
-impl<'ir> Measurer<'ir> {
+impl<'ir> MeasureSession<'_, 'ir> {
     /// The boxes of every body, in body arena order, under one pass
     /// allowance. A session refusal of `ctx` ends the call.
     pub(super) fn boxes(&self, ctx: &DecodeContext<'_>) -> Result<Vec<BodyBox>, ResourceLimit> {

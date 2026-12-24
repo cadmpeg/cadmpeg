@@ -16,7 +16,7 @@ use cadmpeg_ir::math::Vector3;
 use crate::sketches::sketch_id;
 use crate::test_support::messages;
 use crate::test_support::pattern_profile::{
-    document, document_with_replaced_member, Pattern, PATTERN,
+    document, document_with_replaced_member, document_with_single_table_source, Pattern, PATTERN,
 };
 use crate::test_support::{Dress, HoleProps, Member2d, ProfileFrame, Slot};
 use crate::SolidEdgeCodec;
@@ -250,17 +250,15 @@ fn loft_sections_that_share_curves_are_separate_sketches() {
 }
 
 #[test]
-fn a_source_profile_can_name_the_curve_in_its_second_member_table() {
+fn a_source_profile_names_its_curve_from_the_second_member_table() {
     let closed = corner();
     let mut apart = corner();
     apart[2] = Member2d::Line([-0.01, 0.01, -0.01, 0.0]);
-    // An identifier of no object, the null entry with a line that closes the
-    // profile and with one that does not, and the assumed empty entry.
-    for (source, stale, linked) in [
-        (&closed, 999, true),
-        (&closed, u32::MAX, true),
-        (&apart, u32::MAX, false),
-        (&closed, 0xFFFF_FFFD, false),
+    for (source, stale) in [
+        (&closed, 999),
+        (&closed, u32::MAX),
+        (&apart, u32::MAX),
+        (&closed, 0xFFFF_FFFD),
     ] {
         let result = decode(document_with_replaced_member(
             EXTRUDE,
@@ -270,11 +268,8 @@ fn a_source_profile_can_name_the_curve_in_its_second_member_table() {
             stale,
         ));
         let expected = NativeOption::Integer(Dimension::Literal(101));
-        assert_eq!(
-            source_option(sketch(&result, PATTERN)),
-            linked.then_some(&expected)
-        );
-        assert_eq!(messages(&result, LINK).len(), usize::from(linked));
+        assert_eq!(source_option(sketch(&result, PATTERN)), Some(&expected));
+        assert_eq!(messages(&result, LINK).len(), 1);
         assert_eq!(curves(&result, PATTERN).len(), 1);
     }
 }
@@ -328,4 +323,19 @@ fn a_pattern_profile_without_the_repeated_count_has_no_inline_members() {
     ));
     assert!(result.ir().design.sketches.is_empty());
     assert!(messages(&result, UNREAD)[0].contains("not a profile"));
+}
+
+#[test]
+fn a_single_table_source_profile_links_to_a_pattern_profile_and_skips_sentinels() {
+    let result = decode(document_with_single_table_source(
+        EXTRUDE,
+        &[(72, 101), (92, PATTERN)],
+        &[&corner()],
+        &[pattern(&[(200, b'g')])],
+        &[200, 0xFFFF_FFFD, 0xFFFF_FFFE, 0xFFFF_FFFF],
+    ));
+    assert_eq!(messages(&result, LINK).len(), 1);
+    assert!(messages(&result, LINK)[0].contains("0x65"));
+    assert_eq!(messages(&result, "sketch.current-member-assumed").len(), 1);
+    assert!(messages(&result, UNREAD).is_empty());
 }

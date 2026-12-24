@@ -25,6 +25,7 @@ use crate::xt::carrier::geometry_work::{
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::surface_payloads::{
@@ -43,7 +44,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::{BodyKind, Face, LoopBoundary, PcurveUse, Sense};
+use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
 
 /// The transmit description of a partition body.
 const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
@@ -70,7 +71,7 @@ struct Indices {
     surfaces: BTreeMap<SurfaceId, u32>,
     curves: BTreeMap<CurveId, u32>,
     face_attributes: BTreeMap<FaceId, u32>,
-    face_colour_values: BTreeMap<FaceId, u32>,
+    face_colour_values: BTreeMap<FaceId, (u32, Color)>,
     colour_identifier: Option<u32>,
     colour_definition: Option<u32>,
     next: u32,
@@ -643,7 +644,9 @@ fn node_with_count(
 /// The first-use byte that declares the base field list of a node type.
 const BASE_FIELD_LIST: u8 = 0xff;
 
-/// Write the neutral-binary transmit stream of the model's B-Rep shapes.
+/// Write the neutral-binary transmit stream of the model's B-Rep shapes. A
+/// FACE states the colour that is stated on the face, by its own field or by a
+/// binding.
 pub fn write_transmit_stream(
     ir: &CadIr,
     profile: &EmitterProfile<'_>,
@@ -1024,10 +1027,11 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     }
     allocate_pcurves(sources)?;
     allocate_edge_trims(sources)?;
+    let display = DisplayIndex::of(sources.ir);
     for face in &sources.ir.geometry.faces {
-        if face.color.is_none() {
+        let Some(color) = display.stated(&face.id).and_then(|look| look.color) else {
             continue;
-        }
+        };
         let attribute = sources.take()?;
         sources
             .indices
@@ -1037,7 +1041,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         sources
             .indices
             .face_colour_values
-            .insert(face.id.clone(), values);
+            .insert(face.id.clone(), (values, color));
     }
     if sources.indices.colour_identifier.is_none() && !sources.indices.face_attributes.is_empty() {
         let identifier = sources.take()?;
@@ -3498,13 +3502,10 @@ fn write_colour_attributes(out: &mut Sink, sources: &mut Sources<'_>) -> Result<
         Ok(())
     })?;
     for face in &sources.ir.geometry.faces {
-        let (Some(attribute), Some(values)) = (
+        let (Some(attribute), Some((values, color))) = (
             sources.indices.face_attributes.get(&face.id).copied(),
             sources.indices.face_colour_values.get(&face.id).copied(),
         ) else {
-            continue;
-        };
-        let Some(color) = face.color else {
             continue;
         };
         let owner = need(&sources.indices.faces, &face.id, "face")?;
