@@ -32,7 +32,9 @@ const EPS_TANGENT_HALF_WIDTH: f64 = 4.472_135_954_999_579e-5;
 /// one where `reference` runs along the normal.
 fn reference_in_plane(normal: UnitVector3, reference: [f64; 3]) -> [f64; 3] {
     let projected = normal.perpendicular_part(Vector3::from(reference));
-    let direction = unit_direction(projected.into()).unwrap_or_else(|| normal.derived_reference());
+    let direction = unit_direction(projected.into())
+        .and_then(|direction| normal.perpendicular_direction(*direction.as_raw()))
+        .unwrap_or_else(|| normal.derived_reference());
     (*direction.as_raw()).into()
 }
 

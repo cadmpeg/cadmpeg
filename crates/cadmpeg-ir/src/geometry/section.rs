@@ -136,13 +136,12 @@ pub fn plane_cylinder(
         });
     }
     let center = origin.translated(axis, height / cosine);
-    let projected = plane.1.perpendicular_part(axis);
-    if projected.norm() <= limits.perpendicular {
+    if plane.1.perpendicular_part(axis).norm() <= limits.perpendicular {
         return Some(CylinderSection::Circle { center });
     }
     Some(CylinderSection::Ellipse {
         center,
-        major_direction: UnitVector3::normalized(projected)?,
+        major_direction: plane.1.perpendicular_direction(axis)?,
         major_radius: radius / cosine.abs(),
     })
 }
@@ -167,15 +166,14 @@ pub fn plane_cone(
     let (radius, ratio) = (cone.radius().get(), cone.ratio().get());
     let slope = cone.half_angle().get().portable_tan();
     let height = plane.0.vector_from(origin).dot(normal);
-    let projected = plane.1.perpendicular_part(axis);
-    if projected.norm() <= perpendicular {
+    if plane.1.perpendicular_part(axis).norm() <= perpendicular {
         let along = height / normal.dot(axis);
         let section = slope.mul_add(along, radius).abs();
         if section <= EPS_APEX_RADIUS {
             return None;
         }
         let center = origin.translated(axis, along);
-        let reference = UnitVector3::normalized(plane.1.perpendicular_part(x_axis))?;
+        let reference = plane.1.perpendicular_direction(x_axis)?;
         return if (ratio - 1.0).abs() <= EPS_CIRCULAR_RATIO {
             CircleCurve::try_new(center, normal, *reference.as_raw(), section)
                 .ok()
@@ -193,7 +191,7 @@ pub fn plane_cone(
     // `foot + unit·(u·plane_u + v·plane_v)` lies on the cone where
     // `x² + (y/ratio)² − (radius + slope·z)²` is zero. The unit of length makes
     // the coefficients independent of the size of the model.
-    let plane_u = *UnitVector3::normalized(projected)?.as_raw();
+    let plane_u = *plane.1.perpendicular_direction(axis)?.as_raw();
     let plane_v = normal.cross(plane_u);
     let foot = origin.translated(normal, height);
     let coordinates = |vector: Vector3| {
@@ -464,6 +462,7 @@ mod tests {
             unit(1.0, 0.0, 0.0),
             unit(-1.0, -2.0, 0.0),
             unit(0.2, 0.1, 1.0),
+            unit(1.0, 2.0 + 1.0e-7, -1.0),
         ] {
             let Some(CylinderSection::Ellipse {
                 center,
@@ -473,6 +472,7 @@ mod tests {
             else {
                 panic!("the plane is oblique");
             };
+            assert!(OrthonormalFrame3::from_units(normal, major_direction).is_some());
             let major = major_direction.as_raw().scale(major_radius);
             let minor = normal
                 .as_raw()
@@ -505,7 +505,16 @@ mod tests {
             let surface = SolvedSurfaceGeometry::Cone(cone);
             let point = origin.translated(*axis.as_raw(), 2.5);
             let mut kinds = [0; 4];
-            for tilt in [0.0, 0.4, 0.6, 1.0, 1.4, std::f64::consts::FRAC_PI_2] {
+            for tilt in [
+                0.0,
+                1.0e-8,
+                1.0e-7,
+                0.4,
+                0.6,
+                1.0,
+                1.4,
+                std::f64::consts::FRAC_PI_2,
+            ] {
                 for turn in [0.0, 0.9, 2.5] {
                     // A plane at the half angle from the axis cuts a parabola.
                     let tilt = if tilt == 0.6 {
