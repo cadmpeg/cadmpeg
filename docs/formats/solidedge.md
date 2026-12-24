@@ -805,8 +805,8 @@ The decoder states one sketch for each profile in all other cases:
   loop of the other profile, and one is not.
 - The profiles have different planes or opposite normals.
 - Loops cross or touch, or a chain stays open after all profiles are joined.
-- A profile holds a spline or a curve that does not read, or the profile is a
-  standalone sketch (§5.1).
+- A profile holds a curve that does not read, or the profile is a standalone
+  sketch (§5.1).
 
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after

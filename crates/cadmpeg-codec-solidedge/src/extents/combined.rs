@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 use super::{model_point, sketch_frame};
 
@@ -194,6 +194,14 @@ fn in_frame(curve: &PlanarCurve, from: &FrameValue, to: &FrameValue) -> Option<P
         let axis = Vector3::from(from.x_axis);
         Angle::new(angle.get() + axis.dot(y).atan2(axis.dot(x)))
     };
+    let directed = |direction: &UnitVector2| {
+        if same {
+            return Some(*direction);
+        }
+        let [u, v] = direction.get();
+        let model = Vector3::from(from.x_axis).scale(u) + Vector3::from(from.y_axis).scale(v);
+        UnitVector2::new([model.dot(x), model.dot(y)])
+    };
     Some(match curve {
         PlanarCurve::Point(point) => PlanarCurve::Point(moved(point)?),
         PlanarCurve::Line { start, end } => PlanarCurve::Line {
@@ -215,6 +223,24 @@ fn in_frame(curve: &PlanarCurve, from: &FrameValue, to: &FrameValue) -> Option<P
             start: turned(start)?,
             end: turned(end)?,
         },
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii,
+            range,
+        } => PlanarCurve::Ellipse {
+            center: moved(center)?,
+            major: directed(major)?,
+            radii: *radii,
+            range: *range,
+        },
+        PlanarCurve::Nurbs(spline) => {
+            let mut spline = spline.clone();
+            spline
+                .try_map_control_points_in_place(|pole| moved(&pole).ok_or(()))
+                .ok()?;
+            PlanarCurve::Nurbs(spline)
+        }
         _ => return None,
     })
 }

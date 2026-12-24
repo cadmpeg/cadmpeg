@@ -33,7 +33,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -991,14 +991,8 @@ fn revolve(
 
 /// The model-space point of profile coordinates (`u`, `v`), in millimetres.
 pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
-    let origin = frame.origin.get();
-    let x = Vector3::from(frame.x_axis);
-    let y = Vector3::from(frame.y_axis);
-    Vector3::new(
-        origin.x + u * x.x + v * y.x,
-        origin.y + u * x.y + v * y.y,
-        origin.z + u * x.z + v * y.z,
-    )
+    let point = frame.model_point(Point2 { u, v });
+    Vector3::new(point.x, point.y, point.z)
 }
 
 /// The sketch with sample points of its curves.

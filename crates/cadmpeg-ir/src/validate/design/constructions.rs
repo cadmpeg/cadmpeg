@@ -19,9 +19,7 @@ use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
-use crate::design::ops::sketch::{
-    EntityDefinition, EntityForm, PlanarCurve, SketchSpace, SpatialCurve,
-};
+use crate::design::ops::sketch::{PlanarCurve, SpatialCurve};
 use crate::design::selection::{
     DatumPart, OrderedSelection, PickContext, PickTarget, Picked, Picks, PrincipalEntity,
 };
@@ -33,6 +31,7 @@ use super::frames::values_frame;
 use super::index::DesignIndex;
 use super::names::derived_kinds;
 use super::records::MemberKey;
+use super::sketch_shape::EntityShape;
 use super::{Held, Holder};
 
 /// Checks every construction of the design.
@@ -661,11 +660,11 @@ fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_is_curve(&entity.definition, planar_point)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_curve()),
         PickTarget::SpatialSketchEntity(entity) => index
             .spatial_sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_is_curve(&entity.definition, spatial_point)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_curve()),
         PickTarget::Native { .. } => true,
         PickTarget::Datum {
             feature,
@@ -676,37 +675,6 @@ fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         ),
         _ => false,
     }
-}
-
-/// Whether a sketch entity may be a curve. A `Frame` is a point entity, and
-/// a `Text` or `BlockInstance` is no curve; a `Native` form, or another form
-/// with no solved curve, states no kind.
-fn entity_is_curve<S: SketchSpace>(
-    definition: &EntityDefinition<S>,
-    is_point: fn(&S::Curve) -> bool,
-) -> bool {
-    match definition {
-        EntityDefinition::Free(curve) => !is_point(curve),
-        EntityDefinition::Defined { form, solved } => match form.as_ref() {
-            EntityForm::Frame | EntityForm::Text(_) | EntityForm::BlockInstance(_) => false,
-            EntityForm::Native(_) => true,
-            EntityForm::Interpolated(_)
-            | EntityForm::Conic { .. }
-            | EntityForm::Derived(_)
-            | EntityForm::Instanced { .. } => solved.as_ref().is_none_or(|curve| !is_point(curve)),
-        },
-    }
-}
-
-fn planar_point(curve: &PlanarCurve) -> bool {
-    matches!(
-        curve,
-        PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_))
-    )
-}
-
-fn spatial_point(curve: &SpatialCurve) -> bool {
-    matches!(curve, SpatialCurve::Point(_))
 }
 
 /// Whether a pick is known to pick a plane.

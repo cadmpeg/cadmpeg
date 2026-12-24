@@ -187,20 +187,22 @@ fn a_profile_apart_from_nested_profiles_is_a_region_of_its_own() {
     assert_eq!(holes, vec![0, 1]);
 }
 
+/// A frame at (10, 5) mm whose x axis is the model y axis.
+const TURNED: ProfileFrame = ProfileFrame {
+    origin: [0.01, 0.005, 0.0],
+    normal: [0.0, 0.0, 1.0],
+    x_axis: [0.0, 1.0, 0.0],
+};
+
 #[test]
 fn chains_that_close_only_together_bound_one_region() {
-    // The second frame lies at (10, 5) mm and its x axis is the model y axis.
-    // The model arc from -90 to 90 degrees runs from -180 to 0 degrees there.
-    let turned = ProfileFrame {
-        origin: [0.01, 0.005, 0.0],
-        normal: [0.0, 0.0, 1.0],
-        x_axis: [0.0, 1.0, 0.0],
-    };
+    // The model arc from -90 to 90 degrees runs from -180 to 0 degrees in the
+    // turned frame.
     let result = decode(
         EXTRUDE,
         &[
             (XY, three_sides()),
-            (turned, vec![Member2d::Arc([0.0, 0.0, 0.005, -PI, 0.0])]),
+            (TURNED, vec![Member2d::Arc([0.0, 0.0, 0.005, -PI, 0.0])]),
         ],
     );
     let taken = taken_faces(&result, 2);
@@ -223,6 +225,68 @@ fn chains_that_close_only_together_bound_one_region() {
     assert!((center.v - 5.0).abs() <= EPS_VALUE);
     assert!((start + FRAC_PI_2).abs() <= EPS_VALUE);
     assert!((end - FRAC_PI_2).abs() <= EPS_VALUE);
+}
+
+/// The curves of the one sketch that three sides of a square and `closing`,
+/// which closes them in the turned frame, make.
+fn closed_by(closing: Member2d) -> Vec<PlanarCurve> {
+    let result = decode(EXTRUDE, &[(XY, three_sides()), (TURNED, vec![closing])]);
+    let taken = taken_faces(&result, 2);
+    assert_eq!(taken.len(), 1);
+    assert_eq!(taken[0].outer.len(), 4);
+    result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(curve) => Some(curve.clone()),
+            EntityDefinition::Defined { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_elliptical_arc_closes_a_chain_of_another_frame() {
+    let arc = Member2d::EllipticalArc([0.0, 0.0, 0.005, 0.0, 0.5, -PI, 0.0], 1);
+    let ends = closed_by(arc)
+        .iter()
+        .find_map(|curve| match curve {
+            PlanarCurve::Ellipse { major, .. } => {
+                let [u, v] = major.get();
+                assert!(u.abs() <= EPS_VALUE && (v - 1.0).abs() <= EPS_VALUE);
+                curve.ends()
+            }
+            _ => None,
+        })
+        .unwrap();
+    for (end, v) in ends.into_iter().zip([0.0, 10.0]) {
+        assert!((end.get().u - 10.0).abs() <= EPS_VALUE);
+        assert!((end.get().v - v).abs() <= EPS_VALUE);
+    }
+}
+
+#[test]
+fn a_spline_closes_a_chain_of_another_frame() {
+    const POLES: &[[f64; 2]] = &[
+        [-0.005, 0.0],
+        [-0.005, -0.003],
+        [0.005, -0.003],
+        [0.005, 0.0],
+    ];
+    let poles = closed_by(Member2d::Spline(POLES, &[(4, 0.0), (4, 1.0)]))
+        .iter()
+        .find_map(|curve| match curve {
+            PlanarCurve::Nurbs(spline) => Some(spline.control_points()),
+            _ => None,
+        })
+        .unwrap();
+    let expected = [[10.0, 0.0], [13.0, 0.0], [13.0, 10.0], [10.0, 10.0]];
+    assert_eq!(poles.len(), expected.len());
+    for (pole, [u, v]) in poles.iter().zip(expected) {
+        assert!((pole.get().u - u).abs() <= EPS_VALUE);
+        assert!((pole.get().v - v).abs() <= EPS_VALUE);
+    }
 }
 
 #[test]
