@@ -694,6 +694,7 @@ pub(crate) mod manifest_fixture;
 pub(crate) mod appearance_fixture;
 pub(crate) mod body_display_fixture;
 pub(crate) mod occurrence_appearance_fixture;
+pub(crate) mod occurrence_pin;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;

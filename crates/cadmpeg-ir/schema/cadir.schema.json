@@ -64918,6 +64918,10 @@
           "description": "The thickness. `Outside` is along the face normal and `Inside`\nagainst it; `Offsets` holds both offsets.",
           "$ref": "#/$defs/Thickness"
         },
+        "join": {
+          "description": "The corner law between the offset faces of adjacent faces.",
+          "$ref": "#/$defs/OffsetJoin"
+        },
         "boolean": {
           "description": "How the thickened body combines with existing bodies.",
           "$ref": "#/$defs/Boolean"
