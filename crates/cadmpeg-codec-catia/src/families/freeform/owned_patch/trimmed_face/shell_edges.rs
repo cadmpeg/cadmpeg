@@ -12,9 +12,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use super::super::{
     edge_alignment, Patch, RuledWindowExtension, SheetBoundaryRecovery, Use, GAP_MM,
 };
-use super::{
-    contains_hole, cycle, delta, det, Carrier, DecodedFace, Ring, Trim, TRIM_STEPS, UV_AREA,
-};
+use super::{cycle, delta, det, Carrier, DecodedFace, Outline, Ring, Trim, TRIM_STEPS, UV_AREA};
 
 // resource-cap: MAX_RULED_EXTENSION_MM = N
 const MAX_RULED_EXTENSION_MM: f64 = 0.005;
@@ -197,9 +195,11 @@ fn recover_on_chart(
     let mut sides = ring(&face.outer, edges, &project, forward)?;
     let mut inner_starts = Vec::new();
     let outer_end = sides.len();
+    let mut outline = None;
     for hole in &face.inner {
         let hole = ring(hole, edges, &project, !forward)?;
-        if !contains_hole(&sides[..outer_end], &hole)?
+        let outline = outline.get_or_insert_with(|| Outline::new(&sides[..outer_end]));
+        if !outline.contains(&hole)?
             || hole.iter().any(|side| {
                 sides[outer_end..].iter().any(|other| {
                     side.vertices
@@ -298,7 +298,7 @@ pub(super) fn select_line(
     match (contains(&trim.pcurve), contains(&alternate)) {
         (true, false) => trim.alternate_line = None,
         (false, true) => {
-            trim.pcurve = alternate;
+            trim.pcurve = alternate.into();
             trim.alternate_line = None;
         }
         _ => (),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{decode, RIB_TYPE_GUID, WEB_TYPE_GUID};
-use crate::records::feature::rib::DesignRibOperation;
+use crate::records::feature::rib::{DesignRibCurve, DesignRibOperation};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::{Located, ReferenceRun};
 use std::collections::HashMap;
@@ -13,6 +13,7 @@ const NULL_LINK: &str = "00000000-0000-0000-0000-000000000000";
 struct Prefix {
     property_block: bool,
     extended: Option<u8>,
+    curves: Vec<(u64, u8)>,
     groups: Vec<u32>,
     controls: [u8; 5],
     depth: Option<u32>,
@@ -27,6 +28,7 @@ impl Prefix {
         Self {
             property_block: true,
             extended: None,
+            curves: vec![(349, 1)],
             groups: vec![370],
             controls: [0, 0, 0, 1, 0],
             depth: None,
@@ -56,9 +58,11 @@ impl Prefix {
             bytes.push(0);
         }
         bytes.extend(self.extended);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend(349_u64.to_le_bytes());
-        bytes.push(1);
+        bytes.extend(u32::try_from(self.curves.len()).unwrap().to_le_bytes());
+        for (curve, flag) in &self.curves {
+            bytes.extend(curve.to_le_bytes());
+            bytes.push(*flag);
+        }
         bytes.extend(u32::try_from(self.groups.len()).unwrap().to_le_bytes());
         for group in &self.groups {
             marked(&mut bytes, *group);
@@ -153,11 +157,17 @@ fn rib(prefix: &Prefix) -> Option<DesignRibOperation> {
 fn a_rib_to_the_next_material_reads_its_controls_and_owners() {
     let rib = rib(&Prefix::rib()).unwrap();
     assert_eq!(
-        rib.first_curve,
-        Located {
-            value: 349,
-            offset: 29
-        }
+        rib.curves,
+        [DesignRibCurve {
+            curve: Located {
+                value: 349,
+                offset: 29
+            },
+            flag: Located {
+                value: true,
+                offset: 37
+            },
+        }]
     );
     assert_eq!(
         rib.profile_groups,
@@ -252,7 +262,7 @@ fn a_web_reads_its_extend_byte_and_one_group_per_chain() {
             offset: 25
         })
     );
-    assert_eq!(web.first_curve.offset, 30);
+    assert_eq!(web.curves[0].curve.offset, 30);
     assert_eq!(
         web.profile_groups,
         [
@@ -305,15 +315,23 @@ fn a_web_reads_its_extend_byte_and_one_group_per_chain() {
 fn a_prefix_outside_the_layout_is_refused() {
     let refused = [
         Prefix {
-            controls: [1, 0, 0, 1, 0],
+            controls: [2, 0, 0, 1, 0],
             ..Prefix::rib()
         },
         Prefix {
-            controls: [0, 0, 1, 1, 0],
+            controls: [0, 0, 2, 1, 0],
             ..Prefix::rib()
         },
         Prefix {
-            controls: [0, 0, 0, 1, 1],
+            controls: [0, 0, 0, 1, 2],
+            ..Prefix::rib()
+        },
+        Prefix {
+            curves: Vec::new(),
+            ..Prefix::rib()
+        },
+        Prefix {
+            curves: vec![(349, 2)],
             ..Prefix::rib()
         },
         Prefix {
@@ -451,8 +469,8 @@ fn both_head_forms_read_the_same_controls_and_owners() {
             .expect("the form without a block");
         assert_eq!(values(&with_block), values(&without_block), "{kind:?}");
         assert_eq!(
-            with_block.first_curve.offset,
-            without_block.first_curve.offset + 4,
+            with_block.curves[0].curve.offset,
+            without_block.curves[0].curve.offset + 4,
             "{kind:?}"
         );
     }
@@ -544,5 +562,58 @@ fn every_fixed_head_byte_of_the_form_without_a_block_is_checked() {
                 "{kind:?} byte {at}"
             );
         }
+    }
+}
+
+#[test]
+fn a_wall_reads_every_curve_entry() {
+    let one = Prefix::rib();
+    let prefix = Prefix {
+        curves: vec![(360, 1), (366, 0), (349, 1)],
+        ..Prefix::rib()
+    };
+    let (one, rib) = (rib(&one).unwrap(), rib(&prefix).unwrap());
+    let entries = rib
+        .curves
+        .iter()
+        .map(|entry| (entry.curve.value, entry.curve.offset, entry.flag.value))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        entries,
+        [(360, 29, true), (366, 38, false), (349, 47, true)]
+    );
+    assert_eq!(rib.profile_groups[0].value, one.profile_groups[0].value);
+    assert_eq!(rib.thickness_owner.value, one.thickness_owner.value);
+    assert_eq!(rib.body_group.offset, one.body_group.offset + 18);
+}
+
+#[test]
+fn a_curve_count_past_the_scope_is_refused() {
+    let prefix = Prefix::rib();
+    let mut bytes = prefix.bytes();
+    bytes[25..29].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(
+        decoded_bytes(DesignFeatureKind::Rib, &bytes, prefix.table(), 5),
+        None
+    );
+}
+
+#[test]
+fn the_wall_control_bytes_without_an_established_effect_are_kept() {
+    for (at, controls) in [[1, 0, 0, 1, 0], [0, 0, 1, 1, 0], [0, 0, 0, 1, 1]]
+        .into_iter()
+        .enumerate()
+    {
+        let rib = rib(&Prefix {
+            controls,
+            ..Prefix::rib()
+        })
+        .unwrap();
+        for (index, control) in rib.wall_controls.iter().enumerate() {
+            assert_eq!(control.value, index == at);
+            assert_eq!(control.offset, 53 + 2 * u64::try_from(index).unwrap());
+        }
+        assert!(!rib.flipped.value);
+        assert!(rib.symmetric.value);
     }
 }

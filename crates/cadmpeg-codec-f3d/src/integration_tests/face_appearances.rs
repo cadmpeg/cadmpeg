@@ -155,6 +155,10 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         library: PHYSICAL_MATERIAL_LIBRARY_ID,
         ..PLAIN
     };
+    let edited_with_color = FaceEntry {
+        color: SHOWN,
+        ..PLAIN_EDITED
+    };
     let other_form = FaceEntry { form: 2, ..PLAIN };
     let other_end = FaceEntry {
         end: [0.0, 2.0],
@@ -163,7 +167,8 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
     for (entry, expected) in [
         (PLAIN, Reading::Shown),
         (PLAIN_COLORED, Reading::Shown),
-        (PLAIN_EDITED, Reading::Assumed),
+        (PLAIN_EDITED, Reading::Shown),
+        (edited_with_color, Reading::Assumed),
         (user_library, Reading::Unread),
         (material_library, Reading::Unread),
         (other_form, Reading::Unread),
