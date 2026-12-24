@@ -2545,13 +2545,7 @@ impl<'a> Read<'a> {
     ) -> Option<Selection<O>> {
         let sketch = operand
             .or(group.sketch_profile.as_ref())
-            .filter(|profile| {
-                group
-                    .members()
-                    .iter()
-                    .map(|member| member.value)
-                    .eq([profile.record_index])
-            })
+            .filter(|profile| group.holds_only(profile.record_index))
             .and_then(|profile| self.sketch_profile(scope, profile));
         match sketch {
             Some(selection) => Some(selection),

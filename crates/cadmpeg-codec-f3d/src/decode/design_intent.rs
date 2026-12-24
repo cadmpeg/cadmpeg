@@ -1806,23 +1806,27 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     let member_records = crate::design::decode::operands::native_profiles::MemberRecords {
         groups: &design.design_construction_operand_groups,
-        headers: &design.design_record_headers,
         faces: &design.design_face_operands,
+        edges: &design.design_edge_operands,
         bodies: &design.design_body_recipe_operands,
         curves: &design.design_profile_curve_selections,
+        entities: &design.design_entity_selection_operands,
         placements: &design.design_sketch_placements,
     };
-    losses.extend(
-        crate::design::decode::operands::native_profiles::unstated_profile_losses(
-            scan,
-            &extrusions,
-            &member_records,
-        )?,
+    crate::design::decode::operands::native_profiles::charge_native_profiles(
+        &extrusions,
+        &member_records,
+        &mut losses,
     );
     losses.extend(
         crate::design::decode::operands::native_profiles::unstated_sweep_profile_losses(
             &design.design_parameter_scopes,
             &member_records,
+            &crate::design::decode::operands::native_profiles::SketchOperands {
+                scan,
+                headers: &design.design_record_headers,
+                entities: &prereqs.design_entity_headers,
+            },
         )?,
     );
     for scope in &mut design.design_parameter_scopes {
