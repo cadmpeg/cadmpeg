@@ -60,6 +60,29 @@ fn the_flag_of_an_object_is_stated_without_its_layer() {
     );
 }
 
+/// The layers of two objects with one UUID cannot be told apart, so the flag
+/// of each body keeps what its own layer hides.
+#[test]
+fn an_object_that_shares_its_uuid_stays_hidden_with_its_layer() {
+    let record =
+        |at| object_record_with_payload(ArchiveVersion::V5, 1, POINT_CLASS, &point_payload(at));
+    let mut scan = scan_with_objects(&[record([1.0, 0.0, 0.0]), record([2.0, 0.0, 0.0])]);
+    set_identity(&mut scan, 0, [0x31; 16], "on", None, true);
+    set_identity(&mut scan, 1, [0x31; 16], "off", None, true);
+    let ObjectRecord::Framed(object) = &mut scan.objects[1] else {
+        panic!("test object is framed");
+    };
+    object.identity.effective_visible = false;
+    with_expand(&scan, |expand| {
+        let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+            .expect("transaction admitted");
+        context.decode_geometry().expect("two points");
+        let bodies = &context.session.document().geometry.bodies;
+        let shown = bodies.iter().map(|body| body.visible).collect::<Vec<_>>();
+        assert_eq!(shown, [Some(true), Some(false)]);
+    });
+}
+
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     NurbsCurve::from_lanes(
         1,

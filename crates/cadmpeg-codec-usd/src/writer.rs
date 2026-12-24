@@ -1091,15 +1091,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     if let Some(definition) = root_definition {
                         for mesh in self.definition_meshes(&definition.id) {
                             let name = names.unique(&mesh_name(mesh));
-                            let mut placement = self.root_placement();
-                            placement.hidden = matches!(
-                                mesh.of,
-                                Meshed::Definition {
-                                    visible: Some(false),
-                                    ..
-                                }
-                            );
-                            self.mesh(mesh, &name, None, &placement, None, None);
+                            self.root_mesh(mesh, &name);
                         }
                     }
                 }
@@ -1114,7 +1106,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 for tessellation in &self.ir.model.tessellations {
                     if self.is_free_mesh(tessellation) {
                         let name = names.unique(&mesh_name(tessellation));
-                        self.mesh(tessellation, &name, None, &root, None, None);
+                        self.root_mesh(tessellation, &name);
                     }
                 }
                 self.free_geometry(&mut names);
@@ -1824,6 +1816,15 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             Meshed::Display { .. } | Meshed::Presentation { .. } => false,
             Meshed::Unresolved => true,
         }
+    }
+
+    /// Writes `mesh` as the root prim `name`.
+    fn root_mesh(&mut self, mesh: &'ir Tessellation, name: &str) {
+        let placement = Placement {
+            hidden: !self.display.is_shown(&mesh.id),
+            ..self.root_placement()
+        };
+        self.mesh(mesh, name, None, &placement, None, None);
     }
 
     /// Writes each of `meshes`, mesh bodies of one definition, as a `Mesh` prim

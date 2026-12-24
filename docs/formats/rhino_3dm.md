@@ -2958,7 +2958,9 @@ The decoder states the two apart. The `visible` flag of a body, a mesh, or the
 binding of a free carrier is the object's flag, and is false where an instance
 reference that the object is decoded through is hidden by its own flag or its
 layer. The layer's flag is the `visible` flag of the presentation layer that
-lists the item.
+lists the item. Objects that share a UUID and differ in their display are on no
+presentation layer, and the `visible` flag of an object with a shared UUID is
+also false where its own layer is hidden.
 Each color, material, linetype, plot color, and plot weight uses the object
 value only when its selector selects the object; otherwise it uses the layer or
 document value.

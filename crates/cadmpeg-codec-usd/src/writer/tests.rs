@@ -598,6 +598,63 @@ fn a_binding_that_hides_its_body_hides_the_prim() {
     );
 }
 
+/// A mesh that the layer itself holds, of the root definition or of none, is
+/// hidden by its layer as a mesh in the prim of a definition is.
+#[test]
+fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+    use cadmpeg_ir::tessellation::Meshed;
+    let root: ProductDefinitionId = "test:model:product-definition#root".try_into().unwrap();
+    let read = decode_two_meshes();
+    let [first, second] = read.ir().model.tessellations.as_slice() else {
+        panic!("two meshes");
+    };
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.state_root_definition(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        root.clone(),
+        cadmpeg_ir::products::ExternalDocument::default(),
+    )
+    .unwrap();
+    ir.model.tessellations = vec![
+        first.clone().with_of(Meshed::Definition {
+            definition: root,
+            name: None,
+            color: None,
+            visible: None,
+        }),
+        second.clone().with_of(Meshed::Unresolved),
+    ];
+    let hidden_prims = |ir: &cadmpeg_ir::CadIr| {
+        encode(ir)
+            .0
+            .matches("token visibility = \"invisible\"")
+            .count()
+    };
+    assert_eq!(hidden_prims(&ir), 0);
+    ir.model.presentation_layers = vec![PresentationLayer {
+        id: "test:model:layer#off".try_into().unwrap(),
+        name: "off".to_owned(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: ir
+            .model
+            .tessellations
+            .iter()
+            .map(|mesh| {
+                PresentationItem::Tessellation {
+                    tessellation: mesh.id.clone(),
+                }
+                .into()
+            })
+            .collect(),
+        native_ref: None,
+    }];
+    assert_eq!(hidden_prims(&ir), 2);
+}
+
 /// An appearance of one placed instance is no appearance of the body.
 #[test]
 fn a_binding_on_one_instance_is_a_loss_and_not_the_material_of_the_body() {

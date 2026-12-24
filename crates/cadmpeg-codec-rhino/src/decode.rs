@@ -1524,12 +1524,21 @@ impl<'a> DecodeContext<'a> {
         );
     }
 
+    /// The display of `identity` at the current instance path. No layer can
+    /// list an object that shares its UUID with another one of a different
+    /// display, so the flag of an object with a shared UUID holds its layer's.
     fn object_display(&self, identity: &crate::objects::SourceIdentity) -> ObjectDisplay {
-        object_display(
+        let mut display = object_display(
             identity,
             self.instance_display.and_then(|display| display.color),
             self.instance_display.map(|display| display.visible),
-        )
+        );
+        if self.resolve_object(identity.object_id) == ObjectReference::Ambiguous
+            && !identity.effective_visible
+        {
+            display.visible = Some(false);
+        }
+        display
     }
 
     fn expand_reference(&mut self, source_order: usize) -> Result<bool, cadmpeg_core::CodecError> {

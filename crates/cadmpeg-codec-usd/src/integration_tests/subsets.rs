@@ -298,25 +298,24 @@ fn preview_on_the_mesh_takes_priority_over_an_all_purpose_subset() {
 /// binding above the instance applies to that instance only.
 #[test]
 fn a_preview_inside_the_prototype_takes_priority_in_every_instance() {
-    let (mesh, looks) = QUAD
-        .strip_prefix("#usda 1.0\n")
-        .and_then(|text| text.split_once("def Scope"))
-        .expect("a mesh and its materials");
-    let instance = |mesh: &str, above: &str| {
+    let scene = QUAD.strip_prefix("#usda 1.0\n").expect("a layer header");
+    let looks = &scene[scene.find("def Scope").expect("its materials")..];
+    // A path outside the referenced prim names nothing (usd.md §8.2).
+    let prototype = scene.replace("</Looks/", "</Proto/Looks/");
+    let instance = |prototype: &str, above: &str| {
         decode(&format!(
-            "#usda 1.0\nclass \"Proto\"\n{{\n{mesh}}}\ndef Xform \"Asm\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{{\n    {above}\n    def \"I\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n}}\ndef Scope{looks}"
+            "#usda 1.0\nclass \"Proto\"\n{{\n{prototype}}}\ndef Xform \"Asm\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{{\n    {above}\n    def \"I\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n}}\n{looks}"
         ))
     };
-    let inside = mesh.replace(
-        "rel material:binding = </Looks/Grey>",
-        "rel material:binding:preview = </Looks/Grey>",
+    let red = [("Front".to_owned(), "Red".to_owned())];
+    assert_eq!(group_bindings(&instance(&prototype, "")), red);
+    let inside = prototype.replace(
+        "rel material:binding = </Proto/Looks/Grey>",
+        "rel material:binding:preview = </Proto/Looks/Grey>",
     );
     assert!(group_bindings(&instance(&inside, "")).is_empty());
-    let above = instance(mesh, "rel material:binding:preview = </Looks/Grey>");
-    assert_eq!(
-        group_bindings(&above),
-        [("Front".to_owned(), "Red".to_owned())]
-    );
+    let above = instance(&prototype, "rel material:binding:preview = </Looks/Grey>");
+    assert_eq!(group_bindings(&above), red);
 }
 
 /// A subset of a `BrepArray` whose material the reader does not read is named

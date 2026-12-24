@@ -209,8 +209,10 @@ impl<'a> DisplayIndex<'a> {
 /// colour of a body is the one it shows, the colour of a face is the one
 /// stated on the face, and a body that any gate hides has the flag `false`
 /// ([`DisplayIndex`]). A face that takes its colour from its body keeps no
-/// colour. A writer whose target holds one colour and one flag for a record
-/// writes this document. `None` where the fields state this already.
+/// colour. A writer that derives new records from these, with other ids, takes
+/// this document, because a derived record keeps the fields and no binding.
+/// The document is a copy, so any other writer asks the index. `None` where
+/// the fields state this already.
 #[must_use]
 pub fn with_own_display(ir: &CadIr) -> Option<CadIr> {
     let model = &ir.model;

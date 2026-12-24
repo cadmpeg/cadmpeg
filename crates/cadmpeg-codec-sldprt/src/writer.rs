@@ -39,7 +39,7 @@ use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDisposi
 use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::display::with_own_display;
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -1512,15 +1512,12 @@ fn linear_tolerance_unstated(
 }
 
 /// The partitions the writer generates from the document's bodies, each
-/// BODY storing `linear_resolution` (metres). A FACE stores the colour that is
-/// stated on the face, by its own field or by a binding.
+/// BODY storing `linear_resolution` (metres).
 fn generated_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
     (length_scale, linear_resolution): (f64, f64),
 ) -> Result<Generated, CodecError> {
-    let displayed = with_own_display(ir);
-    let ir = displayed.as_ref().unwrap_or(ir);
     if ir.geometry.faces.is_empty() {
         return faceless_partitions(ir, configurations, (length_scale, linear_resolution));
     }
@@ -1586,6 +1583,7 @@ pub(crate) fn configuration_partitions(
         .map(|body| &body.id)
         .collect::<HashSet<_>>();
     let extents = ExtentIndex::new(&ir.geometry).map_err(CodecError::malformed)?;
+    let display = DisplayIndex::of(ir);
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1614,7 +1612,7 @@ pub(crate) fn configuration_partitions(
             }
             None if !bodies.is_empty() => {
                 let section = partition(
-                    &partition_document(ir, &extents, &bodies)?,
+                    &partition_document(ir, &extents, &display, &bodies)?,
                     index,
                     length_scale,
                     linear_resolution,
@@ -1776,16 +1774,20 @@ fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr
 }
 
 /// A document of what [`partition`] reads of the `selected` bodies: their
-/// geometry, the document tolerances, and the tessellations that a MESH record
-/// can state.
+/// geometry with the colour stated on each face, the document tolerances, and
+/// the tessellations that a MESH record can state.
 fn partition_document(
     ir: &CadIr,
     extents: &ExtentIndex<'_>,
+    display: &DisplayIndex<'_>,
     selected: &[cadmpeg_ir::ids::BodyId],
 ) -> Result<CadIr, CodecError> {
     let mut document = CadIr::empty();
     document.tolerances = ir.tolerances;
     document.geometry = geometry_subset(&ir.geometry, extents, selected)?;
+    for face in &mut document.geometry.faces {
+        face.color = display.stated(&face.id).and_then(|look| look.color);
+    }
     let polygonal = document
         .geometry
         .surfaces

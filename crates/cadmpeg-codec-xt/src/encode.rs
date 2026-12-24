@@ -15,7 +15,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
 };
-use cadmpeg_ir::display::with_own_display;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, PcurveId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -186,8 +185,7 @@ fn has_brep_topology(ir: &CadIr) -> bool {
 /// Returns [`CodecError::NotImplemented`] when the model holds bodies and no
 /// B-Rep topology, or a carrier family has no transmit writer.
 pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
-    let displayed = with_own_display(input.ir);
-    let source = displayed.as_ref().unwrap_or(input.ir);
+    let source = input.ir;
     let MeshBodies {
         ir: meshed,
         unstated: unstated_mesh_details,
