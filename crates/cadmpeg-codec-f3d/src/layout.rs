@@ -9503,6 +9503,8 @@ pub(crate) mod root_instance_empty_path_separated_frame {
 pub(crate) mod assembly_root_operand_path {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 277;
+    /// Offset of `count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const COUNT: usize = 21;
     /// Offset of `root_key` (`bytes[76]`). Spec §Assembly operands.
     pub(crate) const ROOT_KEY: usize = 25;
     /// Offset of `empty_reference` (`u32`, little-endian). Spec §Assembly operands.

@@ -16,7 +16,11 @@ use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_w
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
 use crate::ids::native_stream;
-use crate::layout::assembly_root_operand_path as root_path;
+use crate::layout::{
+    assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
+    assembly_root_operand_path as root_path, assembly_wide_operand_path_locator as wide_locator,
+    recipe_selection_v2_prefix as selection_v2, recipe_selection_v3_prefix as selection_v3,
+};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
@@ -274,7 +278,12 @@ impl<'a> Reader<'a> {
     fn place(&self, scope: u32, index: u32) -> Option<LimitPlace> {
         let (start, end, version) =
             self.frame(index, LOCATOR_TYPE, |version| matches!(version, 3 | 5))?;
-        let mut at = start + if version == 3 { 21 } else { 56 };
+        let mut at = start
+            + if version == 3 {
+                locator::NONZERO_RECORD_REFERENCE
+            } else {
+                wide_locator::NONZERO_RECORD_REFERENCE
+            };
         take_record_reference(self.bytes, &mut at)?;
         let identity = *self.bytes.get(at)?;
         at += 1;
@@ -306,9 +315,10 @@ impl<'a> Reader<'a> {
     /// The one path record that the wrapper `index` names.
     fn wrapped_path(&self, index: u32) -> Option<u32> {
         let (start, end, _) = self.frame(index, PATH_WRAPPER_TYPE_GUID, |version| version == 1)?;
-        let mut at = start + 26;
+        let mut at = start + path_wrapper::PATH_REFERENCE;
         let (path, _) = take_record_reference(self.bytes, &mut at)?;
-        (View::u32_le_at(self.bytes, start + 22) == Some(1) && at == end).then_some(path)
+        let one = View::u32_le_at(self.bytes, start + path_wrapper::CONSTANT_ONE_WORD);
+        (one == Some(1) && at == end).then_some(path)
     }
 
     /// The body context of the component at the end of the path `index`, and
@@ -318,7 +328,7 @@ impl<'a> Reader<'a> {
             version == 4
         })?;
         let bytes = self.bytes.get(..end)?;
-        let count = View::u32_le_at(bytes, start + 21)?;
+        let count = View::u32_le_at(bytes, start + root_path::COUNT)?;
         if count == 0 {
             if end.checked_sub(start) != Some(root_path::LEN) {
                 return None;
@@ -329,7 +339,7 @@ impl<'a> Reader<'a> {
         if count > OCCURRENCE_KEY_LIMIT {
             return None;
         }
-        let mut at = start + 25;
+        let mut at = start + root_path::ROOT_KEY;
         let mut keys = Vec::new();
         for _ in 0..count {
             let (key, next) = occurrence_key_text(bytes, at).ok()??;
@@ -346,7 +356,12 @@ impl<'a> Reader<'a> {
         let (start, end, version) =
             self.frame(index, SELECTION_TYPE, |version| matches!(version, 2 | 3))?;
         let bytes = self.bytes.get(..end)?;
-        let mut at = start + if version == 2 { 22 } else { 23 };
+        let mut at = start
+            + if version == 2 {
+                selection_v2::NESTED_REFERENCE
+            } else {
+                selection_v3::NESTED_REFERENCE
+            };
         take_record_reference(bytes, &mut at)?;
         if View::u32_le_at(bytes, at)? != 1 {
             return None;
