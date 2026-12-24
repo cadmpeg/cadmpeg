@@ -354,7 +354,7 @@ fn a_fit_on_a_large_surface_costs_the_work_of_the_spans_near_the_point() {
     let axis = || {
         let inner = (0..=197_u16).map(f64::from);
         let knots = [0.0; 3].into_iter().chain(inner).chain([197.0; 3]);
-        NurbsSurfaceAxis::new(3, knots.collect(), false)
+        NurbsSurfaceAxis::new(3, knots.collect::<Vec<_>>(), false)
     };
     let poles = (0..POLES)
         .map(|u| {
