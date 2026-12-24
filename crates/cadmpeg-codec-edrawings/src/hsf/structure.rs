@@ -580,7 +580,7 @@ impl Structure {
             default_linked_state: None,
             active_config_seg,
             model_views,
-            path_id_stack: Vec::new(),
+            path_stack: Vec::new(),
             node_id_stack: Vec::new(),
             body_index: BTreeMap::new(),
             roles: vec![Role::Other; tree.segments.len()],
@@ -897,7 +897,7 @@ struct Extractor<'a, 't, 'c> {
     default_linked_state: Option<String>,
     active_config_seg: Option<SegmentId>,
     model_views: BTreeSet<SegmentId>,
-    path_id_stack: Vec<u32>,
+    path_stack: Vec<&'t str>,
     node_id_stack: Vec<usize>,
     body_index: BTreeMap<u32, usize>,
     roles: Vec<Role>,
@@ -916,16 +916,15 @@ impl Extractor<'_, '_, '_> {
             ups += 1;
             rest = after;
         }
-        if ups <= self.path_id_stack.len() {
-            let keep = self.path_id_stack.len() - ups;
-            let base = if keep == 0 {
-                0
-            } else {
-                self.path_id_stack.get(keep - 1).copied().unwrap_or(0)
-            };
+        if ups <= self.path_stack.len() {
+            let keep = self.path_stack.len() - ups;
+            let mut base = 0_u32;
+            for &part in self.path_stack.iter().take(keep) {
+                base = self.structure.paths.intern_child(self.ctx, base, part)?;
+            }
             return self.structure.paths.intern_path_from(self.ctx, base, rest);
         }
-        if ups == self.path_id_stack.len() + 1 {
+        if ups == self.path_stack.len() + 1 {
             return self
                 .structure
                 .paths
@@ -1132,13 +1131,7 @@ impl Extractor<'_, '_, '_> {
         }
         let pushed_path = !is_root;
         if pushed_path {
-            let parent_path_id = self.path_id_stack.last().copied().unwrap_or(0);
-            let next_path_id = self.structure.paths.intern_child(
-                self.ctx,
-                parent_path_id,
-                segment.name.as_str(),
-            )?;
-            self.path_id_stack.push(next_path_id);
+            self.path_stack.push(segment.name.as_str());
         }
         let saved_node_stack = if role == Role::Includes {
             Some(std::mem::take(&mut self.node_id_stack))
@@ -1267,7 +1260,7 @@ impl Extractor<'_, '_, '_> {
             self.node_id_stack = previous;
         }
         if pushed_path {
-            self.path_id_stack.pop();
+            self.path_stack.pop();
         }
         Ok(())
     }

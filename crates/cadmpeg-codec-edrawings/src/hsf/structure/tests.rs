@@ -684,3 +684,29 @@ fn duplicate_configs_and_display_states_emit_distinct_ids() {
     assert_eq!(ir.design.arrangements.len(), 2);
     assert_ne!(ir.design.arrangements[0].id, ir.design.arrangements[1].id);
 }
+
+#[test]
+fn structure_charges_nested_component_paths_to_retained_bytes() {
+    let long_path = format!("path={}", "a/".repeat(200));
+    let mut s = Stream::new();
+    s.open("displaystates").open("disp0");
+    for i in 0..40 {
+        s.open(&format!("comp{i}"))
+            .user_option(&long_path)
+            .open("nested")
+            .user_option(&long_path)
+            .close()
+            .close();
+    }
+    s.close().close().raw(b"z");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_retained_bytes = 24 * 1024;
+    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let err = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap_err();
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)),
+        "expected ResourceLimit, got {err}"
+    );
+}
