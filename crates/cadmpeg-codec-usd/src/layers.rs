@@ -297,9 +297,7 @@ pub(crate) fn load<'a>(
                 Ok(source) => source,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    layers
-                        .unavailable
-                        .insert(asset, format!("{}: {error}", named.id));
+                    layers.unavailable.insert(asset, error.to_string());
                     continue;
                 }
             };
@@ -307,9 +305,7 @@ pub(crate) fn load<'a>(
                 Ok(layer) => layer,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    layers
-                        .unavailable
-                        .insert(asset, format!("{}: {error}", named.id));
+                    layers.unavailable.insert(asset, error.to_string());
                     continue;
                 }
             };

@@ -407,9 +407,9 @@ fn a_boolean_tree_has_features_and_no_body() {
 
 /// Decode the Boolean results `booleans` over the block `#35`, listed through
 /// `CSG_SOLID` `#33` of `#30`, and require one `record.unreadable` give-up
-/// per cycle member that names `cycle`, no combine, no body, and the block's
-/// feature alone.
-fn assert_cycle_refused(booleans: &str, cycle: &str) {
+/// for each result of `cycle` that names them all, no combine, no body, and
+/// the block's feature alone.
+fn assert_cycle_refused(booleans: &str, cycle: &[&str]) {
     let decoded = decode_inline(&exchange(
         "#33",
         &format!(
@@ -429,35 +429,39 @@ fn assert_cycle_refused(booleans: &str, cycle: &str) {
                 && loss.message.contains("operand cycle")
         })
         .collect();
+    let members = cycle.join(", ");
     assert_eq!(
         cycles.len(),
-        cycle.matches("->").count(),
-        "{cycle}: one give-up per cycle member"
+        cycle.len(),
+        "{members}: one give-up per cycle member"
     );
     assert!(
-        cycles.iter().all(|loss| loss.message.contains(cycle)),
-        "{cycle}: each give-up names the cycle"
+        cycles.iter().all(|loss| loss.message.contains(&members)),
+        "{members}: each give-up names the cycle"
     );
-    assert!(decoded.ir().geometry.bodies.is_empty(), "{cycle}: no body");
+    assert!(
+        decoded.ir().geometry.bodies.is_empty(),
+        "{members}: no body"
+    );
     let features = &decoded.ir().design.features;
     assert!(
         !features
             .iter()
             .any(|feature| matches!(feature.definition.operation, FeatureOperation::Combine(_))),
-        "{cycle}: no combine"
+        "{members}: no combine"
     );
     let ids: Vec<_> = features.iter().map(|feature| feature.id.as_str()).collect();
     assert_eq!(
         ids,
         ["step:design:feature#35"],
-        "{cycle}: the block's feature alone"
+        "{members}: the block's feature alone"
     );
 }
 
 /// A Boolean result that is its own operand has no feature.
 #[test]
 fn a_boolean_result_that_is_its_own_operand_is_refused() {
-    assert_cycle_refused("#30=BOOLEAN_RESULT('b',.UNION.,#30,#35);\n", "#30 -> #30");
+    assert_cycle_refused("#30=BOOLEAN_RESULT('b',.UNION.,#30,#35);\n", &["#30"]);
 }
 
 /// Two Boolean results that are each other's operands have no feature.
@@ -466,7 +470,19 @@ fn two_boolean_results_that_are_each_others_operands_are_refused() {
     assert_cycle_refused(
         "#30=BOOLEAN_RESULT('a',.UNION.,#31,#35);\n\
          #31=BOOLEAN_RESULT('b',.DIFFERENCE.,#30,#35);\n",
-        "#30 -> #31 -> #30",
+        &["#30", "#31"],
+    );
+}
+
+/// Each result that reaches itself through its operands is on the cycle, in
+/// whatever order the operands are read.
+#[test]
+fn a_boolean_result_that_closes_a_second_cycle_is_a_member_of_both() {
+    assert_cycle_refused(
+        "#30=BOOLEAN_RESULT('a',.UNION.,#31,#32);\n\
+         #31=BOOLEAN_RESULT('b',.UNION.,#30,#35);\n\
+         #32=BOOLEAN_RESULT('c',.UNION.,#31,#35);\n",
+        &["#30", "#31", "#32"],
     );
 }
 

@@ -2,9 +2,7 @@
 //! The faces that `SurfaceTrim` operations divide, and the numbers of their
 //! pieces.
 
-use crate::history_records::states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state_pair,
-};
+use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{
     AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };
@@ -33,25 +31,10 @@ pub(crate) fn bind(
             let Some(scope) = owners.next().filter(|_| owners.next().is_none()) else {
                 continue;
             };
-            let states = scope
-                .history_state_id()
-                .zip(effective_scope_previous_history_state_id(scope, histories))
-                .and_then(|(state, previous)| {
-                    if scope_histories.contains_key(&scope.id) {
-                        bound_history_state_pair(
-                            &scope.id,
-                            state,
-                            previous,
-                            scope_histories,
-                            histories,
-                        )
-                    } else {
-                        unique_history_state_pair(histories, state, previous)
-                    }
-                })
-                .and_then(|(history, state, previous)| {
-                    Some((history.topology(previous)?, history.topology(state)?))
-                });
+            let held = histories_of_scope(&scope.id, scope_histories, histories);
+            let states = scope_state_pair(scope, held).and_then(|(history, state, previous)| {
+                Some((history.topology(previous)?, history.topology(state)?))
+            });
             let Some((before, after)) = states else {
                 continue;
             };

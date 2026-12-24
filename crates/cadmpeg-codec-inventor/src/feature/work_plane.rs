@@ -4,7 +4,6 @@
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::node::{Node, NodeKind};
 use super::operation::PlaneFrame;
@@ -43,8 +42,8 @@ pub(crate) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {
     let frame = frame(record)?;
     Some(PlaneValue {
         origin: frame.origin,
-        normal: UnitVector3::normalized_nonzero(frame.normal.into())?,
-        x_axis: UnitVector3::normalized_nonzero(frame.u_axis.into())?,
+        normal: frame.normal,
+        x_axis: frame.u_axis,
     })
 }
 

@@ -10,6 +10,7 @@ use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
@@ -33,7 +34,7 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
-use super::hosts::{follow, Frame, Host, Hosts, On};
+use super::hosts::{Frame, Host, Hosts, On};
 use super::{
     bool_property, dimension_type, number_format, optional_scalar_property,
     optional_vector_property, texts, DimensionType,
