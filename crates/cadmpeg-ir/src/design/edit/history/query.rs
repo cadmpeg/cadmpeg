@@ -7,11 +7,13 @@ use super::{
     currents, Anchor, ContainerOrder, Currents, DependencyEdgeKind, DependencyNode, Dependents,
     EditError, Graph, History, Step,
 };
+use crate::design::container::Container;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::{ContainerId, EvaluationId, FeatureId, ParameterId};
+use crate::design::ops::assembly::creating_features;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::timeline::Timelines;
-use crate::ids::ProductDefinitionId;
+use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
 
 /// One direct read of the node [`DesignDependencies::direct_edges`] names.
@@ -125,6 +127,45 @@ impl CadIr {
             evaluations,
             timelines,
         })
+    }
+
+    /// The occurrences that do not exist in the document's current state: the
+    /// rollback of a container excludes the feature that creates them (§6.7,
+    /// Existence). An unstated rollback excludes no feature. An occurrence
+    /// that no stated feature creates, or that a member of an unordered
+    /// container creates, exists: a cut-and-paste moves an occurrence and
+    /// creates none.
+    #[must_use]
+    pub fn rolled_back_occurrences(&self) -> BTreeSet<&OccurrenceId> {
+        let design = &self.design;
+        let excludes = |container: &Container| {
+            container
+                .built()
+                .is_some_and(|built| built.len() < container.members().len())
+        };
+        if !design.containers.iter().any(excludes) {
+            return BTreeSet::new();
+        }
+        let index = Timelines::new(design);
+        let mut absent = BTreeSet::new();
+        for scope in &design.scopes {
+            let timeline = index.of(scope);
+            absent.extend(
+                timeline
+                    .features
+                    .iter()
+                    .filter(|entry| {
+                        let holder = timeline.containers[entry.container].container;
+                        entry.rolled_back && !matches!(holder, Container::Unordered { .. })
+                    })
+                    .map(|entry| entry.feature),
+            );
+        }
+        creating_features(&design.features)
+            .into_iter()
+            .filter(|(_, (_, creating))| creating.iter().all(|feature| absent.contains(feature)))
+            .map(|(occurrence, _)| occurrence)
+            .collect()
     }
 }
 
