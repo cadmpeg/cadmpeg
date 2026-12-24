@@ -1023,7 +1023,7 @@ mod tests {
         let mut middle = linked_state(2, Some(1));
         let mut start = linked_state(1, None);
         for row in [&mut end, &mut middle, &mut start] {
-            row.1.as_mut().unwrap().bodies = vec![7];
+            row.1.as_mut().unwrap().bodies = vec![7].into();
         }
         let mut history = history("history".into(), 0, None, false, vec![end, middle, start]);
         history.states_mut()[1]
@@ -1040,8 +1040,8 @@ mod tests {
     fn a_creator_interval_keeps_an_intermediate_insertion() {
         let mut end = linked_state(3, Some(2));
         let mut middle = linked_state(2, Some(1));
-        end.1.as_mut().unwrap().bodies = vec![7];
-        middle.1.as_mut().unwrap().bodies = vec![7];
+        end.1.as_mut().unwrap().bodies = vec![7].into();
+        middle.1.as_mut().unwrap().bodies = vec![7].into();
         let history = history(
             "history".into(),
             0,
@@ -1058,8 +1058,8 @@ mod tests {
         for (final_bodies, expected) in [(vec![], None), (vec![7, 8], None), (vec![8], Some(8))] {
             let mut end = linked_state(3, Some(2));
             let mut middle = linked_state(2, Some(1));
-            end.1.as_mut().unwrap().bodies = final_bodies;
-            middle.1.as_mut().unwrap().bodies = vec![7];
+            end.1.as_mut().unwrap().bodies = final_bodies.into();
+            middle.1.as_mut().unwrap().bodies = vec![7].into();
             let history = history(
                 "history".into(),
                 0,

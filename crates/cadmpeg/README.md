@@ -366,7 +366,7 @@ Without `--evaluation` or `--config`, `measure` measures the document as loaded.
 
 ## Inputs and outputs
 
-Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
+Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`/`.edrw`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
 
 - Pass `--input-format` (`--from`) to bypass format detection.
 - Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect extract`) and `query` views require positional arguments.

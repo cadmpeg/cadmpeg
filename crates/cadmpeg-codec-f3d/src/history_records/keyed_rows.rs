@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of one historical topology family by key.
 
-use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec};
+use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec, SharedVecIter};
 
 /// The first row rank and the occupied keys in a block of 64 consecutive slots.
 struct RankBlock {
@@ -13,9 +13,115 @@ struct RankBlock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Several;
 
+/// Zero-copy view over either a contiguous slice or a block-chunked [`SharedVec`].
+pub(crate) enum RowSource<'a, T> {
+    Flat(&'a [T]),
+    Paged(&'a SharedVec<T>),
+    /// Flattened reference view over a multi-page [`SharedVec`] for O(1) indexed
+    /// reads without `prefix.partition_point` overhead.
+    Refs(Vec<&'a T>),
+}
+
+impl<'a, T> From<&'a [T]> for RowSource<'a, T> {
+    #[inline]
+    fn from(rows: &'a [T]) -> Self {
+        Self::Flat(rows)
+    }
+}
+
+impl<'a, T> From<&'a Vec<T>> for RowSource<'a, T> {
+    #[inline]
+    fn from(rows: &'a Vec<T>) -> Self {
+        Self::Flat(rows.as_slice())
+    }
+}
+
+impl<'a, T> From<&'a SharedVec<T>> for RowSource<'a, T> {
+    #[inline]
+    fn from(rows: &'a SharedVec<T>) -> Self {
+        let pages = rows.pages();
+        if pages.is_empty() {
+            Self::Flat(&[])
+        } else if pages.len() == 1 {
+            Self::Flat(pages[0].as_slice())
+        } else {
+            Self::Paged(rows)
+        }
+    }
+}
+
+impl<'a, T> RowSource<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Flat(rows) => rows.len(),
+            Self::Paged(rows) => rows.len(),
+            Self::Refs(refs) => refs.len(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> &'a T {
+        match self {
+            Self::Flat(rows) => &rows[index],
+            Self::Paged(rows) => &rows[index],
+            Self::Refs(refs) => refs[index],
+        }
+    }
+
+    #[inline]
+    fn materialize_refs(&mut self) {
+        if let Self::Paged(rows) = self {
+            let mut refs = Vec::new();
+            drop(refs.try_reserve(rows.len()));
+            for page in rows.pages() {
+                refs.extend(page.iter());
+            }
+            *self = Self::Refs(refs);
+        }
+    }
+
+    #[inline]
+    fn partition_point(&self, mut pred: impl FnMut(&T) -> bool) -> usize {
+        match self {
+            Self::Flat(rows) => rows.partition_point(pred),
+            Self::Paged(rows) => rows.partition_point(pred),
+            Self::Refs(refs) => refs.partition_point(|row| pred(row)),
+        }
+    }
+
+    #[inline]
+    fn iter(&self) -> RowSourceIter<'a, '_, T> {
+        match self {
+            Self::Flat(rows) => RowSourceIter::Flat(rows.iter()),
+            Self::Paged(rows) => RowSourceIter::Paged(rows.iter()),
+            Self::Refs(refs) => RowSourceIter::Refs(refs.iter()),
+        }
+    }
+}
+
+enum RowSourceIter<'a, 'r, T> {
+    Flat(std::slice::Iter<'a, T>),
+    Paged(SharedVecIter<'a, T>),
+    Refs(std::slice::Iter<'r, &'a T>),
+}
+
+impl<'a, T> Iterator for RowSourceIter<'a, '_, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Flat(iter) => iter.next(),
+            Self::Paged(iter) => iter.next(),
+            Self::Refs(iter) => iter.next().copied(),
+        }
+    }
+}
+
 /// The rows of one family by key.
 pub(crate) struct KeyedRows<'a, T> {
-    rows: &'a [T],
+    rows: RowSource<'a, T>,
     /// Row positions in key order, when the rows are not already in key order.
     order: Option<Vec<usize>>,
     blocks: Vec<RankBlock>,
@@ -23,13 +129,16 @@ pub(crate) struct KeyedRows<'a, T> {
 
 impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     pub(crate) fn new(rows: &'a SharedVec<T>) -> Self {
-        let order = (!rows.in_key_order()).then(|| {
-            let mut order = (0..rows.len()).collect::<Vec<_>>();
-            order.sort_by_key(|&row| rows[row].key());
+        let sorted = rows.in_key_order();
+        let mut source: RowSource<'a, T> = rows.into();
+        source.materialize_refs();
+        let order = (!sorted).then(|| {
+            let mut order = (0..source.len()).collect::<Vec<_>>();
+            order.sort_by_key(|&row| source.get(row).key());
             order
         });
         Self {
-            rows,
+            rows: source,
             order,
             blocks: Vec::new(),
         }
@@ -39,19 +148,20 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     /// block per two rows, including gaps between occupied blocks.
     pub(crate) fn indexed(rows: &'a SharedVec<T>) -> Self {
         let mut keyed = Self::new(rows);
-        if rows.len() < 64 || keyed.order.is_some() {
+        if keyed.rows.len() < 64 || keyed.order.is_some() {
             return keyed;
         }
-        let first = rows[0].key();
-        let span = rows[rows.len() - 1].key().abs_diff(first);
+        let first = keyed.rows.get(0).key();
+        let span = keyed.rows.get(keyed.rows.len() - 1).key().abs_diff(first);
         let Ok(count) = usize::try_from(span / 64 + 1) else {
             return keyed;
         };
-        if count > rows.len() / 2 {
+        if count > keyed.rows.len() / 2 {
             return keyed;
         }
         let mut blocks = Vec::new();
-        for (rank, row) in rows.iter().enumerate() {
+        drop(blocks.try_reserve(count));
+        for (rank, row) in keyed.rows.iter().enumerate() {
             let offset = row.key().abs_diff(first);
             let Ok(index) = usize::try_from(offset / 64) else {
                 return keyed;
@@ -77,15 +187,18 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     }
 
     /// The row at `rank` in key order.
+    #[inline]
     pub(crate) fn at(&self, rank: usize) -> &'a T {
-        &self.rows[self.order.as_ref().map_or(rank, |order| order[rank])]
+        self.rows
+            .get(self.order.as_ref().map_or(rank, |order| order[rank]))
     }
 
     /// The key-order rank of the row with `key`; distinct keys have distinct
     /// ranks below `len`.
+    #[inline]
     pub(crate) fn rank(&self, key: i64) -> Option<usize> {
         if !self.blocks.is_empty() {
-            let first = self.rows[0].key();
+            let first = self.rows.get(0).key();
             if key < first {
                 return None;
             }
@@ -99,7 +212,7 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
             return Some(block.first + usize::try_from(preceding).ok()?);
         }
         let after = match &self.order {
-            Some(order) => order.partition_point(|&row| self.rows[row].key() <= key),
+            Some(order) => order.partition_point(|&row| self.rows.get(row).key() <= key),
             None => self.rows.partition_point(|row| row.key() <= key),
         };
         let rank = after.checked_sub(1)?;
@@ -107,17 +220,19 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     }
 
     /// Reuse a related family's rank only when it selects the last matching row.
+    #[inline]
     pub(crate) fn get_at_rank(&self, key: i64, rank: usize) -> Option<&'a T> {
-        if rank < self.len()
-            && self.at(rank).key() == key
-            && (rank + 1 == self.len() || self.at(rank + 1).key() != key)
-        {
-            return Some(self.at(rank));
+        if rank < self.len() {
+            let row = self.at(rank);
+            if row.key() == key && (rank + 1 == self.len() || self.at(rank + 1).key() != key) {
+                return Some(row);
+            }
         }
         self.get(key)
     }
 
     /// The last row with `key`.
+    #[inline]
     pub(crate) fn get(&self, key: i64) -> Option<&'a T> {
         self.rank(key).map(|rank| self.at(rank))
     }
@@ -125,7 +240,7 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     /// The rows with `key`, in the order of the table.
     pub(crate) fn each(&self, key: i64) -> impl Iterator<Item = &'a T> + '_ {
         let start = match &self.order {
-            Some(order) => order.partition_point(|&row| self.rows[row].key() < key),
+            Some(order) => order.partition_point(|&row| self.rows.get(row).key() < key),
             None => self.rows.partition_point(|row| row.key() < key),
         };
         (start..self.len())
@@ -134,11 +249,13 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     }
 
     /// The first row with `key`.
+    #[inline]
     pub(crate) fn first(&self, key: i64) -> Option<&'a T> {
         self.each(key).next()
     }
 
     /// The row with `key`, where at most one row has it.
+    #[inline]
     pub(crate) fn at_most_one(&self, key: i64) -> Result<Option<&'a T>, Several> {
         let Some(rank) = self.rank(key) else {
             return Ok(None);
@@ -153,6 +270,7 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     }
 
     /// The row with `key`, where only one row has it.
+    #[inline]
     pub(crate) fn sole(&self, key: i64) -> Option<&'a T> {
         self.at_most_one(key).ok().flatten()
     }

@@ -152,9 +152,22 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_to_cylinder_face.f3d` extrudes a `6 × 10 mm` rectangle from `z = 20 mm` down to the side face of a radius-`10 mm` cylinder about the line `x = 20`, `z = 0`, as a new body of `609.1256 mm³`. Its cylinder-face end carries two equal generic-tag attributes.
 
+`extrude_to_cylinder_far_side.f3d` extrudes an `8 × 8 mm` square about the origin from `z = 30 mm` down to the side face of a radius-`10 mm` cylinder about the X axis, as a new body, with `isMinimumSolution` off. The profile meets the cylinder twice, and the new body ends at its far side: it spans `z = −10..30 mm` and has `2000.0575 mm³`.
+
 ### Extrude by a distance and to a face
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_distance_then_face.f3d` holds a `40 × 30 × 10 mm` block from `z = 0..10 mm` and a two-sided New Body Extrude of a `10 × 10 mm` rectangle on its top face. Side one travels `3 mm` along `+Z`, and side two ends at the bottom face of the block. The new body spans `z = 0..13 mm` and has `1300 mm³`.
+
+### Extrude of a Sketch text
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. One Sketch on the XY plane holds the texts `AB` and `CD` in Arial, `10 mm` high, left and top aligned in frames of `40 × 14 mm` whose lower left corners are at `(0, 0)` and `(0, 30) mm`. The Extrude picks the text `CD` alone, `3 mm` along `+Z` as New Body, and gives one body for each letter, `87.3640` and `108.4667 mm³`.
+
+| File | Flips of both texts | `C` spans in x | `D` spans in x |
+| --- | --- | --- | --- |
+| `extrude_one_of_two_texts.f3d` | none | `0..8.8404 mm` | `10.4707..18.7381 mm` |
+| `extrude_flipped_text.f3d` | horizontal and vertical | `9.8977..18.7381 mm` | `0..8.2674 mm` |
+| `extrude_horizontally_flipped_text.f3d` | horizontal | `9.8977..18.7381 mm` | `0..8.2674 mm` |
+| `extrude_vertically_flipped_text.f3d` | vertical | `0..8.8404 mm` | `10.4707..18.7381 mm` |
 
 ### Tapered Cuts
 
@@ -263,6 +276,10 @@ Each Extrude is New Body, one-sided, `5 mm` along the sketch normal, with a `1 m
 
 ## Body and surface operations
 
+### Names of Base Feature bodies
+
+Built through the Fusion API in Fusion `2706.1.17`. `base_feature_two_named_bodies.f3d` holds one `Base Feature` with two box bodies, renamed `K` (`40 × 30 × 10 mm`) and `L` (`10 × 10 × 10 mm`, from `x = 60 mm`). The API read back both names.
+
 ### Hole participant bodies
 
 Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of a `Hole` (DR-4207). Boxes `P1` (`z = 0..10 mm`) and `P2` (`z = −10..0 mm`) both span `x = 0..20`, `y = 0..20 mm`; box `P3` spans `x = 40..60`, `y = 0..20`, `z = 0..10 mm`. A simple hole of diameter `4 mm` and depth `15 mm` with a flat bottom goes down from `(10, 10, 10) mm`. In `hole_participants_edited.f3d` the hole was made with `participantBodies` set to `P1` and `P2`. The timeline marker was then rolled to just before the hole, `participantBodies` was set to `P1`, `P2` and `P3`, and the marker was moved to the end. The API reads back these three participants.
@@ -280,6 +297,15 @@ Built through the Fusion API in Fusion `2706.1.17` for a `Hole` placed on an edg
 ### Mirror with Combine
 
 Built through the Fusion API in Fusion `2706.1.17` for the Combine setting of a body `Mirror` (`mirror_body_combine.f3d`). Boxes `P1` (`x = 0..20 mm`) and `P2` (`x = 30..50 mm`) both span `y = 0..20`, `z = 0..10 mm`. `Mirror1` reflects `P1` across its face at `x = 20 mm` with `isCombine` set. `P1` then spans `x = 0..40 mm` with volume `8000 mm³` and 6 faces, and `P2` stays a separate body of `4000 mm³`.
+
+### Body mirror across a plane of the root component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save (`mirror_body_root_plane.f3d`). Component `B` holds a `20 × 10 × 12 mm` box at its origin. `B:1` is turned by 90° about Z and stands at `(70, 10, 0) mm`. The construction plane `MirrorPlane` of the root component lies at `y = 60 mm`. The body `Mirror` in `B` reflects the box across it.
+
+| Body in Fusion | x, y, z in `B` (mm) | x, y, z in the root (mm) |
+| --- | --- | --- |
+| `BBox` | `0..20`, `0..10`, `0..12` | `60..70`, `10..30`, `0..12` |
+| `BBox (1)` | `80..100`, `0..10`, `0..12` | `60..70`, `90..110`, `0..12` |
 
 ### Silhouette splits
 
@@ -526,6 +552,10 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
 
+### Revolve of two sides with a negative angle
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `revolve_two_sides_negative.f3d` revolves a closed rectangle (`x = 5..10 mm`, `z = 0..8 mm`) on the `XZ` origin plane about the `Z` origin axis as a new body, with Two Sides of `90°` and `−30°`. Fusion read back one body of `314.1593 mm³` with the box `(0, 2.5, 0)..(8.660254, 10, 8) mm`: the body lies between `30°` and `90°` from `+x` toward `+y`.
+
 ### Surface revolves
 
 Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origin plane is revolved about the `Z` origin axis as a new surface body (`isSolid = false`) with an angle extent of `90°` and `Symmetric` on.
@@ -613,6 +643,16 @@ Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Length` is `Dist
 | `box_neg.f3d` | root `XY`, `Height -10`, new body | `x 0..30, y 0..20, z −10..0` | `6000` |
 | `join_box.f3d` | top face of a `40 × 30 × 10` block, `10 × 8 × 5`, join | block `z 0..15` | `12400` |
 | `box_edited.f3d` | root `XY`, `30 × 20 × 10`, then `DistanceX 24`, `DistanceY 36`, `DistanceZ 12` | `x −6..30, y 0..24, z 0..12` | `10368` |
+| `box_join_two.f3d` | root `XY`, corners `(15, 5)` and `(35, 25)`, `Height 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | body `x 0..50, y 0..30, z 0..10` | `14000` |
+
+### Pipes
+
+Built through the Fusion API in Fusion `2706.1.17`.
+
+| File | Pipe | Volume (mm³) |
+| --- | --- | ---: |
+| `pipe_cut.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, cut | block `11717.2567` |
+| `pipe_intersect.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, intersect | block `282.7433` |
 
 ### Cylinder primitives
 

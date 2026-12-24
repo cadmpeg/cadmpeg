@@ -742,6 +742,17 @@ struct Sampled<'a> {
     nested: Vec<usize>,
 }
 
+/// The plane parallel to the sketch that holds the far caps of a transition.
+#[derive(Clone, Copy)]
+pub(super) enum CapPlane {
+    /// The plane at this height.
+    At(f64),
+    /// The plane of the inserted faces that lie farthest from the sketch and no
+    /// farther than `reach`. Where every face lies beyond `reach`, the heights
+    /// are not those of the travel, and the plane is that of the farthest.
+    Farthest { reach: Option<f64> },
+}
+
 /// The regions the cap of the step to the first of `state_ids` from the second
 /// proves, when `current` covers other regions or is unknown.
 /// `None` when the cap proves nothing, or proves `current`.
@@ -750,7 +761,7 @@ pub(super) fn cap_profile_selection(
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
-    end: Option<f64>,
+    plane: CapPlane,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     let entities = resolution.entities;
     let tolerance = resolution.linear_tolerance;
@@ -761,7 +772,7 @@ pub(super) fn cap_profile_selection(
     };
     let frame = PlaneFrame::of_sketch(sketch);
     let inserted = &step.transition.topology.faces.inserted;
-    let Some((far, caps)) = far_caps(&frame, &step.after, inserted, end, tolerance) else {
+    let Some((far, caps)) = far_caps(&frame, &step.after, inserted, plane, tolerance) else {
         return Ok(None);
     };
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
@@ -1813,15 +1824,39 @@ fn unique_state_pair_with_envelopes(
     after_history.topology_pair_with_envelopes(before_state, after_state)
 }
 
+enum CoedgeRefs<'a> {
+    One(&'a AsmHistoricalCoedge),
+    Two([&'a AsmHistoricalCoedge; 2]),
+    Many(Vec<&'a AsmHistoricalCoedge>),
+}
+
+impl<'a> CoedgeRefs<'a> {
+    #[inline]
+    fn as_slice(&self) -> &[&'a AsmHistoricalCoedge] {
+        match self {
+            Self::One(row) => std::slice::from_ref(row),
+            Self::Two(pair) => pair.as_slice(),
+            Self::Many(rows) => rows.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, row: &'a AsmHistoricalCoedge) {
+        match self {
+            Self::One(first) => *self = Self::Two([*first, row]),
+            Self::Two([a, b]) => *self = Self::Many(vec![*a, *b, row]),
+            Self::Many(rows) => rows.push(row),
+        }
+    }
+}
+
 struct CoedgesByEdge<'a> {
-    coedges: Vec<&'a AsmHistoricalCoedge>,
-    ranges: FastMap<i64, std::ops::Range<usize>>,
+    by_edge: FastMap<i64, CoedgeRefs<'a>>,
 }
 
 impl<'a> CoedgesByEdge<'a> {
     fn get(&self, edge: i64) -> Option<&[&'a AsmHistoricalCoedge]> {
-        let range = self.ranges.get(&edge)?;
-        self.coedges.get(range.clone())
+        self.by_edge.get(&edge).map(CoedgeRefs::as_slice)
     }
 }
 
@@ -1934,47 +1969,29 @@ impl<'a> HistoricalTopologyIndex<'a> {
     fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
         self.coedges_by_edge.get_or_init(|| {
             use std::hash::BuildHasherDefault;
-            let mut counts: FastMap<i64, usize> = FastMap::with_capacity_and_hasher(
+            let mut by_edge: FastMap<i64, CoedgeRefs<'a>> = FastMap::with_capacity_and_hasher(
                 self.topology.edge_vertices.len(),
                 BuildHasherDefault::default(),
             );
             for row in &self.topology.coedge_topology {
-                *counts.entry(row.edge).or_insert(0) += 1;
+                by_edge
+                    .entry(row.edge)
+                    .and_modify(|refs| refs.push(row))
+                    .or_insert(CoedgeRefs::One(row));
             }
-            let mut ranges: FastMap<i64, std::ops::Range<usize>> =
-                FastMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
-            let mut cursors: FastMap<i64, usize> =
-                FastMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
-            let mut offset = 0_usize;
-            for (edge, count) in counts {
-                ranges.insert(edge, offset..offset + count);
-                cursors.insert(edge, offset);
-                offset += count;
-            }
-            let mut coedges = Vec::with_capacity(offset);
-            if let Some(first) = self.topology.coedge_topology.first() {
-                coedges.resize(offset, first);
-                for row in &self.topology.coedge_topology {
-                    if let Some(slot) = cursors.get_mut(&row.edge) {
-                        coedges[*slot] = row;
-                        *slot += 1;
-                    }
-                }
-            }
-            CoedgesByEdge { coedges, ranges }
+            CoedgesByEdge { by_edge }
         })
     }
 }
 
-/// The inserted planar faces parallel to the frame at the height `end`, or at
-/// the offset farthest from its plane when `end` is `None`, each with every
-/// loop resolved. `None` when an inserted
-/// face has no surface binding or several, or its surface several plane rows.
+/// The inserted planar faces parallel to the frame on `plane`, each with every
+/// loop resolved, and their height. `None` when an inserted face has no surface
+/// binding or several, or its surface several plane rows.
 fn far_caps(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
     inserted: &[i64],
-    end: Option<f64>,
+    plane: CapPlane,
     tolerance: f64,
 ) -> Option<(f64, Vec<Cap>)> {
     let index = HistoricalTopologyIndex::new(topology);
@@ -1989,12 +2006,19 @@ fn far_caps(
         let cap = face_cap_reading(frame, &index, *face, tolerance)?;
         caps.push((height, cap));
     }
-    let far = match end {
-        Some(end) => end,
-        None => caps
-            .iter()
-            .map(|(height, _)| *height)
-            .max_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)))?,
+    let far = match plane {
+        CapPlane::At(height) => height,
+        CapPlane::Farthest { reach } => {
+            let farthest = |reach: f64| {
+                caps.iter()
+                    .map(|(height, _)| *height)
+                    .filter(|height| height.abs() <= reach + tolerance)
+                    .max_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)))
+            };
+            reach
+                .and_then(farthest)
+                .or_else(|| farthest(f64::INFINITY))?
+        }
     };
     let caps: Vec<Cap> = caps
         .into_iter()

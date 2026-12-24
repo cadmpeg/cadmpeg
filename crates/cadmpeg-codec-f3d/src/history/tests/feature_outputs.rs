@@ -359,7 +359,7 @@ fn solid_box_topology(
         AsmHistoricalRelation, AsmHistoricalTopology,
     };
     AsmHistoricalTopology {
-        bodies: vec![body],
+        bodies: vec![body].into(),
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: body,
             member_refs: vec![2],
@@ -450,7 +450,7 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
 
     // 2-face open sheet (edge 8 only has 1 coedge incidence, coedge 7)
     let open_sheet = AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![2],

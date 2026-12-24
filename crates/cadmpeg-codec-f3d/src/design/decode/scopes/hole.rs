@@ -75,10 +75,10 @@ pub(in crate::design::decode) fn exact_hole_construction(
     let face_selection = exact_hole_face_selection(bytes, records, scope, stream_types, None);
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        let Some((type_guid, version)) = stream_types.get(&u64::from(*record_index)) else {
+        let Some((type_guid, version)) = stream_types.get(u64::from(*record_index)) else {
             continue;
         };
-        if *type_guid != POINT_DIRECTION_TYPE_GUID {
+        if type_guid != POINT_DIRECTION_TYPE_GUID {
             continue;
         }
         for (start, paired_at) in records.frames(*record_index) {
@@ -88,7 +88,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 start,
                 PointDirectionBoundary::Indexed(paired_at),
                 *record_index,
-                *version,
+                version,
             )?
             else {
                 continue;
@@ -200,8 +200,8 @@ fn hole_locations(
         .values()
         .filter(|record_index| {
             stream_types
-                .get(&u64::from(**record_index))
-                .is_some_and(|(type_guid, _)| *type_guid == POINT_DATA_TYPE_GUID)
+                .get(u64::from(**record_index))
+                .is_some_and(|(type_guid, _)| type_guid == POINT_DATA_TYPE_GUID)
         })
         .map(|record_index| {
             let (point, parameters_at) =
@@ -256,12 +256,12 @@ fn reconstructed_plane(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     selection: u32,
 ) -> Option<DesignHolePlane> {
-    if stream_types.get(&u64::from(selection)) != Some(&(HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
+    if stream_types.get(u64::from(selection)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
         return None;
     }
     let mut found = None;
     for record_index in selection.checked_add(1)?..=selection.checked_add(MAX_SELECTION_CHAIN)? {
-        match stream_types.get(&u64::from(record_index)) {
+        match stream_types.get(u64::from(record_index)) {
             Some((HOLE_FACE_SELECTION_TYPE_GUID, _)) => break,
             Some((RECONSTRUCTED_PLANE_TYPE_GUID, 0)) => {
                 // The record has one indexed header and no paired header.
@@ -502,7 +502,7 @@ fn exact_hole_face_selection(
 ) -> Option<DesignHoleFaceSelection> {
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        if stream_types.get(&u64::from(*record_index)) != Some(&(HOLE_FACE_SELECTION_TYPE_GUID, 1))
+        if stream_types.get(u64::from(*record_index)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1))
             || record.is_some_and(|record| record != *record_index)
         {
             continue;

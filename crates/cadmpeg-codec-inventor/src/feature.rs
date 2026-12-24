@@ -36,6 +36,7 @@ use sheet_metal::refusal::PlateError;
 pub(crate) mod base;
 mod bend_part;
 pub(crate) mod body_selection;
+pub(crate) mod boundary_patch;
 pub(crate) mod chamfer;
 pub(crate) mod circpat;
 pub(crate) mod coil;
@@ -1403,7 +1404,10 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         }
         FILLET_TYPE => Some(parse_fillet),
         CHAMFER_TYPE => Some(parse_chamfer),
-        FILLET_EDGE_SELECTION_TYPE => Some(parse_fillet_edge_selection),
+        FILLET_EDGE_SELECTION_TYPE
+        | face_draft::CONSTRUCTION_TYPE
+        | face_draft::HOLD_TYPE
+        | face_draft::CONTROL_16_TYPE => Some(parse_wide_enumeration),
         AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
         PLATE_SIDE_TYPE => Some(parse_plate_side),
         BOOLEAN_TYPE => Some(parse_boolean),
@@ -1553,21 +1557,16 @@ fn parse_chamfer(
     })
 }
 
-fn parse_fillet_edge_selection(
+fn parse_wide_enumeration(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(
-        source,
-        version,
-        "fillet edge-selection enumeration",
-        |cursor| {
-            let type_value = cursor.u32("fillet edge-selection type value")?;
-            let value = cursor.u32("fillet edge-selection value")?;
-            Ok(PmDcFeaturePropertyKind::WideEnumeration { type_value, value })
-        },
-    )
+    parse_property(source, version, "wide enumeration", |cursor| {
+        let type_value = cursor.u32("wide enumeration type value")?;
+        let value = cursor.u32("wide enumeration value")?;
+        Ok(PmDcFeaturePropertyKind::WideEnumeration { type_value, value })
+    })
 }
 
 fn parse_boolean(
@@ -2289,6 +2288,8 @@ pub(crate) enum FeatureFamily {
     Combine,
     Split,
     Stitch,
+    BoundaryPatch,
+    FaceDraft,
 }
 
 impl FeatureFamily {
@@ -2318,6 +2319,8 @@ impl FeatureFamily {
             Self::Combine => &[combine::CLASS_ID],
             Self::Split => &[split::CLASS_ID],
             Self::Stitch => &[stitch::CLASS_ID],
+            Self::BoundaryPatch => &[boundary_patch::CLASS_ID],
+            Self::FaceDraft => &[face_draft::CLASS_ID],
         }
     }
 
@@ -2356,6 +2359,8 @@ impl FeatureFamily {
             Self::Combine => 0,
             Self::Split => 9,
             Self::Stitch => stitch::RESULT_SLOT,
+            Self::BoundaryPatch => boundary_patch::RESULT_SLOT,
+            Self::FaceDraft => face_draft::RESULT_SLOT,
         }
     }
 
@@ -2380,6 +2385,8 @@ impl FeatureFamily {
             Self::Combine,
             Self::Split,
             Self::Stitch,
+            Self::BoundaryPatch,
+            Self::FaceDraft,
         ]
         .into_iter()
         .find(|family| family.class_ids().contains(&class_id))
@@ -2906,6 +2913,10 @@ pub(crate) fn project(
                             &mut split_losses,
                         ),
                         FeatureFamily::Stitch => stitch::project(ctx, feature, &index),
+                        FeatureFamily::BoundaryPatch => {
+                            boundary_patch::project(ctx, feature, label, &index)
+                        }
+                        FeatureFamily::FaceDraft => face_draft::project(ctx, feature, &index),
                     }
                     .transpose()?
                     .map(Some)
@@ -3026,15 +3037,12 @@ pub(crate) fn project(
                     }
                 }
                 charge_history_feature(ctx)?;
-                let mut node = node::Node::feature(
+                let node = node::Node::feature(
                     &feature.identity,
                     feature.id(),
                     feature.header.flags,
                     label,
                 )?;
-                if let Some(kind) = face_draft::node_kind(label, feature) {
-                    node.kind = kind;
-                }
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
 
@@ -3110,6 +3118,7 @@ pub(crate) fn project(
             }),
             PmDcPatternFamily::Rectangular => {
                 pattern::project(ctx, pattern, &index, &inventory.pattern_operands, &history)
+                    .map(|result| result.map(Some))
             }
             PmDcPatternFamily::Circular => circpat::project(
                 ctx,
@@ -3117,7 +3126,8 @@ pub(crate) fn project(
                 &index,
                 &history,
                 &inventory.circular_suppressions,
-            ),
+            )
+            .map(|result| result.map(Some)),
         }
         .transpose()?;
         match value {
@@ -3135,7 +3145,7 @@ pub(crate) fn project(
             )?,
             label,
             neutral: value.is_some(),
-            result: value,
+            result: value.flatten(),
         });
     }
     for record in &sketch.sketches {
@@ -3633,7 +3643,7 @@ pub(crate) fn unrecognized_class_losses(
     let mut classes = BTreeMap::<&str, usize>::new();
     for (_, family) in nodes.native() {
         if let Some(class) = family.strip_prefix("InventorClass:") {
-            if family != derived && family != face_draft::KIND {
+            if family != derived {
                 *classes.entry(class).or_default() += 1;
             }
         }
@@ -3691,6 +3701,8 @@ fn native_kind(class_id: Option<ClassId>) -> Cow<'static, str> {
             FeatureFamily::Combine => "Combine".into(),
             FeatureFamily::Split => "Split".into(),
             FeatureFamily::Stitch => "Stitch".into(),
+            FeatureFamily::BoundaryPatch => boundary_patch::KIND.into(),
+            FeatureFamily::FaceDraft => face_draft::KIND.into(),
         };
     }
     NATIVE_CLASSES
@@ -5749,9 +5761,9 @@ pub(crate) mod tests {
 
     use super::{
         json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
-        parse_entity_style_link, parse_feature, parse_fillet_edge_selection, parse_fillet_edge_set,
-        parse_label, parse_part_operation, parse_pattern_feature, parse_placement,
-        parse_profile_selection, parse_rdx_variable, parse_surface_body, parse_terminator, ClassId,
+        parse_entity_style_link, parse_feature, parse_fillet_edge_set, parse_label,
+        parse_part_operation, parse_pattern_feature, parse_placement, parse_profile_selection,
+        parse_rdx_variable, parse_surface_body, parse_terminator, parse_wide_enumeration, ClassId,
         FeatureInventory, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature,
         PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
         PmDcFeatureLabelPayloadWire, PmDcFeaturePayload, PmDcFeatureProperty,
@@ -7136,7 +7148,7 @@ pub(crate) mod tests {
         fillet_selection.extend_from_slice(&4u32.to_le_bytes());
         fillet_selection.extend_from_slice(&0u32.to_le_bytes());
         let parsed = parse(&fillet_selection, |ctx, source| {
-            parse_fillet_edge_selection(ctx, source, 16).expect("fillet edge selection")
+            parse_wide_enumeration(ctx, source, 16).expect("fillet edge selection")
         });
         assert!(matches!(
             parsed.kind,

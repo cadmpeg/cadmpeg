@@ -1151,7 +1151,7 @@ fn fixed_kind_edge_and_revolve_operations(
                     second_side: Some(
                         crate::records::feature::path_features::DesignRevolveSecondSide {
                             symmetric,
-                            angle: cadmpeg_ir::scalar::PositiveAngle::new(against).unwrap(),
+                            angle: cadmpeg_ir::scalar::NonZeroAngle::new(against).unwrap(),
                             angle_record_index: opposite_record_index,
                             angle_offset: along_offset + 200,
                         },
@@ -1166,6 +1166,16 @@ fn fixed_kind_edge_and_revolve_operations(
             construction(&bytes, sixty, thirty),
             expected(false, true, sixty, thirty)
         );
+        // A negative side-two angle starts the body on the side of side one,
+        // and it cannot reach the end of side one.
+        assert_eq!(
+            construction(&bytes, sixty, -thirty),
+            expected(false, true, sixty, -thirty)
+        );
+        for against in [0.0, -sixty, -2.0 * sixty] {
+            assert_eq!(construction(&bytes, sixty, against), None);
+        }
+        assert_eq!(construction(&bytes, -thirty, sixty), None);
         bytes[two_sided_start + two_sided_layout::TWO_SIDES] = 0;
         bytes[two_sided_start + two_sided_layout::SYMMETRIC] = 1;
         assert_eq!(
@@ -1183,6 +1193,7 @@ fn fixed_kind_edge_and_revolve_operations(
             construction(&bytes, sixty, sixty),
             expected(true, false, sixty, sixty)
         );
+        assert_eq!(construction(&bytes, sixty, -sixty), None);
         bytes[two_sided_start + two_sided_layout::SOLID] = 2;
         assert_eq!(construction(&bytes, sixty, sixty), None);
         bytes[two_sided_start + two_sided_layout::SOLID] = 1;

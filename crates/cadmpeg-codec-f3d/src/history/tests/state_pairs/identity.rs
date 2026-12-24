@@ -47,15 +47,15 @@ fn design_identity_resolves_only_one_invariant_history_family() {
             state(
                 3,
                 AsmHistoricalTopology {
-                    edges: vec![42],
+                    edges: vec![42].into(),
                     ..AsmHistoricalTopology::default()
                 },
             ),
             state(
                 5,
                 AsmHistoricalTopology {
-                    edges: vec![42],
-                    vertices: vec![90],
+                    edges: vec![42].into(),
+                    vertices: vec![90].into(),
                     ..AsmHistoricalTopology::default()
                 },
             ),
@@ -176,7 +176,7 @@ fn design_identity_resolves_only_one_invariant_history_family() {
         vec![state(
             3,
             AsmHistoricalTopology {
-                vertices: vec![42],
+                vertices: vec![42].into(),
                 ..AsmHistoricalTopology::default()
             },
         )],
@@ -207,7 +207,7 @@ fn design_identity_resolves_only_one_invariant_history_family() {
         vec![state(
             7,
             AsmHistoricalTopology {
-                vertices: vec![42],
+                vertices: vec![42].into(),
                 ..AsmHistoricalTopology::default()
             },
         )],
@@ -218,9 +218,9 @@ fn design_identity_resolves_only_one_invariant_history_family() {
 #[test]
 fn nested_entity_identity_resolves_through_input_coedge_incidence() {
     let topology = AsmHistoricalTopology {
-        coedges: vec![42],
-        edges: vec![17, 18],
-        vertices: vec![50, 51, 52],
+        coedges: vec![42].into(),
+        edges: vec![17, 18].into(),
+        vertices: vec![50, 51, 52].into(),
         coedge_topology: vec![AsmHistoricalCoedge {
             coedge: 42,
             owner_loop: 5,
@@ -308,7 +308,7 @@ fn nested_entity_identity_resolves_through_input_coedge_incidence() {
 #[test]
 fn partially_bound_history_resolves_no_reconstructed_revision() {
     let topology = AsmHistoricalTopology {
-        edges: vec![42],
+        edges: vec![42].into(),
         ..Default::default()
     };
     let state = |state_id| {

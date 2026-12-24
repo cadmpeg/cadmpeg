@@ -373,7 +373,7 @@ pub(crate) fn decode_face_operands(
         {
             if stream_types.as_ref().is_some_and(|types| {
                 !types
-                    .get(&u64::from(*record_index))
+                    .get(u64::from(*record_index))
                     .is_some_and(|(guid, _)| {
                         guid.eq_ignore_ascii_case(
                             crate::records::feature::path_features::pipe::RECIPE_GUID,
@@ -546,13 +546,11 @@ pub(crate) fn decode_face_operands(
                 continue;
             };
             if datum_types.as_ref().is_some_and(|types| {
-                !types
-                    .get(&u64::from(record_index))
-                    .is_some_and(|(guid, _)| {
-                        guid.eq_ignore_ascii_case(
-                            crate::records::feature::path_features::pipe::RECIPE_GUID,
-                        )
-                    })
+                !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
+                    guid.eq_ignore_ascii_case(
+                        crate::records::feature::path_features::pipe::RECIPE_GUID,
+                    )
+                })
             }) {
                 continue;
             }
