@@ -2812,7 +2812,7 @@ mod tests {
                 occurrence_guid: format!("00000000-0000-4000-9000-{record:012}")
                     .try_into()
                     .unwrap(),
-                placement: super::DesignComponentOccurrencePlacement::Base,
+                placement: crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
                 owner_entity: owner,
             },
         )
@@ -2823,6 +2823,10 @@ mod tests {
         } else {
             link
         }
+    }
+
+    fn no_frame(_: &super::DesignComponentOccurrence) -> Option<super::RecordFrame<'static>> {
+        None
     }
 
     /// The records left of `links` in a stream whose component definition
@@ -2850,7 +2854,7 @@ mod tests {
             &mut left,
             known.then_some(&components),
             &mut super::DroppedFrames {
-                frame: &|_| None,
+                frame: &no_frame,
                 stream: "Design/BulkStream.dat",
                 losses: &mut losses,
                 given_up: &mut given_up,
