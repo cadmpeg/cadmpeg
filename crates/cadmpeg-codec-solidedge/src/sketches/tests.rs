@@ -1090,12 +1090,16 @@ fn an_assumed_empty_first_entry_marks_its_second_table_curve_construction() {
 }
 
 #[test]
-fn an_invalid_second_table_marker_leaves_the_profile_unread() {
+fn an_invalid_second_table_marker_reads_the_first_table_with_assumption_loss() {
     let first = [200, 202, 203];
     let result = with_marked_tables(&TRIANGLE, &first, &[200, 202, 201], 0);
-    assert!(result.ir().design.sketches.is_empty());
-    assert!(curves(&result).is_empty());
-    assert_eq!(messages(&result, "sketch.unread").len(), 1);
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    let mut keys: Vec<_> = stated(&result).into_iter().map(|(id, _, _)| id).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["200", "202"]);
+    assert!(messages(&result, "sketch.unread").is_empty());
+    assert_eq!(messages(&result, "sketch.deleted-member-assumed").len(), 1);
+    assert_eq!(messages(&result, CURRENT).len(), 1);
 }
 
 /// The profile group whose profile is object 111 and whose own members start at
