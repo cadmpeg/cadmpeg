@@ -20,7 +20,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 

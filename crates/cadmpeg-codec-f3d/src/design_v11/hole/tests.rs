@@ -23,6 +23,7 @@ use crate::records::topology::historical_context::DesignHistoricalFaceSupportCon
 use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 
 fn located<T>(value: T) -> Located<T> {
     Located { value, offset: 0 }
