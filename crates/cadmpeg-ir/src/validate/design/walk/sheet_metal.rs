@@ -190,6 +190,7 @@ collect_fields! {
         Convert(f0),
         BreakCorner { size => "SheetMetalKind::BreakCorner.size", corners, shape: _ },
         CornerSeam { rule, seam, relief, corners },
+        CornerRelief { relief, corners },
         ExtendWall { edge, to },
         ExtrudedHole {
             rule,

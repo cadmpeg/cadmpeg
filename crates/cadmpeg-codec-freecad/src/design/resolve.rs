@@ -585,11 +585,20 @@ impl StatePickContext<'_> {
             FeatureOperation::Shell(shell) => {
                 self.resolve_selection(&mut shell.removed, entering)?;
             }
-            FeatureOperation::SheetMetal(sheet_metal) => {
-                if let SheetMetalKind::Flange(flange) = &mut sheet_metal.kind {
+            FeatureOperation::SheetMetal(sheet_metal) => match &mut sheet_metal.kind {
+                SheetMetalKind::Flange(flange) => {
                     self.resolve_selection(&mut flange.edges, entering)?;
                 }
-            }
+                SheetMetalKind::CornerRelief { corners, .. } => {
+                    for selection in corners.iter_mut().flatten() {
+                        self.resolve_selection(selection, entering)?;
+                    }
+                }
+                SheetMetalKind::FlatPattern { fixed: Some(fixed) } => {
+                    self.resolve_selection(fixed, entering)?;
+                }
+                _ => {}
+            },
             FeatureOperation::Offset(offset) => {
                 for set in &mut offset.sets {
                     self.resolve_selection(&mut set.faces, entering)?;
@@ -1003,11 +1012,18 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
                 }
             }
             FeatureOperation::Shell(shell) => visit_selection(&shell.removed, &mut f),
-            FeatureOperation::SheetMetal(sheet_metal) => {
-                if let SheetMetalKind::Flange(flange) = &sheet_metal.kind {
-                    visit_selection(&flange.edges, &mut f);
+            FeatureOperation::SheetMetal(sheet_metal) => match &sheet_metal.kind {
+                SheetMetalKind::Flange(flange) => visit_selection(&flange.edges, &mut f),
+                SheetMetalKind::CornerRelief { corners, .. } => {
+                    for selection in corners.iter().flatten() {
+                        visit_selection(selection, &mut f);
+                    }
                 }
-            }
+                SheetMetalKind::FlatPattern { fixed: Some(fixed) } => {
+                    visit_selection(fixed, &mut f);
+                }
+                _ => {}
+            },
             FeatureOperation::Offset(offset) => {
                 for set in &offset.sets {
                     visit_selection(&set.faces, &mut f);
