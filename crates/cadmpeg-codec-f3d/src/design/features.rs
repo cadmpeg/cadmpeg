@@ -69,10 +69,6 @@ pub(crate) fn read<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature<'a>> {
     let leaders = leaders(scopes, ordinals);
-    let mut linked = HashMap::<&str, usize>::new();
-    for item in leaders.values() {
-        *linked.entry(item.id.as_str()).or_default() += 1;
-    }
     scopes
         .iter()
         .filter_map(|scope| {
@@ -82,14 +78,6 @@ pub(crate) fn read<'a>(
                 .then(|| exact_scope_placement(scope, placements))
                 .flatten();
             if let Some(item) = leaders.get(scope.id.as_str()) {
-                if linked.get(item.id.as_str()).is_some_and(|count| *count > 1) {
-                    losses.push(F3dLossCode::FeatureLinkedScopeOrderAssumed.note(format!(
-                        "{} scope {} takes its timeline position by stored order among the linked scopes of timeline item {}.",
-                        scope.kind_name(),
-                        scope.id,
-                        item.id
-                    )));
-                }
                 return Some(Feature {
                     scope,
                     id: neutral_feature_id(scope),

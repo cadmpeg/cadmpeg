@@ -385,6 +385,78 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
     );
 }
 
+/// Appends a linked-scope table that links the scopes `linked` to `item`.
+fn link(bytes: &mut Vec<u8>, meta: &mut MetaStream, item: u64, linked: &[u64]) {
+    const TABLE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
+    const CONTEXT: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
+    let row = u8::try_from(meta.types.len()).unwrap();
+    let tag = [b'2', b'0' + (56 + row) / 10, b'0' + (56 + row) % 10];
+    meta.types.extend([
+        design_type(TABLE, None, 0, "Fusion", vec![950]),
+        design_type(CONTEXT, None, 0, "Fusion", vec![951]),
+    ]);
+    meta.records.push(primary_record(950, bytes.len()));
+    indexed_header(bytes, tag, 950);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    lp_utf16(bytes, UUID);
+    local(bytes, item);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    lp_utf16(bytes, UUID);
+    bytes.extend_from_slice(&u32::try_from(linked.len()).unwrap().to_le_bytes());
+    for scope in linked {
+        local(bytes, *scope);
+    }
+    local(bytes, 951);
+}
+
+/// The Combine 40 is a timeline item whose consumed run omits its target, node
+/// 31. The scope 41 selects that node too, and no timeline lists it.
+#[test]
+fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
+    let runs = Runs {
+        prologue: PROLOGUE,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    for (scope, linked, target) in [
+        (COMBINE_TYPE_GUID, true, &[41][..]),
+        (COMBINE_TYPE_GUID, false, &[40, 41]),
+        // A linked scope of another kind is a part of the item.
+        (REMOVE_BODY_TYPE_GUID, true, &[40, 41]),
+    ] {
+        let (mut bytes, mut meta) = extrude_source(1, &runs, true);
+        meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
+        select(
+            &mut bytes,
+            &mut meta,
+            &[(17, 30, 40), (16, 31, 40), (15, 31, 41)],
+        );
+        append_later(&mut bytes, &mut meta, scope, &[LISTS_40]);
+        if linked {
+            link(&mut bytes, &mut meta, 40, &[40, 41]);
+        }
+        let (consumed, assumed) = consumption(&bytes, &meta);
+        assert_eq!(
+            consumed,
+            HashMap::from([
+                (50, BTreeSet::from([40])),
+                (51, target.iter().copied().collect()),
+            ]),
+            "{scope} {linked}"
+        );
+        assert_eq!(
+            assumed,
+            (target.len() == 2)
+                .then_some((40, 51))
+                .into_iter()
+                .collect(),
+            "{scope} {linked}"
+        );
+    }
+}
+
 #[test]
 fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
     for version in [1, 5, 6, 7, 8] {

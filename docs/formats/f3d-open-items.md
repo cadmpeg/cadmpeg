@@ -1021,18 +1021,6 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** When several timeline items carry one link GUID, the decoder leaves the linked scopes that are not timeline items without a timeline position and reports `feature.reverse-normal-link-shared` for each. A linked scope whose link GUID no timeline item carries takes no position and is reported as `feature.reverse-normal-link-unplaced`.
 
-### DR-894. Order of the linked scopes after their timeline item
-
-**Question.** In what order do the linked scopes that have the kind of their timeline item and that the timeline does not name follow the named scope?
-
-**Known.** `f3d.md` "Linked-scope table" and §3.1 "A `Reverse Normal` scope reverses" give the positions directly after the named scope to the other linked scopes of the item. Each linked scope selects the bodies of its own component.
-
-**Need.** A save with an operation on three or more components, and the order of the linked scopes that Fusion applies or shows.
-
-**Conflict.** None.
-
-**Note.** When an item has two or more of these scopes, the decoder places those of a `Reverse Normal` in record order and reports `feature.reverse-normal-link-order-assumed` for each. It places those of another kind in the stored order of the linked-scope table and reports `feature.linked-scope-order-assumed` for each.
-
 ### DR-1250. Rib and Web wall finish and side
 
 **Question.** What do wall-control bytes 0, 2, and 4 of a `Rib` or `Web` scope select, what does the flag byte of a curve entry select, how does a nonzero draft angle or root fillet radius change the wall, on which side of the curves does a one-side wall lie, and what prefix does a `Rib` of type version `4` store?
@@ -1241,7 +1229,7 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Question.** A `.smbh` history can store states whose identities are above the current history-state identity of the last timeline item that commits a state to it, and states whose identities lie above the current identity of an item and up to the preceding identity of the next later item of that history. Which timeline position, if any, holds each such state, and does the current geometry of the blob equal the last of them or the state of the last item? Where the state of a history before its first item holds a body, which timeline item makes that body?
 
-**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own. Its head is the state with the largest identity, or the state of identity `0` that the links put after that state. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. The linked-scope table (`f3d.md` "**Linked-scope table.**") joins to a timeline item the other scopes of the item, and their states are states of the item. A component-mirror item of several components and a PCB item store null identities and own scopes that commit states to several histories, and no timeline item is one of those scopes. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
+**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own. Its head is the state with the largest identity, or the state of identity `0` that the links put after that state. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. The linked-scope table (`f3d.md` "**Linked-scope table.**") joins to a timeline item the other scopes of the item. The states of the scopes of another kind than the item are states of the item, and each scope of the kind of the item is a feature with a state of its own. A component-mirror item of several components and a PCB item store null identities and own scopes that commit states to several histories, and no timeline item is one of those scopes. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
 
 **Need.** A Sketch and a new-body `Extrude`, then a `Fillet` of one edge, saved once with the timeline marker at the end and once after a `Move` of the body that stores no history-state identity: for each save, the identity of the head compared with the current identity of the last item, the bulletin boards of the states above that identity, and the records of each such state compared with the current geometry. A design in which the state before the first item of a history holds a model body, with the bodies of the design at each earlier position of the timeline marker.
 

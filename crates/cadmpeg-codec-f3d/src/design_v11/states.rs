@@ -786,25 +786,72 @@ impl Entry<'_> {
     }
 }
 
+/// The item to which the document links each other of the `items`.
+fn linking_items<'t>(
+    tails: &Tails<'t>,
+    items: &HashSet<(&'t str, u64)>,
+) -> HashMap<(&'t str, u64), u64> {
+    let mut linking = HashMap::new();
+    for &(stream, item) in items {
+        let linked = tails
+            .get(&(stream, item))
+            .map_or(&[][..], |tail| tail.linked);
+        for &record in linked {
+            let record = u64::from(record);
+            if record != item && items.contains(&(stream, record)) {
+                linking.insert((stream, record), item);
+            }
+        }
+    }
+    linking
+}
+
 /// The state of each scope that the document links to the item `entry`,
 /// which is none of the `items` of the timeline, and that changes its
-/// history, by record. Empty where one of those states does not lie in
+/// history, by record. Where `linking` gives other items that the document
+/// links to the same item, a scope belongs to the last of them that changes
+/// its history, unless the item changes that history or stores no state. Empty where one of those states does not lie in
 /// one of `histories`. A state that the step of `entry` holds, as the step
 /// of a hole holds that of its thread, is none of its own.
 fn linked(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
     items: &HashSet<(&str, u64)>,
+    linking: &HashMap<(&str, u64), u64>,
     histories: &[History<'_>],
 ) -> Vec<(u64, Kind)> {
     if entry.stateless || !matches!(entry.kind, Kind::Bound { .. } | Kind::NoState) {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    for &record in tails
+    let item = linking
         .get(&(entry.stream, entry.record))
-        .map_or(&[][..], |tail| tail.linked)
-    {
+        .copied()
+        .unwrap_or(entry.record);
+    let scopes = tails
+        .get(&(entry.stream, item))
+        .map_or(&[][..], |tail| tail.linked);
+    let history_of = |record: u64| {
+        let tail = tails.get(&(entry.stream, record))?;
+        match bind(histories, tail, tail.state?) {
+            Kind::Bound { history, .. } => Some(history),
+            _ => None,
+        }
+    };
+    let changed = history_of(item);
+    let holder = |history: usize| {
+        scopes
+            .iter()
+            .rev()
+            .map(|record| u64::from(*record))
+            .filter(|_| changed.is_some_and(|changed| changed != history))
+            .find(|record| {
+                linking.get(&(entry.stream, *record)) == Some(&item)
+                    && history_of(*record) == Some(history)
+            })
+            .unwrap_or(item)
+    };
+    let mut out = Vec::new();
+    for &record in scopes {
         let key = (entry.stream, u64::from(record));
         if items.contains(&key) {
             continue;
@@ -823,6 +870,7 @@ fn linked(
                 previous: Some(previous),
                 ..
             } if previous == state => {}
+            Kind::Bound { history, .. } if holder(history) != entry.record => {}
             Kind::Bound { history, state, .. }
                 if matches!(
                     entry.kind,
@@ -2560,12 +2608,13 @@ impl<'r> Reader<'r, '_> {
             .values()
             .map(|(stream, record)| (stream.as_str(), *record))
             .collect::<HashSet<_>>();
+        let linking = linking_items(self.tails, &items);
         let mut placed_by = HashSet::new();
         for (position, member) in built.iter().enumerate() {
             match self.entry(member, position, &histories, configuration)? {
                 Some(mut entry) => {
                     entry.creates = creates(self.ir, entry.feature, configuration, &mut placed_by);
-                    let linked = linked(self.tails, &entry, &items, &histories);
+                    let linked = linked(self.tails, &entry, &items, &linking, &histories);
                     entries.extend(parts(entry, linked));
                 }
                 None if self.stateless(member, configuration) => {}

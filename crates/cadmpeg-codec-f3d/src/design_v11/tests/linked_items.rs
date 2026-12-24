@@ -163,30 +163,85 @@ fn a_group_folder_holds_the_linked_scopes_of_its_items() {
 }
 
 #[test]
-fn several_linked_scopes_of_one_item_charge_their_order() {
+fn several_linked_scopes_of_one_item_follow_it_in_stored_order() {
     let scopes = [
         item(Some((7, 8)), &[12, 11]),
         stated(DesignFeatureKind::Extrude, 11, Some((3, 4))),
         stated(DesignFeatureKind::Extrude, 12, Some((5, 6))),
     ];
-    let timelines = [timeline(STREAM, 0, &[10])];
-    let ordered = |scopes: &[DesignParameterScope]| {
-        let mut losses = Vec::new();
-        let ordinals = crate::design::features::ordinals(scopes, &timelines);
-        let mut stored = crate::design::features::read(scopes, &ordinals, &[], &mut losses);
-        stored.sort_by_key(|feature| feature.ordinal);
-        let records = stored
+    let (documents, _) = documents(&scopes, &[timeline(STREAM, 0, &[10])], &[]);
+    assert_eq!(records(&documents[""].features, &scopes), [10, 12, 11]);
+}
+
+#[test]
+fn a_linked_scope_without_a_state_follows_an_item_without_one() {
+    // Neither stores a state, one of them does, and a kind that edits no body.
+    for (kind, item_states, linked_states, expected) in [
+        (DesignFeatureKind::DeleteFace, None, None, &[10, 11][..]),
+        (DesignFeatureKind::SplitFace, None, None, &[10, 11]),
+        (DesignFeatureKind::Extrude, None, Some((3, 4)), &[10]),
+        (DesignFeatureKind::Extrude, Some((3, 4)), None, &[10]),
+        (DesignFeatureKind::JointOrigin, None, None, &[10]),
+    ] {
+        let mut item = stated(kind.clone(), 10, item_states);
+        item.linked_scopes = vec![10, 11];
+        let scopes = [item, stated(kind.clone(), 11, linked_states)];
+        let (documents, _) = documents(&scopes, &[timeline(STREAM, 0, &[10])], &[]);
+        assert_eq!(
+            records(&documents[""].features, &scopes),
+            expected,
+            "{kind} {item_states:?} {linked_states:?}"
+        );
+    }
+}
+
+#[test]
+fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
+    // The states of the item 10 and of the linked scopes 11 and 12, the
+    // history that each changes, and the scopes that stay features.
+    for (states, histories, expected) in [
+        ([(3, 4), (3, 4), (3, 4)], ["x", "y", "z"], &[10, 11, 12][..]),
+        ([(1, 2), (2, 3), (3, 4)], ["x", "x", "x"], &[10, 11, 12]),
+        ([(2, 3), (1, 2), (3, 4)], ["x", "x", "y"], &[10, 12]),
+        ([(2, 3), (2, 3), (3, 4)], ["x", "x", "y"], &[10, 12]),
+        ([(1, 2), (6, 7), (5, 6)], ["x", "y", "y"], &[10]),
+    ] {
+        let scopes = [
+            item(Some(states[0]), &[11, 12]),
+            stated(DesignFeatureKind::Extrude, 11, Some(states[1])),
+            stated(DesignFeatureKind::Extrude, 12, Some(states[2])),
+        ];
+        let histories = scopes
             .iter()
-            .map(|feature| feature.scope.record_index)
-            .collect::<Vec<_>>();
-        let charged = losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureLinkedScopeOrderAssumed.kind())
-            .count();
-        (records, charged)
-    };
-    assert_eq!(ordered(&scopes), (vec![10, 12, 11], 2));
-    assert_eq!(ordered(&scopes[..2]), (vec![10, 11], 0));
+            .zip(histories)
+            .map(|(scope, history)| (scope.id.clone(), history.to_owned()))
+            .collect::<HashMap<_, _>>();
+        let timelines = [timeline(STREAM, 0, &[10])];
+        let mut ordinals = crate::design::features::ordinals(&scopes, &timelines);
+        crate::design::feature_project::linked_items::release_parts(
+            &mut ordinals,
+            &scopes,
+            &histories,
+        );
+        let stored = crate::design::features::read(&scopes, &ordinals, &[], &mut Vec::new());
+        let documents = crate::test_support::with_decode_context(|ctx| {
+            crate::design_v11::timeline::project(
+                ctx,
+                &stored,
+                &scopes,
+                &timelines,
+                &[],
+                &[],
+                &mut Vec::new(),
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            records(&documents[""].features, &scopes),
+            expected,
+            "{states:?} {histories:?}"
+        );
+    }
 }
 
 #[test]

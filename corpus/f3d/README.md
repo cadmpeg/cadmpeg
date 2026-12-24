@@ -166,14 +166,17 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- |
 | `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
 
-### Cut through two components
+### Operations on several components
 
-Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save (`extrude_cut_two_components.f3d`). Component `A` holds a `40 × 30 × 10 mm` box, and component `B`, placed at `x = 50 mm`, holds a `10 × 10 × 10 mm` box. `Extrude2` in the root cuts the rectangle `x = 30..55`, `y = 2..6 mm` from `z = 0` to `5 mm` out of both boxes. It is one timeline item, and each component has its own `Extrude2` with its own parameters.
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` holds a `40 × 30 × 10 mm` box at the root origin. Component `B` holds a `20 × 10 × 10 mm` box and is turned by `+90°` about `Z` and placed at `(70, 0, 0) mm`. In `extrude_cut_three_components.f3d`, component `C` holds a `10 × 10 × 10 mm` box and is placed at `(80, 0, 0) mm`, and `Extrude2` cuts the rectangle `x = 30..85`, `y = 2..6 mm` of a root Sketch from `z = 0` to `5 mm` out of the three boxes. In `fillet_two_components.f3d`, `Fillet1` rounds the vertical edges at `(40, 30)` and `(70, 20) mm` with radius `2 mm`. Each operation is one timeline item, and each component has its own feature with its own parameters.
 
-| Body | Volume (mm³) | Faces | Parameters of `Extrude2` |
-| --- | ---: | ---: | --- |
-| `ABody` | `11800` | 10 | `d5`, `d6` |
-| `BBody` | `900` | 10 | `d7`, `d8` |
+| File | Body | Volume (mm³) | Faces | Parameters of the feature |
+| --- | --- | ---: | ---: | --- |
+| `extrude_cut_three_components.f3d` | `ABox` | `11800` | 10 | `d7`, `d8` |
+| `extrude_cut_three_components.f3d` | `BBox` | `1800` | 10 | `d9`, `d10` |
+| `extrude_cut_three_components.f3d` | `CBox` | `900` | 10 | `d11`, `d12` |
+| `fillet_two_components.f3d` | `ABox` | `11991.415927` | 7 | `d5`, `d6` |
+| `fillet_two_components.f3d` | `BBox` | `1991.415927` | 7 | `d7`, `d8` |
 
 ### Extrude to construction planes
 

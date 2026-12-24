@@ -168,7 +168,7 @@ struct ConsumedNode {
 /// its hidden participants too when another participant that it names stores
 /// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
 /// whose runs read ends a named body that its consumed-node run omits only
-/// where no other scope that is a timeline item ends the body. Each
+/// where no other scope that is a timeline item, or repeats one, ends the body. Each
 /// `RemoveBody` scope consumes for the item that owns it too.
 fn consumed_nodes(
     root: View<'_>,
@@ -300,12 +300,14 @@ fn consumed_nodes(
                 .is_some_and(|run| !run.contains(&named.record))
         });
     consumed.extend(ended);
-    let timeline: HashSet<u64> = entities_of(meta, |guid| {
+    let mut timeline: HashSet<u64> = entities_of(meta, |guid| {
         FEATURE_TIMELINE_TYPE_GUID.eq_ignore_ascii_case(guid)
     })
     .into_iter()
     .flat_map(|record| named_records(bytes, &frames, record))
     .collect();
+    let repeating = repeating_scopes(bytes, meta, &timeline)?;
+    timeline.extend(repeating);
     let items = removal_items(bytes, meta, &frames, &timeline);
     let owned = consumed
         .iter()
@@ -344,6 +346,36 @@ fn consumed_nodes(
         .collect();
     consumed.extend(unclaimed);
     Ok(consumed)
+}
+
+/// The scopes that the document links to an item of the `timeline` of their own
+/// type. Each repeats the operation of the item in another component.
+fn repeating_scopes(
+    bytes: &[u8],
+    meta: &MetaStream,
+    timeline: &HashSet<u64>,
+) -> Result<Vec<u64>, CodecError> {
+    let type_of = |record: u64| {
+        meta.types
+            .iter()
+            .find(|kind| kind.entities.values().any(|entity| *entity == record))
+            .map(|kind| kind.type_guid.as_str())
+    };
+    let mut repeating = Vec::new();
+    for (item, linked) in super::scope_tables::segment_linked_scopes(meta, bytes)? {
+        let item = u64::from(item);
+        if !timeline.contains(&item) {
+            continue;
+        }
+        let kind = type_of(item);
+        repeating.extend(
+            linked
+                .into_iter()
+                .map(u64::from)
+                .filter(|scope| kind.is_some() && type_of(*scope) == kind),
+        );
+    }
+    Ok(repeating)
 }
 
 /// The records that `record` names by a same-segment reference.

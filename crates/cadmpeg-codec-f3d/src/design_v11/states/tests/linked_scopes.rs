@@ -1,5 +1,8 @@
 //! The items whose linked scopes store history states.
 
+use std::collections::HashMap;
+
+use super::super::linking_items;
 use super::*;
 
 const STORED: [Stored; 2] = [
@@ -131,7 +134,7 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
         ]);
         let mut entry = entry(bound(0, 1, None));
         entry.kind = own;
-        linked(&tails, &entry, &items, &histories)
+        linked(&tails, &entry, &items, &HashMap::new(), &histories)
     };
     let states = |changed| states_of(Kind::NoState, changed);
     let first = (100, bound(0, 3, Some(2)));
@@ -150,6 +153,54 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
         states_of(bound(0, 3, Some(1)), tail(Some(8), Some(7), &[])),
         [(101, bound(1, 8, Some(7)))]
     );
+}
+
+#[test]
+fn a_part_belongs_to_the_linked_item_that_changes_its_history() {
+    // The hole 11 with the thread 100 in one history, and the linked hole 12
+    // with the thread 101 in the other one.
+    const LINKED: &[u32] = &[11, 100, 12, 101];
+    const STATES: [Stored; 2] = [
+        Stored {
+            name: "BREP.x",
+            states: &[1, 2, 3],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[6, 7, 8],
+        },
+    ];
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let tail = |previous, state, linked| Tail {
+        state: Some(state),
+        previous: Some(previous),
+        flags: None,
+        history: None,
+        linked,
+    };
+    let tails = Tails::from([
+        ((STREAM, 11), tail(1, 2, LINKED)),
+        ((STREAM, 100), tail(2, 3, &[])),
+        ((STREAM, 12), tail(6, 7, &[])),
+        ((STREAM, 101), tail(7, 8, &[])),
+    ]);
+    let items = design
+        .scope
+        .items
+        .values()
+        .map(|(stream, record)| (stream.as_str(), *record))
+        .collect();
+    let linking = linking_items(&tails, &items);
+    assert_eq!(linking, HashMap::from([((STREAM, 12), 11)]));
+    let (entries, _) = walk(
+        &design,
+        vec![Kind::NoState, bound(0, 2, Some(1)), bound(1, 7, Some(6))],
+        &STATES,
+    );
+    let histories = histories(&STATES);
+    let parts_of = |at: usize| linked(&tails, &entries[at], &items, &linking, &histories);
+    assert_eq!(parts_of(1), [(100, bound(0, 3, Some(2)))]);
+    assert_eq!(parts_of(2), [(101, bound(1, 8, Some(7)))]);
 }
 
 #[test]
