@@ -402,6 +402,46 @@ fn the_witness_of_a_placed_edge_is_where_its_location_puts_it() {
 }
 
 #[test]
+fn the_witness_of_a_picked_arc_is_the_middle_of_the_arc() {
+    // The picked edge is the quarter of the unit circle from 90 to 180 degrees.
+    let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
+        .unwrap()
+        .replace(
+            "1 0 0 1 0\n1 1 0 -1 0\n",
+            "1 -1 0 0.7071067811865476 0.7071067811865476\n2 0 0 1 0 0 1 1\n",
+        )
+        .replace(
+            "1 0 0 0 1 0 0\n1 1 0 0 -1 0 0\n",
+            "1 -1 0 0 0.7071067811865476 0.7071067811865476 0\n2 0 0 0 0 0 1 1 0 0 0 1 0 1\n",
+        )
+        .replace("Ve 0.001 0 0 0", "Ve 0.001 -1 0 0")
+        .replace("Ve 0.001 1 0 0", "Ve 0.001 0 1 0")
+        .replace(
+            "1 1 0 0 1 2 1 1 0 0 1 0",
+            "1 1 0 0 1.4142135623730951 2 1 1 0 0 1.4142135623730951 0",
+        )
+        .replace(
+            "1 2 0 0 1 2 2 1 0 0 1 0",
+            "1 2 0 1.5707963267948966 3.141592653589793 2 2 1 0 1.5707963267948966 3.141592653589793 0",
+        );
+    let witness = witnessed_edge(brep.as_bytes());
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let near = |actual: [f64; 3], expected: [f64; 3]| {
+        actual
+            .into_iter()
+            .zip(expected)
+            .all(|(actual, expected)| (actual - expected).abs() < 1e-12)
+    };
+    let point = witness.point.expect("point").get();
+    assert!(near([point.x, point.y, point.z], [-half, half, 0.0]));
+    let direction = Vector3::from(witness.direction.expect("direction"));
+    assert!(near(
+        [direction.x, direction.y, direction.z],
+        [-half, -half, 0.0]
+    ));
+}
+
+#[test]
 fn body_pipe_spine_and_to_face_limit_resolve_in_entering_state() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::selection::PickTarget;

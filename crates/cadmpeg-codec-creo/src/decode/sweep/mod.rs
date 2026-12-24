@@ -4,6 +4,7 @@
 pub(super) mod circular;
 pub(super) mod extent;
 pub(super) mod extrusion_brep;
+pub(super) mod generator;
 pub(super) mod nurbs;
 pub(super) mod pcurves;
 pub(super) mod planes;

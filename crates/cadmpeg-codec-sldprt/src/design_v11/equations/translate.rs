@@ -15,7 +15,7 @@
 //! unless it is one reference to an integer parameter.
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{AddOp, ExpressionToken, Function, MulOp, Node, UnaryOp};
+use cadmpeg_ir::design::expr::{ExpressionToken, Function, MulOp, Node, UnaryOp};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
@@ -23,14 +23,7 @@ use std::collections::HashMap;
 
 use super::Names;
 use crate::design_v11::parameters::LITERAL_UNITS;
-
-/// The deepest nesting of parentheses and unary minus the parser reads.
-// resource-cap: MAX_DEPTH = 2
-const MAX_DEPTH: usize = 64;
-/// The most tokens an expression with a tree holds, which bounds the tree's
-/// depth.
-// resource-cap: MAX_TOKENS = 2
-const MAX_TOKENS: usize = 256;
+use crate::equation::{self, Token, Tree};
 
 /// What a tree is typed against.
 pub(super) struct Typing<'a> {
@@ -48,9 +41,9 @@ pub(super) fn tree(
     names: &Names,
     typing: &Typing<'_>,
 ) -> Option<Node<ParameterRef>> {
-    let mut tokens = Vec::new();
-    tokenize(expression, &mut tokens, |name| names.resolve(name))?;
-    from_tokens(tokens, typing)
+    let tokens =
+        equation::tokens(expression).map(|token| token?.1.resolved(|name| names.resolve(&name)));
+    typing.tree(&equation::parse(tokens)?)
 }
 
 pub(super) fn source_tree(
@@ -61,127 +54,42 @@ pub(super) fn source_tree(
     let mut tokens = Vec::new();
     for token in source {
         match token {
-            ExpressionToken::Text(text) => tokenize(text, &mut tokens, |_| None)?,
+            ExpressionToken::Text(text) => {
+                tokens.extend(equation::tokens(text).map(|token| token?.1.resolved(|_| None)));
+            }
             ExpressionToken::Reference(ParameterRef {
                 target: RefTarget::Parameter(id),
                 through: None,
-            }) => tokens.push(Token::Name(*by_id.get(id)?)),
+            }) => tokens.push(Some(Token::Name(*by_id.get(id)?))),
             ExpressionToken::Reference(_) => return None,
         }
-        if tokens.len() > MAX_TOKENS {
-            return None;
-        }
     }
-    from_tokens(tokens, typing)
-}
-
-fn from_tokens(tokens: Vec<Token>, typing: &Typing<'_>) -> Option<Node<ParameterRef>> {
-    if tokens.len() > MAX_TOKENS {
-        return None;
-    }
-    let mut parser = Parser { tokens, at: 0 };
-    let ast = parser.sum(0)?;
-    if parser.at != parser.tokens.len() {
-        return None;
-    }
-    let quantity = kind_quantity(typing.target?)?;
-    let (node, found) = typing.node(&ast, Some(quantity), true)?;
-    if found != quantity {
-        return None;
-    }
-    let integer_reference = matches!(
-        ast,
-        Ast::Name(index) if typing.parameters[index].kind == Some(ValueKind::Integer)
-    );
-    Some(match typing.target {
-        Some(ValueKind::Integer) if !integer_reference => Node::Call {
-            function: Function::Round,
-            args: vec![node],
-        },
-        _ => node,
-    })
+    typing.tree(&equation::parse(tokens)?)
 }
 
 /// The tree, quantity, and canonical value of an expression that is one
 /// number, negated or not, with or without a unit: a bare number is
 /// dimensionless.
 pub(super) fn literal(expression: &str) -> Option<(Node<ParameterRef>, Quantity, f64)> {
-    let mut rest = expression.trim();
-    let negative = match rest.strip_prefix('-') {
-        Some(after) => {
-            rest = after.trim_start();
-            true
-        }
-        None => false,
+    let tokens = equation::tokens(expression).map(|token| Some(token?.1));
+    let (word, sign) = match equation::parse(tokens)? {
+        Tree::Word(word) => (word, 1.0),
+        Tree::Negate(operand) => match *operand {
+            Tree::Word(word) => (word, -1.0),
+            _ => return None,
+        },
+        _ => return None,
     };
-    let (Token::Number(value, unit), after) = number(rest)? else {
-        return None;
-    };
-    if !after.trim().is_empty() {
-        return None;
-    }
+    let (value, unit) = number(word)?;
     let unit = unit.map(Unit::from).unwrap_or_default();
     let (scale, quantity) = unit.canonical()?;
-    let signed = if negative { -value } else { value };
+    let signed = sign * value;
     Some((Node::literal(signed, unit)?, quantity, signed * scale))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Token {
-    Number(f64, Option<UnitSymbol>),
-    Name(usize),
-    Operator(u8),
-    Open,
-    Close,
-}
-
-fn tokenize(
-    expression: &str,
-    tokens: &mut Vec<Token>,
-    resolve: impl Fn(&str) -> Option<usize>,
-) -> Option<()> {
-    let mut rest = expression;
-    while let Some(character) = rest.chars().next() {
-        match character {
-            ' ' | '\t' => rest = &rest[1..],
-            '+' | '-' | '*' | '/' => {
-                tokens.push(Token::Operator(rest.as_bytes()[0]));
-                rest = &rest[1..];
-            }
-            '(' => {
-                tokens.push(Token::Open);
-                rest = &rest[1..];
-            }
-            ')' => {
-                tokens.push(Token::Close);
-                rest = &rest[1..];
-            }
-            '"' => {
-                let end = rest[1..].find('"')? + 1;
-                if rest[end + 1..].starts_with('"') {
-                    return None;
-                }
-                tokens.push(Token::Name(resolve(&rest[1..end])?));
-                rest = &rest[end + 1..];
-            }
-            '0'..='9' | '.' => {
-                let (token, after) = number(rest)?;
-                tokens.push(token);
-                rest = after;
-            }
-            _ => return None,
-        }
-        if tokens.len() > MAX_TOKENS {
-            return None;
-        }
-    }
-    Some(())
-}
-
-/// The number that opens `text`, with the unit its suffix names, and the
-/// text after it.
-fn number(text: &str) -> Option<(Token, &str)> {
-    let bytes = text.as_bytes();
+/// The number that `word` is, with the unit its suffix names.
+fn number(word: &str) -> Option<(f64, Option<UnitSymbol>)> {
+    let bytes = word.as_bytes();
     let mut end = bytes
         .iter()
         .position(|byte| !(byte.is_ascii_digit() || *byte == b'.'))
@@ -196,27 +104,16 @@ fn number(text: &str) -> Option<(Token, &str)> {
             end += 1 + sign + digits;
         }
     }
-    let value = text[..end]
+    let (number, suffix) = word.split_at(end);
+    let value = number
         .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())?;
-    let rest = &text[end..];
-    let suffix_end = rest
-        .char_indices()
-        .find(|(_, character)| !(character.is_alphabetic() || *character == '\u{00b0}'))
-        .map_or(rest.len(), |(at, _)| at);
-    let suffix = &rest[..suffix_end];
-    let unit = if suffix.is_empty() {
-        None
-    } else {
-        Some(
-            LITERAL_UNITS
-                .iter()
-                .find(|(name, _)| *name == suffix)
-                .map(|(_, symbol)| *symbol)?,
-        )
-    };
-    Some((Token::Number(value, unit), &rest[suffix_end..]))
+    if suffix.is_empty() {
+        return Some((value, None));
+    }
+    let (_, unit) = LITERAL_UNITS.iter().find(|(name, _)| *name == suffix)?;
+    Some((value, Some(*unit)))
 }
 
 /// How a unit-blind number reads at its place.
@@ -226,84 +123,23 @@ enum Blind {
     Unit(UnitSymbol),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Ast {
-    Number(f64, Option<UnitSymbol>),
-    Name(usize),
-    Negate(Box<Ast>),
-    Binary(u8, Box<Ast>, Box<Ast>),
-}
-
-struct Parser {
-    tokens: Vec<Token>,
-    at: usize,
-}
-
-impl Parser {
-    fn next_operator(&self, accepted: &[u8]) -> Option<u8> {
-        match self.tokens.get(self.at) {
-            Some(Token::Operator(operator)) if accepted.contains(operator) => Some(*operator),
-            _ => None,
-        }
-    }
-
-    fn sum(&mut self, depth: usize) -> Option<Ast> {
-        let mut left = self.product(depth)?;
-        while let Some(operator) = self.next_operator(b"+-") {
-            self.at += 1;
-            let right = self.product(depth)?;
-            left = Ast::Binary(operator, Box::new(left), Box::new(right));
-        }
-        Some(left)
-    }
-
-    fn product(&mut self, depth: usize) -> Option<Ast> {
-        let mut left = self.unary(depth)?;
-        while let Some(operator) = self.next_operator(b"*/") {
-            self.at += 1;
-            let right = self.unary(depth)?;
-            left = Ast::Binary(operator, Box::new(left), Box::new(right));
-        }
-        Some(left)
-    }
-
-    fn unary(&mut self, depth: usize) -> Option<Ast> {
-        if depth >= MAX_DEPTH {
-            return None;
-        }
-        let token = *self.tokens.get(self.at)?;
-        self.at += 1;
-        match token {
-            Token::Operator(b'-') => Some(Ast::Negate(Box::new(self.unary(depth + 1)?))),
-            Token::Number(value, unit) => Some(Ast::Number(value, unit)),
-            Token::Name(index) => Some(Ast::Name(index)),
-            Token::Open => {
-                let inner = self.sum(depth + 1)?;
-                (self.tokens.get(self.at) == Some(&Token::Close)).then(|| {
-                    self.at += 1;
-                    inner
-                })
-            }
-            Token::Operator(_) | Token::Close => None,
-        }
-    }
-}
-
 impl Typing<'_> {
     fn is_global(&self, index: usize) -> bool {
         let parameter = &self.parameters[index];
         parameter.owner.is_none() && parameter.kind == Some(ValueKind::Quantity(Quantity::REAL))
     }
 
-    /// Whether `ast` is unit-blind: a bare number, a global variable, or a
+    /// Whether `tree` is unit-blind: a bare number, a global variable, or a
     /// negation or sum of such.
-    fn is_blind(&self, ast: &Ast) -> bool {
-        match ast {
-            Ast::Number(_, unit) => unit.is_none(),
-            Ast::Name(index) => self.is_global(*index),
-            Ast::Negate(operand) => self.is_blind(operand),
-            Ast::Binary(b'+' | b'-', left, right) => self.is_blind(left) && self.is_blind(right),
-            Ast::Binary(..) => false,
+    fn is_blind(&self, tree: &Tree<'_, usize>) -> bool {
+        match tree {
+            Tree::Word(word) => matches!(number(word), Some((_, None))),
+            Tree::Name(index) => self.is_global(*index),
+            Tree::Negate(operand) => self.is_blind(operand),
+            Tree::Sum(first, rest) => {
+                self.is_blind(first) && rest.iter().all(|(_, operand)| self.is_blind(operand))
+            }
+            _ => false,
         }
     }
 
@@ -317,28 +153,48 @@ impl Typing<'_> {
         }
     }
 
-    /// The tree of `ast` and its quantity. `want` is the quantity its place
-    /// takes, which a unit-blind operand has where `blind` holds.
+    /// The neutral tree of `tree` as the expression of the target.
+    fn tree(&self, tree: &Tree<'_, usize>) -> Option<Node<ParameterRef>> {
+        let quantity = kind_quantity(self.target?)?;
+        let (node, found) = self.node(tree, quantity)?;
+        if found != quantity {
+            return None;
+        }
+        let integer_reference = matches!(
+            tree,
+            Tree::Name(index) if self.parameters[*index].kind == Some(ValueKind::Integer)
+        );
+        Some(match self.target {
+            Some(ValueKind::Integer) if !integer_reference => Node::Call {
+                function: Function::Round,
+                args: vec![node],
+            },
+            _ => node,
+        })
+    }
+
+    /// The neutral tree of `tree` and its quantity. A unit-blind `tree` has
+    /// the quantity `place`.
     fn node(
         &self,
-        ast: &Ast,
-        want: Option<Quantity>,
-        blind: bool,
+        tree: &Tree<'_, usize>,
+        place: Quantity,
     ) -> Option<(Node<ParameterRef>, Quantity)> {
-        let place = want.filter(|_| blind).unwrap_or(Quantity::REAL);
-        match ast {
-            Ast::Number(value, Some(unit)) => {
-                let (_, quantity) = unit.canonical();
-                Some((Node::literal(*value, (*unit).into())?, quantity))
-            }
-            Ast::Number(value, None) => {
-                let unit = match self.blind(place)? {
-                    Blind::Dimensionless => Unit::default(),
-                    Blind::Unit(unit) => unit.into(),
-                };
-                Some((Node::literal(*value, unit)?, place))
-            }
-            Ast::Name(index) => {
+        match tree {
+            Tree::Word(word) => match number(word)? {
+                (value, Some(unit)) => {
+                    let (_, quantity) = unit.canonical();
+                    Some((Node::literal(value, unit.into())?, quantity))
+                }
+                (value, None) => {
+                    let unit = match self.blind(place)? {
+                        Blind::Dimensionless => Unit::default(),
+                        Blind::Unit(unit) => unit.into(),
+                    };
+                    Some((Node::literal(value, unit)?, place))
+                }
+            },
+            Tree::Name(index) => {
                 let parameter = &self.parameters[*index];
                 let reference = Node::Reference(ParameterRef {
                     target: RefTarget::Parameter(parameter.id.clone()),
@@ -355,8 +211,8 @@ impl Typing<'_> {
                 }
                 Some((reference, kind_quantity(parameter.kind.as_ref()?)?))
             }
-            Ast::Negate(operand) => {
-                let (node, quantity) = self.node(operand, want, blind)?;
+            Tree::Negate(operand) => {
+                let (node, quantity) = self.node(operand, place)?;
                 Some((
                     Node::Unary {
                         op: UnaryOp::Negate,
@@ -365,47 +221,50 @@ impl Typing<'_> {
                     quantity,
                 ))
             }
-            Ast::Binary(operator @ (b'+' | b'-'), left, right) => {
-                let typed = |operand: &Ast| {
-                    if self.is_blind(operand) {
-                        Some(None)
-                    } else {
-                        self.node(operand, None, false).map(Some)
-                    }
-                };
-                let (left_typed, right_typed) = (typed(left)?, typed(right)?);
-                let shared = left_typed
-                    .as_ref()
-                    .or(right_typed.as_ref())
+            Tree::Sum(first, rest) => {
+                let operands =
+                    std::iter::once(&**first).chain(rest.iter().map(|(_, operand)| operand));
+                let typed = operands
+                    .map(|operand| {
+                        if self.is_blind(operand) {
+                            Some(Err(operand))
+                        } else {
+                            self.node(operand, Quantity::REAL).map(Ok)
+                        }
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let shared = typed
+                    .iter()
+                    .flatten()
+                    .next()
                     .map_or(place, |(_, quantity)| *quantity);
-                let (left, first) = match left_typed {
-                    Some(typed) => typed,
-                    None => self.node(left, Some(shared), true)?,
-                };
-                let (right, second) = match right_typed {
-                    Some(typed) => typed,
-                    None => self.node(right, Some(shared), true)?,
-                };
-                if first != shared || second != shared {
-                    return None;
+                let mut nodes = typed.into_iter().map(|operand| {
+                    let (node, quantity) = match operand {
+                        Ok(typed) => typed,
+                        Err(blind) => self.node(blind, shared)?,
+                    };
+                    (quantity == shared).then_some(node)
+                });
+                let mut sum = nodes.next()??;
+                for ((operator, _), right) in rest.iter().zip(nodes) {
+                    sum = Node::add(sum, *operator, right?);
                 }
-                let op = if *operator == b'+' {
-                    AddOp::Add
-                } else {
-                    AddOp::Subtract
-                };
-                Some((Node::add(left, op, right), shared))
+                Some((sum, shared))
             }
-            Ast::Binary(operator, left, right) => {
-                let (left, first) = self.node(left, None, false)?;
-                let (right, second) = self.node(right, None, false)?;
-                let (op, sign) = if *operator == b'*' {
-                    (MulOp::Multiply, 1)
-                } else {
-                    (MulOp::Divide, -1)
-                };
-                Some((Node::mul(left, op, right), first.combined(second, sign)?))
+            Tree::Product(first, rest) => {
+                let (mut product, mut quantity) = self.node(first, Quantity::REAL)?;
+                for (operator, operand) in rest {
+                    let (operand, found) = self.node(operand, Quantity::REAL)?;
+                    let sign = match operator {
+                        MulOp::Multiply => 1,
+                        MulOp::Divide => -1,
+                    };
+                    quantity = quantity.combined(found, sign)?;
+                    product = Node::mul(product, *operator, operand);
+                }
+                Some((product, quantity))
             }
+            Tree::Display(_) | Tree::Power(_) | Tree::Comparison(..) | Tree::Call(..) => None,
         }
     }
 }

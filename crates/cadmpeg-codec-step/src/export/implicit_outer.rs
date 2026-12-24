@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Face, LoopBoundary, LoopBoundaryRole, Sense};
 
-use super::face_emit::ModelTables;
+use super::face_emit::{map_sharing_feet, ModelTables};
 use super::{Builder, FastMap};
 use crate::geometry;
 use crate::writer::{push_ref, Ref, StepEmit};
@@ -107,46 +107,20 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let mut committed = 0usize;
-        if workers >= 2 && rect_jobs.len() >= 2 && self.context.resource_refusal().is_none() {
-            let tables = &self.tables;
-            let forks =
-                self.context
-                    .fork_each(workers, &rect_jobs, |fork_ctx, &(_, face, nurbs)| {
-                        support_feet
-                            .scope(|| {
-                                cadmpeg_ir::eval::with_section_memo(|| {
-                                    parameter_rectangle(tables, fork_ctx, face, nurbs)
-                                })
-                            })
-                            .ok()
-                    });
-            for (&(id, _, _), forked) in rect_jobs.iter().zip(forks) {
-                if !self.context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                let bound = match forked.value {
-                    Ok(rectangle) => OuterBound::Rectangle(Box::new(rectangle)),
-                    Err(reason) => OuterBound::Unwritable(reason),
-                };
-                bounds.insert(id, bound);
-            }
-        }
-        if committed < rect_jobs.len() {
-            let tables = &self.tables;
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(id, face, nurbs) in &rect_jobs[committed..] {
-                        let bound = match parameter_rectangle(tables, self.context, face, nurbs)? {
-                            Ok(rectangle) => OuterBound::Rectangle(Box::new(rectangle)),
-                            Err(reason) => OuterBound::Unwritable(reason),
-                        };
-                        bounds.insert(id, bound);
-                    }
-                    Ok(())
-                })
-            })?;
+        let tables = &self.tables;
+        let rectangles = map_sharing_feet(
+            self.context,
+            workers,
+            support_feet,
+            &rect_jobs,
+            |ctx, &(_, face, nurbs)| parameter_rectangle(tables, ctx, face, nurbs),
+        )?;
+        for ((id, _, _), rectangle) in rect_jobs.into_iter().zip(rectangles) {
+            let bound = match rectangle {
+                Ok(rectangle) => OuterBound::Rectangle(Box::new(rectangle)),
+                Err(reason) => OuterBound::Unwritable(reason),
+            };
+            bounds.insert(id, bound);
         }
         Ok(bounds)
     }

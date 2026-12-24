@@ -1152,6 +1152,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 
 mod dropped;
 pub(crate) mod loss;
+pub mod member;
 mod vertex_tolerance;
 pub mod write;
 

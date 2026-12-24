@@ -26,6 +26,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_parasolid::xt::stream::DescriptionKind;
 
 mod configuration_bindings;
 pub(crate) mod native_layout;
@@ -1598,7 +1599,7 @@ pub(crate) fn is_site_body_stream(
         || (section
             .name()
             .is_some_and(|name| scan.is_configuration_body(name))
-            && !crate::parasolid::is_mesh_file_stream(header))
+            && crate::parasolid::stream_kind(header) != DescriptionKind::Mesh)
 }
 
 /// Select the unique Parasolid partition stream for the active configuration.
@@ -1640,12 +1641,11 @@ pub(crate) fn select_active_parasolid_site<'a>(
             if !is_site_body_stream(scan, section, &stream.header) {
                 continue;
             }
-            let description = &stream.header.description;
+            let kind = crate::parasolid::stream_kind(&stream.header);
             if !section_is_admissible
-                || contains_ascii_case_insensitive(description, "ghost")
-                || contains_ascii_case_insensitive(description, "deltas")
-                || !(contains_ascii_case_insensitive(description, "partition")
-                    || sole_body_stream && section_is_partition)
+                || contains_ascii_case_insensitive(&stream.header.description, "ghost")
+                || kind == DescriptionKind::Deltas
+                || !(kind == DescriptionKind::Partition || sole_body_stream && section_is_partition)
                 || active_configuration.is_some_and(|active| {
                     section.name().and_then(configuration_index) != Some(active)
                 })

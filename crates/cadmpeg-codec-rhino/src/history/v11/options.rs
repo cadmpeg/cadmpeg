@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -78,7 +78,7 @@ impl<'c, 'd> Options<'c, 'd> {
     }
 
     pub(crate) fn text(&mut self, key: &str, value: &str) -> Result<(), CodecError> {
-        self.set(key, text_or_blank(value.to_owned()))
+        self.set(key, NativeOption::text(value))
     }
 
     pub(crate) fn length(&mut self, key: &str, value: FiniteReal) -> Result<(), CodecError> {
@@ -492,7 +492,7 @@ pub(super) fn unset() -> NativeOption {
 /// A real, its text where it is not finite, and nothing where it is unset.
 pub(super) fn scalar(value: f64) -> Option<NativeOption> {
     (!is_unset(value))
-        .then(|| FiniteReal::new(value).map_or_else(|| text_or_blank(value.to_string()), real))
+        .then(|| FiniteReal::new(value).map_or_else(|| NativeOption::text(value.to_string()), real))
 }
 
 fn reals<const N: usize>(values: [f64; N]) -> NativeOption {
@@ -540,13 +540,6 @@ fn frame(value: &Xform) -> Option<FrameValue> {
     })
 }
 
-pub(super) fn text_or_blank(value: String) -> NativeOption {
-    match NonBlankString::new(value.clone()) {
-        Some(value) => NativeOption::Text(Dimension::Literal(value)),
-        None => BlankText::new(value).map_or_else(unset, NativeOption::Blank),
-    }
-}
-
 /// A pick by a native name, with the entities it resolves to.
 pub(super) fn pick(
     name: String,
@@ -569,7 +562,7 @@ pub(super) fn pick(
 }
 
 pub(super) fn uuid(value: &Uuid) -> NativeOption {
-    text_or_blank(value.to_string())
+    NativeOption::text(value.to_string())
 }
 
 /// The values an option holds, itself included.

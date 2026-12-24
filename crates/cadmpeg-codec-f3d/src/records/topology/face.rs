@@ -1085,9 +1085,7 @@ impl DesignFaceRecipeStructure {
             && usize::try_from(self.prelude[1]).is_ok_and(|count| count == self.sides.len())
             && in_range(self.root)
             && in_range(self.prelude[0])
-            && self.sides.iter().all(|side| {
-                in_range(side.header_value) && side.scalars.iter().copied().all(in_range)
-            })
+            && self.sides.iter().all(|side| side.values().all(in_range))
     }
 }
 

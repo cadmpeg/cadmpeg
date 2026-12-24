@@ -10,6 +10,7 @@ use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::bounded_len;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -3066,25 +3067,10 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
             debug_assert_eq!(usize::try_from(sequence).ok(), Some(lines.len() + 1));
             lines.push(line);
         }
-        let back_pointers = if lines.len() < BACK_POINTER_CHUNK {
-            lines.iter().map(|line| back_pointer(line)).collect()
-        } else {
-            let chunks: Vec<_> = lines.chunks(BACK_POINTER_CHUNK).collect();
-            let chunk_fn = |at: usize| -> Vec<Option<u32>> {
-                chunks[at].iter().map(|line| back_pointer(line)).collect()
-            };
-            let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-                chunks.len(),
-                &chunk_fn,
-                || Some(()),
-                |(): &(), at| chunk_fn(at),
-            );
-            let mut back_pointers = Vec::with_capacity(lines.len());
-            for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-                back_pointers.extend(chunk);
-            }
-            back_pointers
-        };
+        let mut back_pointers = Vec::with_capacity(lines.len());
+        back_pointers.extend(
+            Schedule::default().map_chunks(&lines, BACK_POINTER_CHUNK, |line| back_pointer(line)),
+        );
         Self {
             lines,
             back_pointers,
@@ -3468,27 +3454,15 @@ pub(crate) fn assemble(
     // Each entity reads only its own cards, so chunks of entities tokenize
     // on worker threads; the results join in entity order, and the first
     // error in that order is the one a serial pass returns.
-    let chunks = ownership.chunks(TOKENIZE_CHUNK).collect::<Vec<_>>();
-    let chunk = |at: usize| -> Result<Vec<Assembled>, CodecError> {
-        chunks[at]
-            .iter()
-            .map(|owned| assemble_owned(owned, &lines, global))
-            .collect()
-    };
-    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-        chunks.len(),
-        &chunk,
-        || Some(()),
-        |(): &(), at| chunk(at),
-    );
+    let assembled = Schedule::default().map_chunks(&ownership, TOKENIZE_CHUNK, |owned| {
+        assemble_owned(owned, &lines, global)
+    });
     let mut records = Vec::new();
     let mut quarantined = Vec::new();
-    for assembled in ordered.serial.into_iter().chain(ordered.parallel) {
-        for assembled in assembled? {
-            match assembled {
-                Assembled::Record(record) => records.push(record),
-                Assembled::Quarantined(record) => quarantined.push(record),
-            }
+    for assembled in assembled {
+        match assembled? {
+            Assembled::Record(record) => records.push(record),
+            Assembled::Quarantined(record) => quarantined.push(record),
         }
     }
     let trailing_pointer_analysis = {
@@ -3499,52 +3473,19 @@ pub(crate) fn assemble(
                 .map(|record| (record.directory_sequence, record)),
         );
         let global_table = global.global_table();
-        let analyzed: Vec<(u32, TrailingPointerAnalysis)> =
-            if records.len() < TRAILING_ANALYSIS_CHUNK {
-                records
-                    .iter()
-                    .map(|record| {
-                        (
-                            record.directory_sequence,
-                            analyze_trailing_pointer_groups_with_records_for_global_table(
-                                record,
-                                &entries,
-                                &record_by_directory,
-                                global_table,
-                            ),
-                        )
-                    })
-                    .collect()
-            } else {
-                let record_chunks: Vec<_> = records.chunks(TRAILING_ANALYSIS_CHUNK).collect();
-                let chunk_fn = |at: usize| -> Vec<(u32, TrailingPointerAnalysis)> {
-                    record_chunks[at]
-                        .iter()
-                        .map(|record| {
-                            (
-                                record.directory_sequence,
-                                analyze_trailing_pointer_groups_with_records_for_global_table(
-                                    record,
-                                    &entries,
-                                    &record_by_directory,
-                                    global_table,
-                                ),
-                            )
-                        })
-                        .collect()
-                };
-                let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-                    record_chunks.len(),
-                    &chunk_fn,
-                    || Some(()),
-                    |(): &(), at| chunk_fn(at),
-                );
-                let mut out = Vec::with_capacity(records.len());
-                for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-                    out.extend(chunk);
-                }
-                out
-            };
+        let analyzed = Schedule::default()
+            .map_chunks(&records, TRAILING_ANALYSIS_CHUNK, |record| {
+                (
+                    record.directory_sequence,
+                    analyze_trailing_pointer_groups_with_records_for_global_table(
+                        record,
+                        &entries,
+                        &record_by_directory,
+                        global_table,
+                    ),
+                )
+            })
+            .collect::<Vec<_>>();
         let unique_sorted = records
             .windows(2)
             .all(|pair| pair[0].directory_sequence < pair[1].directory_sequence);

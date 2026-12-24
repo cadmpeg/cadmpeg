@@ -2,12 +2,13 @@
 
 use super::super::declared_solver_rows;
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::sketch_transfer::constraints::{
     joined_relation_incidence, relation_incidence, section_dimension_constraints,
 };
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 #[test]
 fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joins() {
@@ -74,11 +75,11 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
             .0
             .kind,
         SectionRelationKind::DistanceLoci {
-            first: SectionLocus::Entity(
+            first: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Entity(
+            second: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string(),)
                     .expect("valid test fixture")
             ),
@@ -258,11 +259,11 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
             .0
             .kind,
         SectionRelationKind::DistanceLoci {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Entity(
+            second: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string(),)
                     .expect("valid test fixture")
             ),
@@ -291,11 +292,11 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
             .0
             .kind,
         SectionRelationKind::DistanceLoci {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Entity(
+            second: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:999".to_string(),)
                     .expect("valid test fixture")
             ),
@@ -508,11 +509,11 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
             .0
             .kind,
         SectionRelationKind::HorizontalDistance {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:101".to_string(),)
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:102".to_string(),)
                     .expect("valid test fixture")
             ),

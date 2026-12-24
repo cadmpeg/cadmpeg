@@ -11,7 +11,6 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::Annotations;
-use cadmpeg_parasolid::xt::encode::metres;
 
 pub(crate) fn patch_partition(
     ir: &CadIr,
@@ -415,18 +414,13 @@ fn patch_points(
         let Some(&values) = point_values.get(&offset) else {
             return Ok(None);
         };
-        let old_xyz_m = [
-            old.position().get().x * 0.001,
-            old.position().get().y * 0.001,
-            old.position().get().z * 0.001,
-        ];
-        let new_xyz_m = [
-            new.position().get().x,
-            new.position().get().y,
-            new.position().get().z,
-        ]
-        .map(|value| metres(value, scale));
-        if !crate::brep::patch::patch_point_values(payload, values, old_xyz_m, new_xyz_m) {
+        if !crate::brep::patch::patch_point_values(
+            payload,
+            values,
+            old.position().get(),
+            new.position().get(),
+            scale,
+        ) {
             return Ok(None);
         }
     }
@@ -489,14 +483,10 @@ fn patch_surfaces(
             scale,
             super::writer::XT_PRODUCT_LABEL,
         )?;
-        if patch_record_values(
-            payload,
-            record_ends,
-            raw_annotation_offset(annotations, &surface.id)?,
-            &values,
-        )
-        .is_none()
-        {
+        let Some(&end) = record_ends.get(&raw_annotation_offset(annotations, &surface.id)?) else {
+            return Ok(None);
+        };
+        if !crate::brep::patch::write_trailing_values(payload, end, &values) {
             return Ok(None);
         }
     }
@@ -554,36 +544,14 @@ fn patch_curves(
             scale,
             super::writer::XT_PRODUCT_LABEL,
         )?;
-        if patch_record_values(
-            payload,
-            record_ends,
-            raw_annotation_offset(annotations, &curve.id)?,
-            &values,
-        )
-        .is_none()
-        {
+        let Some(&end) = record_ends.get(&raw_annotation_offset(annotations, &curve.id)?) else {
+            return Ok(None);
+        };
+        if !crate::brep::patch::write_trailing_values(payload, end, &values) {
             return Ok(None);
         }
     }
     Ok(Some(()))
-}
-
-/// Write `values` as the trailing value fields of the fixed record at
-/// `offset`.
-fn patch_record_values(
-    payload: &mut [u8],
-    record_ends: &HashMap<usize, usize>,
-    offset: usize,
-    values: &[f64],
-) -> Option<()> {
-    let end = *record_ends.get(&offset)?;
-    let start = end.checked_sub(values.len() * 8)?;
-    for (index, value) in values.iter().enumerate() {
-        payload
-            .get_mut(start + index * 8..start + (index + 1) * 8)?
-            .copy_from_slice(&value.to_be_bytes());
-    }
-    Some(())
 }
 
 #[cfg(test)]

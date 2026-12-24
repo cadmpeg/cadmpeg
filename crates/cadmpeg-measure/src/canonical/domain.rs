@@ -26,7 +26,7 @@ impl<'ir> Carrier<'ir> {
     /// The carrier of `surface` placed by `body`, with procedural
     /// constructions resolved through `owners`.
     pub(crate) fn resolve_in(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         body: Placement,
     ) -> Measure<Self> {
@@ -53,7 +53,7 @@ impl<'ir> Carrier<'ir> {
     /// only when `follow_support` is set, so a support chain stops after one
     /// step.
     fn resolve_procedural(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         body: Placement,
         follow_support: bool,
@@ -147,7 +147,7 @@ impl<'ir> Carrier<'ir> {
         Ok(carrier)
     }
     fn resolve_offset(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         body: Placement,
     ) -> Measure<Option<Self>> {
@@ -214,7 +214,7 @@ impl<'ir> Carrier<'ir> {
     /// supports, or why it has none. A support that is a zero-radius blend
     /// is its spine curve.
     fn canal_chart(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         blend: &'ir BlendSurfacePayload,
         body: Placement,
     ) -> Result<CanalChart<'ir>, &'static str> {
@@ -280,7 +280,7 @@ impl<'ir> Carrier<'ir> {
     /// leaf: an extrusion or a linear sweep of a directrix, and a revolution
     /// of a directrix about an axis.
     fn evaluated_chart(
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         surface: &'ir Surface,
         definition: Option<&'ir ProceduralSurfaceDefinition>,
         procedural: Option<&'ir ProceduralSurface>,
@@ -363,7 +363,7 @@ type DirectrixParameters = (Option<f64>, [f64; 2], Option<[f64; 2]>);
 /// and the interval a non-periodic parameter stays in. `None` when the
 /// directrix does not resolve or has no parameterization.
 fn directrix_parameters(
-    owners: &Owners<'_>,
+    owners: &Owners<'_, '_>,
     directrix: &CurveId,
     body: Placement,
 ) -> Option<DirectrixParameters> {
@@ -391,7 +391,7 @@ fn constant_radius(blend: &BlendSurfacePayload) -> Option<f64> {
 
 /// Whether `surface` is an offset whose chain of offset supports reaches a
 /// blend or does not end.
-fn offsets_a_blend(owners: &Owners<'_>, surface: &Surface) -> bool {
+fn offsets_a_blend(owners: &Owners<'_, '_>, surface: &Surface) -> bool {
     let mut current = surface;
     let mut seen = std::collections::HashSet::new();
     loop {
@@ -427,7 +427,7 @@ fn offsets_a_blend(owners: &Owners<'_>, surface: &Surface) -> bool {
 /// lies away from the centre beyond the chord between its ends.
 pub(crate) fn sampled_blend_facing_away(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    owners: &Owners<'_>,
+    owners: &Owners<'_, '_>,
     surface: &Surface,
     geometry: SolvedSurfaceGeometry,
 ) -> Result<SolvedSurfaceGeometry, cadmpeg_core::decode::ResourceLimit> {

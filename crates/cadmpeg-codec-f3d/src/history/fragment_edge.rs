@@ -10,6 +10,7 @@ use super::face_boundaries::face_boundary_contexts_for_slots;
 use crate::history::topology_cache::TopologyQueryCache;
 #[cfg(test)]
 use crate::history_records::AsmHistoricalTopology;
+use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -42,17 +43,10 @@ fn side_one_reference_face_edge<'a>(
 
 fn side_one_ordinals(
     structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-) -> Option<BTreeSet<usize>> {
-    let structure = structure?;
-    if structure.root != 2 || structure.sides.len() != 2 {
-        return None;
-    }
-    let side = structure.sides.first()?;
-    let ordinals = side.reference_ordinals().collect::<Option<BTreeSet<_>>>()?;
-    if ordinals.len() < 2 {
-        return None;
-    }
-    Some(ordinals)
+) -> Option<Vec<usize>> {
+    let [side, _] = structure?.two_sides()?;
+    side.reference_ordinals()
+        .filter(|ordinals| ordinals.len() >= 2)
 }
 
 fn common_edge(
@@ -86,21 +80,9 @@ fn common_edge(
     if required_edges.is_some() && common.len() != 1 {
         return None;
     }
-    let mut proven = common
-        .iter()
-        .copied()
-        .filter(|edge| candidate_boundary_edges.contains(edge));
-    match (proven.next(), proven.next(), common.as_slice()) {
-        (Some(slot), None, _) => Some(super::edge_operand_history::SideOneEdge {
-            slot,
-            inferred: false,
-        }),
-        (None, _, [slot]) => Some(super::edge_operand_history::SideOneEdge {
-            slot: *slot,
-            inferred: !transition_deleted_edges.contains(slot),
-        }),
-        _ => None,
-    }
+    super::reference_edge::side_one_edge(&common, candidate_boundary_edges, |edge| {
+        transition_deleted_edges.contains(&edge)
+    })
 }
 
 #[cfg(test)]
@@ -154,9 +136,9 @@ pub(crate) fn context_edge(
         &operand.transition_deleted_edge_slots,
         disjoint_names.then_some(operand.transition_deleted_edge_slots.as_slice()),
         |ordinal| {
-            let context = operand.recipe_reference_contexts.get(ordinal)?;
-            if usize::try_from(context.reference_ordinal).ok()? != ordinal
-                || context.preceding_faces.is_empty()
+            let context =
+                DesignEdgeRecipeReferenceContext::at(&operand.recipe_reference_contexts, ordinal)?;
+            if context.preceding_faces.is_empty()
                 || context.preceding_faces.len() != context.preceding_face_boundary_ids.len()
             {
                 return None;
