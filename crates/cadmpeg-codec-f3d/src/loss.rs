@@ -502,7 +502,8 @@ pub(crate) enum F3dLossCode {
     /// An Extrude start or termination face recipe binds several faces, and
     /// the one face whose operands carry every persistent name is selected.
     FeatureExtrudeFaceRecipeEveryNameAssumed,
-    /// A face recipe binds no complete boundary, and the face that carries the
+    /// A face recipe binds no complete boundary, or that of a face that its
+    /// names or its operation contradict, and the face that carries the
     /// persistent names of its first prefix operand is selected.
     FeatureFaceRecipeOwnNameAssumed,
     /// The recipe of an Extrude termination names several faces equally, and the
