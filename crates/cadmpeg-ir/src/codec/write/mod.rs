@@ -52,8 +52,14 @@ mod coverage;
 pub mod edge_ranges;
 #[doc(hidden)]
 pub mod edge_recovery;
+#[doc(hidden)]
+pub mod edits;
 mod encode_set;
+#[doc(hidden)]
+pub mod kept_source;
 mod loss;
+#[doc(hidden)]
+pub mod lowering;
 mod native;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
@@ -66,6 +72,8 @@ pub use loss::{
 mod partial;
 #[doc(hidden)]
 pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
+#[doc(hidden)]
+pub mod record_edits;
 mod scene;
 #[doc(hidden)]
 pub mod subset_lowering;
@@ -1147,11 +1155,7 @@ pub struct PlannedOutput {
 /// first in that order of preference, then in arena order.
 fn output_definitions(ir: &CadIr, per_file: bool) -> Vec<Option<&ProductDefinition>> {
     let model = &ir.model;
-    let placed: std::collections::BTreeSet<&ProductDefinitionId> = model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
+    let placed = crate::products::placed_definitions(model);
     let files = || {
         model
             .product_definitions

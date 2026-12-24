@@ -256,17 +256,24 @@ pub fn stated_definitions(
         .filter(|definition| !definition.is_document_root())
 }
 
+/// The definitions that an occurrence of `model` places.
+pub(crate) fn placed_definitions(
+    model: &crate::document::Model,
+) -> std::collections::BTreeSet<&ProductDefinitionId> {
+    model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect()
+}
+
 /// The definitions other than the root that no occurrence of `model`
 /// places and that the document stores: each is a top-level definition of
 /// its output (§3.4, Encode sets).
 pub(crate) fn unplaced_definitions(
     model: &crate::document::Model,
 ) -> impl Iterator<Item = &ProductDefinition> {
-    let placed: std::collections::BTreeSet<&ProductDefinitionId> = model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
+    let placed = placed_definitions(model);
     model.product_definitions.iter().filter(move |definition| {
         !definition.is_root()
             && !matches!(definition.storage, Storage::External(_))

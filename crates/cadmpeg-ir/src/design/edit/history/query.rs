@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     currents, Anchor, ContainerOrder, Currents, DependencyEdgeKind, DependencyNode, Dependents,
-    EditError, Extent, Graph, History, Step,
+    EditError, Graph, History, Step,
 };
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::StateBase;
@@ -288,6 +288,64 @@ impl DesignDependencies {
         }
     }
 
+    /// Returns what the records of `features` name outside them, and in turn
+    /// what those records name, without the features that `kept` holds and
+    /// what only they name. A state that a record reads in its own scope is
+    /// the work of the scope and names no feature; a state of another scope
+    /// names each feature it can contain. The result has no evaluation and no
+    /// current state.
+    #[must_use]
+    pub fn named_outside(
+        &self,
+        features: &[FeatureId],
+        kept: &BTreeSet<FeatureId>,
+    ) -> DependencyImpact {
+        let position = |feature: &FeatureId| {
+            self.graph
+                .index
+                .get(&DependencyNode::Feature(feature.clone()))
+                .copied()
+        };
+        let mut queue = features.iter().filter_map(position).collect::<Vec<_>>();
+        let inside = queue.iter().copied().collect::<BTreeSet<_>>();
+        let mut reached = inside.clone();
+        let mut anchors = BTreeSet::new();
+        let mut outside = DependencyImpact::default();
+        while let Some(at) = queue.pop() {
+            let entry = &self.graph.entries[at];
+            match &entry.node {
+                DependencyNode::Parameter(id) => {
+                    outside.parameters.insert(id.clone());
+                }
+                DependencyNode::Feature(id) if !inside.contains(&at) => {
+                    outside.features.insert(id.clone());
+                    if kept.contains(id) {
+                        continue;
+                    }
+                }
+                DependencyNode::Feature(_) => {}
+            }
+            let states = entry
+                .context
+                .anchors(&entry.states, &self.currents)
+                .filter(|anchor| {
+                    self.history.scope_at(*anchor) != entry.context.scope.as_ref()
+                        && anchors.insert(*anchor)
+                })
+                .flat_map(|anchor| self.history.features_in(anchor))
+                .filter_map(|feature| position(&feature));
+            queue.extend(
+                entry
+                    .mentions
+                    .iter()
+                    .map(|&(target, _)| target)
+                    .chain(states)
+                    .filter(|target| reached.insert(*target)),
+            );
+        }
+        outside
+    }
+
     fn current_states(
         &self,
         include: impl Fn(&Position) -> bool,
@@ -332,23 +390,11 @@ impl DesignDependencies {
             if !anchors.insert(anchor) {
                 continue;
             }
-            let read = |id| {
+            for id in self.history.features_in(anchor) {
                 let target = DependencyNode::Feature(id);
                 if target != *node {
                     visit(target, DependencyEdgeKind::StateRead);
                 }
-            };
-            match self.history.extent(anchor) {
-                Some(Extent::Root(root)) => {
-                    self.history.features_of(root).into_iter().for_each(read);
-                }
-                Some(Extent::Path(steps, inclusive)) => {
-                    self.history
-                        .features_held(&steps, inclusive)
-                        .into_iter()
-                        .for_each(read);
-                }
-                None => {}
             }
         }
     }
