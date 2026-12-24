@@ -34,6 +34,7 @@ use crate::families::standard::topology::StandardTopology;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -50,6 +51,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
+use cadmpeg_ir::math::planar::{circle_intersections, circle_touch};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{
@@ -2838,38 +2840,14 @@ fn try_decode_standard_population<'a>(
                                 "procedural-support-definition"
                             ),
                             support_object_id, ProceduralSurfaceId::mint));
-                        let attached = if let Some(surface) =
-                            surfaces.iter_mut().find(|surface| surface.id == support_id)
+                        let procedural =
+                            ProceduralSurface::new(construction, definition, Some(record_bounds));
+                        if surfaces.iter_mut()
+                            .find(|surface| surface.id == support_id)
+                            .is_some_and(|surface| surface.attach(&procedural).is_ok())
                         {
-                            let cache = std::mem::replace(
-                                &mut surface.geometry,
-                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                                    record: None,
-                                }),
-                            );
-                            match cache {
-                                SurfaceGeometry::Solved(cache) => {
-                                    surface.geometry = SurfaceGeometry::Procedural {
-                                        construction: construction.clone(),
-                                        cache: Some(cache),
-                                    };
-                                    true
-                                }
-                                cache @ SurfaceGeometry::Procedural { .. } => {
-                                    surface.geometry = cache;
-                                    false
-                                }
-                            }
-                        } else {
-                            false
-                        };
-                        if attached {
                             admitted!(admission.charge());
-                            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                                construction,
-                                definition,
-                                Some(record_bounds),
-                            ));
+                            ir.geometry.procedural_surfaces.push(procedural);
                         }
                         procedural_supports.insert(support_object_id, support_id.clone());
                         support_id
@@ -2923,45 +2901,23 @@ fn try_decode_standard_population<'a>(
                 )
             }
         };
-        let cacheless = matches!(&definition, ProceduralSurfaceDefinition::RollingBallJet(_));
-        let attached = if let Some(surface_record) = surfaces.iter_mut()
-            .find(|candidate| candidate.id == surface) {
-            if cacheless {
-                surface_record.geometry = SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                };
-                true
-            } else if matches!(surface_record.geometry, SurfaceGeometry::Solved(_)) {
-                let construction = procedural_id.clone();
-                let cache = std::mem::replace(
-                    &mut surface_record.geometry,
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                );
-                if let SurfaceGeometry::Solved(cache) = cache {
-                    surface_record.geometry = SurfaceGeometry::Procedural {
-                        construction,
-                        cache: Some(cache),
-                    };
-                    true
-                } else {
-                    surface_record.geometry = cache;
-                    false
+        let procedural = ProceduralSurface::new(procedural_id, definition, record_bounds);
+        let attached = surfaces
+            .iter_mut()
+            .find(|candidate| candidate.id == surface)
+            .is_some_and(|carrier| {
+                // A rolling-ball jet states its whole surface; the geometry
+                // decoded beside it is not that surface's cache.
+                if matches!(procedural.definition(), ProceduralSurfaceDefinition::RollingBallJet(_)) {
+                    carrier.geometry =
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
                 }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        admitted!(annotate(&mut annotations, &procedural_id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
+                carrier.attach(&procedural).is_ok()
+            });
+        admitted!(annotate(&mut annotations, &procedural.id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
         if attached {
             admitted!(admission.charge());
-            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                procedural_id,
-                definition,
-                record_bounds,
-            ));
+            ir.geometry.procedural_surfaces.push(procedural);
         }
     }
     ir.geometry.surfaces = surfaces;
@@ -3531,7 +3487,10 @@ struct StandardEdgeSupport {
     surface_object_ids: [u32; 2],
     /// Exact neutral support carriers.
     carriers: [crate::families::b5::transfer::ResolvedPcurveSurface; 2],
-    /// Exact support pcurves in wrapper order.
+    /// The map from the parameters of each support construction to those of its
+    /// carrier.
+    charts: [ArcChart; 2],
+    /// Exact support pcurves in wrapper order, on the support constructions.
     pcurves: [PcurveGeometry; 2],
     /// Shared native parameter interval.
     parameter_range: [f64; 2],
@@ -3913,6 +3872,7 @@ fn standard_object_evidence(
             let evidence = StandardEdgeSupport {
                 surface_object_ids: [first.surface_object_id, second.surface_object_id],
                 carriers: [first.carrier, second.carrier],
+                charts: [first.chart, second.chart],
                 pcurves: [first.geometry, second.geometry],
                 parameter_range: first.parameter_range,
             };
@@ -5208,42 +5168,30 @@ fn refine_planar_circle_intersection_vertices(
                 let c1_2d = to_2d(c1);
                 let c2_2d = to_2d(c2);
                 let q_old = to_2d(p_old);
-                let dx = c2_2d[0] - c1_2d[0];
-                let dy = c2_2d[1] - c1_2d[1];
-                let dist = dx.hypot(dy);
+                let dist = (c2_2d[0] - c1_2d[0]).hypot(c2_2d[1] - c1_2d[1]);
                 if !dist.is_finite() || dist <= MIN_CIRCLE_CENTER_SEPARATION_MM {
                     continue;
                 }
-                let ex = [dx / dist, dy / dist];
-                let ey = [-ex[1], ex[0]];
-                let proj = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist);
-                let h_sq = r1 * r1 - proj * proj;
-                let shallow_ext_overlap =
-                    r1 + r2 > dist && (r1 + r2 - dist) <= SHALLOW_TANGENCY_OVERLAP_MM;
-                let shallow_int_overlap = dist > (r1 - r2).abs()
-                    && (dist - (r1 - r2).abs()) <= SHALLOW_TANGENCY_OVERLAP_MM;
-                let is_shallow_tangency =
-                    h_sq > 0.0 && (shallow_ext_overlap || shallow_int_overlap);
-                let candidates_2d: Vec<[f64; 2]> = if h_sq >= 0.0 {
-                    let h = h_sq.sqrt();
-                    vec![
-                        [
-                            c1_2d[0] + proj * ex[0] + h * ey[0],
-                            c1_2d[1] + proj * ex[1] + h * ey[1],
-                        ],
-                        [
-                            c1_2d[0] + proj * ex[0] - h * ey[0],
-                            c1_2d[1] + proj * ex[1] - h * ey[1],
-                        ],
-                    ]
-                } else if (dist - (r1 + r2)).abs() <= TANGENCY_SLOP_MM
-                    || (dist - (r1 - r2).abs()).abs() <= TANGENCY_SLOP_MM
-                {
-                    vec![[c1_2d[0] + proj * ex[0], c1_2d[1] + proj * ex[1]]]
-                } else {
-                    continue;
-                };
-                let (cand_2d, max_snap) = if is_shallow_tangency && candidates_2d.len() == 2 {
+                let [first, second] = [c1_2d, c2_2d].map(|[u, v]| Point2::new(u, v));
+                let crossings = circle_intersections(first, r1, second, r2).unwrap_or_default();
+                let touch = crossings
+                    .iter()
+                    .all(Option::is_none)
+                    .then(|| circle_touch(first, r1, second, r2, TANGENCY_SLOP_MM))
+                    .flatten();
+                let candidates_2d = crossings
+                    .into_iter()
+                    .chain([touch])
+                    .flatten()
+                    .map(|point| {
+                        let Point2 { u, v } = point.get();
+                        [u, v]
+                    })
+                    .collect::<Vec<_>>();
+                let is_shallow_tangency = crossings.iter().all(Option::is_some)
+                    && ((r1 + r2 - dist) <= SHALLOW_TANGENCY_OVERLAP_MM
+                        || (dist - (r1 - r2).abs()) <= SHALLOW_TANGENCY_OVERLAP_MM);
+                let (cand_2d, max_snap) = if is_shallow_tangency {
                     // For a shallow tangent circle overlap lens, pick the exact
                     // intersection point that lies on the approach side of BOTH
                     // arcs (shortening both arcs so they meet cleanly without
@@ -5340,38 +5288,24 @@ fn refine_planar_circle_intersection_vertices(
                     }
                     for face in support.faces {
                         if let Some(surface) = face_surface(ir, bindings, surface_indices, face) {
-                            match &surface.geometry {
-                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(pl)) => {
-                                    let plane_normal = *pl.frame().axis().as_raw();
-                                    let plane_origin = pl.origin().get();
-                                    let old_err =
-                                        p_old.vector_from(plane_origin).dot(plane_normal).abs();
-                                    let new_err =
-                                        p_new.vector_from(plane_origin).dot(plane_normal).abs();
-                                    if new_err > old_err + MAX_OTHER_DEGRADATION_MM {
-                                        ok = false;
-                                        break;
-                                    }
-                                }
-                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl))
-                                    if snap_dist > MAX_F32_SNAP_MM =>
-                                {
-                                    let cyl_axis = *cyl.frame().axis().as_raw();
-                                    let cyl_origin = cyl.origin().get();
-                                    let cyl_radius = cyl.radius().get();
-                                    let radial_err = |pt: Point3| {
-                                        let offset = pt.vector_from(cyl_origin);
-                                        let rad = offset - cyl_axis.scale(offset.dot(cyl_axis));
-                                        (rad.norm() - cyl_radius).abs()
-                                    };
-                                    if radial_err(p_new)
-                                        > radial_err(p_old) + MAX_OTHER_DEGRADATION_MM
-                                    {
-                                        ok = false;
-                                        break;
-                                    }
-                                }
-                                _ => {}
+                            let surface = match &surface.geometry {
+                                SurfaceGeometry::Solved(
+                                    plane @ SolvedSurfaceGeometry::Plane(_),
+                                ) => plane,
+                                SurfaceGeometry::Solved(
+                                    cylinder @ SolvedSurfaceGeometry::Cylinder(_),
+                                ) if snap_dist > MAX_F32_SNAP_MM => cylinder,
+                                _ => continue,
+                            };
+                            if surface
+                                .signed_distance(p_new)
+                                .zip(surface.signed_distance(p_old))
+                                .is_some_and(|(new, old)| {
+                                    new.abs() > old.abs() + MAX_OTHER_DEGRADATION_MM
+                                })
+                            {
+                                ok = false;
+                                break;
                             }
                         }
                     }
@@ -5891,9 +5825,12 @@ fn shell_of_face(ir: &mut CadIr, face: usize) -> Option<&mut Shell> {
     ir.geometry.shells.iter_mut().find(|item| item.id == *shell)
 }
 
+/// The points of `pcurve` at `parameters` on `surface`. `chart` maps the
+/// parameters that `pcurve` is drawn in to those of `surface`.
 fn lifted_standard_support_parameters<const N: usize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
+    chart: &ArcChart,
     pcurve: &PcurveGeometry,
     parameters: [f64; N],
 ) -> Result<[Option<Point3>; N], cadmpeg_core::decode::ResourceLimit> {
@@ -5907,6 +5844,7 @@ fn lifted_standard_support_parameters<const N: usize>(
         else {
             continue;
         };
+        let uv = chart.point(uv.get());
         points[index] = match cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
             surface,
@@ -5918,6 +5856,31 @@ fn lifted_standard_support_parameters<const N: usize>(
         };
     }
     Ok(points)
+}
+
+impl StandardEdgeSupport {
+    /// The points of the support pcurve `side` at `parameters`, or `None` when
+    /// its carrier is procedural.
+    fn lifted<const N: usize>(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        side: usize,
+        parameters: [f64; N],
+    ) -> Result<Option<[Option<Point3>; N]>, cadmpeg_core::decode::ResourceLimit> {
+        let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) =
+            &self.carriers[side]
+        else {
+            return Ok(None);
+        };
+        lifted_standard_support_parameters(
+            ctx,
+            surface,
+            &self.charts[side],
+            &self.pcurves[side],
+            parameters,
+        )
+        .map(Some)
+    }
 }
 
 /// The points of `ends` in the order in which the native support passes them,
@@ -5935,13 +5898,11 @@ fn standard_native_support_endpoint_pair(
     }
 
     let mut lifted = [[None; 2]; 2];
-    for (index, (carrier, pcurve)) in support.carriers.iter().zip(&support.pcurves).enumerate() {
-        let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) = carrier
-        else {
+    for (side, lifted) in lifted.iter_mut().enumerate() {
+        let Some(points) = support.lifted(ctx, side, support.parameter_range)? else {
             return Ok(None);
         };
-        lifted[index] =
-            lifted_standard_support_parameters(ctx, surface, pcurve, support.parameter_range)?;
+        *lifted = points;
     }
     let [[Some(first_start), Some(first_end)], [Some(second_start), Some(second_end)]] = lifted
     else {

@@ -381,7 +381,6 @@ dependencies = [
  "cadmpeg-protein",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "encoding_rs",
  "flate2",
  "serde",
  "serde_json",
@@ -550,7 +549,6 @@ dependencies = [
  "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "encoding_rs",
  "hashbrown",
  "hdf5-reader",
  "itoa",
@@ -595,9 +593,11 @@ name = "cadmpeg-container"
 version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
+ "encoding_rs",
  "flate2",
  "zip",
 ]
@@ -641,6 +641,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-test-features",
+ "encoding_rs",
  "libm",
  "memchr",
  "proc-macro2",

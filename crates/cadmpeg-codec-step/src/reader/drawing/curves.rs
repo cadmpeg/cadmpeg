@@ -4,19 +4,21 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FiniteVector, HypotDirection2, UnitVector2};
+use cadmpeg_ir::units::{FiniteVector, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::super::geometry::nurbs_curve_definition;
+use super::super::placement2::{direction2, placement2, point2, Placement2};
 use super::super::{named_parameter, RecordExt, ValueExt};
-use super::{area, placement2, Placement2};
+use super::area;
 
 /// A trim point that lies on its circle or ellipse within this fraction of the
 /// radius.
@@ -119,7 +121,7 @@ fn curve_geometry(
             .get(1)?
             .list()?
             .iter()
-            .map(|at| FiniteVector::new(point(exchange, at.reference()?, unit)?))
+            .map(|at| FiniteVector::new(point2(exchange, at.reference()?, unit)?))
             .collect::<Option<Vec<_>>>()?;
         match *points.as_slice() {
             [start, end] => DrawingCurveGeometry::Line { start, end },
@@ -183,7 +185,7 @@ fn nurbs(
     let poles = definition
         .control_points
         .iter()
-        .map(|&pole| point(exchange, pole, unit).map(|[u, v]| Point2::new(u, v)))
+        .map(|&pole| point2(exchange, pole, unit).map(|[u, v]| Point2::new(u, v)))
         .collect::<Option<Vec<_>>>()?;
     PcurveNurbs::from_lanes(
         definition.degree,
@@ -239,24 +241,22 @@ impl Conic {
             .then(|| atan2(across, along))
     }
 
-    /// The whole curve, or the piece between the parameters of `range`. An
-    /// ellipse whose longer radius is across the x axis has its major axis
-    /// there, a quarter turn on.
+    /// The whole curve, or the piece between the parameters of `range`.
     fn piece(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
-        let ([x, y], [along, across]) = (self.placement.x_axis, self.radii);
-        let (major, radii, quarter) = if along >= across {
-            ([x, y], [along, across], 0.0)
-        } else {
-            ([-y, x], [across, along], std::f64::consts::FRAC_PI_2)
+        let stored = EllipseAxes {
+            angle: 0.0,
+            radii: self.radii,
+            range,
         };
+        let axes = stored.major_first();
         DrawingCurveGeometry::conic_piece(
             FiniteVector::new(self.placement.origin)?,
-            UnitVector2::new(major)?,
+            stored.major_direction(UnitVector2::new(self.placement.x_axis)?),
             [
-                PositiveLength::new(radii[0])?,
-                PositiveLength::new(radii[1])?,
+                PositiveLength::new(axes.radii[0])?,
+                PositiveLength::new(axes.radii[1])?,
             ],
-            range.map(|range| range.map(|parameter| parameter - quarter)),
+            axes.range,
         )
     }
 }
@@ -280,20 +280,20 @@ impl Trims<'_> {
     fn point(&self, trim: &[Value]) -> Option<[f64; 2]> {
         trim.iter()
             .find_map(ValueExt::reference)
-            .and_then(|id| point(self.exchange, id, self.unit))
+            .and_then(|id| point2(self.exchange, id, self.unit))
     }
 
     fn on_line(&self, line: &[Value], trim: &Value) -> Option<[f64; 2]> {
         let trim = trim.list()?;
         let by_parameter = || {
             let at = Self::parameter(trim)?;
-            let start = point(self.exchange, line.get(1)?.reference()?, self.unit)?;
+            let start = point2(self.exchange, line.get(1)?.reference()?, self.unit)?;
             let vector = self
                 .exchange
                 .records()
                 .get(line.get(2)?.reference()?)?
                 .partial("VECTOR")?;
-            let axis = direction(self.exchange, vector.parameters.get(1)?.reference()?)?;
+            let axis = direction2(self.exchange, vector.parameters.get(1)?.reference()?)?;
             let length = vector.parameters.get(2)?.typed_number()? * self.unit;
             Some([
                 start[0] + at * length * axis[0],
@@ -316,24 +316,5 @@ impl Trims<'_> {
         } else {
             by_point().or_else(by_parameter)
         }
-    }
-}
-
-/// A two-dimensional `CARTESIAN_POINT` scaled by `unit`.
-pub(super) fn point(exchange: &Exchange, id: u64, unit: f64) -> Option<[f64; 2]> {
-    let partial = exchange.records().get(id)?.partial("CARTESIAN_POINT")?;
-    match partial.parameters.get(1)?.list()? {
-        [x, y] => Some([x.typed_number()? * unit, y.typed_number()? * unit]),
-        _ => None,
-    }
-}
-
-/// A two-dimensional `DIRECTION` of unit length.
-pub(super) fn direction(exchange: &Exchange, id: u64) -> Option<[f64; 2]> {
-    let partial = exchange.records().get(id)?.partial("DIRECTION")?;
-    match partial.parameters.get(1)?.list()? {
-        [x, y] => HypotDirection2::normalized_with_length([x.typed_number()?, y.typed_number()?])
-            .map(|(direction, _)| direction.get()),
-        _ => None,
     }
 }

@@ -135,7 +135,7 @@ fn breaks(geometry: &PcurveGeometry) -> Vec<f64> {
 
 /// What the resolution of one coedge's pcurve uses reads.
 pub(crate) struct UseFrame<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) chart: &'a Chart<'ir>,
     pub(crate) alpha: f64,
     /// The model points the coedge starts and ends at, in traversal order.

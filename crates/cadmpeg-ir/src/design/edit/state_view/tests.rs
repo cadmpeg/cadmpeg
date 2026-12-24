@@ -358,6 +358,66 @@ fn chain_at_the_bound_resolves_and_one_past_is_refused() {
 }
 
 #[test]
+fn a_usable_state_is_current_through_its_whole_chain() {
+    let mut ir = current_document();
+    ir.design.evaluations = vec![
+        evaluation(1, StateBase::Current(position(1))),
+        evaluation(2, StateBase::Evaluation(id("evaluation", 1))),
+    ];
+    let limits = ResourceLimits::default();
+    let usable = |ir: &CadIr, positions: &[Position]| {
+        ir.usable_state_at(&id("definition", 1), None, positions, &limits)
+            .expect("no ceiling")
+            .map(|(evaluation, state)| {
+                assert_eq!(
+                    Ok(state),
+                    ir.resolved_evaluation_state(&evaluation.id, &limits)
+                );
+                evaluation.id.clone()
+            })
+    };
+    let (one, two) = (position(2), position(3));
+    assert_eq!(
+        usable(&ir, std::slice::from_ref(&two)),
+        Some(id("evaluation", 2))
+    );
+    assert_eq!(usable(&ir, &[position(7)]), None);
+    assert_eq!(
+        usable(&ir, &[position(7), two.clone(), one.clone()]),
+        Some(id("evaluation", 2))
+    );
+
+    for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
+        let mut stale = ir.clone();
+        stale.design.evaluations[0].status = status;
+        assert_eq!(usable(&stale, std::slice::from_ref(&one)), None);
+        assert_eq!(usable(&stale, std::slice::from_ref(&two)), None);
+        let mut stale = ir.clone();
+        stale.design.scopes[0].current[0].status = status;
+        assert_eq!(usable(&stale, std::slice::from_ref(&two)), None);
+    }
+    let mut incomplete = ir.clone();
+    incomplete.design.evaluations[0].content = None;
+    assert_eq!(usable(&incomplete, std::slice::from_ref(&two)), None);
+    assert_eq!(
+        ir.usable_state_at(
+            &id("definition", 1),
+            Some(&id("configuration", 1)),
+            [&two],
+            &limits
+        ),
+        Ok(None)
+    );
+    let one_link = ResourceLimits {
+        max_state_chain_depth: 1,
+        ..limits
+    };
+    assert!(ir
+        .usable_state_at(&id("definition", 1), None, [&two], &one_link)
+        .is_err());
+}
+
+#[test]
 fn current_state_resolves_scope_owned_bodies_and_listed_occurrences() {
     let mut ir = current_document();
     ir.model.product_definitions[0].bodies.clear();

@@ -5742,7 +5742,12 @@ class-`200` side uses including at least one source-linked use. In a class-`79`
 table the sole unlinked side is an owned cylinder; an unlinked class-`29`
 side is an owned cylinder or extrusion. Unique same-feature cap rows with
 complete standard envelopes, one common held axis, and matching transverse
-corners define the ordered direction and distance. When these retained cap
+corners define the ordered direction and distance. A later feature can trim a
+retained cap, so that the transverse corners of the two caps differ. The cap
+stations still define the direction and distance when a source-linked
+nonvisible plane side lies inside both cap envelopes and reaches both
+stations. Without such a side, a class-`29` side that lies inside the caps
+proves only the direction. When these retained cap
 uses are present, an unlinked visible cylinder alone does not establish the
 original sweep extent.
 When a class-`29` table has one linked side and one unlinked cylinder, the
@@ -5895,14 +5900,18 @@ An agreeing native endpoint pair witnesses the complete projected circle
 pcurve with that interval.
 
 Two partial cylinder domains define a shared straight generator when their
-axis lines and radii agree and exactly one angular boundary of each domain
-contains both edge vertices. A direct eight-slot endpoint chart or a counted
+axis lines and radii agree, exactly one angular boundary of each domain
+contains both edge vertices, and the domains lie on opposite sides of that
+boundary. A direct eight-slot endpoint chart or a counted
 two-row chart supplies two complete parameter paths. At least one path has
 exactly constant `u` and distinct axial endpoints. Each full path stays inside
 its stored domain, maps to the same ordered vertex pair, and has angular
 travel within the angular tolerance and radius-scaled positional tolerance.
 The constant-`u` path fixes the line origin and the cylinder axis fixes its
 direction. The oriented edge interval spans its two vertices.
+A type-`1` boundary curve of a hole follows the same rule, but both of its
+paths can vary within the angular tolerance. The first path then fixes the
+line origin.
 
 A complete plane chart maps solved boundary vertices to cap parameters.
 For a two-circle loop, these parameters match both proved circle intervals,
@@ -6203,9 +6212,14 @@ Root feature-definition class `928` selects a shell operation. The feature's
 unique owned dimension of kind `209` stores the positive wall thickness in
 the principal model length unit. The `geoms_affected` surface identifiers
 select the removed faces. Each surface joins its generating feature through
-its surface row and that feature's result-surface roster. Repeated or
-unresolved identifiers retain the native selection. A missing, repeated,
-non-positive, or unread wall dimension leaves thickness unread.
+its surface row and that feature's result-surface roster. A roster whose
+identifiers occur once, but of which only some join, is a partial selection: it
+keeps its source order, names each face through its unique surface row when that
+row's `feat_id` feature precedes the shell, and leaves each other member as a
+native pick of its identifier. A roster that has a repeated identifier, or no
+identifier with a surface row of another feature, stays a native selection. The
+source surfaces of a thicken and of a merge follow the same rule. A missing,
+repeated, non-positive, or unread wall dimension leaves thickness unread.
 
 A shell class-210 result surface can link directly to its preceding surface.
 A related-form class-214 entry of the shell's table with a non-surface entity
@@ -6217,12 +6231,15 @@ preceding surface, and the named surface is the only result surface without a
 link among the producers of the named and the linked surfaces. Otherwise the selection is unread (DE-45). The `geoms_affected` identifiers take
 precedence.
 
-When every such link joins unique planar surfaces with opposite face senses,
-the carrier frame and stored face sense define each preceding outward
-normal. The signed separation along these outward normals gives the wall
-side: negative selects inside and positive selects outside. All magnitudes
-agree with the wall dimension. A missing, conflicting, or nonplanar link
-leaves direction unread.
+When such a link joins two planar surfaces with opposite face senses, the
+carrier frame and stored face sense define the preceding outward normal. The
+signed separation along the outward normal gives the wall side: negative
+selects inside and positive selects outside. At least one link joins planar
+surfaces, and all planar links agree in sign and in magnitude with the wall
+dimension. A link to a curved surface, or to a surface without a placed
+carrier, gives no separation, and the planar links decide. A link without a
+unique preceding or result surface, or a conflict between planar links, leaves
+direction unread.
 
 ### Flat sheet wall form
 

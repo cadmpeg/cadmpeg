@@ -399,8 +399,11 @@ pub(crate) enum Sides {
     Two,
     /// The end is the second side, and the first side has no extent.
     Second,
-    /// Both stored sides lie on one side of the origin.
+    /// Both stored distances lie on one side of the origin.
     Same,
+    /// The targets of both stored sides lie on one side of the origin. The end
+    /// is the target of the side `last`, and the start that of the other side.
+    Ahead { last: usize },
 }
 
 /// How far an extrusion goes, by the numbers and the groups that state it.
@@ -682,7 +685,7 @@ pub(crate) fn read<'a>(
                 TravelSides::One(travel_end(far))
             }
             Sides::Two => TravelSides::Two(travel_end(far), travel_end(near)),
-            Sides::Second => TravelSides::Unread,
+            Sides::Second | Sides::Ahead { .. } => TravelSides::Unread,
             Sides::Same => {
                 let near = near.distance().map_or(0.0, |distance| -distance);
                 let far = far.distance().unwrap_or(0.0);

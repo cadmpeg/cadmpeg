@@ -231,6 +231,31 @@ impl History {
         false
     }
 
+    /// The definition whose scope holds the state that `anchor` names.
+    fn scope_at(&self, anchor: Anchor<'_>) -> Option<&ProductDefinitionId> {
+        let container = match anchor {
+            Anchor::Input(member) | Anchor::At(Position::After(member)) => match member {
+                Member::Feature(_) => return self.scope_of(member),
+                Member::Container(id) => id,
+            },
+            Anchor::At(Position::Start(id)) => id,
+        };
+        self.roots
+            .get(container.as_str())
+            .or_else(|| self.scope_of(&Member::Container(container.clone())))
+    }
+
+    /// Every feature that the state `anchor` names can contain.
+    fn features_in(&self, anchor: Anchor<'_>) -> Vec<FeatureId> {
+        match self.extent(anchor) {
+            Some(Extent::Root(root)) => self.features_of(root),
+            Some(Extent::Path(steps, inclusive)) => {
+                self.features_held(&steps, inclusive).into_iter().collect()
+            }
+            None => Vec::new(),
+        }
+    }
+
     /// The features whose paths the steps hold ([`Self::holds`]). Each lies
     /// under a member that its container lists before one of the steps, under
     /// any member of a container of unstated order, or, where `inclusive`,

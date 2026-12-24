@@ -3,7 +3,9 @@
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use cadmpeg_asm::dialect::DECLARED_SAVE_FORMAT_MAJOR;
-use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{
+    ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View,
+};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::ids::IdentityKey;
@@ -17,7 +19,7 @@ mod property_admission;
 use super::{built_in_property_name, known_property_set_fmtid, preview_bytes, MetadataProjection};
 use crate::loss::InventorLossCode;
 use crate::native::{DatabaseIssueRecord, DatabaseRecord, VersionTupleRecord};
-use crate::property_set::PropertyValue;
+use crate::property_set::{Property, PropertyValue};
 use crate::test_support::test_fixtures::{
     acis_kernel_stream, acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
     primary_envelope_fixture_with, primary_envelope_fixture_with_design,
@@ -25,6 +27,8 @@ use crate::test_support::test_fixtures::{
     EnvelopeDeclarations,
 };
 use crate::InventorCodec;
+use cadmpeg_container::property_set::value::{StoredText, Value, CODE_PAGE_UTF16};
+use cadmpeg_container::property_set::SUMMARY_INFORMATION;
 
 fn validation_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let arena = DecodeArena::new();
@@ -84,16 +88,11 @@ fn flat_pattern_extent_text_is_a_property_under_its_own_name() {
     );
     let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking");
     let mut projection = MetadataProjection::default();
-    let width = PropertyValue::Float {
-        type_code: 5,
-        value: 1.5,
-    };
     projection.consider(
         &tracking,
-        63,
         &property_key(63),
         Some("Flat Pattern Extents Width"),
-        &width,
+        &property(63, 5, Value::Float(1.5), "1.5"),
     );
     consider(
         &mut projection,
@@ -126,11 +125,26 @@ fn consider(
     name: Option<&str>,
     value: &str,
 ) {
-    let value = PropertyValue::String {
-        type_code: 31,
-        value: value.to_owned(),
-    };
-    projection.consider(fmtid, id, &property_key(id), name, &value);
+    let stored = Value::Text(StoredText {
+        view: View::over_retained(&[]),
+        code_page: CODE_PAGE_UTF16,
+    });
+    projection.consider(
+        fmtid,
+        &property_key(id),
+        name,
+        &property(id, 31, stored, value),
+    );
+}
+
+fn property<'a>(id: u32, type_code: u16, value: Value<'a>, scalar: &str) -> Property<'a> {
+    Property {
+        id,
+        name: None,
+        value: PropertyValue::Typed { type_code, value },
+        scalar: Some(scalar.to_owned()),
+        raw: View::over_retained(&[]),
+    }
 }
 
 fn text(value: &str) -> AttributeValue {
@@ -210,13 +224,7 @@ fn a_summary_field_with_two_values_is_unset_and_counted_once() {
 #[test]
 fn a_property_without_a_name_is_counted_and_leaves_the_summary_fields() {
     let mut projection = MetadataProjection::default();
-    consider(
-        &mut projection,
-        &super::FMTID_SUMMARY_INFORMATION,
-        2,
-        None,
-        "Windows",
-    );
+    consider(&mut projection, &SUMMARY_INFORMATION, 2, None, "Windows");
     consider(&mut projection, &[0; 16], 70, None, "12 mm");
     assert_eq!(projection.title, None);
     assert!(projection.named.is_empty());
@@ -243,13 +251,9 @@ fn a_number_and_its_text_are_different_values_of_a_named_property() {
     consider(&mut projection, &[0; 16], 2, Some("Revision"), "1");
     projection.consider(
         &[0; 16],
-        3,
         &property_key(3),
         Some("Revision"),
-        &PropertyValue::Signed {
-            type_code: 3,
-            value: 1,
-        },
+        &property(3, 3, Value::Signed(1), "1"),
     );
     assert_eq!(
         named(&projection),
@@ -344,10 +348,12 @@ fn inventor_clipboard_preview_requires_matching_png_dimensions() {
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic preview fits policy");
-    let value = PropertyValue::Clipboard {
+    let value = PropertyValue::Typed {
         type_code: 0x0047,
-        format: u32::MAX,
-        data: root,
+        value: Value::Clipboard {
+            format: u32::MAX,
+            data: root,
+        },
     };
     assert_eq!(
         preview_bytes(&value).map(|(_, media)| media),
@@ -358,10 +364,12 @@ fn inventor_clipboard_preview_requires_matching_png_dimensions() {
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic preview fits policy");
-    let value = PropertyValue::Clipboard {
+    let value = PropertyValue::Typed {
         type_code: 0x0047,
-        format: u32::MAX,
-        data: root,
+        value: Value::Clipboard {
+            format: u32::MAX,
+            data: root,
+        },
     };
     assert!(preview_bytes(&value).is_none());
 }
@@ -1048,10 +1056,15 @@ fn a_bound_colour_reaches_the_faces_of_the_current_geometry_and_of_each_state() 
 fn codes(
     stats: &cadmpeg_asm::brep::stats::Stats,
 ) -> Vec<(cadmpeg_ir::report::loss::LossKind, String)> {
-    super::kernel_stats_losses(stats)
-        .into_iter()
-        .map(|loss| (loss.code, loss.message))
-        .collect()
+    cadmpeg_asm::brep::AsmBrep {
+        stats: stats.clone(),
+        ..Default::default()
+    }
+    .losses()
+    .iter()
+    .filter_map(super::kernel_loss)
+    .map(|loss| (loss.code, loss.message))
+    .collect()
 }
 
 #[test]
@@ -1102,6 +1115,62 @@ fn kernel_stats_report_unread_tolerant_coedge_extensions() {
     assert!(losses[1]
         .1
         .starts_with("3 tolerant coedge record(s) keep their parameter interval"));
+}
+
+#[test]
+fn kernel_stats_report_curves_that_the_document_lacks() {
+    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
+    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
+    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
+    stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+    let losses = codes(&stats);
+    let starts = [
+        (
+            InventorLossCode::GeometryProceduralCurveUndecoded,
+            "2 edge(s) ",
+        ),
+        (InventorLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
+        (
+            InventorLossCode::GeometryUseCurveIntervalInvalid,
+            "5 tolerant-coedge use curve(s) ",
+        ),
+    ];
+    assert_eq!(losses.len(), starts.len());
+    for ((code, message), (expected, start)) in losses.iter().zip(starts) {
+        assert_eq!(*code, expected.kind());
+        assert!(message.starts_with(start), "{message}");
+    }
+}
+
+#[test]
+fn an_edge_with_a_fitted_curve_is_charged() {
+    let brep = cadmpeg_asm::brep::AsmBrep {
+        approximated_procedural_curve_edges: vec![
+            cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+                edge: cadmpeg_ir::ids::EdgeId::try_from("inventor:brep:edge#7").unwrap(),
+                record_index: 7,
+                max_residual: 2.5e-4,
+            },
+        ],
+        ..Default::default()
+    };
+    let losses = brep
+        .losses()
+        .iter()
+        .filter_map(super::kernel_loss)
+        .collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        loss.code,
+        InventorLossCode::GeometryProceduralCurveApproximated.kind()
+    );
+    assert!(loss
+        .message
+        .starts_with("1 cacheless procedural intcurve edge(s) "));
 }
 
 #[test]

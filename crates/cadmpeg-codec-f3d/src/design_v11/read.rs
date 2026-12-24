@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -46,6 +46,7 @@ use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
     OriginClassification, OriginEntity,
 };
+use crate::design::face_resolve::placement_origin;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
@@ -1684,6 +1685,27 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The sketch curve whose own record is `identity`, when its owning sketch
+    /// strictly precedes `holder`.
+    pub(super) fn sketch_curve_record_target(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+        holder: &FeatureId,
+    ) -> Option<PickTarget> {
+        let record = u32::try_from(identity).ok()?;
+        let curve = (*self
+            .index
+            .curves_by_record
+            .get(&(native_stream(&scope.id)?, record))?)?;
+        self.sketch_curve_target(
+            scope,
+            u64::from(curve.owner_reference?),
+            curve.primary_id.get(),
+            holder,
+        )
+    }
+
     /// The unit normal of the stored plane of the spatial sketch that holds the
     /// curve `pick`.
     pub(super) fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
@@ -1854,15 +1876,7 @@ impl<'a> Read<'a> {
                     return None;
                 };
                 let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
-                let origin = frame.origin.get();
-                let x = frame.x_axis.as_raw();
-                let y = frame.y_axis.as_raw();
-                let pt2 = pt2.get();
-                FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                    origin.x + pt2.u * x.x + pt2.v * y.x,
-                    origin.y + pt2.u * x.y + pt2.v * y.y,
-                    origin.z + pt2.u * x.z + pt2.v * y.z,
-                ))
+                FinitePoint3::new(in_frame(frame, pt2.get()))
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
@@ -1949,6 +1963,26 @@ impl<'a> Read<'a> {
             .get(&component)?
             .get(&identity)
             .copied()
+    }
+
+    /// Whether the operand of `scope` at `record` selects an origin plane that
+    /// is not found as an origin of `scope`'s own component, so its frame can
+    /// differ from the frame of that component.
+    pub(super) fn is_foreign_origin_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> bool {
+        let (Some(stream), Some(selection)) =
+            (native_stream(&scope.id), self.entity(scope, record))
+        else {
+            return false;
+        };
+        let identity = selection.primary_identity;
+        matches!(
+            classify_origin_entity(self.index.design_types, stream, identity),
+            OriginClassification::Origin(OriginEntity::Plane(_))
+        ) && self.origin_entity(scope, identity).is_none()
     }
 
     /// The origin entity of the stream's root component (smallest
@@ -2063,11 +2097,13 @@ impl<'a> Read<'a> {
         ))
     }
 
+    /// The registered origin plane that the support selection of a coil names,
+    /// with its plane in the frame of the component.
     pub(super) fn coil_support(
         &self,
         scope: &'a DesignParameterScope,
         placement: &crate::records::feature::coil::DesignCoilPlacement,
-    ) -> Option<Picked> {
+    ) -> Option<(Picked, PlaneValue)> {
         use crate::records::feature::coil::DesignCoilSelection;
         let DesignCoilSelection::Persistent {
             primary_identity,
@@ -2081,10 +2117,13 @@ impl<'a> Read<'a> {
         if origins.len() != 6 {
             return None;
         }
-        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+        let entity @ OriginEntity::Plane(ordinal) = *origins.get(primary_identity)? else {
             return None;
         };
-        Some(origin_pick(placement.selection_record_index, entity))
+        Some((
+            origin_pick(placement.selection_record_index, entity),
+            principal_plane(ordinal)?,
+        ))
     }
 
     /// The work plane that the operand at `record` names.
@@ -2111,17 +2150,7 @@ impl<'a> Read<'a> {
         else {
             return None;
         };
-        let [x, y, z] = [
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ];
-        let (normal, x_axis) = [(z, x), (y, z), (x, y)][ordinal];
-        Some(PlaneValue {
-            origin: FinitePoint3::ZERO,
-            normal: UnitVector3::normalized(normal)?,
-            x_axis: UnitVector3::normalized(x_axis)?,
-        })
+        principal_plane(ordinal)
     }
 
     /// The scalar owner of `scope` at `ordinal` of its local order.
@@ -2227,7 +2256,7 @@ impl<'a> Read<'a> {
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
-    /// names in the state before the Hole, with whether its placement supplies it.
+    /// names in the state before the Hole, with whether the decoder assumes it.
     pub(super) fn hole_start_face(
         &self,
         scope: &DesignParameterScope,
@@ -2244,17 +2273,18 @@ impl<'a> Read<'a> {
                 &self.index.scope_histories,
             );
         }
-        let (selected, slot) =
+        let (selected, placed) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((slot, true))
+        (selected == record).then_some((placed.slot, !placed.drilled))
     }
 
-    /// The outward normal of the one plane face that `group` selects.
-    pub(super) fn outward(
+    /// The plane of the one plane face that `group` selects in the state before
+    /// the feature, whose normal points out of the body.
+    pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
-    ) -> Option<Vector3> {
+    ) -> Option<PlaneValue> {
         let [member] = group.members() else {
             return None;
         };
@@ -2266,11 +2296,15 @@ impl<'a> Read<'a> {
         let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
             return None;
         };
-        let normal = Vector3::from(*plane.frame().axis());
-        Some(if face.reversed {
-            normal.scale(-1.0)
-        } else {
-            normal
+        let normal = *plane.frame().axis();
+        Some(PlaneValue {
+            origin: plane.origin(),
+            normal: if face.reversed {
+                normal.negated()
+            } else {
+                normal
+            },
+            x_axis: *plane.frame().reference(),
         })
     }
 
@@ -2438,14 +2472,97 @@ impl<'a> Read<'a> {
 
     /// The unit normal of the sketch that holds the profile of `scope`.
     pub(super) fn profile_normal(&self, scope: &'a DesignParameterScope) -> Option<Vector3> {
+        Some(self.profile_plane(scope)?.1)
+    }
+
+    /// A point and the unit normal of the plane of the profile sketch.
+    pub(super) fn profile_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<(Point3, Vector3)> {
+        let placement = self.profile_placement(scope)?;
+        let rows = placement.transform();
+        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+        Some((placement_origin(placement, false), normal))
+    }
+
+    /// Discs that hold the curves of the sketch that holds the profile of
+    /// `scope`, each as its centre in model space and its radius. Construction
+    /// curves bound no profile. `None` where the sketch has no curve, or one of
+    /// another kind than a line, a circle, or an ellipse.
+    pub(super) fn profile_sketch_discs(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<Vec<(Point3, f64)>> {
+        let sketch = crate::record_ids::neutral_sketch_id(self.profile_placement(scope)?);
+        let frame = self.sketch_planes.get(&sketch)?.as_ref()?;
+        let mut discs = Vec::new();
+        for entity in self
+            .planar_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch && entity.construction != Some(true))
+        {
+            match entity.definition.solved_curve()? {
+                PlanarCurve::Point(_) => {}
+                PlanarCurve::Line { start, end } => {
+                    discs.extend([start, end].map(|end| (in_frame(frame, end.get()), 0.0)));
+                }
+                PlanarCurve::Circle { center, radius }
+                | PlanarCurve::Arc { center, radius, .. }
+                | PlanarCurve::Ellipse {
+                    center,
+                    radii: [radius, _],
+                    ..
+                } => discs.push((in_frame(frame, center.get()), radius.get())),
+                _ => return None,
+            }
+        }
+        (!discs.is_empty()).then_some(discs)
+    }
+
+    /// Whether the component of the profile sketch, or of `scope` where no sketch
+    /// holds the profile, owns the scope `plane`. A sketch without a known scope
+    /// has the component of `scope` only in a document of one component.
+    pub(super) fn shares_profile_component(
+        &self,
+        scope: &'a DesignParameterScope,
+        plane: &DesignParameterScope,
+    ) -> bool {
+        let holder = match self.profile_placement(scope) {
+            None => Some(scope),
+            Some(placement) => placement
+                .scope_record_index
+                .and_then(|sketch| self.scope(scope, sketch))
+                .or_else(|| self.has_one_component(scope).then_some(scope)),
+        };
+        holder.is_some_and(|holder| holder.product_owner == plane.product_owner)
+    }
+
+    /// Whether the document of `scope` has one component.
+    fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
+        let stream = native_stream(&scope.id);
+        let mut components = self
+            .index
+            .records
+            .design_component_naming_spaces
+            .iter()
+            .filter(|space| native_stream(&space.id) == stream)
+            .map(|space| space.component_record_index);
+        let first = components.next();
+        self.scope.spanned.len() == 1 && components.all(|component| Some(component) == first)
+    }
+
+    fn profile_placement(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSketchPlacement> {
         let profile = scope.extrude_profile().or_else(|| {
             self.group(scope, DesignOperandRole::PROFILE)?
                 .sketch_profile
                 .as_ref()
         })?;
         let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
-        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
-        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
+        *self.index.sketch_placements.get(&key)?
     }
 
     /// The profile that `group` selects: the sketch or its regions, where the
@@ -2531,6 +2648,17 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
+/// The model-space place of `point` of the plane of `frame`.
+fn in_frame(frame: &FrameValue, point: Point2) -> Point3 {
+    let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
+    let origin = frame.origin.get();
+    Point3::new(
+        origin.x + point.u * x.x + point.v * y.x,
+        origin.y + point.u * x.y + point.v * y.y,
+        origin.z + point.u * x.z + point.v * y.z,
+    )
+}
+
 /// The lowercased component UUID of `scope`'s owning component, if it names one.
 fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     let crate::records::feature::owner::DesignScopeOwner::Component(id) =
@@ -2560,6 +2688,21 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
+}
+
+/// The origin plane at `ordinal` of its component, in the frame of the component.
+fn principal_plane(ordinal: usize) -> Option<PlaneValue> {
+    let [x, y, z] = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    let (normal, x_axis) = *[(z, x), (y, z), (x, y)].get(ordinal)?;
+    Some(PlaneValue {
+        origin: FinitePoint3::ZERO,
+        normal: UnitVector3::normalized(normal)?,
+        x_axis: UnitVector3::normalized(x_axis)?,
+    })
 }
 
 /// The pick of the operand at `record`, which names the origin `entity`.
@@ -2653,7 +2796,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let index = Index::new(
             &document.records,
@@ -2841,7 +2984,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let mut index = Index::new(
             &document.records,

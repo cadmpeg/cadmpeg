@@ -14,7 +14,7 @@ use crate::layout::{
     indexed_design_record_header as indexed_header, paste_context_owner_tail as context_tail,
     paste_typed_context_owner_tail as typed_context_tail,
 };
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::occurrence_transfer::{
     DesignPasteOwner, COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
@@ -47,7 +47,7 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
 
 /// The owner collection and the component that the frame of `context` names:
 /// its two last references and its paired record, with the collection directly
-/// after them.
+/// after them. The frame can hold other records.
 pub(super) fn context_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -55,9 +55,6 @@ pub(super) fn context_owner(
     context: u32,
     (context_at, paired): (usize, usize),
 ) -> Option<DesignPasteOwner> {
-    if next_indexed_record_offset(bytes, context_at.checked_add(1)?) != Some(paired) {
-        return None;
-    }
     let is = |record: u32, guid: &str| {
         types
             .get(&u64::from(record))

@@ -51,7 +51,7 @@ use crate::MIN_PARALLEL_ITEMS;
 
 /// What the witness passes read.
 pub(crate) struct WitnessInput<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) pass: &'a PassAllowance,
     pub(crate) eval: Eval<'a, 'ir>,

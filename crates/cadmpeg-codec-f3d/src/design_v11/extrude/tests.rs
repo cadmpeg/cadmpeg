@@ -163,6 +163,11 @@ fn end(ordinal: u32, record: u32, member: u32) -> DesignConstructionOperandGroup
 /// An extrusion of the sketch on the xy plane, with a plane face of slot 7 at
 /// the operand record 121. `normal` is the normal of the face's plane.
 fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
+    over_face_at(8.0, form, normal, reversed)
+}
+
+/// [`over_face`] with the face at `z` mm.
+fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document {
     let mut extrusion = extrusion(stored(form));
     let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
@@ -209,7 +214,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
         .design_face_operands
         .push(face_operand(121, 7));
     let across = Vector3::new(0.0, 1.0, 0.0);
-    let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), normal, across).unwrap();
+    let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, z), normal, across).unwrap();
     let face = DesignInputEntity {
         entity: DesignGroupEntity::Face,
         slot: 7,
@@ -685,7 +690,8 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
             reversed: back,
             ..to(DesignExtrudeExtent::OneSidedToFace)
         };
-        let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
+        let z = if back { -8.0 } else { 8.0 };
+        let document = over_face_at(z, form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
         assert!(!stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
         let offset = target(limits(&stated).1).1;
@@ -1081,6 +1087,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
         document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
             profile: Some(DesignSelectedProfile::Entities(vec![rim.clone()])),
             axis: None,
+            axis_sense: None,
             inferred,
         });
         let stated = document.stated();
@@ -1091,6 +1098,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
         document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
             profile: Some(DesignSelectedProfile::Sketch(sketch)),
             axis: None,
+            axis_sense: None,
             inferred,
         });
         assert!(document.stated().marks.is_empty());
@@ -1120,7 +1128,7 @@ fn a_cut_acts_on_the_members_of_its_body_group() {
     assert_eq!(names(&targets(&stated)), [141]);
 }
 
-/// A join of a solid with the empty state makes a new body.
+/// A join with the empty state makes a new body.
 #[test]
 fn the_first_join_makes_a_new_body() {
     let join = Form {
@@ -1159,6 +1167,7 @@ fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
     extrusion.swept_selection = Some(DesignSweptSelection {
         profile: Some(DesignSelectedProfile::Sketch(sketch)),
         axis: None,
+        axis_sense: None,
         inferred: false,
     });
     let stated = with(extrusion).stated();
@@ -1792,6 +1801,7 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
 }
 
 mod cut_taper;
+mod direction_to_target;
 mod opaque_walls;
 mod plane_targets;
 mod side_controls;

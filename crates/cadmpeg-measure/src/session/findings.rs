@@ -42,7 +42,8 @@ use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Body, Edge, Face, LoopBoundary};
 
 use super::{
-    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order, Measurer,
+    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order,
+    MeasureSession,
 };
 use crate::body::{closure, BodyInput};
 use crate::budget::{ItemKind, PassAllowance};
@@ -83,7 +84,7 @@ fn warning(
     }
 }
 
-impl<'ir> Measurer<'ir> {
+impl<'ir> MeasureSession<'_, 'ir> {
     /// The ring-order and orientation findings of the document, under one
     /// pass allowance. A session refusal of `ctx` ends the call.
     pub(super) fn orientation_findings(
@@ -303,7 +304,7 @@ struct Measured<'ir> {
 
 impl<'ir> Measured<'ir> {
     /// Whether the stages did all the work that the findings of `body` read.
-    fn finished(&self, owners: &Owners<'ir>, body: &str) -> bool {
+    fn finished(&self, owners: &Owners<'_, 'ir>, body: &str) -> bool {
         !self.witnesses_ran_out
             && !self.starved.contains(body)
             && !owners
@@ -316,7 +317,7 @@ impl<'ir> Measured<'ir> {
 
     fn bodies<'a>(
         &'a self,
-        measurer: &'a Measurer<'ir>,
+        measurer: &'a MeasureSession<'a, 'ir>,
         placements: &'a FastMap<&'ir str, Outcome<Placement>>,
     ) -> BodyInput<'a, 'ir> {
         BodyInput {
@@ -332,7 +333,7 @@ impl<'ir> Measured<'ir> {
 
 /// Measurement work under one allowance.
 struct Stage<'a, 'ir> {
-    measurer: &'a Measurer<'ir>,
+    measurer: &'a MeasureSession<'a, 'ir>,
     ctx: &'a DecodeContext<'a>,
     pass: &'a PassAllowance,
     placements: &'a FastMap<&'ir str, Outcome<Placement>>,
@@ -656,7 +657,7 @@ fn placement_in(
 /// Whether `body` states all of its shells, and each has faces and is closed
 /// over `edges`.
 fn all_shells_closed<'ir>(
-    owners: &Owners<'ir>,
+    owners: &Owners<'_, 'ir>,
     edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
     body: &Body,
 ) -> bool {
@@ -679,7 +680,7 @@ fn all_shells_closed<'ir>(
 /// Whether the sign of the volume of `shell` can settle its unconfirmed
 /// faces: every face has a flux and none of them conflicts.
 fn can_settle_by_sign(
-    owners: &Owners<'_>,
+    owners: &Owners<'_, '_>,
     faces: &FastMap<&str, FaceResult<'_>>,
     shell: &ShellId,
 ) -> bool {
@@ -782,7 +783,7 @@ mod tests {
     use crate::edges::measure_edge;
     use crate::face::FaceInput;
     use crate::flux::Flux;
-    use crate::session::{MeasureInput, MeasureOptions, Measurer};
+    use crate::session::{MeasureInput, MeasureOptions, MeasureSession};
     use crate::test_support::builders::{
         rotated_cuboid, rotation, service_context, TEST_ABSOLUTE_FLOOR,
     };
@@ -825,7 +826,7 @@ mod tests {
             .collect();
         assert_eq!(scope.len(), declared.len());
         let [pass, row_pass] = [allowance, rows].map(PassAllowance::new);
-        let (findings, body_rows) = Measurer::new(input, MeasureOptions::default())
+        let (findings, body_rows) = MeasureSession::new(input, MeasureOptions::default())
             .findings_under(&ctx, &pass, &row_pass, &scope)
             .expect("findings");
         assert_eq!(body_rows.len(), declared.len());
@@ -915,7 +916,7 @@ mod tests {
             fidelity: None,
             geometry_transferred: true,
         };
-        let measurer = Measurer::new(input, MeasureOptions::default());
+        let measurer = MeasureSession::new(input, MeasureOptions::default());
         let owners = &measurer.owners;
         let face = &ir.geometry.faces[0];
         let body = Placement::identity();
@@ -1126,7 +1127,7 @@ mod tests {
             fidelity: None,
             geometry_transferred: true,
         };
-        let measurer = Measurer::new(input, MeasureOptions::default());
+        let measurer = MeasureSession::new(input, MeasureOptions::default());
         let pass = PassAllowance::new(1 << 30);
         let placement = Ok(Placement::identity());
         let mut edges = fast_map();

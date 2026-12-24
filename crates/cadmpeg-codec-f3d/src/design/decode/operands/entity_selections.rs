@@ -4,7 +4,7 @@
 use super::face_sources::indexed_operand_headers;
 use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::design::decode::text::design_record_id;
+use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::ids::native_stream;
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
@@ -19,7 +19,6 @@ use crate::metastream::next_indexed_record_offset;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
-use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
 };
@@ -214,20 +213,6 @@ pub(in crate::design::decode) struct EntitySelectionPrefix {
     pub(super) after_context_id: usize,
 }
 
-/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
-/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
-/// its first UUID code unit.
-fn unbraced_guid(text: String, units_at: usize) -> Option<(String, usize)> {
-    match text
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-    {
-        Some(inner) if inner.len() == 36 => Some((inner.to_owned(), units_at.checked_add(2)?)),
-        Some(_) => None,
-        None => Some((text, units_at)),
-    }
-}
-
 pub(in crate::design::decode) fn parse_entity_selection_prefix(
     bytes: &[u8],
     start: usize,
@@ -335,20 +320,6 @@ fn typed_nested_selection_asset_start(
         return None;
     }
     after_type_guid.checked_add(6)
-}
-
-/// Match the selected curve identity carried by a nested entity-selection frame.
-pub(in crate::design) fn entity_selection_matches_curve(
-    operand: &DesignEntitySelectionOperand,
-    curve: &SketchCurveIdentity,
-) -> bool {
-    operand.sketch_point().is_none()
-        && operand.secondary().is_some_and(|secondary| {
-            curve.primary_id.get() == secondary.identity.value
-                && secondary
-                    .curve_identity
-                    .is_none_or(|identity| curve.secondary_id == identity.value)
-        })
 }
 
 /// Direct sketch-point identity carried by a `WorkPoint` input.

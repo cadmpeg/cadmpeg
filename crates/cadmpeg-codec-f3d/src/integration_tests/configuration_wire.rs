@@ -8,7 +8,6 @@ pub(crate) mod read_back;
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
-use std::num::NonZeroI8;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
@@ -19,7 +18,7 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -59,7 +58,7 @@ fn decode(bytes: &[u8]) -> DecodeResult {
 pub(crate) fn replaced(archive: &[u8], entry: &str, payload: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let member = source.by_index_raw(index).unwrap();
         if member.name().unwrap() == entry {
@@ -460,10 +459,7 @@ pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConf
 
 /// A parameter override of `millimetres`.
 pub(crate) fn length_override(millimetres: f64) -> ParameterOverride {
-    let unit = Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: NonZeroI8::new(1).unwrap(),
-    }]);
+    let unit = Unit::from(UnitSymbol::Mm);
     ParameterOverride {
         expression: Some(Expression::Neutral(Neutral(Node::Number {
             value: NonNegativeReal::new(millimetres).unwrap(),

@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
+use super::construction::NoConeRecord;
 use super::length::{metres, weighted_metres};
 use super::record::{be16, be32, bef64, tag, take_attr};
 
@@ -64,17 +65,18 @@ pub fn surface_values(
             let origin = cone_surface.origin().get();
             let axis = cone_surface.frame().axis().as_raw();
             let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
             let half_angle = cone_surface.half_angle().get();
-            if ratio != 1.0 {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact cone carriers encode circular cones only"
-                )));
-            }
-            if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                return Err(CodecError::NotImplemented(format!(
-                    "{label} compact cone carriers require an acute positive half-angle"
-                )));
+            if let Some(reason) = NoConeRecord::of(cone_surface) {
+                return Err(CodecError::NotImplemented(match reason {
+                    NoConeRecord::Elliptical => {
+                        format!("{label} compact cone carriers encode circular cones only")
+                    }
+                    NoConeRecord::HalfAngle => {
+                        format!(
+                            "{label} compact cone carriers require an acute positive half-angle"
+                        )
+                    }
+                }));
             }
             let [sine, cosine] = super::angle::cone_half_angle_fields(half_angle);
             (

@@ -38,7 +38,7 @@ fn carrier() -> DesignComponentOccurrence {
 
 /// A root that places `a` and `b`, a part of `a` that places `c`, which
 /// [`carrier`] carries, and a definition that the root does not place, which
-/// places `d`.
+/// places `d`. Only `d` states no placement.
 struct Model {
     definitions: Vec<ProductDefinition>,
     occurrences: Vec<Occurrence>,
@@ -60,13 +60,14 @@ impl Model {
         let part_c = ProductDefinition::new(definition("part-c"), Storage::Embedded);
         let mut unplaced = ProductDefinition::new(definition("unplaced"), Storage::Embedded);
         unplaced.occurrences = vec![occurrence("d")];
+        let placed = Some(Transform::identity());
         Self {
             definitions: vec![root, part_a, part_b, part_c, unplaced],
             occurrences: vec![
-                Occurrence::new(occurrence("a"), definition("part-a"), None),
-                Occurrence::new(occurrence("b"), definition("part-b"), None),
+                Occurrence::new(occurrence("a"), definition("part-a"), placed),
+                Occurrence::new(occurrence("b"), definition("part-b"), placed),
                 {
-                    let mut c = Occurrence::new(occurrence("c"), definition("part-c"), None);
+                    let mut c = Occurrence::new(occurrence("c"), definition("part-c"), placed);
                     c.native_ref = cadmpeg_ir::native::native_record_id(carrier().id);
                     c
                 },
@@ -94,13 +95,6 @@ const TURNED: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 3.0],
 ];
 
-/// [`STORED`] turned so that its x axis is its z axis: axes (y, z, x).
-const TURNED_X: [[f64; 4]; 3] = [
-    [0.0, 0.0, 1.0, 1.0],
-    [1.0, 0.0, 0.0, 2.0],
-    [0.0, 1.0, 0.0, 3.0],
-];
-
 fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
     Connector {
         operand,
@@ -108,6 +102,13 @@ fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
         member_root: None,
         origin: None,
     }
+}
+
+fn revolute() -> JointForm {
+    JointForm::Motion(ScopeMotion {
+        kind: JointMotion::Revolute { axis: FrameAxis::Z },
+        ..ScopeMotion::RIGID
+    })
 }
 
 fn joint(name: &str, ordinal: u32, form: JointForm, connectors: [Connector; 2]) -> ScopeJoint {
@@ -263,7 +264,7 @@ fn restate_keyed(
         Places::new(
             &model.definitions,
             &model.occurrences,
-            OperandKeys::new(carriers, &[], &[]),
+            &OperandKeys::new(carriers, &[], &[]),
         ),
     );
     let owned = features
@@ -349,15 +350,19 @@ fn a_revolute_about_y_states_the_stored_frames_and_its_limits_and_rest() {
     let mut joint = joint(
         "hinge",
         40,
-        JointForm::Revolute { angle: finite(0.3) },
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Revolute { axis: FrameAxis::Y },
+            angle: finite(0.3),
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
-                TURNED,
+                STORED,
             ),
             connector(
                 Operand::occurrence(occurrence("c"), "c-origin".to_owned(), Vec::new()),
-                TURNED,
+                STORED,
             ),
         ],
     );
@@ -431,17 +436,19 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     let joint = joint(
         "slide",
         60,
-        JointForm::Slider {
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::X },
             offset: [finite(0.0), finite(0.0), finite(4.0)],
-        },
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
-                TURNED_X,
+                STORED,
             ),
             connector(
                 Operand::occurrence(occurrence("c"), "c-origin".to_owned(), Vec::new()),
-                TURNED_X,
+                STORED,
             ),
         ],
     );
@@ -472,7 +479,7 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     assert_eq!(motion, &JointMotion::Slider { axis: FrameAxis::X });
     assert_eq!(
         offset.z,
-        Some(Dimension::Literal(Length::new(4.0).unwrap()))
+        Some(Dimension::Literal(Length::new(-4.0).unwrap()))
     );
     assert_eq!(
         limits,
@@ -490,14 +497,116 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     }
 }
 
+/// [`STORED`] turned over about its x axis.
+const OVER: [[f64; 4]; 3] = [
+    [1.0, 0.0, 0.0, 1.0],
+    [0.0, -1.0, 0.0, 2.0],
+    [0.0, 0.0, -1.0, 3.0],
+];
+
+/// A joint of `a` and `b` that turns by a quarter and moves by (1, 2, 3),
+/// with its restated offset and losses.
+fn displaced(
+    kind: JointMotion,
+    sense: Option<DesignJointFrameSense>,
+    second: [[f64; 4]; 3],
+) -> (JointOffset, Vec<LossNote>) {
+    let mut joint = joint(
+        "moved",
+        61,
+        JointForm::Motion(ScopeMotion {
+            kind,
+            angle: finite(std::f64::consts::FRAC_PI_2),
+            offset: [finite(1.0), finite(2.0), finite(3.0)],
+            limits: None,
+        }),
+        [connector(on("a"), STORED), connector(on("b"), second)],
+    );
+    joint.sense = sense;
+    let mut features = [unresolved("moved", &joint)];
+    let losses = restate(&mut features, &[joint], &[]);
+    let JointKind::Motion { offset, .. } = &the_joint(&features[0]).kind else {
+        panic!("a motion")
+    };
+    (offset.clone(), losses)
+}
+
+/// `T(x, y, z) * Rz(angle)`, turned over about x for `opposed` frames.
+fn displacement(at: [f64; 3], angle: f64, opposed: bool) -> Transform {
+    let (sin, cos) = angle.sin_cos();
+    let over = if opposed { -1.0 } else { 1.0 };
+    frame([
+        [cos, -sin * over, 0.0, at[0]],
+        [sin, cos * over, 0.0, at[1]],
+        [0.0, 0.0, over, at[2]],
+    ])
+}
+
+/// The scope places the first frame in the second, `C0 = C1 * T * Rz * F`,
+/// and the neutral offset places the second frame in the first.
+#[test]
+fn an_offset_places_the_second_frame_in_the_first() {
+    let length = |stated: &Option<Dimension<Length>>| match stated {
+        Some(Dimension::Literal(value)) => value.get(),
+        other => panic!("a literal: {other:?}"),
+    };
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (sense, second, opposed) in [
+        (Some(DesignJointFrameSense::Aligned), STORED, false),
+        (Some(DesignJointFrameSense::Opposed), STORED, true),
+        // The placed frames give a sense that the scope does not state.
+        (None, STORED, false),
+        (None, OVER, true),
+    ] {
+        let (offset, losses) = displaced(JointMotion::Rigid, sense, second);
+        assert!(losses.is_empty(), "{losses:?}");
+        let Some(Dimension::Literal(angle)) = offset.angle else {
+            panic!("a literal angle: {offset:?}")
+        };
+        let neutral = displacement(
+            [length(&offset.x), length(&offset.y), length(&offset.z)],
+            angle.get(),
+            opposed,
+        );
+        let scope = displacement([1.0, 2.0, 3.0], quarter, opposed);
+        assert!(
+            neutral
+                .compose(scope)
+                .unwrap()
+                .agrees_with(Transform::identity(), 1e-12, 1e-12),
+            "{sense:?} {opposed}: {offset:?}"
+        );
+    }
+}
+
+/// A ball joint turns the axes that show the sense, so its offset is that of
+/// aligned frames.
+#[test]
+fn an_offset_without_a_sense_is_charged() {
+    let aligned = displaced(
+        JointMotion::Ball,
+        Some(DesignJointFrameSense::Aligned),
+        STORED,
+    );
+    assert!(aligned.1.is_empty(), "{:?}", aligned.1);
+    let (offset, losses) = displaced(JointMotion::Ball, None, OVER);
+    assert_eq!(offset, aligned.0);
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointOffsetAssumed.kind()]
+    );
+}
+
 #[test]
 fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
     let joint = joint(
         "slide",
         50,
-        JointForm::Slider {
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::Z },
             offset: [finite(1.0), finite(0.0), finite(0.0)],
-        },
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::root("f3d:model:feature#origin".to_owned(), Vec::new()),
@@ -568,14 +677,14 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
 
 #[test]
 fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
+    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let joint = joint(
         "pin",
         60,
-        JointForm::Fixed {
-            angle: finite(0.0),
-            offset: [finite(0.0); 3],
-            limits: None,
-        },
+        JointForm::Motion(ScopeMotion {
+            kind: motion.kind(),
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
@@ -587,7 +696,6 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
             ),
         ],
     );
-    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let mut features = [unresolved("pin", &joint)];
     let losses = restate(
         &mut features,
@@ -626,11 +734,7 @@ fn a_joint_with_no_motion_record_is_rigid() {
     let joint = joint(
         "weld",
         70,
-        JointForm::Fixed {
-            angle: finite(0.0),
-            offset: [finite(0.0); 3],
-            limits: None,
-        },
+        fixed(),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
@@ -652,11 +756,7 @@ fn a_joint_with_no_motion_record_is_rigid() {
 }
 
 fn fixed() -> JointForm {
-    JointForm::Fixed {
-        angle: finite(0.0),
-        offset: [finite(0.0); 3],
-        limits: None,
-    }
+    JointForm::Motion(ScopeMotion::RIGID)
 }
 
 fn on(name: &str) -> Operand {
@@ -1023,7 +1123,7 @@ fn a_motion_link_couples_the_features_of_its_two_revolute_joints() {
         joint(
             name,
             ordinal,
-            JointForm::Revolute { angle: finite(0.0) },
+            revolute(),
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
@@ -1083,13 +1183,14 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
-    let pinion = member("pinion", 90, JointForm::Revolute { angle: finite(0.0) });
+    let pinion = member("pinion", 90, revolute());
     let rack = member(
         "rack",
         92,
-        JointForm::Slider {
-            offset: [finite(0.0); 3],
-        },
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::Z },
+            ..ScopeMotion::RIGID
+        }),
     );
     let link = member(
         "link",
@@ -1136,7 +1237,7 @@ fn a_coupling_of_a_joint_with_no_design_feature_stays_unresolved() {
         joint(
             name,
             ordinal,
-            JointForm::Revolute { angle: finite(0.0) },
+            revolute(),
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
@@ -1383,7 +1484,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
             Places::new(
                 &model.definitions,
                 &model.occurrences,
-                OperandKeys::new(&[], &[], &[]),
+                &OperandKeys::new(&[], &[], &[]),
             ),
         );
         let mut losses = Vec::new();
@@ -1638,7 +1739,7 @@ fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
     let source = joint(
         "missing",
         90,
-        JointForm::Revolute { angle: finite(0.0) },
+        revolute(),
         [connector(on("a"), STORED), connector(on("b"), STORED)],
     );
     let mut features = [unresolved("missing", &source)];

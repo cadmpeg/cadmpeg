@@ -7,8 +7,8 @@ use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-use crate::design::profile_select::historical_face_points;
 use crate::design::trimmed_regions::TrimmedRegions;
+use crate::history_records::face_points::FacePoints;
 use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use crate::records::{
@@ -2775,10 +2775,11 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
     )?;
     Ok(selected.map(|mut selected| {
         selected.unnamed_split_ignored = true;
-        selected.assumptions.island_absence |= full_faces.iter().any(|face| {
+        let possible = full_faces.iter().any(|face| {
             face.excluded_island == ExcludedIsland::Possible
                 || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
         });
+        selected.assumptions |= RingAssumptions::ISLAND_ABSENCE.when(possible);
         selected
     }))
 }
@@ -2973,10 +2974,7 @@ fn match_member_rings(
     let mut alternatives = None;
     let mut outers = Vec::new();
     let mut holes = Vec::new();
-    let mut piece_partition = false;
-    let mut crossing_runs = false;
-    let mut coincident = false;
-    let mut coincident_circle_piece = false;
+    let mut assumptions = RingAssumptions::NONE;
     let mut identity_unique = true;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
@@ -3033,7 +3031,8 @@ fn match_member_rings(
                     ring.has_curves(members)
                 };
                 identity_matches += usize::from(has_curves);
-                coincident |= ring.shared_fragments() != 0 && has_curves;
+                assumptions |=
+                    RingAssumptions::COINCIDENT.when(ring.shared_fragments() != 0 && has_curves);
                 let ring_matched = if counted_coincident {
                     has_curves
                 } else {
@@ -3076,7 +3075,7 @@ fn match_member_rings(
                     if !holds {
                         continue;
                     }
-                    coincident_circle_piece |= used_twin_pi;
+                    assumptions |= RingAssumptions::COINCIDENT_CIRCLE_PIECE.when(used_twin_pi);
                 }
                 if found.is_some() {
                     return Ok(None);
@@ -3085,12 +3084,12 @@ fn match_member_rings(
             }
             if found.is_some() {
                 identity_unique &= identity_matches == 1;
-                crossing_runs |= crossing;
+                assumptions |= RingAssumptions::CROSSING_RUNS.when(crossing);
                 break;
             }
         }
         let (face, hole, joined) = geometric!(found);
-        piece_partition |= joined;
+        assumptions |= RingAssumptions::PIECE_PARTITION.when(joined);
         match hole {
             None if !outers.contains(&face) => outers.push(face),
             Some(hole) if !holes.contains(&(face, hole)) => holes.push((face, hole)),
@@ -3101,12 +3100,11 @@ fn match_member_rings(
         return Ok(None);
     }
     let mut regions = Vec::new();
-    let mut island_absence = false;
     for face_index in outers {
         let face = &faces[face_index];
         match face.excluded_island {
             ExcludedIsland::Present => return Ok(None),
-            ExcludedIsland::Possible => island_absence = true,
+            ExcludedIsland::Possible => assumptions |= RingAssumptions::ISLAND_ABSENCE,
             ExcludedIsland::Absent => {}
         }
         let islands = geometric!(face.holes.as_ref());
@@ -3130,13 +3128,7 @@ fn match_member_rings(
         unnamed_split_ignored: false,
         identity_unique,
         regions,
-        assumptions: RingAssumptions {
-            crossing_runs,
-            coincident,
-            island_absence,
-            coincident_circle_piece,
-            piece_partition,
-        },
+        assumptions,
     }))
 }
 
@@ -3172,10 +3164,9 @@ impl MemberRingRegions {
     /// none takes coincident curves by their identities, where these alone
     /// match one ring.
     pub(super) fn assumed(&self, allow_assumptions: bool) -> RingAssumptions {
-        RingAssumptions {
-            coincident: self.assumptions.coincident && (allow_assumptions || !self.identity_unique),
-            ..self.assumptions
-        }
+        let by_identity = !allow_assumptions && self.identity_unique;
+        self.assumptions
+            .without(RingAssumptions::COINCIDENT.when(by_identity))
     }
 }
 
@@ -7905,12 +7896,13 @@ fn historical_entity_positions(
             }
         }
         AsmHistoricalEntityKind::Face => {
-            let points = historical_face_points(local_id, topology)?;
+            let points = FacePoints::new(topology).complete(local_id)?;
             for point in points {
                 positions.push(point);
             }
         }
         AsmHistoricalEntityKind::Surface => {
+            let face_points = FacePoints::new(topology);
             let mut found = false;
             for binding in topology
                 .face_surfaces
@@ -7918,7 +7910,7 @@ fn historical_entity_positions(
                 .filter(|binding| binding.carrier == local_id)
             {
                 found = true;
-                let points = historical_face_points(binding.entity, topology)?;
+                let points = face_points.complete(binding.entity)?;
                 for point in points {
                     positions.push(point);
                 }
@@ -7931,8 +7923,9 @@ fn historical_entity_positions(
         | AsmHistoricalEntityKind::Region
         | AsmHistoricalEntityKind::Shell => {
             let faces = historical_owned_faces(kind, local_id, topology)?;
+            let face_points = FacePoints::new(topology);
             for face in faces {
-                let points = historical_face_points(face, topology)?;
+                let points = face_points.complete(face)?;
                 for point in points {
                     positions.push(point);
                 }

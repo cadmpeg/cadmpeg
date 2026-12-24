@@ -264,34 +264,7 @@ impl<'a> Source<'a> {
     }
 
     fn hole_key(&self, key: &'static str) -> &'static str {
-        if self.kind() != Some("hole")
-            || !(features::enabled(self.record, "isV2") == Ok(true)
-                || features::value(self.record, "holeVersion") == Some("V3"))
-        {
-            return key;
-        }
-        let versioned = match key {
-            "style" => "styleV2",
-            "endStyle" => "endStyleV2",
-            "holeDiameter" => "holeDiameterV2",
-            "tapDrillDiameter" => "tapDrillDiameterV2",
-            "majorDiameter" => "majorDiameterV2",
-            "cBoreDiameter" => "cBoreDiameterV2",
-            "cBoreDepth" => "cBoreDepthV2",
-            "cSinkDiameter" => "cSinkDiameterV2",
-            "cSinkAngle" => "cSinkAngleV2",
-            "holeDepth" => "holeDepthV2",
-            "tipAngle" => "tipAngleV2",
-            "depthToTip" => "depthToTipV2",
-            "tappedDepth" => "tappedDepthV2",
-            "isTappedThrough" => "isTappedThroughV2",
-            _ => return key,
-        };
-        if features::parameter(self.record, versioned).is_ok() {
-            versioned
-        } else {
-            key
-        }
+        features::hole_key(self.record, key)
     }
 
     fn peek_tag(&self, key: &'static str) -> Option<&str> {
@@ -553,10 +526,11 @@ impl Source<'_> {
         let native = super::text(self.record, "featureId")?;
         parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
-            if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
+            let row = self.hole_key(key);
+            if features::parameter(self.record, row).is_err() || !self.quantity_active(key) {
                 continue;
             }
-            let id = parameter::mint(&format!("{native}/{key}"))?;
+            let id = parameter::mint(&format!("{native}/{row}"))?;
             if history.parameters.iter().any(|known| known.id == id) {
                 continue;
             }
@@ -567,7 +541,7 @@ impl Source<'_> {
                     role
                 };
             if let Some(parameter) =
-                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+                features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {
                 self.parameters.push(parameter);
             }
@@ -617,7 +591,19 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    let definition = owner(ctx, ir)?;
+    // The STEP export states the root definition, or none.
+    let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("part-studio"),
+    );
+    let definition = ir
+        .root_definition(
+            ctx,
+            part_studio,
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?
+        .id
+        .clone();
     for source in &sources.features {
         if source.kind() == Some("sheetMetalStart") {
             ir.design.sheet_metal_rules.push(
@@ -1099,38 +1085,6 @@ fn push<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, row: Value) -> Resul
             .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?,
     );
     Ok(())
-}
-
-/// The Part Studio's root definition, stated where the STEP export states
-/// none.
-fn owner(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
-    let placed: BTreeSet<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| occurrence.prototype.clone())
-        .collect();
-    if let Some(root) = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root() && !placed.contains(&definition.id))
-    {
-        return Ok(root.id.clone());
-    }
-    let stated = cadmpeg_ir::ids::ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("part-studio"),
-    );
-    ir.state_root_definition(
-        ctx,
-        stated.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
-    Ok(stated)
 }
 
 #[cfg(test)]

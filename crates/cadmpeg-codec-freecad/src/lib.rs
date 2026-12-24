@@ -31,7 +31,6 @@ mod layout;
 mod loss;
 mod mutation;
 mod native;
-mod parallel;
 mod persistence;
 mod placement;
 mod process;
@@ -42,8 +41,8 @@ mod writer;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -58,6 +57,7 @@ use cadmpeg_ir::report::{
     check::{Check, Finding, RuleName},
     Severity as FindingSeverity,
 };
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
 
@@ -825,22 +825,13 @@ impl CodecBackend for FcstdCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let prefix = prefix.window();
-        if !prefix.starts_with(b"PK\x03\x04") {
-            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
-                name == "Document.xml"
-            })? {
-                return Ok(Confidence::Medium);
-            }
-            return Ok(Confidence::No);
-        }
-        if container::has_document_markers(ctx, prefix)? {
-            Ok(Confidence::High)
-        } else if contains(prefix, b"Document.xml") {
-            Ok(Confidence::Medium)
-        } else {
-            Ok(Confidence::Low)
-        }
+        container::confidence(ctx, prefix.window())
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members
+            .iter()
+            .any(|name| container::is_document_member(name))
     }
 
     fn inspect_impl(
@@ -1117,7 +1108,7 @@ impl CodecBackend for FcstdCodec {
             };
             if ctx.wants(Product::ModelingHistory) {
                 let design::Transfer {
-                    cycle_affected,
+                    in_cycle,
                     losses: design_losses,
                     sketches,
                     parameters: stated,
@@ -1147,7 +1138,7 @@ impl CodecBackend for FcstdCodec {
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
-                    &cycle_affected,
+                    &in_cycle,
                     &intermediate
                         .iter()
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
@@ -1399,15 +1390,18 @@ impl CodecBackend for FcstdCodec {
                 );
             }
             drop(topology_occurrences);
-            for part in element_maps_given_up {
-                scan.losses
-                    .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-            }
-            if let Some(part) = gui_graph.given_up.take() {
-                gui_graph
-                    .losses
-                    .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-            }
+            scan.losses.extend(GivenUpPart::commit_all(
+                element_maps_given_up,
+                ctx,
+                &mut ir,
+                &mut source_fidelity,
+            )?);
+            gui_graph.losses.extend(GivenUpPart::commit_all(
+                gui_graph.given_up.take(),
+                ctx,
+                &mut ir,
+                &mut source_fidelity,
+            )?);
             gui_losses = std::mem::take(&mut gui_graph.losses);
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
@@ -1442,7 +1436,7 @@ impl CodecBackend for FcstdCodec {
                         entry.add_reference(owner)?;
                     }
                 }
-                native.set_arena_forked(ctx, "entries", &archived, 1)?;
+                native.set_arena_forked(ctx, Schedule::default(), "entries", &archived, 1)?;
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;

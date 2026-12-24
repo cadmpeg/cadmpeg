@@ -516,12 +516,7 @@ fn pair_node_matches(
     {
         return Ok(false);
     }
-    let ordinals = |side: usize| {
-        let side = &structure.sides[side];
-        std::iter::once(side.header_value)
-            .chain(side.scalars.iter().copied())
-            .collect::<Vec<_>>()
-    };
+    let ordinals = |side: usize| structure.sides[side].values().collect::<Vec<_>>();
     if closed {
         return Ok(vertex_has_distinct_edges(
             index,

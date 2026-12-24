@@ -100,6 +100,7 @@ pub(crate) fn project(
         reads.parameters,
         records,
         &parameters::count_parameters(reads.nodes),
+        losses,
     )?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
@@ -334,17 +335,8 @@ fn project_history(
         return Ok(());
     };
     let definition = part.id.clone();
-    let owned_bodies = part.bodies.iter().collect::<BTreeSet<_>>();
     let mut ordered = reads.nodes.nodes.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|node| (node.ordinal, &node.id));
-    let mut owned = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| owned_bodies.contains(&body.id))
-        .map(|body| body.id.clone())
-        .collect::<Vec<_>>();
-    owned.sort();
     let mut roots = Vec::new();
     let mut current = Vec::new();
     for (flat, key) in [(false, "root"), (true, "flat-pattern")] {
@@ -462,17 +454,18 @@ fn project_history(
     ctx.charge_entities(1, "project Inventor v11 scope")?;
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.containers.sort_by(|a, b| a.id().cmp(b.id()));
-    let unproduced = owned.into_iter().collect();
-    ir.design.scopes.push(DesignScope {
+    let mut scope = DesignScope {
         definition,
         roots,
         active_configuration: None,
         active_arrangements: BTreeSet::default(),
         occurrences: BTreeMap::default(),
         current,
-        unproduced,
+        unproduced: BTreeSet::default(),
         unstated: None,
-    });
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.scopes.push(scope);
     Ok(())
 }
 

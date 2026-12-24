@@ -4,10 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::scalar::FiniteReal;
 use serde_json::Value;
 
@@ -47,12 +46,6 @@ fn list(mut values: Vec<NativeOption>) -> Option<NativeOption> {
     }
 }
 
-fn text(value: &str) -> Option<NativeOption> {
-    NonBlankString::new(value)
-        .map(|text| NativeOption::Text(Dimension::Literal(text)))
-        .or_else(|| BlankText::new(value.to_owned()).map(NativeOption::Blank))
-}
-
 fn value(row: &Value) -> Option<NativeOption> {
     if let Some(queries) = row.get("queries").and_then(Value::as_array) {
         return list(queries.iter().filter_map(query).collect());
@@ -78,11 +71,11 @@ fn value(row: &Value) -> Option<NativeOption> {
         .and_then(Value::as_str)
         .filter(|expression| !expression.trim().is_empty())
     {
-        return text(expression);
+        return Some(NativeOption::text(expression));
     }
     match row.get("value")? {
         Value::Bool(flag) => Some(NativeOption::Bool(Dimension::Literal(*flag))),
-        Value::String(value) => text(value),
+        Value::String(value) => Some(NativeOption::text(value.as_str())),
         Value::Number(number) => match number.as_i64() {
             Some(integer) => Some(NativeOption::Integer(Dimension::Literal(integer))),
             None => number
@@ -114,5 +107,9 @@ fn query(query: &Value) -> Option<NativeOption> {
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
     };
-    named.or_else(|| text(stated("queryString").or_else(|| stated("featureId"))?))
+    named.or_else(|| {
+        stated("queryString")
+            .or_else(|| stated("featureId"))
+            .map(NativeOption::text)
+    })
 }

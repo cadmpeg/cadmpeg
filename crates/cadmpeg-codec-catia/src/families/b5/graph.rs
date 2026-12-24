@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id topology in the CATIA `b5 03` short-frame family.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
-
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
@@ -75,6 +73,14 @@ const EPS_B5_GRAPH_EXACT_GEOMETRY: f64 = 1.0e-12;
 /// closure, and one bounded graph-resolution pass.
 // resource-cap: MAX_OBJECT_STREAM_SELECTION_WORK = 4
 pub(in crate::families) const MAX_OBJECT_STREAM_SELECTION_WORK: usize = 2_000_000;
+
+/// Passes that the surface resolution makes over the records of a population.
+///
+/// One pass resolves the surfaces that name earlier records. A record that
+/// names a later one waits for the next pass, so the bound is the number of
+/// such steps in one chain.
+// resource-cap: MAX_SURFACE_RESOLUTION_PASSES = 4
+pub(crate) const MAX_SURFACE_RESOLUTION_PASSES: usize = 256;
 
 /// Resolved `b5 03` object-stream topology graph: faces, loops, pcurves, and
 /// surfaces bound through the in-stream `object_id` map ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)),
@@ -1135,7 +1141,7 @@ fn parse_flat(
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
     let records = records_from_frames(bytes, &frames, None);
     let scope = B5GraphScope::Topology;
-    parse_from_records(ctx, bytes, &records, &frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, &frames, scope, refusal)
 }
 
 /// The topology graph of `frames` without its vertices.
@@ -1147,7 +1153,7 @@ pub(in crate::families) fn topology_carriers_from_frames(
 ) -> Result<Option<B5Graph>, CodecError> {
     let records = records_from_frames(bytes, frames, None);
     let scope = B5GraphScope::TopologyCarriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 pub(in crate::families) fn parse_from_records(
@@ -1156,7 +1162,6 @@ pub(in crate::families) fn parse_from_records(
     records: &[B5Record],
     frames: &[ObjectFrame],
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
     let mut by_id = HashMap::with_capacity(records.len());
@@ -1181,7 +1186,6 @@ pub(in crate::families) fn parse_from_records(
         bytes,
         (records, frames),
         scope,
-        budget,
         refusal,
         PreparedB5Graph {
             class21_candidates,
@@ -1202,7 +1206,6 @@ fn parse_from_records_with_class21(
     bytes: &[u8],
     (records, frames): (&[B5Record], &[ObjectFrame]),
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
     prepared: PreparedB5Graph<'_, '_>,
 ) -> Result<Option<B5Graph>, CodecError> {
@@ -1312,9 +1315,6 @@ fn parse_from_records_with_class21(
         .iter()
         .any(|record| record.family == 0xb5 && matches!(record.class, 0x2c | 0x2d))
     {
-        if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-            return Ok(None);
-        }
         for record in records {
             if let Some(extrusion) =
                 parse_extrusion_surface(ctx, record, by_id, &object_stream_pcurves)?
@@ -1349,6 +1349,7 @@ fn parse_from_records_with_class21(
             revolution_profiles.insert(*profile_curve, directrix);
         }
     }
+    let passes = WorkBudget::new(MAX_SURFACE_RESOLUTION_PASSES);
     let mut placed_profiles = BTreeMap::new();
     let mut placed_surfaces = BTreeSet::new();
     if records
@@ -1356,8 +1357,8 @@ fn parse_from_records_with_class21(
         .any(|record| record.family == 0xb5 && record.class == 0x3d)
     {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed = false;
             for record in records {
@@ -1418,8 +1419,8 @@ fn parse_from_records_with_class21(
     });
     if has_surface_fixpoint_candidates {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed =
                 resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces)?;
@@ -1508,6 +1509,9 @@ fn parse_from_records_with_class21(
                 break;
             }
         }
+    }
+    if passes.exhausted() {
+        refusal.push_surface_resolution_bounded();
     }
     offset_surfaces.retain(|object_id, offset| {
         surfaces.get(object_id) == surfaces.get(&offset.carrier_surface)
@@ -2212,7 +2216,7 @@ pub(in crate::families) fn targeted_geometry_graph_from_frames(
     }
     records.sort_by_key(|left| left.offset);
     let scope = B5GraphScope::Carriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
@@ -5578,78 +5582,23 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
         }
     }
     breaks.push(end);
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
+    let (poles, knots) = crate::nurbs::arc_through_breaks(&breaks, angle_at)?;
+    let [reference_x, reference_y] =
+        [reference_x, reference_y].map(|axis| axis.map(|value| radius * value));
+    let control_points = poles
+        .iter()
+        .map(|pole| FiniteVector::new(pole.on(center, reference_x, reference_y)))
+        .collect::<Option<Vec<_>>>()?;
+    let weights = poles
+        .iter()
+        .map(|pole| PositiveReal::new(pole.weight.get()))
+        .collect::<Option<Vec<_>>>()?;
     let mut distinct_knots = Vec::new();
     let mut multiplicities = Vec::new();
-
-    distinct_knots.push(start);
-    multiplicities.push(3);
-    let point = |scale: f64, angle: f64| {
-        [0, 1].map(|axis| {
-            center[axis]
-                + scale * (reference_x[axis] * angle.cos() + reference_y[axis] * angle.sin())
-        })
-    };
-    control_points.push(point(radius, start_angle));
-    weights.push(1.0);
-    let mut total_spans = 0.0;
-    for section in breaks.windows(2) {
-        let &[first, last] = section else {
-            return None;
-        };
-        let [first_angle, last_angle] = [angle_at(first), angle_at(last)];
-        let span_count = ((last_angle - first_angle).abs() / std::f64::consts::FRAC_PI_2).ceil();
-        total_spans += span_count;
-        if !total_spans.is_finite() || total_spans > crate::MAX_EXACT_ARC_SPANS {
-            return None;
-        }
-        // `ceil` answers zero only for an angular span of exactly zero: an arc
-        // that sweeps no angle states no span, which this route refuses as it
-        // refuses every other degeneracy.
-        let span_count = truncate_f64_to_usize(span_count).and_then(std::num::NonZeroUsize::new)?;
-        let span_count = span_count.get();
-        for span in 0..span_count {
-            let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
-            let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
-            let angle0 = first_angle + (last_angle - first_angle) * fraction0;
-            let angle1 = first_angle + (last_angle - first_angle) * fraction1;
-            let middle_weight = ((angle1 - angle0) * 0.5).cos();
-            if middle_weight <= f64::EPSILON {
-                return None;
-            }
-            control_points.push(point(radius / middle_weight, (angle0 + angle1) * 0.5));
-            control_points.push(point(radius, angle1));
-            weights.extend([middle_weight, 1.0]);
-            if span + 1 < span_count {
-                let ordinary = first + (last - first) * fraction1;
-                let knot = if ordinary.is_finite() {
-                    ordinary
-                } else {
-                    cadmpeg_ir::math::interpolate(first, last, fraction1)?.get()
-                };
-                distinct_knots.push(knot);
-                multiplicities.push(2);
-            } else if last != end {
-                distinct_knots.push(last);
-                multiplicities.push(2);
-            }
-        }
+    for run in knots.chunk_by(|left, right| left == right) {
+        distinct_knots.push(FiniteReal::new(*run.first()?)?);
+        multiplicities.push(u32::try_from(run.len()).ok()?);
     }
-    distinct_knots.push(end);
-    multiplicities.push(3);
-    let distinct_knots = distinct_knots
-        .into_iter()
-        .map(FiniteReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let weights = weights
-        .into_iter()
-        .map(PositiveReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let control_points = control_points
-        .into_iter()
-        .map(FiniteVector::new)
-        .collect::<Option<Vec<_>>>()?;
     Some(B5Pcurve {
         object_id: record.object_id,
         surface,

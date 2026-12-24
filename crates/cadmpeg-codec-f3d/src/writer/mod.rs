@@ -17,44 +17,76 @@ pub(crate) const CAPACITY_FIELDS: &[cadmpeg_ir::codec::write::capacity::TextCapa
 #[cfg(test)]
 mod tests;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, DecodeFailure, DecodeResult};
+use cadmpeg_ir::codec::write::kept_source::{admitted, ReadOnce};
+use cadmpeg_ir::codec::{CodecBackend, DecodeResult};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::report::strictness::Strictness;
 
-pub(crate) struct RetainedArchive<'a> {
-    pub(crate) scan: crate::container::ContainerScan<'a>,
-    pub(crate) decoded: DecodeResult,
+use crate::container::ContainerScan;
+
+/// The source archive that the fidelity of a document keeps. A write scans it
+/// and decodes it at most once.
+pub(crate) struct KeptArchive<'a> {
+    bytes: &'a [u8],
+    /// What the scan and the decode allocate.
+    arena: &'a DecodeArena,
+    scan: ReadOnce<ContainerScan<'a>>,
+    decoded: ReadOnce<DecodeResult>,
 }
 
-impl<'a> RetainedArchive<'a> {
-    pub(crate) fn read(
-        ctx: &DecodeContext<'a>,
-        token: NativeToken,
-        bytes: &'a [u8],
-    ) -> Result<Self, CodecError> {
-        let root = ctx.open_input(bytes, "F3D retained source archive")?;
-        let scan = crate::container::scan_for_write(ctx, root)?;
-        let decoded = match ctx.run_part(|| crate::f3z::decode_scanned(ctx, token, &scan))? {
-            Ok(decoded) => decoded,
-            Err(error @ CodecError::ResourceLimit(_)) => {
-                return Err(CodecError::NotImplemented(format!(
-                    "retained F3D member: {error}"
-                )));
-            }
-            Err(error) => return Err(error),
-        };
-        let decoded = DecodeResult::from_decoded_without_digests(
-            ctx,
-            decoded,
-            <crate::F3dCodec as CodecBackend>::FORMAT,
-            &Strictness::default(),
-        )
-        .map_err(|failure| match failure {
-            DecodeFailure::Codec(error) => error,
-            other => CodecError::malformed(format!("the retained archive decode refused: {other}")),
-        })?;
-        Ok(Self { scan, decoded })
+impl<'a> KeptArchive<'a> {
+    pub(crate) fn new(bytes: &'a [u8], arena: &'a DecodeArena) -> Self {
+        Self {
+            bytes,
+            arena,
+            scan: ReadOnce::default(),
+            decoded: ReadOnce::default(),
+        }
     }
+
+    pub(crate) const fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    pub(crate) fn scan<'c: 'a>(
+        &self,
+        ctx: &DecodeContext<'c>,
+    ) -> Result<&ContainerScan<'a>, CodecError> {
+        self.scan.get_or_read(|| {
+            ctx.with_arena(self.arena, |ctx| {
+                let root = ctx.open_input(self.bytes, "F3D retained source archive")?;
+                crate::container::scan_for_write(ctx, root)
+            })
+        })
+    }
+
+    pub(crate) fn decoded<'c: 'a>(
+        &self,
+        ctx: &DecodeContext<'c>,
+        token: NativeToken,
+    ) -> Result<&DecodeResult, CodecError> {
+        self.decoded.get_or_read(|| {
+            let scan = self.scan(ctx)?;
+            ctx.with_arena(self.arena, |ctx| decoded(ctx, token, scan))
+        })
+    }
+}
+
+/// The document that the decode of the archive of `scan` returns.
+fn decoded(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    scan: &ContainerScan<'_>,
+) -> Result<DecodeResult, CodecError> {
+    let decoded = match ctx.run_part(|| crate::f3z::decode_scanned(ctx, token, scan))? {
+        Ok(decoded) => decoded,
+        Err(error @ CodecError::ResourceLimit(_)) => {
+            return Err(CodecError::NotImplemented(format!(
+                "retained F3D member: {error}"
+            )));
+        }
+        Err(error) => return Err(error),
+    };
+    admitted(ctx, decoded, <crate::F3dCodec as CodecBackend>::FORMAT)
 }

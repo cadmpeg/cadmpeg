@@ -3,7 +3,8 @@
 //! second-order walk, bit for bit.
 
 use crate::eval::admission::EvaluationAdmission;
-use crate::eval::{model_surface_partials_by_id, model_surface_second_partials_by_id};
+use crate::eval::model_surface_partials_by_id;
+use crate::eval::test_support::model_surface_second_partials_by_id;
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::OffsetSurfaceConstruction;

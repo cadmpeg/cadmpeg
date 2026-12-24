@@ -9,6 +9,7 @@ use super::edge_recipe::DesignTopologyRecipeSide;
 use super::historical_context::DesignHistoricalFaceSupportContext;
 use super::sketch_profile::DesignSketchProfileOperand;
 use crate::records::dimensions::DesignRecipeReference;
+use crate::records::feature::hole::DesignPlacementFace;
 use crate::records::identity::Located;
 use crate::records::identity::NonEmptyByteSpan;
 use crate::records::recipes::ConstructionRecipeKind;
@@ -21,7 +22,11 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::hash::Hash;
 
-cadmpeg_core::named_optional_field!(deserialize_placement_face_slot, i64, "placement_face_slot");
+cadmpeg_core::named_optional_field!(
+    deserialize_placement_face,
+    DesignPlacementFace,
+    "placement_face"
+);
 cadmpeg_core::named_optional_field!(
     deserialize_recipe_face_bindings,
     Vec<i64>,
@@ -109,7 +114,7 @@ pub(crate) struct DesignFaceOperand {
     /// when no preceding historical slot exists.
     pub(crate) resolved_active_face: Option<FaceId>,
     /// Input face slot selected by the placement of a Hole without a recipe proof.
-    pub(crate) placement_face_slot: Option<i64>,
+    pub(crate) placement_face: Option<DesignPlacementFace>,
     /// The preceding face slots whose complete boundaries the counted recipe
     /// of an Extrude start or termination binds, where it selects no face.
     pub(crate) recipe_face_bindings: Option<Vec<i64>>,
@@ -158,7 +163,7 @@ impl Clone for DesignFaceOperand {
             undetermined_continuity_edge_slots: self.undetermined_continuity_edge_slots.clone(),
             resolved_face_slots: self.resolved_face_slots.clone(),
             resolved_active_face: self.resolved_active_face.clone(),
-            placement_face_slot: self.placement_face_slot,
+            placement_face: self.placement_face,
             recipe_face_bindings: self.recipe_face_bindings.clone(),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
@@ -216,7 +221,7 @@ impl Serialize for DesignFaceOperand {
             #[serde(skip_serializing_if = "Option::is_none")]
             resolved_active_face: Option<&'a FaceId>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            placement_face_slot: Option<i64>,
+            placement_face: Option<DesignPlacementFace>,
             #[serde(skip_serializing_if = "Option::is_none")]
             recipe_face_bindings: Option<&'a Vec<i64>>,
             next_record_index: u32,
@@ -257,7 +262,7 @@ impl Serialize for DesignFaceOperand {
             undetermined_continuity_edge_slots: &self.undetermined_continuity_edge_slots,
             resolved_face_slots: &self.resolved_face_slots,
             resolved_active_face: self.resolved_active_face.as_ref(),
-            placement_face_slot: self.placement_face_slot,
+            placement_face: self.placement_face,
             recipe_face_bindings: self.recipe_face_bindings.as_ref(),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
@@ -318,7 +323,7 @@ impl DesignFaceOperand {
             undetermined_continuity_edge_slots: Vec::new(),
             resolved_face_slots: draft.resolved_face_slots,
             resolved_active_face: draft.resolved_active_face,
-            placement_face_slot: None,
+            placement_face: None,
             recipe_face_bindings: None,
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
@@ -590,9 +595,9 @@ struct DesignFaceOperandWire {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_placement_face_slot"
+        deserialize_with = "deserialize_placement_face"
     )]
-    placement_face_slot: Option<i64>,
+    placement_face: Option<DesignPlacementFace>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -635,7 +640,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
             }
         };
         let proof = wire.registered_recipe_frame;
-        let placement_face_slot = wire.placement_face_slot;
+        let placement_face = wire.placement_face;
         let recipe_face_bindings = wire.recipe_face_bindings;
         let first_reference_support_contexts = wire.first_reference_support_contexts;
         let tangent_boundary_edge_slots = wire.tangent_boundary_edge_slots;
@@ -672,7 +677,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
             next_byte_offset: wire.next_byte_offset,
         })?
         .with_registered_recipe_frame(proof)?;
-        operand.placement_face_slot = placement_face_slot;
+        operand.placement_face = placement_face;
         operand.recipe_face_bindings = recipe_face_bindings;
         operand.first_reference_support_contexts = first_reference_support_contexts;
         operand.tangent_boundary_edge_slots = tangent_boundary_edge_slots;
@@ -685,7 +690,7 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
 impl From<DesignFaceOperand> for DesignFaceOperandWire {
     fn from(mut operand: DesignFaceOperand) -> Self {
         let registered_recipe_frame = operand.registered_recipe_frame;
-        let placement_face_slot = operand.placement_face_slot;
+        let placement_face = operand.placement_face;
         let recipe_face_bindings = operand.recipe_face_bindings.take();
         let first_reference_support_contexts =
             std::mem::take(&mut operand.first_reference_support_contexts);
@@ -731,7 +736,7 @@ impl From<DesignFaceOperand> for DesignFaceOperandWire {
             undetermined_continuity_edge_slots,
             resolved_face_slots: operand.resolved_face_slots,
             resolved_active_face: operand.resolved_active_face,
-            placement_face_slot,
+            placement_face,
             recipe_face_bindings,
             next_record_index: operand.next_record_index,
             next_byte_offset: operand.next_byte_offset,
@@ -1085,9 +1090,7 @@ impl DesignFaceRecipeStructure {
             && usize::try_from(self.prelude[1]).is_ok_and(|count| count == self.sides.len())
             && in_range(self.root)
             && in_range(self.prelude[0])
-            && self.sides.iter().all(|side| {
-                in_range(side.header_value) && side.scalars.iter().copied().all(in_range)
-            })
+            && self.sides.iter().all(|side| side.values().all(in_range))
     }
 }
 

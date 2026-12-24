@@ -8,8 +8,8 @@ use super::point_direction::{
 use crate::bytes::finite_reals_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
+use crate::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
-use crate::design::decode::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::hole;
 use crate::records::feature::hole::DesignHoleConstruction;
@@ -556,7 +556,7 @@ fn exact_hole_face_selection(
                 primary_identity_offset: frame.primary_identity_offset,
                 secondary: frame.secondary,
                 historical_face_candidates: Vec::new(),
-                placement_face_slot: None,
+                placement_face: None,
                 next_record_index: frame.next_record_index,
                 next_byte_offset: frame.next_byte_offset,
             };

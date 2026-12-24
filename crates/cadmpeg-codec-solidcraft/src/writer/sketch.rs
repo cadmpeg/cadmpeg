@@ -292,7 +292,7 @@ const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 /// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
 /// that comes before the start is the long turn. A sweep of one full turn is
 /// zero, the same rule the region arrangement uses.
-pub(super) fn ccw_sweep(start: f64, end: f64) -> f64 {
+fn ccw_sweep(start: f64, end: f64) -> f64 {
     let sweep = end - start;
     if sweep > 0.0 && sweep < std::f64::consts::TAU {
         sweep
@@ -1435,52 +1435,34 @@ fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
     Ok(text)
 }
 
+/// The principal plane that the plane coincides with, where no other setting
+/// of the construction moves it.
 fn principal_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
     >,
 ) -> Option<PrincipalEntity> {
-    use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
-    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
     if !plane.after.is_empty() || plane.solution.is_some() || plane.mode.is_some() {
         return None;
     }
     let [input] = plane.inputs.as_slice() else {
         return None;
     };
-    if !matches!(
-        input.role.as_ref(),
-        Some(role)
-            if role.subject == Subject::Whole && matches!(role.relation, Relation::Coincident)
-    ) {
+    if input.role
+        != Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        })
+        || input.value.is_some()
+        || input.reversed == Some(true)
+    {
         return None;
     }
-    if input.value.is_some() || input.reversed == Some(true) {
-        return None;
+    match input.principal()? {
+        (entity, None) => Some(entity),
+        (_, Some(_)) => None,
     }
-    let InputReference::Picks(selection) = input.reference.as_ref()? else {
-        return None;
-    };
-    if selection.at != Anchor::Input || selection.native.is_some() {
-        return None;
-    }
-    let Picks::Named(picks) = &selection.picks else {
-        return None;
-    };
-    let [pick] = picks.as_slice() else {
-        return None;
-    };
-    if pick.context.is_some() || pick.domain.is_some() {
-        return None;
-    }
-    let PickTarget::Principal {
-        entity,
-        container: None,
-    } = &pick.target
-    else {
-        return None;
-    };
-    Some(*entity)
 }
 
 fn principal_origin_plane(
@@ -1951,6 +1933,14 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
     use cadmpeg_ir::units::FinitePoint2;
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    #[test]
+    fn an_end_before_the_start_is_the_long_turn() {
+        assert!((ccw_sweep(FRAC_PI_2, 0.0) - 3.0 * FRAC_PI_2).abs() <= 1e-9);
+        assert_eq!(ccw_sweep(0.0, TAU), 0.0);
+        assert_eq!(ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
+    }
 
     #[test]
     fn shared_line_endpoints_use_one_point() {

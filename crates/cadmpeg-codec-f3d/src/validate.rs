@@ -12,6 +12,7 @@
 use crate::{history, ids, native, records};
 use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
@@ -822,31 +823,18 @@ fn validate_loaded(
     if !compacted_with_source {
         groups.extend_from_slice(full_only_groups);
     }
-    let workers = cadmpeg_core::parallelism();
-    let mut done = 0;
-    if !ir.fragment && workers > 1 {
-        let indexes = &ctx.indexes;
-        let results = decode.fork_each(workers, &groups, |local, group| {
-            let ctx = Ctx {
-                decode: local,
-                token,
-                indexes: std::sync::Arc::clone(indexes),
-            };
-            let mut findings = Vec::new();
-            group(&ctx, &mut findings).ok()?;
-            Some(findings)
-        });
-        for result in results {
-            if !decode.commit_fork(&result) {
-                break;
-            }
-            findings.extend(result.value);
-            done += 1;
-        }
-    }
-    for group in &groups[done..] {
+    let schedule = Schedule::at_once(cadmpeg_core::parallelism()).when(!ir.fragment);
+    let found = decode.try_map_ordered_with(schedule, &groups, |decode, group| {
+        let ctx = Ctx {
+            decode,
+            token,
+            indexes: std::sync::Arc::clone(&ctx.indexes),
+        };
+        let mut findings = Vec::new();
         group(&ctx, &mut findings)?;
-    }
+        Ok::<_, CodecError>(findings)
+    })?;
+    findings.extend(found.into_iter().flatten());
     Ok(findings)
 }
 

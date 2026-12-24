@@ -426,9 +426,10 @@ impl ConeSurface {
     ///   b5, e5 and zero-entity readers, and the Creo positional and legacy
     ///   cone frames.
     /// - Every finite angle: the STEP `CONICAL_SURFACE` reader and the `FCStd`
-    ///   b-rep reader, which pass the file's number through unchecked. The STEP
-    ///   writer reverses the frame axis and both chart parameters when the
-    ///   angle is negative and its magnitude is below `pi/2`.
+    ///   b-rep reader, which pass the file's number through unchecked.
+    ///
+    /// [`SolvedSurfaceGeometry::unsigned`](crate::geometry::SolvedSurfaceGeometry::unsigned)
+    /// gives the cone with a nonnegative angle and the parameter change.
     ///
     /// Consumers that need a narrower angle state it where they need it: the
     /// F3D patch validator admits `[0, pi/2]` because the ASM cone record
@@ -1238,6 +1239,53 @@ impl EllipseCurve {
         Self::try_from_parts(center, frame, major_radius, minor_radius)
     }
 
+    /// Build an ellipse from two semiaxes in either order: `radii[0]` along
+    /// the frame's reference direction and `radii[1]` along its binormal.
+    ///
+    /// The second value is the shift of the parameters. The point
+    /// `center + radii[0]·cos(t)·reference + radii[1]·sin(t)·binormal` is the
+    /// point of the ellipse at `t` plus the shift.
+    #[must_use]
+    pub fn from_semiaxes(
+        center: FinitePoint3,
+        frame: OrthonormalFrame3,
+        radii: [PositiveLength; 2],
+    ) -> (Self, f64) {
+        let [first, second] = radii;
+        if let Some(radii) = OrderedMajorRadius::new(first, second) {
+            return (Self::new(center, frame, radii), 0.0);
+        }
+        let radii = OrderedMajorRadius {
+            major: second,
+            minor: first,
+        };
+        (
+            Self::new(center, frame.quarter_turn(), radii),
+            -std::f64::consts::FRAC_PI_2,
+        )
+    }
+
+    /// Admit the parts of [`Self::from_semiaxes`]: the axis and the direction
+    /// of the first semiaxis, and the two radii.
+    pub fn try_from_semiaxes(
+        center: Point3,
+        axis: Vector3,
+        first_direction: Vector3,
+        radii: [f64; 2],
+    ) -> Result<(Self, f64), &'static str> {
+        let frame = OrthonormalFrame3::new(axis, first_direction)
+            .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")?;
+        let center = FinitePoint3::new(center).ok_or("EllipseCurve.center must be finite")?;
+        let [Some(first), Some(second)] = radii.map(PositiveLength::new) else {
+            return Err(if PositiveLength::new(radii[0].max(radii[1])).is_none() {
+                "EllipseCurve.major_radius must be positive and finite"
+            } else {
+                "EllipseCurve.minor_radius must be positive and finite"
+            });
+        };
+        Ok(Self::from_semiaxes(center, frame, [first, second]))
+    }
+
     /// Return the center.
     #[must_use]
     pub const fn center(&self) -> FinitePoint3 {
@@ -1702,3 +1750,7 @@ impl Serialize for OrderedMajorRadius {
 mod tests;
 
 mod identity_rewrite;
+mod nearest;
+mod offset;
+pub(crate) use nearest::Nappe;
+pub mod unsigned;

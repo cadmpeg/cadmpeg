@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Working sheets from the drawing sheet group.
+use crate::assembly::{site_document, SITE_CLASSES};
+use crate::container::DocStreams;
 use crate::extents::DIMENSION_CLASS;
 use crate::layout::{
     sheet_dimension_pair as dim, sheet_long_dimension_prefix as long_dim,
@@ -9,7 +11,7 @@ use crate::layout::{
     working_sheet_reference_prefix as refs,
 };
 use crate::loss::SolidEdgeLossCode as Loss;
-use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_document_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -17,8 +19,10 @@ use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet,
     SheetSize, View as DrawingView, ViewDerivation,
 };
+use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
@@ -46,41 +50,43 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut streams = Vec::new();
-    for path in [
-        SPACE_MAP_STREAM,
-        TYPE_TABLE_STREAM,
-        crate::settings::CLUSTER_STREAM,
-    ] {
-        let Some(entry) = snapshot.stream(path) else {
-            losses.push(Loss::DrawingSheetPrefixUnread.note(format!("missing {path}")));
+    let doc = match open_document_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(doc) => doc,
+        Err(error) => {
+            losses.push(Loss::DrawingSheetPrefixUnread.note(error.message().to_owned()));
             return Ok(());
-        };
-        match snapshot.open(ctx, entry) {
-            Ok(stream) => streams.push(stream),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                losses.push(
-                    Loss::DrawingSheetPrefixUnread
-                        .note(format!("the {path} stream could not be read: {error}")),
-                );
-                return Ok(());
-            }
         }
-    }
-    let (Some(map), Some(types)) = (
-        SpaceMap::parse(streams[0].window()),
-        TypeTable::parse(streams[1].window()),
-    ) else {
-        losses.push(Loss::DrawingSheetPrefixUnread.note("PSM map or type table is unread"));
+    };
+    let Some(cluster_entry) = snapshot.stream(crate::settings::CLUSTER_STREAM) else {
+        losses.push(
+            Loss::DrawingSheetPrefixUnread
+                .note(format!("missing {}", crate::settings::CLUSTER_STREAM)),
+        );
         return Ok(());
     };
-    let Some(cluster) = Cluster::parse(streams[2].window(), &map) else {
+    let cluster_stream = match snapshot.open(ctx, cluster_entry) {
+        Ok(stream) => stream,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            losses.push(Loss::DrawingSheetPrefixUnread.note(format!(
+                "the {} stream could not be read: {error}",
+                crate::settings::CLUSTER_STREAM
+            )));
+            return Ok(());
+        }
+    };
+    let Some(cluster) = Cluster::parse_many(cluster_stream.window(), &doc.maps) else {
         losses.push(Loss::DrawingSheetPrefixUnread.note("PSM cluster is unread"));
         return Ok(());
     };
-    let models = model_references(ctx, snapshot, &cluster, &types, ir)?;
-    transfer(&cluster, &types, &models, ir, losses);
+    if let Some(reason) = doc.cluster_table_assumed {
+        losses.push(Loss::ContainerClusterTableAssumed.note(reason));
+    }
+    let models = model_references(ctx, snapshot, &cluster, &doc.types, ir, losses)?;
+    transfer(&cluster, &doc.types, &models, ir, losses);
     Ok(())
 }
 
@@ -195,6 +201,7 @@ fn model_references<'a>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<u32, (ProductDefinitionId, bool)>, CodecError> {
     let mut models = BTreeMap::new();
     let mut definitions = BTreeMap::<u32, (ProductDefinitionId, bool)>::new();
@@ -209,10 +216,9 @@ fn model_references<'a>(
             .and_then(|body| View::u32_le_at(body, model_occurrence::SITE))
             .and_then(|object| cluster.object(object))
             .filter(|object| {
-                matches!(
-                    types.class_name(object.form, object.flags),
-                    Some("JSite" | "CLSID_JSite")
-                )
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| SITE_CLASSES.contains(&name))
             })
         else {
             continue;
@@ -221,30 +227,11 @@ fn model_references<'a>(
             models.insert(view, definition.clone());
             continue;
         }
-        let path = if let Some(entry) = snapshot.stream(&crate::assembly::site_stream(site.id)) {
-            match snapshot.open(ctx, entry) {
-                Ok(bytes) => crate::assembly::link_path(bytes.window()),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => None,
-            }
-        } else {
-            None
-        };
-        ctx.charge_entities(1, "project Solid Edge drawing model document")?;
-        let product = ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
-            site.id,
-        );
-        let path_read = path.is_some();
-        ir.model.product_definitions.push(ProductDefinition::new(
-            product.clone(),
-            Storage::External(ExternalDocument {
-                path,
-                ..ExternalDocument::default()
-            }),
-        ));
-        definitions.insert(site.id, (product.clone(), path_read));
-        models.insert(view, (product, path_read));
+        let document = site_document(ctx, &DocStreams::root(snapshot), site.id, losses)?;
+        let model = (document.id.clone(), document.unstated.is_none());
+        ir.model.product_definitions.push(document);
+        definitions.insert(site.id, model.clone());
+        models.insert(view, model);
     }
     Ok(models)
 }
@@ -1547,7 +1534,6 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             }
         }
         0x7f => {
-            use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
             let count = bounded_len(
                 u64::from(View::u32_le_at(raw, sp::COUNT)?),
                 16,
@@ -1569,19 +1555,20 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             }
             let mut points = Vec::new();
             for i in 0..count {
-                points.push([
+                points.push(Point2::new(
                     read(sp::LEN + i * 16)? * 1000.0,
                     read(sp::LEN + i * 16 + 8)? * 1000.0,
-                ]);
+                ));
             }
             let mut knots = Vec::new();
             for i in 0..knot_count {
                 knots.push(read(knots_at + i * 8)?);
             }
-            let nurbs = PcurveNurbs::new(
+            let nurbs = PcurveNurbs::from_lanes(
                 order.checked_sub(1)?,
                 knots,
-                spline_poles(&points, weights.as_deref())?,
+                points,
+                weights,
                 raw[tail + st::CLOSED] != 0,
             )
             .ok()?;
@@ -1620,31 +1607,6 @@ fn spline_weights(raw: &[u8], poles: usize) -> Option<(Option<Vec<f64>>, usize)>
         .map(|i| View::f64_le_at(raw, first + i * 8).filter(|w| w.is_finite() && *w > 0.0))
         .collect::<Option<Vec<_>>>()?;
     Some((Some(weights), end))
-}
-
-fn spline_poles(
-    points: &[[f64; 2]],
-    weights: Option<&[f64]>,
-) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles> {
-    use cadmpeg_ir::geometry::pcurve::{PcurveNurbsPoles, WeightedPole2};
-    use cadmpeg_ir::math::Point2;
-    let point = |p: &[f64; 2]| Point2::new(p[0], p[1]);
-    let Some(weights) = weights else {
-        return Some(PcurveNurbsPoles::Polynomial {
-            points: points.iter().map(point).collect(),
-        });
-    };
-    let points = points
-        .iter()
-        .zip(weights)
-        .map(|(p, &weight)| {
-            Some(WeightedPole2 {
-                point: point(p),
-                weight: cadmpeg_ir::scalar::NonZeroReal::new(weight)?,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(PcurveNurbsPoles::Rational { points })
 }
 
 fn arc_parameters(raw: &[u8]) -> Option<[f64; 2]> {
@@ -1818,91 +1780,16 @@ fn trim_curve(
         DrawingCurveGeometry::Circle { .. }
         | DrawingCurveGeometry::Arc { .. }
         | DrawingCurveGeometry::Ellipse { .. } => conic(raw, Some([start, end])),
-        DrawingCurveGeometry::Nurbs { .. } => {
-            trim_spline(raw, start, end).map(|nurbs| DrawingCurveGeometry::Nurbs { nurbs })
+        DrawingCurveGeometry::Nurbs { nurbs } => {
+            let part = HomogeneousSpline::from(nurbs)
+                .restricted([start, end], RANGE_ROUNDING)
+                .ok()?;
+            Some(DrawingCurveGeometry::Nurbs {
+                nurbs: part.into_pcurve().ok()?,
+            })
         }
         DrawingCurveGeometry::Polyline { .. } => None,
     }
-}
-
-fn trim_spline(
-    raw: &[u8],
-    start: f64,
-    end: f64,
-) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbs> {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    let count = bounded_len(
-        u64::from(View::u32_le_at(raw, sp::COUNT)?),
-        16,
-        raw.get(sp::LEN..)?.len(),
-    )?;
-    let (weights, count_at) = spline_weights(raw, count)?;
-    let mut points = (0..count)
-        .map(|i| {
-            let weight = weights.as_ref().map_or(Some(1.0), |w| w.get(i).copied())?;
-            Some([
-                View::f64_le_at(raw, sp::LEN + i * 16)? * 1000.0 * weight,
-                View::f64_le_at(raw, sp::LEN + i * 16 + 8)? * 1000.0 * weight,
-                weight,
-            ])
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let knots_at = count_at.checked_add(4)?;
-    let count = bounded_len(
-        u64::from(View::u32_le_at(raw, count_at)?),
-        8,
-        raw.get(knots_at..)?.len(),
-    )?;
-    let mut knots = (0..count)
-        .map(|i| View::f64_le_at(raw, knots_at + i * 8))
-        .collect::<Option<Vec<_>>>()?;
-    let tail = knots_at.checked_add(count.checked_mul(8)?)?;
-    let degree = usize::from(*raw.get(tail + st::ORDER)?).checked_sub(1)?;
-    for parameter in [start, end] {
-        while knots.iter().filter(|k| **k == parameter).count() <= degree {
-            let span = knots
-                .iter()
-                .rposition(|k| *k <= parameter)?
-                .min(points.len().checked_sub(1)?);
-            let multiplicity = knots.iter().filter(|k| **k == parameter).count();
-            let mut inserted = Vec::new();
-            for i in 0..=points.len() {
-                let point = if i <= span.checked_sub(degree)? {
-                    *points.get(i)?
-                } else if i > span.checked_sub(multiplicity)? {
-                    *points.get(i.checked_sub(1)?)?
-                } else {
-                    let alpha =
-                        (parameter - *knots.get(i)?) / (*knots.get(i + degree)? - *knots.get(i)?);
-                    let a = points.get(i.checked_sub(1)?)?;
-                    let b = points.get(i)?;
-                    [
-                        (1.0 - alpha) * a[0] + alpha * b[0],
-                        (1.0 - alpha) * a[1] + alpha * b[1],
-                        (1.0 - alpha) * a[2] + alpha * b[2],
-                    ]
-                };
-                inserted.push(point);
-            }
-            knots.insert(span + 1, parameter);
-            points = inserted;
-        }
-    }
-    let first = knots.iter().position(|k| *k == start)?;
-    let last = knots.iter().position(|k| *k == end)?;
-    let points = points.get(first..last)?;
-    let poles: Vec<_> = points.iter().map(|p| [p[0] / p[2], p[1] / p[2]]).collect();
-    let trimmed_weights: Option<Vec<_>> = weights.map(|_| points.iter().map(|p| p[2]).collect());
-    let knots = knots
-        .get(first..last.checked_add(degree.checked_add(1)?)?)?
-        .to_vec();
-    PcurveNurbs::new(
-        u32::try_from(degree).ok()?,
-        knots,
-        spline_poles(&poles, trimmed_weights.as_deref())?,
-        false,
-    )
-    .ok()
 }
 
 const TEXT_BOX_CLASS: &str = "CLSID_JTextBox";

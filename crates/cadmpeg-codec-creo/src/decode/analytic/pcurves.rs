@@ -10,7 +10,8 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
@@ -1505,31 +1506,13 @@ fn sampled_planar_circle_carrier(
                 .abs()
                 > EPS_NEAR_ZERO * span * span
         })?;
-    let determinant = 2.0
-        * (first[0] * (second[1] - third[1])
-            + second[0] * (third[1] - first[1])
-            + third[0] * (first[1] - second[1]));
-    if determinant.abs() <= EPS_NEAR_ZERO {
-        return None;
-    }
-    let first_norm = first[0] * first[0] + first[1] * first[1];
-    let second_norm = second[0] * second[0] + second[1] * second[1];
-    let third_norm = third[0] * third[0] + third[1] * third[1];
-    let center_u = (first_norm * (second[1] - third[1])
-        + second_norm * (third[1] - first[1])
-        + third_norm * (first[1] - second[1]))
-        / determinant;
-    let center_v = (first_norm * (third[0] - second[0])
-        + second_norm * (first[0] - third[0])
-        + third_norm * (second[0] - first[0]))
-        / determinant;
-    let radius = (first[0] - center_u).hypot(first[1] - center_v);
-    if !center_u.is_finite()
-        || !center_v.is_finite()
-        || !radius.is_finite()
-        || radius <= EPS_NEAR_ZERO
-        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
-    {
+    let [first, second, third] = [first, second, third].map(|[u, v]| Point2::new(u, v));
+    let (center, radius) = circle::through(first, second, third)?;
+    let Point2 {
+        u: center_u,
+        v: center_v,
+    } = center.get();
+    if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
         return None;
     }
     // curve_contains_points scales its circle tolerance with the radius, so
@@ -1574,9 +1557,6 @@ pub(in crate::decode) fn linear_pcurve_carrier(
     surface: &SurfaceGeometry,
     endpoints: [[f64; 2]; 2],
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
-    let scaled_vector = |vector: Vector3, scale: f64| {
-        Vector3::new(vector.x * scale, vector.y * scale, vector.z * scale)
-    };
     let offset_point = |point: Point3, vector: Vector3, scale: f64| {
         Point3::new(
             point.x + vector.x * scale,
@@ -1678,7 +1658,6 @@ pub(in crate::decode) fn linear_pcurve_carrier(
         {
             let origin = cone_surface.origin().get();
             let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
             let radius = cone_surface.radius().get();
             let ratio = cone_surface.ratio().get();
             let half_angle = cone_surface.half_angle().get();
@@ -1701,31 +1680,16 @@ pub(in crate::decode) fn linear_pcurve_carrier(
                     ),
                 )))
             } else {
-                let transverse = (*axis).cross(*ref_direction);
-                let (major_direction, major_radius, minor_radius) = if first_radius > second_radius
-                {
-                    (
-                        scaled_vector(*ref_direction, local_radius.signum()),
-                        first_radius,
-                        second_radius,
-                    )
-                } else {
-                    (
-                        scaled_vector(transverse, (local_radius * ratio).signum()),
-                        second_radius,
-                        first_radius,
-                    )
+                let radii = [first_radius, second_radius].map(PositiveLength::new);
+                let [Some(first), Some(second)] = radii else {
+                    return Ok(None);
                 };
-                (minor_radius > 0.0).then_some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                    require_some!(cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                        center,
-                        *axis,
-                        major_direction,
-                        major_radius,
-                        minor_radius,
-                    )
-                    .ok()),
-                )))
+                let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::from_semiaxes(
+                    require_some!(FinitePoint3::new(center)),
+                    signed_reference_frame(*cone_surface.frame(), local_radius),
+                    [first, second],
+                );
+                Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)))
             }
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))

@@ -931,8 +931,20 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
 
     assert_eq!(resolved_edge_operand(&operand), Some(25));
 
+    // A side that names one of its two references again names the same faces.
+    operand.recipe_structure.as_mut().unwrap().sides[0] = side(1, [2, 1]);
+    assert_eq!(resolved_edge_operand(&operand), Some(25));
+    operand.recipe_structure.as_mut().unwrap().sides[0] = side(0, [2, 1]);
+
     operand.terminal_reference_edge_slots[0].push(69);
     assert_eq!(resolved_edge_operand(&operand), None);
+
+    // Only an edge on the boundary of the candidate faces competes.
+    operand
+        .terminal_boundary_edge_slots
+        .retain(|edge| *edge != 69);
+    assert_eq!(resolved_edge_operand(&operand), Some(25));
+    operand.terminal_boundary_edge_slots.push(69);
 
     operand.terminal_reference_edge_slots[0].pop();
     operand.recipe_structure.as_mut().unwrap().sides[0] = side(0, [2, 0]);
@@ -1869,3 +1881,5 @@ mod first_side_pairs;
 mod leftover_partition;
 
 mod standard_recipes;
+
+mod two_clause;

@@ -98,16 +98,7 @@ impl<'a> Package<'a> {
 
     /// The stored bytes of the model member, as the archive frames them.
     pub(crate) fn stored_model(&self) -> Result<View<'a>, CodecError> {
-        let entry = self
-            .archive
-            .entry(MODEL_MEMBER)
-            .ok_or_else(|| CodecError::malformed("the archive has no eModel member"))?;
-        let range = entry.stored_range()?;
-        usize::try_from(range.start)
-            .ok()
-            .zip(usize::try_from(range.end).ok())
-            .and_then(|(start, end)| View::over_retained(self.root.window()).child(start, end))
-            .ok_or_else(|| CodecError::malformed("the eModel member escapes the package"))
+        self.archive.stored_member(self.root, MODEL_MEMBER)
     }
 
     /// Number of members.

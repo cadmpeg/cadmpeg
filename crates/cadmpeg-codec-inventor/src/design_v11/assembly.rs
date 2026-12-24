@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence grounding from the assembly state reader.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
@@ -174,7 +174,7 @@ pub(crate) fn stateless_history(
         .ok_or_else(|| CodecError::malformed("Inventor assembly sketch history has no scope"))?;
     projected_scope.occurrences = scope.occurrences;
     projected_scope.unproduced = scope.unproduced;
-    super::parameters::project(ctx, ir, reads.parameters, records, &BTreeSet::new())?;
+    super::parameters::project(ctx, ir, reads.parameters, records, &BTreeSet::new(), losses)?;
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
     super::omissions::charge(
@@ -203,12 +203,11 @@ pub(crate) fn parameters(
     records: super::ParameterRecords<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let mut selected = reads
+    let selected = reads
         .iter()
         .filter(|parameter| parameter.owner.is_none())
         .cloned()
         .collect::<Vec<_>>();
-    selected.sort_by(|a, b| (a.closure_ordinal, &a.id).cmp(&(b.closure_ordinal, &b.id)));
     if selected.is_empty() {
         return Ok(());
     }
@@ -233,26 +232,7 @@ pub(crate) fn parameters(
         ctx.charge_entities(1, "project Inventor assembly design scope")?;
         ir.design.scopes.push(scope);
     }
-    let admitted = selected
-        .iter()
-        .map(|parameter| &parameter.id)
-        .collect::<HashSet<_>>();
-    for parameter in &selected {
-        let missing = parameter
-            .dependencies
-            .iter()
-            .filter(|id| !admitted.contains(id))
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            losses.push(crate::loss::InventorLossCode::ParameterGraphOpen.note(format!(
-                "Parameter {} retains its source expression, but its dependencies {} have no design parameters.",
-                parameter.id,
-                missing.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-            )));
-        }
-    }
-    super::parameters::project(ctx, ir, &selected, records, &BTreeSet::new())?;
-    Ok(())
+    super::parameters::project(ctx, ir, &selected, records, &BTreeSet::new(), losses)
 }
 
 /// The design scope of the root assembly definition whose occurrences `grounded`
@@ -293,46 +273,31 @@ pub(crate) fn scope_for(
             (
                 id.clone(),
                 OccurrenceDesign {
-                    configuration: None,
-                    arrangements: Vec::new(),
                     grounded: grounded.contains(id).then_some(true),
-                    flexible: None,
-                    parameters: BTreeMap::new(),
+                    ..OccurrenceDesign::default()
                 },
             )
         })
         .collect();
-    let spanned = ir.spanned_definitions(&root.id);
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|entry| entry.bodies.iter()),
-            )
-        })
-        .cloned()
-        .collect::<BTreeSet<BodyId>>();
-    Ok(Some(DesignScope {
+    let mut scope = DesignScope {
         definition: root.id.clone(),
         roots: Vec::new(),
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences,
         current: Vec::new(),
-        unproduced,
+        unproduced: BTreeSet::new(),
         unstated: None,
-    }))
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    Ok(Some(scope))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::ids::ProductDefinitionId;
@@ -344,6 +309,15 @@ mod tests {
         let id = OccurrenceId::mint("inventor:assembly:occurrence#synthetic").expect("id");
         ir.model.product_definitions[0].occurrences.push(id.clone());
         (ir, id)
+    }
+
+    /// Adds a solid with no shell to the model and gives its id.
+    fn solid(ir: &mut CadIr, key: &str) -> BodyId {
+        let id = BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        ir.geometry.bodies.push(
+            json::from_value(cadmpeg_core::json!({"id": id, "kind": "solid"})).expect("solid"),
+        );
+        id
     }
 
     fn grounded(id: &OccurrenceId) -> BTreeSet<OccurrenceId> {
@@ -437,8 +411,6 @@ mod tests {
             id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#width")
                 .expect("id"),
             owner: Some(owner.clone()),
-            source_ordinal: 0,
-            closure_ordinal: 0,
             name: "width".into(),
             expression: "3 mm".into(),
             dependencies: Vec::new(),
@@ -464,7 +436,10 @@ mod tests {
             &mut losses
         )
         .expect("projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
+        cadmpeg_ir::design::projection::name_sketch_owners(
+            &mut ir.design,
+            &cadmpeg_ir::codec_id!("inventor"),
+        );
         assert!(
             matches!(&ir.design.features[0].definition.operation, FeatureOperation::Sketch(id) if id == &sketch)
         );
@@ -555,7 +530,10 @@ mod tests {
             &mut Vec::new()
         )
         .expect("datum projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(&mut plane_ir.design, "inventor");
+        cadmpeg_ir::design::projection::name_sketch_owners(
+            &mut plane_ir.design,
+            &cadmpeg_ir::codec_id!("inventor"),
+        );
         let plane_feature = plane_ir
             .design
             .features
@@ -674,11 +652,9 @@ mod tests {
         use cadmpeg_ir::design::parameter::ParameterDefinition;
         use cadmpeg_ir::scalar::FiniteReal;
 
-        let read = |name: &str, expression: &str, ordinal: u32| ReadParameter {
+        let read = |name: &str, expression: &str| ReadParameter {
             id: ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id"),
             owner: None,
-            source_ordinal: ordinal,
-            closure_ordinal: ordinal,
             name: name.into(),
             expression: expression.into(),
             dependencies: Vec::new(),
@@ -687,14 +663,14 @@ mod tests {
             symbol: None,
             native_ref: String::new(),
         };
-        let first = read("first", "2 mm", 0);
-        let mut dependent = read("dependent", "first", 1);
+        let first = read("first", "2 mm");
+        let mut dependent = read("dependent", "first");
         dependent.dependencies.push(first.id.clone());
-        let mut owned = read("pi", "3 mm", 0);
+        let mut owned = read("pi", "3 mm");
         owned.owner = Some(FeatureId::mint("inventor:design:feature#owner").expect("feature"));
-        let mut blocked = read("blocked", "pi", 2);
+        let mut blocked = read("blocked", "pi");
         blocked.dependencies.push(owned.id.clone());
-        let mut bridged = read("bridged", "first", 3);
+        let mut bridged = read("bridged", "first");
         bridged
             .dependencies
             .extend([first.id.clone(), owned.id.clone()]);
@@ -848,19 +824,20 @@ mod tests {
     #[test]
     fn bodies_of_spanned_embedded_definitions_are_unproduced() {
         let (mut ir, id) = document();
-        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        let embedded_body = solid(&mut ir, "embedded");
         let mut embedded = ir.model.product_definitions[0].clone();
         embedded.id =
             ProductDefinitionId::mint("inventor:product:definition#embedded").expect("id");
         embedded.storage = Storage::Embedded;
         embedded.occurrences = Vec::new();
-        embedded.bodies = vec![body("embedded")];
+        embedded.bodies = vec![embedded_body.clone()];
         let mut external = embedded.clone();
         external.id =
             ProductDefinitionId::mint("inventor:product:definition#external").expect("id");
         external.storage = ir.model.product_definitions[0].storage.clone();
-        external.bodies = vec![body("external")];
-        ir.model.product_definitions[0].bodies = vec![body("root")];
+        external.bodies = vec![solid(&mut ir, "external")];
+        let root_body = solid(&mut ir, "root");
+        ir.model.product_definitions[0].bodies = vec![root_body.clone()];
         let occurrence =
             cadmpeg_ir::products::Occurrence::new(id.clone(), embedded.id.clone(), None);
         ir.model.occurrences.push(occurrence);
@@ -878,24 +855,20 @@ mod tests {
         .expect("projection");
         assert_eq!(
             ir.design.scopes[0].unproduced,
-            BTreeSet::from([body("embedded"), body("root")])
+            BTreeSet::from([embedded_body, root_body])
         );
     }
 
     #[test]
     fn instance_bodies_of_the_root_definition_are_unproduced() {
-        use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
         use cadmpeg_ir::products::InstanceBodies;
         let (mut ir, id) = document();
-        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        let changed = solid(&mut ir, "changed");
         ir.model.product_definitions[0]
             .instance_bodies
             .push(InstanceBodies {
-                occurrence: OccurrencePath(vec![PathStep {
-                    occurrence: StepRef::Occurrence(id.clone()),
-                    configuration: None,
-                }]),
-                bodies: vec![body("changed")],
+                occurrence: std::iter::once(id.clone()).collect(),
+                bodies: vec![changed.clone()],
             });
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -907,22 +880,19 @@ mod tests {
             &grounded(&id),
         )
         .expect("projection");
-        assert_eq!(
-            ir.design.scopes[0].unproduced,
-            BTreeSet::from([body("changed")])
-        );
+        assert_eq!(ir.design.scopes[0].unproduced, BTreeSet::from([changed]));
     }
 
     #[test]
     fn a_spanned_body_dropped_from_unproduced_fails_native_validation() {
         let (mut ir, id) = document();
-        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        let embedded_body = solid(&mut ir, "embedded");
         let mut embedded = ir.model.product_definitions[0].clone();
         embedded.id =
             ProductDefinitionId::mint("inventor:product:definition#embedded").expect("id");
         embedded.storage = Storage::Embedded;
         embedded.occurrences = Vec::new();
-        embedded.bodies = vec![body("embedded")];
+        embedded.bodies = vec![embedded_body.clone()];
         let grounded = grounded(&id);
         ir.model
             .occurrences
@@ -932,12 +902,6 @@ mod tests {
                 None,
             ));
         ir.model.product_definitions.push(embedded);
-        ir.geometry.bodies.push(
-            json::from_value(
-                cadmpeg_core::json!({"id": "inventor:brep:body#embedded", "kind": "solid"}),
-            )
-            .expect("body"),
-        );
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -962,7 +926,7 @@ mod tests {
         };
         assert_eq!(design_errors(&ir), Vec::<String>::new());
         assert!(crate::validate::assembly_scope_findings(&ir, &grounded).is_empty());
-        ir.design.scopes[0].unproduced.remove(&body("embedded"));
+        ir.design.scopes[0].unproduced.remove(&embedded_body);
         let errors = design_errors(&ir);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(

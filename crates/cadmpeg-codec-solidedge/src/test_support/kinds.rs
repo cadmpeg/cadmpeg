@@ -4,8 +4,8 @@
 
 use super::{
     feature_with_streams, number_profile_classes, part_body, profile_2d_body, profile_group,
-    put_reals, put_words, slot_object, Member2d, Object, ProfileFrame, Slot, EXTENT_CLASSES,
-    EXTENT_SET,
+    put_reals, put_words, second_member_table, slot_object, Member2d, Object, ProfileFrame, Slot,
+    EXTENT_CLASSES, EXTENT_SET,
 };
 
 /// The class names of a kind document, by form.
@@ -192,11 +192,13 @@ pub(crate) fn kind_document(
             if matches!(operand, Operand::ReversedProfile(..)) {
                 let last = 199 + u32::try_from(members.len()).unwrap();
                 let ids: Vec<u32> = (200..=last).rev().collect();
+                let mut list_body = profile_2d_body(&ids);
+                list_body.extend(second_member_table(&ids, 1));
                 group
                     .iter_mut()
                     .find(|object| object.id == EXTENT_SET + 2)
                     .unwrap()
-                    .body = profile_2d_body(&ids);
+                    .body = list_body;
             }
             number_profile_classes(&mut group, &mut classes);
             extra.extend(group);

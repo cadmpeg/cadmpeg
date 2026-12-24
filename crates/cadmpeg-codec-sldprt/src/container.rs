@@ -11,9 +11,7 @@ use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, Ve
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
-};
+use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_container::compression::{
     explode_dcl_owned, inflate_deflate_owned, inflate_zlib_member_owned,
 };
@@ -26,6 +24,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_parasolid::xt::stream::DescriptionKind;
 
 mod configuration_bindings;
 pub(crate) mod native_layout;
@@ -900,22 +899,10 @@ fn compound_streams_with_workers(
     max_workers: usize,
 ) -> Result<CompoundStreams, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    let mut compound = CompoundStreams::default();
-    for deviation in snapshot.deviations() {
-        let stream = deviation
-            .stream()
-            .and_then(|id| snapshot.stream_by_id(id))
-            .map(cadmpeg_container::compound::CompoundStreamEntry::path);
-        match (deviation, stream) {
-            (CompoundDeviation::StreamChainBroken(_), _) => {}
-            (_, Some(path)) => compound
-                .noncanonical
-                .push(format!("{path}: {}", deviation.description())),
-            (_, None) => compound
-                .noncanonical
-                .push(deviation.description().to_owned()),
-        }
-    }
+    let mut compound = CompoundStreams {
+        noncanonical: snapshot.deviation_notes(|_| true).collect(),
+        ..CompoundStreams::default()
+    };
     let stream_entries: Vec<_> = snapshot
         .entries()
         .iter()
@@ -1598,7 +1585,7 @@ pub(crate) fn is_site_body_stream(
         || (section
             .name()
             .is_some_and(|name| scan.is_configuration_body(name))
-            && !crate::parasolid::is_mesh_file_stream(header))
+            && crate::parasolid::stream_kind(header) != DescriptionKind::Mesh)
 }
 
 /// Select the unique Parasolid partition stream for the active configuration.
@@ -1640,12 +1627,11 @@ pub(crate) fn select_active_parasolid_site<'a>(
             if !is_site_body_stream(scan, section, &stream.header) {
                 continue;
             }
-            let description = &stream.header.description;
+            let kind = crate::parasolid::stream_kind(&stream.header);
             if !section_is_admissible
-                || contains_ascii_case_insensitive(description, "ghost")
-                || contains_ascii_case_insensitive(description, "deltas")
-                || !(contains_ascii_case_insensitive(description, "partition")
-                    || sole_body_stream && section_is_partition)
+                || contains_ascii_case_insensitive(&stream.header.description, "ghost")
+                || kind == DescriptionKind::Deltas
+                || !(kind == DescriptionKind::Partition || sole_body_stream && section_is_partition)
                 || active_configuration.is_some_and(|active| {
                     section.name().and_then(configuration_index) != Some(active)
                 })

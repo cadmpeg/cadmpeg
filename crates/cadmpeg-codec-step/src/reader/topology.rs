@@ -17,11 +17,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
+use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -47,6 +47,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
+use self::representation_bodies::RepresentationBodies;
 use super::claims::Claims;
 use super::geometry::surface_periodic_domains;
 use super::groups::NonemptyGroup;
@@ -57,6 +58,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(super) mod representation_bodies;
 pub(crate) mod roots;
 pub(super) mod tolerances;
 
@@ -208,80 +210,6 @@ fn settle_lost_members(
             .lost()
             .drop_record_with(member, record(member), owner);
     }
-}
-
-/// Resolve the bodies represented by a representation item graph.
-///
-/// A representation can contain a body root directly or contain mapped items
-/// whose representation map points at another representation. Keep this
-/// traversal shared by topology classification and product placement so both
-/// consumers apply the same graph and cycle rules.
-pub(super) fn representation_bodies(
-    representation: u64,
-    exchange: &Exchange,
-    topology: &TopologyData,
-    cache: &mut BTreeMap<u64, Vec<BodyId>>,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<BodyId>, cadmpeg_core::CodecError> {
-    if let Some(bodies) = cache.get(&representation) {
-        return Ok(bodies.clone());
-    }
-    let _depth_guard = ctx.enter_nested("step_representation_body_walk")?;
-    if let Some(bodies) = topology.body_by_root.get(&representation) {
-        cache.insert(representation, bodies.clone());
-        return Ok(bodies.clone());
-    }
-    if active.contains(&representation) {
-        return Ok(Vec::new());
-    }
-    active.insert(representation);
-    let mut body_ids = BTreeSet::new();
-    if let Some(items) = exchange
-        .records()
-        .get(representation)
-        .and_then(representation_item_values)
-    {
-        for item in items.iter().filter_map(ValueExt::reference) {
-            let Some(record) = exchange.records().get(item) else {
-                continue;
-            };
-            if let Some(bodies) = topology.body_by_root.get(&item) {
-                body_ids.extend(bodies.iter().cloned());
-                continue;
-            }
-            if record.partial("MAPPED_ITEM").is_none() {
-                continue;
-            }
-            let Some(mapped_representation) = mapped_representation(record, exchange) else {
-                continue;
-            };
-            let nested = representation_bodies(
-                mapped_representation,
-                exchange,
-                topology,
-                cache,
-                active,
-                ctx,
-            )?;
-            body_ids.extend(nested);
-        }
-    }
-    for related in topology
-        .shape_representation_relationships
-        .get(&representation)
-        .into_iter()
-        .flatten()
-        .copied()
-    {
-        let nested = representation_bodies(related, exchange, topology, cache, active, ctx)?;
-        body_ids.extend(nested);
-    }
-
-    let bodies = body_ids.into_iter().collect::<Vec<_>>();
-    active.remove(&representation);
-    cache.insert(representation, bodies.clone());
-    Ok(bodies)
 }
 
 /// Which representation of an assembly placement is the PARENT's and which the CHILD's.
@@ -724,7 +652,6 @@ pub(super) fn decode(
     }
     let scope_distinct_roots = root_sources.len() > 1;
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
-    let mut representation_cache = BTreeMap::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
     // Pcurve evaluation uses the geometry fixed before topology drafting.
     // Build each distinct root against one index, then admit its draft through
@@ -1012,6 +939,7 @@ pub(super) fn decode(
         }
         mark_standalone_geometric_set(id, record, exchange, carrier_index, &mut result.claims);
     }
+    let mut represented = RepresentationBodies::default();
     for (id, record) in exchange.entities_any(&[
         "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
@@ -1031,16 +959,7 @@ pub(super) fn decode(
         {
             continue;
         }
-        let has_body = !representation_bodies(
-            id,
-            exchange,
-            &result,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?
-        .is_empty();
-        if has_body {
+        if !represented.of(id, exchange, &result, ctx)?.is_empty() {
             result.claims.insert(id);
         }
     }
@@ -2162,9 +2081,10 @@ fn boundary_segments(
     };
     let mut bounded = Vec::new();
     for segment in segments {
-        let Some(range) = segment_parameter_range(index, &segment.curve) else {
+        let Some((range, _)) = model_curve_interval(index, &segment.curve) else {
             return Ok(None);
         };
+        let range = range.endpoints();
         let mut ends = [Point3::new(0.0, 0.0, 0.0); 2];
         for (end, parameter) in ends.iter_mut().zip(range) {
             match model_curve_point_by_id(
@@ -2188,37 +2108,6 @@ fn boundary_segments(
         });
     }
     Ok(Some(bounded))
-}
-
-/// The parameter interval of a bounded segment curve: a trimmed curve runs
-/// over `[0, span]`, a NURBS curve over its knot domain, and a circle or
-/// ellipse over one turn.
-fn segment_parameter_range(index: &ModelIndex<'_>, curve: &CurveId) -> Option<[f64; 2]> {
-    if let Some(procedural) = index
-        .procedural_curves_for_curve(curve.as_str(), cadmpeg_ir::index::StandardIndex)
-        .and_then(|procedurals| procedurals.first().copied())
-    {
-        let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =
-            procedural.definition()
-        else {
-            return None;
-        };
-        let [start, end] = subset.parameter_range().endpoints();
-        let span = (end - start).abs();
-        return (span.is_finite() && span > 0.0).then_some([0.0, span]);
-    }
-    match index
-        .curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)
-        .and_then(|curve| curve.geometry.solved())?
-    {
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            Some(cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints())
-        }
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        _ => None,
-    }
 }
 
 /// Twice the signed area of a boundary in the parameter plane of the
@@ -5538,10 +5427,10 @@ fn curve_selection_parameter_domain_from_geometry(
     geometry: &SolvedCurveGeometry,
 ) -> Option<[f64; 2]> {
     match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        SolvedCurveGeometry::Nurbs(curve) => nurbs_curve_parameter_domain(curve)
+        SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Nurbs(_) => geometry
+            .closed_traversal_range()
             .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         SolvedCurveGeometry::Polyline(polyline) => {
             let mut parameters = polyline.parameters()?;

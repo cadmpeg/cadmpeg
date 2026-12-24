@@ -610,11 +610,13 @@ fn generated_source_less_drops_an_asm_history_without_its_records() {
 fn generated_write_restores_asm_history_records_from_the_source_image() {
     let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
     let decoded = crate::test_support::native_fixture::decode_full(&source);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
     let restored = crate::test_support::with_decode_context(|ctx| {
-        crate::writer::target::with_history_children(
+        crate::writer::target::with_source_native(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
+            decoded.ir(),
+            Some(&crate::writer::KeptArchive::new(&source, &arena)),
         )
     })
     .expect("the source image reads")
