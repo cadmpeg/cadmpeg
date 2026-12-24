@@ -220,7 +220,7 @@ impl RecordTableView {
             let head = record.head();
             let kind = RecordKind::from_head(head);
             let mut flag = record.tokens.flags() & TOKEN_MASK;
-            if record.name.ends_with("-attrib") {
+            if record.is_attribute() {
                 flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
             }

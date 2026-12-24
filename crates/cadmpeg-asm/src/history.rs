@@ -9,8 +9,11 @@ use crate::sab::{Record, Token};
 use crate::stream_error::StreamFailure;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use cadmpeg_ir::index::FastBuildHasher;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
+
+pub mod content;
 
 /// Classified entity change of a `BulletinBoard` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +174,18 @@ pub struct DeltaStateView<'a> {
     pub records: Vec<StateRecordView<'a>>,
 }
 
+impl DeltaStateView<'_> {
+    /// The node links of the state.
+    #[must_use]
+    pub fn links(&self) -> StateLinks {
+        StateLinks {
+            node_index: self.node_index,
+            previous_ref: self.previous_ref,
+            next_ref: self.next_ref,
+        }
+    }
+}
+
 impl EntityChange {
     /// The superseded revision, if any.
     pub fn old_ref(self) -> Option<i64> {
@@ -254,6 +269,67 @@ pub fn inserted_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
         .and_then(|count| usize::try_from(count).ok())
 }
 
+/// Node links of one state of a `delta_state` chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StateLinks {
+    /// Node index of the state.
+    pub node_index: i64,
+    /// Node index of the previous state; `None` for the head.
+    pub previous_ref: Option<i64>,
+    /// Node index of the next state; `None` for the last state.
+    pub next_ref: Option<i64>,
+}
+
+/// The order that the links of a `delta_state` chain give its states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateChain {
+    /// Ordinals of the states from the head along the `next` links, up to a
+    /// link that names no state or a state before it in the order. Empty
+    /// where the chain has no single head or two states share a node index.
+    pub ordinals: Vec<usize>,
+    /// The order holds every state and its last state has no `next` link.
+    pub complete: bool,
+}
+
+impl StateChain {
+    /// Follow the links that `links` gives for each of `states`.
+    pub fn new<T>(states: &[T], links: impl Fn(&T) -> StateLinks) -> Self {
+        let mut chain = Self {
+            ordinals: Vec::new(),
+            complete: false,
+        };
+        let mut by_node = HashMap::<i64, usize, FastBuildHasher>::with_capacity_and_hasher(
+            states.len(),
+            FastBuildHasher::default(),
+        );
+        let mut head = None;
+        for (ordinal, state) in states.iter().enumerate() {
+            let state = links(state);
+            let second_head = state.previous_ref.is_none() && head.replace(ordinal).is_some();
+            if second_head || by_node.insert(state.node_index, ordinal).is_some() {
+                return chain;
+            }
+        }
+        let Some(mut ordinal) = head else {
+            return chain;
+        };
+        chain.ordinals.reserve_exact(states.len());
+        let mut visited = vec![false; states.len()];
+        while !std::mem::replace(&mut visited[ordinal], true) {
+            chain.ordinals.push(ordinal);
+            let Some(next) = links(&states[ordinal]).next_ref else {
+                chain.complete = chain.ordinals.len() == states.len();
+                break;
+            };
+            let Some(&next) = by_node.get(&next) else {
+                break;
+            };
+            ordinal = next;
+        }
+        chain
+    }
+}
+
 /// Walk the state chain from its head and give each state's entity-to-record
 /// version map to `visit`, before that state's changes apply. Returns false,
 /// after a partial walk, when the chain or a change is inconsistent with the
@@ -282,22 +358,20 @@ pub fn walk_entity_versions_until(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &BTreeMap<i64, i64>) -> bool,
 ) -> ControlFlow<(), bool> {
-    walk_version_chain::<_, cadmpeg_ir::index::FastBuildHasher>(
-        states,
-        || {
-            (0..active_count)
-                .map(|id| (id, id))
-                .collect::<BTreeMap<_, _>>()
-        },
-        archived_ids,
-        |ordinal, versions| {
-            if visit(ordinal, versions) {
-                ControlFlow::Continue(())
-            } else {
-                ControlFlow::Break(())
-            }
-        },
-    )
+    let chain = StateChain::new(states, DeltaStateView::links);
+    let archived = ArchivedIds::new(archived_ids);
+    let mut versions = (0..active_count)
+        .map(|id| (id, id))
+        .collect::<BTreeMap<_, _>>();
+    for ordinal in chain.ordinals {
+        if !visit(ordinal, &versions) {
+            return ControlFlow::Break(());
+        }
+        if !archived.rewind(&mut versions, &states[ordinal].changes) {
+            return ControlFlow::Continue(false);
+        }
+    }
+    ControlFlow::Continue(chain.complete && versions.is_origin())
 }
 
 /// Dense slot-to-revision map storing non-negative slots `0..dense.len()` in a
@@ -306,7 +380,7 @@ pub fn walk_entity_versions_until(
 #[derive(Debug, Clone)]
 pub struct SlotVersions {
     dense: Vec<i64>,
-    overflow: HashMap<i64, i64, cadmpeg_ir::index::FastBuildHasher>,
+    overflow: HashMap<i64, i64, FastBuildHasher>,
     len: usize,
 }
 
@@ -324,7 +398,7 @@ impl SlotVersions {
         let len = dense.len();
         Self {
             dense,
-            overflow: HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()),
+            overflow: HashMap::with_hasher(FastBuildHasher::default()),
             len,
         }
     }
@@ -469,43 +543,20 @@ impl SlotVersions {
     }
 }
 
-fn contiguous_archived_range(archived_ids: &[i64]) -> Option<(i64, i64)> {
-    let first = *archived_ids.first()?;
-    let last = *archived_ids.last()?;
-    archived_ids
-        .windows(2)
-        .all(|w| w[1].checked_sub(w[0]) == Some(1))
-        .then_some((first, last))
-}
-
-#[inline]
-fn has_archived_id(archived_ids: &[i64], range: Option<(i64, i64)>, id: i64) -> bool {
-    match range {
-        Some((lo, hi)) => id >= lo && id <= hi,
-        None => archived_ids.binary_search(&id).is_ok(),
-    }
-}
-
-enum WalkerState {
-    Start(usize),
-    Yielded(usize),
-    Done(bool),
-}
-
 /// Incremental state-chain walker yielding each state's ordinal and dense
 /// [`SlotVersions`] from head to oldest state.
-pub struct EntityVersionWalker<'a, S = cadmpeg_ir::index::FastBuildHasher> {
+pub struct EntityVersionWalker<'a> {
     states: &'a [DeltaStateView<'a>],
-    archived_ids: &'a [i64],
-    archived_range: Option<(i64, i64)>,
-    by_node: HashMap<i64, usize, S>,
-    visited: Vec<bool>,
-    visited_count: usize,
+    archived: ArchivedIds<'a>,
+    rest: std::vec::IntoIter<usize>,
+    /// The state returned last, whose changes are not undone yet.
+    current: Option<usize>,
+    /// The chain is complete and `versions` accepts the changes undone so far.
+    sound: bool,
     versions: SlotVersions,
-    state: WalkerState,
 }
 
-impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
+impl<'a> EntityVersionWalker<'a> {
     /// Prepare a walker starting at the unique head state of `states`.
     #[must_use]
     pub fn new(
@@ -513,89 +564,31 @@ impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
         active_count: i64,
         archived_ids: &'a [i64],
     ) -> Self {
-        let mut by_node =
-            HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
-        for (ordinal, state) in states.iter().enumerate() {
-            by_node.insert(state.node_index, ordinal);
-        }
-        let mut heads = states
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.previous_ref.is_none())
-            .map(|(ordinal, _)| ordinal);
-        let head = if by_node.len() == states.len() {
-            match (heads.next(), heads.next()) {
-                (Some(ordinal), None) => Some(ordinal),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let (versions, visited, state) = match head {
-            Some(ordinal) => (
-                SlotVersions::new(active_count),
-                vec![false; states.len()],
-                WalkerState::Start(ordinal),
-            ),
-            None => (SlotVersions::new(0), Vec::new(), WalkerState::Done(false)),
-        };
+        let chain = StateChain::new(states, DeltaStateView::links);
         Self {
             states,
-            archived_ids,
-            archived_range: contiguous_archived_range(archived_ids),
-            by_node,
-            visited,
-            visited_count: 0,
-            versions,
-            state,
+            archived: ArchivedIds::new(archived_ids),
+            rest: chain.ordinals.into_iter(),
+            current: None,
+            sound: chain.complete,
+            versions: SlotVersions::new(active_count),
         }
     }
 
     /// Advance to the next state in the chain and return its ordinal in `states`.
     /// [`Self::versions`] holds that state's version map before its own changes apply.
     pub fn next_step(&mut self) -> Option<usize> {
-        match self.state {
-            WalkerState::Done(_) => None,
-            WalkerState::Start(ordinal) => {
-                if self.visited[ordinal] {
-                    self.state = WalkerState::Done(false);
-                    return None;
-                }
-                self.visited[ordinal] = true;
-                self.visited_count += 1;
-                self.state = WalkerState::Yielded(ordinal);
-                Some(ordinal)
-            }
-            WalkerState::Yielded(prev_ordinal) => {
-                let prev_state = &self.states[prev_ordinal];
-                for &change in &prev_state.changes {
-                    if !rewind_change(&mut self.versions, change, |id| {
-                        has_archived_id(self.archived_ids, self.archived_range, id)
-                    }) {
-                        self.state = WalkerState::Done(false);
-                        return None;
-                    }
-                }
-                let Some(next) = prev_state.next_ref else {
-                    let complete =
-                        self.visited_count == self.states.len() && self.versions.is_origin();
-                    self.state = WalkerState::Done(complete);
-                    return None;
-                };
-                let Some(&next_ordinal) = self.by_node.get(&next) else {
-                    self.state = WalkerState::Done(false);
-                    return None;
-                };
-                if self.visited[next_ordinal] {
-                    self.state = WalkerState::Done(false);
-                    return None;
-                }
-                self.visited[next_ordinal] = true;
-                self.visited_count += 1;
-                self.state = WalkerState::Yielded(next_ordinal);
-                Some(next_ordinal)
+        if let Some(last) = self.current.take() {
+            if !self
+                .archived
+                .rewind(&mut self.versions, &self.states[last].changes)
+            {
+                self.sound = false;
+                self.rest = Vec::new().into_iter();
             }
         }
+        self.current = self.rest.next();
+        self.current
     }
 
     /// Version map of the state returned by the latest [`Self::next_step`] call.
@@ -607,7 +600,10 @@ impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
     /// Whether the full walk finished cleanly and ended at `{0: 0}`.
     #[must_use]
     pub fn complete(&self) -> bool {
-        matches!(self.state, WalkerState::Done(true))
+        self.sound
+            && self.current.is_none()
+            && self.rest.as_slice().is_empty()
+            && self.versions.is_origin()
     }
 
     /// Drain all remaining steps and report whether the full walk is complete.
@@ -617,96 +613,53 @@ impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
     }
 }
 
-/// Hash-map variant of [`walk_entity_versions`] avoiding `BTreeMap` overhead
-/// when callers only need O(1) slot-to-revision lookups.
-pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
-    states: &[DeltaStateView<'_>],
-    active_count: i64,
-    archived_ids: &[i64],
-    mut visit: impl FnMut(usize, &HashMap<i64, i64, S>),
-) -> bool {
-    matches!(
-        try_walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
-            visit(ordinal, versions);
-            ControlFlow::Continue(())
-        }),
-        ControlFlow::Continue(true)
-    )
+/// The sorted archived revision identifiers of a history.
+struct ArchivedIds<'a> {
+    ids: &'a [i64],
+    /// First and last identifier, where the identifiers form one run.
+    run: Option<(i64, i64)>,
 }
 
-/// [`walk_entity_versions_hashed`] that stops when `visit` breaks. Returns
-/// `Break` for a stopped walk, before the changes of the state that broke
-/// apply, and `Continue` with the result of the full walk otherwise.
-pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
-    states: &[DeltaStateView<'_>],
-    active_count: i64,
-    archived_ids: &[i64],
-    visit: impl FnMut(usize, &HashMap<i64, i64, S>) -> ControlFlow<()>,
-) -> ControlFlow<(), bool> {
-    let identity = || {
-        let capacity = usize::try_from(active_count).unwrap_or(0);
-        let mut versions = HashMap::<i64, i64, S>::with_capacity_and_hasher(capacity, S::default());
-        for id in 0..active_count {
-            versions.insert(id, id);
-        }
-        versions
-    };
-    walk_version_chain::<_, S>(states, identity, archived_ids, visit)
-}
-
-/// Walk the chain from its unique head, rewinding the map that `identity`
-/// builds. `visit` sees each state's map before that state's changes apply.
-fn walk_version_chain<M: VersionMap, S: std::hash::BuildHasher + Default>(
-    states: &[DeltaStateView<'_>],
-    identity: impl FnOnce() -> M,
-    archived_ids: &[i64],
-    mut visit: impl FnMut(usize, &M) -> ControlFlow<()>,
-) -> ControlFlow<(), bool> {
-    let archived_range = contiguous_archived_range(archived_ids);
-    let mut by_node =
-        HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
-    for (ordinal, state) in states.iter().enumerate() {
-        by_node.insert(state.node_index, ordinal);
-    }
-    if by_node.len() != states.len() {
-        return ControlFlow::Continue(false);
-    }
-    let mut heads = states
-        .iter()
-        .enumerate()
-        .filter(|(_, state)| state.previous_ref.is_none())
-        .map(|(ordinal, _)| ordinal);
-    let Some(mut ordinal) = heads.next() else {
-        return ControlFlow::Continue(false);
-    };
-    if heads.next().is_some() {
-        return ControlFlow::Continue(false);
+impl<'a> ArchivedIds<'a> {
+    fn new(ids: &'a [i64]) -> Self {
+        let run = ids
+            .windows(2)
+            .all(|pair| pair[1].checked_sub(pair[0]) == Some(1))
+            .then(|| Some((*ids.first()?, *ids.last()?)))
+            .flatten();
+        Self { ids, run }
     }
 
-    let mut versions = identity();
-    let mut visited = HashSet::<i64, S>::with_capacity_and_hasher(states.len(), S::default());
-    loop {
-        let state = &states[ordinal];
-        if !visited.insert(state.node_index) {
-            return ControlFlow::Continue(false);
+    #[inline]
+    fn contains(&self, id: i64) -> bool {
+        match self.run {
+            Some((first, last)) => id >= first && id <= last,
+            None => self.ids.binary_search(&id).is_ok(),
         }
-        visit(ordinal, &versions)?;
-        for &change in &state.changes {
-            if !rewind_change(&mut versions, change, |id| {
-                has_archived_id(archived_ids, archived_range, id)
-            }) {
-                return ControlFlow::Continue(false);
+    }
+
+    /// Undo `changes` on `versions` in stream order. Returns false at the
+    /// first change that contradicts the map or names an old revision that is
+    /// not archived.
+    fn rewind(&self, versions: &mut impl VersionMap, changes: &[EntityChange]) -> bool {
+        changes.iter().all(|&change| match change {
+            EntityChange::Update { old, new } => {
+                let undone = versions.contains_slot(new) && self.contains(old);
+                if undone {
+                    versions.set_slot(new, old);
+                }
+                undone
             }
-        }
-        let Some(next) = state.next_ref else {
-            break;
-        };
-        let Some(&next_ordinal) = by_node.get(&next) else {
-            return ControlFlow::Continue(false);
-        };
-        ordinal = next_ordinal;
+            EntityChange::Insert { new } => versions.remove_slot(new),
+            EntityChange::Delete { old } => {
+                let undone = !versions.contains_slot(old) && self.contains(old);
+                if undone {
+                    versions.set_slot(old, old);
+                }
+                undone
+            }
+        })
     }
-    ControlFlow::Continue(visited.len() == states.len() && versions.is_origin())
 }
 
 /// A slot-to-record map that a state walk rewinds.
@@ -720,24 +673,6 @@ trait VersionMap {
 }
 
 impl VersionMap for BTreeMap<i64, i64> {
-    fn contains_slot(&self, slot: i64) -> bool {
-        self.contains_key(&slot)
-    }
-
-    fn set_slot(&mut self, slot: i64, record: i64) {
-        self.insert(slot, record);
-    }
-
-    fn remove_slot(&mut self, slot: i64) -> bool {
-        self.remove(&slot).is_some()
-    }
-
-    fn is_origin(&self) -> bool {
-        self.len() == 1 && self.get(&0) == Some(&0)
-    }
-}
-
-impl<S: std::hash::BuildHasher> VersionMap for HashMap<i64, i64, S> {
     fn contains_slot(&self, slot: i64) -> bool {
         self.contains_key(&slot)
     }
@@ -771,31 +706,6 @@ impl VersionMap for SlotVersions {
     fn is_origin(&self) -> bool {
         self.len() == 1 && self.get(0) == Some(0)
     }
-}
-
-/// Undo one bulletin-board change. Returns false when the change contradicts
-/// the map or names a revision that `archived` rejects.
-fn rewind_change(
-    versions: &mut impl VersionMap,
-    change: EntityChange,
-    archived: impl Fn(i64) -> bool,
-) -> bool {
-    match change {
-        EntityChange::Update { old, new } => {
-            if !versions.contains_slot(new) || !archived(old) {
-                return false;
-            }
-            versions.set_slot(new, old);
-        }
-        EntityChange::Insert { new } => return versions.remove_slot(new),
-        EntityChange::Delete { old } => {
-            if versions.contains_slot(old) || !archived(old) {
-                return false;
-            }
-            versions.set_slot(old, old);
-        }
-    }
-    true
 }
 
 /// Framed records of a history stream: the active `RecordTable` and the
@@ -1168,10 +1078,8 @@ pub fn historical_record_archive(
 ) -> Option<HashMap<i64, Record>> {
     let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
-    let mut revision_entities = crate::brep::FastMap::with_capacity_and_hasher(
-        total,
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
+    let mut revision_entities =
+        crate::brep::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
     for entity_ref in 0..active_count {
         revision_entities.insert(entity_ref, entity_ref);
     }
@@ -1234,6 +1142,9 @@ pub fn historical_record_archive(
 /// 11-byte class name.
 const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
 
+/// Tags of the integers of a `delta_state` header, in stream order.
+const HEADER_TAGS: [u8; 8] = [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c];
+
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
 pub fn delta_state_offsets(bytes: &[u8]) -> Vec<usize> {
     cadmpeg_core::bytes::find_iter(bytes, DELTA_STATE_MARKER).collect()
@@ -1264,55 +1175,74 @@ pub struct DeltaStateHeader {
     pub body_start: usize,
 }
 
-/// Result of reading the header of a `delta_state` record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeltaStateHeaderRead {
-    /// The header is complete and the state body opens with `0x0b`.
-    Framed(DeltaStateHeader),
-    /// The header is complete and no state body follows it.
-    Unframed,
-    /// A header integer is missing or mistagged.
-    Invalid,
+impl DeltaStateHeader {
+    /// Node index of the previous state; `None` for the head.
+    #[must_use]
+    pub fn previous_ref(&self) -> Option<i64> {
+        (self.previous >= 0).then_some(self.previous)
+    }
+
+    /// Node index of the next state; `None` for the last state.
+    #[must_use]
+    pub fn next_ref(&self) -> Option<i64> {
+        (self.next >= 0).then_some(self.next)
+    }
+
+    /// Read the header of the `delta_state` record whose marker is at
+    /// `offset`. `None` where the record states no state: its marker ends the
+    /// stream, or no state body follows the header.
+    fn read(bytes: &[u8], offset: usize, width: RefWidth) -> Result<Option<Self>, DeltaStateFault> {
+        let mut position = offset + DELTA_STATE_MARKER.len();
+        if position >= bytes.len() {
+            return Ok(None);
+        }
+        let mut integers = [0; HEADER_TAGS.len()];
+        for (value, tag) in integers.iter_mut().zip(HEADER_TAGS) {
+            *value =
+                take_tagged_int(bytes, &mut position, tag, width).ok_or(DeltaStateFault::Header)?;
+        }
+        let [state_id, version_flag, state_flag, previous, next, node_index, partner, owner_ref] =
+            integers;
+        Ok((bytes.get(position) == Some(&0x0b)).then_some(Self {
+            offset,
+            state_id,
+            version_flag,
+            state_flag,
+            previous,
+            next,
+            node_index,
+            partner,
+            owner_ref,
+            body_start: position + 1,
+        }))
+    }
 }
 
-/// Read the header of the `delta_state` record whose marker is at `offset`.
-pub fn read_delta_state_header(
+/// The part of a `delta_state` record that does not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaStateFault {
+    /// A header integer is missing or mistagged.
+    Header,
+    /// The bulletin boards do not frame.
+    Boards,
+}
+
+/// Read the `delta_state` record whose marker is at `offset`: its header and,
+/// through `visit`, its bulletin boards. Returns the header and the offset
+/// after the boards, or `None` where the record states no state: its marker
+/// ends the stream, or no state body follows its header.
+pub fn read_delta_state(
     bytes: &[u8],
     offset: usize,
     width: RefWidth,
-) -> DeltaStateHeaderRead {
-    let mut position = offset + DELTA_STATE_MARKER.len();
-    let Some([state_id, version_flag, state_flag, previous, next, node_index, partner, owner_ref]) =
-        (|| {
-            Some([
-                take_tagged_int(bytes, &mut position, 0x04, width)?,
-                take_tagged_int(bytes, &mut position, 0x04, width)?,
-                take_tagged_int(bytes, &mut position, 0x04, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-                take_tagged_int(bytes, &mut position, 0x0c, width)?,
-            ])
-        })()
-    else {
-        return DeltaStateHeaderRead::Invalid;
+    visit: impl FnMut(BulletinBoardItem),
+) -> Result<Option<(DeltaStateHeader, usize)>, DeltaStateFault> {
+    let Some(header) = DeltaStateHeader::read(bytes, offset, width)? else {
+        return Ok(None);
     };
-    if bytes.get(position) != Some(&0x0b) {
-        return DeltaStateHeaderRead::Unframed;
-    }
-    DeltaStateHeaderRead::Framed(DeltaStateHeader {
-        offset,
-        state_id,
-        version_flag,
-        state_flag,
-        previous,
-        next,
-        node_index,
-        partner,
-        owner_ref,
-        body_start: position + 1,
-    })
+    let end = walk_bulletin_boards(bytes, header.body_start, width, visit)
+        .ok_or(DeltaStateFault::Boards)?;
+    Ok(Some((header, end)))
 }
 
 /// Records framed between the end of one state's bulletin boards and the next
@@ -1447,8 +1377,8 @@ impl HistoryChain {
             .map(|state| DeltaStateView {
                 state_id: state.header.state_id,
                 node_index: state.header.node_index,
-                previous_ref: (state.header.previous >= 0).then_some(state.header.previous),
-                next_ref: (state.header.next >= 0).then_some(state.header.next),
+                previous_ref: state.header.previous_ref(),
+                next_ref: state.header.next_ref(),
                 changes: state.changes.clone(),
                 records: state
                     .records
@@ -1471,7 +1401,7 @@ impl HistoryChain {
 
 /// Frame the `delta_state` chain of a history stream: every state header, its
 /// bulletin boards, and the records framed up to the next state, with the
-/// snapshot revision identifiers bound. A state whose header opens no body is
+/// snapshot revision identifiers bound. A record that states no state is
 /// skipped. A resource or operation failure is an error.
 pub fn frame_history_chain(
     ctx: &DecodeContext<'_>,
@@ -1506,18 +1436,15 @@ fn frame_history_chain_inner(
     };
     let mut states = Vec::with_capacity(offsets.len());
     for (ordinal, &offset) in offsets.iter().enumerate() {
-        let header = match read_delta_state_header(bytes, offset, width) {
-            DeltaStateHeaderRead::Framed(header) => header,
-            DeltaStateHeaderRead::Unframed => continue,
-            DeltaStateHeaderRead::Invalid => return Ok(ChainFraming::Unframed { start }),
-        };
         let mut changes = Vec::new();
-        let Some(body_end) = walk_bulletin_boards(bytes, header.body_start, width, |item| {
+        let (header, body_end) = match read_delta_state(bytes, offset, width, |item| {
             if let BulletinBoardItem::Change { kind, .. } = item {
                 changes.push(kind);
             }
-        }) else {
-            return Ok(ChainFraming::Unframed { start });
+        }) {
+            Ok(Some(state)) => state,
+            Ok(None) => continue,
+            Err(_) => return Ok(ChainFraming::Unframed { start }),
         };
         let framed = match frame_state_records(
             ctx,

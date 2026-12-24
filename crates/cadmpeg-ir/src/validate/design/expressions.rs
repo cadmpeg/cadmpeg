@@ -7,16 +7,17 @@
 //! back to itself, and a design expression's references are design
 //! references by type, so those two rules hold by construction.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 
 use super::parameters::{node_references, references};
 use super::records::DesignRecords;
 use super::records::MemberKey;
 use super::selections::check_path;
-use super::walk::{Collect, ExpressionPlace, Walk};
+use super::walk::Expressions;
 use crate::design::configuration::ParameterOverride;
 use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
 use crate::design::edit::{check_types, kind_type, ExpressionSite, Type};
@@ -27,10 +28,10 @@ use crate::design::parameter::{ParameterDefinition, ParameterOwner};
 use crate::design::program::{ProgramBody, Statement};
 use crate::design::selection::{Anchor, Picks, StepRef};
 use crate::design::units::ValueKind;
+use crate::design::walk::{ExpressionPlace, Walk};
 use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
 use crate::report::check::Finding;
-use crate::validate::cycles::cycles;
 
 /// Where one expression occurs.
 #[derive(Clone, Copy)]
@@ -129,9 +130,9 @@ pub(super) fn check_expressions(
             scope: None,
             parameter_value: false,
         };
-        let mut walked = Collect::new(ctx);
-        rule.walk(&mut walked)?;
-        for (place, expression) in walked.expressions {
+        let mut walked = Expressions::default();
+        rule.walk(ctx, &mut walked)?;
+        for (place, expression) in walked.0 {
             let expected = place_kind(place);
             let site = Site {
                 kind: expected.as_ref(),
@@ -579,10 +580,10 @@ fn check_feature_expressions(
     feature: &Feature,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let mut walked = Collect::new(ctx);
-    feature.definition.operation.walk(&mut walked)?;
+    let mut walked = Expressions::default();
+    feature.definition.operation.walk(ctx, &mut walked)?;
     let entity = feature.id.as_str();
-    for (place, expression) in walked.expressions {
+    for (place, expression) in walked.0 {
         let expected = place_kind(place);
         let base = Site {
             entity,
@@ -807,20 +808,20 @@ fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
 /// Parameter reference cycles through the parameters' own expressions are
 /// Warnings (D6).
 fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (&id, parameter) in &index.parameters {
-        let targets = graph.entry(id).or_default();
-        if let ParameterDefinition::Expression(expression) = &parameter.definition {
-            for reference in references(expression) {
-                if let RefTarget::Parameter(target) = &reference.target {
-                    if let Some((&target, _)) = index.parameters.get_key_value(target.as_str()) {
-                        targets.insert(target);
-                    }
-                }
-            }
-        }
-    }
-    for cycle in cycles(&graph) {
+    let graph = index.parameters.iter().map(|(&id, parameter)| {
+        let named = match &parameter.definition {
+            ParameterDefinition::Expression(expression) => references(expression),
+            _ => Vec::new(),
+        };
+        let parameters = named
+            .into_iter()
+            .filter_map(|reference| match &reference.target {
+                RefTarget::Parameter(target) => Some(target.as_str()),
+                RefTarget::External { .. } => None,
+            });
+        (id, parameters)
+    });
+    for cycle in keyed_cycles(graph).sets {
         super::warning(
             findings,
             cycle[0],

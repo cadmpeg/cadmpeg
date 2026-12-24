@@ -21,6 +21,7 @@ use crate::layout::sketch_owner_typed_reference as typed_owner_ref;
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 
+use super::property_block::PropertyBlock;
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
 
 const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
@@ -46,14 +47,6 @@ impl From<CodecError> for OwnerError {
 
 fn invalid(_: View<'_>) -> OwnerError {
     OwnerError::Framing
-}
-
-fn lp_bytes<'a>(view: &mut View<'a>) -> Result<&'a [u8], OwnerError> {
-    let length = view.req_u32_le()?;
-    let count = view
-        .counted(u64::from(length), 1)
-        .ok_or_else(|| invalid(*view))?;
-    Ok(view.req_take(count.get())?)
 }
 
 fn reference(view: &mut View<'_>) -> Result<u64, OwnerError> {
@@ -83,28 +76,11 @@ fn parse_collection(
     {
         return Err(invalid(view));
     }
-    let mut has_counter = false;
-    match view.req_u8()? {
-        0 => {}
-        1 => {
-            let declared = view.req_u32_le()?;
-            let count = view
-                .counted(u64::from(declared), 16)
-                .ok_or_else(|| invalid(view))?;
-            for _ in 0..count.get() {
-                let name = lp_bytes(&mut view)?;
-                if lp_bytes(&mut view)? != b"IntrinsicMetaTypeuint64" {
-                    return Err(invalid(view));
-                }
-                view.req_u64_le()?;
-                has_counter |= name == b"crv_tag_id_idx";
-            }
-        }
-        _ => return Err(invalid(view)),
-    }
-    if !has_counter {
+    let properties = PropertyBlock::read(view.unread(), 0).ok_or_else(|| invalid(view))?;
+    if properties.unsigned("crv_tag_id_idx").is_none() {
         return Err(invalid(view));
     }
+    view.req_take(properties.end())?;
     if version == 3 {
         view.req_take(legacy::LEN)?;
     }

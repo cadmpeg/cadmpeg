@@ -1202,6 +1202,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_edge_operands,
         &design.design_sheet_metal_settings,
         &design.asm_histories,
+        &scope_histories,
     );
     crate::history::history_bodies::derived_base_snapshots(
         ctx,
@@ -1377,7 +1378,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             boundaries: &design.asm_face_boundaries,
         },
-        &design.asm_histories,
+        (&design.asm_histories, &scope_histories),
         &mut losses,
     )?;
 
@@ -1782,7 +1783,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         &scope_histories,
     );
-    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let trimmed =
+        crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -1793,7 +1795,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
@@ -1849,7 +1851,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
@@ -2915,7 +2917,7 @@ fn extend_related_design_records(
         &design.design_entity_selection_operands,
         &design.design_face_operands,
         &design.design_construction_operand_identities,
-        &design.asm_histories,
+        (&design.asm_histories, &scope_histories),
         &prereqs.design_types,
     );
     profile_losses.extend(
@@ -2952,6 +2954,7 @@ fn extend_related_design_records(
                     &design.design_parameter_scopes,
                     &design.design_placement_constructions,
                 ),
+            linear_tolerance: geometry.tolerances.linear.get(),
         },
     )?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;

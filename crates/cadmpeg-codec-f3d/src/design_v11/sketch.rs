@@ -562,9 +562,11 @@ struct Derived {
 /// The mode of `derivation`: a flag-0 record copies its source, and the kind
 /// word of a flag-1 record names its operation (§6.1).
 fn derivation_mode(derivation: &SketchDerivation) -> DerivationMode {
+    if derivation.projects_onto_sketch_plane() {
+        return DerivationMode::Project;
+    }
     match (derivation.projected, derivation.kind) {
         (false, _) => DerivationMode::Include,
-        (true, 1 | 3) => DerivationMode::Project,
         (true, 2) => DerivationMode::Intersect,
         (true, 4) => DerivationMode::Native(cadmpeg_core::nonblank_literal!("f3d:project_body")),
         (true, kind) => DerivationMode::Native(
@@ -845,6 +847,7 @@ fn restate(
         }
         let (definition, native_options) = match &entity.geometry {
             sketches::SketchGeometry::Curve(curve) => {
+                let curve = sketches::neutral_curve(curve).into_owned();
                 let definition = match scope
                     .incidence
                     .derivation(entity.native_ref.as_deref(), &anchor)
@@ -853,10 +856,10 @@ fn restate(
                         derived.note(entity.id().to_string(), &derivation);
                         EntityDefinition::Defined {
                             form: Box::new(EntityForm::Derived(Box::new(derivation))),
-                            solved: Some(curve.clone()),
+                            solved: Some(curve),
                         }
                     }
-                    None => EntityDefinition::Free(curve.clone()),
+                    None => EntityDefinition::Free(curve),
                 };
                 (
                     definition,

@@ -33,7 +33,7 @@ use crate::design::sketches::{
     SpatialSketchGeometry as Geometry,
 };
 use crate::loss::F3dLossCode;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 /// State `stored` as the sketch of `owner`, a selection of its records
 /// anchored at `at`. A dimension binds the design parameter of the scope that
@@ -104,7 +104,7 @@ pub(super) fn restate(
         });
     }
     derived.charge(&record.id.to_string(), losses);
-    let states = unique_values(
+    let states = unique_index(
         stored
             .entities
             .iter()

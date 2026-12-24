@@ -29,8 +29,10 @@ fn scope() -> Vec<u8> {
 fn read(bytes: &[u8]) -> SeparateScope<'_> {
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        bytes,
+        std::sync::Arc::new(meta),
+    );
     crate::test_support::with_decode_context(|ctx| {
         read_scope(ctx, &records, View::over_retained(bytes))
     })
@@ -196,8 +198,10 @@ fn separate_temporary_slots_do_not_consume_retained_budget() {
     let bytes = scope();
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 0;
     let result = crate::test_support::with_decode_policy(&policy, |ctx| {
@@ -247,8 +251,10 @@ fn separate_admission_checks_identity_registration_bounds_and_pairing() {
             }),
             _ => bytes[7..11].copy_from_slice(&89u32.to_le_bytes()),
         }
-        let records =
-            MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+        let records = crate::design::decode::mesh_operations::tests::index_records(
+            &bytes,
+            std::sync::Arc::new(meta),
+        );
         let admitted =
             crate::test_support::with_decode_context(|ctx| records.separate_scope(ctx, 88))
                 .unwrap()
@@ -269,8 +275,10 @@ fn separate_member_fields_retain_each_complete_value_before_truncation() {
     bytes.extend_from_slice(&29u32.to_le_bytes());
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     for length in 0..=bytes.len() {
         let details = crate::test_support::with_decode_context(|ctx| {
             records.separate_details(ctx, View::over_retained(&bytes[..length]), true)
@@ -308,8 +316,10 @@ fn separate_malformed_first_slot_keeps_partial_result_without_retained_slot_char
     bytes.extend_from_slice(&[2; 10_000]);
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 0;
     policy.limits.max_entities = 1;
@@ -334,8 +344,10 @@ fn separate_actual_slots_obey_entity_budget() {
     bytes.extend_from_slice(&[0, 0]);
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_entities = 1;
     let result = crate::test_support::with_decode_policy(&policy, |ctx| {

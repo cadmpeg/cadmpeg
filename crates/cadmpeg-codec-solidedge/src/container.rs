@@ -53,24 +53,19 @@ const FAMILY_CLASS: CompoundClassId = CompoundClassId::from_guid(
     [0xa2, 0xa4, 0x36, 0xca, 0x0d, 0xe6, 0xf5, 0xd9],
 );
 
-fn evidence<'a>(paths: impl IntoIterator<Item = &'a str>, class: CompoundClassId) -> bool {
-    let (mut sites, mut roots, mut info, mut publish, mut draft) =
-        (false, false, false, false, false);
-    for path in paths {
-        sites |= path.eq_ignore_ascii_case(SITES_LIST);
-        draft |= path.eq_ignore_ascii_case("JDraftViewerInfo/JDraftDocumentInfo");
-        roots |= path.eq_ignore_ascii_case(PSM_ROOTS);
-        info |= path.eq_ignore_ascii_case(FAMILY_INFO);
-        publish |= path.eq_ignore_ascii_case(FAMILY_PUBLISH);
-    }
-    (sites && roots && (DOCUMENT_CLASSES.contains(&class) || draft))
-        || (info && publish && class == FAMILY_CLASS)
+/// Whether a directory is that of a document or of a family; `has` states
+/// whether it holds a path.
+fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
+    (has(SITES_LIST)
+        && has(PSM_ROOTS)
+        && (DOCUMENT_CLASSES.contains(&class) || has("JDraftViewerInfo/JDraftDocumentInfo")))
+        || (class == FAMILY_CLASS && has(FAMILY_INFO) && has(FAMILY_PUBLISH))
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
     Ok(match CompoundPrefixProbe::inspect(ctx, prefix)? {
         CompoundPrefixProbe::DirectoryEvidence { paths, root_class }
-            if evidence(paths.iter().map(String::as_str), root_class) =>
+            if evidence(|path| paths.has(path), root_class) =>
         {
             Confidence::High
         }
@@ -87,7 +82,12 @@ pub(crate) fn open<'a>(
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     if !evidence(
-        snapshot.entries().iter().map(CompoundEntry::path),
+        |path| {
+            snapshot
+                .entries()
+                .iter()
+                .any(|entry| entry.path().eq_ignore_ascii_case(path))
+        },
         snapshot.root_class(),
     ) && !crate::drawing::is_drawing(ctx, &snapshot)?
     {
@@ -321,9 +321,12 @@ mod tests {
             "JSitesList",
             "JDraftViewerInfo/JDraftDocumentInfo",
         ];
-        assert!(evidence(paths, crate::test_support::OTHER));
+        assert!(evidence(
+            |path| paths.contains(&path),
+            crate::test_support::OTHER
+        ));
         assert!(!evidence(
-            paths[..2].iter().copied(),
+            |path| paths[..2].contains(&path),
             crate::test_support::OTHER
         ));
     }

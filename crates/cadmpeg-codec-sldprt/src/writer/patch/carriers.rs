@@ -26,7 +26,7 @@ use crate::history::parameters::{
     evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
 };
 use crate::native::SldprtNative;
-use crate::records::{FeatureInputScalarRole, FeatureSource};
+use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::suppression;
 
 /// A request to rewrite one serialized object name.
@@ -426,7 +426,7 @@ impl Patcher<'_> {
         let (history, at) = self.feature_record(feature)?;
         let record = &self.native.feature_histories[history].features[at];
         let tree = record.suppressed;
-        let object = record.source_id.and_then(FeatureSource::value);
+        let object = record.source_value();
         let lanes = configuration_lane_assignments(
             self.source.configurations.iter().map(Configuration::slot),
             &self.native.feature_input_lanes,
