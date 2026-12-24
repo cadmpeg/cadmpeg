@@ -1241,15 +1241,14 @@ fn the_walk_reaches_a_selection_inside_an_operation() {
             "source_settings": {}
         }}),
     );
-    let mut into = super::walk::Collect::new(&ctx);
-    super::walk::Walk::walk(&feature, &mut into).unwrap();
+    let mut into = super::walk::Collect::default();
+    crate::design::walk::Walk::walk(&feature, &ctx, &mut into).unwrap();
     assert_eq!(into.selections.len(), 1);
     assert!(matches!(into.selections[0].at, Anchor::Current));
     assert!(matches!(
         into.selections[0].picks,
         super::walk::PicksView::Unread
     ));
-    drop(into);
     ctx.finish_session().unwrap();
 }
 

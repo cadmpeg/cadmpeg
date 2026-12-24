@@ -32,6 +32,7 @@ use super::evaluations::check_resulting_position;
 use super::index::{DesignIndex, StateAt};
 use super::matching::Matchers;
 use super::names::derived_kinds;
+use super::ops::sketches::check_region_pick;
 use super::records::{DesignRecords, MemberKey, PositionKey};
 use super::states::{Extent, States};
 use super::walk::{PicksView, SelectionView, TermView};
@@ -421,6 +422,7 @@ fn check_pick<'a>(
             );
         }
     }
+    check_region_pick(&index.records, &pick.target, findings);
     check_datum_part(index, pick, at, findings);
     check_container_target(index, site, pick, findings);
     match &pick.resolution {

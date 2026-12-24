@@ -1,53 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk over sheet metal (§6.6).
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use super::{ExpressionPlace, Visit, Walk};
 use crate::design::ops::sheet_metal::{
-    AngleRange, BendAllowance, BendEquations, BendQuantity, BendSet, BendSpec, BendTable,
-    BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip, CornerRelief,
-    CornerSeamForm, Flange, FlangeHeight, FlangeWidth, Hem, HemForm, KFactorRow, KFactorTable,
-    OutsideGrid, Relief, Rip, RipPath, RipWidth, SheetMetal, SheetMetalKind, SheetMetalRule,
-    StampForm, StampOutline, VertexBend,
+    AngleRange, AttachedRelief, BendAllowance, BendEquations, BendQuantity, BendSet, BendSpec,
+    BendTable, BendTableLookup, ConnectBetween, Convert, ConvertBend, ConvertFrom, ConvertRip,
+    CornerRelief, CornerSeamForm, Flange, FlangeHeight, FlangeWidth, Hem, HemForm, KFactorRow,
+    KFactorTable, OutsideGrid, Relief, Rip, RipPath, RipWidth, SheetMetal, SheetMetalKind,
+    SheetMetalRule, StampForm, StampOutline, VertexBend,
 };
 
-use super::{Collect, Walk};
 use crate::design::units::Quantity;
 
-collect_fields! {
+walk_fields! {
+    struct AttachedRelief { form: _, width, depth, minimum_remnant, seam_gap }
     enum BendAllowance { Equations(f0), KFactor(f0), KFactorTable(f0), Table(f0) }
-}
-
-impl Walk for BendEquations {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            yields,
-            angle: _,
-            ranges,
-        } = self;
-        let quantity = match yields {
-            BendQuantity::Compensation { .. }
-            | BendQuantity::Deduction { .. }
-            | BendQuantity::Allowance => Some(Quantity::LENGTH),
-            BendQuantity::KFactor => Some(Quantity::REAL),
-            BendQuantity::Native(_) => None,
-        };
-        for range in ranges {
-            let AngleRange {
-                from: _,
-                from_inclusive: _,
-                to: _,
-                to_inclusive: _,
-                value,
-            } = range;
-            into.push_expression(super::ExpressionPlace::BendAllowance(quantity), value);
-            value.walk(into)?;
-        }
-        Ok(())
-    }
-}
-
-collect_fields! {
     enum BendSet { Selected(f0), All }
     struct BendSpec { radius, radius_side: _, relief }
     struct BendTable { blocks: _, angle: _, value: _, lookup }
@@ -94,41 +64,22 @@ collect_fields! {
         position: _,
     }
     enum FlangeHeight { UpTo { offset, target }, Distance(f0) }
-}
-
-impl Walk for FlangeWidth {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::FromReference {
-                from,
-                offset,
-                width,
-                reversed,
-            } => {
-                into.operand(reversed.as_ref(), "FlangeWidth::FromReference.reversed")?;
-                into.operand(offset.as_ref(), "FlangeWidth::FromReference.offset")?;
-                into.operand(width.as_ref(), "FlangeWidth::FromReference.width")?;
-                from.walk(into)
-            }
-            Self::Centered { width } => into.operand(width.as_ref(), "FlangeWidth::Centered.width"),
-            Self::FromEnds { first, second } => {
-                into.operand(first.as_ref(), "FlangeWidth::FromEnds.first")?;
-                into.operand(second.as_ref(), "FlangeWidth::FromEnds.second")?;
-                Ok(())
-            }
-            Self::PerEdge(f0) => f0
-                .iter()
-                .flatten()
-                .try_for_each(|entry| into.operand(entry.as_ref(), "FlangeWidth::PerEdge")),
-            Self::CenteredPerEdge(f0) => f0
-                .iter()
-                .try_for_each(|entry| into.operand(entry.as_ref(), "FlangeWidth::CenteredPerEdge")),
-            Self::Full => Ok(()),
-        }
+    enum FlangeWidth {
+        FromReference {
+            reversed => "FlangeWidth::FromReference.reversed",
+            offset => "FlangeWidth::FromReference.offset",
+            width => "FlangeWidth::FromReference.width",
+            from,
+        },
+        Centered { width => "FlangeWidth::Centered.width" },
+        FromEnds {
+            first => "FlangeWidth::FromEnds.first",
+            second => "FlangeWidth::FromEnds.second",
+        },
+        PerEdge(f0 => ["FlangeWidth::PerEdge"]),
+        CenteredPerEdge(f0 => ["FlangeWidth::CenteredPerEdge"]),
+        Full,
     }
-}
-
-collect_fields! {
     struct Hem { rule, form, edges, side: _, position: _ }
     enum HemForm {
         Flat { length => "HemForm::Flat.length", length_basis: _, gap },
@@ -160,16 +111,16 @@ collect_fields! {
     enum RipWidth { Gap { gap => "RipWidth::Gap.gap", side: _ }, Tear }
     struct SheetMetal { kind, native_options, source_settings }
     enum SheetMetalKind {
-        AttachedPlate { profile, thickness: _, side: _, attachment },
+        AttachedPlate { thickness, profile, side: _, attachment },
         AttachedBend {
-            plate: _,
+            plate,
+            inside_radius,
+            relief,
+            transition_radius,
             attachment,
-            inside_radius: _,
-            relief: _,
             transition_form: _,
-            transition_radius: _,
         },
-        UnchangedCorner { bend: _ },
+        UnchangedCorner { bend },
         ApplyRule { rule, bodies },
         Wall { rule, thickness, profile, side: _ },
         ContourFlange { rule, thickness, bend, profile, edges, width, extent, vertex_bends },
@@ -262,4 +213,42 @@ collect_fields! {
         Circle { diameter => "StampOutline::Circle.diameter", center },
     }
     struct VertexBend { radius => "VertexBend.radius", vertex, radius_side: _ }
+}
+
+impl Walk for BendEquations {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
+        let Self {
+            yields,
+            angle: _,
+            ranges,
+        } = self;
+        let place = ExpressionPlace::BendAllowance(match yields {
+            BendQuantity::Compensation { .. }
+            | BendQuantity::Deduction { .. }
+            | BendQuantity::Allowance => Some(Quantity::LENGTH),
+            BendQuantity::KFactor => Some(Quantity::REAL),
+            BendQuantity::Native(_) => None,
+        });
+        for range in ranges {
+            let AngleRange {
+                from: _,
+                from_inclusive: _,
+                to: _,
+                to_inclusive: _,
+                value,
+            } = range;
+            visit.expression(place, value)?;
+            value.walk(ctx, visit)?;
+        }
+        Ok(())
+    }
+}
+
+walk_mut_fields! {
+    struct BendEquations { yields: _, angle: _, ranges }
+    struct AngleRange { from: _, from_inclusive: _, to: _, to_inclusive: _, value }
 }

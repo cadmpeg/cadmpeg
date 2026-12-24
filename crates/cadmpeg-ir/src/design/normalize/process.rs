@@ -3,8 +3,11 @@
 //! construction, or an expression: their picks name design entities, so
 //! the spellings of §5.8 and §5.9 hold for them as for a design record.
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use crate::design::construction::ConstructionKind;
+use crate::design::walk::{walk_mut_fields, VisitMut, WalkMut};
 use crate::process::feature::MachiningFeature;
 use crate::process::groups::{GroupKind, ProcessDefinition, ProcessGroup, ProcessParameter};
 use crate::process::operation::{
@@ -16,12 +19,10 @@ use crate::process::technology::{TabPlacement, Tabs, Technology};
 use crate::process::tool::Preset;
 use crate::process::{Choice, ProcessConstruction, WorkpieceSelection};
 
-use super::{Kinded, Visit, Walk};
-
-normalize_fields! {
-    struct Choice<T> where T: Walk { value, parameters: _ }
+walk_mut_fields! {
+    struct Choice<T> where T: WalkMut { value, parameters: _ }
     struct WorkpieceSelection { workpiece: _, selection }
-    struct ProcessConstruction<K> where K: Kinded { workpiece: _, construction }
+    struct ProcessConstruction<K> where K: ConstructionKind { workpiece: _, construction }
     struct Setup {
         id: _,
         scope: _,
@@ -41,14 +42,18 @@ normalize_fields! {
     struct WorkpieceSetup { workpiece, placement: _ }
 }
 
-impl Walk for StockRule {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+impl WalkMut for StockRule {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
         match self {
-            Self::RelativeCylinder(offsets) => offsets.walk(into),
+            Self::RelativeCylinder(offsets) => offsets.walk_mut(ctx, visit),
             Self::Solid {
                 selection,
                 placement: _,
-            } => selection.walk(into),
+            } => selection.walk_mut(ctx, visit),
             Self::Relative(_) | Self::Fixed { .. } | Self::PreviousSetup(_) | Self::Native(_) => {
                 Ok(())
             }
@@ -56,7 +61,7 @@ impl Walk for StockRule {
     }
 }
 
-normalize_fields! {
+walk_mut_fields! {
     struct CylinderOffsets { axis, radial: _, front: _, back: _ }
     struct Wcs { orientation, origin, placement: _ }
     enum WcsOrientation { Axes { primary, secondary, flips: _ }, Frame(frame), Model, Native(_) }
@@ -98,39 +103,47 @@ normalize_fields! {
     struct ProcessGeometry { role: _, source, slot: _, combine: _ }
 }
 
-impl Walk for GeometrySource {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+impl WalkMut for GeometrySource {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
         match self {
-            Self::Selection(selections) => selections.walk(into),
-            Self::Points(points) => points.walk(into),
-            Self::Direction(direction) => direction.walk(into),
-            Self::Axis(axis) => axis.walk(into),
+            Self::Selection(selections) => selections.walk_mut(ctx, visit),
+            Self::Points(points) => points.walk_mut(ctx, visit),
+            Self::Direction(direction) => direction.walk_mut(ctx, visit),
+            Self::Axis(axis) => axis.walk_mut(ctx, visit),
             Self::Profile(profile) => {
-                profile.plane.walk(into)?;
-                profile.curves.walk(into)
+                profile.plane.walk_mut(ctx, visit)?;
+                profile.curves.walk_mut(ctx, visit)
             }
         }
     }
 }
 
-normalize_fields! {
+walk_mut_fields! {
     struct ProfileCurve { geometry: _, source }
 }
 
-impl Walk for ToolAxisControl {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+impl WalkMut for ToolAxisControl {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
         match self {
-            Self::InPlane { plane } => plane.walk(into),
-            Self::ThroughLine { line } => line.walk(into),
+            Self::InPlane { plane } => plane.walk_mut(ctx, visit),
+            Self::ThroughLine { line } => line.walk_mut(ctx, visit),
             Self::NormalToSurface { surfaces } | Self::AlongRuling { surfaces } => {
-                surfaces.walk(into)
+                surfaces.walk_mut(ctx, visit)
             }
             Self::Native(_) => Ok(()),
         }
     }
 }
 
-normalize_fields! {
+walk_mut_fields! {
     struct Technology {
         feeds: _,
         spindle: _,
