@@ -131,12 +131,12 @@ fn placed_plane(
 
 #[test]
 fn a_surface_placement_chain_past_the_bound_is_unwritable() {
-    use super::{emitted_basis, surface, surface_is_supported};
+    use super::{surface, surface_is_supported};
 
     let accepted = placed_plane(ACCEPTED_PLACEMENTS).expect("admitted nesting");
     assert!(surface_is_supported(&accepted));
     assert!(matches!(
-        emitted_basis(&accepted),
+        accepted.unplaced(),
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_)
     ));
     let mut emitter = crate::writer::Emitter::new();

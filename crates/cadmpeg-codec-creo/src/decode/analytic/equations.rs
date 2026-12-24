@@ -1663,22 +1663,15 @@ pub(in crate::decode) fn plane_cone_conic(
         }
         let u_radius = (-shifted_constant / quadratic_u).sqrt();
         let v_radius = (-shifted_constant / quadratic_v).sqrt();
-        let (major_direction, major_radius, minor_radius) = if u_radius >= v_radius {
-            (principal_u, u_radius, v_radius)
-        } else {
-            (principal_v, v_radius, u_radius)
-        };
+        let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
+            center,
+            axis_vector,
+            Vector3::from(principal_u),
+            [u_radius, v_radius],
+        )
+        .ok()?;
         return Some((
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                    center,
-                    axis_vector,
-                    Vector3::from(major_direction),
-                    major_radius,
-                    minor_radius,
-                )
-                .ok()?,
-            )),
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
             "plane_cone_ellipse",
         ));
     }

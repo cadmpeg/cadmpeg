@@ -136,10 +136,7 @@ impl LoopWalk {
     /// A walk before its first use, on `surface`.
     #[must_use]
     pub fn on(surface: &SolvedSurfaceGeometry) -> Self {
-        let mut basis = surface;
-        while let SolvedSurfaceGeometry::Transformed(placed) = basis {
-            basis = placed.basis();
-        }
+        let basis = surface.unplaced();
         Self {
             form: RevolvedForm::of(basis),
             ..Self::new(basis.parameter_periods())

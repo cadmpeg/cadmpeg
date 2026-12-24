@@ -18,8 +18,8 @@ use super::shape_placement::{
     assert_world, decode_result, located_vertex, shape, world_vertices, Frame,
 };
 use crate::loss::FreecadLossCode;
-use crate::test_support::link_list_property;
 use crate::test_support::test_archive::assert_valid_document;
+use crate::test_support::{cached_full_decode, link_list_property};
 
 const ARRAY: (&str, &str) = ("draftobjects.array", "Array");
 const POINT_ARRAY: (&str, &str) = ("draftobjects.pointarray", "PointArray");
@@ -315,6 +315,49 @@ fn a_point_array_reads_its_copies_from_its_stored_compound() {
     );
     assert_eq!(refusals(&result), Vec::<String>::new());
     assert_valid_document(ir);
+}
+
+#[test]
+fn an_array_with_a_list_and_a_shape_places_the_copies_both_state() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for (second, stated) in [(10.0, true), (9.0, false)] {
+        let base = at([1.0, 0.0, 0.0]);
+        let mut properties = array(ARRAY, "Base", 2, &at([0.0, 0.0, 0.0]));
+        properties.extend([placement_list("Array"), shape("Array")]);
+        let result = decode_result(
+            &[
+                (
+                    "Base",
+                    "Part::Feature",
+                    vec![shape("Base"), base.property("Placement")],
+                ),
+                ("Array", "Part::FeaturePython", properties),
+            ],
+            &[
+                (
+                    "Base.Shape.brp",
+                    located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+                ),
+                ("Array.Shape.brp", LOCATED_COPIES.as_bytes().to_vec()),
+                (
+                    "Array.PlacementList",
+                    placements(&[
+                        [0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+                        [0.0, second, 0.0, 0.0, 0.0, half, half],
+                    ]),
+                ),
+            ],
+        );
+        let refusals = refusals(&result);
+        if stated {
+            assert_eq!(refusals, Vec::<String>::new());
+            assert_eq!(copies(result.ir(), "Array").len(), 2);
+            assert_valid_document(result.ir());
+        } else {
+            assert_eq!(refusals.len(), 1);
+            assert!(refusals[0].contains("place different copies"));
+        }
+    }
 }
 
 #[test]
@@ -803,36 +846,60 @@ fn a_polar_array_is_a_component_pattern_about_its_axis() {
     assert_valid_document(ir);
 }
 
+/// The arrays of the fixture: `Array` (4 copies at 360), `Array001` (3 linked
+/// copies at 360), `Array002` (4 at -360), and `Array003` (4 at 180).
 #[test]
-fn a_full_turn_is_read_as_equal_steps_and_names_the_assumption() {
-    let half = std::f64::consts::FRAC_1_SQRT_2;
-    let copies = [
-        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        [10.0, 10.0, 0.0, 0.0, 0.0, half, half],
-        [0.0, 20.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-        [-10.0, 10.0, 0.0, 0.0, 0.0, half, -half],
-    ];
-    let result = patterned(4, polar_numbers(4, 360.0), placements(&copies));
+fn stored_polar_arrays_divide_their_angle_as_their_copies_stand() {
+    let result = cached_full_decode(include_bytes!(
+        "../../../../corpus/freecad_fcstd/fixtures/polar_arrays.FCStd"
+    ))
+    .expect("authored polar arrays");
     let ir = result.ir();
-    assert_instances(ir, &[&[1], &[2], &[3]]);
-    let PatternLayout::Circular(layout) = &pattern(ir).layout else {
-        panic!("a polar array is a circular layout");
-    };
-    let Spacing::Span {
-        count: Some(Dimension::Literal(4)),
-        span: Some(Dimension::Literal(span)),
-    } = &layout.angular.spacing
-    else {
-        panic!("a span of four copies: {:?}", layout.angular.spacing);
-    };
-    assert!((span.get() - std::f64::consts::TAU).abs() < 1.0e-12);
-    let assumed = losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed);
-    assert_eq!(assumed.len(), 1, "{assumed:?}");
-    assert!(assumed[0].contains("equal steps"));
-    assert_valid_document(ir);
+    assert_eq!(refusals(&result), Vec::<String>::new());
 
-    // The other reading, a step of 360 / 3 degrees, places the last copy on
-    // the first. These numbers do not give such copies.
+    let turn = std::f64::consts::TAU;
+    for (name, copies_of, angle) in [
+        ("Array", 4, turn),
+        ("Array001", 3, turn),
+        ("Array003", 4, turn / 2.0),
+    ] {
+        let placed = usize::try_from(copies_of).expect("copy count");
+        assert_eq!(copies(ir, name).len(), placed, "{name}");
+        let FeatureOperation::ComponentPattern(pattern) = operation(ir, name) else {
+            panic!("{name} is a pattern");
+        };
+        assert_eq!(pattern.instances.len(), placed - 1, "{name}");
+        let PatternLayout::Circular(layout) = &pattern.layout else {
+            panic!("{name} is a circular layout");
+        };
+        let Spacing::Span {
+            count: Some(Dimension::Literal(count)),
+            span: Some(Dimension::Literal(span)),
+        } = &layout.angular.spacing
+        else {
+            panic!("{name} has a span: {:?}", layout.angular.spacing);
+        };
+        assert_eq!(*count, copies_of, "{name}");
+        assert!((span.get() - angle).abs() < 1.0e-12, "{name}");
+    }
+
+    // A span of -360 would read as equal steps, which these copies are not.
+    assert_eq!(copies(ir, "Array002").len(), 4);
+    assert!(matches!(
+        operation(ir, "Array002"),
+        FeatureOperation::PlaceSet(_)
+    ));
+    let unstated = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);
+    assert_eq!(unstated.len(), 1, "{unstated:?}");
+    assert!(unstated[0].contains("Array002"), "{}", unstated[0]);
+    assert!(unstated[0].contains("-360 degrees"), "{}", unstated[0]);
+    assert_valid_document(ir);
+}
+
+#[test]
+fn a_full_turn_whose_copies_repeat_the_first_is_not_a_pattern() {
+    // A step of 360 / 3 degrees places the last copy on the first. An Angle of
+    // 360 does not give such copies.
     let third = 3.0_f64.sqrt() / 2.0;
     let repeated = [
         [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
@@ -847,10 +914,7 @@ fn a_full_turn_is_read_as_equal_steps_and_names_the_assumption() {
     ));
     let unstated = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);
     assert_eq!(unstated.len(), 1, "{unstated:?}");
-    assert_eq!(
-        losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed),
-        Vec::<String>::new()
-    );
+    assert!(unstated[0].contains("do not give"), "{}", unstated[0]);
 }
 
 #[test]

@@ -897,6 +897,8 @@ primary small index and a `bytes[3]` pointer is the Deltas `[hi][lo][01]` cell.
 
 A **body-shape SHELL** requires the invariant fields `next_shell` and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
 
+In a SHELL with wire or free-vertex members, field `+16` (`edge`) heads the shell's wireframe-edge chain and field `+18` (`vertex`) heads its free-vertex chain, each linked through `next`. When the vertex that `SHELL.vertex` names has `owner` equal to the shell, its `next` chain can continue through the enclosing body's vertex list into vertices owned by another shell or by the body. Only vertices in that chain whose `owner` equals the shell transfer as free vertices of that shell.
+
 Within one physical graph view, each fixed-record `(type, XMT)` identity is
 unique. When a byte scan finds several complete records with the same identity,
 the one record among them that ends at a record boundary transfers. When several

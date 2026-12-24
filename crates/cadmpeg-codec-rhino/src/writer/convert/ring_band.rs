@@ -86,7 +86,6 @@ pub(super) fn ring_band(
         if (travel.abs() - TAU).abs() > tolerance
             || spline
                 .points()
-                .iter()
                 .any(|point| (point.y - start[1]).abs() > tolerance)
         {
             return Ok(RingBand::NotRings);

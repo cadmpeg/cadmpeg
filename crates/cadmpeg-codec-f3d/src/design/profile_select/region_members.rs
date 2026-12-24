@@ -223,7 +223,7 @@ fn resolve_with_bridge(
         return Ok(None);
     };
     let assumed = selected.assumed(allow_assumptions);
-    if !allow_assumptions && !assumed.within(RingAssumptions::PIECES) {
+    if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
         return Ok(None);
     }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
@@ -257,7 +257,7 @@ fn resolve_atomic_regions(
     }
     let unnamed = unnamed_curves(curves, sketch, entities);
     let mut all_regions = Vec::new();
-    let mut all_assumed = RingAssumptions::default();
+    let mut all_assumed = RingAssumptions::NONE;
     for ordinal in ordinals {
         let mut first_members = Vec::new();
         for region in stored_regions
@@ -316,7 +316,7 @@ fn resolve_atomic_regions(
                 return Ok(None);
             };
             let assumed = selected.assumed(allow_assumptions);
-            if !allow_assumptions && !assumed.within(RingAssumptions::PIECES) {
+            if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
                 return Ok(None);
             }
             let Some(resolved) = (selected.regions.len() == 1)

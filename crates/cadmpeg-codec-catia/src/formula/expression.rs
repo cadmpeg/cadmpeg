@@ -6,8 +6,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, Function, MulOp, Node, UnaryOp};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-use cadmpeg_ir::scalar::NonNegativeReal;
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 
 use super::value::unit;
 use crate::native::comment_length;
@@ -127,7 +126,7 @@ impl Number {
         } else {
             MulOp::Divide
         };
-        let radians = literal(1.0, &[(UnitSymbol::Rad, power.checked_abs()?)])?;
+        let radians = Node::literal(1.0, unit(&[(UnitSymbol::Rad, power.checked_abs()?)]))?;
         Some(Self {
             tree: Node::mul(self.tree, op, radians),
             quantity,
@@ -155,24 +154,6 @@ fn pair(left: Number, right: Number) -> Option<(Number, Number)> {
     Some((numbers.next()?, numbers.next()?))
 }
 
-fn scaled(quantity: Quantity, by: i8) -> Option<Quantity> {
-    Some(Quantity::of(
-        quantity.length.checked_mul(by)?,
-        quantity.mass.checked_mul(by)?,
-        quantity.angle.checked_mul(by)?,
-        quantity.time.checked_mul(by)?,
-    ))
-}
-
-fn product(left: Quantity, right: Quantity) -> Option<Quantity> {
-    Some(Quantity::of(
-        left.length.checked_add(right.length)?,
-        left.mass.checked_add(right.mass)?,
-        left.angle.checked_add(right.angle)?,
-        left.time.checked_add(right.time)?,
-    ))
-}
-
 fn square_root(quantity: Quantity) -> Option<Quantity> {
     let root = Quantity::of(
         quantity.length / 2,
@@ -180,14 +161,7 @@ fn square_root(quantity: Quantity) -> Option<Quantity> {
         quantity.angle / 2,
         quantity.time / 2,
     );
-    (scaled(root, 2)? == quantity).then_some(root)
-}
-
-fn literal(value: f64, factors: &[(UnitSymbol, i8)]) -> Option<Tree> {
-    Some(Node::Number {
-        value: NonNegativeReal::new(value)?,
-        unit: unit(factors),
-    })
+    (Quantity::REAL.combined(root, 2)? == quantity).then_some(root)
 }
 
 fn call(function: Function, argument: Tree) -> Tree {
@@ -206,17 +180,7 @@ fn negated(tree: Tree) -> Tree {
 
 /// The exponent that `tree` states as a whole literal.
 fn whole_exponent(tree: &Tree) -> Option<i8> {
-    let (sign, tree) = match tree {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => (-1.0, operand.as_ref()),
-        tree => (1.0, tree),
-    };
-    let Node::Number { value, unit } = tree else {
-        return None;
-    };
-    let value = sign * value.get();
+    let (value, unit) = tree.as_literal()?;
     (unit.0.is_empty() && value.fract() == 0.0)
         .then(|| cadmpeg_core::convert::truncate_f64_to_i32(value))
         .flatten()
@@ -230,7 +194,7 @@ fn power(base: Number, exponent: Number) -> Option<Term> {
         return Some(Term::real(raise(base.tree, exponent.tree)));
     }
     if let Some(by) = whole_exponent(&exponent.tree) {
-        let quantity = scaled(base.quantity, by)?;
+        let quantity = Quantity::REAL.combined(base.quantity, by)?;
         return Some(Term::number(
             raise(base.tree, exponent.tree),
             quantity,
@@ -263,7 +227,7 @@ fn multiplied(left: Term, op: MulOp, right: Term) -> Option<Term> {
     match (left, right) {
         (Term::Number(left), Term::Number(right)) => {
             let divisor = if op == MulOp::Divide { -1 } else { 1 };
-            let quantity = product(left.quantity, scaled(right.quantity, divisor)?)?;
+            let quantity = left.quantity.combined(right.quantity, divisor)?;
             Some(Term::number(
                 Node::mul(left.tree, op, right.tree),
                 quantity,
@@ -284,22 +248,10 @@ fn compared(op: BinaryOp, left: Term, right: Term) -> Option<Term> {
             let (left, right) = pair(left, right)?;
             Some(Term::Boolean(Node::binary(op, left.tree, right.tree)))
         }
-        (Term::Text(left), Term::Text(right)) if equality => {
+        (Term::Text(left), Term::Text(right)) | (Term::Boolean(left), Term::Boolean(right))
+            if equality =>
+        {
             Some(Term::Boolean(Node::binary(op, left, right)))
-        }
-        (Term::Boolean(left), Term::Boolean(right)) if equality => {
-            if right.depth() > REPEATED_OPERAND_DEPTH {
-                return Some(Term::Opaque);
-            }
-            let inverse = Node::Unary {
-                op: UnaryOp::Not,
-                operand: Box::new(right.clone()),
-            };
-            Some(Term::Boolean(if op == BinaryOp::Equal {
-                Node::branch(left, right, inverse)
-            } else {
-                Node::branch(left, inverse, right)
-            }))
         }
         (Term::Opaque, _) | (_, Term::Opaque) => Some(Term::Opaque),
         _ => None,
@@ -485,12 +437,13 @@ fn interpolation(start: Number, end: Number, fraction: Number, cubic: bool) -> O
     }
     let width = Node::add(end.tree, AddOp::Subtract, start.tree.clone());
     let weighted = if cubic {
-        let square = Node::binary(BinaryOp::Power, fraction.clone(), literal(2.0, &[])?);
-        let twice = Node::mul(literal(2.0, &[])?, MulOp::Multiply, fraction);
+        let two = Node::literal(2.0, Unit::default())?;
+        let square = Node::binary(BinaryOp::Power, fraction.clone(), two.clone());
+        let twice = Node::mul(two, MulOp::Multiply, fraction);
         Node::mul(
             Node::mul(width, MulOp::Multiply, square),
             MulOp::Multiply,
-            Node::add(literal(3.0, &[])?, AddOp::Subtract, twice),
+            Node::add(Node::literal(3.0, Unit::default())?, AddOp::Subtract, twice),
         )
     } else {
         Node::mul(width, MulOp::Multiply, fraction)
@@ -511,8 +464,8 @@ fn hyperbolic(name: &str, x: Tree) -> Option<Tree> {
             call(Function::Exp, negated(x)),
         )
     };
-    let one = literal(1.0, &[])?;
-    let two = literal(2.0, &[])?;
+    let one = Node::literal(1.0, Unit::default())?;
+    let two = Node::literal(2.0, Unit::default())?;
     let inverse = |x: Tree, op: AddOp| {
         let square = Node::binary(BinaryOp::Power, x.clone(), two.clone());
         let root = call(Function::Sqrt, Node::add(square, op, one.clone()));
@@ -869,9 +822,8 @@ impl<'a> Reader<'a> {
         if symbol.is_some() {
             self.at += word.len();
         }
-        let factors = symbol.map(|symbol| (symbol, 1));
         Some(Term::number(
-            literal(value, factors.as_slice())?,
+            Node::literal(value, symbol.map(Unit::from).unwrap_or_default())?,
             symbol.map_or(Quantity::REAL, |symbol| symbol.canonical().1),
             symbol.is_none() && value.fract() == 0.0,
         ))

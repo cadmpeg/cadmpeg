@@ -66,6 +66,7 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
                 context(),
                 1,
                 line_side(Point2::new(-1.0, 3.0), Point2::new(0.25, 0.75)),
+                None,
             )
             .expect("three-surface"),
         ),
@@ -79,6 +80,7 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
                 SilhouetteKind::Standard {},
                 SurfaceId::mint("test:model:surface#cast").expect("surface"),
                 Vector3::new(0.0, 0.0, 1.0),
+                None,
             )
             .expect("silhouette"),
         ),

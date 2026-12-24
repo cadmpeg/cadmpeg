@@ -271,7 +271,7 @@ impl DirectExtrusion {
     }
 
     pub(super) fn nurbs_curve_surface(&self, curve: &NurbsCurve) -> Option<NurbsSurface> {
-        super::super::standard_carriers::extrude_nurbs_curve(curve, self.direction, self.v_range)
+        NurbsSurface::extruded(curve, *self.direction.as_raw(), self.v_range).ok()
     }
 
     pub(super) fn wrapper_curve(bytes: &[u8]) -> Option<(AllocationReference, [f64; 2])> {

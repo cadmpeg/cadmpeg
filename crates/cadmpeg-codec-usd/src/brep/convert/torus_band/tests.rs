@@ -39,7 +39,8 @@ fn arc(v: f64, start: f64, end: f64, toward_plus_u: bool, guide_start: f64) -> P
         [0.0, radius, 0.0],
         start,
         end,
-    );
+    )
+    .expect("arc");
     let guide_end = guide_start + end - start;
     let pcurve = if toward_plus_u {
         line_pcurve([guide_start, v], [guide_end, v])

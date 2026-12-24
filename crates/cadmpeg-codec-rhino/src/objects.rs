@@ -545,13 +545,7 @@ fn scan_class_wrapper(
         );
     }
     let class_uuid = Uuid::from_wire(class_uuid_bytes);
-    if class_uuid == Uuid::nil() {
-        if uuid_chunk.next_offset() != wrapper.body().end {
-            return Err(FramingError::structural(
-                uuid_chunk.next_offset(),
-                "null class wrapper has trailing bytes",
-            ));
-        }
+    if class_uuid == Uuid::nil() && uuid_chunk.next_offset() == wrapper.body().end {
         return Ok(ClassDescriptor {
             class_uuid,
             class_data_range: uuid_chunk.next_offset()..uuid_chunk.next_offset(),
