@@ -1781,6 +1781,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
     )?;
     losses.extend(limit_losses);
+    let opposed_normals = crate::history::extrude_target::opposed_normal::read(
+        scan,
+        &extrusions,
+        &crate::history::extrude_target::opposed_normal::Inputs {
+            groups: &design.design_construction_operand_groups,
+            placements: &design.design_sketch_placements,
+            sketches: &sketches.planar,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+    )?;
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
@@ -1821,6 +1834,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
+    );
+    crate::history::extrude_target::opposed_normal::state(
+        &mut design.design_parameter_scopes,
+        opposed_normals,
     );
     losses.extend(mesh_records.losses);
     let mut sources = mesh_records

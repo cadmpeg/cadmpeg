@@ -3,6 +3,7 @@
 
 mod at_target;
 mod chain;
+mod opposed_normal;
 mod other_component;
 
 use cadmpeg_ir::design::construction::{
@@ -260,6 +261,7 @@ pub(super) fn extrude(
         source,
         losses,
     );
+    let reversed = opposed_normal::direction(stored, prologue, reversed, source, losses);
     if reversed.is_none() {
         source.unstated("the direction");
     }

@@ -2498,14 +2498,29 @@ impl<'a> Read<'a> {
 
     /// The unit normal of the sketch that holds the profile of `scope`.
     pub(super) fn profile_normal(&self, scope: &'a DesignParameterScope) -> Option<Vector3> {
+        let rows = self.profile_placement(scope)?.transform();
+        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
+    }
+
+    /// Whether the sketch that holds the profile of `scope` belongs to the
+    /// component of `scope`, where the sketch names its scope.
+    pub(super) fn profile_shares_component(&self, scope: &'a DesignParameterScope) -> bool {
+        self.profile_placement(scope)
+            .and_then(|placement| self.scope(scope, placement.scope_record_index?))
+            .is_none_or(|sketch| sketch.product_owner == scope.product_owner)
+    }
+
+    fn profile_placement(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSketchPlacement> {
         let profile = scope.extrude_profile().or_else(|| {
             self.group(scope, DesignOperandRole::PROFILE)?
                 .sketch_profile
                 .as_ref()
         })?;
         let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
-        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
-        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
+        *self.index.sketch_placements.get(&key)?
     }
 
     /// The profile that `group` selects: the sketch or its regions, where the

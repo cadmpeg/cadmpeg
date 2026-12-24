@@ -968,3 +968,4 @@ impl DesignExtrudePrologue {
 
 mod identity_rewrite;
 pub(crate) mod limit_face;
+pub(crate) mod opposed_normal;

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The direction of an extrusion whose stored profile normal points against
+//! its sketch.
+
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::design_v11::body::Source;
+use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
+use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
+use crate::records::feature::scope::DesignExtrudeScope;
+
+/// The direction that the stored caps give in place of `reversed`, the
+/// direction along the present sketch normal. A stored normal in the frame of
+/// another component than that of the sketch says nothing about the direction.
+pub(super) fn direction(
+    stored: &DesignExtrudeScope,
+    prologue: DesignExtrudePrologue,
+    reversed: Option<bool>,
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<bool> {
+    let stated = reversed?;
+    let Some(opposed) = stored
+        .extrude_opposed_normal
+        .filter(|_| source.read.profile_shares_component(source.scope))
+    else {
+        return Some(stated);
+    };
+    match opposed.caps {
+        Some(DesignExtrudeCapSide::WithSketch) => Some(stated),
+        Some(DesignExtrudeCapSide::AgainstSketch) => {
+            losses.push(F3dLossCode::FeatureExtrudeDirectionByCapsAssumed.note(format!(
+                "Extrude {} runs to the side of its sketch on which its stored caps lie. The profile normal of its scope is opposite to the sketch normal, and its distance along the sketch normal gives the other side (DR-4687A).",
+                source.feature
+            )));
+            Some(!stated)
+        }
+        None => {
+            if directed(prologue) {
+                losses.push(F3dLossCode::FeatureExtrudeOpposedNormalAssumed.note(format!(
+                    "Extrude {} is read along the present normal of its sketch. The profile normal of its scope is opposite to it, and no stored caps decide the direction (DR-4687A).",
+                    source.feature
+                )));
+            }
+            Some(stated)
+        }
+    }
+}
+
+/// Whether the two directions of the extent give different results.
+fn directed(prologue: DesignExtrudePrologue) -> bool {
+    !matches!(
+        prologue.extent(),
+        Some(
+            DesignExtrudeExtent::SymmetricDistance
+                | DesignExtrudeExtent::SymmetricThroughAll
+                | DesignExtrudeExtent::TwoSidedThroughAll
+        )
+    )
+}
