@@ -779,7 +779,8 @@ the flange's `edges`, in stored order. The thickness of the plate is not a prope
 is the depth of the plate at the edge.
 
 An enumeration of a wall stores its labels beside its index, and the decoder reads the label.
-`length`, `angle`, `radius`, `gap1`, `gap2`, `reliefw`, and `reliefd` are parameters of the feature.
+`length`, `angle`, `radius`, `gap1`, `gap2`, `reliefw`, `reliefd`, `kfactor`, `minGap`, and
+`maxExtendDist` are parameters of the feature.
 In this table `r` is `radius`, `t` the thickness, and `s` the distance from the edge back to the
 line on which the bend starts.
 
@@ -801,9 +802,26 @@ The stored walls are `PartDesign::FeaturePython` objects with angles of 60 and 9
 angles the table is tested on each wall (open item SM-01).
 
 The wall turns towards the side of the plate that the edge lies on. A relief is cut only at an end
-with a gap. `kfactor` is the native option `fcstd:kfactor`. Where two edges of a wall meet,
-`AutoMiter` miters the walls at the common corner; `AutoMiter`, `minGap`, and `maxExtendDist` are
-then native options. The K-factor and the miter each charge `feature.operand-not-transferred`.
+with a gap.
+
+`kfactor` is the bend allowance of the feature, a K-factor: the neutral line of the bend is
+`kfactor t` from its inside face, and a bend of angle `a` has the flat length `a (r + kfactor t)`. The
+recipes `1.1.4-S02a` and `1.1.4-S11a` store the same wall folded and unfolded, with `r = 1`, `t = 2`,
+`kfactor = 0.44`, and a turn of 90 degrees. The folded wall is 17 mm long beyond the bend. The
+unfolded sheet ends at `y = 76.953097`, which is the start of the bend at 57, plus
+`π/2 (1 + 0.44 × 2) = 2.953097`, plus 17. A `kfactor` below 0 or above 1 puts the neutral line outside
+the sheet. No stored wall has one, and it stays the native option `fcstd:kfactor` with
+`feature.operand-not-transferred` (open item SM-06).
+
+Where two edges of a wall meet, `AutoMiter` ends the walls at the common corner so that neither
+extends past the other. Each wall ends in one plane square to its edge, parallel to the inner face of
+the other wall and `minGap` short of the plane of that face. In `1.1.4-S03a` the inner faces are at
+`x = 98` and `y = 58`, and the walls end at `x = 97.5` and `y = 57.5` with `minGap` 0.5; in
+`1.1.4-S03e` they end at `x = 97.2` and `y = 57.2` with `minGap` 0.8. The decoder compares these planes
+at each common corner within `1e-6` mm. Where they agree, the flange has the corner form `Open` with
+`minGap` as its gap. Elsewhere `AutoMiter` and `minGap` are native options and the miter charges
+`feature.operand-not-transferred`. In both cases `maxExtendDist` is the native option
+`fcstd:maxExtendDist`, and its effect charges the same loss (open item SM-06).
 
 The decoder states the flange only where the stored shape agrees with this table (Rule H1). In the
 section across the edge, `m` points out of the side face of the plate and `n` out of the face the
@@ -825,8 +843,7 @@ A wall that this rule does not cover stays a native operation with blocking loss
 or `OffsetFaceReference` links an object; `extend1`, `extend2`, `miterangle1`, or `miterangle2` is not
 zero; `LengthSpec` is `Leg` or `Tangential`; `BendType` is `Offset` or `Thickness Outside`; a round relief is cut; edges meet with a gap or without `AutoMiter`; the
 shape of the wall or of the plate is not decoded, which includes a decode without stored states; or
-the shape does not agree. In the unfolded state the bend zone is flat with developed length
-`a (r + kfactor t)`, so `kfactor` is measured from the inside face.
+the shape does not agree.
 
 `Sketch` links a sketch that shapes the wall. In the stored example its normal is along the edge, so it
 is a section across the edge, and the neutral `outline`, which lies in the plane of the wall, does not
@@ -849,7 +866,7 @@ states another value only where the stored body has that extent and side (Rule H
 A `Proxy` that names module `SheetMetalFoldCmd` and class `SMFoldWall` is a fold. `BendLine` links a sketch
 with one line, `angle` is the deflection in degrees, more than 0 and at most 180, `radius` is the inner
 bend radius, `kfactor` is a number without a unit, and `unfold` shows the sheet flat. The operation is a sheet
-metal bend. Its native option `fcstd:kfactor` (Real) holds the neutral factor. The bend takes the length
+metal bend. `kfactor` is its bend allowance, a K-factor. The bend takes the length
 `angle × (radius + kfactor × thickness)` of the flat sheet.
 
 `Thickness`, `angle`, `radius`, and `kfactor` are parameters of the feature, as are `Length` and `Radius`.
@@ -898,8 +915,8 @@ farthest point:
 | `Square` | a square with half diagonal `Size`, sides parallel to the bend lines | `Square`, `width` `sqrt(2) Size` |
 
 `Size` is a parameter of the feature. The neutral measure is a multiple of it, so it is a literal and
-the native option `fcstd:Size` names the parameter. `kfactor` is the native option `fcstd:kfactor`.
-The K-factor, and an expression that drives `Size`, each charge `feature.operand-not-transferred`.
+the native option `fcstd:Size` names the parameter. `kfactor` is the bend allowance of the feature, a
+K-factor. An expression that drives `Size` charges `feature.operand-not-transferred`.
 
 The decoder states the relief only where the stored shape agrees (Rule H1). Each named edge joins a
 plane and a cylinder tangent to it, and a second cylinder on the axis gives the thickness. The two
@@ -922,8 +939,8 @@ not agree.
 An object of the same two runtime types whose `Proxy` has `module` `SheetMetalUnfoldCmd` and `class`
 `SMUnfold` is the flat pattern of a sheet. It is a `SheetMetal` operation of kind `FlatPattern`.
 `baseObject` links the folded feature and names one `Face`, which stays in place and is `fixed`.
-`KFactor` is the native option `fcstd:KFactor` and charges `feature.operand-not-transferred`; so do
-the sketches of the flat pattern where `GenerateSketch` is set.
+`KFactor` is the bend allowance of the feature, a K-factor. The sketches of the flat pattern, where
+`GenerateSketch` is set, charge `feature.operand-not-transferred`.
 
 A Body lists the flat pattern in its `Group` after the feature that it unfolds, and its `Tip` stays
 that feature. The flat pattern is therefore a result beside the folded history. The decoder puts it

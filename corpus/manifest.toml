@@ -5038,6 +5038,18 @@ sha256 = "82fccd6e17edb45650150713043c094517e611f7967545f9dfec84a59fb20c28"
 notes = "CC0 recipe S03b, SheetMetal add-on. S03a with a square corner relief of size 4."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-S03e.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "e55fe9fdc2cd456b77f71235921f7e62fe06d99b9fd50c7ead94e5e56e8b47d2"
+notes = "CC0 recipe S03e, SheetMetal add-on. S03a with a miter gap of 0.8."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/recipes/1.1.4-S05a.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"

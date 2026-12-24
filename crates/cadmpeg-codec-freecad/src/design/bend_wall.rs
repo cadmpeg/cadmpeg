@@ -810,7 +810,9 @@ impl<'a> StoredShapes<'a> {
                         .copied()
                 })
                 .collect::<Vec<_>>();
-            let open = self.open_gap(shape, settled, &sides);
+            let open = (sides.len() == edges.len())
+                .then(|| self.open_gap(shape, settled, &sides))
+                .flatten();
             if let Some(corner) = &mut wall.corner {
                 corner.open = open;
             }

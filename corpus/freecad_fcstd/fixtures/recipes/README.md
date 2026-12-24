@@ -26,6 +26,7 @@ S02f: S02a with gaps 30 and 20, which cut rectangular reliefs.
 S02g: S02a with gaps 30 and 10.
 S03a: S02a on two adjacent edges, with an automatic miter, and a round corner relief of size 4.
 S03b: S03a with a square corner relief of size 4.
+S03e: S03a with a miter gap of 0.8 instead of 0.5.
 S05a: S03a with a flat pattern about the top face of the plate.
 S06a: S02a with a round relief that no gap cuts.
 S09a: S02a with a contour sketch.

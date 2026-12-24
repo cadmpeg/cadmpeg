@@ -193,3 +193,15 @@ that identify the side of the travel.
 **Need.** Saved flat patterns with each option set, with the folded shape beside the flat shape.
 
 **Conflict.** None.
+
+## SM-06. K-factor and automatic miter of a sheet-metal wall with no stored example
+
+**Question.** Where does `maxExtendDist` bound a wall at a mitred corner, how does `AutoMiter` end the walls where the corner or a bend is not 90 degrees, and which flat length does a `kfactor` below 0 or above 1 give?
+
+**Known.** The stored mitred walls stand on two edges at 90 degrees, turn through 90 degrees, and have `maxExtendDist` 5. Each ends `minGap` short of the inner face of the other wall, with `minGap` 0.5 and 0.8. No wall reaches a length that 5 bounds. Each stored `kfactor` is 0.44, at an inside radius of 1, a thickness of 2, and a bend of 90 degrees, and gives the flat length `a (r + kfactor t)`.
+
+**Need.** Saved mitred walls with a `maxExtendDist` smaller than the distance to the other wall, at corners and bends of other angles, and unfolded walls with a second `kfactor`, radius, and thickness.
+
+**Conflict.** None.
+
+**Note.** `maxExtendDist` remains native and emits `fcstd/feature.operand-not-transferred`. A corner whose planes do not show `minGap`, and a `kfactor` below 0 or above 1, remain native under the same code.
