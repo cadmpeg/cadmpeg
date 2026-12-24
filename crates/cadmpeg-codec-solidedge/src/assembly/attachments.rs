@@ -214,6 +214,7 @@ mod tests {
         uni: Option<&'a str>,
         up_level: u16,
         rel_ansi: &'a [u8],
+        rel_uni: Option<&'a str>,
         mat: [f64; 16],
         bb: [f64; 6],
     }
@@ -222,7 +223,7 @@ mod tests {
         let mut out = Vec::new();
         push_moniker(&mut out, 0, spec.ansi, spec.end_word, spec.uni);
         out.extend_from_slice(&1_u32.to_le_bytes());
-        push_moniker(&mut out, spec.up_level, spec.rel_ansi, 0xFFFF, None);
+        push_moniker(&mut out, spec.up_level, spec.rel_ansi, 0xFFFF, spec.rel_uni);
         out.extend_from_slice(&1_u32.to_le_bytes());
         out.extend_from_slice(&8_u32.to_le_bytes());
         out.extend_from_slice(&spec.site.to_le_bytes());
@@ -293,6 +294,7 @@ mod tests {
             uni: Some("C:\\dir\\peça.par"),
             up_level: 2,
             rel_ansi: b"sub\\pe\xe7a.par",
+            rel_uni: Some("sub\\peça.par"),
             mat: rot_z,
             bb,
         });
@@ -304,6 +306,7 @@ mod tests {
             uni: Some("\\\\server\\share\\dir\\part.par"),
             up_level: 1,
             rel_ansi: b"part.par",
+            rel_uni: None,
             mat: [
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
             ],
