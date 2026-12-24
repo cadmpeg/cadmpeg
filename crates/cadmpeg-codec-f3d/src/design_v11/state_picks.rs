@@ -3061,7 +3061,7 @@ impl<'a> TopoIndex<'a> {
             })?;
         let mut curve = self.inline_curve(topo.curve.as_ref()?.as_str())?;
         if !forward {
-            reverse_inline_curve(&mut curve);
+            curve.reverse_parameterization()?;
         }
         Some(curve)
     }
@@ -3182,11 +3182,11 @@ impl<'a> TopoIndex<'a> {
                 };
             let curve = local_curve
                 .and_then(|curve_id| self.inline_curve(curve_id))
-                .map(|mut c| {
+                .and_then(|mut curve| {
                     if !forward {
-                        reverse_inline_curve(&mut c);
+                        curve.reverse_parameterization()?;
                     }
-                    c
+                    Some(curve)
                 })
                 .or_else(|| self.edge_inline_curve(edge_id, forward));
             if let Some(curve) = curve {
@@ -6918,9 +6918,9 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some([a, b]) = witness.endpoints {
             witness.endpoints = Some([b, a]);
         }
-        for curve in &mut witness.curves {
-            reverse_inline_curve(curve);
-        }
+        witness
+            .curves
+            .retain_mut(|curve| curve.reverse_parameterization().is_some());
     }
     if let Some(endpoints) = endpoints {
         witness.endpoints = Some(endpoints);
@@ -6932,17 +6932,6 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some(curve) = inline_curve {
             witness.curves.push(curve);
         }
-    }
-}
-
-fn reverse_inline_curve(curve: &mut InlineCurve) {
-    match curve {
-        InlineCurve::Line(line) => line.reverse_parameterization(),
-        InlineCurve::Circle(circle) => circle.reverse_parameterization(),
-        InlineCurve::Ellipse(ellipse) => ellipse.reverse_parameterization(),
-        InlineCurve::Nurbs(nurbs) => nurbs.reverse_parameterization(),
-        InlineCurve::Transformed { basis, .. } => reverse_inline_curve(basis),
-        InlineCurve::Parabola(_) | InlineCurve::Hyperbola(_) | InlineCurve::Polyline(_) => {}
     }
 }
 
