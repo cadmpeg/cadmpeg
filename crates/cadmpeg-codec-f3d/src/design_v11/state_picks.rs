@@ -623,7 +623,7 @@ fn walk_feature_in_scope(
             .collect::<Vec<_>>()
             .join(", ");
         losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
-            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a body that an earlier item consumed, and the picks name the entities of the other slots",
+            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a consumed body that the input state omits too, and the picks name the entities of the other slots",
             feature.id
         )));
     }
@@ -827,7 +827,7 @@ fn resolve_inner(
                 .collect::<Vec<_>>()
                 .join(", ");
             losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
-                "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a body that an earlier item consumed, and the picks name the entities of the other slots",
+                "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a consumed body that the input state omits too, and the picks name the entities of the other slots",
                 feature.id
             )));
         }
@@ -1620,13 +1620,15 @@ impl<'a> DerivationSlot<'a> {
     }
 }
 
+/// The referenced candidate slots of a datum face operand, and the one BREP
+/// that the candidate faces name.
+type DatumFaces<'a> = (Vec<i64>, Option<&'a str>);
+
 type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
-    datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
-    /// The one BREP that the referenced faces of a datum operand name.
-    datum_face_sources: HashMap<OperandKey<'a>, &'a str>,
+    datum_face_candidates: HashMap<OperandKey<'a>, Option<DatumFaces<'a>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     /// Every body operand whose design link and agreeing face clauses name two
     /// bodies.
@@ -1795,8 +1797,8 @@ impl<'a> OperandSlots<'a> {
             })
             .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
             .collect::<HashSet<_>>();
-        let mut datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>> = HashMap::new();
-        let mut datum_face_sources = HashMap::new();
+        let mut datum_face_candidates: HashMap<OperandKey<'a>, Option<DatumFaces<'a>>> =
+            HashMap::new();
         for operand in &records.design_face_operands {
             let Some(stream) = native_stream(&operand.id) else {
                 continue;
@@ -1818,17 +1820,15 @@ impl<'a> OperandSlots<'a> {
                 &operand.unreferenced_candidate_faces,
                 &operand.alternate_selector_candidate_faces,
             ) {
-                if let Some(source) = datum_face_source(operand) {
-                    datum_face_sources.insert(key, source);
-                }
+                let named = (slots, datum_face_source(operand));
                 datum_face_candidates
                     .entry(key)
                     .and_modify(|held| {
-                        if held.as_ref() != Some(&slots) {
+                        if held.as_ref() != Some(&named) {
                             *held = None;
                         }
                     })
-                    .or_insert(Some(slots));
+                    .or_insert(Some(named));
             }
         }
 
@@ -2123,7 +2123,6 @@ impl<'a> OperandSlots<'a> {
             }));
         Self {
             datum_face_candidates,
-            datum_face_sources,
             bodies,
             disputed_bodies,
             faces,
@@ -2194,7 +2193,7 @@ impl<'a> OperandSlots<'a> {
 
     /// The BREP of the datum candidates of an operand without a history.
     fn datum_source(&self, key: OperandKey<'_>) -> Option<&'a str> {
-        self.datum_face_sources.get(&key).copied()
+        self.datum_face_candidates.get(&key)?.as_ref()?.1
     }
 
     fn resolve_datum(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<i64>, bool)> {
@@ -2220,7 +2219,7 @@ impl<'a> OperandSlots<'a> {
                 self.datum_face_candidates
                     .get(&key)?
                     .as_ref()
-                    .map(|slots| (EntityKind::Face, slots.clone(), true))
+                    .map(|(slots, _)| (EntityKind::Face, slots.clone(), true))
             }),
             self.resolve(key, ExpectedKind::Edge),
             self.resolve(key, ExpectedKind::Body),
@@ -4557,12 +4556,12 @@ impl FeatureWalker<'_, '_> {
                 .datum_face_candidates
                 .get(&key)?
                 .as_ref()
-                .map(|slots| (EntityKind::Face, slots.clone(), true))
+                .map(|(slots, _)| (EntityKind::Face, slots.clone(), true))
         }) {
             let source = if kind == EntityKind::Edge {
                 edge_source
             } else {
-                self.brep_source
+                self.brep_source.or_else(|| self.slots.datum_source(key))
             };
             let entity = match kind {
                 EntityKind::Body => "body",

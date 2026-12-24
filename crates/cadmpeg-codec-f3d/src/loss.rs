@@ -581,7 +581,7 @@ pub(crate) enum F3dLossCode {
     /// inserts.
     FeatureBodyTailSlotAssumed,
     /// Slots of an operand that the input state omits are assumed to belong to
-    /// a body that an earlier item consumed, and the pick leaves them out.
+    /// a consumed body that it omits too, and the pick leaves them out.
     FeatureConsumedBodySlotAssumed,
     /// A stored Design identity selects a body in the input states when the
     /// historical slot is unavailable or its face clauses name another body.

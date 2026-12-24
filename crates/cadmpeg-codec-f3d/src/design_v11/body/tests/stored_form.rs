@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{group, scope, Document, Stated};
+use std::collections::HashMap;
+
+use super::{group, scope, scope_at, Document, Stated};
 use crate::loss::F3dLossCode;
+use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
     DesignStoredFlag, DesignSweepConstruction, DesignSweepOrientation,
@@ -89,9 +92,16 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
+/// The form of the Sweep of `inserting_document`.
+fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
+    let stated = inserting_document(operation, closed, read).stated();
+    assert_eq!(inferred(&stated).is_some(), read);
+    body(&stated)
+}
+
 /// A Sweep with `operation` and without an output body, whose history transition inserts
 /// one body: closed when `closed`, and with its loops read when `read`.
-fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
+fn inserting_document(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Document {
     use crate::test_support::history::edit;
 
     let mut document = swept_document(operation, None, Made::Nothing);
@@ -116,9 +126,52 @@ fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) ->
         *topology = crate::history_records::AsmHistoricalTopology::default();
     });
     document.records.histories.push(history);
-    let stated = document.stated();
-    assert_eq!(inferred(&stated).is_some(), read);
-    body(&stated)
+    document
+}
+
+/// The Sweep of `inserting_document` after its histories are compacted, beside
+/// a Move Face that is bound to the history of the Sweep. With `ambiguous`, a
+/// second history holds the state pair of both.
+fn compacted_form(ambiguous: bool) -> Stated {
+    let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+    let bound = document.records.histories[0].id.clone();
+    if ambiguous {
+        let mut second = document.records.histories[0].clone();
+        second.id = "f3d:asm-history#2".into();
+        document.records.histories.push(second);
+    }
+    let mut moved = scope_at(DesignFeatureKind::MoveFace, 20);
+    moved
+        .try_edit(|draft| {
+            draft.history_state_id = Some(1);
+            draft.previous_history_state_id = Some(0);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let DesignScopePayloadMut::MoveFace(slot) = moved.payload_mut() else {
+        panic!("move face scope")
+    };
+    *slot = Some(DesignMoveOperation::default());
+    let scope_histories = HashMap::from([(moved.id.clone(), bound.clone())]);
+    document.records.design_parameter_scopes.push(moved);
+    document
+        .records
+        .compact_histories(&[], Some(&scope_histories));
+    let [kept] = document.records.histories.as_slice() else {
+        panic!("one history stays")
+    };
+    assert_eq!(kept.id, bound);
+    document.stated()
+}
+
+#[test]
+fn a_state_pair_of_two_histories_gives_no_form_when_one_of_them_stays() {
+    let unique = compacted_form(false);
+    assert_eq!(body(&unique), Some(BodyForm::Solid));
+    assert!(inferred(&unique).is_some());
+    let ambiguous = compacted_form(true);
+    assert_eq!(body(&ambiguous), None);
+    assert_eq!(inferred(&ambiguous), None);
 }
 
 #[test]

@@ -430,19 +430,24 @@ fn scope_needs_combine_history(scope: &DesignParameterScope) -> bool {
 }
 
 /// Whether the bodies that the transition of `scope` inserts give its form:
-/// a new-body Loft or Sweep without a current output body.
-fn scope_needs_form_history(scope: &DesignParameterScope) -> bool {
+/// a new-body Loft or Sweep without a current output body whose solid flag
+/// states no form.
+pub(super) fn scope_needs_form_history(scope: &DesignParameterScope) -> bool {
     use crate::records::feature::extrude::DesignExtrudeOperation::NewBody;
+    use crate::records::feature::path_features::DesignStoredFlag;
     use crate::records::feature::scope::DesignScopePayload;
-    let operation = match scope.payload() {
-        DesignScopePayload::Loft(Some(loft)) => Some(loft.operation),
+    let stored = match scope.payload() {
+        DesignScopePayload::Loft(Some(loft)) => Some((loft.operation, loft.solid_flag)),
         DesignScopePayload::Sweep(Some(sweep)) => sweep
             .construction
             .as_ref()
-            .map(|construction| construction.operation),
+            .map(|construction| (construction.operation, construction.solid_flag)),
         _ => None,
     };
-    scope.output_bodies.is_empty() && operation == Some(NewBody)
+    scope.output_bodies.is_empty()
+        && stored.is_some_and(|(operation, solid)| {
+            operation == NewBody && solid.and_then(DesignStoredFlag::set).is_none()
+        })
 }
 
 fn scope_needs_move_face_history(scope: &DesignParameterScope) -> bool {
@@ -647,6 +652,31 @@ impl Records {
         }
     }
 
+    /// Whether the scope names one state pair of the source histories. The
+    /// retained histories can hold one of several equal pairs, so the index of
+    /// all source histories decides it.
+    pub(super) fn names_one_history_state_pair(
+        &self,
+        scope: &DesignParameterScope,
+        scope_histories: &HashMap<String, String>,
+    ) -> bool {
+        if !self.body_slots.is_populated() {
+            return true;
+        }
+        let (Some(state_id), Some(previous)) = (
+            scope.history_state_id(),
+            self.body_slots
+                .effective_scope_previous_history_state_id(scope),
+        ) else {
+            return false;
+        };
+        scope_histories.contains_key(&scope.id)
+            || self
+                .body_slots
+                .unique_history_state_pair(state_id, previous)
+                .is_some()
+    }
+
     fn histories_needed_for_scopes(&self, scope_histories: &HashMap<String, String>) -> Vec<bool> {
         let mut keep = vec![false; self.histories.len()];
         let by_id = self.histories.iter().enumerate().fold(
@@ -707,8 +737,8 @@ impl Records {
 
     /// Index tail-relevant history metadata and retain only the `AsmHistory`
     /// streams referenced by `MoveFace`, `OffsetFaces`, kept-tools Join
-    /// `Combine`, or new-body `Loft` and `Sweep` scopes without a current
-    /// output body when `scope_histories` is given.
+    /// `Combine`, or new-body `Loft` and `Sweep` scopes without a stored form
+    /// and without a current output body when `scope_histories` is given.
     pub(crate) fn compact_histories(
         &mut self,
         tail_nodes: &[TailBodyNodes],
@@ -836,6 +866,8 @@ mod tests {
         DesignCombineOperation, DesignCombineTools,
     };
     use crate::records::feature::direct_face::DesignMoveOperation;
+    use crate::records::feature::extrude::DesignExtrudeOperation;
+    use crate::records::feature::path_features::{DesignLoftConstruction, DesignStoredFlag};
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
@@ -889,6 +921,46 @@ mod tests {
                 ),
             ],
         )
+    }
+
+    /// A new-body Loft from state 50 to state 51 with the solid flag `solid`.
+    fn new_body_loft(solid: Option<u8>) -> DesignParameterScope {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#5",
+            DesignFeatureKind::Loft,
+            5,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(51);
+                draft.previous_history_state_id = Some(50);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::Loft(slot) = scope.payload_mut() else {
+            panic!("loft scope");
+        };
+        *slot = Some(DesignLoftConstruction {
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 29,
+            reference_target: None,
+            section_records: Vec::new(),
+            rail_groups: Vec::new(),
+            closed_flag: None,
+            solid_flag: solid.map(|value| DesignStoredFlag { value, offset: 57 }),
+            merge_flag: None,
+            first_condition: None,
+            last_condition: None,
+        });
+        scope
+    }
+
+    #[test]
+    fn a_stored_solid_flag_needs_no_history_for_the_form() {
+        assert!(scope_needs_form_history(&new_body_loft(None)));
+        assert!(scope_needs_form_history(&new_body_loft(Some(7))));
+        assert!(!scope_needs_form_history(&new_body_loft(Some(0))));
+        assert!(!scope_needs_form_history(&new_body_loft(Some(1))));
     }
 
     #[test]
@@ -967,35 +1039,7 @@ mod tests {
             .unwrap();
 
         let h_loft = make_history("f3d:BREP.loft.smbh:asm-history#6", 51, 50);
-        let mut loft_scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#5",
-            DesignFeatureKind::Loft,
-            5,
-        );
-        loft_scope
-            .try_edit(|draft| {
-                draft.history_state_id = Some(51);
-                draft.previous_history_state_id = Some(50);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() else {
-            panic!("loft scope");
-        };
-        *slot = Some(
-            crate::records::feature::path_features::DesignLoftConstruction {
-                operation: crate::records::feature::extrude::DesignExtrudeOperation::NewBody,
-                operation_offset: 29,
-                reference_target: None,
-                section_records: Vec::new(),
-                rail_groups: Vec::new(),
-                closed_flag: None,
-                solid_flag: None,
-                merge_flag: None,
-                first_condition: None,
-                last_condition: None,
-            },
-        );
+        let loft_scope = new_body_loft(None);
 
         let mut ambiguous_move = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#4",

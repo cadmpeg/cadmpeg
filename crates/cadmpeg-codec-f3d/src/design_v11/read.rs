@@ -95,8 +95,8 @@ pub(super) struct Index<'a> {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     assets: &'a [Asset],
     combine_deletions: HashMap<String, bool>,
-    /// The kind of the bodies that each Loft or Sweep without a current
-    /// output body inserts, by scope.
+    /// The kind of the bodies that each new-body Loft or Sweep without a
+    /// stored form and without a current output body inserts, by scope.
     inserted_kinds: HashMap<String, BodyKind>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
@@ -327,11 +327,8 @@ impl<'a> Index<'a> {
             .design_parameter_scopes
             .iter()
             .filter(|scope| {
-                scope.output_bodies.is_empty()
-                    && matches!(
-                        scope.kind(),
-                        DesignFeatureKind::Loft | DesignFeatureKind::Sweep
-                    )
+                super::records::scope_needs_form_history(scope)
+                    && records.names_one_history_state_pair(scope, scope_histories)
             })
             .filter_map(|scope| {
                 let kind = crate::history::feature_outputs::inserted_body_kind(
@@ -352,16 +349,8 @@ impl<'a> Index<'a> {
                 {
                     return None;
                 }
-                if records.body_slots.is_populated() {
-                    let state_id = scope.history_state_id()?;
-                    let previous = records
-                        .body_slots
-                        .effective_scope_previous_history_state_id(scope)?;
-                    if !scope_histories.contains_key(&scope.id) {
-                        records
-                            .body_slots
-                            .unique_history_state_pair(state_id, previous)?;
-                    }
+                if !records.names_one_history_state_pair(scope, scope_histories) {
+                    return None;
                 }
                 let deleted = crate::history::feature_outputs::combine_deletes_solid(
                     scope,
