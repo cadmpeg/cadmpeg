@@ -7382,7 +7382,11 @@
     "codec_digests": {},
     "content_digest": "3fdc99eeb8c640960d308d04dd79452bb689b2cd1324a3a4697ef2362456391d",
     "decode_digest": "2f8cdd0f10a105ec65eb593271e7e56ee0fead0ea62c981892e622e2393a17e7",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:m0@xref:product-definition#m0/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",
+      "alibre:m0@xref:product-definition#m0/m1": "02d37143c4f702dc0abc11a2bfd0c9cae0efbaf91797a2063043c98e4915411f",
+      "alibre:xref:product-definition#m0": "00ce2719cd98942ccd85a72a548125189f93c01d44edd24f3d88e1b212e33ef3"
+    },
     "retained_records": {},
     "unrepresented": []
   }

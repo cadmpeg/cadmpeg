@@ -2,11 +2,9 @@
 //! Shared product definitions and instance trees for decoded F3Z members.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::document::{EntityRewrite, Model};
-use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
@@ -222,6 +220,18 @@ struct MemberDefinition {
     table: XrefTable,
 }
 
+/// The names of an archive member.
+struct MemberNames<'n> {
+    /// The path of the member in the archive.
+    path: &'n str,
+    /// The display name of the member's definition.
+    label: &'n str,
+    /// The path as a message names it.
+    path_name: &'n str,
+    /// The name of the member at the head of its messages.
+    message: &'n str,
+}
+
 /// State shared by recursive F3Z reference traversal.
 struct MergeSession<'r, 'a> {
     ctx: &'r DecodeContext<'a>,
@@ -403,9 +413,6 @@ impl MergeSession<'_, '_> {
             }
             let ctx = self.ctx;
             let _depth = ctx.enter_nested("f3z member reference")?;
-            if self.failed.contains(reference.relative_path.as_str()) {
-                continue;
-            }
             let member = if let Some(member) = self.members.get(reference.relative_path.as_str()) {
                 self.ctx.charge_entities(
                     cadmpeg_core::decode::u64_from_index(member.occurrences.len()),
@@ -413,234 +420,46 @@ impl MergeSession<'_, '_> {
                 )?;
                 member.clone()
             } else {
-                let Some(member) = self.archive.members.get(reference.relative_path.as_str())
+                let names = MemberNames {
+                    path: reference.relative_path.as_str(),
+                    label,
+                    path_name: &path_name,
+                    message: message_label,
+                };
+                let Some((mut component, component_poses, sources, joints, walk)) =
+                    self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
                 else {
-                    if let Some(part) = self.scan.give_up_entry(
-                        self.ctx,
-                        &reference.relative_path,
-                        cadmpeg_ir::unknown::part::Cause::Undecoded,
-                        crate::loss::give_up_error(
-                            cadmpeg_ir::unknown::part::Cause::Undecoded,
-                            "F3Z member is not an F3D document",
-                        ),
-                    )? {
-                        parent_report.losses.extend(crate::decode::commit_parts(
-                            self.ctx,
-                            [part],
-                            parent_ir,
-                            parent_fidelity,
-                        )?);
-                        self.failed
-                            .insert(reference.relative_path.as_str().to_owned());
-                    } else {
-                        super::push_loss(
-                            &mut parent_report.losses,
-                            F3dLossCode::XrefMemberMissing,
-                            format_args!(
-                                "xref {message_label}: member {path_name} is not present in the archive; the occurrence was not resolved"
-                            ),
-                        );
-                    }
                     continue;
                 };
-                match member {
-                    ClassifiedMember::Scanned { .. } => {}
-                    ClassifiedMember::Unreadable(_) => continue,
-                }
-                let (component, component_joints) = match self.session.take_member(
-                    self.ctx,
-                    reference.relative_path.as_str(),
-                    self.decoded,
-                    self.design,
-                ) {
-                    Ok((component, component_poses, component_sources, component_joints, walk)) => {
-                        self.histories.insert(
-                            format!("{occurrence}@"),
-                            (reference.relative_path.as_str().to_owned(), walk),
-                        );
-                        for (key, pair) in component_sources {
-                            let key = rescope(&key, &occurrence).ok_or_else(|| {
-                                CodecError::malformed("invalid F3Z scene source identity")
-                            })?;
-                            self.scene_sources.insert(key, pair);
-                        }
-                        for (key, pose) in &component_poses.operations {
-                            let key = rescope(key, &occurrence).ok_or_else(|| {
-                                CodecError::malformed("invalid F3Z operation-pose identity")
-                            })?;
-                            self.operation_poses.insert(key, pose.clone());
-                        }
-                        self.insertion_frames.append(
-                            component_poses
-                                .insertion_frames
-                                .in_member(message_label, |id| rescope(id, &occurrence))?,
-                        );
-                        (component, component_joints)
-                    }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(error) => {
-                        let part = self.scan.give_up_entry(
-                            self.ctx,
-                            reference.relative_path.as_str(),
-                            cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error),
-                            error,
-                        )?;
-                        parent_report.losses.extend(crate::decode::commit_parts(
-                            self.ctx,
-                            part,
-                            parent_ir,
-                            parent_fidelity,
-                        )?);
-                        self.failed
-                            .insert(reference.relative_path.as_str().to_owned());
-                        continue;
-                    }
-                };
-                let mut child_table =
-                    xref_table_from_ir(self.ctx, self.session.token, &component.ir)?;
-                let cadmpeg_ir::codec::Decoded {
-                    ir: mut component_ir,
-                    body: mut component_report,
-                    source_fidelity: component_fidelity,
-                } = component;
-                let asset = match member {
-                    ClassifiedMember::Scanned { asset, .. } => asset.clone(),
-                    ClassifiedMember::Unreadable(_) => None,
-                };
-                let definition = define_member(
-                    self.ctx,
-                    &mut component_ir,
-                    label,
-                    reference.relative_path.as_str(),
-                )?;
-                self.linear_tolerances.insert(
+                self.histories.insert(
                     format!("{occurrence}@"),
-                    component_ir.tolerances.linear.get(),
+                    (reference.relative_path.as_str().to_owned(), walk),
                 );
-                let targets =
-                    native_record_targets(self.session.token, &component_ir.native, &occurrence);
-                let mut member_parts = std::collections::BTreeSet::new();
-                for stub in component_ir.native_unknowns_iter("f3d") {
-                    let stub = stub?;
-                    if stub
-                        .links
-                        .iter()
-                        .all(|link| !targets.contains_key(link.as_str()))
-                    {
-                        if let Some(target) = targets.get(stub.id.as_str()) {
-                            member_parts.insert(target);
-                        }
-                    }
+                for (key, pose) in &component_poses.operations {
+                    let key = rescope(key, &occurrence).ok_or_else(|| {
+                        CodecError::malformed("invalid F3Z operation-pose identity")
+                    })?;
+                    self.operation_poses.insert(key, pose.clone());
                 }
-                let native_text = TextReplacements::build(targets.iter())?;
-                let mut scope = OccurrenceScope {
-                    native_text: &native_text,
-                    ctx: self.ctx,
-                    occurrence: &occurrence,
-                };
-                let occurrence_start = parent_ir.model.occurrences.len();
-                let inserted_prefix = format!("{occurrence}@");
-                extend_topology_parallel(
-                    self.ctx,
-                    &mut parent_ir.geometry,
-                    component_ir.geometry,
-                    &native_text,
-                    Some(("f3d:", inserted_prefix.as_str())),
-                    &|id| rescope(id, &occurrence),
-                )?;
-                parent_ir
-                    .model
-                    .extend_rewritten(component_ir.model, &mut scope)?;
-                let member = MemberDefinition {
-                    asset,
-                    definition: scope.rewrite(definition)?,
-                    scope: occurrence.clone(),
-                    occurrences: parent_ir
-                        .model
-                        .occurrences
-                        .drain(occurrence_start..)
-                        .collect(),
-                    joints: component_joints
-                        .into_iter()
-                        .map(|joint| scope.rewrite(joint))
-                        .collect::<Result<_, _>>()?,
-                    table: {
-                        for reference in &mut child_table.references {
-                            reference.id =
-                                rescope(&reference.id, &occurrence).ok_or_else(|| {
-                                    CodecError::malformed("invalid F3Z reference identity")
-                                })?;
-                        }
-                        child_table
-                    },
-                };
+                self.insertion_frames.append(
+                    component_poses
+                        .insertion_frames
+                        .in_member(message_label, |id| rescope(id, &occurrence))?,
+                );
+                // A CAM record keeps the id that its archive member gave it.
                 crate::cam::project::merge_native(
                     self.session.token,
                     &mut parent_ir.native,
-                    &mut component_ir.native,
+                    &mut component.ir.native,
                 );
-                let file_digest = component_fidelity.decode_digest.clone();
-                let decode_digest = parent_fidelity.decode_digest.clone();
-                let (extend_res, rescoped_res) = crate::scoped::scope(|s| {
-                    let fidelity_task = s
-                        .spawn(|| rescope_fidelity(component_fidelity, &occurrence, decode_digest));
-                    let extend_res = extend_native(
-                        self.ctx,
-                        self.session.token,
-                        &mut parent_ir.native,
-                        component_ir.native,
-                        &occurrence,
-                    );
-                    let rescoped_res = fidelity_task.join().unwrap_or_else(|_| {
-                        Err(CodecError::malformed("F3Z fidelity rescope failed"))
-                    });
-                    (extend_res, rescoped_res)
-                });
-                extend_res?;
-                parent_fidelity.append(rescoped_res?)?;
-                if component_ir.source.is_some() {
-                    parent_fidelity
-                        .file_digests
-                        .insert(member.definition.clone(), file_digest);
-                }
-                if component_report.transfer.geometry_transferred() {
-                    parent_report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
-                        parent_report.transfer.depth(),
-                        true,
-                    );
-                }
-                let given_up = targets
-                    .iter()
-                    .filter(|(id, _)| id.contains(":source:part#"))
-                    .collect::<Vec<_>>();
-                for (_, stub) in &given_up {
-                    if !member_parts.contains(stub) {
-                        continue;
-                    }
-                    cadmpeg_ir::unknown::part::link_committed(
-                        parent_ir,
-                        "f3d",
-                        stub,
-                        cadmpeg_ir::ids::Identity::from(member.definition.clone()),
-                    )?;
-                }
-                for loss in &mut component_report.losses {
-                    loss.message = format!(
-                        "xref {message_label}: {}",
-                        rescope_text(&loss.message, &occurrence)
-                    );
-                    cadmpeg_ir::unknown::part::map_give_up(loss, |id| {
-                        Ok(rescope_text(id, &occurrence))
-                    })?;
-                }
-                self.hold_external(
-                    reference.relative_path.as_str(),
-                    &mut component_report.losses,
-                );
-                parent_report.losses.append(&mut component_report.losses);
-                self.members
-                    .insert(reference.relative_path.as_str().to_owned(), member.clone());
-                member
+                self.absorb_member(
+                    parent_ir,
+                    parent_report,
+                    parent_fidelity,
+                    (component, sources, joints),
+                    &names,
+                    &occurrence,
+                )?
             };
             if let Some(asset) = &member.asset {
                 self.linked_assets
@@ -749,107 +568,156 @@ impl MergeSession<'_, '_> {
         path: &str,
         scope: &str,
     ) -> Result<Option<MemberDefinition>, CodecError> {
-        let occurrence = scope.to_owned();
-        let name = member_message_name(self.archive, None, path);
-        if self.failed.contains(path) {
-            return Ok(None);
-        }
         if let Some(member) = self.members.get(path) {
             return Ok(Some(member.clone()));
         }
-        let Some(member) = self.archive.members.get(path) else {
-            if let Some(part) = self.scan.give_up_entry(
-                self.ctx,
-                path,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                crate::loss::give_up_error(
-                    cadmpeg_ir::unknown::part::Cause::Undecoded,
-                    "F3Z member is not an F3D document",
-                ),
-            )? {
-                parent_report.losses.extend(crate::decode::commit_parts(
-                    self.ctx,
-                    [part],
-                    parent_ir,
-                    parent_fidelity,
-                )?);
-                self.failed.insert(path.to_owned());
-            } else {
-                super::push_loss(
-                    &mut parent_report.losses,
-                    F3dLossCode::XrefMemberMissing,
-                    format_args!(
-                        "xref {name}: member {name} is not present in the archive; the occurrence was not resolved"
-                    ),
-                );
-            }
+        let name = member_message_name(self.archive, None, path);
+        let names = MemberNames {
+            path,
+            label: path,
+            path_name: &name,
+            message: &name,
+        };
+        let Some((mut component, component_poses, sources, joints, _)) =
+            self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
+        else {
             return Ok(None);
         };
-        match member {
-            ClassifiedMember::Scanned { .. } => {}
-            ClassifiedMember::Unreadable(_) => return Ok(None),
+        for (key, pose) in &component_poses.operations {
+            let key = rescope(key, scope)
+                .ok_or_else(|| CodecError::malformed("invalid F3Z operation-pose identity"))?;
+            self.operation_poses.insert(key, pose.clone());
         }
-        let (component, component_joints) =
-            match self
-                .session
-                .take_member(self.ctx, path, self.decoded, self.design)
-            {
-                Ok((mut component, component_poses, component_sources, component_joints, _)) => {
-                    for (key, pair) in component_sources {
-                        let key = rescope(&key, &occurrence).ok_or_else(|| {
-                            CodecError::malformed("invalid F3Z scene source identity")
-                        })?;
-                        self.scene_sources.insert(key, pair);
-                    }
-                    for (key, pose) in &component_poses.operations {
-                        let key = rescope(key, &occurrence).ok_or_else(|| {
-                            CodecError::malformed("invalid F3Z operation-pose identity")
-                        })?;
-                        self.operation_poses.insert(key, pose.clone());
-                    }
-                    derive_source::charge_insertion_frames(
-                        self.ctx,
-                        self.session.token,
-                        &component_poses
-                            .insertion_frames
-                            .in_member(&name, |id| Some(id.to_owned()))?,
-                        &mut component.ir,
-                        &component_joints,
-                        &component_poses.operations,
+        derive_source::charge_insertion_frames(
+            self.ctx,
+            self.session.token,
+            &component_poses
+                .insertion_frames
+                .in_member(&name, |id| Some(id.to_owned()))?,
+            &mut component.ir,
+            &joints,
+            &component_poses.operations,
+            &mut parent_report.losses,
+        )?;
+        let member = self.absorb_member(
+            parent_ir,
+            parent_report,
+            parent_fidelity,
+            (component, sources, joints),
+            &names,
+            scope,
+        )?;
+        // No occurrence places a derive source, so its definitions list no
+        // occurrence of the member.
+        let unplaced = member
+            .occurrences
+            .iter()
+            .map(|occurrence| &occurrence.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        for definition in &mut parent_ir.model.product_definitions {
+            definition
+                .occurrences
+                .retain(|occurrence| !unplaced.contains(occurrence));
+        }
+        Ok(Some(member))
+    }
+
+    /// The decode of the archive member that `names` names. `None` where the
+    /// member is missing or given up, which one loss of `parent_report`
+    /// states.
+    fn open_member(
+        &mut self,
+        parent_ir: &mut cadmpeg_ir::CadIr,
+        parent_report: &mut cadmpeg_ir::codec::DecodeBody,
+        parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
+        names: &MemberNames<'_>,
+    ) -> Result<Option<super::session::MemberDecoded>, CodecError> {
+        use cadmpeg_ir::unknown::part::Cause;
+        if self.failed.contains(names.path) {
+            return Ok(None);
+        }
+        let part = match self.archive.members.get(names.path) {
+            None => {
+                let error = Cause::Undecoded.error("F3Z member is not an F3D document");
+                let entry =
+                    self.scan
+                        .give_up_entry(self.ctx, names.path, Cause::Undecoded, error)?;
+                if entry.is_none() {
+                    super::push_loss(
                         &mut parent_report.losses,
-                    )?;
-                    (component, component_joints)
-                }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    let part = self.scan.give_up_entry(
-                        self.ctx,
-                        path,
-                        cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error),
-                        error,
-                    )?;
-                    parent_report.losses.extend(crate::decode::commit_parts(
-                        self.ctx,
-                        part,
-                        parent_ir,
-                        parent_fidelity,
-                    )?);
-                    self.failed.insert(path.to_owned());
+                        F3dLossCode::XrefMemberMissing,
+                        format_args!(
+                            "xref {}: member {} is not present in the archive; the occurrence was not resolved",
+                            names.message, names.path_name
+                        ),
+                    );
                     return Ok(None);
                 }
-            };
+                entry
+            }
+            Some(ClassifiedMember::Unreadable(_)) => return Ok(None),
+            Some(ClassifiedMember::Scanned { .. }) => {
+                match self
+                    .session
+                    .take_member(self.ctx, names.path, self.decoded, self.design)
+                {
+                    Ok(member) => return Ok(Some(member)),
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) => self.scan.give_up_entry(
+                        self.ctx,
+                        names.path,
+                        Cause::Unreadable.of(&error),
+                        error,
+                    )?,
+                }
+            }
+        };
+        parent_report.losses.extend(crate::decode::commit_parts(
+            self.ctx,
+            part,
+            parent_ir,
+            parent_fidelity,
+        )?);
+        self.failed.insert(names.path.to_owned());
+        Ok(None)
+    }
+
+    /// Moves the decode of the archive member that `names` names into the
+    /// document of the archive, with its records in the scope `occurrence`.
+    fn absorb_member(
+        &mut self,
+        parent_ir: &mut cadmpeg_ir::CadIr,
+        parent_report: &mut cadmpeg_ir::codec::DecodeBody,
+        parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
+        (component, sources, joints): (
+            cadmpeg_ir::codec::Decoded,
+            crate::scene::Sources,
+            Vec<ScopeJoint>,
+        ),
+        names: &MemberNames<'_>,
+        occurrence: &str,
+    ) -> Result<MemberDefinition, CodecError> {
+        for (key, pair) in sources {
+            let key = rescope(&key, occurrence)
+                .ok_or_else(|| CodecError::malformed("invalid F3Z scene source identity"))?;
+            self.scene_sources.insert(key, pair);
+        }
         let mut child_table = xref_table_from_ir(self.ctx, self.session.token, &component.ir)?;
         let cadmpeg_ir::codec::Decoded {
             ir: mut component_ir,
             body: mut component_report,
             source_fidelity: component_fidelity,
         } = component;
-        let definition = define_member(self.ctx, &mut component_ir, path, path)?;
+        let asset = match self.archive.members.get(names.path) {
+            Some(ClassifiedMember::Scanned { asset, .. }) => asset.clone(),
+            Some(ClassifiedMember::Unreadable(_)) | None => None,
+        };
+        let definition = define_member(self.ctx, &mut component_ir, names.label, names.path)?;
         self.linear_tolerances.insert(
             format!("{occurrence}@"),
             component_ir.tolerances.linear.get(),
         );
-        let targets = native_record_targets(self.session.token, &component_ir.native, &occurrence);
+        let targets = native_record_targets(self.session.token, &component_ir.native, occurrence);
         let mut member_parts = std::collections::BTreeSet::new();
         for stub in component_ir.native_unknowns_iter("f3d") {
             let stub = stub?;
@@ -867,7 +735,7 @@ impl MergeSession<'_, '_> {
         let mut scope = OccurrenceScope {
             native_text: &native_text,
             ctx: self.ctx,
-            occurrence: &occurrence,
+            occurrence,
         };
         let occurrence_start = parent_ir.model.occurrences.len();
         let inserted_prefix = format!("{occurrence}@");
@@ -877,77 +745,61 @@ impl MergeSession<'_, '_> {
             component_ir.geometry,
             &native_text,
             Some(("f3d:", inserted_prefix.as_str())),
-            &|id| rescope(id, &occurrence),
+            &|id| rescope(id, occurrence),
         )?;
         parent_ir
             .model
             .extend_rewritten(component_ir.model, &mut scope)?;
         let member = MemberDefinition {
-            asset: None,
+            asset,
             definition: scope.rewrite(definition)?,
-            scope: occurrence.clone(),
+            scope: occurrence.to_owned(),
             occurrences: parent_ir
                 .model
                 .occurrences
                 .drain(occurrence_start..)
                 .collect(),
-            joints: component_joints
+            joints: joints
                 .into_iter()
                 .map(|joint| scope.rewrite(joint))
                 .collect::<Result<_, _>>()?,
             table: {
                 for reference in &mut child_table.references {
-                    reference.id = rescope(&reference.id, &occurrence)
+                    reference.id = rescope(&reference.id, occurrence)
                         .ok_or_else(|| CodecError::malformed("invalid F3Z reference identity"))?;
                 }
                 child_table
             },
         };
-        // No occurrence places a derive source, so its definitions list no
-        // occurrence of the member.
-        let unplaced = member
-            .occurrences
-            .iter()
-            .map(|occurrence| occurrence.id.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        for definition in &mut parent_ir.model.product_definitions {
-            definition
-                .occurrences
-                .retain(|occurrence| !unplaced.contains(occurrence));
-        }
-        extend_native(
-            self.ctx,
-            self.session.token,
-            &mut parent_ir.native,
-            component_ir.native,
-            &occurrence,
+        let (fidelity, extended) = crate::scoped::join(
+            true,
+            || rescope_fidelity(component_fidelity, occurrence),
+            || {
+                extend_native(
+                    self.ctx,
+                    self.session.token,
+                    &mut parent_ir.native,
+                    component_ir.native,
+                    occurrence,
+                )
+            },
+        );
+        extended?;
+        parent_fidelity.append_component(
+            fidelity?,
+            component_ir.source.is_some().then_some(&member.definition),
         )?;
-        let file_digest = component_fidelity.decode_digest.clone();
-        let decode_digest = parent_fidelity.decode_digest.clone();
-        parent_fidelity.append(rescope_fidelity(
-            component_fidelity,
-            &occurrence,
-            decode_digest,
-        )?)?;
-        if component_ir.source.is_some() {
-            parent_fidelity
-                .file_digests
-                .insert(member.definition.clone(), file_digest);
-        }
         if component_report.transfer.geometry_transferred() {
             parent_report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 parent_report.transfer.depth(),
                 true,
             );
         }
-        let given_up = targets
+        // A part that a record of the member contains keeps that link.
+        for (_, stub) in targets
             .iter()
-            .filter(|(id, _)| id.contains(":source:part#"))
-            .collect::<Vec<_>>();
-        for (_, stub) in &given_up {
-            if !member_parts.contains(stub) {
-                return Ok(None);
-            }
+            .filter(|(id, stub)| id.contains(":source:part#") && member_parts.contains(stub))
+        {
             cadmpeg_ir::unknown::part::link_committed(
                 parent_ir,
                 "f3d",
@@ -956,12 +808,20 @@ impl MergeSession<'_, '_> {
             )?;
         }
         for loss in &mut component_report.losses {
-            loss.message = format!("xref {name}: {}", rescope_text(&loss.message, &occurrence));
-            cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(rescope_text(id, &occurrence)))?;
+            cadmpeg_ir::unknown::part::rescope_stream(loss, &|stream| {
+                Some(rescope_stream(stream, occurrence))
+            })?;
+            loss.message = format!(
+                "xref {}: {}",
+                names.message,
+                rescope_text(&loss.message, occurrence)
+            );
+            cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(rescope_text(id, occurrence)))?;
         }
+        self.hold_external(names.path, &mut component_report.losses);
         parent_report.losses.append(&mut component_report.losses);
-        self.members.insert(path.to_owned(), member.clone());
-        Ok(Some(member))
+        self.members.insert(names.path.to_owned(), member.clone());
+        Ok(member)
     }
 }
 
@@ -2280,93 +2140,21 @@ fn define_member(
     Ok(id)
 }
 
+/// Moves the source metadata of the member merged at `occurrence` into the
+/// scope of that placement.
 fn rescope_fidelity(
-    source: SourceFidelity,
+    mut fidelity: SourceFidelity,
     occurrence: &str,
-    decode_digest: Sha256Digest,
 ) -> Result<SourceFidelity, CodecError> {
-    let (mut annotations, records) = source.into_parts();
-    annotations
-        .map_ids(|id| match rescope(id, occurrence) {
-            Some(id) => Ok(id),
-            None => Ok(id.to_string()),
-        })?
-        .map_err(CodecError::from)?;
-    let owner = cadmpeg_ir::StreamName::try_from(format!("f3d:{occurrence}@"))
-        .map_err(CodecError::malformed)?;
-    let provenance = std::mem::take(&mut annotations.provenance);
-    let mut builder = AnnotationBuilder::resume(annotations);
-    let workers = cadmpeg_core::parallelism();
-    if workers > 1 && provenance.len() >= 128 {
-        let entries: Vec<_> = provenance.into_iter().collect();
-        let chunk_size = (entries.len() / workers).clamp(64, 512);
-        let chunks: Vec<_> = entries.chunks(chunk_size).collect();
-        let batches = crate::scoped::ordered(chunks.len(), |ci| {
-            let mut cache = crate::history_records::fast_map::FastMap::<
-                &str,
-                Result<StreamHandle, String>,
-            >::default();
-            let mut out = Vec::with_capacity(chunks[ci].len());
-            for (id, prov) in chunks[ci] {
-                let handle = cache
-                    .entry(prov.stream())
-                    .or_insert_with(|| {
-                        let stream = cadmpeg_ir::StreamName::try_from(format!(
-                            "{}{}",
-                            owner.as_str(),
-                            prov.stream()
-                        ))
-                        .map_err(|err| err.to_string())?;
-                        Ok(StreamHandle::new(stream))
-                    })
-                    .clone()?;
-                out.push((id, handle, prov.offset, prov.tag.as_deref()));
-            }
-            Ok::<_, String>(out)
-        });
-        for batch in batches {
-            for (id, stream, offset, tag) in batch.map_err(CodecError::malformed)? {
-                builder.note(id.clone(), &stream, offset, tag);
-            }
-        }
-    } else {
-        let mut cache =
-            crate::history_records::fast_map::FastMap::<String, StreamHandle>::default();
-        for (id, provenance) in provenance {
-            let stream = if let Some(cached) = cache.get(provenance.stream()) {
-                cached.clone()
-            } else {
-                let name = cadmpeg_ir::StreamName::try_from(format!(
-                    "{}{}",
-                    owner.as_str(),
-                    provenance.stream()
-                ))
-                .map_err(CodecError::malformed)?;
-                let handle = StreamHandle::new(name);
-                cache.insert(provenance.stream().to_owned(), handle.clone());
-                handle
-            };
-            builder.note(&id, &stream, provenance.offset, provenance.tag.as_deref());
-        }
-    }
-    let mut rescoped = SourceFidelity::with_annotations(builder.build(), decode_digest);
-    for (id, record) in records {
-        let id_text = match rescope(id.as_str(), occurrence) {
-            Some(id) => id,
-            None => {
-                format!("{id}")
-            }
-        };
-        let id = UnknownId::mint(id_text).map_err(|error| {
-            CodecError::malformed(format_args!("F3Z retained record {id}: {error}"))
-        })?;
-        let stream =
-            cadmpeg_ir::StreamName::try_from(format!("{}{}", owner.as_str(), record.stream()))
-                .map_err(CodecError::malformed)?;
+    fidelity.rescope(&|id| rescope(id, occurrence), &|stream| {
+        Some(rescope_stream(stream, occurrence))
+    })?;
+    Ok(fidelity)
+}
 
-        rescoped.insert_retained_record(id, record.with_owner(stream))?;
-    }
-    Ok(rescoped)
+/// The name of the stream `stream` of the member merged at `occurrence`.
+fn rescope_stream(stream: &str, occurrence: &str) -> String {
+    format!("f3d:{occurrence}@{stream}")
 }
 
 fn occurrence_key(reference: &XrefReference) -> String {
@@ -2494,12 +2282,6 @@ fn extend_native(
     mut component: Native,
     occurrence: &str,
 ) -> Result<(), CodecError> {
-    struct Chunk {
-        arena_pos: usize,
-        name: &'static str,
-        start: usize,
-        end: usize,
-    }
     let Some(mut source) = component.own_remove(token) else {
         return Ok(());
     };
@@ -2517,71 +2299,48 @@ fn extend_native(
             arenas.push((name, key, records));
         }
     }
-    let workers = cadmpeg_core::parallelism();
-    let total: usize = arenas.iter().map(|(_, _, records)| records.len()).sum();
-    if workers > 1 && total >= 16 {
-        let chunk_size = (total / workers).clamp(16, 128);
-        let mut chunks = Vec::new();
-        for (arena_pos, &(name, _, ref records)) in arenas.iter().enumerate() {
-            let mut start = 0;
-            while start < records.len() {
-                let end = (start + chunk_size).min(records.len());
-                chunks.push(Chunk {
-                    arena_pos,
-                    name,
-                    start,
-                    end,
-                });
-                start = end;
-            }
-        }
-        let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
-            arenas[chunk.arena_pos].2[chunk.start..chunk.end]
-                .iter()
-                .map(|record| {
-                    rescope_record(local, record, chunk.name, &|text| rescope(text, occurrence))
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .ok()
-        });
-        let mut out_arenas: Vec<Vec<NativeRecord>> = arenas
+    let mut rescoped = arenas
+        .iter()
+        .map(|(_, _, records)| Vec::with_capacity(records.len()))
+        .collect::<Vec<Vec<NativeRecord>>>();
+    let sources = arenas
+        .iter()
+        .map(|(name, _, records)| (*name, records.as_slice()))
+        .collect::<Vec<_>>();
+    for (at, records) in map_arena_chunks(ctx, &sources, |ctx, name, records| {
+        records
             .iter()
-            .map(|(_, _, records)| Vec::with_capacity(records.len()))
-            .collect();
-        let mut committed = 0usize;
-        for (chunk, fork) in chunks.iter().zip(forks) {
-            if !ctx.commit_fork(&fork) {
-                break;
-            }
-            out_arenas[chunk.arena_pos].extend(fork.value);
-            committed += 1;
-        }
-        for chunk in &chunks[committed..] {
-            for record in &arenas[chunk.arena_pos].2[chunk.start..chunk.end] {
-                out_arenas[chunk.arena_pos].push(rescope_record(
-                    ctx,
-                    record,
-                    chunk.name,
-                    &|text| rescope(text, occurrence),
-                )?);
-            }
-        }
-        for ((_, key, _), rescoped) in arenas.into_iter().zip(out_arenas) {
-            let arena = target.arenas_mut().entry(key).or_default();
-            arena.extend(rescoped);
-        }
-        return Ok(());
+            .map(|record| rescope_record(ctx, record, name, &|text| rescope(text, occurrence)))
+            .collect::<Result<Vec<_>, _>>()
+    })? {
+        rescoped[at].extend(records);
     }
-
-    for (name, key, records) in arenas {
-        let arena = target.arenas_mut().entry(key).or_default();
-        for record in records {
-            arena.push(rescope_record(ctx, &record, name, &|text| {
-                rescope(text, occurrence)
-            })?);
-        }
+    for ((_, key, _), records) in arenas.into_iter().zip(rescoped) {
+        target.arenas_mut().entry(key).or_default().extend(records);
     }
     Ok(())
+}
+
+/// Runs `run` of the name and each chunk of the records of `arenas` on forks
+/// of `ctx` ([`DecodeContext::try_map_ordered_with`]). Returns each result
+/// with the position of its arena, in the order of the records.
+pub(super) fn map_arena_chunks<T: Send>(
+    ctx: &DecodeContext<'_>,
+    arenas: &[(&str, &[NativeRecord])],
+    run: impl Fn(&DecodeContext<'_>, &str, &[NativeRecord]) -> Result<T, CodecError> + Sync,
+) -> Result<Vec<(usize, T)>, CodecError> {
+    let workers = cadmpeg_core::parallelism();
+    let total: usize = arenas.iter().map(|(_, records)| records.len()).sum();
+    let size = (total / workers).clamp(16, 128);
+    let chunks = arenas
+        .iter()
+        .enumerate()
+        .flat_map(|(at, (_, records))| records.chunks(size).map(move |chunk| (at, chunk)))
+        .collect::<Vec<_>>();
+    let schedule = Schedule::at_once(workers).when(total >= 16);
+    ctx.try_map_ordered_with(schedule, &chunks, |ctx, &(at, chunk)| {
+        Ok((at, run(ctx, arenas[at].0, chunk)?))
+    })
 }
 
 /// Rescopes one native record's identity and every identity it references.

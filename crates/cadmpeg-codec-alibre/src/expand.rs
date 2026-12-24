@@ -12,7 +12,7 @@ use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
+use cadmpeg_core::decode::{CompanionError, CompanionLoad, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -29,13 +29,11 @@ use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKin
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{ConfigurationRef, Member};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
-    StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
@@ -43,6 +41,7 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
@@ -80,6 +79,9 @@ const MAX_LOSS_EXAMPLES: usize = 16;
 /// Largest rounding of the stored axes of a placement
 /// ([`Transform::similarity`]) and of the values that a mate states.
 const AXIS_TOLERANCE: f64 = 1e-6;
+/// Largest sine between the directions of a mate that are parallel: their
+/// cosine is within [`AXIS_TOLERANCE`] of one.
+const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
 
 /// The state that one expansion shares across its nesting levels.
 #[derive(Debug)]
@@ -283,6 +285,9 @@ fn decode_assembly_with_facts<'a>(
         ),
     );
     losses.extend(reference_losses(&model, constituents.as_deref()));
+    if let Some(message) = part.unread.message() {
+        losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
+    }
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,
@@ -454,33 +459,20 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
                 id.clone(),
                 OccurrenceDesign {
                     configuration: build.configured.get(id).cloned(),
-                    arrangements: Vec::new(),
                     grounded: build.grounded.contains(id).then_some(true),
                     flexible: build.flexible.contains(id).then_some(true),
-                    parameters: BTreeMap::new(),
+                    ..OccurrenceDesign::default()
                 },
             )
         })
         .collect();
-    let spanned = build.ir.spanned_definitions(&root.id);
-    let unproduced = build
-        .ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| definition.bodies.iter().cloned())
-        .collect::<BTreeSet<BodyId>>();
-    let scope = DesignScope {
-        definition: root.id.clone(),
+    let mut scope = DesignScope {
         roots: build.joints.iter().cloned().collect(),
         active_configuration: active,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
-        unproduced,
-        unstated: None,
+        ..DesignScope::new(root.id.clone())
     };
+    scope.unproduced = build.ir.unproduced_bodies(&scope);
     build.ir.design.scopes.push(scope);
 }
 
@@ -777,25 +769,6 @@ fn state_tolerances(build: &mut Build) {
     }
 }
 
-/// Whether a reason says that the file does not exist.
-fn is_missing(reason: &str) -> bool {
-    let reason = reason.to_ascii_lowercase();
-    reason.contains("not found") || reason.contains("no such file")
-}
-
-/// The reason to report for a component that no extension opened: the first
-/// reason that says more than that the file is missing, else the first.
-fn informative(reasons: &[String]) -> String {
-    let tried = EXTENSIONS.join(", ");
-    match reasons.iter().find(|reason| !is_missing(reason)) {
-        Some(reason) => reason.clone(),
-        None => format!(
-            "{} (tried the extensions {tried})",
-            reasons.first().map_or("not found", String::as_str)
-        ),
-    }
-}
-
 /// The key of a component in the build: its file stem and document GUID.
 fn definition_key(file: &str, inclusion: &Inclusion) -> (String, String) {
     (
@@ -949,13 +922,13 @@ fn load<'a>(
         Ok(name) => name,
         Err(why) => {
             losses.push(AlibreLossCode::AssemblyMemberUnavailable.note(format!(
-                "component {:?} is not looked up: its stored path {:?} {why}",
-                file, inclusion.path
+                "component {file:?} is not looked up: its stored path {why}"
             )));
             return Ok(Loaded::Absent);
         }
     };
-    let mut reasons = Vec::new();
+    // The first reason other than a file that is not found.
+    let mut refused = None;
     // The first file of the name that is another document, and the first that
     // is already being decoded.
     let mut other = None;
@@ -968,8 +941,9 @@ fn load<'a>(
                 name: file_name,
                 view,
             },
+            CompanionLoad::Unavailable(CompanionError::NotFound) => continue,
             CompanionLoad::Unavailable(why) => {
-                reasons.push(format!("{file_name}: {why}"));
+                refused.get_or_insert_with(|| format!("{file_name}: {why}"));
                 continue;
             }
         };
@@ -1042,7 +1016,7 @@ fn load<'a>(
         )),
         (None, None) => AlibreLossCode::AssemblyMemberUnavailable.note(format!(
             "component {name} is not available: {}; the inclusion references the document {wanted}",
-            informative(&reasons)
+            refused.unwrap_or_else(|| format!("not found (tried the extensions {})", EXTENSIONS.join(", ")))
         )),
     });
     Ok(Loaded::Absent)
@@ -1274,24 +1248,11 @@ fn own(
     }
 }
 
-/// The path through the occurrences `steps`, outermost first.
-fn occurrence_path(steps: &[OccurrenceId]) -> OccurrencePath {
-    OccurrencePath(
-        steps
-            .iter()
-            .map(|step| PathStep {
-                occurrence: StepRef::Occurrence(step.clone()),
-                configuration: None,
-            })
-            .collect(),
-    )
-}
-
 /// The visible state of the occurrence that `steps` reach below an occurrence
 /// of the subassembly.
 fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
-        path: occurrence_path(steps),
+        path: steps.iter().cloned().collect(),
         transform: None,
         suppressed: None,
         visible: Some(visible),
@@ -1304,11 +1265,7 @@ struct Operand {
     connector: JointConnector,
     /// The origin and the z axis of the connector frame in the frame of the
     /// assembly, when the occurrence has a placement.
-    world: Option<([f64; 3], [f64; 3])>,
-}
-
-fn norm(a: [f64; 3]) -> f64 {
-    dot(a, a).sqrt()
+    world: Option<(Point3, UnitVector3)>,
 }
 
 /// The frame of a datum: its origin, its direction as the z axis, and its
@@ -1316,7 +1273,7 @@ fn norm(a: [f64; 3]) -> f64 {
 /// [`ReferenceRule::ALIBRE_DATUM`].
 fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     let z = datum.direction;
-    if !near(norm(z), 1.0) {
+    if !near(Vector3::from(z).norm(), 1.0) {
         return Err("its direction is not a unit vector".to_owned());
     }
     let x = match datum.reference {
@@ -1337,11 +1294,14 @@ fn datum_frame(datum: &Datum) -> Result<Transform, String> {
 
 /// The origin and the unit z axis of the connector frame `local` of an
 /// occurrence that `placement` places.
-fn world(placement: &Transform, local: &Transform) -> Option<([f64; 3], [f64; 3])> {
+fn world(placement: &Transform, local: &Transform) -> Option<(Point3, UnitVector3)> {
     let placed = placement.compose(*local).ok()?;
     let [_, _, z] = placed.linear_columns();
-    let (origin, z) = (placed.translation().get(), z.unit_nonzero()?);
-    Some(([origin.x, origin.y, origin.z], [z.x, z.y, z.z]))
+    let [x, y, height] = placed.affine_rows().map(|row| row[3]);
+    Some((
+        Point3::new(x, y, height),
+        UnitVector3::normalized_nonzero(z)?,
+    ))
 }
 
 /// The connector that an operand of a mate names: a datum of the component
@@ -1423,28 +1383,19 @@ fn connector(
     frame: &Transform,
     origin_datum: bool,
 ) -> JointConnector {
-    let path = occurrence_path(steps);
     let target = match &datum.name {
         Some(name) if !origin_datum => PickTarget::Entity(name.clone()),
         _ => PickTarget::Native { within: None },
     };
     let pick = Picked {
-        target,
-        context: Some(PickContext::Occurrence(path)),
+        context: Some(PickContext::Occurrence(steps.iter().cloned().collect())),
         native: NonBlankString::new(signature).map(|text| NativeName {
             codec: cadmpeg_ir::codec_id!("alibre"),
             value: NativeNameValue::Text(text),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(target)
     };
-    let selection = Selection {
-        at: Anchor::Current,
-        picks: Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
-        native: None,
-    };
+    let selection = Selection::one(Anchor::Current, pick);
     if !origin_datum {
         return JointConnector::Entity(selection);
     }
@@ -1525,25 +1476,14 @@ fn mate(
     };
     let (kind, alignment) = match constraint.kind {
         MateKind::Concentric => {
-            let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
+            let (Some(line), Some(other)) = (first.world, second.world) else {
                 return Err("an occurrence has no placement to state the axes in".to_owned());
             };
             // The axes of a concentric mate coincide in the placements of
             // the file: parallel, and the second origin on the first axis.
-            let apart = [
-                origin1[0] - origin0[0],
-                origin1[1] - origin0[1],
-                origin1[2] - origin0[2],
-            ];
-            let along = dot(apart, z0);
-            let off = norm([
-                apart[0] - along * z0[0],
-                apart[1] - along * z0[1],
-                apart[2] - along * z0[2],
-            ]);
-            if !near(dot(z0, z1).abs(), 1.0) {
+            let Some((_, off)) = parallel::lines(line, other, PARALLEL_SINE) else {
                 return Err("the axes are not parallel in the placements of the file".to_owned());
-            }
+            };
             if !near(off, 0.0) {
                 return Err(format!(
                     "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
@@ -1552,14 +1492,14 @@ fn mate(
             (JointKind::Concentric, None)
         }
         kind => {
-            let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
+            let (Some(plane), Some(other)) = (first.world, second.world) else {
                 return Err("an occurrence has no placement to state the planes in".to_owned());
             };
-            let alignment = dot(z0, z1);
             if kind == MateKind::Angle {
                 // The angle between the outward normals of the two planes.
                 let stated = constraint.value.unwrap_or_default();
-                let held = alignment.clamp(-1.0, 1.0).acos();
+                let cosine = plane.1.as_raw().dot(*other.1.as_raw());
+                let held = cosine.clamp(-1.0, 1.0).acos();
                 if !near(held, stated) {
                     return Err(format!(
                         "the placements of the file put the plane normals {held} rad apart, and the mate states {stated} rad"
@@ -1575,23 +1515,12 @@ fn mate(
                     None,
                 )
             } else {
-                let sense = if near(alignment, 1.0) {
-                    Alignment::Aligned
-                } else if near(alignment, -1.0) {
-                    Alignment::Opposed
-                } else {
+                let Some((sense, separation)) = parallel::planes(plane, other, PARALLEL_SINE)
+                else {
                     return Err(
                         "the planes are not parallel in the placements of the file".to_owned()
                     );
                 };
-                let separation = dot(
-                    [
-                        origin1[0] - origin0[0],
-                        origin1[1] - origin0[1],
-                        origin1[2] - origin0[2],
-                    ],
-                    z0,
-                );
                 let offset = match constraint.value {
                     Some(distance) if !near(separation.abs(), distance) => {
                         return Err(format!(
@@ -1614,7 +1543,10 @@ fn mate(
                     JointKind::Coincident {
                         offset: offset.map(Dimension::Literal),
                     },
-                    Some(sense),
+                    Some(match sense {
+                        Sense::Forward => Alignment::Aligned,
+                        Sense::Reversed => Alignment::Opposed,
+                    }),
                 )
             }
         }
@@ -1884,10 +1816,6 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= AXIS_TOLERANCE
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 /// The placement of a component, in millimetres. The operator maps a point `p`
 /// of the component to `origin + scale * (p.x * x + p.y * y + p.z * z)`, so the
 /// scaled images of the local axes are the columns of the linear part. The
@@ -1909,7 +1837,7 @@ fn transform(placement: &Placement) -> Result<Transform, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bare_stem, decode_assembly, informative, stem, transform, Expansion};
+    use super::{bare_stem, decode_assembly, stem, transform, Expansion};
     use crate::assembly::Placement;
     use crate::container::AlibreContainer;
     use crate::integration_tests::assembly::{Files, ASM_REPEAT};
@@ -1983,22 +1911,6 @@ mod tests {
         }
         assert!(bare_stem(&"x".repeat(256)).is_err());
         assert!(bare_stem(&"x".repeat(255)).is_ok());
-    }
-
-    #[test]
-    fn the_most_informative_reason_is_reported() {
-        let missing = vec!["a.AD_PRT: not found".to_owned(); 4];
-        let text = informative(&missing);
-        assert!(text.starts_with("a.AD_PRT: not found"), "{text}");
-        assert!(text.contains("AD_PRT, AD_ASM, ad_prt, ad_asm"), "{text}");
-        let mixed = vec![
-            "x: No such file or directory (os error 2)".to_owned(),
-            "x: exceeds the remaining input budget of 5 bytes".to_owned(),
-        ];
-        assert_eq!(
-            informative(&mixed),
-            "x: exceeds the remaining input budget of 5 bytes"
-        );
     }
 
     fn placement(axes: [[f64; 3]; 3], scale: f64) -> Placement {

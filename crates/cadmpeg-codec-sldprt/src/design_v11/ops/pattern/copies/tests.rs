@@ -254,6 +254,17 @@ fn copies_that_contradict_the_axis_place_a_parallel_axis_through_their_centre() 
 }
 
 #[test]
+fn copies_far_from_the_stated_axis_place_it() {
+    let placed = holes(52)
+        .place([4002.0, 5.5, 7.0])
+        .expect("the four holes place the axis");
+    assert!(
+        placed.distance(Point3::new(2.0, 3.0, 7.0)) <= 1e-9,
+        "{placed:?}"
+    );
+}
+
+#[test]
 fn fewer_than_three_distinct_centres_place_no_axis() {
     let mut solid = Solid::default();
     solid.face(hole(12.0, 3.0), SEED.to_vec());

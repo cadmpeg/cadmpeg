@@ -16,7 +16,7 @@ use super::equations_scalar::{
 };
 use super::skamp::SectionPointSource;
 use crate::decode::quadratic::Coefficient;
-use crate::decode::sketch_transfer::constraints::section_solver_equation_is_disabled;
+use crate::decode::sketch_transfer::constraints::disabled_equation_ids;
 
 const EPS_DIMENSION_BINDING: f64 = 1.0e-9;
 const EPS_DISTANCE_AGREEMENT: f64 = 1.0e-9;
@@ -82,6 +82,7 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
+    let disabled = disabled_equation_ids(definition);
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let row = |ordinal: Option<u32>| {
         usize::try_from(ordinal?)
@@ -132,7 +133,7 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
             if radius_value.is_some() && stored_distance.is_none() {
                 return None;
             }
-            let active = !section_solver_equation_is_disabled(definition, equation.equation_id);
+            let active = !disabled.contains(&equation.equation_id);
             let first_point = coordinates
                 .get(&first_u.key)
                 .and_then(|point| Some([point[0]?, point[1]?]));
@@ -242,6 +243,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
+    let disabled = disabled_equation_ids(definition);
     let Some(dimensions) = definition
         .dimensions
         .as_ref()
@@ -295,7 +297,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -307,6 +309,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
+    let disabled = disabled_equation_ids(definition);
     let Some(dimensions) = definition
         .dimensions
         .as_ref()
@@ -367,7 +370,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
                 value: PositiveLength::new(value)?,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -401,6 +404,7 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
+    let disabled = disabled_equation_ids(definition);
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations.rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 35 && equation.arguments.len() == 9)
@@ -468,7 +472,7 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
                 second: second_u.key,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         }).collect::<Vec<_>>()
 }
@@ -499,6 +503,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
+    let disabled = disabled_equation_ids(definition);
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations.rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 33 && equation.arguments.len() == 9)
@@ -558,7 +563,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
                 second: [third_u.key, fourth_u.key],
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !section_solver_equation_is_disabled(definition, equation.equation_id),
+                active: !disabled.contains(&equation.equation_id),
             })
         }).collect::<Vec<_>>()
 }

@@ -213,9 +213,6 @@ impl Body {
     }
 }
 
-/// The digits of a GUID's text form.
-const GUID_DIGITS: &[u8; 16] = b"0123456789ABCDEF";
-
 /// A GUID in the `8-4-4-4-12` text form from the SHA-256 of `part` and the
 /// body identifier `id`.
 fn guid(part: &str, id: u32) -> String {
@@ -224,19 +221,9 @@ fn guid(part: &str, id: u32) -> String {
     hasher.update(part.as_bytes());
     hasher.update(id.to_le_bytes());
     let digest = hasher.finalize();
-    let mut hex = String::new();
-    for &byte in digest.iter().take(16) {
-        hex.push(char::from(GUID_DIGITS[usize::from(byte >> 4)]));
-        hex.push(char::from(GUID_DIGITS[usize::from(byte & 0x0f)]));
-    }
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    cadmpeg_core::text::guid_text(bytes).to_ascii_uppercase()
 }
 
 /// The count and total length of the detailing settings' byte runs, which

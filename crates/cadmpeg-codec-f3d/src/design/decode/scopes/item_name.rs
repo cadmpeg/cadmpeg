@@ -5,11 +5,11 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::as_built_joint_code::{after_properties, members, word};
-use super::assembly_operand_paths::StreamTypes;
 use super::shared_frames::marked_record_reference;
 use crate::bytes::{local_reference_target, lp_utf16_bounded, TYPED_LOCAL_REFERENCE_LEN};
 use crate::design::assembly::separate_joint;
 use crate::design::decode::joint_motion::entries::skip_reference;
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     geometric_relationship_scope_prologue as constraint_scope,
     motion_link_rotation_scope as motion_link,

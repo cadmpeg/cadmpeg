@@ -99,6 +99,23 @@ struct FrameFacts {
     /// `Window_Size`, or `Frame_Content_Size` for a single-segment frame.
     window: u64,
     content_size: Option<u64>,
+    /// Whether four checksum bytes follow the last block.
+    checksum: bool,
+}
+
+/// Why the blocks of a frame give it no end.
+enum FrameFault {
+    Truncated,
+    ReservedBlock,
+}
+
+impl From<FrameFault> for CodecError {
+    fn from(fault: FrameFault) -> Self {
+        Self::malformed(match fault {
+            FrameFault::Truncated => "truncated Zstandard frame",
+            FrameFault::ReservedBlock => "reserved Zstandard block type",
+        })
+    }
 }
 
 impl<'input> DecodeContext<'input> {
@@ -389,8 +406,48 @@ fn frame_header(mut frame: View<'_>) -> Result<(View<'_>, Option<FrameFacts>), C
                 window
             },
             content_size,
+            checksum: flags & 4 != 0,
         }),
     ))
+}
+
+/// Steps over the rest of the frame whose header ends at the cursor of `body`:
+/// the stated bytes of a skippable frame, or each block and the checksum of a
+/// data frame. `before_block` runs before each block header.
+fn skip_body<'input, E: From<FrameFault>>(
+    mut body: View<'input>,
+    facts: Option<&FrameFacts>,
+    mut before_block: impl FnMut() -> Result<(), E>,
+) -> Result<View<'input>, E> {
+    let skip = |body: &mut View<'input>, length: u32| {
+        usize::try_from(length)
+            .ok()
+            .and_then(|length| body.skip(length))
+            .ok_or(FrameFault::Truncated)
+    };
+    let Some(facts) = facts else {
+        let length = body.u32_le().ok_or(FrameFault::Truncated)?;
+        skip(&mut body, length)?;
+        return Ok(body);
+    };
+    loop {
+        before_block()?;
+        let header = View::u24_le_at(body.unread(), 0).ok_or(FrameFault::Truncated)?;
+        skip(&mut body, 3)?;
+        let stored = match (header >> 1) & 3 {
+            1 => 1,
+            3 => return Err(FrameFault::ReservedBlock.into()),
+            _ => header >> 3,
+        };
+        skip(&mut body, stored)?;
+        if header & 1 != 0 {
+            break;
+        }
+    }
+    if facts.checksum {
+        skip(&mut body, 4)?;
+    }
+    Ok(body)
 }
 
 /// Measures one frame without decoding it: header, every block header, optional checksum.
@@ -399,44 +456,23 @@ fn frame_header(mut frame: View<'_>) -> Result<(View<'_>, Option<FrameFacts>), C
 /// equivalent of. It is what lets every frame's window be admitted before any decoder
 /// exists, and what refuses bytes that follow the last frame.
 fn inspect_frame(frame: View<'_>) -> Result<Inspected, CodecError> {
-    let truncated = || CodecError::Malformed("truncated Zstandard frame".into());
-    let start = frame.read_len();
-    let checksum = frame.unread().get(4).is_some_and(|flags| flags & 4 != 0);
-    let (mut body, facts) = frame_header(frame)?;
-    let Some(facts) = facts else {
-        let length = usize::try_from(body.req_u32_le()?).map_err(|_| truncated())?;
-        body.skip(length).ok_or_else(truncated)?;
-        return Ok(Inspected {
-            size: body.read_len() - start,
-            data: None,
-        });
-    };
-    loop {
-        let header = body.take(3).ok_or_else(truncated)?;
-        let header = u32::from(header[0]) | u32::from(header[1]) << 8 | u32::from(header[2]) << 16;
-        let declared = header >> 3;
-        let kind = (header >> 1) & 3;
-        let stored = match kind {
-            1 => 1,
-            3 => {
-                return Err(CodecError::Malformed(
-                    "reserved Zstandard block type".into(),
-                ))
-            }
-            _ => usize::try_from(declared).map_err(|_| truncated())?,
-        };
-        body.skip(stored).ok_or_else(truncated)?;
-        if header & 1 != 0 {
-            break;
-        }
-    }
-    if checksum {
-        body.skip(4).ok_or_else(truncated)?;
-    }
+    let (body, data) = frame_header(frame)?;
+    let end = skip_body::<CodecError>(body, data.as_ref(), || Ok(()))?;
     Ok(Inspected {
-        size: body.read_len() - start,
-        data: Some(facts),
+        size: end.read_len() - frame.read_len(),
+        data,
     })
+}
+
+/// The stored length of the data frame at the cursor of `source`, from its
+/// header to its checksum, or `None` for a skippable frame.
+///
+/// # Errors
+///
+/// Returns an error when `source` does not hold one whole frame.
+pub fn data_frame_len(source: View<'_>) -> Result<Option<usize>, CodecError> {
+    let frame = inspect_frame(source)?;
+    Ok(frame.data.map(|_| frame.size))
 }
 
 #[cfg(test)]

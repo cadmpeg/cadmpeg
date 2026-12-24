@@ -6,7 +6,7 @@ use cadmpeg_core::ContainerEntry;
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
+    CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -165,24 +165,15 @@ impl<'a> InventorContainer<'a> {
     }
 }
 
-/// One loss per noncanonical encoding the compound reader admitted. The
-/// give-up of a stream in `given_up` charges its broken chain.
+/// One loss for each deviation of the compound file, except the broken chain of
+/// a stream in `given_up`.
 pub(crate) fn deviation_losses(
     snapshot: &CompoundSnapshot<'_>,
     given_up: &[CompoundStreamId],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     snapshot
-        .deviations()
-        .filter(|deviation| {
-            !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if given_up.contains(id))
-        })
-        .map(|deviation| {
-            let message = match deviation.stream().and_then(|id| snapshot.stream_by_id(id)) {
-                Some(stream) => format!("{}: {}", stream.path(), deviation.description()),
-                None => deviation.description().to_owned(),
-            };
-            crate::loss::InventorLossCode::ContainerNoncanonical.note(message)
-        })
+        .deviation_notes(|id| given_up.contains(&id))
+        .map(|note| crate::loss::InventorLossCode::ContainerNoncanonical.note(note))
         .collect()
 }
 

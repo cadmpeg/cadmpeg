@@ -47,7 +47,8 @@ fn chamfer_stream() -> Vec<u8> {
     bytes
 }
 
-fn carrier_point(bytes: &[u8]) -> Option<Point3> {
+/// The point of the surface of record `index` at the stored parameters `uv`.
+fn carrier_point(bytes: &[u8], index: usize, uv: [f64; 2]) -> Option<Point3> {
     let records = consolidated_records(bytes);
     let source = Source {
         bytes,
@@ -67,15 +68,20 @@ fn carrier_point(bytes: &[u8]) -> Option<Point3> {
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
-    source
-        .carrier(&ir, 5, &carriers, &mut refusal)?
-        .evaluate([0.5, 0.75])
+    let carrier = source.carrier(&ir, index, &carriers, &mut refusal)?;
+    carrier.evaluate(carrier.point(uv))
 }
+
+const CHAMFER: usize = 5;
+const CHAMFER_SITE: [f64; 2] = [0.5, 0.75];
 
 #[test]
 fn chamfer_retains_its_plane_result_with_offset_supports() {
     let bytes = chamfer_stream();
-    assert_eq!(carrier_point(&bytes), Some(Point3::new(1.5, 2.75, 3.0)));
+    assert_eq!(
+        carrier_point(&bytes, CHAMFER, CHAMFER_SITE),
+        Some(Point3::new(1.5, 2.75, 3.0))
+    );
 }
 
 #[test]
@@ -85,13 +91,53 @@ fn chamfer_requires_matching_result_kind_and_resolved_support_types() {
     let start = records[5].payload().expect("chamfer payload").start;
     let mut wrong_result = bytes.clone();
     wrong_result[start + 6] = 0x05;
-    assert_eq!(carrier_point(&wrong_result), None);
+    assert_eq!(carrier_point(&wrong_result, CHAMFER, CHAMFER_SITE), None);
     let mut wrong_support = bytes.clone();
     wrong_support[records[1].range().expect("support frame").start + 2] = 0x18;
-    assert_eq!(carrier_point(&wrong_support), None);
+    assert_eq!(carrier_point(&wrong_support, CHAMFER, CHAMFER_SITE), None);
     let mut unresolved = bytes;
     unresolved[start + 2] = 0xfd;
-    assert_eq!(carrier_point(&unresolved), None);
+    assert_eq!(carrier_point(&unresolved, CHAMFER, CHAMFER_SITE), None);
+}
+
+/// The stored U of a cylinder is an arc length. A line at a constant height is
+/// an arc about the axis, and the sweep of it is a part of the cylinder. The
+/// sweep has the parameter of the line, also over a part of the line.
+#[test]
+fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
+    let numbers = |values: &[f64]| {
+        values
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let mut bytes = Vec::new();
+    // Record 0 sweeps the curve of record 1 along Z.
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    extrusion.extend([0x05, 0x05]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    // Record 1 is the curve of record 2 over `0..2`.
+    let mut wrapper = vec![0x81, 0x03, 0x0f];
+    wrapper.extend(numbers(&[0.0, 2.0]));
+    frame(&mut bytes, 0x24, &wrapper);
+    // Record 2 is the line `V = 1` over `0..3` on the surface of record 3.
+    let mut line = vec![0x03, 0x02, 0x00];
+    line.extend(numbers(&[1.0, 0.0, 3.0]));
+    frame(&mut bytes, 0x18, &line);
+    // Record 3 is a cylinder of radius 2 about Z.
+    let mut cylinder = numbers(&[0.0, 0.0, 0.0]);
+    cylinder.push(0);
+    cylinder.extend(numbers(&[
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 12.0, -3.0, 3.0,
+    ]));
+    cylinder.push(7);
+    frame(&mut bytes, 0x28, &cylinder);
+
+    let end = carrier_point(&bytes, 0, [2.0, 0.5]).expect("a point of the sweep");
+
+    let expected = Point3::new(2.0 * 1.0_f64.cos(), 2.0 * 1.0_f64.sin(), 1.5);
+    assert!(end.distance(expected) < 1e-3, "{end:?}, not {expected:?}");
 }
 
 #[test]

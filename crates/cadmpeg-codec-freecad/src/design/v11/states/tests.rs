@@ -9,6 +9,15 @@ use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::curve_offsets::OffsetSide;
+use cadmpeg_ir::geometry::curve_payloads::OffsetCurveConstruction;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+use cadmpeg_ir::geometry::{ProceduralCurve, ProceduralSurface};
+use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{Owners, Resolved, Restate, Rows, Snapshot};
@@ -194,6 +203,72 @@ fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
         .collect::<Vec<_>>();
     assert!(!surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1"));
     assert!(surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
+}
+
+/// The line `key:1`, its offset `key:2`, and the extrusion `key:1` of the
+/// line. Neither the offset nor the extrusion has a solved cache.
+fn cacheless(key: &str) -> Topology {
+    let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
+    let unknown = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "unknown"}});
+    let mut state = topology(&cadmpeg_core::json!({
+        "curves": [{"id": id("curve", "1"), "geometry": {"kind": "solved", "value": {"kind": "line",
+                       "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
+                       "direction": {"x": 1.0, "y": 0.0, "z": 0.0}}}},
+                   {"id": id("curve", "2"), "geometry": unknown}],
+        "surfaces": [{"id": id("surface", "1"), "geometry": unknown}],
+    }));
+    let line = CurveId::mint(id("curve", "1")).unwrap();
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let offset = OffsetCurveConstruction::try_new(
+        line.clone(),
+        2.0,
+        OffsetSide::PlaneNormal { normal: up },
+        None,
+    )
+    .unwrap();
+    state
+        .add_procedural_curve(
+            &CurveId::mint(id("curve", "2")).unwrap(),
+            ProceduralCurve::new(
+                ProceduralCurveId::mint(id("curve", "2:construction")).unwrap(),
+                ProceduralCurveDefinition::Offset(offset),
+            ),
+        )
+        .unwrap();
+    let extrusion = ExtrusionSurfaceConstruction::legacy(
+        line,
+        None,
+        FiniteVector3::new(up).unwrap(),
+        None,
+        None,
+    );
+    state
+        .add_procedural_surface(
+            &SurfaceId::mint(id("surface", "1")).unwrap(),
+            ProceduralSurface::new(
+                ProceduralSurfaceId::mint(id("surface", "1:construction")).unwrap(),
+                ProceduralSurfaceDefinition::Extrusion(extrusion),
+                None,
+            ),
+        )
+        .unwrap();
+    state
+}
+
+/// A carrier that only its construction states pairs with its earlier self,
+/// although carrier and construction name each other.
+#[test]
+fn a_carrier_without_a_cache_is_shared_with_its_construction() {
+    let first = snapshot(cacheless("Pad:Shape:A.brp"), Resolved::default());
+    assert_eq!(first.resolved.records.curves[1].geometry.solved(), None);
+    assert_eq!(first.resolved.records.surfaces[0].geometry.solved(), None);
+    let second = snapshot(cacheless("Pocket:Shape:B.brp"), first.resolved);
+    let records = &second.records;
+    assert!(records.curves.is_empty(), "{:?}", records.curves);
+    assert!(records.surfaces.is_empty(), "{:?}", records.surfaces);
+    assert!(records.procedural_curves.is_empty());
+    assert!(records.procedural_surfaces.is_empty());
+    assert!(second.removed.is_empty(), "{:?}", second.removed);
 }
 
 #[test]
@@ -579,7 +654,11 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         unproduced: std::collections::BTreeSet::default(),
         unstated: None,
     });
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let base = super::Base::current(
+        &ctx,
         &cadmpeg_ir::design::edit::ExtentIndex::new(&ir.geometry).unwrap(),
         at,
         &ir.geometry
@@ -594,9 +673,6 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     member.vertices = topology(&cadmpeg_core::json!({
         "vertices": [{"id": "fcstd:model:vertex#Member:Shape:Member.brp:1%40location1", "point": shared}]
     })).vertices;
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut drained = [("member", member)].into_iter().collect();
     super::close_carriers(&ctx, &mut ir.geometry, &mut drained).unwrap();
     let member = drained.remove("member").unwrap();

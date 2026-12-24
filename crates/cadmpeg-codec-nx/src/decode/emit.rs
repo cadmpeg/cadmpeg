@@ -6,7 +6,6 @@
 //! census, the retained-byte charges, and the source metadata built from the
 //! container scan.
 
-use super::jpeg::jpeg_dimensions;
 use super::Scan;
 use crate::parasolid::{Stream, StreamKind};
 use cadmpeg_core::decode::DecodeContext;
@@ -90,28 +89,28 @@ pub(super) fn source_meta(
         let Some((_, payload)) = entry.payload_in(&scan.container.data) else {
             continue;
         };
-        let Some((width, height, precision, components)) = jpeg_dimensions(payload) else {
+        let Some(frame) = cadmpeg_core::image::JpegFrame::read(payload) else {
             continue;
         };
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_width"),
-            width,
+            frame.width,
         );
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_height"),
-            height,
+            frame.height,
         );
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_precision"),
-            precision,
+            frame.precision,
         );
         insert_source_attribute(
             &mut attributes,
             format_args!("jpeg_preview_{preview_count}_components"),
-            components,
+            frame.components,
         );
         preview_count += 1;
     }

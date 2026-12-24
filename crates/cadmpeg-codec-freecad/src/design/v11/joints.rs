@@ -10,8 +10,7 @@ use std::f64::consts::TAU;
 use crate::design::stored::StoredParameter;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameAxis, InputReference, InputRole, PostStep, Relation,
-    Subject,
+    Construction, ConstructionInput, FrameAxis, InputReference, PostStep,
 };
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -26,14 +25,11 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::OccurrenceDesign;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
-    StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{sole, Occurrence, Placements, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
@@ -105,16 +101,9 @@ pub(super) fn project(
                     .and_then(|object| products.resolve(definition, object, "").0.pop());
                 match occurrence {
                     Some(occurrence) => {
-                        joints.grounded.insert(
-                            occurrence,
-                            OccurrenceDesign {
-                                configuration: None,
-                                arrangements: Vec::new(),
-                                grounded: Some(true),
-                                flexible: None,
-                                parameters: BTreeMap::new(),
-                            },
-                        );
+                        joints
+                            .grounded
+                            .insert(occurrence, OccurrenceDesign::grounded());
                     }
                     None => losses.push(FreecadLossCode::FeatureJointUnresolved.note(format!(
                         "grounded joint {} fixes an object that the scope holds no \
@@ -681,42 +670,59 @@ impl Read<'_> {
         Some(Dimension::Literal(value))
     }
 
-    /// Bound `name` where flag `enable` is true.
-    fn bound(&mut self, name: &'static str, enable: &'static str) -> Option<f64> {
-        if self.parameters.bool_value(enable) != Some(true) {
-            return None;
+    /// The range between the limits `names`, each a value and the flag that
+    /// enables it. `FreeCAD` exchanges two enabled limits whose minimum is
+    /// above the maximum before it solves.
+    fn range<Q: Copy + PartialOrd>(
+        &mut self,
+        names: [(&'static str, &'static str); 2],
+        value: impl Fn(f64) -> Option<Q>,
+    ) -> Option<Bounds<Q>> {
+        let mut limits = names.map(|(name, enable)| {
+            if self.parameters.bool_value(enable) != Some(true) {
+                return None;
+            }
+            let value = value(self.parameters.scalar_value(name)?.get())?;
+            self.used.extend([name, enable]);
+            Some((name, value))
+        });
+        if let [Some((_, min)), Some((_, max))] = limits {
+            if min > max {
+                limits.reverse();
+            }
         }
-        let value = self.parameters.scalar_value(name)?.get();
-        self.used.extend([name, enable]);
-        Some(value)
+        let [min, max] = limits.map(|limit| limit.map(|(name, value)| self.bind(name, value)));
+        (min.is_some() || max.is_some()).then_some(Bounds { min, max })
     }
 
     /// The enabled limits of the rotation about z, stored in degrees.
     fn rotation(&mut self) -> Option<AxisLimits> {
-        let mut bound = |name, enable| {
-            let value = Angle::new(self.bound(name, enable)?.to_radians())?;
-            Some(self.bind(name, value))
-        };
-        let min = bound("AngleMin", "EnableAngleMin");
-        let max = bound("AngleMax", "EnableAngleMax");
-        (min.is_some() || max.is_some()).then_some(AxisLimits::Rotation {
+        let limits = self.range(
+            [
+                ("AngleMin", "EnableAngleMin"),
+                ("AngleMax", "EnableAngleMax"),
+            ],
+            |degrees| Angle::new(degrees.to_radians()),
+        )?;
+        Some(AxisLimits::Rotation {
             axis: FrameAxis::Z,
-            limits: Some(Bounds { min, max }),
+            limits: Some(limits),
             rest: None,
         })
     }
 
     /// The enabled limits of the translation along z, in millimetres.
     fn translation(&mut self) -> Option<AxisLimits> {
-        let mut bound = |name, enable| {
-            let value = Length::new(self.bound(name, enable)?)?;
-            Some(self.bind(name, value))
-        };
-        let min = bound("LengthMin", "EnableLengthMin");
-        let max = bound("LengthMax", "EnableLengthMax");
-        (min.is_some() || max.is_some()).then_some(AxisLimits::Translation {
+        let limits = self.range(
+            [
+                ("LengthMin", "EnableLengthMin"),
+                ("LengthMax", "EnableLengthMax"),
+            ],
+            Length::new,
+        )?;
+        Some(AxisLimits::Translation {
             axis: FrameAxis::Z,
-            limits: Some(Bounds { min, max }),
+            limits: Some(limits),
             rest: None,
         })
     }
@@ -756,8 +762,7 @@ impl Read<'_> {
 struct Products<'a> {
     definitions: HashMap<&'a ProductDefinitionId, &'a ProductDefinition>,
     native: HashMap<&'a str, &'a ProductDefinitionId>,
-    parents: HashMap<&'a OccurrenceId, &'a ProductDefinition>,
-    placements: HashMap<&'a ProductDefinitionId, Vec<&'a Occurrence>>,
+    placements: Placements<'a>,
     primary: HashMap<&'a str, Vec<&'a Occurrence>>,
     children: HashMap<(&'a ProductDefinitionId, &'a str), Vec<&'a Occurrence>>,
     /// The name of each object, by id.
@@ -799,15 +804,12 @@ impl<'a> Products<'a> {
         }
         let mut definitions = HashMap::new();
         let mut native = HashMap::new();
-        let mut parents = HashMap::new();
-        let mut placements = HashMap::<_, Vec<_>>::new();
         let mut primary = HashMap::<_, Vec<_>>::new();
         let mut children = HashMap::<_, Vec<_>>::new();
         let mut occurrences = HashMap::new();
         for o in &ir.model.occurrences {
             occurrences.entry(&o.id).or_insert(o);
             if !crate::product::is_listing_copy(o.id.as_str()) {
-                placements.entry(&o.prototype).or_default().push(o);
                 if let Some(id) = &o.native_ref {
                     primary.entry(id.as_str()).or_default().push(o);
                 }
@@ -822,7 +824,6 @@ impl<'a> Products<'a> {
                 native.entry(id.as_str()).or_insert(&d.id);
             }
             for id in &d.occurrences {
-                parents.entry(id).or_insert(d);
                 if let Some(&o) = occurrences.get(id) {
                     if let Some(key) = &o.native_ref {
                         if d.native_ref.as_ref() == Some(key) {
@@ -839,8 +840,13 @@ impl<'a> Products<'a> {
         Self {
             definitions,
             native,
-            parents,
-            placements,
+            placements: Placements::new(
+                &ir.model.product_definitions,
+                ir.model
+                    .occurrences
+                    .iter()
+                    .filter(|o| !crate::product::is_listing_copy(o.id.as_str())),
+            ),
             primary,
             children,
             names: objects
@@ -905,30 +911,6 @@ impl<'a> Products<'a> {
         placed.next().is_none().then_some(occurrence)
     }
 
-    /// The occurrence path from definition `root` to occurrence `occurrence`.
-    fn path_to(
-        &self,
-        root: &ProductDefinitionId,
-        occurrence: &'a Occurrence,
-    ) -> Option<Vec<&'a Occurrence>> {
-        let mut route = vec![occurrence];
-        for _ in 0..=self.parents.len() {
-            let last = route.last()?;
-            let owner = self.parents.get(&last.id)?;
-            if &owner.id == root {
-                route.reverse();
-                return Some(route);
-            }
-            let mut placements = self.placements.get(&owner.id)?.iter().copied();
-            let placement = placements.next()?;
-            if placements.next().is_some() {
-                return None;
-            }
-            route.push(placement);
-        }
-        None
-    }
-
     /// The occurrences from definition `root` that object `object` and
     /// sub-name `sub` name, with the rest of `sub`, the element. The object of
     /// `root` itself names the empty path. Each leading segment of `sub` that
@@ -952,7 +934,8 @@ impl<'a> Products<'a> {
                 object,
                 self.primary.get(object).into_iter().flatten().copied(),
             )?;
-            self.path_to(root, occurrence)?
+            self.placements
+                .path_to(occurrence, |owner| owner.id == *root, sole)?
         };
         let mut rest = sub;
         while let Some((segment, tail)) = rest.split_once('.') {
@@ -1143,37 +1126,19 @@ impl<'a> Products<'a> {
 /// The pick of element `element` in the occurrence at `path`, which picks the
 /// whole occurrence where `element` is empty.
 pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
-    let context = (!path.is_empty()).then(|| {
-        PickContext::Occurrence(OccurrencePath(
-            path.into_iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence),
-                    configuration: None,
-                })
-                .collect(),
-        ))
-    });
+    let context = (!path.is_empty()).then(|| PickContext::Occurrence(path.into_iter().collect()));
     match NonBlankString::new(element) {
         None => Picked {
-            target: PickTarget::Component,
             context,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Component)
         },
         Some(element) => Picked {
-            target: PickTarget::Native { within: None },
             context,
             native: Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("fcstd"),
                 value: NativeNameValue::Text(element),
             }),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     }
 }
@@ -1181,32 +1146,25 @@ pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
 /// The frame connector on `picks`, moved by `step`, whose frame is
 /// `placement`.
 fn frame(picks: Vec<Picked>, step: Transform, placement: FiniteFrame) -> JointConnector {
-    let role = picks
+    let whole = picks
         .iter()
-        .all(|pick| matches!(pick.target, PickTarget::Component))
-        .then_some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        });
-    let selection = Members::new(picks).ok().map(|members| Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(members),
-        native: None,
-    });
-    JointConnector::Frame(Construction {
-        inputs: vec![ConstructionInput {
-            role,
-            reference: selection.map(InputReference::Picks),
+        .all(|pick| matches!(pick.target, PickTarget::Component));
+    let input = match Selection::named(Anchor::Current, picks).ok() {
+        Some(components) if whole => ConstructionInput::coincident(components),
+        elements => ConstructionInput {
+            role: None,
+            reference: elements.map(InputReference::Picks),
             value: None,
             reversed: None,
-        }],
+        },
+    };
+    JointConnector::Frame(Construction {
+        inputs: vec![input],
         after: (step != Transform::identity())
             .then_some(PostStep::Fixed(step))
             .into_iter()
             .collect(),
-        solution: None,
-        mode: None,
         resolved: super::frame_value(placement),
-        resolved_in: BTreeMap::new(),
+        ..Construction::default()
     })
 }
